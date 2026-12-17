@@ -1,3 +1,7 @@
+import { serialize } from '@kb-labs/core-platform/serializable';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ActivityHost, ActivityService, bindPluginActivity, issueActivityScope, type ActivityContext } from '@kb-labs/core-platform';
 import { InMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
@@ -11,8 +15,72 @@ const write: ToolAuthorityRequest = {
 };
 describe('tool authority', () => {
   afterEach(() => { vi.restoreAllMocks(); });
+  // case: S-369.12
+  it('distinguishes failed delivery from a decline and hides transport details', async () => {
+    const confirm = async () => { throw new Error('sensitive detail'); };
+    expect(await authorizeTool(write, 'ask', { confirm })).toEqual({ allowed: false, reason: 'Confirmation unavailable' });
+    expect(await authorizeTool(write, 'ask', { confirm: async () => false })).toEqual({ allowed: false, reason: 'Confirmation declined' });
+  });
+
+  // case: S-369.5
+  it('asks once for each write or command without using a classifier and checks cancellation again', async () => {
+    const classify = vi.fn();
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const command = { name: 'shell_exec', readOnly: false, capability: 'shell', input: { command: 'git status' } };
+    expect((await authorizeTool(write, 'ask', { classify, confirm })).allowed).toBe(false);
+    expect((await authorizeTool(command, 'ask', { classify, confirm })).allowed).toBe(true);
+    expect((await authorizeTool(command, 'full', { classify, confirm })).allowed).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(classify).not.toHaveBeenCalled();
+    const stop = new AbortController();
+    expect((await authorizeTool({ ...write, signal: stop.signal }, 'ask', {
+      confirm: async () => { stop.abort(); return true; },
+    })).allowed).toBe(false);
+  });
+
+  // case: S-369.6
+  it('scores simple shell commands, and never silently executes destructive or compound commands', async () => {
+    const classify = vi.fn(async () => ({ risk: 'low' as const, tokens: 10 }));
+    const confirm = vi.fn(async () => false);
+    const shell = (command: string) => authorizeTool({
+      name: 'shell_exec', readOnly: false, capability: 'shell', input: { command },
+    }, 'auto', { classify, confirm });
+    await authorizeTool({ ...write, readOnly: true }, 'auto', { classify, confirm });
+    await authorizeTool(write, 'auto', { classify, confirm });
+    expect(classify).not.toHaveBeenCalled();
+    expect(await shell('git status --short')).toMatchObject({ allowed: true, assessment: { risk: 'low' } });
+    expect(classify).toHaveBeenCalledOnce();
+    expect(confirm).not.toHaveBeenCalled();
+    for (const command of ['rm -rf tmp', 'git status; rm tmp', 'git reset --hard', 'node -e "process.exit()"']) {
+      expect((await shell(command)).allowed).toBe(false);
+    }
+    expect(confirm).toHaveBeenCalledTimes(4);
+    expect((await authorizeTool({ name: 'shell_exec', capability: 'shell', readOnly: false, input: { command: 'pwd' } },
+      'auto', { classify: async () => ({ risk: 'high', tokens: 3 }), confirm })).allowed).toBe(false);
+    expect(confirm).toHaveBeenCalledTimes(5);
+  });
+
+  // case: S-369.6
+  it('requires every part of a read-only command chain to stay inside the working directory', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'policy-'));
+    try {
+      writeFileSync(join(dir, 'package.json'), '{}');
+      const command = 'git status --short --branch && git branch --show-current && cat package.json';
+      const check = (text: string, cwd = '.') => authorizeTool({
+        name: 'shell_exec', capability: 'shell', readOnly: false, input: { command: text, cwd }, workingDir: dir,
+      }, 'auto', { classify: async () => ({ risk: 'low', tokens: 1 }) });
+      expect((await check(command)).allowed).toBe(true);
+      expect((await check(command, '..')).allowed).toBe(false);
+      expect((await check(command + ' && rm package.json')).allowed).toBe(false);
+      expect((await check('cat .env')).allowed).toBe(false);
+      rmSync(join(dir, 'package.json'));
+      symlinkSync('other.json', join(dir, 'package.json'));
+      expect((await check(command)).allowed).toBe(false);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   // case: S-369.1
-  it('requires an explicit mode change for writes under Ask', async () => {
+  it('denies writes when no confirmation service is available under Ask', async () => {
     expect((await authorizeTool({ ...write, readOnly: true }, 'ask')).allowed).toBe(true);
     expect((await authorizeTool(write, 'ask')).allowed).toBe(false);
     expect((await authorizeTool(write, 'auto')).allowed).toBe(true);
@@ -103,6 +171,7 @@ describe('tool authority', () => {
       permissions: ['activity.read', 'activity.answer'] };
     const open = activity.openInteraction.bind(activity);
     vi.spyOn(activity, 'openInteraction').mockImplementation(async input => {
+      serialize(input); // The worker IPC boundary rejects repeated references.
       const request = await open(input);
       if (decision === 'expire') {
         now += 61_000;
@@ -117,12 +186,24 @@ describe('tool authority', () => {
       return request;
     });
     const execute = vi.fn();
-    const result = await authorizeTool({ name: 'opaque', capability: 'general', readOnly: false, input: { value: 'private' } }, 'auto', {
+    const onChange = vi.fn();
+    const cwd = decision === 'decline' ? join(process.cwd(), 'src') : process.cwd();
+    const result = await authorizeTool({ name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: process.cwd(), input: { command: 'git status --short && echo --token private', cwd, value: 'private' } }, 'auto', {
       classify: async () => ({ risk: 'uncertain', tokens: 4 }),
-      confirm: createToolConfirmation(activity, async () => root.id, { projectId: 'project', runId: 'run' }),
+      confirm: createToolConfirmation(activity, async () => root.id, { projectId: 'project', runId: 'run', projectRoot: process.cwd() }, onChange),
     });
+    expect(onChange.mock.calls.map(call => call[1])).toEqual([true, false]);
+    expect(onChange.mock.calls[0]![0].prompt).toContain('git status --short');
+    expect(onChange.mock.calls[0]![0]).toMatchObject({
+      toolName: 'shell_exec', command: 'git status --short && echo --[REDACTED]', risk: 'uncertain',
+    });
+    expect(onChange.mock.calls[0]![0].cwd).toBe(decision === 'decline' ? cwd : undefined);
+    expect(JSON.stringify(onChange.mock.calls)).not.toContain('private');
+    expect(vi.mocked(activity.openInteraction).mock.calls[0]![0].prompt)
+      .toBe('Allow a shell command? Review the command in the agent chat. Risk: uncertain.');
     if (result.allowed) { execute(); }
     expect(execute).toHaveBeenCalledTimes(decision === 'approve' ? 1 : 0);
     expect(result.allowed).toBe(decision === 'approve');
+    if (decision === 'expire') { expect(result.reason).toBe('Confirmation expired'); }
   });
 });

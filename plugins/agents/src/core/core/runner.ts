@@ -45,7 +45,7 @@ import {
   type LLMMessage,
 } from '@kb-labs/sdk';
 import { AGENT_ANALYTICS_EVENTS, publicAssistantText } from '../../contracts/index.js';
-import type { AgentConfig, AgentEvent, LLMTier, TaskResult, SpawnAgentRequest, SpawnAgentResult, SubAgentPreset } from '../../contracts/index.js';
+import type { AgentConfig, LLMTier, TaskResult, SpawnAgentRequest, SpawnAgentResult, SubAgentPreset } from '../../contracts/index.js';
 import type { Turn } from '../../contracts/index.js';
 import type { AgentSDK, IAgentRunner } from '../../sdk/index.js';
 import { RuntimeEngine } from '../../runtime/index.js';
@@ -981,6 +981,7 @@ export class SDKAgentRunner implements IAgentRunner {
     approvedMcpScope = false,
   ) {
     const decision = await authorizeTool({ name, readOnly, capability, input, hardDenied,
+      workingDir: this.config.workingDir,
       withinGrantedScope: approvedMcpScope || hasGrantedToolScope(name, capability),
       signal: this.abortController.signal,
     }, this.config.toolPolicy?.mode ?? 'auto', {
@@ -997,6 +998,7 @@ export class SDKAgentRunner implements IAgentRunner {
         }
         return assessment;
       },
+      isApproved: this.config.toolPolicy?.isApproved,
       confirm: this.config.toolPolicy?.confirm,
     });
     try {

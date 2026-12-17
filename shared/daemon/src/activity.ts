@@ -41,6 +41,26 @@ export function verifyActivityReferenceRequest(
   return body as ReferenceRequest;
 }
 
+/** Validate navigation targets without contacting them. */
+function isActivityReferenceHref(href: string): boolean {
+  if (/[\\\u0000-\u001f]/.test(href)) { return false; }
+  if (/^\/(?!\/)/.test(href)) { return true; }
+  try {
+    const url = new URL(href);
+    return /^https?:\/\//i.test(href) && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+  } catch { return false; }
+}
+
+/** Expand an authorized manifest template with a fixed origin. */
+export function expandActivityReferenceHref(template: string, id: string): string | undefined {
+  if (!/^[a-zA-Z0-9_-]+$/.test(id) || !template.includes('{id}')) { return undefined; }
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(template)?.[1];
+  if (authority && /[{}]/.test(authority)) { return undefined; }
+  if (!authority && !/^\/p\/(?!\/)[a-zA-Z0-9/_-]+\?[^\\#]*\{id\}[^#]*$/.test(template)) { return undefined; }
+  const href = template.replaceAll('{id}', encodeURIComponent(id));
+  return isActivityReferenceHref(href) ? href : undefined;
+}
+
 function referenceDestination(baseUrl: string, prefix: string | undefined): URL | undefined {
   try {
     const base = new URL(baseUrl);
@@ -90,7 +110,7 @@ export function createSurfaceActivityService(options: {
         if (!response.ok) { return unavailable(); }
         const result: unknown = await response.json();
         if (!record(result) || result.ok !== true || !record(result.data) || result.data.available !== true ||
-          typeof result.data.href !== 'string' || !/^\/(?!\/)[^\\\u0000-\u001f]*$/.test(result.data.href)) { return unavailable(); }
+          typeof result.data.href !== 'string' || !isActivityReferenceHref(result.data.href)) { return unavailable(); }
         return { available: true, href: result.data.href };
       } finally { upstream.release?.(); }
     } catch { return unavailable(); }

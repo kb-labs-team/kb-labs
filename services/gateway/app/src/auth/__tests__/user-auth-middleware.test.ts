@@ -28,7 +28,7 @@ import {
   type JwtConfig,
 } from '@kb-labs/gateway-auth';
 import { createUserAuthMiddleware } from '../user-auth-middleware.js';
-import { COOKIE_ACCESS } from '../user-cookies.js';
+import { COOKIE_ACCESS, COOKIE_CSRF } from '../user-cookies.js';
 
 const HOUR = 60 * 60 * 1000;
 const jwtConfig: JwtConfig = { secret: 'test-secret-at-least-32-chars-long!!' };
@@ -54,8 +54,10 @@ beforeEach(async () => {
     jwtConfig,
   }));
 
+  app.post('/echo', async (req) => ({ source: req.authContext?.source }));
   app.get('/echo', async (req) => ({
     auth: req.userAuthContext ?? null,
+    source: req.authContext?.source,
     tokenId: req.authContext?.tokenId,
     namespaceId: req.authContext?.namespaceId,
     permissions: req.authContext?.permissions,
@@ -308,3 +310,22 @@ describe('Bearer user token (CLI session — no cookie involved)', () => {
 
 void sessions; // silences "declared but unused" if a future refactor drops a reference
 void memberships;
+
+// case: S-369.10
+it('marks a verified cookie session and leaves bearer sessions shared', async () => {
+  const { token } = await seedUserAndToken();
+  const cookie = await app.inject({ method: 'GET', url: '/echo', headers: { cookie: `${COOKIE_ACCESS}=${token}` } });
+  const bearer = await app.inject({ method: 'GET', url: '/echo', headers: { authorization: `Bearer ${token}` } });
+  expect(cookie.json().source).toBe('browser-session');
+  expect(bearer.json().source).toBeUndefined();
+});
+
+// case: S-369.10
+it('requires double-submit CSRF before marking browser mutations as human', async () => {
+  const { token } = await seedUserAndToken();
+  const cookie = `${COOKIE_ACCESS}=${token}; ${COOKIE_CSRF}=csrf-token`;
+  const missing = await app.inject({ method: 'POST', url: '/echo', headers: { cookie } });
+  const valid = await app.inject({ method: 'POST', url: '/echo', headers: { cookie, 'x-csrf-token': 'csrf-token' } });
+  expect(missing.json().source).toBeUndefined();
+  expect(valid.json().source).toBe('browser-session');
+});

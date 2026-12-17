@@ -2,6 +2,7 @@
  * Session manager - handles agent session persistence
  */
 
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { AgentSession, AgentSessionInfo, AgentMode, AgentEvent, Turn, TurnDelta, FileChangeSummary } from '../../contracts/index.js';
@@ -9,10 +10,24 @@ import { SessionArtifactStore } from '../../store/index.js';
 import { TurnAssembler } from './turn-assembler.js';
 import { diffTurn } from './turn-diff.js';
 
+// Readers can run in a different worker. A partial snapshot would incorrectly
+// trigger legacy migration, which cannot reconstruct user turns from events.
+async function publishTurns(file: string, turns: Turn[]): Promise<void> {
+  const temporary = file + '.' + randomUUID() + '.tmp';
+  try {
+    await fs.writeFile(temporary, JSON.stringify(turns, null, 2), { mode: 0o600 });
+    await fs.rename(temporary, file);
+  } catch (error) {
+    await fs.rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
 /**
  * Extended session with agentId for storage
  */
 interface StoredSession extends AgentSession {
+  workspaceOwnerRunId?: string;
   agentId: string;
   name?: string;
 }
@@ -142,6 +157,7 @@ export class SessionManager {
     name?: string;
     planId?: string;
     sessionId?: string;
+    workspaceOwnerRunId?: string;
     branchSource?: { sessionId: string; turnId: string };
   }): Promise<AgentSessionInfo> {
     const sessionId = config.sessionId || `session-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -155,6 +171,7 @@ export class SessionManager {
       name: config.name || this.generateSessionName(config.task),
       planId: config.planId,
       branchSource: config.branchSource,
+      workspaceOwnerRunId: config.workspaceOwnerRunId,
       workingDir: this.workingDir,
       createdAt: now,
       updatedAt: now,
@@ -750,7 +767,7 @@ export class SessionManager {
       turns.push(turn);
     }
 
-    await fs.writeFile(turnsPath, JSON.stringify(turns, null, 2), 'utf-8');
+    await publishTurns(turnsPath, turns);
   }
 
   /**
@@ -792,7 +809,7 @@ export class SessionManager {
     }
 
     turns[turnIndex]!.metadata.fileChanges = fileChanges;
-    await fs.writeFile(turnsPath, JSON.stringify(turns, null, 2), 'utf-8');
+    await publishTurns(turnsPath, turns);
   }
 
   /**
@@ -823,7 +840,7 @@ export class SessionManager {
     turns[turnIndex]!.metadata.fileChanges = existing.map((c) =>
       patchMap.has(c.changeId) ? { ...c, ...patchMap.get(c.changeId) } : c
     );
-    await fs.writeFile(turnsPath, JSON.stringify(turns, null, 2), 'utf-8');
+    await publishTurns(turnsPath, turns);
   }
 
   /**
@@ -877,7 +894,7 @@ export class SessionManager {
     // Cache for future use
     if (allTurns.length > 0) {
       const turnsPath = this.getTurnsPath(sessionId);
-      await fs.writeFile(turnsPath, JSON.stringify(allTurns, null, 2), 'utf-8');
+      await publishTurns(turnsPath, allTurns);
     }
 
     return allTurns;

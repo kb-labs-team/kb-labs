@@ -117,9 +117,15 @@ export function useMutateData<TInput = unknown, TOutput = unknown>(
       const url = resolvePluginApiPath(requestEndpoint, projectId);
       const payload = mapBody ? mapBody(input) : input;
       const hasBody = payload !== undefined && payload !== null;
-      const res = await fetch(`${getApiOrigin()}/api${url}`, {
+      const origin = getApiOrigin();
+      const headers: Record<string, string> = hasBody ? { 'Content-Type': 'application/json' } : {};
+      if (typeof document !== 'undefined' && (!origin || origin === window.location.origin)) {
+        const csrf = document.cookie.match(/(?:^|;\s*)kb_csrf=([^;]+)/)?.[1];
+        if (csrf) { headers['X-CSRF-Token'] = decodeURIComponent(csrf); }
+      }
+      const res = await fetch(`${origin}/api${url}`, {
         method,
-        headers: hasBody ? { 'Content-Type': 'application/json' } : {},
+        headers,
         body: hasBody ? JSON.stringify(payload) : undefined,
       });
       if (!res.ok) {

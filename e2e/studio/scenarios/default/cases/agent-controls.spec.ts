@@ -66,6 +66,30 @@ async function fixture(page: Page) {
   };
 }
 
+test('running composer offers correction and queue for a text draft @S-364.33', async ({ page }) => {
+  const run = await fixture(page);
+  const composer = page.getByPlaceholder('Message the agent...');
+  await expect(page.getByText('Tool is running', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send correction', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'More message actions', exact: true })).toHaveCount(0);
+  await composer.fill('Use a smaller scope');
+  await page.getByRole('button', { name: 'Send correction', exact: true }).click();
+  await expect(composer).toHaveValue('');
+  await composer.fill('Next task');
+  await page.getByRole('button', { name: 'More message actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Queue message', exact: true }).click();
+  await expect(page.getByText('Next task', { exact: true })).toBeVisible();
+  await composer.fill('Line one');
+  await composer.press('Shift+Enter');
+  await expect(composer).toHaveValue('Line one\n');
+  await composer.press('Enter');
+  await expect(page.getByText('Line one', { exact: true })).toBeVisible();
+  expect(run.calls.filter(c => c.path.endsWith('/correct'))).toHaveLength(1);
+  expect(run.calls.filter(c => c.path.includes('/queue') && c.method === 'POST')).toHaveLength(2);
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+});
+
 test('correction distinguishes routing from application @S-365.1', async ({ page }) => {
   const run = await fixture(page);
   await expect(page.getByText('Tool is running', { exact: true })).toBeVisible();
@@ -83,7 +107,8 @@ test('pending messages can be edited and deleted before dispatch @S-365.2', asyn
   const run = await fixture(page);
   await expect(page.getByText('Tool is running', { exact: true })).toBeVisible();
   await page.getByPlaceholder('Message the agent...').fill('Second message');
-  await page.getByRole('button', { name: 'Queue message', exact: true }).click();
+  await page.getByRole('button', { name: 'More message actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Queue message', exact: true }).click();
   await expect(page.getByText('Second message', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Edit pending message' }).click();
   await page.getByRole('textbox', { name: 'Edit pending message' }).fill('Edited message');
@@ -119,7 +144,8 @@ test('queued message dispatch follows completion once @S-365.2', async ({ page }
   const run = await fixture(page);
   await expect(page.getByText('Tool is running', { exact: true })).toBeVisible();
   await page.getByPlaceholder('Message the agent...').fill('Next task');
-  await page.getByRole('button', { name: 'Queue message', exact: true }).click();
+  await page.getByRole('button', { name: 'More message actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Queue message', exact: true }).click();
   await expect(page.getByText('Next task', { exact: true })).toHaveCount(1);
   run.emit({ type: 'run:completed', timestamp: 2, payload: { runId, success: true, seq: 4, summary: 'Done', durationMs: 1 } });
   run.emit({ type: 'session:queue', timestamp: 3, payload: { sessionId, queueRevision: 2, pendingMessages: [] } });

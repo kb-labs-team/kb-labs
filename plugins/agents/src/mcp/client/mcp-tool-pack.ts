@@ -44,6 +44,8 @@ export interface MCPServerConfig {
   url?: string;
   /** Resolved by the host from approved secret references. */
   headers?: Record<string, string>;
+  /** Reject redirects when connecting to a platform-resolved endpoint. */
+  noRedirect?: boolean;
 
   /**
    * Tool allowlist. Only tools with names in this list are exposed.
@@ -96,6 +98,7 @@ export interface MCPPackCallbacks {
  */
 export class MCPToolPack implements ToolPack {
   readonly source = 'mcp' as const;
+  readonly mcpServerId: string;
   readonly id: string;
   readonly namespace: string;
   readonly version = '1.0.0';
@@ -113,6 +116,7 @@ export class MCPToolPack implements ToolPack {
 
   constructor(config: MCPServerConfig, callbacks: MCPPackCallbacks = {}) {
     this.config = config;
+    this.mcpServerId = config.name;
     this.callbacks = callbacks;
     this.id = `mcp:${config.name}`;
     this.namespace = `mcp.${config.name}`;
@@ -217,7 +221,10 @@ export class MCPToolPack implements ToolPack {
 
     if (this.config.transport === 'http') {
       if (!this.config.url) { throw new Error('HTTP transport requires url'); }
-      return new StreamableHTTPClientTransport(new URL(this.config.url), { requestInit: { headers: this.config.headers } });
+      return new StreamableHTTPClientTransport(new URL(this.config.url), {
+        requestInit: { headers: this.config.headers, ...(this.config.noRedirect ? { redirect: 'error' as const } : {}) },
+        ...(this.config.noRedirect ? { fetch: (url: string | URL, init?: RequestInit) => fetch(url, { ...init, redirect: 'error' }) } : {}),
+      });
     }
 
     throw new Error(`MCPToolPack "${this.config.name}": unknown transport "${this.config.transport}"`);
@@ -258,6 +265,10 @@ export class MCPToolPack implements ToolPack {
       ? '_' + createHash('sha256').update(raw).digest('hex').slice(0, 8) : '';
     const prefix = 'mcp_' + normalized.slice(0, 42) + suffix;
     const search: PackedTool = {
+      mcpOperation: 'search',
+      deferredTools: this._tools.map(tool => ({
+        name: tool.definition.function.name, description: tool.definition.function.description,
+      })),
       definition: { type: 'function', function: {
         name: prefix + '_search',
         description: 'Find approved tools in the ' + raw + ' MCP server by plugin, tool name or description. Returns up to 10 matching names and input schemas. Use the call tool with an exact returned name.',
@@ -283,6 +294,7 @@ export class MCPToolPack implements ToolPack {
       },
     };
     const call: PackedTool = {
+      mcpOperation: 'call',
       definition: { type: 'function', function: {
         name: prefix + '_call',
         description: 'Call an approved ' + raw + ' MCP tool by its exact name and arguments. First use the search tool to inspect its input schema.',
@@ -312,6 +324,7 @@ export class MCPToolPack implements ToolPack {
     const schema = serverTool.inputSchema as { type?: string; properties?: Record<string, unknown>; required?: string[] } | undefined;
 
     return {
+      mcpOperation: 'direct',
       definition: {
         type: 'function',
         function: {

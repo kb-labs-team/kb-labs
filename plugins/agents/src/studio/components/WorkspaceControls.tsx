@@ -12,9 +12,11 @@ export const ControlTrigger = forwardRef<HTMLButtonElement, React.ComponentProps
   label: string; icon: string; children: ReactNode;
 }>(function ControlTrigger({ label, icon, children, ...props }, ref) {
   return <UIButton {...props} ref={ref} size="small" variant="text" aria-label={label}
-    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, paddingInline: 7, borderRadius: 6 }}>
+    title={typeof children === 'string' ? children : undefined}
+    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, paddingInline: 7, borderRadius: 6,
+      minWidth: 0, maxWidth: '100%' }}>
     <UIIcon name={icon} size="sm" />
-    <span>{children}</span>
+    <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{children}</span>
     <UIIcon name="DownOutlined" size="xs" color="secondary" />
   </UIButton>;
 });
@@ -43,15 +45,14 @@ export function ControlChoices({ label, value, options, onChange }: {
   </div>;
 }
 
-export function WorkspaceControls({ workspace, onWorkspace, access, onAccess, disabled }: {
-  workspace: WorkspaceOptions; onWorkspace: (value: WorkspaceOptions) => void;
-  access: ToolAccess; onAccess: (value: ToolAccess) => void; disabled: boolean;
+export function WorkspaceChoice({ workspace, onWorkspace, disabled, open, onOpenChange }: {
+  workspace: WorkspaceOptions; onWorkspace: (value: WorkspaceOptions) => void; disabled: boolean;
+  open?: boolean; onOpenChange?: (open: boolean) => void;
 }) {
-  return <>
-    <UIPopover trigger="click" placement="topLeft" content={
+  return <UIPopover trigger="click" placement="topLeft" open={open} onOpenChange={onOpenChange} content={
       <ControlMenu>
         <ControlChoices label="Workspace" value={workspace.mode}
-          options={[{ value: 'local', label: 'Current checkout' }, { value: 'worktree', label: 'Isolated worktree' }]}
+          options={[{ value: 'local', label: 'Current branch' }, { value: 'worktree', label: 'Isolated worktree' }]}
           onChange={mode => onWorkspace({ ...workspace, mode: mode as WorkspaceOptions['mode'] })} />
         {workspace.mode === 'worktree' && <>
           <UITypographyText type="secondary">Changes will be made in an isolated worktree.</UITypographyText>
@@ -61,23 +62,29 @@ export function WorkspaceControls({ workspace, onWorkspace, access, onAccess, di
       </ControlMenu>
     }>
       <ControlTrigger label="Workspace settings" icon="BranchesOutlined" disabled={disabled}>
-        {workspace.mode === 'worktree' ? 'Worktree' : 'Checkout'}
+        {workspace.mode === 'worktree' ? 'Isolated worktree' : 'Current branch'}
       </ControlTrigger>
-    </UIPopover>
-    <UIPopover trigger="click" placement="topLeft" content={
+    </UIPopover>;
+}
+
+export function WorkspaceControls({ access, onAccess, disabled, onPermissions, accessOpen, onAccessOpenChange }: {
+  access: ToolAccess; onAccess: (value: ToolAccess) => void; disabled: boolean; onPermissions: () => void;
+  accessOpen?: boolean; onAccessOpenChange?: (open: boolean) => void;
+}) {
+  return <UIPopover trigger="click" placement="topLeft" open={accessOpen} onOpenChange={onAccessOpenChange} content={
       <ControlMenu>
         <ControlChoices label="Tool access" value={access}
-          options={[{ value: 'ask', label: 'Ask' }, { value: 'auto', label: 'Auto' }, { value: 'full', label: 'Full' }]}
+          options={[{ value: 'ask', label: 'Ask' }, { value: 'auto', label: 'Auto' }, { value: 'full', label: 'Full access' }]}
           onChange={value => onAccess(value as ToolAccess)} />
         <UITypographyText type="secondary">
-          {access === 'ask' ? 'Writes require explicit permission.' : access === 'auto' ? 'Uncertain operations may use additional model tokens for classification and require confirmation.' : 'Hard restrictions still apply.'}
+          {access === 'ask' ? 'Ask before running shell commands or changing files. Reads and session plans can proceed.' : access === 'auto' ? 'Rules allow routine work. A model checks shell commands and other uncertain operations. Risky actions need approval.' : 'Hard restrictions still apply.'}
         </UITypographyText>
+        <UIButton size="small" onClick={onPermissions}>Manage command permissions</UIButton>
         <a href="/p/activity">Open Activity</a>
       </ControlMenu>
     }>
       <ControlTrigger label="Tool access" icon="SafetyOutlined" disabled={disabled}>
-        {access[0]!.toUpperCase() + access.slice(1)}
+        {access === 'ask' ? 'Ask' : access === 'auto' ? 'Auto' : 'Full access'}
       </ControlTrigger>
-    </UIPopover>
-  </>;
+    </UIPopover>;
 }

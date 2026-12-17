@@ -37,6 +37,7 @@ function makeLLMCtx(runCtx?: RunContext): LLMCtx {
 function makeToolCtx(runCtx?: RunContext): ToolExecCtx {
   const run = runCtx ?? makeCtx();
   return {
+    toolCallId: 'tc-1',
     run,
     toolName: 'fs_read',
     input: { path: '/tmp/test' },

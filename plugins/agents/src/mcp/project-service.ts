@@ -1,11 +1,12 @@
-import { promises as fs } from 'node:fs';
+import { promises as fs, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { resolveRuntimeStatePath } from '@kb-labs/sdk';
+import { deriveProjectId, getHostServiceAddress, resolveRuntimeStatePath } from '@kb-labs/sdk';
 import { z } from 'zod';
 import type { McpServerConfig, McpOperation, McpProposal, McpDiscovery } from '../contracts/project-mcp.js';
 export type { McpServerConfig, McpOperation, McpProposal, McpDiscovery } from '../contracts/project-mcp.js';
 import { MCPToolPack } from './client/mcp-tool-pack.js';
+import { isConnectionRefused, resolveBuiltinMcpEndpoint } from './builtin-endpoint.js';
 
 const reference = z.string().regex(/^\$\{KB_MCP_[A-Z0-9_]+\}$/);
 const refs = z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/), reference);
@@ -130,13 +131,13 @@ export class ProjectMcpService {
     return configSchema.parse(config);
   }
   async remove(id: string): Promise<void> { await this.approve((await this.propose('remove', id)).id); }
-  createPack(config: McpServerConfig, discover = false): MCPToolPack {
+  createPack(config: McpServerConfig, discover = false, endpoint?: string): MCPToolPack {
     const parsed = configSchema.parse(config);
     const env = resolveReferences(parsed.envRefs);
     const headers = resolveReferences(parsed.headerRefs);
     return new MCPToolPack({
       name: parsed.id, transport: parsed.transport, command: parsed.command, args: parsed.args, cwd: this.root,
-      url: parsed.url, env, headers,
+      url: endpoint ?? parsed.url, env, headers, ...(endpoint ? { noRedirect: true } : {}),
       permissions: { networkAllowed: true, auditTrail: true },
       ...(discover ? {} : { allowedTools: parsed.allowedTools, restrictTools: true, deferLargeCatalog: true }),
     }, discover ? {} : {
@@ -168,12 +169,29 @@ export class ProjectMcpService {
     });
   }
   async testConfig(config: McpServerConfig): Promise<McpDiscovery> {
-    const pack = this.createPack(config, true);
+    let pack: MCPToolPack | undefined;
     try {
-      await pack.connect();
+      pack = await this.connectPack(config, true);
       return this.discovery(config, pack);
     } catch { throw new Error('MCP connection failed'); }
-    finally { await pack.dispose(); }
+    finally { await pack?.dispose(); }
+  }
+
+  private async connectPack(config: McpServerConfig, discover = false): Promise<MCPToolPack> {
+    let pack = this.createPack(config, discover);
+    try { await pack.connect(); return pack; }
+    catch (error) {
+      await pack.dispose();
+      if (!isConnectionRefused(error) || config.transport !== 'http') { throw error; }
+      let endpoint: string | undefined;
+      try {
+        endpoint = resolveBuiltinMcpEndpoint(config, deriveProjectId(realpathSync(this.root)), getHostServiceAddress('gateway'));
+      } catch { throw error; }
+      if (!endpoint || endpoint === config.url) { throw error; }
+      pack = this.createPack(config, discover, endpoint);
+      try { await pack.connect(); return pack; }
+      catch (fallbackError) { await pack.dispose(); throw fallbackError; }
+    }
   }
   async tools(id: string): Promise<McpDiscovery> {
     await writes.get(this.file);
@@ -187,8 +205,7 @@ export class ProjectMcpService {
     const results = await Promise.all((await this.list()).filter(config => config.enabled).map(async config => {
       let pack: MCPToolPack | undefined;
       try {
-        pack = this.createPack(config);
-        await pack.connect();
+        pack = await this.connectPack(config);
         // A connected pack contains only allowed tools. Discovery for the
         // settings view is recorded by an explicit test.
         return pack;

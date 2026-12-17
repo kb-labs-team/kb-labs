@@ -6,6 +6,7 @@ import { execSync } from 'node:child_process';
 import path from 'node:path';
 import type { Tool, ToolContext } from '../../types.js';
 import { toolError } from '../shared/tool-error.js';
+import { cleanShellText, shellFailure } from '../../../contracts/shell-diagnostics.js';
 import { SHELL_CONFIG } from '../../config.js';
 
 const MAX_OUTPUT_CHARS = 8_000;
@@ -14,7 +15,7 @@ function trimOutput(output: string, label: 'stdout' | 'stderr'): string {
   if (output.length <= MAX_OUTPUT_CHARS) {return output;}
   const head = output.slice(0, MAX_OUTPUT_CHARS * 0.3);
   const tail = output.slice(-Math.floor(MAX_OUTPUT_CHARS * 0.7));
-  return `${head}\n\n⚠️ ${label.toUpperCase()} TRIMMED (${output.length.toLocaleString()} chars, showing head+tail)\n💡 Pipe through grep/head/tail in your command to get focused output.\n\n...${tail}`;
+  return `${head}\n\n⚠️ ${label.toUpperCase()} TRIMMED (${output.length.toLocaleString()} chars, showing head+tail)\n\n...${tail}`;
 }
 
 /**
@@ -82,10 +83,10 @@ export function createShellExecTool(context: ToolContext): Tool {
       } catch (error: unknown) {
         // execSync throws when command exits with non-zero code
         const e = error as { stderr?: Buffer | string; stdout?: Buffer | string; status?: number; code?: string; signal?: string };
-        const stderr = e.stderr?.toString() || '';
-        const stdout = e.stdout?.toString() || '';
+        const stderr = cleanShellText(e.stderr?.toString() || '');
+        const stdout = cleanShellText(e.stdout?.toString() || '');
         const exitCode = e.status ?? -1;
-        const commandText = typeof command === 'string' ? command.trim() : '';
+        const commandText = typeof command === 'string' ? cleanShellText(command) : '';
 
         if (e.code === 'ETIMEDOUT' || e.signal === 'SIGTERM') {
           return toolError({
@@ -117,21 +118,16 @@ export function createShellExecTool(context: ToolContext): Tool {
           });
         }
 
-        const stdoutDisplay = trimOutput(stdout, 'stdout');
-        const stderrDisplay = trimOutput(stderr, 'stderr');
-
-        return toolError({
-          code: 'NON_ZERO_EXIT',
-          message: `Command failed with exit code ${exitCode}`,
-          retryable: true,
-          hint: 'Inspect stderr/stdout below. Pipe output through grep/head/tail to narrow it down.',
-          details: {
-            cwd: resolvedCwd,
-            exitCode,
-            stdout: stdoutDisplay || undefined,
-            stderr: stderrDisplay || undefined,
-          },
-        });
+        const details = {
+          cwd: resolvedCwd,
+          exitCode,
+          stdout: trimOutput(stdout, 'stdout') || undefined,
+          stderr: trimOutput(stderr, 'stderr') || undefined,
+        };
+        const message = shellFailure('shell_exec', undefined, details)?.message
+          ?? (e.signal ? `Command stopped by ${e.signal}` : `Could not run command (${e.code ?? 'unknown cause'})`);
+        // Keep machine codes for analytics while giving the model the actual diagnostic.
+        return { ...toolError({ code: 'NON_ZERO_EXIT', message, retryable: true, details }), error: message };
       }
     },
   };

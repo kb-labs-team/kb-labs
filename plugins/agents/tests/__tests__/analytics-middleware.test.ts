@@ -31,6 +31,7 @@ function makeRunCtx(overrides: Partial<RunContext> = {}): RunContext {
 function makeToolCtx(runCtx?: RunContext, toolName = 'fs_read'): ToolExecCtx {
   const run = runCtx ?? makeRunCtx();
   return {
+    toolCallId: 'tc-1',
     run,
     toolName,
     input: {},

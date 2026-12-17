@@ -129,6 +129,12 @@ export class ObservabilityMiddleware {
     this._startedAt = Date.now();
 
     // Subscribe to bus — translate infrastructure events to UI AgentEvent stream
+    ctx.eventBus.on('public:progress', (d) => {
+      this._emit({
+        ...makeBase('public:progress', this.agentId, this.parentAgentId, this.sessionId),
+        data: d,
+      } as AgentEvent);
+    });
     ctx.eventBus.on('llm:stream', (d) => {
       this._emit({
         ...makeBase('llm:stream', this.agentId, this.parentAgentId, this.sessionId),
@@ -158,6 +164,7 @@ export class ObservabilityMiddleware {
     ctx.eventBus.on('tool:end', (d) => {
       this._emit({
         ...makeBase('tool:end', this.agentId, this.parentAgentId, this.sessionId),
+        toolCallId: d.toolCallId,
         data: {
           toolName: d.toolName,
           success: d.success,
@@ -322,21 +329,24 @@ export class ObservabilityMiddleware {
   // ── Tool hooks — emit to bus; also emit tool:start directly for CLI ────
 
   beforeToolExec(ctx: ToolExecCtx): 'execute' {
-    this._toolStartedAt.set(ctx.toolName, Date.now());
+    this._toolStartedAt.set(ctx.toolCallId, Date.now());
 
-    ctx.run.eventBus.emit('tool:start', {
-      iteration: ctx.run.iteration,
+    const data = {
       toolName: ctx.toolName,
       input: ctx.input,
+      ...(ctx.mcpServerId ? { metadata: { mcpServerId: ctx.mcpServerId, mcpOperation: ctx.mcpOperation } } : {}),
+    };
+    ctx.run.eventBus.emit('tool:start', {
+      iteration: ctx.run.iteration,
+      toolCallId: ctx.toolCallId,
+      ...data,
     });
 
     // Also emit tool:start directly to onEvent for CLI rendering
     this._emit({
       ...makeBase('tool:start', this.agentId, this.parentAgentId, this.sessionId),
-      data: {
-        toolName: ctx.toolName,
-        input: ctx.input,
-      },
+      toolCallId: ctx.toolCallId,
+      data,
     } as AgentEvent);
 
     return 'execute';
@@ -346,11 +356,12 @@ export class ObservabilityMiddleware {
     // Track file operations in meta
     trackFilesInMeta(ctx, result);
 
-    const durationMs = Date.now() - (this._toolStartedAt.get(ctx.toolName) ?? Date.now());
-    this._toolStartedAt.delete(ctx.toolName);
+    const durationMs = Date.now() - (this._toolStartedAt.get(ctx.toolCallId) ?? Date.now());
+    this._toolStartedAt.delete(ctx.toolCallId);
 
     ctx.run.eventBus.emit('tool:end', {
       iteration: ctx.run.iteration,
+      toolCallId: ctx.toolCallId,
       toolName: ctx.toolName,
       success: result.success,
       durationMs,

@@ -23,8 +23,8 @@ const formRequest = { ...request, id: 'request-form', kind: 'form', prompt: 'Ent
   inputSchema: { type: 'object', properties: { reason: { type: 'string', title: 'Reason' }, action: { type: 'string', title: 'Action', enum: ['approve', 'reject'] } }, required: ['reason', 'action'] } }
 const ackRequest = { ...request, id: 'request-ack', kind: 'acknowledgement', prompt: 'Confirm review', inputSchema: { type: 'boolean' } }
 
-async function openActivity(page: Page) {
-  const state = { changed: false, removed: false, unsafeReference: false, read: false, failed: false, multi: false,
+async function openActivity(page: Page, agent = false) {
+  const state = { changed: false, removed: false, unsafeReference: false, external: false, read: false, failed: false, multi: false,
     controls: false, subscribed: false, noticeMode: false, notified: false, ownerStatus: 'running',
     resolved: [] as string[], answers: [] as unknown[], commands: [] as unknown[] }
   await page.addInitScript(() => localStorage.setItem('kb-studio-active-project', 'project-a'))
@@ -55,6 +55,8 @@ async function openActivity(page: Page) {
       data = { records: url.pathname.includes('project-b') ? [] : records, cursor: 'cursor-1' }
     } else if (operation === 'activity.children') {
       data = { records: children, count: children.length }
+    } else if (agent && operation === 'activity.read' && input.id === 'parent') {
+      data = { record: { ...parent, references: [{ label: 'Open agent session', entityRef: { kind: 'agent-session', id: 'chat-one' } }] }, actions: [] }
     } else if (operation === 'activity.read') {
       const record = [parent, campaign, event, request, formRequest, ackRequest, ...children].find(item => item.id === input.id)
       data = { ...(record?.id === 'parent' && state.ownerStatus === 'paused' ? { lastControl: { id: 'command-1', action: 'pause', status: 'acknowledged' } } : {}), record: record?.recordType === 'interaction' && state.resolved.includes(record.id) ? { ...record, status: 'accepted', version: 2 }
@@ -88,9 +90,12 @@ async function openActivity(page: Page) {
       data = { id: 'notice-1', readAt: stamp }
     } else if (operation === 'activity.reference.resolve') {
       const ref = route.request().postDataJSON() as { reference: { label: string } }
-      data = ref.reference.label === 'Workflow step' ? { available: true, href: '/p/workflows/runs/run-1?stepId=step-1' }
+      data = state.external ? { available: true, href: 'https://REPORTS.example.test:8443/folder/../report?item=one%20two#details' }
+        : ref.reference.label === 'Open agent session'
+        ? state.removed ? { available: false, reason: 'Session unavailable' } : { available: true, href: '/p/agent?session=chat-one' }
+        : ref.reference.label === 'Workflow step' ? { available: true, href: '/p/workflows/runs/run-1?stepId=step-1' }
         : ref.reference.label === 'Session' ? { available: true, href: '/sessions/session-1' }
-        : state.unsafeReference ? { available: true, href: 'https://example.test/reports/report-1' }
+        : state.unsafeReference ? { available: true, href: 'https://user@example.test/reports/report-1' }
         : state.removed ? { available: false, reason: 'Report unavailable after publisher removal' } : { available: true, href: '/reports/report-1' }
     }
     return route.fulfill({ json: { ok: true, data } })
@@ -129,9 +134,8 @@ test('Activity live tree keeps selected child and unknown progress @S-354.2', as
   if (process.env.KB_ACTIVITY_SCREENSHOT) { await page.screenshot({ path: process.env.KB_ACTIVITY_SCREENSHOT, fullPage: true }) }
   const last = page.getByRole('button', { name: /^Delivery task 9/ })
   await last.scrollIntoViewIfNeeded()
-  const rowBounds = await last.boundingBox()
-  const footerBounds = await page.getByText('Disconnected', { exact: true }).last().boundingBox()
-  if (rowBounds && footerBounds) { expect(rowBounds.y + rowBounds.height).toBeLessThanOrEqual(footerBounds.y) }
+  await expect(last).toBeInViewport({ ratio: 1 })
+  await last.click({ trial: true })
 })
 
 test('Activity inbox keeps unresolved request after returning @S-354.3', async ({ page }) => {
@@ -176,7 +180,7 @@ test('Activity clears selection on project switch @S-354.5', async ({ page }) =>
   await page.getByRole('tab', { name: 'Live' }).click()
   await page.getByRole('button', { name: 'Expand Process campaign' }).click()
   await page.getByRole('button', { name: /^Delivery task 3/ }).click()
-  await page.getByText('Project A', { exact: true }).first().click()
+  await page.getByRole('button', { name: 'Active project: Project A' }).click()
   await page.getByText('Project B', { exact: true }).last().click()
   await expect(page.getByRole('heading', { name: 'Delivery task 3' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^Process campaign/ })).toHaveCount(0)
@@ -196,7 +200,7 @@ test('Workflow step opens its typed activity and session, with return after fail
     await route.fulfill({ json: { ok: true, data: { run } } })
   })
   await page.goto(gateway + '/p/workflows/runs/run-1?stepId=step-1')
-  await expect(page.getByRole('heading', { name: 'Owning step' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: /Owning step/ })).toBeVisible()
   await page.getByRole('link', { name: 'Open activity' }).click()
   await expect(page.getByRole('heading', { name: 'Process campaign' })).toBeVisible()
   await page.getByRole('button', { name: 'Expand Process campaign' }).click()
@@ -212,9 +216,9 @@ test('Workflow step opens its typed activity and session, with return after fail
   await expect(page.getByRole('heading', { name: 'Process campaign' })).toBeVisible()
   await expect(page.getByLabel('Activity details').getByText('failed', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Workflow step' }).click()
-  await expect(page.getByRole('heading', { name: 'Owning step' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: /Owning step/ })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Open activity' })).toHaveCount(1)
-  await expect(page.getByRole('heading', { name: 'Unlinked step' })).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: /Unlinked step/ })).toHaveCount(0)
 })
 
 test('Activity accepts choice, form and acknowledgement with required input @S-358.3', async ({ page }) => {
@@ -269,4 +273,58 @@ test('Activity controls stay pending until owner update and subscriptions follow
   await expect(page.getByRole('button', { name: 'Mark notification read' })).toBeVisible()
   await page.getByRole('button', { name: 'Mark notification read' }).click()
   await expect(page.getByRole('button', { name: /^Approve campaign/ })).toBeVisible()
+})
+
+test('Activity links a pending and answered request to its project chat @S-369.14', async ({ page }) => {
+  test.skip(!enabled, 'Requires the local Studio journey')
+  const state = await openActivity(page, true)
+  await page.route('**/p/agent?session=chat-one', route => route.fulfill({ contentType: 'text/html', body: '<h1>Original chat</h1>' }))
+  await page.getByRole('button', { name: /^Notifications,/ }).click()
+  await page.getByRole('region', { name: 'Pending requests' }).getByRole('button', { name: 'Open in context' }).click()
+  await expect(page).toHaveURL(gateway + '/p/agent?session=chat-one')
+  state.resolved.push('request-1')
+  await page.goto(gateway + '/p/activity')
+  await page.getByRole('button', { name: /interaction.opened/ }).click()
+  const details = page.getByRole('complementary', { name: 'Activity details' })
+  await expect(details.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0)
+  state.removed = true
+  await details.getByRole('button', { name: 'Open agent session' }).click()
+  await expect(details.getByText('Session unavailable')).toBeVisible()
+  state.removed = false
+  await details.getByRole('button', { name: 'Open agent session' }).click()
+  await expect(page).toHaveURL(gateway + '/p/agent?session=chat-one')
+})
+
+test('Activity confirms the exact external destination from the bell and inspector @S-354.8', async ({ page }) => {
+  test.skip(!enabled, 'Requires the local Studio journey')
+  const state = await openActivity(page)
+  state.external = true
+  const target = 'https://reports.example.test:8443/report?item=one%20two#details'
+  const visits: string[] = []
+  await page.route('https://reports.example.test:8443/**', route => {
+    visits.push(route.request().url())
+    return route.fulfill({ contentType: 'text/html', body: '<h1>Report</h1>' })
+  })
+  const bell = page.getByRole('button', { name: /^Notifications,/ })
+  await bell.click()
+  await page.getByRole('button', { name: 'Open in context' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Open external link?' })
+  await expect(dialog.getByText('reports.example.test:8443', { exact: true })).toBeVisible()
+  await expect(dialog.getByText(target, { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  await bell.click()
+  await page.getByRole('link', { name: 'Review in Activity' }).click()
+  await expect(page).toHaveURL(/\/p\/activity\?record=request-1$/)
+  const link = page.getByRole('button', { name: 'Workflow step' })
+  await link.click()
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await link.click()
+  await expect(dialog.getByText(target, { exact: true })).toBeVisible()
+  expect(visits).toEqual([])
+  await dialog.getByRole('button', { name: 'Open external link' }).click()
+  await expect(page).toHaveURL(target)
+  expect(visits).toHaveLength(1)
 })

@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { cleanShellText, shellFailure } from '../../contracts/shell-diagnostics.js';
 import { BranchTurn } from './ContextInspector';
+import { mcpPresentation, mcpPreview } from '../mcp-presentation.js';
 import type { Turn, TurnStep, FileChangeSummary, ToolUseStep } from '../../contracts/index.js';
 import { unstreamedReportAnswer, publicAssistantText, publicAssistantTextSteps } from '../../contracts/turn.js';
 import {
@@ -15,6 +17,7 @@ import {
   UITag,
   UITypographyText,
   UIFlex,
+  UIStack, UIAccordion, UIJsonViewer, UIBadge,
   UIList,
   UIListItem,
   UIIcon,
@@ -86,7 +89,8 @@ const TurnView = React.memo(function TurnView({ turn, sessionId, token, onBranch
   const showFailure = turn.status === 'failed' || !!turn.error;
   const actionSteps = turn.steps.filter(
     (s) => s.type !== 'text' && s.type !== 'thinking' && !(s.type === 'tool_use' && s.toolName === 'report')
-      && !(showFailure && s.type === 'error' && s.message === failureMessage),
+      && !(showFailure && s.type === 'error' && s.message === failureMessage)
+      && !(turn.metadata?.toolConfirmations?.length && s.type === 'tool_use' && s.status === 'pending'),
   );
   const completedActions = actionSteps.filter(step =>
     (step.type === 'tool_use' && step.status === 'done')
@@ -137,7 +141,7 @@ const TurnView = React.memo(function TurnView({ turn, sessionId, token, onBranch
             </div>
           ))}
           {answer && <div style={sectionStyle}><LiveMarkdown content={answer} streaming={isStreaming} /></div>}
-          {isStreaming && <ThinkingRow token={token} activity={textActivity} startedAt={turn.startedAt}
+          {isStreaming && !turn.metadata?.toolConfirmations?.length && <ThinkingRow token={token} activity={textActivity} startedAt={turn.startedAt}
             lastActivity={lastActivity} pendingActivity={pendingActivity} completedActions={completedActions} />}
           {showFileChanges && <FileChangesBlock sessionId={sessionId!} runId={runId!}
             turnId={turn.id} fileChanges={fileChanges!} token={token} />}
@@ -203,7 +207,8 @@ function summarizeTools(steps: TurnStep[]): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const s of steps) {
     if (s.type === 'tool_use') {
-      const name = formatToolName((s as ToolUseStep).toolName);
+      const mcp = mcpPresentation(s);
+      const name = mcp?.server ? mcp.server + ' / ' + mcp.action : mcp?.action ?? formatToolName(s.toolName);
       counts[name] = (counts[name] ?? 0) + 1;
     }
   }
@@ -256,6 +261,8 @@ function ToolGroup({ steps, isStreaming, token }: { steps: TurnStep[]; isStreami
 function actionLabel(step: TurnStep): string {
   if (step.type === 'subagent') { return 'Waiting for agent…'; }
   if (step.type !== 'tool_use') { return 'Thinking…'; }
+  const mcp = mcpPresentation(step);
+  if (mcp) { return [mcp.action, mcp.server].filter(Boolean).join(' · ') + '…'; }
   const name = step.toolName.trim().toLowerCase().replace(/[: -]/g, '_');
   if (['fs_read', 'read_file'].includes(name)) {
     const input = step.input as Record<string, unknown> | null | undefined;
@@ -332,7 +339,7 @@ function StepRow({ step, isStreaming, token }: { step: TurnStep; isLast: boolean
           <div style={{ flex: 1 }}>
             <span style={{ fontSize: 13, color: token.colorTextSecondary }}>
               <span style={{ fontWeight: 500, color: token.colorText }}>{formatToolName(step.toolName)}</span>
-              {step.durationMs !== undefined && (
+              {typeof step.durationMs === 'number' && (
                 <span style={{ marginLeft: 6, fontSize: 11, color: token.colorTextTertiary }}>{step.durationMs}ms</span>
               )}
             </span>
@@ -374,25 +381,29 @@ function StepRow({ step, isStreaming, token }: { step: TurnStep; isLast: boolean
 
 function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming: boolean; token: Token }) {
   const [open, setOpen] = useState(false);
+  const mcp = mcpPresentation(step);
 
   const isPending = step.status === 'pending';
   const isDone = step.status === 'done';
   const isError = step.status === 'error';
   const isFailed = isDone && step.success === false;
 
-  const meta = getToolMeta(step);
+  const failure = isFailed && !mcp ? shellFailure(step.toolName, step.output, step.metadata) : undefined;
+  const preview = mcp && (open || isFailed) ? mcpPreview(step, mcp) : undefined;
+  const meta: ToolMeta = mcp ? {} : getToolMeta(step);
   const hasDiff = isDone && !!step.metadata?.diff;
-  const hasOutput = isDone && step.output != null;
+  const hasOutput = isDone && (step.output != null || !!failure);
   const input = step.input as Record<string, unknown> | null | undefined;
   const isWriteTool = /write|patch|edit/i.test(step.toolName);
   const hasWriteInput = isWriteTool && isDone && !!(input?.content ?? input?.new_content);
-  const canExpand = hasOutput || hasDiff || hasWriteInput || isError;
+  const canExpand = (!!mcp && !isPending) || hasOutput || hasDiff || hasWriteInput || isError;
 
   const iconColor = isPending
     ? (isStreaming ? token.colorTextTertiary : token.colorPrimary)
     : (isDone && !isFailed ? token.colorSuccess : token.colorError);
 
   const m = step.metadata;
+  const exitCode = m?.exitCode ?? failure?.exitCode;
   const todoList = (isDone && m?.uiHint === 'todo' && m.structured != null)
     ? (m.structured as Record<string, unknown>).todoList as TodoListData | undefined
     : undefined;
@@ -400,7 +411,7 @@ function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming:
   return (
     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
       <UIIcon
-        name={toolIconName(step.toolName)}
+        name={mcp ? (mcp.kind === 'call' ? 'ApiOutlined' : 'SearchOutlined') : toolIconName(step.toolName)}
         style={{ fontSize: 13, marginTop: 2, color: iconColor, flexShrink: 0 }}
       />
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -414,34 +425,35 @@ function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming:
             padding: 0,
             fontSize: 13,
             color: token.colorText,
-            flexWrap: 'wrap',
+            flexWrap: 'wrap', maxWidth: '100%', whiteSpace: 'normal', overflowWrap: 'anywhere',
             height: 'auto',
           }}
         >
-          <span style={{ fontWeight: 500 }}>{formatToolName(step.toolName)}</span>
+          <span style={{ fontWeight: 500 }}>{mcp?.action ?? formatToolName(step.toolName)}</span>
+          {mcp?.server && <UITag>{mcp.server}</UITag>}
           {meta.badge && (
             <span style={{ fontSize: 11, color: token.colorTextSecondary, background: token.colorFillSecondary, borderRadius: token.borderRadiusSM, padding: '0 5px' }}>
               {meta.badge}
             </span>
           )}
-          {isDone && m?.resultCount !== undefined && (
+          {isDone && typeof m?.resultCount === 'number' && Number.isFinite(m.resultCount) && (
             <span style={{ fontSize: 11, color: token.colorTextSecondary, background: token.colorFillSecondary, borderRadius: token.borderRadiusSM, padding: '0 5px' }}>
               {m.resultCount} results
             </span>
           )}
-          {isDone && m?.exitCode !== undefined && m.exitCode !== 0 && (
+          {isDone && typeof exitCode === 'number' && Number.isFinite(exitCode) && exitCode !== 0 && (
             <span style={{ fontSize: 11, color: token.colorError, background: token.colorErrorBg, borderRadius: token.borderRadiusSM, padding: '0 5px' }}>
-              exit {m.exitCode}
+              exit {exitCode}
             </span>
           )}
-          {isDone && (m?.linesAdded !== undefined || m?.linesRemoved !== undefined) && (
+          {isDone && ((m?.linesAdded ?? 0) > 0 || (m?.linesRemoved ?? 0) > 0) && (
             <span style={{ fontSize: 11, color: token.colorSuccess, background: token.colorSuccessBg, borderRadius: token.borderRadiusSM, padding: '0 5px' }}>
               {m?.linesAdded != null && m.linesAdded > 0 ? `+${m.linesAdded}` : ''}
               {m?.linesRemoved != null && m.linesRemoved > 0 ? ` -${m.linesRemoved}` : ''}
             </span>
           )}
           {isPending && <span style={{ fontSize: 11, color: token.colorTextSecondary }}>{isStreaming ? 'Running' : 'Pending'}</span>}
-          {!isPending && step.durationMs !== undefined && (
+          {!isPending && typeof step.durationMs === 'number' && (
             <span style={{ fontSize: 11, color: token.colorTextTertiary }}>{step.durationMs}ms</span>
           )}
           {canExpand && (
@@ -462,13 +474,33 @@ function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming:
         {isError && step.error && (
           <p style={{ margin: '4px 0 0', fontSize: 12, color: token.colorError }}>{step.error}</p>
         )}
-        {isFailed && !open && step.output != null && (
-          <p style={{ margin: '4px 0 0', fontSize: 12, color: token.colorError }}>{String(step.output)}</p>
+        {isFailed && (!open || mcp) && hasOutput && (
+          <p style={{ margin: '4px 0 0', fontSize: 12, color: token.colorError, overflowWrap: 'anywhere' }}>{preview?.failure ?? failure?.summary ?? String(step.output)}</p>
         )}
 
-        {open && (
+        {open && preview ? (
+          <UIStack spacing={1} style={{ marginTop: 4, overflowWrap: 'anywhere' }}>
+            {mcp?.query && preview.rows[0]?.name !== mcp.query &&
+              <UITypographyText type="secondary">{mcp.query}</UITypographyText>}
+            {!isFailed && preview.text && <UITypographyText>{preview.text}</UITypographyText>}
+            {!isFailed && !!preview.rows.length && <UIList size="small" split={false} dataSource={preview.rows} renderItem={item => (
+              <UIListItem style={{ padding: '2px 0' }}>
+                <UIStack spacing={0}>
+                  <UIFlex gap={2} wrap="wrap" align="center">
+                    <UITypographyText>{item.name}</UITypographyText>
+                    {item.status && <UIBadge variant={item.status === 'failed' ? 'error' : item.status === 'success' ? 'success' : 'default'}>{item.status}</UIBadge>}
+                  </UIFlex>
+                  {item.description && <UITypographyText type="secondary">{item.description}</UITypographyText>}
+                </UIStack>
+              </UIListItem>
+            )} />}
+            {preview.more > 0 && <UITypographyText type="secondary">+{preview.more} more results</UITypographyText>}
+            <UIAccordion size="small" ghost items={[{ key: 'details', label: 'Technical details',
+              children: <UIJsonViewer data={preview.details} wrapLines style={{ maxHeight: 280 }} /> }]} />
+          </UIStack>
+        ) : open && (
           <div style={{ marginTop: 6 }}>
-            <ToolDetails step={step} hasDiff={hasDiff} hasOutput={hasOutput} token={token} />
+            <ToolDetails step={failure ? { ...step, output: failure.details } : step} hasDiff={hasDiff} hasOutput={hasOutput} token={token} />
           </div>
         )}
       </div>
@@ -499,6 +531,11 @@ function ToolDetails({ step, hasDiff, hasOutput, token }: { step: ToolUseStep; h
     wordBreak: 'break-all',
   };
 
+  if (hasOutput && step.success === false) {
+    return <pre style={{ ...codePreStyle, background: token.colorErrorBg, color: token.colorText,
+      borderInlineStart: '3px solid ' + token.colorError }}>{formatOutput(step.output)}</pre>;
+  }
+
   if (isWrite) {
     if (hasDiff) { return <DiffView diff={step.metadata!.diff!} token={token} />; }
     const content = (input?.content ?? input?.new_content ?? input?.text) as string | undefined;
@@ -526,7 +563,7 @@ function ToolDetails({ step, hasDiff, hasOutput, token }: { step: ToolUseStep; h
     return <pre style={{ ...codePreStyle, background: token.colorFillSecondary }}>{formatOutput(step.output)}</pre>;
   }
   if (isShell && hasOutput) {
-    return <pre style={{ ...codePreStyle, background: token.colorBgSpotlight, color: token.colorTextLightSolid }}>{formatOutput(step.output)}</pre>;
+    return <pre style={{ ...codePreStyle, background: token.colorFillSecondary, color: token.colorText }}>{formatOutput(step.output)}</pre>;
   }
   if (isSearch && hasOutput) {
     return <pre style={{ ...codePreStyle, background: token.colorFillSecondary }}>{formatOutput(step.output)}</pre>;
@@ -534,11 +571,7 @@ function ToolDetails({ step, hasDiff, hasOutput, token }: { step: ToolUseStep; h
 
   if (hasDiff) { return <DiffView diff={step.metadata!.diff!} token={token} />; }
   if (hasOutput) {
-    const isFailed = step.status === 'done' && step.success === false;
     const outputStr = formatOutput(step.output);
-    if (isFailed) {
-      return <pre style={{ ...codePreStyle, background: token.colorErrorBg, color: token.colorError }}>{outputStr}</pre>;
-    }
     return <UIMarkdownViewer content={outputStr} style={{ fontSize: 12, padding: 0 }} />;
   }
   return null;
@@ -861,7 +894,7 @@ function getToolMeta(step: ToolUseStep): ToolMeta {
   if (query) { return { summary: String(query).slice(0, 100) }; }
 
   const command = (input.command ?? input.cmd) as string | undefined;
-  if (command) { return { summary: String(command).slice(0, 100) }; }
+  if (command) { return { summary: cleanShellText(String(command)).slice(0, 100) }; }
 
   if (isWrite) { return {}; }
 

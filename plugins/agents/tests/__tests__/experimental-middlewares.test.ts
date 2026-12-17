@@ -48,6 +48,7 @@ function makeLLMCtx(runCtx?: RunContext): LLMCtx {
 function makeToolCtx(runCtx?: RunContext, toolName = 'grep_search', input: Record<string, unknown> = {}): ToolExecCtx {
   const run = runCtx ?? makeRunCtx();
   return {
+    toolCallId: 'tc-1',
     run,
     toolName,
     input,

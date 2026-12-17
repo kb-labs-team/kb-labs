@@ -98,6 +98,7 @@ class StateDaemonRuntime {
       const instance = Fastify({
         logger: false,
         bodyLimit: 1048576,
+        routerOptions: { maxParamLength: 2048 },
       });
       server = instance;
       this.server = instance;

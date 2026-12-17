@@ -81,6 +81,8 @@ export interface FileHistoryConfig {
  * Agents plugin configuration
  */
 export interface AgentsPluginConfig {
+  /** Project aliases for built-in agent chat commands. */
+  slashCommands?: import('../shared/slash-commands.js').SlashCommandDescriptor[];
   /** Enable agents plugin */
   enabled: boolean;
   /** Adaptive helper-node elevation policy (small -> medium on risk) */

@@ -11,6 +11,8 @@
  */
 
 // Contexts and shared primitives
+export { SLASH_COMMANDS, createSlashCommandRegistry, parseSlashCommand, resolveSlashCommand } from '../shared/slash-commands.js';
+export type { SlashCommandDescriptor } from '../shared/slash-commands.js';
 export type {
   ContextMeta,
   RunContext,

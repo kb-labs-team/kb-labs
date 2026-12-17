@@ -2,7 +2,7 @@ import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, useRe
 import { useSearchParams } from 'react-router-dom';
 import {
   useData, useMutateData, useWebSocket,
-  UIInput, UIInputTextArea, UIDropzone, UIButton, UIMenu, useUIMessage, useProjectScope,
+  UIInput, UIInputTextArea, UIDropzone, UIButton, UIMenu, UIDropdown, UIPopover, UIModal, useUIMessage, useProjectScope,
   UISegmented, UISwitch, UITypographyText, UIIcon, UITooltip, useUITheme,
 } from '@kb-labs/sdk/studio';
 import type { WebSocketStatus } from '@kb-labs/sdk/studio';
@@ -10,9 +10,11 @@ import { initialQueue, updateQueue, updateCorrection, type CorrectionState } fro
 import { initialRunRecovery, reduceRunRecovery, type StopOutcome } from '../run-recovery';
 import { attachmentKind, draftKey, readAttachment, readDraft, writeDraft, type DraftAttachment } from '../chat-workspace';
 import { ContextInspector } from '../components/ContextInspector';
-import { WorkspaceControls, type WorkspaceOptions, type ToolAccess } from '../components/WorkspaceControls';
-import { ModelControls, type ModelSettings, type ModelTier } from '../components/ModelControls';
+import { SLASH_COMMANDS, resolveSlashCommand, parseSlashCommand, type SlashCommandDescriptor } from '../../shared/slash-commands';
+import { WorkspaceControls, WorkspaceChoice, type WorkspaceOptions, type ToolAccess } from '../components/WorkspaceControls';
+import { ModelControls, type ModelSettings } from '../components/ModelControls';
 import { PlanReview } from '../components/PlanReview';
+import { ToolApprovals } from '../components/ToolApprovals';
 import { RunActivity } from '../components/RunActivity';
 import { ConversationView } from '../components/ConversationView';
 import { AgentProjectSettings, useProjectSkills } from '../components/AgentProjectSettings';
@@ -143,6 +145,28 @@ function ComposerSettings({
 
 // ---------- AgentsPage ----------
 
+function BranchPicker({ sessionId, turns, onClose, onBranch }: {
+  sessionId: string; turns: Turn[]; onClose: () => void; onBranch: (id: string) => void;
+}) {
+  const branch = useMutateData<{ turnId: string }, { session: { id: string } }>(
+    `/v1/plugins/agents/sessions/${sessionId}/branch`, 'POST');
+  const [messageApi, holder] = useUIMessage();
+  const candidates = turns.filter(turn => turn.status === 'completed' && !turn.id.startsWith('optimistic-'));
+  return <>{holder}<UIModal open title="Branch conversation" footer={null} onCancel={onClose}>
+    <div style={{ display: 'grid', gap: 8 }}>
+      <UITypographyText type="secondary">Choose a completed turn to branch from.</UITypographyText>
+      {!candidates.length && <UITypographyText>No completed turns available.</UITypographyText>}
+      {candidates.map(turn => <UIButton key={turn.id} disabled={branch.isLoading} style={{ textAlign: 'start', height: 'auto', whiteSpace: 'normal' }}
+        onClick={async () => {
+          try { const result = await branch.mutateAsync({ turnId: turn.id }); onBranch(result.session.id); }
+          catch (error) { messageApi.error(error instanceof Error ? error.message : 'Could not branch conversation'); }
+        }}>
+        {turn.type === 'user' ? 'You' : 'Assistant'} · Turn {turn.sequence}
+      </UIButton>)}
+    </div>
+  </UIModal></>;
+}
+
 function AgentsPage() {
   const { token } = useUITheme();
   const [messageApi, contextHolder] = useUIMessage();
@@ -186,31 +210,91 @@ function AgentsPage() {
   const [task, setTask] = useState(() => readDraft(draftKey(projectId, currentSessionId)).text);
   const settingsView = searchParams.get('view') === 'settings';
   const projectSkills = useProjectSkills();
-  const [skillDismissed, setSkillDismissed] = useState(false);
-  const [skillIndex, setSkillIndex] = useState(0);
+  const [suggestionsDismissed, setSuggestionsDismissed] = useState(false);
+  const [suggestionIndex, setSuggestionIndex] = useState(0);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [accessOpen, setAccessOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [contextRequest, setContextRequest] = useState<{ mode: 'context' | 'compact'; instructions?: string; id: number }>();
+  const [branchOpen, setBranchOpen] = useState(false);
+  const commandData = useData<{ commands: SlashCommandDescriptor[] }>('/v1/plugins/agents/commands');
+  const commands = commandData.data?.commands ?? SLASH_COMMANDS;
+  const slashMatch = /(?:^|\s)\/([a-zA-Z0-9-]*)$/.exec(task);
   const skillMatch = /(?:^|\s)\$([a-zA-Z0-9_-]*)$/.exec(task);
-  const skillChoices = skillMatch ? (projectSkills.data?.skills ?? []).filter(skill =>
-    skill.enabled && skill.name.toLowerCase().startsWith((skillMatch[1] ?? '').toLowerCase())) : [];
+  const commandChoices = slashMatch ? commands.filter(command =>
+    ((command.target ?? command.name) !== 'worktree' || !currentSessionId) &&
+    command.name.startsWith((slashMatch[1] ?? '').toLowerCase())) : [];
+  const skillChoices = slashMatch || skillMatch ? (projectSkills.data?.skills ?? []).filter(skill =>
+    skill.enabled && skill.name.toLowerCase().startsWith((skillMatch?.[1] ?? '').toLowerCase()) &&
+    (!slashMatch || skill.name.toLowerCase().startsWith((slashMatch[1] ?? '').toLowerCase()))) : [];
+  const suggestionCount = commandChoices.length + skillChoices.length;
+  const suggestionsOpen = !!(slashMatch || skillMatch) && !!suggestionCount && !suggestionsDismissed;
   useEffect(() => {
-    if (!skillDismissed) {
-      const list = document.getElementById('agent-skill-options');
-      const selected = list?.querySelector<HTMLElement>('[data-skill-selected="true"]')?.closest<HTMLElement>('[role="menuitem"]');
-      if (list && selected) {
-        const bounds = list.getBoundingClientRect();
-        const item = selected.getBoundingClientRect();
-        if (item.bottom > bounds.bottom) { list.scrollTop += item.bottom - bounds.bottom; }
-        else if (item.top < bounds.top) { list.scrollTop -= bounds.top - item.top; }
-      }
+    if (!suggestionsOpen) { return; }
+    const list = document.getElementById('agent-composer-options');
+    const selected = document.getElementById('agent-suggestion-' + (suggestionIndex % suggestionCount));
+    if (list && selected) {
+      const bounds = list.getBoundingClientRect();
+      const item = selected.getBoundingClientRect();
+      if (item.bottom > bounds.bottom) { list.scrollTop += item.bottom - bounds.bottom; }
+      else if (item.top < bounds.top) { list.scrollTop -= bounds.top - item.top; }
     }
-  }, [skillIndex, skillDismissed, task, skillChoices.length]);
+  }, [suggestionsOpen, suggestionIndex, suggestionCount]);
+  const focusComposer = () => requestAnimationFrame(() => composerRef.current?.querySelector('textarea')?.focus());
   function insertSkill(name: string) {
-    setTask(previous => previous.replace(/\$[a-zA-Z0-9_-]*$/, '$' + name + ' '));
-    setSkillDismissed(false); setSkillIndex(0);
-    composerRef.current?.querySelector('textarea')?.focus();
+    setTask(previous => previous.replace(/(?:\$|\/)[a-zA-Z0-9_-]*$/, '$' + name + ' '));
+    setSuggestionsDismissed(false); setSuggestionIndex(0); focusComposer();
+  }
+  function openSettings(section: string) {
+    const next = new URLSearchParams(searchParams);
+    next.set('view', 'settings'); next.set('section', section); setSearchParams(next);
+  }
+  function invokeCommand(name: string, args = '') {
+    if (name === 'plan' || name === 'execute') { setAgentMode(name); }
+    else if (name === 'help') { setHelpOpen(true); }
+    else if (name === 'worktree') { if (!currentSessionId) { setWorkspaceOpen(true); } }
+    else if (name === 'permissions') { setAccessOpen(true); }
+    else if (name === 'model') { setModelOpen(true); }
+    else if (name === 'skills') { openSettings('skills'); }
+    else if (name === 'context' || name === 'compact') {
+      if (name === 'compact' && isRunning) { messageApi.info('Wait for the run to finish before compacting context'); return; }
+      if (currentSessionId) { setContextRequest({ mode: name, instructions: args, id: Date.now() }); }
+      else { messageApi.info('Start a chat to inspect or compact its context'); }
+    } else if (name === 'branch') {
+      if (currentSessionId) { setBranchOpen(true); }
+      else { messageApi.info('Start a chat before branching'); }
+    }
+  }
+  function selectCommand(name: string) {
+    const resolved = resolveSlashCommand('/' + name, commands);
+    if (!resolved) { return; }
+    if (resolved.name === 'compact') {
+      setTask(previous => previous.replace(/\/[a-zA-Z0-9-]*$/, '/' + name + ' '));
+    } else {
+      setTask(previous => previous.replace(/\/[a-zA-Z0-9-]*$/, ''));
+      invokeCommand(resolved.name);
+    }
+    setSuggestionsDismissed(false); setSuggestionIndex(0); focusComposer();
+  }
+  function selectSuggestion(index: number) {
+    const command = commandChoices[index];
+    if (command) { selectCommand(command.name); return; }
+    const skill = skillChoices[index - commandChoices.length];
+    if (skill) { insertSkill(skill.name); }
+  }
+  function handleSend() {
+    if (parseSlashCommand(task)) {
+      const resolved = resolveSlashCommand(task, commands);
+      if (resolved) { setTask(''); invokeCommand(resolved.name, resolved.args); }
+      else { messageApi.info('Unknown command. Type / to view available commands.'); }
+      return;
+    }
+    void handleStart();
   }
   function returnToChat() {
     const next = new URLSearchParams(searchParams);
-    next.delete('view'); setSearchParams(next);
+    next.delete('view'); next.delete('section'); setSearchParams(next);
     requestAnimationFrame(() => composerRef.current?.querySelector('textarea')?.focus());
   }
   useEffect(() => {
@@ -234,6 +318,7 @@ function AgentsPage() {
   }, [projectId, currentSessionId, task, attachments]);
   const [queue, setQueue] = useState(() => initialQueue(currentSessionId));
   const [correction, setCorrection] = useState<CorrectionState>();
+  const submittingControl = useRef(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
   const [runRecovery, dispatchRun] = useReducer(reduceRunRecovery, currentSessionId, initialRunRecovery);
@@ -416,6 +501,8 @@ function AgentsPage() {
   }, [setSearchParams]);
 
   const resetSession = useCallback((sessionId: string | null) => {
+    setContextRequest(undefined);
+    setBranchOpen(false);
     setCurrentSessionId(sessionId);
     setLoadedSessionId(null);
     selectionVersion.current++;
@@ -483,7 +570,7 @@ function AgentsPage() {
         sessionId: currentSessionId ?? undefined,
         tier,
         effort: modelSettings.effort,
-        workspace: workspace.mode === 'worktree'
+        workspace: !currentSessionId && workspace.mode === 'worktree'
           ? { mode: 'worktree', sourceRef: workspace.sourceRef?.trim() || undefined } : undefined,
         toolPolicy: { mode: toolAccess },
         enableEscalation,
@@ -581,10 +668,13 @@ function AgentsPage() {
   };
 
   const handleCorrection = async () => {
+    if (submittingControl.current) { return; }
+    if (parseSlashCommand(task)) { handleSend(); return; }
     if (attachments.length) { messageApi.error('Remove attachments before sending a correction'); return; }
     if (!currentRunId || !currentSessionId || !task.trim()) { return; }
     const version = selectionVersion.current;
     const message = task.trim();
+    submittingControl.current = true;
     try {
       const result = await correctMutation.mutateAsync({ message });
       if (version !== selectionVersion.current) { return; }
@@ -596,14 +686,17 @@ function AgentsPage() {
       setTask(prev => prev.trim() === message ? '' : prev);
     } catch (error) {
       if (version === selectionVersion.current) { messageApi.error(`Failed to correct: ${error instanceof Error ? error.message : String(error)}`); }
-    }
+    } finally { submittingControl.current = false; }
   };
 
   const handleQueue = async () => {
+    if (submittingControl.current) { return; }
+    if (parseSlashCommand(task)) { handleSend(); return; }
     if (attachments.length) { messageApi.error('Remove attachments before queuing a message'); return; }
     if (!currentSessionId || !task.trim()) { return; }
     const version = selectionVersion.current;
     const text = task.trim();
+    submittingControl.current = true;
     try {
       const result = await enqueueMutation.mutateAsync({ id: crypto.randomUUID(), text });
       if (version !== selectionVersion.current) { return; }
@@ -611,7 +704,7 @@ function AgentsPage() {
       if (result.outcome === 'queued') { setTask(prev => prev.trim() === text ? '' : prev); }
     } catch (error) {
       if (version === selectionVersion.current) { messageApi.error(`Failed to queue: ${error instanceof Error ? error.message : String(error)}`); }
-    }
+    } finally { submittingControl.current = false; }
   };
 
   const handleEditQueue = async (id: string, remove: boolean) => {
@@ -629,19 +722,27 @@ function AgentsPage() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (skillMatch && skillChoices.length && !skillDismissed) {
-      if (e.key === 'Escape') { e.preventDefault(); setSkillDismissed(true); return; }
+    if (suggestionsOpen) {
+      if (e.key === 'Escape') { e.preventDefault(); setSuggestionsDismissed(true); return; }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault(); setSkillIndex(index => (index + (e.key === 'ArrowDown' ? 1 : -1) + skillChoices.length) % skillChoices.length); return;
+        e.preventDefault(); setSuggestionIndex(index => (index + (e.key === 'ArrowDown' ? 1 : -1) + suggestionCount) % suggestionCount); return;
       }
       if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault(); const choice = skillChoices[skillIndex % skillChoices.length]; if (choice) { insertSkill(choice.name); } return;
+        e.preventDefault(); selectSuggestion(suggestionIndex % suggestionCount); return;
       }
     }
     if (e.key === 'Enter' && !e.shiftKey && !startRunMutation.isLoading) {
       e.preventDefault();
+      const command = parseSlashCommand(task);
+      if (command) {
+        const resolved = resolveSlashCommand(task, commands);
+        if (resolved) {
+          setTask(''); invokeCommand(resolved.name, resolved.args);
+        } else { messageApi.info('Unknown command. Type / to view available commands.'); }
+        return;
+      }
       if (runStatus === 'running') { void handleQueue(); }
-      else if (runStatus !== 'stopping') { void handleStart(); }
+      else if (runStatus !== 'stopping') { handleSend(); }
     }
   };
 
@@ -703,14 +804,19 @@ function AgentsPage() {
       <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: currentSessionId || settingsView ? 'hidden' : 'auto' }}>
       <main style={{ display: 'flex', flexDirection: 'column', flex: '1 1 420px', minWidth: 'min(420px, 100%)',
         minHeight: currentSessionId || settingsView ? 0 : 'min-content', overflowY: settingsView ? 'auto' : undefined, justifyContent: currentSessionId || settingsView ? undefined : 'safe center' }}>
-      {settingsView ? <AgentProjectSettings onBack={returnToChat} /> : <>
+      {settingsView ? <AgentProjectSettings onBack={returnToChat}
+        section={searchParams.get('section') ?? 'skills'} onSection={section => {
+          const next = new URLSearchParams(searchParams);
+          next.set('section', section);
+          setSearchParams(next, { replace: true });
+        }} /> : <>
       {currentSessionId && <header style={{ width: '100%', maxWidth: 860, margin: '0 auto', padding: '16px 20px 10px',
         display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexShrink: 0, boxSizing: 'border-box',
         borderBottom: `1px solid ${token.colorBorderSecondary}` }}>
         <h1 style={{ margin: 0, minWidth: 0, flex: '1 1 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           color: token.colorText, fontSize: 16, lineHeight: '24px', fontWeight: 600 }}>{chatTitle}</h1>
         <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0, gap: 4 }}>
-          <PlanReview key={'plan-' + currentSessionId} sessionId={currentSessionId} disabled={isRunning} workspace={workspace} access={toolAccess} model={modelSettings} onStarted={runId => dispatchRun({ type: 'started', sessionId: currentSessionId, runId })} />
+          <PlanReview key={'plan-' + currentSessionId} sessionId={currentSessionId} disabled={isRunning} access={toolAccess} model={modelSettings} onStarted={runId => dispatchRun({ type: 'started', sessionId: currentSessionId, runId })} />
           <RunActivity key={currentSessionId} sessionId={currentSessionId} />
         </div>
       </header>}
@@ -768,9 +874,17 @@ function AgentsPage() {
         </UITypographyText>}
       </div>
       <McpProposals sessionId={currentSessionId} />
+      <UIModal open={helpOpen} title="Composer commands" footer={null} onCancel={() => setHelpOpen(false)}>
+        <div style={{ display: 'grid', gap: 8 }}>
+          {commands.filter(command => (command.target ?? command.name) !== 'worktree' || !currentSessionId).map(command =>
+            <div key={command.name}><strong>/{command.name}</strong> {command.argumentHint} · {command.description}</div>)}
+        </div>
+      </UIModal>
+      {currentSessionId && branchOpen && <BranchPicker sessionId={currentSessionId} turns={turns}
+        onClose={() => setBranchOpen(false)} onBranch={id => { setBranchOpen(false); handleSessionChange(id); }} />}
       {/* Composer */}
       <div ref={composerRef} style={{ flexShrink: 0,
-        padding: currentSessionId ? `0 20px ${compactViewport ? 52 : 18}px` : '0 20px' }}>
+        padding: currentSessionId ? `0 clamp(8px, 2vw, 20px) ${compactViewport ? 52 : 18}px` : '0 clamp(8px, 2vw, 20px)' }}>
         <div style={{ maxWidth: currentSessionId ? 860 : 760, margin: '0 auto', width: '100%' }}>
           <UIDropzone label="Drop files to attach" disabled={runStatus === 'stopping'}
             accept="text/plain,text/markdown,image/png,image/jpeg,image/webp" multiple
@@ -789,6 +903,10 @@ function AgentsPage() {
               overflow: 'hidden',
             }}
           >
+            {runStatus === 'running' && currentRunId && (
+              <ToolApprovals key={currentRunId} requests={turns.flatMap(turn =>
+                turn.status === 'streaming' && turn.metadata.runId === currentRunId ? turn.metadata.toolConfirmations ?? [] : [])} />
+            )}
             {attachments.length > 0 && (
               <div aria-label="Draft attachments" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: 10 }}>
                 {attachments.map(file => (
@@ -811,55 +929,64 @@ function AgentsPage() {
                   void addFiles(event.clipboardData.files);
                 }
               }}
-              onChange={(e) => { setTask(e.target.value); setSkillDismissed(false); setSkillIndex(0); }}
+              onChange={(e) => { setTask(e.target.value); setSuggestionsDismissed(false); setSuggestionIndex(0); }}
               aria-autocomplete="list"
-              aria-controls={skillMatch && skillChoices.length && !skillDismissed ? 'agent-skill-options' : undefined}
+              aria-controls={suggestionsOpen ? 'agent-composer-options' : undefined}
+              aria-activedescendant={suggestionsOpen ? 'agent-suggestion-' + (suggestionIndex % suggestionCount) : undefined}
               onKeyDown={handleKeyDown}
-              placeholder="Message the agent..."
+              placeholder={runStatus === 'running' ? 'Message the agent... Enter to queue' : 'Message the agent...'}
               autoSize={{ minRows: 1, maxRows: 8 }}
               disabled={runStatus === 'stopping'}
               variant="borderless"
               style={{ resize: 'none', padding: '14px 16px 6px', border: 'none', boxShadow: 'none', outline: 'none', fontSize: 14 }}
             />
-            {skillMatch && skillChoices.length > 0 && !skillDismissed && <div role="listbox" id="agent-skill-options" aria-label="Project skills" style={{ display: 'block', minWidth: 0, width: '100%', maxWidth: '100%', boxSizing: 'border-box', padding: '4px 10px', maxHeight: 180, overflowY: 'auto', overflowX: 'hidden' }}>
-              <div onMouseDown={event => event.preventDefault()} style={{ minWidth: 0, width: '100%', maxWidth: '100%' }}>
-                <UIMenu style={{ minWidth: 0, width: '100%', maxWidth: '100%' }} mode="vertical" selectedKeys={[skillChoices[skillIndex % skillChoices.length]?.name ?? '']}
-                  items={skillChoices.map((skill, index) => ({
-                    key: skill.name,
-                    title: `$${skill.name} · ${skill.description}`,
-                    label: <span data-skill-selected={index === skillIndex % skillChoices.length}
-                      style={{ display: 'block', minWidth: 0, width: '100%', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      <UITypographyText strong>{'$' + skill.name}</UITypographyText> · {skill.description}
-                    </span>,
-                  }))}
-                  onClick={({ key }) => insertSkill(key)} />
-              </div>
+            {suggestionsOpen && <div role="listbox" id="agent-composer-options" aria-label="Composer suggestions"
+              style={{ margin: '0 10px 8px', maxHeight: 'min(240px, 35dvh)', overflowY: 'auto',
+                border: `1px solid ${token.colorBorderSecondary}`, borderRadius: 8, padding: 4 }}>
+              {([
+                { label: 'Commands', items: commandChoices.map(item => ({ name: '/' + item.name, description: item.description })) },
+                { label: 'Skills', items: skillChoices.map(item => ({ name: '$' + item.name, description: item.description })) },
+              ]).map(group => group.items.length > 0 && <div key={group.label} role="group" aria-label={group.label}>
+                <div style={{ padding: '5px 8px', fontSize: 11, fontWeight: 600, color: token.colorTextSecondary }}>{group.label}</div>
+                {group.items.map(item => {
+                  const index = group.label === 'Commands'
+                    ? commandChoices.findIndex(command => '/' + command.name === item.name)
+                    : commandChoices.length + skillChoices.findIndex(skill => '$' + skill.name === item.name);
+                  return <div key={item.name} id={'agent-suggestion-' + index} role="option"
+                    aria-selected={index === suggestionIndex % suggestionCount}
+                    onMouseDown={event => event.preventDefault()} onClick={() => selectSuggestion(index)}
+                    style={{ display: 'flex', gap: 8, alignItems: 'baseline', cursor: 'pointer', padding: '6px 8px', borderRadius: 5,
+                      background: index === suggestionIndex % suggestionCount ? token.colorFillSecondary : undefined }}>
+                    <span style={{ fontWeight: 600, flexShrink: 0 }}>{item.name}</span>
+                    <span style={{ color: token.colorTextSecondary, fontSize: 12, overflowWrap: 'anywhere' }}>{item.description}</span>
+                  </div>;
+                })}
+              </div>)}
             </div>}
-            <div style={{ display: 'flex', alignItems: 'flex-end', flexWrap: 'wrap', gap: 8, padding: '6px 10px 10px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, flex: '1 1 0', minWidth: 0 }}>
-                <UITooltip title="Attach files">
-                  <span>
-                    <UIButton size="small" variant="text" aria-label="Attach files" disabled={runStatus === 'stopping'}
-                      onClick={openFilePicker}
-                      icon={<UIIcon icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="M21 11.5l-8.8 8.8a5.5 5.5 0 0 1-7.8-7.8l9.5-9.5a3.7 3.7 0 0 1 5.2 5.2l-9.5 9.5a1.8 1.8 0 0 1-2.6-2.6l8.8-8.8" />
-                      </svg>} size="sm" />} />
-                  </span>
-                </UITooltip>
-                <UISegmented
-                  size="small"
-                  value={agentMode}
-                  onChange={(v) => setAgentMode(v as 'execute' | 'plan')}
-                  disabled={isRunning}
-                  options={[
-                    { value: 'execute', label: 'Execute' },
-                    { value: 'plan', label: 'Plan' },
-                  ]}
-                />
-                <WorkspaceControls workspace={workspace} onWorkspace={setWorkspace} access={toolAccess} onAccess={setToolAccess} disabled={isRunning} />
+            <div style={{ display: 'flex', alignItems: 'flex-end', flexWrap: 'wrap', gap: 6, padding: '6px 8px 10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4,
+                flex: '1 1 140px', minWidth: 0, maxWidth: '100%' }}>
+                <UIDropdown trigger={['click']} placement="topLeft" menu={{
+                  items: [{ key: 'attach', label: 'Attach files' }, { key: 'commands', label: 'Commands' }],
+                  onClick: ({ key }) => {
+                    if (key === 'attach') { openFilePicker(); }
+                    else {
+                      setTask(previous => previous ? previous + ' /' : '/');
+                      setSuggestionsDismissed(false); setSuggestionIndex(0); focusComposer();
+                    }
+                  },
+                }}>
+                  <UIButton size="small" shape="circle" variant="text" aria-label="Add to conversation"
+                    disabled={runStatus === 'stopping'} icon={<UIIcon name="PlusOutlined" size="sm" />} />
+                </UIDropdown>
+                {agentMode === 'plan' && <UIButton size="small" variant="text" aria-label="Remove plan mode"
+                  onClick={() => setAgentMode('execute')} disabled={isRunning}
+                  icon={<UIIcon name="CloseOutlined" size="xs" />}>Plan</UIButton>}
+                <WorkspaceControls access={toolAccess} onAccess={setToolAccess} disabled={isRunning}
+                  accessOpen={accessOpen} onAccessOpenChange={setAccessOpen}
+                  onPermissions={() => openSettings('commands')} />
                 <ModelControls key={currentSessionId ?? 'new'} sessionId={currentSessionId} value={modelSettings}
-                  onChange={setModelSettings} disabled={isRunning}>
+                  onChange={setModelSettings} disabled={isRunning} open={modelOpen} onOpenChange={setModelOpen}>
                   <ComposerSettings responseMode={responseMode} setResponseMode={setResponseMode}
                     enableEscalation={enableEscalation} setEnableEscalation={setEnableEscalation}
                     disabled={isRunning} token={token} />
@@ -870,18 +997,25 @@ function AgentsPage() {
                   onReconnect={() => ws.connect()}
                 />
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginInlineStart: 'auto', justifyContent: 'flex-end' }}>
-                {runStatus === 'running' && currentRunId && (
-                  <>
-                    <UIButton size="small" aria-label="Send correction" disabled={!canSend || correctMutation.isLoading}
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, marginInlineStart: 'auto',
+                justifyContent: 'flex-end', flex: '0 0 auto', maxWidth: '100%' }}>
+                {runStatus === 'running' && currentRunId && !!task.trim() && !attachments.length && (
+                  <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                    <UIButton size="small" variant="primary" aria-label="Send correction" disabled={correctMutation.isLoading || enqueueMutation.isLoading}
                       onClick={() => void handleCorrection()}>Correct</UIButton>
-                    <UIButton size="small" aria-label="Queue message" disabled={!canSend || enqueueMutation.isLoading}
-                      onClick={() => void handleQueue()}>Queue</UIButton>
-                  </>
+                    <UIDropdown trigger={['click']} placement="topRight" menu={{
+                      items: [{ key: 'queue', label: <span>Queue message <span aria-hidden="true" style={{ opacity: 0.65 }}>· Enter</span></span> }],
+                      onClick: () => void handleQueue(),
+                    }}>
+                      <UIButton size="small" variant="text" aria-label="More message actions"
+                        disabled={correctMutation.isLoading || enqueueMutation.isLoading}
+                        icon={<UIIcon name="DownOutlined" size="sm" />} />
+                    </UIDropdown>
+                  </div>
                 )}
                 <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'nowrap', flexShrink: 0, gap: 4 }}>
                 {currentSessionId && <ContextInspector key={currentSessionId} sessionId={currentSessionId}
-                  onBranch={handleSessionChange} refreshKey={runStatus} />}
+                  onBranch={handleSessionChange} refreshKey={runStatus} request={contextRequest} compactionDisabled={isRunning} />}
                 {isRunning ? (
                   <UITooltip title="Stop">
                     <span>
@@ -895,7 +1029,7 @@ function AgentsPage() {
                   <UITooltip title="Send · Enter">
                     <span>
                       <UIButton size="small" shape="circle" variant="primary"
-                        onClick={handleStart} disabled={!canSend} loading={startRunMutation.isLoading}
+                        onClick={handleSend} disabled={!canSend} loading={startRunMutation.isLoading}
                         aria-label="Send" icon={<UIIcon name="ArrowUpOutlined" size="sm" />}
                         style={canSend ? { background: token.colorText, color: token.colorBgContainer, borderColor: token.colorText } : undefined} />
                     </span>
@@ -906,6 +1040,10 @@ function AgentsPage() {
             </div>
           </div>}
           </UIDropzone>
+          {!currentSessionId && <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 8 }}>
+            <WorkspaceChoice workspace={workspace} onWorkspace={setWorkspace} disabled={isRunning}
+              open={workspaceOpen} onOpenChange={setWorkspaceOpen} />
+          </div>}
         </div>
       </div>
       {!currentSessionId && turnsWithThinkingLoader.length === 0 && <section aria-label="Suggested starting prompts"

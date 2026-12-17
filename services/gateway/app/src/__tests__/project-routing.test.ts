@@ -183,9 +183,10 @@ describe("registerProjectRoutes", () => {
     const ordinary = await app!.inject({
       method: "GET",
       url: "/api/v1/projects/prj_a/rest/analytics/events",
-      headers: { "x-internal-secret": "gateway-internal-secret" },
+      headers: { "x-internal-secret": "gateway-internal-secret", "x-kb-auth-source": "browser-session" },
     });
     expect(ordinary.statusCode).toBe(202);
+    expect(seen.at(-1)?.headers["x-kb-auth-source"]).toBe("browser-session");
     expect(seen.at(-1)?.headers["x-internal-secret"]).toBe("trusted-project-route-secret");
   });
 

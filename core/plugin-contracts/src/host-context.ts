@@ -25,6 +25,8 @@ export interface CliHostContext {
  */
 export interface RestHostContext {
   readonly host: 'rest';
+  /** Verified operator with Activity decision authority, assigned by the host. */
+  readonly canApprove?: boolean;
   /** HTTP method */
   readonly method: string;
   /** Request path */

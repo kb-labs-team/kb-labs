@@ -37,6 +37,8 @@ export interface ActivityOpenInput {
   choices?: unknown[];
   expiresAt?: string;
   humanOnly?: boolean;
+  /** Requires a verified human session or the local Studio operator. */
+  operatorOnly?: boolean;
   requestKey: string;
 }
 export interface ActivityPageInput { pageSize?: number; pageToken?: string }

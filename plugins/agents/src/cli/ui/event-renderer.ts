@@ -5,6 +5,7 @@
  * Shows orchestrator → subtasks → agents → tools as nested blocks.
  */
 
+import { cleanShellText, shellFailure } from '../../contracts/shell-diagnostics.js';
 import type { AgentEvent, AgentEventCallback } from '../../contracts/index.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -141,6 +142,16 @@ export function createEventRenderer(options: {
     indentLevel: 0,
   };
 
+  const publicUpdates = new Map<string, Set<string>>();
+  function showPublicProgress(event: AgentEvent, raw: string): void {
+    const message = raw.trim().slice(0, 240);
+    const previous = publicUpdates.get(event.agentId ?? '') ?? new Set<string>();
+    if (!message || previous.size >= 2 || previous.has(message)) { return; }
+    previous.add(message);
+    publicUpdates.set(event.agentId ?? '', previous);
+    console.log(getLinePrefix(state) + message);
+  }
+
   return (event: AgentEvent) => {
     const _prefix = indent(state.indentLevel);
 
@@ -197,6 +208,7 @@ export function createEventRenderer(options: {
       // AGENT LEVEL (nested under subtask or standalone)
       // ═══════════════════════════════════════════════════════════════════
       case 'agent:start': {
+        publicUpdates.delete(event.agentId ?? '');
         state.agentActive = true;
 
         // Determine prefix based on context
@@ -317,7 +329,15 @@ export function createEventRenderer(options: {
         break;
       }
 
+      case 'public:progress':
+        showPublicProgress(event, event.data.message);
+        break;
       case 'llm:end': {
+        const progress = event.data.content?.trimStart().match(/^<progress>([\s\S]*?)<\/progress>/);
+        if (progress) {
+          showPublicProgress(event, progress[1] ?? '');
+          break;
+        }
         if (verbose) {
           // Clear line and show result
           process.stdout.write(`\r`);
@@ -356,7 +376,8 @@ export function createEventRenderer(options: {
           // In debug mode: show raw input JSON (truncated at 200 chars)
           const inputObj = event.data.input as Record<string, unknown> | undefined;
           if (inputObj && Object.keys(inputObj).length > 0) {
-            const raw = JSON.stringify(inputObj);
+            const raw = JSON.stringify(toolName === 'shell_exec' && typeof inputObj.command === 'string'
+              ? { ...inputObj, command: cleanShellText(inputObj.command) } : inputObj);
             const maxLen = 200;
             details = ` ${color.dim(raw.slice(0, maxLen) + (raw.length > maxLen ? '...' : ''))}`;
           }
@@ -365,11 +386,11 @@ export function createEventRenderer(options: {
         } else if (meta?.query) {
           details = ` ${color.dim(`"${(meta.query as string).slice(0, 25)}${(meta.query as string).length > 25 ? '...' : ''}"`)}`
         } else if (meta?.command) {
-          details = ` ${color.dim(`$ ${(meta.command as string).slice(0, 25)}`)}`
+          details = ` ${color.dim(`$ ${cleanShellText(meta.command as string).slice(0, 25)}`)}`
         }
 
-        process.stdout.write(linePrefix + renderBoxLine(
-          `${color.highlight(symbols.tool)} ${color.highlight(toolName)}${details}`,
+        console.log(linePrefix + renderBoxLine(
+          `${color.highlight(symbols.tool)} ${color.highlight(toolName)}${event.toolCallId ? ` [${event.toolCallId}]` : ''}${details}`,
           color.primary
         ));
         break;
@@ -380,12 +401,24 @@ export function createEventRenderer(options: {
           ? ` ${symbols.success}`
           : ` ${symbols.error}`;
 
-        process.stdout.write(`${status} ${color.dim(formatDuration(event.data.durationMs))}\n`);
+        const callLabel = event.toolCallId ? ` [${event.toolCallId}]` : '';
+        console.log(getLinePrefix(state) + renderBoxLine(
+          `${event.data.toolName}${callLabel}${status} ${color.dim(formatDuration(event.data.durationMs))}`,
+          color.primary
+        ));
 
         // Show tool output details
         if (showToolOutput) {
           const linePrefix = getLinePrefix(state);
           const meta = event.data.metadata;
+          const failure = !event.data.success ? shellFailure(event.data.toolName, event.data.output, meta) : undefined;
+          if (failure) {
+            const text = showDebug ? `exit ${failure.exitCode} · ${failure.details}` : failure.message;
+            for (const line of text.split('\n')) {
+              console.log(linePrefix + renderBoxLine(color.error(`    ${line}`), color.primary));
+            }
+            break;
+          }
           const output = event.data.output;
 
           // Show output preview for tools

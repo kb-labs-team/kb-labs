@@ -74,6 +74,7 @@ export function makeToolExecCtx(
   const run = runCtx ?? makeRunCtx();
   return {
     run,
+    toolCallId: 'test-tool-call',
     toolName: 'fs_read',
     input: {},
     iteration: run.iteration,

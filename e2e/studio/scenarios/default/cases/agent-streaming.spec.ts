@@ -234,7 +234,7 @@ test('first response streams in a new chat before its first snapshot @S-364.21',
   await expect(page.getByText('Start a new conversation', { exact: true })).toHaveCount(1);
 });
 
-test('a progress update leaves the final report visible @S-364.27', async ({ page }) => {
+test('a progress update leaves the final report visible @S-364.27 @S-364.32', async ({ page }) => {
   let socket: WebSocketRoute | undefined;
   await page.route(/\/plugins\/agents\//, async route => {
     const path = new URL(route.request().url()).pathname;
@@ -247,7 +247,7 @@ test('a progress update leaves the final report visible @S-364.27', async ({ pag
   await expect.poll(() => !!socket).toBe(true);
   const delta = (value: unknown) => socket!.send(JSON.stringify({ type: 'turn:delta', timestamp: 1, payload: { sessionId: 'chat-a', delta: value } }));
   delta({ kind: 'turn:created', seq: 1, turn: assistant });
-  delta({ kind: 'turn:step:appended', seq: 2, turnId: 'assistant-a', step: text('The cache configuration points to the local store. I will check its initialization next.') });
+  delta({ kind: 'turn:step:appended', seq: 2, turnId: 'assistant-a', step: { ...text('The cache configuration points to the local store. I will check its initialization next.'), purpose: 'progress' } });
   await expect(page.getByText('The cache configuration points to the local store.', { exact: false })).toBeVisible();
   delta({ kind: 'turn:step:appended', seq: 3, turnId: 'assistant-a', step: { ...tool, status: 'done' } });
   delta({ kind: 'turn:step:appended', seq: 4, turnId: 'assistant-a', step: {
@@ -256,3 +256,123 @@ test('a progress update leaves the final report visible @S-364.27', async ({ pag
   delta({ kind: 'turn:status', seq: 5, turnId: 'assistant-a', status: 'completed', completedAt: now });
   await expect(page.getByText('The local store initializes correctly.', { exact: true })).toHaveCount(1);
 });
+
+for (const theme of ['light', 'dark']) {
+  test(`tool refusals stay readable and missing counters stay hidden in ${theme} @S-364.31`, async ({ page }) => {
+    await page.addInitScript(mode => localStorage.setItem('studio-ui-theme', mode), theme);
+    if (theme === 'dark') await page.setViewportSize({ width: 820, height: 650 });
+    await page.route(/\/plugins\/agents\//, route => route.fulfill({ json: { sessions: [{ id: 'chat-a', name: 'First chat', agentId: 'orchestrator' }], turns: [] } }));
+    const refusal = 'Tool policy: Confirmation declined';
+    const done = { ...tool, status: 'done', success: true, metadata: { resultCount: null, exitCode: null } };
+    const turn = { ...assistant, status: 'completed', completedAt: now, steps: [
+      { ...done, toolName: 'fs_read', output: 'read' },
+      { ...done, id: 'list', toolName: 'fs_list', metadata: { resultCount: 0 }, output: 'empty' },
+      { ...done, id: 'denied', toolName: 'shell_exec', input: { command: 'git status' }, success: false, output: refusal },
+    ] };
+    await page.routeWebSocket(/\/ws\/plugins\/agents\/session\//, ws => ws.send(JSON.stringify({
+      type: 'conversation:snapshot', timestamp: 1, payload: { sessionId: 'chat-a', completedTurns: [turn],
+        activeTurns: [], pendingMessages: [], queueRevision: 0, totalTurns: 1, seq: 1, timestamp: now },
+    })));
+    await openInstalledStudio(page, '/p/agent?session=chat-a');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const group = page.getByRole('button', { name: /3 actions/ });
+    if (await group.getAttribute('aria-expanded') === 'false') await group.click();
+    await expect(page.getByText(/^(exit|results)$/)).toHaveCount(0);
+    await expect(page.getByText('0 results', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /Bash/ }).click();
+    const contrast = await page.locator('pre').filter({ hasText: refusal }).evaluate(element => {
+      const style = getComputedStyle(element);
+      const luminance = (color: string) => (color.match(/\d+/g) ?? []).slice(0, 3).reduce((sum, value, i) => {
+        const c = Number(value) / 255;
+        return sum + [0.2126, 0.7152, 0.0722][i]! * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      }, 0);
+      const a = luminance(style.color), b = luminance(style.backgroundColor);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+  });
+}
+
+test('Bash failures explain the command even in an older transcript @S-364.34', async ({ page }) => {
+  const legacy = 'NON_ZERO_EXIT: Command failed with exit code 1\nNext step: Inspect stderr/stdout below. Pipe output through grep/head/tail to narrow it down.';
+  const failed = { ...tool, toolName: 'shell_exec', status: 'done', success: false, input: { command: 'check-run' }, output: legacy };
+  const turn = { ...assistant, status: 'completed', completedAt: now, steps: [
+    { ...failed, id: 'report', metadata: { exitCode: 1, stderr: 'warning: deprecated option\nHTTP 404: run not found\nAuthorization: Bearer hidden-value', stdout: 'Checking run 12' } },
+    { ...failed, id: 'build', metadata: { exitCode: 2, stdout: 'Building…\nerror TS1234: missing type' } },
+    { ...failed, id: 'empty', metadata: { exitCode: 1 } },
+  ] };
+  await page.route(/\/plugins\/agents\//, route => route.fulfill({ json: { sessions: [{ id: 'chat-a', name: 'First chat', agentId: 'orchestrator' }], turns: [turn] } }));
+  await page.routeWebSocket(/\/ws\/plugins\/agents\/session\//, ws => ws.send(JSON.stringify({
+    type: 'conversation:snapshot', timestamp: 1, payload: { sessionId: 'chat-a', completedTurns: [turn],
+      activeTurns: [], pendingMessages: [], queueRevision: 0, totalTurns: 1, seq: 1, timestamp: now },
+  })));
+  await openInstalledStudio(page, '/p/agent?session=chat-a');
+  await page.reload();
+  await page.getByRole('button', { name: /3 actions/ }).click();
+  await expect(page.getByText('HTTP 404: run not found', { exact: true })).toBeVisible();
+  await expect(page.getByText('error TS1234: missing type', { exact: true })).toBeVisible();
+  await expect(page.getByText('No diagnostic output.', { exact: true })).toBeVisible();
+  await expect(page.getByText('exit 2', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /Bash/ }).first().click();
+  await expect(page.locator('pre').filter({ hasText: 'Checking run 12' })).toContainText('warning: deprecated option');
+  await expect(page.getByText(/HTTP 404: run not found/)).toHaveCount(1);
+  await expect(page.getByText(/hidden-value|NON_ZERO_EXIT|grep\/head\/tail/)).toHaveCount(0);
+});
+
+test('a long Unicode answer survives reconnect once per turn @S-364.38', async ({ page }) => {
+  const answer = 'Проверка 🌙\n\n`workflow`\n\n' + 'данные '.repeat(6000) + 'конец ответа';
+  await page.route(/\/plugins\/agents\//, route => route.fulfill({ json: { sessions: [{ id: 'chat-a', name: 'First chat', agentId: 'orchestrator' }], turns: [] } }));
+  const turn = { ...assistant, status: 'completed', completedAt: now, steps: [
+    text(answer), { ...tool, toolName: 'report', input: { answer }, status: 'done', success: true },
+  ] };
+  await page.routeWebSocket(/\/ws\/plugins\/agents\/session\//, ws => ws.send(JSON.stringify({
+    type: 'conversation:snapshot', timestamp: 1, payload: { sessionId: 'chat-a', completedTurns: [turn],
+      activeTurns: [], pendingMessages: [], queueRevision: 0, totalTurns: 1, seq: 1, timestamp: now },
+  })));
+  await openInstalledStudio(page, '/p/agent?session=chat-a');
+  await expect(page.getByText('Проверка 🌙')).toHaveCount(1);
+  await page.reload();
+  await expect(page.getByText(/конец ответа/)).toHaveCount(1);
+  await expect(page.getByText('Проверка 🌙')).toHaveCount(1);
+});
+
+for (const theme of ['light', 'dark']) {
+  test(`MCP activity separates results from technical details in ${theme} @S-364.39`, async ({ page }) => {
+    await page.addInitScript(mode => localStorage.setItem('studio-ui-theme', mode), theme);
+    if (theme === 'dark') await page.setViewportSize({ width: 670, height: 720 });
+    await page.route(/\/plugins\/agents\//, route => route.fulfill({ json: { sessions: [{ id: 'chat-a', name: 'First chat', agentId: 'orchestrator' }], turns: [] } }));
+    const name = 'workflow__workflow_runs_list';
+    const done = { ...tool, status: 'done', success: true };
+    const turn = { ...assistant, status: 'completed', completedAt: now, steps: [
+      { ...done, toolName: 'mcp_kb_labs_cc1aeee3_search', metadata: { mcpServerId: 'kb-labs', mcpOperation: 'search' }, input: { query: name },
+        output: JSON.stringify({ tools: [{ name, description: 'List workflow runs', inputSchema: { type: 'object' } }], totalMatches: 1 }) },
+      { ...done, id: 'call', toolName: 'mcp_kb_labs_cc1aeee3_call', metadata: { mcpServerId: 'kb-labs', mcpOperation: 'call' }, input: { name, arguments: { limit: 4 } },
+        output: JSON.stringify({ ok: true, data: { runs: [{ name: 'scheduled-report', status: 'failed' }], total: 1 } }) },
+      { ...done, id: 'direct', toolName: 'files__files_list', metadata: { mcpServerId: 'example', mcpOperation: 'direct' },
+        input: {}, output: '[]' },
+      { ...done, id: 'empty', toolName: 'mcp_example_search', metadata: { mcpServerId: 'example', mcpOperation: 'search' }, input: { query: 'unused' }, output: '{"tools":[],"totalMatches":0}' },
+      { ...done, id: 'failed', toolName: 'mcp_example_call', metadata: { mcpServerId: 'example', mcpOperation: 'call' }, input: { name: 'docs__documents_list' }, success: false, output: 'Server unavailable' },
+    ] };
+    await page.routeWebSocket(/\/ws\/plugins\/agents\/session\//, ws => ws.send(JSON.stringify({
+      type: 'conversation:snapshot', timestamp: 1, payload: { sessionId: 'chat-a', completedTurns: [turn],
+        activeTurns: [], pendingMessages: [], queueRevision: 0, totalTurns: 1, seq: 1, timestamp: now },
+    })));
+    await openInstalledStudio(page, '/p/agent?session=chat-a');
+    const group = page.getByRole('button', { name: /5 actions/ });
+    await expect(group).toContainText('KB Labs');
+    await expect(group).not.toContainText(/cc1aeee3/i);
+    await group.click();
+    await expect(page.getByRole('button', { name: /Example.*List files|List files.*Example/ })).toBeVisible();
+    await expect(page.getByText('Server unavailable')).toBeVisible();
+    await page.getByRole('button', { name: /KB Labs.*Search|Search.*KB Labs/ }).click();
+    await expect(page.getByText(/inputSchema/)).not.toBeVisible();
+    await page.getByRole('button', { name: /KB Labs.*List workflow runs|List workflow runs.*KB Labs/ }).click();
+    await expect(page.getByText('scheduled-report', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /Example.*Search|Search.*Example/ }).click();
+    await expect(page.getByText(/No matching tools/)).toBeVisible();
+    await page.getByText('Technical details', { exact: true }).first().click();
+    await expect(page.getByText(/mcp_kb_labs_cc1aeee3_search/)).toBeVisible();
+    await expect(page.getByText(/inputSchema/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}

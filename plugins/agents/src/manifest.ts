@@ -106,6 +106,7 @@ const buildPluginPermissions = () => combinePermissions()
   })
   .withPlatform({
     activity: { publish: true, update: true },
+    database: { document: { collections: ['tool_approvals'] } },
     workspace: { materialize: true, read: true },
     llm: true,  // Full LLM access for agent execution
     cache: ['agent:'], // Cache namespace prefix
@@ -139,7 +140,7 @@ export const manifest = {
 
   platform: {
     requires: ['llm'],
-    optional: ['cache', 'analytics', 'logger'],
+    optional: ['cache', 'analytics', 'logger', 'documentDatabase'],
   },
 
   cli: {
@@ -149,6 +150,18 @@ export const manifest = {
       { path: 'agent quality', describe: 'Agent quality control commands' },
     ],
     commands: [
+      {
+        path: 'agent slash', category: 'Run', describe: 'List chat commands or review session compaction',
+        operationType: 'execute' as const, handler: './cli/commands/slash.js#default',
+        flags: defineCommandFlags({
+          command: { type: 'string', description: 'Slash command, such as /help or /compact focus' },
+          'session-id': { type: 'string', description: 'Session to compact' },
+          'proposal-id': { type: 'string', description: 'Reviewed compaction proposal' },
+          decision: { type: 'string', description: 'Apply or decline a reviewed proposal' },
+          json: { type: 'boolean', description: 'Output JSON' },
+        }),
+        examples: ['kb agent slash --command /help', 'kb agent slash --command "/compact preserve paths" --session-id <id>'],
+      },
       {
         path: 'agent run',
         category: 'Run',
@@ -412,6 +425,14 @@ export const manifest = {
       timeoutMs: 1800000, // 30 min for long-running tasks
     },
     routes: [
+      { method: 'GET', path: '/commands', description: 'List available agent chat commands',
+        handler: './rest/handlers/slash-commands-handler.js#slashCommandsHandler', security: ['none'] },
+      { method: 'GET', path: '/settings/tool-approvals', description: 'List approved project commands',
+        handler: './rest/handlers/tool-approvals-handler.js#listToolApprovals', security: ['none'] },
+      { method: 'POST', path: '/settings/tool-approvals', description: 'Approve an exact project command',
+        handler: './rest/handlers/tool-approvals-handler.js#addToolApproval', security: ['none'] },
+      { method: 'DELETE', path: '/settings/tool-approvals/:id', description: 'Revoke a project command',
+        handler: './rest/handlers/tool-approvals-handler.js#removeToolApproval', security: ['none'] },
       { method: 'GET', path: '/settings/skills', description: 'skillsHandler',
         handler: './rest/handlers/project-settings-handler.js#skillsHandler', security: ['none'] },
       { method: 'GET', path: '/settings/skills/:name', description: 'skillHandler',

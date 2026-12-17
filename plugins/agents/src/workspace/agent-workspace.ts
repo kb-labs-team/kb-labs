@@ -27,11 +27,18 @@ async function commonGitDir(root: string): Promise<string> {
 export async function materializeAgentWorkspace(
   client: WorkspaceClient, projectRoot: string, ownerRunId: string, sourceRef = 'HEAD',
 ): Promise<AgentWorkspace> {
+  // Filesystem providers can interpret a source ref as a directory to create.
+  if (typeof sourceRef !== 'string' || !/^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/.test(sourceRef) || sourceRef.includes('..')) {
+    throw new Error('Invalid workspace source ref. Use a Git branch, tag or commit.');
+  }
   const original = await realpath(projectRoot);
   const workspace = await client.materialize({ projectRoot: original, ownerRunId, sourceRef });
+  if (workspace.provider !== 'worktree') {
+    throw new Error('Isolated checkout unavailable. Configure the Git worktree workspace provider or choose Current branch.');
+  }
   const baseCommit = workspace.metadata?.baseCommit;
   const rootPath = workspace.rootPath && await realpath(workspace.rootPath);
-  if (workspace.provider !== 'worktree' || workspace.status !== 'ready' || !rootPath ||
+  if (workspace.status !== 'ready' || !rootPath ||
       rootPath === original || workspace.metadata?.runId !== ownerRunId ||
       typeof baseCommit !== 'string' || !/^[a-f0-9]{40,64}$/i.test(baseCommit) ||
       await commonGitDir(rootPath) !== await commonGitDir(original)) {
@@ -68,23 +75,30 @@ function recordPath(projectRoot: string, runId: string): string {
   return join(resolve(projectRoot), '.kb', 'agents', 'workspaces', runId + '.json');
 }
 
-export async function rememberAgentWorkspace(workspace: AgentWorkspace): Promise<void> {
+/** Each run can inspect the diff, but the worktree retains its original Git owner. */
+export async function rememberAgentWorkspace(workspace: AgentWorkspace, sessionId: string, runId: string): Promise<void> {
   const dir = join(workspace.projectRoot, '.kb', 'agents', 'workspaces');
   await mkdir(dir, { recursive: true });
-  const file = recordPath(workspace.projectRoot, workspace.ownerRunId);
-  await writeFile(file + '.tmp', JSON.stringify(workspace), { mode: 0o600 });
+  const file = recordPath(workspace.projectRoot, runId);
+  await writeFile(file + '.tmp', JSON.stringify({ ...workspace, runId, sessionId }), { mode: 0o600 });
   await rename(file + '.tmp', file);
 }
 
-export async function getAgentWorkspace(runId: string, projectRoot: string): Promise<AgentWorkspace | undefined> {
+export async function getAgentWorkspace(runId: string, projectRoot: string, sessionId?: string): Promise<AgentWorkspace | undefined> {
   try {
     const original = await realpath(projectRoot);
-    const workspace = JSON.parse(await readFile(recordPath(original, runId), 'utf8')) as AgentWorkspace;
-    if (workspace.ownerRunId !== runId || await realpath(workspace.projectRoot) !== original ||
+    const workspace = JSON.parse(await readFile(recordPath(original, runId), 'utf8')) as AgentWorkspace & { runId?: string; sessionId?: string };
+    if ((workspace.runId ?? workspace.ownerRunId) !== runId ||
+        (sessionId && (workspace.sessionId !== sessionId || workspace.ownerRunId !== runId)) ||
+        await realpath(workspace.projectRoot) !== original || workspace.rootPath === original ||
+        await realpath(workspace.rootPath) !== workspace.rootPath ||
+        await realpath((await git(workspace.rootPath, ['rev-parse', '--show-toplevel'])).trim()) !== workspace.rootPath ||
         await commonGitDir(workspace.rootPath) !== await commonGitDir(original)) { return undefined; }
     const gitDir = await realpath((await git(workspace.rootPath, ['rev-parse', '--absolute-git-dir'])).trim());
     const owner = (await readFile(join(gitDir, 'kb-workflow-owner-run'), 'utf8')).trim();
     const base = (await readFile(join(gitDir, 'kb-workflow-base'), 'utf8')).trim();
-    return owner === runId && base === workspace.baseCommit ? workspace : undefined;
+    if (owner !== workspace.ownerRunId || base !== workspace.baseCommit || !/^[a-f0-9]{40,64}$/i.test(base)) { return undefined; }
+    await git(workspace.rootPath, ['cat-file', '-e', base + '^{commit}']);
+    return workspace;
   } catch { return undefined; }
 }

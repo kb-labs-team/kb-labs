@@ -88,6 +88,23 @@ describe('StateDaemonServer', () => {
   });
 
   describe('State Operations', () => {
+    // case: S-280.10
+    it('supports bounded long project-scoped sorted-set keys', async () => {
+      const key = 'kb:workflow:project:prj_example:' + 'workflow:project:prj_example:'.repeat(5) + 'runs:index';
+      const url = `${baseURL}/state/${encodeURIComponent(key)}/zset`;
+      const added = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ score: 1, member: 'run-1' }) });
+      expect(added.status).toBe(204);
+      const range = await fetch(`${baseURL}/state/${encodeURIComponent(key)}/range?min=0&max=2`);
+      expect(range.status).toBe(200);
+      await expect(range.json()).resolves.toEqual(['run-1']);
+      const removed = await fetch(url, { method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ member: 'run-1' }) });
+      expect(removed.status).toBe(204);
+      const tooLong = await fetch(`${baseURL}/state/${'x'.repeat(2049)}`);
+      expect(tooLong.status).toBe(414);
+    });
+
     // case: S-252.2
     it('looks up legacy share-token keys through request bodies without logging their contents', async () => {
       logged.length = 0;

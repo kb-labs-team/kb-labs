@@ -7,6 +7,7 @@ export const AuthContextSchema = z.object({
   type: AuthContextTypeSchema,
   userId: z.string(),
   tokenId: z.string().min(1).optional(),
+  source: z.enum(['browser-session', 'local-studio']).optional(),
   namespaceId: z.string(),
   tier: z.enum(['free', 'pro', 'enterprise']),
   permissions: z.array(z.string()),

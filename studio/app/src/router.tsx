@@ -10,6 +10,8 @@ import { ApiRoutesPage } from './modules/admin/api-routes-page';
 import { PLATFORM_ADMIN_PATHS } from './modules/admin/platform-paths';
 import { RegistryV2Provider, useRegistryV2 } from './providers/registry-v2-provider';
 import { CommandPaletteProvider, useCommandPalette } from './providers/command-palette-provider';
+import { PendingRequests } from './modules/activity/pending-requests';
+import { useActivityNavigation } from './modules/activity/use-activity-navigation';
 import { useNotifications } from '@kb-labs/studio-data-client';
 import { useDataSources } from './providers/data-sources-provider';
 import { HealthBanner } from './components/health-banner';
@@ -167,6 +169,8 @@ function LayoutContent() {
     auth.status === 'authenticated' ? [auth.user.tenantId, auth.user.userId] : null,
     [...auth.permissions].sort(),
   ]);
+  const activityScope = JSON.stringify([projectId, identityScope]);
+  const activityNavigation = useActivityNavigation(activityScope);
   const attention = usePluginAttention(attentionPlugins, projectId, identityScope);
   const activePlugin = React.useMemo(() => {
     let best: { model: PluginNavModel; length: number } | undefined;
@@ -247,6 +251,8 @@ function LayoutContent() {
           onOpenSearch: commandPalette.open,
           projectSelector: (collapsed) => <ProjectContextSelector collapsed={collapsed} />,
           notifications,
+          pendingRequests: projectId ? close => <PendingRequests key={activityScope} source={sources.activity}
+            close={close} onDestination={activityNavigation.openDestination} /> : undefined,
           unreadNotificationsCount: unreadCount,
           onMarkNotificationAsRead: markAsRead,
           onMarkAllNotificationsAsRead: markAllAsRead,
@@ -257,6 +263,7 @@ function LayoutContent() {
           },
         }}
       >
+        {activityNavigation.dialog}
         <HealthBanner />
         <PageTransition>
           <ProjectSwitchLoading>

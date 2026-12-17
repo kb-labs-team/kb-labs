@@ -169,6 +169,8 @@ export class TurnAssembler {
         // Root agent events = turn boundaries
         return event.parentAgentId ? null : `turn-${event.agentId}`;
 
+      case 'tool:confirmation':
+      case 'public:progress':
       case 'llm:start':
       case 'llm:stream':
       case 'llm:end':
@@ -255,6 +257,22 @@ export class TurnAssembler {
       turn.metadata.model = event.metadata.modelRouting as Turn['metadata']['model'];
     }
     switch (event.type) {
+      case 'tool:confirmation': {
+        if (turn.metadata.runId && event.runId !== turn.metadata.runId) { return false; }
+        const { interaction, pending } = event.data;
+        const remaining = (turn.metadata.toolConfirmations ?? []).filter(item => item.id !== interaction.id);
+        turn.metadata.toolConfirmations = pending ? [...remaining, interaction] : remaining;
+        return true;
+      }
+      case 'public:progress': {
+        if (event.parentAgentId) { return false; }
+        const message = event.data.message.trim().slice(0, 240);
+        const previous = turn.steps.filter((step): step is TextStep => step.type === 'text' && step.purpose === 'progress');
+        if (!message || previous.length >= 2 || previous.some(step => step.content.trim() === message)) { return false; }
+        turn.steps.push({ type: 'text', purpose: 'progress', id: `step-${turn.steps.length + 1}`,
+          timestamp: event.timestamp, content: message, role: 'assistant' });
+        return true;
+      }
       case 'llm:stream': {
         if (event.parentAgentId) { return false; }
         const chunk = event.data.chunk;
@@ -352,6 +370,8 @@ export class TurnAssembler {
           status: 'pending',
           ...(startMeta ? {
             metadata: {
+              mcpServerId: startMeta.mcpServerId,
+              mcpOperation: startMeta.mcpOperation,
               filePath: startMeta.filePath,
               summary: startMeta.summary,
               uiHint: startMeta.uiHint,
@@ -558,12 +578,12 @@ export class TurnAssembler {
    * After a tool:start step is pushed, flush any buffered results for it.
    */
   private flushOrphanedToolResults(turn: Turn, turnId: string, step: ToolUseStep): void {
-    // Try lookup by toolCallId first, then fall back to toolName
+    // Name matching is reserved for events without an invocation ID.
     const keyById = step.toolCallId ? `${turnId}:id:${step.toolCallId}` : null;
     const keyByName = `${turnId}:name:${step.toolName}`;
 
     const pendingById = keyById ? this.orphanedToolResults.get(keyById) : undefined;
-    const pendingByName = this.orphanedToolResults.get(keyByName);
+    const pendingByName = step.toolCallId ? undefined : this.orphanedToolResults.get(keyByName);
 
     const pending = pendingById ?? pendingByName;
     const usedKey = pendingById ? keyById! : keyByName;
@@ -596,6 +616,8 @@ export class TurnAssembler {
     const m = event.data?.metadata;
     if (m) {
       step.metadata = {
+        mcpServerId: step.metadata?.mcpServerId,
+        mcpOperation: step.metadata?.mcpOperation,
         filePath: m.filePath,
         fileContent: m.fileContent,
         diff: m.diff,

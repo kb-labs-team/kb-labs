@@ -1,5 +1,46 @@
 # Product decisions log
 
+## 2026-12-17
+
+### MCP activity shows the operation and server
+
+Studio shows the operation, server and a short result preview in the chat.
+The technical details keep the original tool name and output for debugging.
+Generated identifiers still route calls to the correct server.
+See [S-364.39](../qa/scenarios/S-364-studio-agent-chats.md).
+
+### Chat commands share one registry
+
+Studio and the agent CLI use the same command descriptions and project aliases.
+The composer keeps model and access visible. New chats choose a workspace once.
+An isolated chat stays in that worktree for plans, queued tasks and follow-ups.
+If the worktree is unavailable, execution stops. Context compaction requires
+review before it changes future context. See [S-364](../qa/scenarios/S-364-studio-agent-chats.md).
+
+### Activity links can open external business resources
+
+Studio opens authorized same-origin Activity links directly. For another
+origin, Studio shows the normalized host and full destination URL and waits
+for explicit confirmation each time. Only HTTP and HTTPS links without
+embedded credentials are eligible. See [S-354](../qa/scenarios/S-354-activity-center.md).
+
+### Agent approvals apply to one operation or an exact project command
+
+Studio defaults to Ask. A permitted write or shell command waits for a decision.
+A user can save an eligible routine command for the project in the approval
+prompt or under Agent settings → Command permissions. The same command in the
+same directory can run across chats until revoked. The model selector is
+independent of tool access. Auto uses rules first and a structured risk
+assessment for operations that need review. Full access retains hard restrictions.
+
+In secured mode, operator decisions require a verified browser session with
+answer permission. In local mode, the operator uses same-origin Studio on the
+loopback Gateway. Local mode assumes a trusted machine. Local operator access
+does not establish human identity for human-only Activity requests.
+
+See [S-369](../qa/scenarios/S-369-agent-tool-policy.md) and
+[S-364](../qa/scenarios/S-364-studio-agent-chats.md).
+
 ## 2026-12-13
 
 ### Marketplace defaults are separate release artifacts

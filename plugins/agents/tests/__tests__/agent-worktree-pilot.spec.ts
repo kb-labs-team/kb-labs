@@ -10,8 +10,10 @@ vi.mock('@kb-labs/sdk', async importOriginal => {
   return {
     ...actual,
     useLLM: ({ tier }: { tier?: string }) => ({
-      complete: async () => ({ content: '{"risk":"low"}', usage: { promptTokens: 1, completionTokens: 1 } }),
-      chatWithTools: tier === 'small' ? undefined : async () => {
+      chatWithTools: tier === 'small' ? async () => ({
+        content: '', usage: { promptTokens: 1, completionTokens: 1 },
+        toolCalls: [{ id: 'risk', name: 'assess_tool_risk', input: { risk: 'low' } }],
+      }) : async () => {
         const call = script.calls.shift();
         if (!call) { throw new Error('Unexpected model call'); }
         return { content: '', usage: { promptTokens: 1, completionTokens: 1 },
@@ -82,6 +84,9 @@ describe('isolated agent pilot', () => {
       baseCommit: git('rev-parse', 'HEAD'), changedFiles: ['value.json'], diff: expect.stringContaining('+{"value":2}'),
     });
     const toolResults = events.filter(event => event.type === 'tool:end');
-    expect(toolResults.some(event => JSON.stringify(event.data).includes('NON_ZERO_EXIT'))).toBe(true);
+    expect(toolResults).toContainEqual(expect.objectContaining({ data: expect.objectContaining({
+      toolName: 'shell_exec', success: false, metadata: expect.objectContaining({ errorCode: 'NON_ZERO_EXIT', exitCode: 1 }),
+      output: expect.stringMatching(/exit 1.*AssertionError/i),
+    }) }));
   }, 30_000);
 });

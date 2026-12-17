@@ -20,6 +20,7 @@ import { createToolRegistry } from '../../tools/index.js';
 import type { AgentConfig, ModeConfig, AgentMode, AgentEvent, AgentsPluginConfig, KernelState, DetailedTraceEntry } from '../../contracts/index.js';
 import type { TaskPlan } from '../../contracts/index.js';
 import { promises as fs } from 'node:fs';
+import { projectToolApprovals } from '../../core/tools/project-tool-approvals.js';
 import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
 import { createAgentActivityPublisher } from '../../activity/agent-activity.js';
 import { validateEffort } from '../../rest/model-capabilities.js';
@@ -89,8 +90,8 @@ export default defineCommand({
         ? (input as { flags: RunInput }).flags
         : input;
 
-      let {
-        task,
+      let { task, mode = 'execute' } = flags;
+      const {
         workingDir = ctx.cwd || process.cwd(),
         maxIterations = 200,
         temperature = 0.1,
@@ -100,7 +101,6 @@ export default defineCommand({
         sessionId,
         tier = 'medium',
         'reasoning-effort': requestedEffort = 'default',
-        mode = 'execute',
         'tool-policy': toolPolicy = 'auto',
         complexity,
         files,
@@ -439,6 +439,7 @@ export default defineCommand({
         };
 
         // Create agent config with event callback
+        const approvals = projectToolApprovals(ctx);
         const config: AgentConfig = {
           workingDir,
           maxIterations,
@@ -450,8 +451,17 @@ export default defineCommand({
           tokenBudget: effectiveBudget,
           toolPolicy: {
             mode: toolPolicy,
+            isApproved: approvals.allows,
             confirm: createToolConfirmation(activity, () => activityPublisher!.getRootId(), {
-              projectId: ctx.projectId ?? workingDir, runId,
+              projectId: ctx.projectId ?? workingDir, runId, approvals, projectRoot: ctx.cwd,
+            }, (interaction, pending) => {
+              compositeEventCallback({
+                type: 'tool:confirmation', runId, sessionId: effectiveSessionId,
+                timestamp: new Date().toISOString(), data: { interaction, pending },
+              });
+              if (pending && !jsonOutput && !quiet) {
+                ctx.ui?.info?.(`${interaction.prompt} Answer in Studio → Activity within 60 seconds.`);
+              }
             }),
           },
           mode: modeConfig,

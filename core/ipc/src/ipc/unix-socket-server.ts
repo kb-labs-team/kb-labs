@@ -119,8 +119,9 @@ export class UnixSocketServer {
 
     let buffer = '';
 
-    socket.on('data', (data) => {
-      buffer += data.toString('utf8');
+    socket.setEncoding('utf8');
+    socket.on('data', (data: string) => {
+      buffer += data;
 
       // Process all complete messages (newline-delimited)
       let newlineIndex: number;

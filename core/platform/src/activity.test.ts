@@ -177,3 +177,22 @@ describe('Activity service', () => {
   });
 
 });
+
+// case: S-369.11
+it('separates local operator decisions from human-only approvals and ordinary machine requests', async () => {
+  const service = new ActivityService(new InMemoryDocumentDatabase());
+  const root = await create(service);
+  const operator: ActivityContext = { ...context, localOperator: true };
+  for (const humanOnly of [false, true]) {
+    const request = await service.execute(context, 'activity.interaction.open', {
+      activityId: root.id, kind: 'acknowledgement', prompt: 'Approve', inputSchema: { type: 'boolean' },
+      humanOnly, operatorOnly: true, requestKey: 'open-' + humanOnly,
+    });
+    const answer = { id: request.id, expectedVersion: 1, answer: true, requestKey: 'decision-' + humanOnly };
+    await expect(service.execute(context, 'activity.interaction.answer', answer)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect((await service.execute(operator, 'activity.read', { id: request.id })).interactionAction?.enabled).toBe(!humanOnly);
+    const result = service.execute(operator, 'activity.interaction.answer', answer);
+    if (humanOnly) { await expect(result).rejects.toMatchObject({ code: 'FORBIDDEN' }); }
+    else { await expect(result).resolves.toMatchObject({ interactionId: request.id }); }
+  }
+});

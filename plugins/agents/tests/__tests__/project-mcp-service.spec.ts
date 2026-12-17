@@ -6,6 +6,8 @@ import { ProjectMcpService } from '../../src/mcp/project-service.js';
 import { createToolRegistry } from '../../src/tools/index.js';
 import { deserialize, serialize } from '@kb-labs/core-platform/serializable';
 import { ToolManager } from '../../src/core/tools/tool-manager.js';
+import { ToolCatalog } from '../../src/core/tools/tool-catalog.js';
+import { resolveBuiltinMcpEndpoint } from '../../src/mcp/builtin-endpoint.js';
 import { authorizeTool } from '../../src/core/tools/tool-authority.js';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -27,6 +29,50 @@ const config = { id: 'example', name: 'Example', transport: 'stdio' as const,
   command: 'node', args: ['server.js'], enabled: true, allowedTools: ['read'] };
 
 describe('project MCP settings', () => {
+  // case: S-374.8
+  it('resolves only the credential-free canonical project MCP endpoint to the live gateway', () => {
+    const original = 'http://127.0.0.1:4020/api/v1/projects/prj_test/mcp';
+    const server = { id: 'kb-labs', url: original };
+    expect(resolveBuiltinMcpEndpoint(server, 'prj_test', 'http://127.0.0.1:4000')).toBe(
+      'http://127.0.0.1:4000/api/v1/projects/prj_test/mcp');
+    expect(resolveBuiltinMcpEndpoint({ ...server, id: 'custom' }, 'prj_test', 'http://127.0.0.1:4000')).toBe(original);
+    expect(resolveBuiltinMcpEndpoint({ ...server, headerRefs: { Authorization: '${KB_MCP_TOKEN}' } }, 'prj_test', 'http://127.0.0.1:4000')).toBe(original);
+    expect(resolveBuiltinMcpEndpoint(server, 'prj_other', 'http://127.0.0.1:4000')).toBe(original);
+    for (const url of [original + '?token=x', original + '#fragment', original.replace('http:', 'https:'),
+      original.replace('127.0.0.1', 'example.test')]) {
+      expect(resolveBuiltinMcpEndpoint({ ...server, url }, 'prj_test', 'http://127.0.0.1:4000')).toBe(url);
+    }
+    expect(resolveBuiltinMcpEndpoint(server, 'prj_test', 'http://example.test')).toBe(original);
+  });
+
+  // case: S-374.8
+  it('discovers an allowed deferred tool through global search without exposing direct execution', async () => {
+    const { root, service } = await fixture();
+    const script = join(root, 'catalog.cjs');
+    const names = Array.from({ length: 40 }, (_, i) => 'workflow__workflow_runs_list_' + i);
+    await writeFile(script, `
+      const readline = require('node:readline'); const names = ${JSON.stringify(names)};
+      readline.createInterface({input: process.stdin}).on('line', line => {
+        const r = JSON.parse(line); if (r.id === undefined) return;
+        const result = r.method === 'initialize'
+          ? { protocolVersion: r.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
+          : { tools: names.map(name => ({ name, description: 'List workflow runs', inputSchema: { type: 'object', properties: {} } })) };
+        process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:r.id,result}) + '\\n');
+      });`);
+    await service.save({ ...config, command: process.execPath, args: [script], allowedTools: names.slice(0, 39) });
+    const packs = await service.activePacks();
+    try {
+      const manager = new ToolManager(); packs.forEach(pack => manager.register(pack));
+      expect(manager.getTools()).toMatchObject([
+        { mcpServerId: config.id, mcpOperation: 'search' },
+        { mcpServerId: config.id, mcpOperation: 'call' },
+      ]);
+      const catalog = new ToolCatalog(manager.getTools());
+      expect(catalog.search(names[12]!).tools).toMatchObject([{ name: names[12], via: 'mcp_example_search' }]);
+      expect(catalog.search(names[39]!).totalMatches).toBe(0);
+      expect(catalog.isActive(names[12]!)).toBe(false);
+    } finally { await Promise.all(packs.map(pack => pack.dispose())); }
+  });
   // case: S-374.6
   it('defers large catalogs and enforces the exact approved tool name on calls', async () => {
     const { root, service } = await fixture();
@@ -147,6 +193,7 @@ describe('project MCP settings', () => {
       packs.forEach(pack => manager.register(pack));
       await manager.initializeAll();
       expect(manager.getToolNames()).toEqual(['read']);
+      expect(manager.getTool('read')).toMatchObject({ mcpServerId: config.id, mcpOperation: 'direct' });
       expect(() => serialize(manager.getTools().map(tool => tool.definition))).not.toThrow();
       expect(await manager.execute('read', {})).toMatchObject({ success: true, output: 'ok' });
       await service.save({ ...config, command: process.execPath, args: [script], enabled: false });

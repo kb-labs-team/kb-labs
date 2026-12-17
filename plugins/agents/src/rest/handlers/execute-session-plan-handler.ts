@@ -14,6 +14,7 @@ import type {
   TaskSpec,
 } from '../../contracts/index.js';
 import { promises as fs } from 'node:fs';
+import { dirname, join } from 'node:path';
 import runHandler from './run-handler.js';
 import { agentSessionNotFound } from './session-errors.js';
 import { approvedExecutionTask, readPlanSpec, withPlanLock } from '../plan-revision.js';
@@ -98,7 +99,9 @@ export default defineHandler({
       await fs.writeFile(planPath, JSON.stringify(inProgressPlan, null, 2), 'utf-8');
 
       const documentService = new PlanDocumentService(workingDir);
-      const markdownPath = documentService.getPlanPath(plan);
+      const markdownPath = session.workspaceOwnerRunId
+        ? join(dirname(planPath), 'plan.md')
+        : documentService.getPlanPath(plan);
       await documentService.appendExecutionLog(
         markdownPath,
         `- ${new Date().toISOString()}: Execution started (runId: ${runResponse.runId}).`

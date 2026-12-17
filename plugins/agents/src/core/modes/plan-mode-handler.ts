@@ -138,7 +138,7 @@ export class PlanModeHandler implements ModeHandler {
           currentTask: request.task,
           allowedTools: allowedPlanTools,
           sessionMemory: createSessionMemoryBridge(
-            request.workingDir ?? config.workingDir,
+            config.sessionStorageDir ?? request.workingDir ?? config.workingDir,
             config.sessionId,
           ),
           responseRequirementsResolver: async ({ task, kernel }: {
@@ -196,7 +196,7 @@ export class PlanModeHandler implements ModeHandler {
         currentTask: task,
         allowedTools: allowedPlanTools,
         taskManager: planTaskMw,
-        sessionMemory: createSessionMemoryBridge(config.workingDir, sessionId),
+        sessionMemory: createSessionMemoryBridge(config.sessionStorageDir ?? config.workingDir, sessionId),
         responseRequirementsResolver: async ({ task: activeTask, kernel }: {
           task?: string;
           answer: string;

@@ -296,13 +296,12 @@ export function createGrepSearchTool(context: ToolContext): Tool {
         const windowSize = Math.min(2000, Math.max(500, offset + limit));
 
         const buildArgs = (literal: boolean): string[] => {
-          const args: string[] = ['-rIn'];
-          if (literal) {args.push('-F');}
-          args.push(pattern, fullPath);
+          const args: string[] = ['-rIn', literal ? '-F' : '-E'];
           args.push(...buildGrepExcludes(excludes));
           if (filePattern) {
             args.push(`--include=${filePattern}`);
           }
+          args.push('-e', pattern, '--', fullPath);
           return args;
         };
 
@@ -315,20 +314,20 @@ export function createGrepSearchTool(context: ToolContext): Tool {
             reject: false,
             timeout: SEARCH_TIMEOUT_MS,
           });
-          return { stdout: res.stdout, exitCode: res.exitCode ?? 0, stderr: res.stderr };
+          return { stdout: res.stdout, exitCode: res.exitCode ?? 2, stderr: res.stderr };
         };
 
         const initial = await runGrep(mode === 'literal');
 
-        if (initial.exitCode === 2) {
+        if (initial.exitCode > 1) {
           // exit code 2 = grep error (e.g. invalid regex)
           const looksLikeInvalidRegex = /(unbalanced|parentheses|invalid regular expression|regular expression)/i.test(initial.stderr);
-          if (looksLikeInvalidRegex && mode !== 'regex') {
+          if (looksLikeInvalidRegex && mode === 'auto') {
             // auto mode: fall back to literal
             usedLiteralFallback = true;
             const fallback = await runGrep(true);
             output = fallback.stdout;
-            if (fallback.exitCode === 2) {
+            if (fallback.exitCode > 1) {
               return toolError({
                 code: 'SEARCH_FAILED',
                 message: `Grep search failed: ${fallback.stderr}`,

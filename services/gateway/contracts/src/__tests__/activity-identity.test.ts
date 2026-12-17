@@ -19,3 +19,26 @@ describe('Activity identity', () => {
     expect(localActivityIdentity('project')).toMatchObject({ actorId: 'local-admin', permissions: ['*'] });
   });
 });
+
+it('recognizes only a verified browser user session as human', () => {
+  const auth = { type: 'user' as const, userId: 'u', namespaceId: 'tenant',
+    tier: 'free' as const, permissions: ['activity:approve'] };
+  expect(activityIdentity({ ...auth, source: 'browser-session' }, 'project')).toMatchObject({
+    actorType: 'human', permissions: ['activity.approve'],
+  });
+  expect(activityIdentity(auth, 'project').actorType).toBe('shared');
+  expect(activityIdentity({ ...auth, type: 'machine', source: 'browser-session' }, 'project').actorType).toBe('machine');
+});
+
+it('marks only the explicitly verified local operator', () => {
+  const local = { type: 'machine' as const, userId: 'local-admin', namespaceId: 'local',
+    tier: 'enterprise' as const, permissions: [] };
+  expect(activityIdentity({ ...local, source: 'local-studio' }, 'project')).toMatchObject({
+    actorType: 'machine', localOperator: true,
+  });
+  expect(activityIdentity(local, 'project')).not.toHaveProperty('localOperator');
+  expect(activityIdentity({ ...local, tokenId: 'token', source: 'local-studio' }, 'project'))
+    .not.toHaveProperty('localOperator');
+  expect(activityIdentity({ ...local, userId: 'other', source: 'local-studio' }, 'project'))
+    .not.toHaveProperty('localOperator');
+});
