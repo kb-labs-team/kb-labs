@@ -46,6 +46,7 @@
     "@kb-labs/plugin-contracts": "workspace:*",
     "@kb-labs/plugin-runtime": "workspace:*",
     "@kb-labs/llm-router": "workspace:*",
+    "@kb-labs/sdk": "workspace:*",
     "@kb-labs/shared-cli-ui": "workspace:*",
     "@kb-labs/shared-command-kit": "workspace:*",
     "ajv": "^8.17.1",
@@ -60,7 +61,6 @@
   "devDependencies": {
     "@kb-labs/devkit": "workspace:*",
     "@kb-labs/marketplace-core": "workspace:*",
-    "@kb-labs/sdk": "workspace:*",
     "@types/node": "^24.3.3",
     "esbuild": "^0.28.1",
     "eslint": "^9",

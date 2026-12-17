@@ -1010,6 +1010,9 @@ importers:
       '@kb-labs/plugin-runtime':
         specifier: workspace:*
         version: link:../../core/plugin-runtime
+      '@kb-labs/sdk':
+        specifier: workspace:*
+        version: link:../../sdk/sdk
       '@kb-labs/shared-cli-ui':
         specifier: workspace:*
         version: link:../../shared/cli-ui
@@ -1047,9 +1050,6 @@ importers:
       '@kb-labs/marketplace-core':
         specifier: workspace:*
         version: link:../../services/marketplace/core
-      '@kb-labs/sdk':
-        specifier: workspace:*
-        version: link:../../sdk/sdk
       '@types/node':
         specifier: ^24.3.3
         version: 24.12.2
