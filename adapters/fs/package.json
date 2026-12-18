@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/adapters-fs",
   "description": "Filesystem adapter implementing IStorage interface",
-  "version": "2.107.0",
+  "version": "2.121.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

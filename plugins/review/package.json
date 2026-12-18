@@ -1,6 +1,6 @@
 {
   "name": "@kb-labs/review",
-  "version": "2.120.1",
+  "version": "2.121.0",
   "description": "CLI commands and manifest for the AI code review plugin",
   "type": "module",
   "exports": {

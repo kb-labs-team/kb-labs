@@ -1,8 +1,10 @@
 {
   "name": "@kb-labs/core-registry",
   "description": "Unified entity registry for KB Labs platform — discovery, caching, validation, diagnostics",
-  "kbLabs": { "catalogRole": "owner" },
-  "version": "2.120.1",
+  "kbLabs": {
+    "catalogRole": "owner"
+  },
+  "version": "2.121.0",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",

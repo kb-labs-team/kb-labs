@@ -1,15 +1,24 @@
 {
   "name": "@kb-labs/analytics",
   "description": "Project analytics reports for KB Labs.",
-  "version": "2.120.1",
+  "version": "2.121.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
-    "./plugin-manifest": { "types": "./dist/manifest.d.ts", "import": "./dist/manifest.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./plugin-manifest": {
+      "types": "./dist/manifest.d.ts",
+      "import": "./dist/manifest.js"
+    }
   },
-  "files": ["dist", "README.md"],
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsup --config tsup.config.ts && pnpm run build:studio",
     "build:cli": "tsup --config tsup.config.ts",
@@ -41,14 +50,31 @@
     "react-router-dom": "^7.0.0"
   },
   "peerDependenciesMeta": {
-    "@ant-design/icons": { "optional": true },
-    "@tanstack/react-query": { "optional": true },
-    "antd": { "optional": true },
-    "react": { "optional": true },
-    "react-dom": { "optional": true },
-    "react-router-dom": { "optional": true }
+    "@ant-design/icons": {
+      "optional": true
+    },
+    "@tanstack/react-query": {
+      "optional": true
+    },
+    "antd": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    },
+    "react-router-dom": {
+      "optional": true
+    }
   },
-  "engines": { "node": "24.x", "pnpm": ">=9.0.0" },
-  "kb": { "manifest": "./dist/manifest.js" },
+  "engines": {
+    "node": "24.x",
+    "pnpm": ">=9.0.0"
+  },
+  "kb": {
+    "manifest": "./dist/manifest.js"
+  },
   "sideEffects": false
 }

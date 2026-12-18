@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/release",
   "description": "KB Labs Release Manager - CLI commands for release management",
-  "version": "2.120.1",
+  "version": "2.121.0",
   "type": "module",
   "author": {
     "name": "Kirill Baranov",
@@ -90,7 +90,9 @@
   },
   "kb": {
     "manifest": "./dist/manifest.js",
-    "requiredOutputs": ["./dist/workflows/templates/*.yaml"]
+    "requiredOutputs": [
+      "./dist/workflows/templates/*.yaml"
+    ]
   },
   "peerDependencies": {
     "react": "^19.0.0",

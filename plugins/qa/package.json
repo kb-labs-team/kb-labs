@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/qa",
-  "description": "CLI commands for KB Labs QA Plugin \u2014 qa:run, qa:save, qa:history, qa:trends, qa:regressions, baseline:update, baseline:status.",
-  "version": "2.120.1",
+  "description": "CLI commands for KB Labs QA Plugin — qa:run, qa:save, qa:history, qa:trends, qa:regressions, baseline:update, baseline:status.",
+  "version": "2.121.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
