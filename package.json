@@ -75,6 +75,7 @@
     "@kb-labs/adapters-service-transport-http": "workspace:*",
     "@kb-labs/adapters-sqlite": "workspace:*",
     "@kb-labs/adapters-state-broker": "workspace:*",
+    "@kb-labs/adapters-vibeproxy": "workspace:*",
     "@kb-labs/studio-app": "workspace:*",
     "@kb-labs/core-discovery": "workspace:*",
     "@kb-labs/core-platform": "workspace:*",
