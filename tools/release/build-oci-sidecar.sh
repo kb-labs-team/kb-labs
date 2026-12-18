@@ -6,6 +6,7 @@ mkdir -p .kb/release/oci-sidecar
 bash tools/release/prepare-platform-image-deploys.sh all
 while read -r image dockerfile; do
   docker buildx build --platform linux/amd64 --provenance=false \
+    --label "org.opencontainers.image.source=https://github.com/kb-labs-team/kb-labs" \
     --file "$dockerfile" --metadata-file ".kb/release/oci-sidecar/$image.metadata.json" \
     --output "type=oci,dest=.kb/release/oci-sidecar/$image.oci.tar" .
   digest="$(node -p "require('./.kb/release/oci-sidecar/$image.metadata.json')['containerimage.digest']")"
