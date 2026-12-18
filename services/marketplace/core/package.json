@@ -1,8 +1,10 @@
 {
   "name": "@kb-labs/marketplace-core",
-  "kbLabs": { "catalogRole": "writer" },
+  "kbLabs": {
+    "catalogRole": "writer"
+  },
   "description": "Marketplace service — unified install/uninstall/enable/disable for all entity types",
-  "version": "2.120.1",
+  "version": "2.121.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

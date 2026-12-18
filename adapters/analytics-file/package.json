@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/adapters-analytics-file",
   "description": "File-based analytics adapter for KB Labs platform (writes JSONL to platform state)",
-  "version": "2.120.1",
+  "version": "2.121.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

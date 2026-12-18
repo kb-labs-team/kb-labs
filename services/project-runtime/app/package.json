@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/project-runtime-app",
   "description": "Project runtime: one process per active project running the project-scoped services (rest-api, workflow daemon)",
-  "version": "2.120.1",
+  "version": "2.121.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

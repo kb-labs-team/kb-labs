@@ -1,18 +1,24 @@
 {
   "name": "@kb-labs/e2e-llm-deterministic",
-  "version": "1.0.0",
+  "version": "2.121.0",
   "description": "Deterministic LLM adapter used by installed-platform journeys",
   "type": "module",
   "main": "./index.js",
   "exports": {
     ".": "./index.js"
   },
-  "files": ["index.js", "manifest.js", "dist/manifest.json"],
+  "files": [
+    "index.js",
+    "manifest.js",
+    "dist/manifest.json"
+  ],
   "kb": {
     "adapter": {
       "manifest": "./manifest.js"
     },
-    "requiredOutputs": ["./dist/manifest.json"]
+    "requiredOutputs": [
+      "./dist/manifest.json"
+    ]
   },
   "scripts": {
     "build": "node ./build.mjs",
