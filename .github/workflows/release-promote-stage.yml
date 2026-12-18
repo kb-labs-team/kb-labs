@@ -1,0 +1,94 @@
+name: Release — promote verified RC images to stage
+run-name: stage-promotion-${{ inputs.candidate_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: Successful platform RC build run ID
+        required: true
+        type: string
+      candidate_id:
+        description: Exact platform RC candidate ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: stage-promotion-${{ inputs.candidate_id }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Verify and promote isolated stage images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      # Check the workflow revision before executing checkout code.
+      - name: Require current protected master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == kb-labs-team/kb-labs && "$GITHUB_REF" == refs/heads/master && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]]
+          gh api "repos/$GITHUB_REPOSITORY/branches/master" |
+            jq -e --arg sha "$GITHUB_SHA" '.protected == true and .commit.sha == $sha' >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - name: Build trusted verifier
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          cli/bin/node_modules/.bin/esbuild plugins/release/src/shared/candidate-bundle.ts \
+            --bundle --platform=node --target=node24 --format=esm \
+            --outfile=plugins/release/dist/shared/candidate-bundle.js
+          node --test .kb/workflows/scripts/promote-rc-stage.test.mjs
+      - name: Authenticate and verify candidate, smoke and OCI artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+        run: |
+          set -euo pipefail
+          node .kb/workflows/scripts/prepare-rc-stage.mjs "$CANDIDATE_RUN" "$CANDIDATE_ID" \
+            "$RUNNER_TEMP/rc-artifacts" "$RUNNER_TEMP/verified-rc.json"
+          oci_sha="$(jq -er '.ociArchiveDigest' "$RUNNER_TEMP/verified-rc.json")"
+          python3 tools/release/extract-stage-oci.py "$RUNNER_TEMP/rc-artifacts/oci.zip" "$oci_sha" "$RUNNER_TEMP/stage-oci"
+      - name: Promote exact digests to stage packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/stage-registry-auth.json
+        run: |
+          set -euo pipefail
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq skopeo
+          fi
+          trap 'rm -f "$REGISTRY_AUTH_FILE"' EXIT
+          printf '%s' "$GH_TOKEN" | skopeo login --authfile "$REGISTRY_AUTH_FILE" --username "$REGISTRY_USER" --password-stdin ghcr.io
+          node .kb/workflows/scripts/promote-rc-stage.mjs "$RUNNER_TEMP/verified-rc.json" \
+            "$RUNNER_TEMP/stage-oci" "$RUNNER_TEMP/stage-receipt.json"
+      - name: Upload verified stage receipt
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: stage-promotion-${{ inputs.candidate_id }}
+          path: ${{ runner.temp }}/stage-receipt.json
+          if-no-files-found: error
+          retention-days: 30

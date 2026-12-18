@@ -41,6 +41,8 @@ packages and production deployments remain unchanged until approval.
 | S-377.9 | Select the verified RC in Infra and deploy it to the isolated stage hostname, then inspect the HTTPS readiness result and deployed identity | Stage serves the selected candidate and reports its source commit and image digests. Its configuration, credentials and persistent data are separate from production. Failed verification or health checks leave production unchanged and restore the previous stage deployment when available. |
 | S-377.10 | Interrupt the local RC download and run `release-prepare-rc` with the same version, number, commit and `sourceRun` set to the original GitHub run ID | The workflow verifies the selected run and its exact platform, Marketplace and OCI artifacts without dispatching another build. Invalid runs, mismatched identities and ambiguous artifacts fail without falling back to another run or overwriting an existing candidate. |
 
+| S-377.11 | Promote a verified RC OCI sidecar to the isolated stage registry using the protected platform workflow | The workflow authenticates the successful candidate and smoke evidence before writing stage images. Each stage image has the exact tested OCI digest. Missing package grants or mismatched evidence fail without a promotion receipt. Production and stable references remain unchanged. |
+
 ## Dependencies
 
 - [S-375](S-375-platform-and-marketplace-release-boundaries.md) describes the
