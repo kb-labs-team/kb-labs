@@ -57,6 +57,9 @@ candidate if the update degrades.
 | S-284.21 | Install using a binary host that transiently times out before serving the artifact, and repeat with persistent failures | The download retries with bounded backoff and succeeds after a transient failure; persistent failure returns the download diagnostic after bounded attempts. |
 | S-284.22 | Dispatch a release candidate for commit SHA A while the workflow run is attached to commit SHA B, then inspect the reusable installer journey and its callers | The prepare, Linux journey, native macOS, and release coverage jobs all check out SHA A, so the journey code and QA claims match the candidate artifact. The release candidate caller passes its `commit_sha` as the reusable workflow ref; ordinary installer and nightly callers use their own workflow SHA. |
 
+| S-284.23 | Run the packed SDK consumer test after updating the workspace release version | The isolated consumer resolves the exact SDK version packed from the checkout and passes its build and tests without relying on a stale fixture version. |
+| S-284.24 | Run the release binary manifest preflight with a platform candidate and its matching Marketplace artifacts | Release-index preparation verifies the candidate identity and Marketplace evidence, seals the index, and reports the generated binary identities. Missing or mismatched Marketplace evidence is refused. |
+
 ## Pass criteria
 
 The candidate bundle is checked against provenance and target policy before any publish; the

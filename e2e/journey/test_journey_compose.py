@@ -45,6 +45,7 @@ class JourneyNativeLaneTests(unittest.TestCase):
                                 text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    # case: S-261.13
     def test_native_dependency_install_isolated_and_stops_its_owned_registry(self):
         with tempfile.TemporaryDirectory(prefix="journey-native-dependencies-") as temporary:
             root = Path(temporary)
@@ -86,7 +87,7 @@ server.serve_forever()
             env = isolated_environment(
                 home, bin_dir,
                 required_tools=("bash", "python3", "curl", "sed", "mktemp", "mkdir", "rm", "dirname",
-                                "kill", "sleep", "env", "ps", "lsof", "cat", "pwd"),
+                                "kill", "sleep", "env", "ps", "lsof", "cat", "pwd", "find", "chmod"),
                 overrides={"AUDIT_FILE": str(audit), "STOP_FILE": str(stopped),
                            "TMPDIR": str(root / "ambient-tmp"), "RUNNER_TEMP": str(root / "runner-temp")},
             )
