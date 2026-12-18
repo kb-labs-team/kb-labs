@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { IMAGE_NAMES } from '../../../tools/release/create-image-manifest.mjs';
-import { stagePlan, stageReceipt, copyStageImages, verifyStagePackages } from './promote-rc-stage.mjs';
+import { stagePlan, stageReceipt, copyStageImages, verifyStagePackages, verifySourceLabels, parsePackageResponse } from './promote-rc-stage.mjs';
 
 const images = Object.fromEntries(IMAGE_NAMES.map((name, i) =>
   [name, `ghcr.io/kb-labs-team/${name}@sha256:${String(i + 1).repeat(64)}`]));
@@ -46,4 +46,20 @@ test('S-377.11 requires every linked package before writing and checks raw regis
   copyStageImages(plan, (command, args) => { calls.push([command, args]); return raw; }, '/archives');
   assert.equal(calls.length, 16);
   assert.deepEqual(calls[0][1].slice(0, 3), ['copy', '--all', '--preserve-digests']);
+});
+
+test('S-377.11 bootstraps missing packages only with authenticated repository labels', () => {
+  const plan = stagePlan(evidence, '123');
+  assert.deepEqual(verifyStagePackages(plan, () => null, true), plan.map(item => item.name));
+  assert.throws(() => verifyStagePackages(plan, () => null));
+  assert.throws(() => verifyStagePackages(plan, name => ({ name, repository: { full_name: 'other/repo' } }), true));
+  const config = { config: { Labels: { 'org.opencontainers.image.source': 'https://github.com/kb-labs-team/kb-labs' } } };
+  verifySourceLabels(plan, () => JSON.stringify(config), '/archives');
+  assert.throws(() => verifySourceLabels(plan, () => JSON.stringify({ config: { Labels: {} } }), '/archives'));
+});
+
+test('S-377.11 distinguishes missing package from API errors', () => {
+  assert.equal(parsePackageResponse(1, 'HTTP/2.0 404 Not Found\r\n\r\n{}'), null);
+  assert.throws(() => parsePackageResponse(1, 'HTTP/2.0 403 Forbidden\r\n\r\n{}'));
+  assert.throws(() => parsePackageResponse(1, 'network error'));
 });

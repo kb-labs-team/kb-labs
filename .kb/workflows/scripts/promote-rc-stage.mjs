@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -53,13 +53,35 @@ export function stageReceipt(evidence, runId, plan, workflowSha) {
     marketplaceArtifactId, marketplaceArchiveDigest, ociArtifactId, ociArchiveDigest, smokeArtifactId, smokeArchiveDigest };
 }
 
-// Check every package exists and is linked to this repository before any writes.
-// The registry copy additionally enforces the token's write grant.
-export function verifyStagePackages(plan, get) {
+// A 404 may also conceal an inaccessible package. The registry enforces write
+// access, and the link is checked again after publication before issuing a receipt.
+export function parsePackageResponse(status, response) {
+  const match = /^HTTP\/[^ ]+ (\d{3})[^\r\n]*\r?\n/.exec(response);
+  if (!match) throw new Error('Package API unavailable');
+  if (status !== 0 && match[1] === '404') return null;
+  if (status !== 0 || match[1] !== '200') throw new Error('Package API failed');
+  const parts = response.split(/\r?\n\r?\n/);
+  if (parts.length !== 2) throw new Error('Invalid package API response');
+  return JSON.parse(parts[1]);
+}
+
+export function verifyStagePackages(plan, get, allowMissing = false) {
+  const missing = [];
   for (const item of plan) {
     const pkg = get('stage-' + item.name);
+    if (pkg === null && allowMissing) { missing.push(item.name); continue; }
     if (pkg?.name !== 'stage-' + item.name || pkg.repository?.full_name !== repository) {
       throw new Error('Stage package is missing or not linked to this repository: ' + item.name);
+    }
+  }
+  return missing;
+}
+
+export function verifySourceLabels(plan, run, archives) {
+  for (const item of plan) {
+    const config = JSON.parse(run('skopeo', ['inspect', '--config', 'oci-archive:' + join(archives, item.name + '.oci.tar')]));
+    if (config.config?.Labels?.['org.opencontainers.image.source'] !== 'https://github.com/' + repository) {
+      throw new Error('Authenticated image lacks repository source label: ' + item.name);
     }
   }
 }
@@ -72,7 +94,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const run = (cmd, args) => execFileSync(cmd, args, { maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
   const plan = stagePlan(evidence, process.env.GITHUB_RUN_ID);
   const receipt = stageReceipt(evidence, process.env.GITHUB_RUN_ID, plan, process.env.GITHUB_SHA);
-  verifyStagePackages(plan, name => JSON.parse(run('gh', ['api', `orgs/kb-labs-team/packages/container/${name}`])));
+  const get = name => {
+    const result = spawnSync('gh', ['api', '--include', `orgs/kb-labs-team/packages/container/${name}`], { encoding: 'utf8', maxBuffer: 1024 * 1024 });
+    return parsePackageResponse(result.status, result.stdout ?? '');
+  };
+  verifySourceLabels(plan, run, archives);
+  verifyStagePackages(plan, get, true);
   copyStageImages(plan, run, archives);
+  verifyStagePackages(plan, get);
   writeFileSync(output, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
 }
