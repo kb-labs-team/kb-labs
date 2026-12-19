@@ -228,6 +228,27 @@ describe("studio hosting enabled", () => {
     expect(response.body).not.toContain("KB Labs Studio");
   });
 
+  it("serves the Studio SPA for /observability/logs while keeping Gateway observability probes reserved", async () => {
+    const app = await studioApp();
+    const logs = await app.inject({
+      method: "GET",
+      url: "/observability/logs?projectId=project-a&mode=history",
+    });
+    expect(logs.statusCode).toBe(200);
+    expect(logs.headers["content-type"]).toContain("text/html");
+    expect(logs.body).toContain("__KB_STUDIO_CONFIG__");
+
+    for (const probePath of ["/observability/health", "/observability/describe"]) {
+      const probe = await app.inject({ method: "GET", url: probePath });
+      expect(probe.statusCode, probePath).toBe(401);
+      expect(probe.body, probePath).not.toContain("__KB_STUDIO_CONFIG__");
+    }
+
+    const trailing = await app.inject({ method: "GET", url: "/observability/health/" });
+    expect(trailing.statusCode).not.toBe(200);
+    expect(trailing.body).not.toContain("__KB_STUDIO_CONFIG__");
+  });
+
   it("serves the SPA shell without credentials while auth is enforced", async () => {
     const app = await studioApp();
     const res = await app.inject({ method: "GET", url: "/login" });

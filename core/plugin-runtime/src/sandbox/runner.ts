@@ -12,6 +12,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createSensitiveStreamCapture, createSensitiveTextStream, getRequestSensitiveValues, SerializedErrorEnvelopeError } from '@kb-labs/core-platform';
 import type { ErrorEnvelope, SerializedError } from '@kb-labs/core-platform';
 import type { IPlatformAdapters } from '@kb-labs/core-platform';
@@ -154,9 +155,12 @@ export async function runInProcess<T = unknown>(
       installPlatformResolveHook({ platformRoot, anchors: [import.meta.url] });
     }
 
-    // Import and execute handler
+    // Import and execute handler. In-process mode shares Node's ESM cache
+    // across invocations, so append a file stat version query when the target
+    // is a local file to pick up rebuilt plugins without leaking entries while
+    // the file is unchanged.
     const [modulePath = handlerPath, exportName] = handlerPath.split('#', 2);
-    const handlerModule = await import(modulePath);
+    const handlerModule = await import(resolveInProcessImportSpecifier(modulePath));
     const handler = exportName ? handlerModule[exportName] : handlerModule.default ?? handlerModule;
 
     if (typeof handler.execute !== 'function') {
@@ -198,6 +202,29 @@ export async function runInProcess<T = unknown>(
 
     // Execute cleanups
     await executeCleanup(cleanupStack, platform.logger);
+  }
+}
+
+/**
+ * Append an mtime+size query string for local file modules so rebuilt handlers
+ * are reloaded in-process while unchanged modules keep reusing the ESM cache.
+ */
+function resolveInProcessImportSpecifier(modulePath: string): string {
+  try {
+    const filePath = modulePath.startsWith('file://')
+      ? fileURLToPath(modulePath)
+      : path.isAbsolute(modulePath)
+        ? modulePath
+        : undefined;
+    if (!filePath) {
+      return modulePath;
+    }
+    const stat = fs.statSync(filePath);
+    const url = modulePath.startsWith('file://') ? new URL(modulePath) : pathToFileURL(filePath);
+    url.searchParams.set('kb_v', `${stat.mtimeMs}-${stat.size}`);
+    return url.href;
+  } catch {
+    return modulePath;
   }
 }
 

@@ -34,6 +34,10 @@ class WorkflowJourneyTests(unittest.TestCase):
     def test_s351_input_log_check_requires_the_step_output_marker(self):
         self.assertTrue(workflow_steps._workflow_input_marker_present(
             "journey-input=hello\n", "hello"))
+        self.assertTrue(workflow_steps._workflow_input_marker_present(
+            "[2026-12-19T11:00:00Z] [info] journey-input=hello\n", "hello"))
+        self.assertTrue(workflow_steps._workflow_input_marker_present(
+            "[smoke]journey-input=hello\n", "hello"))
         for unrelated in ("journey-hello\n", "other hello-workflow\n", "journey-input=hello-world\n"):
             with self.subTest(logs=unrelated):
                 self.assertFalse(workflow_steps._workflow_input_marker_present(unrelated, "hello"))
@@ -563,7 +567,7 @@ class WorkflowJourneyTests(unittest.TestCase):
             if args == ["registry", "commands", "--json"]:
                 return CompletedProcess(args, 0, json.dumps(real_listing))
             if args == ["auth", "status", "--json"]:
-                return CompletedProcess(args, 0, json.dumps({"ok": True, "data": {"authenticated": False, "session": {"authenticated": False}}}))
+                return CompletedProcess(args, 0, json.dumps({"ok": True, "data": {"authenticated": False, "sessions": [{"authenticated": False}]}}))
             if args in (["auth", "login", "--help"], ["version"], ["health", "--json"]):
                 return CompletedProcess(args, 0, json.dumps({"ok": True}))
             if is_session_command:

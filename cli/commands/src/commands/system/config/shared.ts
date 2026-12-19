@@ -15,10 +15,12 @@ import {
   resolveUserConfigFile,
 } from '@kb-labs/core-config';
 import { createProjectRegistry } from '@kb-labs/core-project-registry';
-import { loadPlatformConfig, requireProjectContext } from '@kb-labs/core-runtime';
+import { openCatalog } from '@kb-labs/core-registry';
+import { loadPlatformConfig, requireProjectContext, resolvePlatformVersion } from '@kb-labs/core-runtime';
 import { resolveProjectRoot, resolveRoots } from '@kb-labs/core-workspace';
 import type { ConfigLayerFile } from '@kb-labs/core-config';
 import type { LoadPlatformConfigResult } from '@kb-labs/core-runtime';
+import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
 import { throwSystemCataloguedFailure } from '@kb-labs/shared-command-kit';
 
 export const CONFIG_SCOPES = ['platform', 'project'] as const;
@@ -82,14 +84,44 @@ export async function userConfigFileForScope(roots: ConfigRoots, scope: ConfigSc
 /** Load an inline JSON Schema declared by the installed plugin for this setting section. */
 export async function pluginSettingsSchemaFor(
   configSection: string,
-): Promise<{ schema: unknown; packageRoot: string } | undefined> {
-  const catalog = requireResolvedCatalog();
-  const discovered = catalog.discovery();
-  const manifest = [...discovered.manifests.values()].find((candidate) => candidate.configSection === configSection);
-  if (!manifest?.settings) {return undefined;}
-  const plugin = discovered.plugins.find(({ id }) => id === manifest.id);
-  if (!plugin) {return undefined;}
-  return { schema: manifest.settings.schema, packageRoot: plugin.packageRoot };
+  options: {
+    platformRoot?: string;
+    resolvePlatformVersion?: () => Promise<string>;
+  } = {},
+): Promise<{ schema: unknown; packageRoot: string; defaults?: Record<string, unknown> } | undefined> {
+  const findInCatalog = (target: IEntityRegistry) => {
+    const discovered = target.discovery();
+    const manifest = [...discovered.manifests.values()].find((candidate) => candidate.configSection === configSection);
+    if (!manifest?.settings) {return undefined;}
+    const plugin = discovered.plugins.find(({ id }) => id === manifest.id);
+    if (!plugin) {return undefined;}
+    const defaults = manifest.settings.defaults && typeof manifest.settings.defaults === 'object' && !Array.isArray(manifest.settings.defaults)
+      ? manifest.settings.defaults as Record<string, unknown>
+      : undefined;
+    return { schema: manifest.settings.schema, packageRoot: plugin.packageRoot, ...(defaults ? { defaults } : {}) };
+  };
+  const primary = findInCatalog(requireResolvedCatalog());
+  if (primary) {return primary;}
+  if (!options.platformRoot) {return undefined;}
+  const { projects } = await createProjectRegistry().list();
+  const resolveVersion = options.resolvePlatformVersion
+    ?? (() => resolvePlatformVersion(options.platformRoot!, { sameLocation: false }));
+  for (const { project } of projects) {
+    let projectCatalog: IEntityRegistry | undefined;
+    try {
+      projectCatalog = await openCatalog(
+        { platformRoot: options.platformRoot, projectRoot: project.path },
+        { persistSnapshot: false, resolvePlatformVersion: resolveVersion },
+      );
+      const match = findInCatalog(projectCatalog);
+      if (match) {return match;}
+    } catch {
+      // Skip inaccessible or broken project directories while searching registered projects.
+    } finally {
+      await projectCatalog?.dispose();
+    }
+  }
+  return undefined;
 }
 
 export function manifestSettingsLayers(result: LoadPlatformConfigResult): ConfigLayerFile[] {

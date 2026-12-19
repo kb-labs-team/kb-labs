@@ -218,7 +218,10 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
     message = err.message;
     hint = err instanceof PackageClassificationError ? err.hint : undefined;
   } else if (err instanceof PlatformArtifactPinsError) {
-    diagnostic = { code: 'KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING', details: {} };
+    diagnostic = {
+      code: 'KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING',
+      details: { platformRoot: err.platformRoot, package: err.packageId, version: err.version },
+    };
     message = err.message;
     hint = err.hint;
   } else if (err instanceof PackageMetadataError) {

@@ -1177,7 +1177,9 @@
         "diagnosticPath",
         "logPath",
         "packageManagerExitCode",
-        "packageManagerStderrTail"
+        "packageManagerStderrTail",
+        "path",
+        "reason"
       ],
       "httpStatus": 500
     },
@@ -1249,6 +1251,7 @@
       "structuredDetailFields": [
         "id",
         "kind",
+        "policy",
         "requiredRange",
         "selectedVersion",
         "target"
@@ -1901,7 +1904,7 @@
       "retryable": false,
       "processExitClass": "operation-failure",
       "message": "The installed platform is missing kb-create's sealed artifact overrides. No package was installed.",
-      "hint": "Restore the sealed artifact overrides with kb-create update, then retry the exact install command shown by the Marketplace refusal."
+      "hint": "Run \"kb-create update --platform-root {platformRoot}\" and retry \"kb marketplace install {package}@{version} --scope platform\"."
     },
     {
       "code": "KB_MARKETPLACE_REGISTRY_INTEGRITY",

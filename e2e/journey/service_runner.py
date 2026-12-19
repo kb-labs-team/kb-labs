@@ -5,7 +5,7 @@ from __future__ import annotations
 from mcp_tool_names import DEFAULT_ENABLED_SERVICES, commit_tool, service_family_tool_names, service_tool_names
 
 from kb_invocation import kb_command
-from installed_fixture import active_platform_root, layout_relative, layout_value
+from installed_fixture import active_platform_root, installed_path, layout_relative, layout_value
 from journey_values import MissingJourneyState, journey_value
 
 from project_service_path import project_service_path
@@ -1545,8 +1545,17 @@ def _project_registry_environment(env: dict[str, str]) -> dict[str, str]:
     # reads the ordinary runtime variables, so bridge them for those flows only.
     project_env = env.copy()
     journey_platform_root = project_env.get("KB_JOURNEY_PLATFORM_ROOT")
-    if journey_platform_root and not project_env.get("KB_PLATFORM_ROOT"):
-        project_env["KB_PLATFORM_ROOT"] = journey_platform_root
+    if journey_platform_root:
+        platform_root = Path(journey_platform_root)
+        has_v2_layout = installed_path(platform_root, "currentLink").is_symlink()
+        if not project_env.get("KB_PLATFORM_ROOT"):
+            project_env["KB_PLATFORM_ROOT"] = (
+                str(active_platform_root(platform_root)) if has_v2_layout else journey_platform_root
+            )
+        if not project_env.get("KB_HOME") and has_v2_layout:
+            project_env["KB_HOME"] = str(
+                installed_path(platform_root, "sharedStateDirectory", layout_value("kbHomeDirectory"))
+            )
     if not project_env.get("KB_HOME") and project_env.get("HOME"):
         project_env["KB_HOME"] = str(Path(project_env["HOME"]) / ".kb")
     return project_env
@@ -1567,7 +1576,7 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
         "unexpected CLI error trail",
         "unexpected-error-trail",
         "cli",
-        lambda: run_unexpected_error_steps(journey, mode=journey.mode, env=env),
+        lambda: run_unexpected_error_steps(journey, mode=journey.mode, env=env, project_root=project_root),
         cases=["S-203.26", "S-270.1", "S-270.2", "S-270.3", "S-270.5"],
         record_empty_success=False,
     )
@@ -1615,7 +1624,7 @@ def _run_installed_flows(journey: Journey, project_root: str, registry: str, gra
         run_worktree_steps(journey, Path.home() / ".local/bin/kb",
                            platform_root=str(active_platform_root(Path(journey_value("KB_JOURNEY_PLATFORM_ROOT", required=True)))),
                            mode=journey.mode, registry=registry, env=env)
-        run_mcp_project_identity_step(journey, resource_root())
+        run_mcp_project_identity_step(journey, Path(journey_value("KB_JOURNEY_WORKSPACE_ROOT", resource_root())))
 
     graph.flow("worktree workflow identity flow", "worktree", "workflow",
                run_worktree_identity_flows,

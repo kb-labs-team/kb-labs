@@ -88,6 +88,13 @@ const RETRY_BASE_DELAYS_MS = [10_000, 20_000, 40_000, 80_000, 160_000] as const;
 const RETRYABLE_PATTERNS = [
   'E429',
   '429 Too Many Requests',
+  'E500',
+  'E502',
+  'E503',
+  'E504',
+  '502 Bad Gateway',
+  '503 Service Unavailable',
+  '504 Gateway Timeout',
   'ECONNRESET',
   'ETIMEDOUT',
   'ECONNREFUSED',
@@ -97,6 +104,8 @@ const RETRYABLE_PATTERNS = [
   'network timeout',
   'read ECONNRESET',
 ];
+
+const PUBLISH_TIMEOUT_MS = 120_000;
 
 const DEFAULT_PUBLISH_REGISTRY = 'https://npm.kblabs.ru';
 
@@ -187,9 +196,11 @@ function spawnPublish(options: {
   tag?: string;
   access?: string;
   registry?: string;
+  timeoutMs?: number;
 }): Promise<void> {
   const { packagePath, tarballPath, packageManager, token, otp, dryRun, tag, access } = options;
   const registry = options.registry ?? DEFAULT_PUBLISH_REGISTRY;
+  const timeoutMs = options.timeoutMs ?? PUBLISH_TIMEOUT_MS;
 
   return new Promise((resolve, reject) => {
     const args = ['publish', '--no-update-notifier'];
@@ -242,11 +253,32 @@ function spawnPublish(options: {
 
     let stdout = '';
     let stderr = '';
+    let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const clearTimers = () => {
+      clearTimeout(timeoutTimer);
+      if (killTimer) { clearTimeout(killTimer); }
+    };
+
+    const timeoutTimer = setTimeout(() => {
+      if (settled) { return; }
+      settled = true;
+      child.kill('SIGTERM');
+      killTimer = setTimeout(() => { child.kill('SIGKILL'); }, 5_000);
+      killTimer.unref();
+      cleanup();
+      reject(new Error(`${packageManager} publish timed out after ${timeoutMs}ms (ETIMEDOUT)`));
+    }, timeoutMs);
+    timeoutTimer.unref();
 
     child.stdout?.on('data', (d: Buffer) => { stdout += d.toString(); });
     child.stderr?.on('data', (d: Buffer) => { stderr += d.toString(); });
 
     child.on('close', (code: number | null) => {
+      clearTimers();
+      if (settled) { return; }
+      settled = true;
       cleanup();
       if (code === 0) {
         resolve();
@@ -256,6 +288,9 @@ function spawnPublish(options: {
     });
 
     child.on('error', (err: Error) => {
+      clearTimers();
+      if (settled) { return; }
+      settled = true;
       cleanup();
       reject(err);
     });

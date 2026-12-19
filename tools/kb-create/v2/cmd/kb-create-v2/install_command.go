@@ -301,7 +301,7 @@ func installJSON(ctx context.Context, input installCommandInput, deps commandDep
 		return finishInstallStreamFailure(writer, failure)
 	}
 	resolved, failure := resolvePlan(planInput{Operation: "install", Index: input.Index, RequestFile: input.RequestFile, Direct: input.Direct,
-		ScenarioID: input.ScenarioID, Answers: input.Answers, Resume: input.Resume, Executable: input.Executable,
+		ScenarioID: input.ScenarioID, Answers: input.Answers, SecretEnv: input.SecretEnv, Resume: input.Resume, Executable: input.Executable,
 		KnownGateways: knownGatewayRoots(input.Executable), Arguments: input.Arguments})
 	if failure != nil {
 		return finishInstallStreamFailure(writer, failure)

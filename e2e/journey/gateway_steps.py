@@ -294,8 +294,17 @@ def _run_llm_provider_steps(journey: Journey, *, project_id: str, project_root: 
                        "platform.adapterOptions.llm.apiKey", "${OPENAI_API_KEY}", "--json"]), "S-017.2", runner)
     project_config = Path(project_root) / ".kb" / "kb.config.jsonc"
     project_config_before = project_config.read_bytes() if project_config.is_file() else None
+    target_base_url = f"{mock_base}/v1"
+    current_base = cli(kb_command([ "config", "get", "platform.adapterOptions.llm.baseURL", "--json"]), "S-017.2", runner)
+    try:
+        current_base_value = _json_object(current_base).get("value")
+    except ValueError:
+        current_base_value = None
+    if current_base_value == target_base_url:
+        cli(kb_command([ "config", "set", "--scope", "platform",
+                        "platform.adapterOptions.llm.baseURL", f"{mock_base}/reset", "--json"]), "S-017.2", runner)
     openai_base = cli(kb_command([ "config", "set", "--scope", "platform",
-                        "platform.adapterOptions.llm.baseURL", f"{mock_base}/v1", "--json"]), "S-017.2", runner)
+                        "platform.adapterOptions.llm.baseURL", target_base_url, "--json"]), "S-017.2", runner)
     base_result_error = None
     try:
         base_result = _json_object(openai_base)

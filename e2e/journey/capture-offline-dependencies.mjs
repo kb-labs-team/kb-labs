@@ -23,36 +23,73 @@ export function lockedExternalPackages(lock) {
 
 export async function captureOfflineDependencies(lockPath, output, fetchImpl = fetch, options = {}) {
   const limits = { concurrency: 4, maxTotalBytes: 4 * 1024 ** 3, reserveBytes: 2 * 1024 ** 3,
-    maxMetadataBytes: 128 * 1024 ** 2, maxTarballBytes: 256 * 1024 ** 2, timeoutMs: 30000, ...options };
+    maxMetadataBytes: 128 * 1024 ** 2, maxTarballBytes: 256 * 1024 ** 2, timeoutMs: 30000,
+    maxAttempts: 3, retryBaseDelayMs: 500, ...options };
   if (!Number.isInteger(limits.concurrency) || limits.concurrency < 1 || limits.concurrency > 16)
     throw new Error('Invalid capture concurrency');
   const lockBytes = await readFile(lockPath);
   const packages = lockedExternalPackages(load(lockBytes.toString()));
   await mkdir(output, { recursive: false, mode: 0o700 });
   const disk = await statfs(output);
-  if (Number(disk.bavail) * Number(disk.bsize) < limits.reserveBytes + limits.maxTotalBytes)
-    throw new Error('Insufficient free space for capture quota');
+  const availableBytes = Number(disk.bavail) * Number(disk.bsize);
+  const requiredBytes = limits.reserveBytes + limits.maxTotalBytes;
+  if (availableBytes < requiredBytes) {
+    const toMiB = bytes => (bytes / (1024 ** 2)).toFixed(1);
+    throw new Error(`Insufficient free space for capture quota (available: ${toMiB(availableBytes)} MiB, required: ${toMiB(requiredBytes)} MiB)`);
+  }
   const controller = new AbortController();
   let total = 0, next = 0;
   const rows = new Array(packages.length);
+  const packuments = new Map();
   async function request(url, maxBytes) {
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(limits.timeoutMs)]);
-    const response = await fetchImpl(url, { redirect: 'error', signal });
-    if (!response.ok || !response.body) throw new Error('Registry request failed');
-    const chunks = [];
-    let size = 0;
-    for await (const chunk of response.body) {
-      size += chunk.length;
-      if (size > maxBytes) { controller.abort(); throw new Error('Response exceeds capture quota'); }
-      chunks.push(Buffer.from(chunk));
+    for (let attempt = 1; attempt <= limits.maxAttempts; attempt += 1) {
+      if (controller.signal.aborted) throw controller.signal.reason ?? new Error('Capture aborted');
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(limits.timeoutMs)]);
+        const response = await fetchImpl(url, { redirect: 'error', signal });
+        if (!response.ok) {
+          const status = response.status;
+          const retryable = status === 429 || (status >= 500 && status < 600);
+          throw Object.assign(new Error(`Registry request failed (HTTP ${status ?? 'unknown'})`), { retryable });
+        }
+        if (!response.body) {
+          throw Object.assign(new Error('Registry request failed: empty response body'), { retryable: false });
+        }
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of response.body) {
+          size += chunk.length;
+          if (size > maxBytes) {
+            const quotaError = Object.assign(new Error('Response exceeds capture quota'), { retryable: false });
+            controller.abort(quotaError);
+            throw quotaError;
+          }
+          chunks.push(Buffer.from(chunk));
+        }
+        return Buffer.concat(chunks);
+      } catch (error) {
+        if (controller.signal.aborted || error?.retryable === false || attempt >= limits.maxAttempts) {
+          throw error;
+        }
+        const delayMs = limits.retryBaseDelayMs * (2 ** (attempt - 1));
+        if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
     }
-    return Buffer.concat(chunks);
+  }
+  function fetchPackument(name) {
+    let pending = packuments.get(name);
+    if (!pending) {
+      pending = request('https://registry.npmjs.org/' + encodeURIComponent(name), limits.maxMetadataBytes)
+        .then(buffer => JSON.parse(buffer.toString()));
+      packuments.set(name, pending);
+    }
+    return pending;
   }
   async function worker() {
     while (next < packages.length) {
       const index = next++;
       const { name, version, integrity } = packages[index];
-      const metadata = JSON.parse((await request('https://registry.npmjs.org/' + encodeURIComponent(name), limits.maxMetadataBytes)).toString());
+      const metadata = await fetchPackument(name);
       const record = metadata.versions?.[version];
       const publishedAt = metadata.time?.[version];
       if (record?.name !== name || record?.version !== version || record.dist?.integrity !== integrity ||

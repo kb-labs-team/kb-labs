@@ -198,9 +198,9 @@ export interface ShellOutput {
 
 function shellCommandFailure(output: ShellOutput, signal?: string): Record<string, unknown> {
   const terminated = signal !== undefined;
-  const { exitCode } = output;
+  const { exitCode, ...restOutput } = output;
   return {
-    ...output,
+    ...(terminated ? restOutput : output),
     ok: false,
     error: {
       code: terminated ? 'WORKFLOW_SHELL_PROCESS_TERMINATED' : 'WORKFLOW_SHELL_COMMAND_FAILED',

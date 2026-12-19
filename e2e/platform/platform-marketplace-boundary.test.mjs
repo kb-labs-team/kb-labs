@@ -48,8 +48,8 @@ test('Marketplace transport adapter declares the typed shared transport entry', 
   const sharedHttp = JSON.parse(readFileSync(join(sharedHttpPath, 'package.json'), 'utf8'));
   const adapterTransport = readFileSync(join(adapterPath, 'src/transport.ts'), 'utf8');
 
-  assert.equal(adapter.dependencies?.['@kb-labs/shared-http'], 'workspace:*',
-    'publishing must preserve a versioned package dependency for the transport implementation');
+  assert.equal(adapter.peerDependencies?.['@kb-labs/shared-http'], 'workspace:*',
+    'publishing must preserve a versioned peer dependency for the platform-provided transport implementation');
   assert.deepEqual(sharedHttp.exports?.['./service-transport'], {
     types: './dist/service-transport.d.ts',
     import: './dist/service-transport.js',

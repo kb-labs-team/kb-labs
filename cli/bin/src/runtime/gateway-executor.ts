@@ -38,13 +38,17 @@ export function pluginCommandUnavailable(commandPath: string): ErrorEnvelopeErro
  * Try to resolve a Gateway transport.
  * Returns null if no Gateway is available (fall back to local execution).
  */
-export async function tryResolveGateway(gatewayUrl: string): Promise<IGatewayClient> {
-  return resolveTransport(gatewayUrl);
+export async function tryResolveGateway(gatewayUrl: string, platformRoot?: string): Promise<IGatewayClient> {
+  return resolveTransport(gatewayUrl, platformRoot);
 }
 
 /** Verified installed local hosts use their authenticated Gateway, never the Workspace Agent socket. */
-export function resolveProjectRuntimeGateway(gatewayUrl: string): IGatewayClient {
-  return new HttpSseGatewayTransport({ gatewayUrl, credentialKind: 'either' });
+export function resolveProjectRuntimeGateway(gatewayUrl: string, platformRoot?: string): IGatewayClient {
+  return new HttpSseGatewayTransport({
+    gatewayUrl,
+    credentialKind: 'either',
+    ...(platformRoot ? { platformRoot } : {}),
+  });
 }
 
 /**
@@ -94,7 +98,7 @@ export async function executeViaGateway(
   const onSigint = () => {
     if (!cancelled && (projectId || executionId)) {
       cancelled = true;
-      const cancellationId = projectId && !executionId ? projectRequest.requestId : executionId;
+      const cancellationId = projectId ? projectRequest.requestId : executionId;
       if (cancellationId) { void client.cancel(cancellationId, 'user'); }
     }
   };

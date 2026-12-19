@@ -38,7 +38,7 @@ import { normalizeServiceCommandInput } from '@kb-labs/plugin-contracts';
 import type { IEntityRegistry, RegisteredServiceCommandOperation, ServiceManifest } from '@kb-labs/plugin-contracts';
 import { createDaemonServer, getListenOptions, type ObservabilityCollectorLike } from '@kb-labs/shared-http';
 import { createSurfaceActivityService } from '@kb-labs/shared-daemon';
-import { activityIdentity, activityInputSchema, localActivityIdentity, readForwardedIdentity } from '@kb-labs/gateway-contracts';
+import { activityIdentity, activityInputSchema, forwardedIdentityHeaders, localActivityIdentity, readForwardedIdentity } from '@kb-labs/gateway-contracts';
 import { toIdentity, actionForOperation, type Permits } from './mcp/authz.js';
 import { buildServiceTools, validateManifests, validateServiceOperations, type McpServiceTool } from './mcp/tool-builder.js';
 import { callRegisteredServiceOperation, callServiceTool } from './mcp/service-tool-router.js';
@@ -344,6 +344,9 @@ export class McpDaemonServer {
                 result = unexpectedMcpResult(new Error(`Service transport is unavailable for ${serviceTool.serviceId}.`), reqLogger);
               } else {
                 const args = (params.arguments ?? {}) as Record<string, unknown>;
+                const forwardedHeaders = authCtx
+                  ? forwardedIdentityHeaders(authCtx, process.env.GATEWAY_INTERNAL_SECRET)
+                  : undefined;
                 if (serviceTool.invocation) {
                   const normalized = normalizeServiceCommandInput(serviceTool.invocation, { arguments: args });
                   if (!normalized.ok) {
@@ -355,14 +358,14 @@ export class McpDaemonServer {
                     result = operation
                       ? await callRegisteredServiceOperation(normalized.value, operation, serviceTool.servicePathPrefix,
                         this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
-                        this.opts.serviceTransport, reqLogger)
+                        this.opts.serviceTransport, reqLogger, forwardedHeaders)
                       : unexpectedMcpResult(new Error(`No trusted operation is registered for ${serviceTool.serviceId}:${serviceTool.invocation.operationId}.`), reqLogger);
                   }
                 } else {
                   const validationError = validateToolArguments(serviceTool.inputSchema, args);
                   result = validationError
                     ? invalidMcpToolArguments(validationError)
-                    : await callServiceTool(serviceTool, args, this.opts.serviceTransport, reqLogger);
+                    : await callServiceTool(serviceTool, args, this.opts.serviceTransport, reqLogger, forwardedHeaders);
                 }
               }
             } else {result = await executeToolCall({

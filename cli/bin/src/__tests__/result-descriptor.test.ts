@@ -216,6 +216,56 @@ describe('CLI result descriptor boundary', () => {
     expect(output.stdout).toContain('fixture human result');
   });
 
+  // case: S-027.2
+  it('streams text-mode output live on stdout pipe before the child exits', async () => {
+    fixture = await createCliFixture('local');
+    let released = false;
+    let outputBeforeExit = '';
+    const result = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(process.execPath, [cliPath, '--gateway-url', fixture!.gatewayUrl, 'stdout', 'fixture', 'stream'], {
+        cwd: fixture!.projectRoot,
+        env: fixture!.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      let exited = false;
+      const timer = setTimeout(() => {
+        fixture?.releaseHold?.();
+        child.kill('SIGKILL');
+        reject(new Error(`Timed out waiting for live text-mode output. stdout=${JSON.stringify(stdout)} stderr=${JSON.stringify(stderr)}`));
+      }, 20_000);
+      child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
+        stdout += chunk;
+        if (!released && stdout.includes('live-chunk-1')) {
+          released = true;
+          outputBeforeExit = stdout;
+          expect(exited).toBe(false);
+          const releaseWhenHeld = () => {
+            if (fixture?.releaseHold) {
+              void fetch(`${fixture.gatewayUrl}/release`).catch(reject);
+            } else if (!exited) {
+              setTimeout(releaseWhenHeld, 10);
+            }
+          };
+          releaseWhenHeld();
+        }
+      });
+      child.stderr!.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+      child.once('error', (error) => { clearTimeout(timer); reject(error); });
+      child.once('close', (status) => {
+        exited = true;
+        clearTimeout(timer);
+        resolve({ status, stdout, stderr });
+      });
+    });
+
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+    expect(released).toBe(true);
+    expect(outputBeforeExit).toContain('live-chunk-1');
+    expect(result.stdout).toContain('live-chunk-2');
+  });
+
   // case: S-203.1
   it('serializes Gateway stdout events as diagnostics and the remote result once', async () => {
     fixture = await createCliFixture('secured');
@@ -507,6 +557,11 @@ async function createOutputFixturePlugin(projectRoot: string): Promise<void> {
       handler: './terminate-handler.js',
       operationType: 'execute',
       flags: [{ name: 'json', type: 'boolean', description: 'Machine result output', default: false }],
+    }, {
+      path: 'stdout fixture stream',
+      describe: 'Stream text-mode output live before exiting',
+      handler: './stream-handler.js',
+      operationType: 'execute',
     }] },
   } satisfies ManifestV3;
   const validation = validateManifest(manifest);
@@ -525,10 +580,22 @@ async function createOutputFixturePlugin(projectRoot: string): Promise<void> {
     writeFile(path.join(pluginRoot, 'dist', 'descriptor-handler.js'), descriptorFixtureHandlerSource),
     writeFile(path.join(pluginRoot, 'dist', 'large-handler.js'), largeFixtureHandlerSource),
     writeFile(path.join(pluginRoot, 'dist', 'terminate-handler.js'), terminateFixtureHandlerSource),
+    writeFile(path.join(pluginRoot, 'dist', 'stream-handler.js'), streamFixtureHandlerSource),
     writeFile(path.join(pluginRoot, 'dist', 'silent-exit-handler.js'), 'export default { async execute() { process.exit(7); } };'),
     symlink(path.join(workspaceRoot, 'sdk', 'sdk'), path.join(pluginRoot, 'node_modules', '@kb-labs', 'sdk'), 'dir'),
   ]);
 }
+
+const streamFixtureHandlerSource = `
+export default {
+  async execute(ctx) {
+    ctx.ui.write('live-chunk-1');
+    await fetch(process.env.KB_GATEWAY_URL + '/hold');
+    ctx.ui.write('live-chunk-2');
+    return { streamed: true };
+  },
+};
+`;
 
 const fixtureHandlerSource = `
 import { spawnSync } from 'node:child_process';

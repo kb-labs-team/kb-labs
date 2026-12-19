@@ -160,6 +160,7 @@ describe('engine e2e: plugin/base block', () => {
     expect(paths).toContain('src/manifest.ts');
     expect(paths).toContain('src/llm.ts');
     expect(paths).toContain('src/index.ts');
+    expect(paths).not.toContain('pnpm-workspace.yaml');
 
     // Adapter tree must NOT contain the plugin-emitted V3 manifest file.
     const emitted = result.files.find(
@@ -236,5 +237,30 @@ describe('engine e2e: plugin/base block', () => {
     );
     expect(helloSrc).toContain('Hello,');
     expect(helloSrc).toContain('from demo');
+  });
+
+  // case: S-346.2
+  it('emits pnpm-workspace.yaml for standalone adapter scaffolds', async () => {
+    const entity = await loadEntity(templatesRoot, 'adapter');
+    const standaloneCtx: RenderContext = {
+      name: 'my-llm',
+      scope: '@kb-labs',
+      vars: { description: 'Demo LLM', license: 'MIT', mode: 'standalone' },
+      blocks: ['base', 'provider-example'],
+      mode: 'standalone',
+      versions: { sdk: '2.18.0', devkit: '2.28.0' },
+    };
+    const result = await build({
+      entity,
+      selectedBlockIds: ['base', 'provider-example'],
+      context: standaloneCtx,
+    });
+    const workspaceFile = result.files.find((f) => f.path === 'pnpm-workspace.yaml');
+    expect(workspaceFile).toBeDefined();
+    expect(workspaceFile?.contents).toContain('packages: []');
+    expect(workspaceFile?.contents).toContain('strictDepBuilds: false');
+    expect(workspaceFile?.contents).toContain('allowBuilds:');
+    expect(workspaceFile?.contents).toContain('onlyBuiltDependencies:');
+    expect(workspaceFile?.contents).not.toContain('@@scaffold:skip@@');
   });
 });

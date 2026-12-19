@@ -120,15 +120,19 @@ describe('secured project runtime command execution', () => {
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
-  it('handles cancellation after the first output event and exits 130', async () => {
+  // case: S-030.3, S-030.4
+  it('handles cancellation after the first output event using projectRequest.requestId and exits 130', async () => {
     const output = { type: 'execution:output', requestId: 'req-active', executionId: 'project-exec-active', stream: 'stderr', data: 'Generating…', timestamp: 1 };
     let rejectExecution: ((error: Error) => void) | undefined;
-    const executeProject = vi.fn(async function* () {
+    let sentRequestId: string | undefined;
+    const executeProject = vi.fn(async function* (_projectId: string, req: { requestId: string }) {
+      sentRequestId = req.requestId;
       yield output;
       await new Promise<void>((_resolve, reject) => { rejectExecution = reject; });
     });
-    const cancel = vi.fn(async (executionId: string) => {
-      expect(executionId).toBe('project-exec-active');
+    const cancel = vi.fn(async (cancellationId: string) => {
+      expect(cancellationId).toBe(sentRequestId);
+      expect(cancellationId).not.toBe('project-exec-active');
       rejectExecution?.(new DOMException('aborted', 'AbortError'));
     });
     const client = { execute: vi.fn(async function* () {}), executeProject, cancel, subscribe: vi.fn(), ping: vi.fn(), close: vi.fn() } as unknown as IGatewayClient;

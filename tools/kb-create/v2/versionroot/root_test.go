@@ -2002,3 +2002,105 @@ func TestUninstallPreservesForeignInstallRootEntriesAndSibling(t *testing.T) {
 		t.Fatalf("foreign sibling = %q, %v", got, err)
 	}
 }
+
+func TestValidateTreeSymlinksPreservesSecurityAndAvoidsQuadraticWalk(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "install")
+	outside := filepath.Join(parent, "outside")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	layout, _ := initialLayout(t, root, "1.0.0")
+	verDir := filepath.Join(layout.VersionsDir(), "v-test")
+	filesDir := filepath.Join(verDir, "node_modules", "pkg")
+	linksDir := filepath.Join(verDir, "node_modules", "links")
+	if err := os.MkdirAll(filesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(linksDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 1500; i++ {
+		f := filepath.Join(filesDir, fmt.Sprintf("file-%d.js", i))
+		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 500; i++ {
+		target := filepath.Join("..", "pkg", fmt.Sprintf("file-%d.js", i%1500))
+		if err := os.Symlink(target, filepath.Join(linksDir, fmt.Sprintf("link-%d.js", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Dangling internal symlink must be allowed.
+	danglingInternal := filepath.Join(linksDir, "dangling-internal.js")
+	if err := os.Symlink(filepath.Join("..", "pkg", "does-not-exist.js"), danglingInternal); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	if err := layout.validateVersionTreeSymlinks(); err != nil {
+		t.Fatalf("valid tree rejected: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("validateVersionTreeSymlinks took %s on 2000-entry tree; want < 1s", elapsed)
+	}
+
+	// Escaping symlink must be rejected.
+	escape := filepath.Join(linksDir, "escape.js")
+	if err := os.Symlink(outsideFile, escape); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.validateVersionTreeSymlinks(); err == nil {
+		t.Fatal("escaping symlink was accepted")
+	}
+	_ = os.Remove(escape)
+
+	// Dangling escaping symlink must be rejected.
+	danglingEscape := filepath.Join(linksDir, "dangling-escape.js")
+	if err := os.Symlink(filepath.Join(outside, "missing.js"), danglingEscape); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.validateVersionTreeSymlinks(); err == nil {
+		t.Fatal("dangling escaping symlink was accepted")
+	}
+	_ = os.Remove(danglingEscape)
+
+	// Chained symlink hopping inside -> outside must be rejected.
+	hop := filepath.Join(linksDir, "hop.js")
+	chain := filepath.Join(linksDir, "chain.js")
+	if err := os.Symlink(outsideFile, hop); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(hop, chain); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.validateVersionTreeSymlinks(); err == nil {
+		t.Fatal("chained escaping symlink was accepted")
+	}
+	_ = os.Remove(chain)
+	_ = os.Remove(hop)
+
+	// Package-manager state symlink: internal allowed, escaping rejected.
+	pmDir := filepath.Join(contracts.PackageManagerStateDirectory(layout.Root), "store")
+	if err := os.MkdirAll(pmDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pmInternal := filepath.Join(pmDir, "internal-link")
+	if err := os.Symlink(filepath.Join(filesDir, "file-0.js"), pmInternal); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.validateSharedStateSymlinks(layout.SharedStateDir()); err != nil {
+		t.Fatalf("internal package-manager symlink rejected: %v", err)
+	}
+	pmEscape := filepath.Join(pmDir, "escape-link")
+	if err := os.Symlink(outsideFile, pmEscape); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.validateSharedStateSymlinks(layout.SharedStateDir()); err == nil {
+		t.Fatal("escaping package-manager symlink was accepted")
+	}
+}

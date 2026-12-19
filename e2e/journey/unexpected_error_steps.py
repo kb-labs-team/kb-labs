@@ -43,7 +43,8 @@ def _records_have_query_fields(records: list[dict[str, object]]) -> bool:
                                  for record in records for key in ('time', 'level', 'source', 'msg'))
 
 
-def run_unexpected_error_steps(journey, *, mode: str, env: Mapping[str, str]) -> None:
+def run_unexpected_error_steps(journey, *, mode: str, env: Mapping[str, str],
+                               project_root: str | Path | None = None) -> None:
     cli = env.get('KB_JOURNEY_CLI_PATH', '')
     platform_root = env.get('KB_JOURNEY_PLATFORM_ROOT', '')
     if not cli or not platform_root:
@@ -52,6 +53,7 @@ def run_unexpected_error_steps(journey, *, mode: str, env: Mapping[str, str]) ->
         return
 
     fixture_package = json.loads(_ERROR_FIXTURE.read_text(encoding='utf-8'))['name']
+    command_cwd = (str(project_root) if project_root else platform_root) if mode == 'secured' else platform_root
     installed = False
     correlated_records: list[dict[str, object]] = []
 
@@ -81,7 +83,7 @@ def run_unexpected_error_steps(journey, *, mode: str, env: Mapping[str, str]) ->
         ):
             failed = run_command(
                 [cli, *_ERROR_COMMAND, '--secret', secret, *args],
-                cwd=platform_root, env=env, capture_output=True, text=True,
+                cwd=command_cwd, env=env, capture_output=True, text=True,
                 check=False, timeout=120,
             )
             is_expected_failure, correlation_id = parse_error_correlation_id(
@@ -168,16 +170,32 @@ def run_unexpected_error_steps(journey, *, mode: str, env: Mapping[str, str]) ->
                 all_records = _logs_query_records(all_query)
             except (ValueError, json.JSONDecodeError) as error:
                 return f"{mode} {host_state} unfiltered log query returned invalid JSON or UX result: {error}"
-            all_record = next((item for item in all_records
-                               if isinstance(item, dict) and item.get('correlationId') == correlation_id), None)
             if not _records_have_query_fields(all_records):
                 return f"{mode} {host_state} unfiltered log query returned an entry missing time, level, source, or message"
-            if all_record is None or all_record.get('pluginId') != fixture_package or all_record.get('level') != 'error':
-                return f"{mode} {host_state} unfiltered query omitted the matching plugin error record"
-            if not any(item.get('pluginId') == fixture_package for item in all_records):
-                return f"{mode} {host_state} unfiltered log query omitted plugin records"
             if not any(item.get('serviceId') and not item.get('pluginId') for item in all_records):
                 return f"{mode} {host_state} unfiltered log query omitted platform service records"
+            all_record = next((item for item in all_records
+                               if isinstance(item, dict) and item.get('correlationId') == correlation_id), None)
+            if all_record is None:
+                wide_query = run_command(
+                    [cli, 'logs', 'query', '--limit', '500', '--json'],
+                    cwd=platform_root, env=env, capture_output=True, text=True,
+                    check=False, timeout=120,
+                )
+                if wide_query.returncode != 0:
+                    return f"{mode} {host_state} wide log query exited {wide_query.returncode}"
+                try:
+                    wide_records = _logs_query_records(wide_query)
+                except (ValueError, json.JSONDecodeError) as error:
+                    return f"{mode} {host_state} wide log query returned invalid JSON or UX result: {error}"
+                all_record = next((item for item in wide_records
+                                   if isinstance(item, dict) and item.get('correlationId') == correlation_id), None)
+                if not any(item.get('pluginId') == fixture_package for item in wide_records):
+                    return f"{mode} {host_state} unfiltered log query omitted plugin records"
+            elif not any(item.get('pluginId') == fixture_package for item in all_records):
+                return f"{mode} {host_state} unfiltered log query omitted plugin records"
+            if all_record is None or all_record.get('pluginId') != fixture_package or all_record.get('level') != 'error':
+                return f"{mode} {host_state} unfiltered query omitted the matching plugin error record"
             serialized_error = record.get('serializedError')
             if (record.get('event') != 'plugin.handler.failed'
                     or record.get('sourceErrorClass') != 'Error'
@@ -220,7 +238,7 @@ def run_unexpected_error_steps(journey, *, mode: str, env: Mapping[str, str]) ->
         for output_mode, args in (('json', ['--json']), ('human', [])):
             failed = run_command(
                 [cli, *_ERROR_COMMAND, '--secret', secret, *args],
-                cwd=platform_root, env=env, capture_output=True, text=True,
+                cwd=command_cwd, env=env, capture_output=True, text=True,
                 check=False, timeout=120,
             )
             output = failed.stdout + failed.stderr

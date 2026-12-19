@@ -89,6 +89,25 @@ describe('workflow:runs view', () => {
     expect(result).toMatchObject({ id: 'run-abc' });
   });
 
+  // case: S-054.3
+  it('RV-03c: --json parsed as string "true" returns full run object', async () => {
+    MockedClient.mockImplementation(function MockedClientImplementation() {
+      return makeClient({
+        ...defaultWorkflowClient,
+        getRun: async () => baseRun,
+      });
+    });
+
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui });
+    const result = await runsViewCommand.execute(
+      ctx,
+      mockCLIInput({ argv: ['run-abc'], flags: { json: 'true' } }),
+    );
+
+    expect(result).toMatchObject({ id: 'run-abc' });
+  });
+
   it('RV-03b: --json before positional arg (--run-id explicit) does not crash', async () => {
     MockedClient.mockImplementation(function MockedClientImplementation() {
       return makeClient({

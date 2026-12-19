@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,7 +13,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/clikit/toolchain"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/versionroot"
@@ -357,6 +360,9 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	if err != nil {
 		return nil, fmt.Errorf("encode Marketplace bootstrap request: %w", err)
 	}
+	if err := ensureBootstrapPackageManagerDirs(packageManagerRoot, request.Pnpm); err != nil {
+		return nil, fmt.Errorf("prepare Marketplace bootstrap package-manager directories: %w", err)
+	}
 	runner := bootstrapper.Runner
 	if runner == nil {
 		runner = toolchain.Run
@@ -365,31 +371,31 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 		Tool: "Marketplace bootstrap", Executable: nodePath,
 		Args: []string{entrypoint, "bootstrap-adapters", "--json"}, Dir: stageRoot,
 		Operation: toolchain.OperationPackageManager, Env: bootstrapEnvironment(request.Pnpm, kbHome, bootstrapper.MarketplaceSources), SafeCaptureOutput: true,
-		MaxCapturedOutputBytes: 64 * 1024, Stdin: bytes.NewReader(input),
+		RawJSONStdout: true, MaxCapturedOutputBytes: 64 * 1024, Stdin: bytes.NewReader(input),
 	})
 	var envelope BootstrapEnvelope
 	if err := json.Unmarshal([]byte(command.Stdout), &envelope); err != nil {
 		if runErr != nil {
 			return nil, fmt.Errorf("run Marketplace bootstrap command: %w", runErr)
 		}
-		return nil, fmt.Errorf("decode Marketplace bootstrap response: %w", err)
+		return nil, formatBootstrapDecodeError(command.Stdout, err)
 	}
 	if !envelope.OK {
 		if envelope.Error == nil {
 			return nil, fmt.Errorf("Marketplace bootstrap returned a failed response without an error envelope")
 		}
+		errorMessage := diag.RedactText(envelope.Error.Message)
 		if envelope.Error.Code == "KB_MARKETPLACE_MUTATION_BUSY" {
-			message := envelope.Error.Message
-			return nil, &MutationBusyError{Stale: strings.Contains(strings.ToLower(message), "stale"), Message: message}
+			return nil, &MutationBusyError{Stale: strings.Contains(strings.ToLower(errorMessage), "stale"), Message: errorMessage}
 		}
-		message := fmt.Sprintf("Marketplace bootstrap failed: %s: %s", envelope.Error.Code, envelope.Error.Message)
+		message := fmt.Sprintf("Marketplace bootstrap failed: %s: %s", envelope.Error.Code, errorMessage)
 		if codes := marketplaceInstallCauseCodes.FindStringSubmatch(envelope.Error.Cause); codes != nil {
 			message += fmt.Sprintf(" Primary failure: %s; recovery failure: %s.", codes[1], codes[2])
 		} else if codes := marketplaceInstallPrimaryCode.FindStringSubmatch(envelope.Error.Cause); codes != nil {
 			message += fmt.Sprintf(" Primary failure: %s.", codes[1])
 		}
 		if envelope.Error.Hint != "" {
-			message += " Hint: " + envelope.Error.Hint
+			message += " Hint: " + diag.RedactText(envelope.Error.Hint)
 		}
 		details := map[string]string{}
 		if diagnostic, ok := envelope.Error.Details["packageManagerDiagnostic"].(string); ok && isSafePackageManagerDiagnostic(diagnostic) {
@@ -479,6 +485,45 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	return installed, nil
 }
 
+const bootstrapDecodeSnippetBytes = 160
+
+func formatBootstrapDecodeError(stdout string, decodeErr error) error {
+	sanitized := diag.RedactText(stdout)
+	sanitized = strings.ReplaceAll(strings.ReplaceAll(sanitized, "\r", " "), "\n", " ")
+	var syntaxErr *json.SyntaxError
+	if errors.As(decodeErr, &syntaxErr) {
+		offset := int(syntaxErr.Offset)
+		snippet := bootstrapDecodeSnippet(sanitized, offset, bootstrapDecodeSnippetBytes)
+		return fmt.Errorf("decode Marketplace bootstrap response (stdoutBytes=%d, offset=%d, snippet=%q): %w", len(stdout), offset, snippet, decodeErr)
+	}
+	snippet := bootstrapDecodeSnippet(sanitized, 0, bootstrapDecodeSnippetBytes)
+	return fmt.Errorf("decode Marketplace bootstrap response (stdoutBytes=%d, snippet=%q): %w", len(stdout), snippet, decodeErr)
+}
+
+func bootstrapDecodeSnippet(sanitized string, offset, maxBytes int) string {
+	if sanitized == "" || maxBytes <= 0 {
+		return ""
+	}
+	if len(sanitized) <= maxBytes {
+		return sanitized
+	}
+	start := offset - maxBytes/2
+	if start < 0 {
+		start = 0
+	}
+	if start > len(sanitized)-maxBytes {
+		start = len(sanitized) - maxBytes
+	}
+	end := start + maxBytes
+	for start < end && !utf8.RuneStart(sanitized[start]) {
+		start++
+	}
+	for end > start && end < len(sanitized) && !utf8.RuneStart(sanitized[end]) {
+		end--
+	}
+	return sanitized[start:end]
+}
+
 func isSafePackageManagerDiagnostic(value string) bool {
 	if value == "" || len(value) > 1024 {
 		return false
@@ -549,7 +594,7 @@ func verifyStagedBootstrapState(stageRoot string, request BootstrapRequest) erro
 			if expected.Package == "" {
 				expected.Package = preserved.Package
 			}
-			if item.Source != "marketplace" || item.Package != preserved.Package || !reflect.DeepEqual(item, expected) {
+			if item.Source != "marketplace" || item.Package != preserved.Package || !preservedItemsEqual(item, expected) {
 				return fmt.Errorf("staged lock changed preserved Marketplace row %q", preserved.ID)
 			}
 			if err := verifyMarketplacePackage(stageRoot, item, preserved.Package, item.Version); err != nil {
@@ -568,6 +613,32 @@ func verifyStagedBootstrapState(stageRoot string, request BootstrapRequest) erro
 		}
 	}
 	return nil
+}
+
+func preservedItemsEqual(item, expected Item) bool {
+	itemExtra, expectedExtra := item.Extra, expected.Extra
+	item.Extra, expected.Extra = nil, nil
+	if !reflect.DeepEqual(item, expected) || len(itemExtra) != len(expectedExtra) {
+		return false
+	}
+	for key, expectedRaw := range expectedExtra {
+		itemRaw, ok := itemExtra[key]
+		if !ok || !jsonRawValuesEqual(itemRaw, expectedRaw) {
+			return false
+		}
+	}
+	return true
+}
+
+func jsonRawValuesEqual(left, right json.RawMessage) bool {
+	var leftValue, rightValue any
+	if err := json.Unmarshal(left, &leftValue); err != nil {
+		return string(left) == string(right)
+	}
+	if err := json.Unmarshal(right, &rightValue); err != nil {
+		return string(left) == string(right)
+	}
+	return reflect.DeepEqual(leftValue, rightValue)
 }
 
 func requestPin(pins []BootstrapAdapterPin, id string) (BootstrapAdapterPin, bool) {
@@ -639,9 +710,31 @@ func readStagedPackageManifest(stageRoot, relativePath string) (stagedPackageMan
 	return manifest, nil
 }
 
+func ensureBootstrapPackageManagerDirs(packageManagerRoot string, pnpm BootstrapPnpm) error {
+	dirs := []string{
+		filepath.Join(packageManagerRoot, "home"),
+		pnpm.CacheDir,
+		filepath.Join(packageManagerRoot, "npm-cache"),
+		filepath.Join(packageManagerRoot, "xdg-cache"),
+		filepath.Join(packageManagerRoot, "xdg-data"),
+		filepath.Join(packageManagerRoot, "xdg-state"),
+		filepath.Join(packageManagerRoot, "node-gyp"),
+	}
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func bootstrapEnvironment(pnpm BootstrapPnpm, kbHome string, sources *contracts.MarketplaceSources) []string {
 	root := filepath.Dir(pnpm.CorepackHome)
 	entries := []string{
+		"HOME=" + filepath.Join(root, "home"),
 		"KB_HOME=" + kbHome,
 		"COREPACK_HOME=" + pnpm.CorepackHome,
 		"XDG_CACHE_HOME=" + filepath.Join(root, "xdg-cache"),
@@ -669,7 +762,7 @@ func bootstrapEnvironment(pnpm BootstrapPnpm, kbHome string, sources *contracts.
 		}
 	}
 	reserved := map[string]struct{}{
-		"KB_HOME": {}, "COREPACK_HOME": {}, "XDG_CACHE_HOME": {}, "XDG_DATA_HOME": {}, "XDG_STATE_HOME": {},
+		"HOME": {}, "KB_HOME": {}, "COREPACK_HOME": {}, "XDG_CACHE_HOME": {}, "XDG_DATA_HOME": {}, "XDG_STATE_HOME": {},
 		"npm_config_cache": {}, "npm_config_devdir": {}, "npm_config_store_dir": {}, "npm_config_offline": {},
 		"npm_config_auto_install_peers": {}, "PNPM_HOME": {}, "PNPM_STORE_DIR": {}, "PATH": {},
 	}

@@ -98,6 +98,22 @@ describe('platform auth verification cache', () => {
     });
   });
 
+  // case: S-203.14
+  it('includes the kb-create start hint with platformRoot when Gateway is unreachable', async () => {
+    await new SessionManager().save(sessionFixture);
+    const cause = Object.assign(new Error('connection refused'), { code: 'ECONNREFUSED' });
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed', { cause })));
+
+    await expect(hasUsablePlatformAuth({ gatewayUrl: 'https://gateway.test', platformRoot: '/opt/kb' })).resolves.toMatchObject({
+      authenticated: false,
+      error: {
+        code: 'KB_HOST_UNREACHABLE',
+        details: { address: 'https://gateway.test', platformRoot: '/opt/kb' },
+        hint: 'Run "kb-create start --platform-root /opt/kb" and retry the command.',
+      },
+    });
+  });
+
   it('treats only an HTTP 401 as a rejected saved token', async () => {
     await new SessionManager().save(sessionFixture);
     const required = createErrorEnvelope('KB_AUTH_REQUIRED', { details: { gatewayUrl: 'https://gateway.test' } });

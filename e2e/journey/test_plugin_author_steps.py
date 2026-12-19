@@ -139,7 +139,7 @@ elif args[:3] == ["commit", "commit", "--dry-run"]:
     staged = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=root,
                             capture_output=True, text=True, check=True).stdout
     if (root / ".kb/llm-unbound").exists():
-        print(json.dumps({"ok": False, "error": {"code": "KB_ADAPTER_UNAVAILABLE",
+        print(json.dumps({"ok": False, "error": {"code": "KB_ADAPTER_NOT_CONFIGURED",
             "message": "Adapter llm is not configured.", "hint": "kb adapter bind llm @kb-labs/adapters-openai"}}))
         raise SystemExit(1)
     print(json.dumps({"ok": True, "data": {"plan": {"metadata": {"llmUsed": True}}, "applied": False},
@@ -180,15 +180,15 @@ elif args[:3] == ["review", "run", "--mode=heuristic"] and "--json" not in args:
     print("Files: 1\nFindings: 0\n")
     print("Found 0 issue(s)", file=sys.stderr)
 elif args[:3] == ["review", "run", "--mode=heuristic"]:
-    print(json.dumps({"ok": True, "data": {"findings": [{"file": ".kb/journey-commit-cases/s015-review.ts", "line": 1}], "metadata": {"mode": "heuristic", "analyzedFiles": 1}}}))
+    print(json.dumps({"ok": True, "data": {"issues": [{"file": ".kb/journey-commit-cases/s015-review.ts", "line": 1}], "metadata": {"mode": "heuristic", "analyzedFiles": 1}}}))
 elif args[:2] == ["review", "run"] and "--mode=llm" in args:
     if (root / ".kb/llm-unbound").exists():
-        print(json.dumps({"ok": False, "error": {"code": "KB_ADAPTER_UNAVAILABLE",
+        print(json.dumps({"ok": False, "error": {"code": "KB_ADAPTER_NOT_CONFIGURED",
             "message": "Adapter llm is not configured.", "hint": "kb adapter bind llm @kb-labs/adapters-openai"}}))
         raise SystemExit(1)
-    print(json.dumps({"ok": True, "data": {"findings": []}}))
+    print(json.dumps({"ok": True, "data": {"issues": []}}))
 elif args[:2] == ["review", "run"]:
-    print(json.dumps({"ok": True, "data": {"findings": []}}))
+    print(json.dumps({"ok": True, "data": {"issues": []}}))
 elif args == ["--help"]:
     print("Commands: demo")
 elif args == ["demo", "hello"]:
@@ -570,6 +570,55 @@ class PluginAuthorJourneyTests(unittest.TestCase):
         self.assertEqual({step: claims[step] for step in ("S-030.1", "S-030.2", "S-030.3", "S-030.4")}, {
             "S-030.1": "PASS", "S-030.2": "PASS", "S-030.3": "PASS", "S-030.4": "PASS",
         })
+
+    # case: S-015.4, S-160.2
+    def test_missing_llm_restores_exact_platform_config_bytes_when_assertion_fails(self):
+        from installed_fixture import layout_value
+        platform_root = self.root / "platform"
+        config_path = platform_root / layout_value("sharedRuntimePaths.kb_kb_config_jsonc.statePath")
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        original_bytes = (
+            b'{\n  // preserve comment and adapter options\n'
+            b'  "platform": {\n'
+            b'    "adapters": { "llm": "@kb-labs/adapters-openai" },\n'
+            b'    "adapterOptions": { "llm": { "apiKey": "${OPENAI_API_KEY}", "baseURL": "http://mock-llm:8317/v1", "model": "fixture" } }\n'
+            b'  }\n}\n'
+        )
+        config_path.write_bytes(original_bytes)
+        env = {**self.env, "KB_JOURNEY_PLATFORM_ROOT": str(platform_root)}
+        restarts = []
+
+        def runner(command, **kwargs):
+            if command[:3] == [str(self.kb), "adapter", "unbind"]:
+                config_path.write_text('{"platform":{"adapters":{},"adapterOptions":{}}}\n', encoding="utf-8")
+                return subprocess.CompletedProcess(command, 0, '{"ok":true,"data":{}}', "")
+            if len(command) > 1 and command[1] == "restart":
+                restarts.append(command)
+                return subprocess.CompletedProcess(command, 0, '{"ok":true,"data":{}}', "")
+            if command[:3] == [str(self.kb), "review", "run"] and "--mode=llm" in command:
+                return subprocess.CompletedProcess(
+                    command, 1, json.dumps({"ok": False, "error": {"code": "WRONG_CODE", "message": "boom"}}), "")
+            if command[:3] == [str(self.kb), "commit", "commit"] and "--dry-run" in command:
+                return subprocess.CompletedProcess(
+                    command, 1, json.dumps({"ok": False, "error": {"code": "WRONG_CODE", "message": "boom"}}), "")
+            return subprocess.run(command, **kwargs)
+
+        fake_kb_create = self.bin / "kb-create"
+        fake_kb_create.write_text("#!/usr/bin/env python3\nimport sys\nprint('{}')\n")
+        fake_kb_create.chmod(0o755)
+        with patch.dict(os.environ, {"KB_JOURNEY_RUNNER_SELECTOR": "service-local:explore"}), \
+                patch("plugin_author_steps.preflight_installed_plugin_command"):
+            journey = Journey("local", "commit-case-restore-config")
+            self._seed_installed_commit_fixture(journey)
+            run_commit_case_steps(journey, self.project, self.kb, "http://verdaccio:4873",
+                                  runner, env)
+
+        claims = {claim["claimId"]: claim["status"] for claim in journey.result().case_run["claims"]}
+        self.assertEqual(claims["S-015.4"], "FAIL")
+        self.assertEqual(claims["S-160.2"], "FAIL")
+        self.assertEqual(config_path.read_bytes(), original_bytes)
+        self.assertEqual(len(restarts), 2)
+        self.assertTrue(all(cmd[1:] == ["restart", "--platform-root", str(platform_root), "--json"] for cmd in restarts))
 
     def test_selected_s160_5_runs_its_fixture_prerequisite_before_host_command(self):
         (self.project / ".kb/marketplace.lock").write_text(json.dumps({

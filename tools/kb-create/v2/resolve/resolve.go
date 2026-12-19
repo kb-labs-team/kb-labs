@@ -374,7 +374,7 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 		return contracts.ResolvedInstallPlan{}, err
 	}
 	bindings = uniqueBindings(bindings)
-	patches, err := configPatches(platform, artifacts, bindings, marketplaceDefaults, source, request, graph, allowMissingRequiredInputs)
+	patches, err := configPatches(platform, artifacts, bindings, marketplaceDefaults, source, request, graph, options.Operation, allowMissingRequiredInputs)
 	if err != nil {
 		return contracts.ResolvedInstallPlan{}, err
 	}
@@ -1136,7 +1136,7 @@ func uniqueBindings(values []contracts.ProviderBinding) []contracts.ProviderBind
 	sort.Slice(result, func(i, j int) bool { return result[i].Capability < result[j].Capability })
 	return result
 }
-func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifact, bindings []contracts.ProviderBinding, marketplaceDefaults []contracts.MarketplacePackagePin, source catalog.Catalog, request contracts.InstallRequest, selectedGraph contracts.ServiceGraph, allowMissingRequiredInputs bool) ([]contracts.ConfigPatch, error) {
+func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifact, bindings []contracts.ProviderBinding, marketplaceDefaults []contracts.MarketplacePackagePin, source catalog.Catalog, request contracts.InstallRequest, selectedGraph contracts.ServiceGraph, operation Operation, allowMissingRequiredInputs bool) ([]contracts.ConfigPatch, error) {
 	result := []contracts.ConfigPatch{{Path: "/platform/version", Value: platform.Version, Owner: "platform"}}
 	for _, v := range bindings {
 		result = append(result, contracts.ConfigPatch{Path: "/platform/adapters/" + v.Capability, Value: v.Package + "@" + v.Version, Owner: "adapter:" + v.AdapterID})
@@ -1193,10 +1193,14 @@ func configPatches(platform catalog.PlatformBundle, artifacts []contracts.Artifa
 				return nil, fmt.Errorf("secret requirement %s must declare environment variable and target services", requirement.ID)
 			}
 			if supplied {
-				return nil, resolutionDiag(contracts.CodeInputRequired, "secret "+requirement.ID+" must be supplied through the secret store", map[string]string{"requirement": requirement.ID})
+				return nil, resolutionDiag(contracts.CodeInputRequired, "secret "+requirement.ID+" must be supplied through the secret store", map[string]string{"field": requirement.ID})
 			}
 			if requirement.Required && !optionalRequirement(requirement) && !contains(request.SecretInputs, requirement.ID) && !allowMissingRequiredInputs {
-				return nil, resolutionDiag(contracts.CodeInputRequired, "required secret input "+requirement.ID+" is missing", map[string]string{"requirement": requirement.ID})
+				code := contracts.CodeInputRequired
+				if operation == OperationUpdate {
+					code = contracts.CodeConfigRequired
+				}
+				return nil, resolutionDiag(code, "required secret input "+requirement.ID+" is missing", map[string]string{"field": requirement.ID})
 			}
 			if requirement.Generate || contains(request.SecretInputs, requirement.ID) {
 				result = append(result, contracts.ConfigPatch{Owner: "manifest:" + requirement.ID, Environment: requirement.Env, Services: append([]string(nil), requirement.Services...)})

@@ -116,14 +116,18 @@ class StudioAnalyticsFixtureEnvironmentTests(unittest.TestCase):
 class JourneyComponentInstallArgsTests(unittest.TestCase):
     # case: S-120.1
     def test_local_explore_installs_components_used_by_journey_claims(self):
-        self.assertEqual(
-            journey_component_install_args("service-local:explore", "explore", "local", "default"),
-            ["--components", "mcp,studio,workflow"],
-        )
+        for selector, scenario, mode, variant in (
+            ("service-local:explore", "explore", "local", "default"),
+            ("service-secured:explore", "explore", "secured", "secured"),
+        ):
+            with self.subTest(selector=selector, mode=mode, variant=variant):
+                self.assertEqual(
+                    journey_component_install_args(selector, scenario, mode, variant),
+                    ["--components", "mcp,studio,workflow"],
+                )
 
     def test_other_runner_profiles_keep_their_component_selection(self):
         for selector, scenario, mode, variant in (
-            ("service-secured:explore", "explore", "secured", "secured"),
             ("service-local:explore", "explore", "local", "studio"),
             ("agent:commit", "commit", "local", "default"),
         ):
@@ -1215,7 +1219,8 @@ thread.join()
                            extra_update_group: dict | None = None,
                            update_runner=None, service_profile: str = "nightly",
                            failed_project_probe: bool = False,
-                           failed_stop_probe: bool = False) -> tuple[int, str, dict, dict, dict]:
+                           failed_stop_probe: bool = False,
+                           extra_env: dict[str, str] | None = None) -> tuple[int, str, dict, dict, dict]:
         runner = importlib.import_module("runner")
         summary = root / "reports" / "journey-summary.md"
         summary.parent.mkdir(parents=True)
@@ -1262,8 +1267,15 @@ thread.join()
                 "S-140.5": {"project MCP cross-project isolation": ["S-140.5"]},
                 "PC-001.4": {"selected isolated installer claim": ["PC-001.4"]},
             }.get(selection, {})
-        mode_variant = "default" if mode == "local" else "human-secured"
-        front = "agent" if mode == "local" else "human"
+        if selector == "agent:commit":
+            mode_variant = "default"
+            front = "agent"
+        elif selector == "agent-secured:commit":
+            mode_variant = "secured"
+            front = "agent"
+        else:
+            mode_variant = "default" if mode == "local" else "human-secured"
+            front = "agent" if mode == "local" else "human"
         fixture_calls = []
         fixture_arguments = {}
         workflow_lint_commands = []
@@ -1441,6 +1453,10 @@ thread.join()
                 output = json.dumps({"ok": True, "data": {
                     "scope": "platform", "installed": [{"id": "@kb-labs/steward"}],
                 }})
+            elif "marketplace install" in " ".join(argv) and "@kb-labs/analytics" in " ".join(argv):
+                output = json.dumps({"ok": True, "data": {
+                    "installed": [{"id": "@kb-labs/analytics"}],
+                }})
             elif "install" in argv and "--json" in argv:
                 host_running = True
                 result_record = {"ok": True, "data": {"receipt": install_receipt,
@@ -1461,6 +1477,8 @@ thread.join()
                 return 200, json.dumps({"data": {"ok": True, "activeAdmins": 1}}).encode(), None
             if url.endswith("/ready"):
                 return 200, b"ok", None
+            if url.endswith("/release-index.json"):
+                return 200, json.dumps({"channels": {"stable": "2.120.1", "canary": "2.120.3"}}).encode(), None
             return 200, json.dumps({"channels": {"stable": "2.120.2", "canary": "2.120.3"}}).encode(), None
 
         base_env = {
@@ -1478,6 +1496,7 @@ thread.join()
             "KB_JOURNEY_GIT_REVISION": "fixture-commit",
             "KB_JOURNEY_RUNNER_SELECTOR": selector or f"service-{mode}:explore",
             "KB_CREATE_DOWNLOAD_BASE_URL": "http://journey.invalid/candidate",
+            **(extra_env or {}),
         }
         console = io.StringIO()
         with ExitStack() as stack:
@@ -1587,15 +1606,36 @@ thread.join()
         runner = importlib.import_module("runner")
         isolated_groups = [group.__name__ for group in runner.ISOLATED_FIXTURE_GROUPS]
         for mode in ("local", "secured"):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory(prefix="journey-main-smoke-") as temporary:
-                code, summary, service, outer, observed = self._run_selected_main(Path(temporary), mode)
-                self.assertEqual(code, 0)
+            with self.subTest(role="service", mode=mode), tempfile.TemporaryDirectory(prefix="journey-main-smoke-service-") as temporary:
+                code, summary, service, outer, observed = self._run_selected_main(
+                    Path(temporary), mode, selection="PC-002.3,PC-002.8",
+                    selected_owners={
+                        "platform readiness (gateway + baseline project and selected services)": ["PC-002.3"],
+                        "registered project runtime identity": ["PC-002.8"],
+                    })
+                self.assertEqual(code, 0, summary)
                 self.assertNotIn("runner crash", summary)
                 service_claims = {claim for step in service["steps"] for claim in step.get("cases", [])}
                 self.assertTrue({"PC-002.3", "PC-002.8"}.issubset(service_claims))
                 self.assertIn("SKIPPED workflow execution journey: not selected", summary)
                 self.assertIn("SKIPPED platform update journey: not selected", summary)
                 self.assertIn("SKIPPED installed platform bootstrap: not selected; the install operation ran earlier; this flow is only a selection marker", summary)
+                self.assertEqual(observed["fixture_calls"], [])
+                skipped_groups = [group for group in isolated_groups
+                                  if f"SKIPPED {group}: not selected" in summary]
+                self.assertEqual(skipped_groups, isolated_groups)
+                for group in isolated_groups:
+                    self.assertEqual(summary.count(f"SKIPPED {group}: not selected"), 1)
+                self.assertNotIn("PC-001.2", {claim["claimId"] for claim in outer["case_run"]["claims"]})
+
+            selector = "agent:commit" if mode == "local" else "agent-secured:commit"
+            with self.subTest(role="agent", mode=mode), tempfile.TemporaryDirectory(prefix="journey-main-smoke-agent-") as temporary:
+                code, summary, _service, outer, observed = self._run_selected_main(
+                    Path(temporary), mode, selection="PC-001.2", selector=selector,
+                    scenario="commit", service_profile="",
+                    selected_owners={"report package-manager stderr when exact-artifact apply fails": ["PC-001.2"]})
+                self.assertEqual(code, 0, summary)
+                self.assertNotIn("runner crash", summary)
                 self.assertEqual(observed["fixture_calls"], ["run_installer_case_steps"])
                 self.assertEqual(observed["host_cycle"], ["stop", "start", "stop", "start"])
                 self.assertEqual(observed["events"], [
@@ -1739,12 +1779,24 @@ thread.join()
                           if claim["claimId"] == "PC-002.4")
         self.assertEqual(stop_claim["status"], "PASS", output)
         self.assertNotIn("SKIPPED", output)
-        self.assertIn({"claimId": "PC-001.2", "kind": "journey", "status": "PASS"},
-                      outer["case_run"]["claims"])
+        self.assertNotIn("PC-001.2", {claim["claimId"] for claim in outer["case_run"]["claims"]})
         self.assertTrue(service["states"]["fixtures-installed"]["value"]["projectBRoot"])
         self.assertEqual(len(variant_args), 1)
         self.assertEqual(variant_args[0]["project_b"].resolve(),
                          Path(service["states"]["fixtures-installed"]["value"]["projectBRoot"]).resolve())
+        self.assertEqual(observed["fixture_calls"], [])
+        self.assertEqual(observed["host_cycle"], ["stop", "start", "stop"])
+        self.assertEqual(observed["events"], ["host:stop", "host:start", "host:stop", "uninstall"])
+        self.assertEqual(observed["project_registry_events"], ["list:1", "list:1"])
+
+        with tempfile.TemporaryDirectory(prefix="journey-main-full-agent-") as temporary:
+            code, output, _service, outer, observed = self._run_selected_main(
+                Path(temporary), "local", selection="", selector="agent:commit",
+                scenario="commit", service_profile="")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(outer["status"], "PASS", json.dumps(outer, sort_keys=True))
+        self.assertIn({"claimId": "PC-001.2", "kind": "journey", "status": "PASS"},
+                      outer["case_run"]["claims"])
         self.assertEqual(observed["fixture_calls"], isolated_groups)
         self.assertEqual(observed["fixture_arguments"]["run_doctor_root_isolation_step"]["marketplace_npm_url"],
                          runner.REGISTRY)
@@ -1753,7 +1805,6 @@ thread.join()
             "host:stop", "host:start", "host:stop", *isolated_groups, "host:start", "host:stop",
             "uninstall",
         ])
-        self.assertEqual(observed["project_registry_events"], ["list:1", "list:1"])
 
     def test_stop_failure_is_captured_and_final_uninstall_still_runs(self):
         with tempfile.TemporaryDirectory(prefix="journey-main-stop-failure-") as temporary:
@@ -1962,6 +2013,25 @@ thread.join()
         self.assertIsNotNone(state)
         self.assertTrue(state["passed"])
 
+    def test_agent_secured_commit_fast_does_not_run_or_block_on_update_variants(self):
+        variant_calls = []
+
+        def fail_if_called(**_kwargs):
+            variant_calls.append(True)
+            return Journey("secured", "unexpected-update-variants")
+
+        with tempfile.TemporaryDirectory(prefix="journey-agent-secured-commit-fast-") as temporary:
+            code, output, _service, outer, _observed = self._run_selected_main(
+                Path(temporary), "secured", selection="", selector="agent-secured:commit",
+                service_profile="", update_variant_runner=fail_if_called,
+            )
+        self.assertEqual(variant_calls, [])
+        step_names = [step.get("name") for step in outer.get("steps", [])]
+        self.assertNotIn("platform update variant prerequisites", step_names)
+        self.assertNotIn("platform update variant journey", step_names)
+        self.assertNotIn("update-variants", output)
+        self.assertEqual(code, 0, output)
+
     def test_selected_step_is_blocked_by_failed_flow_graph_state_prerequisite(self):
         with patch.dict("os.environ", {
                 "KB_JOURNEY_SELECTED_STEPS": "S-100.1",
@@ -2007,7 +2077,8 @@ thread.join()
         installer_group = runner.INSTALLER_CASE_GROUP.__name__
         with tempfile.TemporaryDirectory(prefix="journey-main-installer-claim-") as temporary:
             code, output, _service, outer, observed = self._run_selected_main(
-                Path(temporary), "local", selection="PC-001.4", selector="agent:commit")
+                Path(temporary), "local", selection="PC-001.4", selector="agent:commit",
+                scenario="commit", service_profile="")
         self.assertEqual(code, 0, output)
         self.assertEqual(observed["fixture_calls"], [installer_group])
         self.assertEqual(observed["host_cycle"], ["stop", "start", "stop", "start"])

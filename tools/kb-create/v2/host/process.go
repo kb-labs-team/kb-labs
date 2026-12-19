@@ -239,11 +239,20 @@ func (r *ProcessRunner) interval() time.Duration {
 	return 100 * time.Millisecond
 }
 
+const defaultActiveWorkTimeout = 75 * time.Second
+
 func (r *ProcessRunner) client() *http.Client {
 	if r.HTTP != nil {
 		return r.HTTP
 	}
 	return &http.Client{Timeout: time.Second}
+}
+
+func (r *ProcessRunner) activeWorkClient() *http.Client {
+	if r.HTTP != nil {
+		return r.HTTP
+	}
+	return &http.Client{Timeout: defaultActiveWorkTimeout}
 }
 
 // Start launches the host and returns once its health URL answers 2xx.
@@ -476,6 +485,7 @@ func (r *ProcessRunner) RunTool(ctx context.Context, tool Tool, extra []string, 
 // platform's secrets, then the spec's explicit values (the release wins).
 func (r *ProcessRunner) environment() ([]string, error) {
 	values := map[string]string{}
+	secretValues := map[string]string{}
 	if r.PlatformRoot != "" {
 		home, err := KBHome(r.PlatformRoot)
 		if err != nil {
@@ -491,10 +501,12 @@ func (r *ProcessRunner) environment() ([]string, error) {
 		}
 		for key, value := range environment.Values {
 			values[key] = value
+			secretValues[key] = value
 		}
 		for _, key := range environment.Suppressed {
 			suppressed[key] = struct{}{}
 			delete(values, key)
+			delete(secretValues, key)
 		}
 	}
 	for key, value := range r.Spec.Env {
@@ -524,7 +536,7 @@ func (r *ProcessRunner) environment() ([]string, error) {
 	}
 	r.mu.Lock()
 	r.secrets = r.secrets[:0]
-	for _, value := range values {
+	for _, value := range secretValues {
 		if value != "" {
 			r.secrets = append(r.secrets, value)
 		}
@@ -701,7 +713,7 @@ func (r *ProcessRunner) QueryActiveWork(ctx context.Context) ([]ActiveWorkItem, 
 		return nil, HostUnreachable(r.ControlAddress, err)
 	}
 	request.Header.Set("Authorization", "Bearer "+r.ControlCredential)
-	response, err := r.client().Do(request)
+	response, err := r.activeWorkClient().Do(request)
 	if err != nil {
 		return nil, HostUnreachable(r.ControlAddress, err)
 	}
@@ -911,14 +923,23 @@ func portInUseError(port, address, purpose string, owner portOwner, operation, p
 }
 
 func portConflictError(port, address, purpose string, owner portOwner, operation, platformRoot string, cause error) *diag.Diag {
-	if pid, err := strconv.Atoi(owner.PID); err == nil {
-		if root, staleRecord, registryErr := registeredGatewayRoot(port, pid, platformRoot); registryErr != nil {
+	if _, err := strconv.Atoi(owner.PID); err == nil {
+		roots, registryErr := (gateway.Registry{OperationRoot: platformRoot}).Read()
+		if registryErr != nil {
 			var failure *diag.Diag
 			if errors.As(registryErr, &failure) {
 				return failure
 			}
 			return hostError(contracts.CodeOperationFailed, "the Gateway address index could not be checked", "inspect the launcher state before checking this host", registryErr, nil)
-		} else if staleRecord != "" {
+		}
+		return portConflictErrorWithRoots(port, address, purpose, owner, operation, platformRoot, cause, roots)
+	}
+	return portInUseError(port, address, purpose, owner, operation, platformRoot, cause)
+}
+
+func portConflictErrorWithRoots(port, address, purpose string, owner portOwner, operation, platformRoot string, cause error, roots []gateway.Root) *diag.Diag {
+	if pid, err := strconv.Atoi(owner.PID); err == nil {
+		if root, staleRecord := registeredGatewayRootAmong(port, pid, roots); staleRecord != "" {
 			return StaleProcessIdentityFailure(staleRecord, "host", pid, root, recordedGatewayURL(staleRecord))
 		} else if root != "" {
 			if layout, layoutErr := versionroot.ForPlatformPath(root); layoutErr == nil {
@@ -957,6 +978,11 @@ func registeredGatewayRoot(port string, pid int, platformRoot string) (string, s
 	if err != nil {
 		return "", "", err
 	}
+	root, staleRecord := registeredGatewayRootAmong(port, pid, roots)
+	return root, staleRecord, nil
+}
+
+func registeredGatewayRootAmong(port string, pid int, roots []gateway.Root) (string, string) {
 	for _, candidate := range roots {
 		origin, err := url.Parse(candidate.URL)
 		if err != nil || origin.Port() != port {
@@ -980,24 +1006,20 @@ func registeredGatewayRoot(port string, pid int, platformRoot string) (string, s
 		candidateID, identityErr := versionroot.InstallationIDForPath(candidate.PlatformRoot)
 		identityStatus := ProcessIdentityOf(record.PID, record.ProcessIdentity)
 		if processAlive(record.PID) && (record.InstallationID == "" || identityStatus == ProcessIdentityMismatch || identityStatus == ProcessIdentityUndetermined) {
-			return record.PlatformRoot, rootState.HostPID(), nil
+			return record.PlatformRoot, rootState.HostPID()
 		}
 		if identityErr == nil && record.InstallationID == candidateID && identityStatus == ProcessIdentityMatch {
-			return record.PlatformRoot, "", nil
+			return record.PlatformRoot, ""
 		}
 	}
-	return "", "", nil
+	return "", ""
 }
 
 // RegisteredPortConflict prevents status from reporting a stopped host while
 // the installation's previously registered Gateway is still listening.
 func RegisteredPortConflict(platformRoot, operation string) *diag.Diag {
-	requested, err := filepath.Abs(platformRoot)
-	if err != nil {
+	if _, err := filepath.Abs(platformRoot); err != nil {
 		return nil
-	}
-	if resolved, resolveErr := filepath.EvalSymlinks(requested); resolveErr == nil {
-		requested = resolved
 	}
 	roots, err := (gateway.Registry{OperationRoot: platformRoot}).Read()
 	if err != nil {
@@ -1006,6 +1028,19 @@ func RegisteredPortConflict(platformRoot, operation string) *diag.Diag {
 			return failure
 		}
 		return hostError(contracts.CodeOperationFailed, "the Gateway address index could not be checked", "inspect the launcher state before checking this host", err, nil)
+	}
+	return RegisteredPortConflictWithRoots(platformRoot, operation, roots)
+}
+
+// RegisteredPortConflictWithRoots checks whether any pre-read Gateway
+// registration for platformRoot is still listening on its registered port.
+func RegisteredPortConflictWithRoots(platformRoot, operation string, roots []gateway.Root) *diag.Diag {
+	requested, err := filepath.Abs(platformRoot)
+	if err != nil {
+		return nil
+	}
+	if resolved, resolveErr := filepath.EvalSymlinks(requested); resolveErr == nil {
+		requested = resolved
 	}
 	for _, candidate := range roots {
 		candidateRoot, absErr := filepath.Abs(candidate.PlatformRoot)
@@ -1024,8 +1059,8 @@ func RegisteredPortConflict(platformRoot, operation string) *diag.Diag {
 		}
 		owner := listenerOwner(origin.Port())
 		if owner.PID != "" || owner.Command != "" {
-			return portConflictError(origin.Port(), origin.Host, "gateway", owner, operation, platformRoot,
-				fmt.Errorf("the registered Gateway port %s is still occupied", origin.Port()))
+			return portConflictErrorWithRoots(origin.Port(), origin.Host, "gateway", owner, operation, platformRoot,
+				fmt.Errorf("the registered Gateway port %s is still occupied", origin.Port()), roots)
 		}
 	}
 	return nil
@@ -1043,10 +1078,19 @@ func RootConflict(platformRoot string, pid int) *diag.Diag {
 	}
 	command := contracts.ShellCommand("kb-create", "stop", "--platform-root", platformRoot)
 	meta["nextCommand"] = command
-	return hostError(contracts.CodeHostAlreadyRunning, "The KB Labs host for platform root "+platformRoot+" is already running (pid "+pidText+").", "Stop that platform first with `"+command+"`.", nil, meta)
+	return hostError(contracts.CodeHostAlreadyRunning, "The KB Labs host for platform root "+platformRoot+" is already running (pid "+pidText+").", "Use `"+command+"` to inspect or stop the already-running host.", nil, meta)
 }
 
 func listenerOwner(port string) portOwner {
+	if runtime.GOOS == "linux" {
+		if owner, known := linuxListenerOwnerLookup(port); known {
+			return owner
+		}
+	}
+	return lsofListenerOwner(port)
+}
+
+func lsofListenerOwner(port string) portOwner {
 	output, err := exec.Command("lsof", "-nP", "-iTCP:"+port, "-sTCP:LISTEN", "-Fp", "-Fc").Output()
 	var owner portOwner
 	if err == nil {
@@ -1062,27 +1106,35 @@ func listenerOwner(port string) portOwner {
 			}
 		}
 	}
-	if owner.PID != "" && owner.Command != "" {
-		return owner
-	}
-	return linuxListenerOwner(port)
+	return owner
 }
 
 func linuxListenerOwner(port string) portOwner {
+	owner, _ := linuxListenerOwnerLookup(port)
+	return owner
+}
+
+func linuxListenerOwnerLookup(port string) (portOwner, bool) {
 	if runtime.GOOS != "linux" {
-		return portOwner{}
+		return portOwner{}, false
 	}
 	portNumber, err := strconv.ParseUint(port, 10, 16)
 	if err != nil {
-		return portOwner{}
+		return portOwner{}, false
 	}
 	wantedPort := fmt.Sprintf("%04X", portNumber)
 	inodes := make(map[string]struct{})
+	tablesRead := 0
+	tableFailed := false
 	for _, table := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
 		data, err := os.ReadFile(table)
 		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				tableFailed = true
+			}
 			continue
 		}
+		tablesRead++
 		for _, line := range strings.Split(string(data), "\n")[1:] {
 			fields := strings.Fields(line)
 			if len(fields) < 10 || fields[3] != "0A" {
@@ -1097,11 +1149,11 @@ func linuxListenerOwner(port string) portOwner {
 		}
 	}
 	if len(inodes) == 0 {
-		return portOwner{}
+		return portOwner{}, tablesRead > 0 && !tableFailed
 	}
 	processes, err := os.ReadDir("/proc")
 	if err != nil {
-		return portOwner{}
+		return portOwner{}, false
 	}
 	for _, process := range processes {
 		if !process.IsDir() {
@@ -1128,10 +1180,13 @@ func linuxListenerOwner(port string) portOwner {
 				commandBytes, _ = os.ReadFile(filepath.Join("/proc", process.Name(), "comm"))
 				command = strings.TrimSpace(string(commandBytes))
 			}
-			return portOwner{PID: process.Name(), Command: command}
+			if command == "" {
+				return portOwner{}, false
+			}
+			return portOwner{PID: process.Name(), Command: command}, true
 		}
 	}
-	return portOwner{}
+	return portOwner{}, false
 }
 
 // CheckPorts reports conflicts in the resolved service graph before package

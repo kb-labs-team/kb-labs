@@ -2,6 +2,8 @@
 
 import * as React from 'react';
 import {
+  UIAlert,
+  UIAuthShell,
   UIButton,
   UIInput,
   UIMessage,
@@ -11,6 +13,7 @@ import {
 import type { ProjectEntry } from '@kb-labs/core-contracts';
 import { KBError, useAddProject, useCreateProject } from '@kb-labs/studio-data-client';
 import { useDataSources } from '@/providers/data-sources-provider';
+import styles from './add-project-modal.module.css';
 
 type ProjectMode = 'create' | 'connect';
 export const PROJECT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -144,48 +147,49 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
     : Boolean(projectPath.trim());
 
   const formContent = (
-      <div style={{ display: 'grid', gap: 16 }}>
-        <UISegmented
-          aria-label="Project setup mode"
-          block
-          disabled={pickerPending || busy}
-          options={[
-            { label: 'Create new', value: 'create' },
-            { label: 'Connect existing', value: 'connect' },
-          ]}
-          value={mode}
+    <div className={styles.form}>
+      <UISegmented
+        aria-label="Project setup mode"
+        block
+        disabled={pickerPending || busy}
+        options={[
+          { label: 'Create new', value: 'create' },
+          { label: 'Connect existing', value: 'connect' },
+        ]}
+        value={mode}
+        onChange={(value) => {
+          if (value !== 'create' && value !== 'connect') return;
+          setMode(value);
+          setSubmissionError(null);
+          setPickerError(false);
+        }}
+      />
+
+      <label className={styles.field}>
+        Project name (optional)
+        <UIInput
+          value={projectName}
           onChange={(value) => {
-            if (value !== 'create' && value !== 'connect') return;
-            setMode(value);
+            setProjectName(value);
+            setNameError(null);
             setSubmissionError(null);
-            setPickerError(false);
           }}
+          placeholder="Defaults to folder name"
+          autoFocus
+          aria-invalid={Boolean(nameError)}
+          aria-describedby={nameError ? 'project-name-error' : 'project-name-help'}
         />
+        <span id="project-name-help" className={styles.help}>
+          Alias: start with a letter or number; use only letters, numbers, dots, underscores, or hyphens (up to 64 characters).
+        </span>
+        {nameError && <span id="project-name-error" role="alert" className={styles.errorText}>{nameError}</span>}
+      </label>
 
-        <label style={{ display: 'grid', gap: 6 }}>
-          Project name (optional)
-          <UIInput
-            value={projectName}
-            onChange={(value) => {
-              setProjectName(value);
-              setNameError(null);
-              setSubmissionError(null);
-            }}
-            placeholder="Defaults to folder name"
-            autoFocus
-            aria-invalid={Boolean(nameError)}
-            aria-describedby={nameError ? 'project-name-error' : 'project-name-help'}
-          />
-          <span id="project-name-help" style={{ opacity: 0.7, fontSize: 12 }}>
-            Alias: start with a letter or number; use only letters, numbers, dots, underscores, or hyphens (up to 64 characters).
-          </span>
-          {nameError && <span id="project-name-error" role="alert" style={{ color: '#cf1322' }}>{nameError}</span>}
-        </label>
-
-        {mode === 'create' ? (
-          <>
-            <label style={{ display: 'grid', gap: 6 }}>
-              Parent folder
+      {mode === 'create' ? (
+        <>
+          <label className={styles.field}>
+            Parent folder
+            <div className={styles.pathRow}>
               <UIInput
                 value={parentPath}
                 onChange={(value) => {
@@ -195,65 +199,80 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
                 }}
                 placeholder="/absolute/path/visible-to-host"
               />
-            </label>
-            <UIButton disabled={pickerPending || busy} onClick={() => void chooseFolder('parent')}>
-              {pickerPending ? 'Opening folder picker…' : 'Choose parent folder'}
-            </UIButton>
-            <label style={{ display: 'grid', gap: 6 }}>
-              New folder name
-              <UIInput
-                value={folderName}
-                onChange={(value) => {
-                  setFolderName(value);
-                  setFolderNameError(null);
-                  setSubmissionError(null);
-                }}
-                placeholder="project-folder"
-                aria-invalid={Boolean(folderNameError)}
-                aria-describedby={folderNameError ? 'project-folder-name-error' : 'project-folder-name-help'}
-              />
-              <span id="project-folder-name-help" style={{ opacity: 0.7, fontSize: 12 }}>
-                Spaces and Unicode are allowed; this must be a single folder name.
-              </span>
-              {folderNameError && <span id="project-folder-name-error" role="alert" style={{ color: '#cf1322' }}>{folderNameError}</span>}
-            </label>
-          </>
-        ) : (
-          <>
-            <label style={{ display: 'grid', gap: 6 }}>
-              Project folder
-              <UIInput
-                value={projectPath}
-                onChange={(value) => {
-                  setProjectPath(value);
-                  setSubmissionError(null);
-                  setPickerError(false);
-                }}
-                placeholder="/absolute/path/visible-to-host"
-              />
-            </label>
+              <UIButton disabled={pickerPending || busy} onClick={() => void chooseFolder('parent')}>
+                {pickerPending ? 'Opening folder picker…' : 'Choose parent folder'}
+              </UIButton>
+            </div>
+          </label>
+          <label className={styles.field}>
+            New folder name
+            <UIInput
+              value={folderName}
+              onChange={(value) => {
+                setFolderName(value);
+                setFolderNameError(null);
+                setSubmissionError(null);
+              }}
+              placeholder="project-folder"
+              aria-invalid={Boolean(folderNameError)}
+              aria-describedby={folderNameError ? 'project-folder-name-error' : 'project-folder-name-help'}
+            />
+            <span id="project-folder-name-help" className={styles.help}>
+              Spaces and Unicode are allowed; this must be a single folder name.
+            </span>
+            {folderNameError && <span id="project-folder-name-error" role="alert" className={styles.errorText}>{folderNameError}</span>}
+          </label>
+        </>
+      ) : (
+        <label className={styles.field}>
+          Project folder
+          <div className={styles.pathRow}>
+            <UIInput
+              value={projectPath}
+              onChange={(value) => {
+                setProjectPath(value);
+                setSubmissionError(null);
+                setPickerError(false);
+              }}
+              placeholder="/absolute/path/visible-to-host"
+            />
             <UIButton disabled={pickerPending || busy} onClick={() => void chooseFolder('project')}>
               {pickerPending ? 'Opening folder picker…' : 'Choose project folder'}
             </UIButton>
-          </>
-        )}
-        {pickerError && (
-          <div role="alert" style={{ color: '#cf1322' }}>
-            Folder picker unavailable on this Host. Enter an absolute path visible to Host.
           </div>
-        )}
-        {submissionError && (
-          <div role="alert" style={{ color: '#cf1322' }}>
-            <div>{submissionError.message}</div>
-            {submissionError.hint && <div>{submissionError.hint}</div>}
-          </div>
-        )}
-        {presentation === 'onboarding' && (
-          <UIButton variant="primary" disabled={!canSubmit || busy} loading={busy} onClick={() => void submit()}>
-            {mode === 'create' ? 'Create project' : 'Connect project'}
-          </UIButton>
-        )}
-      </div>
+        </label>
+      )}
+      {pickerError && (
+        <div>
+          <UIAlert
+            variant="error"
+            showIcon
+            message="Folder picker unavailable on this Host. Enter an absolute path visible to Host."
+          />
+        </div>
+      )}
+      {submissionError && (
+        <div>
+          <UIAlert
+            variant="error"
+            showIcon
+            message={submissionError.message}
+            description={submissionError.hint}
+          />
+        </div>
+      )}
+      {presentation === 'onboarding' && (
+        <UIButton
+          variant="primary"
+          className={styles.onboardingSubmit}
+          disabled={!canSubmit || busy}
+          loading={busy}
+          onClick={() => void submit()}
+        >
+          {mode === 'create' ? 'Create project' : 'Connect project'}
+        </UIButton>
+      )}
+    </div>
   );
 
   if (presentation === 'onboarding') {
@@ -261,25 +280,14 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
       return null;
     }
     return (
-      <main
-        data-testid="project-onboarding"
-        style={{
-          minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
-          padding: 24, backgroundColor: 'var(--bg-primary)',
-          backgroundImage: 'radial-gradient(circle at 1px 1px, var(--border-primary) 1px, transparent 0)',
-          backgroundSize: 28,
-        }}
+      <UIAuthShell
+        testId="project-onboarding"
+        title="Set up your first project"
+        description="Create a project folder or connect one that already exists to continue to Studio."
+        maxWidth={540}
       >
-        <section style={{ width: 'min(100%, 560px)', padding: 32, border: '1px solid var(--border-primary)', borderRadius: 16, background: 'var(--bg-primary)', boxShadow: 'var(--shadow-elevated)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 22 }}>
-            <div aria-hidden="true" style={{ display: 'grid', placeItems: 'center', width: 34, height: 34, borderRadius: 8, background: 'var(--link)', color: 'var(--text-inverse)', fontWeight: 700 }}>KB</div>
-            <strong>KB Labs Studio</strong>
-          </div>
-          <h1 style={{ margin: '0 0 6px', fontSize: 22 }}>Set up your first project</h1>
-          <p style={{ margin: '0 0 24px', color: 'var(--text-secondary)' }}>Create a project folder or connect one that already exists to continue to Studio.</p>
-          {formContent}
-        </section>
-      </main>
+        {formContent}
+      </UIAuthShell>
     );
   }
 

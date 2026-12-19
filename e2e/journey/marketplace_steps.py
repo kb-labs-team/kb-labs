@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import tarfile
 import time
@@ -21,7 +22,7 @@ from pathlib import PurePosixPath
 from typing import Callable
 
 from journey_resources import active_platform_root, workspace_resource
-from installed_fixture import layout_value, saved_release_index
+from installed_fixture import installed_path, layout_value, saved_release_index
 from platform_snapshot import _platform_snapshot
 from journey_selection import read_journey_selection
 from hermetic_cli import run_hermetic_cli
@@ -660,6 +661,63 @@ def publish_commit_update_fixture(registry: str, source_version: str, env: dict[
         publish = ["sh", str(workspace_resource("e2e", "publisher", "publish.sh"))]
         _output(run_with_runner(runner, publish, cwd=root, env=publish_env, timeout=300), publish)
     return update_version
+
+
+def restore_commit_latest_dist_tag(registry: str, source_version: str, env: dict[str, str],
+                                   runner: CommandRunner = run_command) -> None:
+    """Restore @kb-labs/commit's latest dist-tag to source_version after S-012.1."""
+    normalized_registry = registry.rstrip("/")
+    registry_host = re.sub(r"^https?://", "", normalized_registry)
+    user, password = "e2e", "e2e123"
+    token = ""
+    user_url = f"{normalized_registry}/-/user/org.couchdb.user:{user}"
+    basic = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+    for payload_dict, auth_headers in (
+        ({
+            "_id": f"org.couchdb.user:{user}",
+            "name": user,
+            "password": password,
+            "type": "user",
+            "roles": [],
+            "date": "2024-01-01T00:00:00.000Z",
+        }, {"Content-Type": "application/json"}),
+        ({"name": user, "password": password},
+         {"Content-Type": "application/json", "Authorization": f"Basic {basic}"}),
+    ):
+        try:
+            req = urllib.request.Request(
+                user_url,
+                data=json.dumps(payload_dict).encode("utf-8"),
+                method="PUT",
+                headers=auth_headers,
+            )
+            status, body, _ = open_http(urllib.request.urlopen, req, timeout=30, env=env)
+            if status in (200, 201):
+                parsed = json.loads(body)
+                if isinstance(parsed, dict) and isinstance(parsed.get("token"), str) and parsed["token"]:
+                    token = parsed["token"]
+                    break
+        except (OSError, ValueError):
+            continue
+    with tempfile.TemporaryDirectory(prefix="kb-commit-dist-tag-") as directory:
+        root = Path(directory)
+        npmrc = root / ".npmrc"
+        if token:
+            npmrc.write_text(f"//{registry_host}/:_authToken={token}\n", encoding="utf-8")
+        else:
+            npmrc.write_text(
+                f"//{registry_host}/:_auth={basic}\n//{registry_host}/:username={user}\n",
+                encoding="utf-8",
+            )
+        npm_env = dict(env)
+        npm_env.update({
+            "HOME": str(root),
+            "npm_config_cache": str(root / ".npm-cache"),
+            "npm_config_userconfig": str(npmrc),
+        })
+        command = ["npm", "dist-tag", "add", f"@kb-labs/commit@{source_version}", "latest",
+                   f"--registry={normalized_registry}"]
+        _output(run_with_runner(runner, command, cwd=root, env=npm_env, timeout=120), command)
 
 
 def _release_version_tuple(version: str) -> tuple[int, int, int]:
@@ -1431,9 +1489,9 @@ def _run_marketplace_lifecycle_steps(journey: Journey, project_root: str | Path,
                 "permissions": {"platform": {}},
                 "platform": {"requires": []},
                 "cli": {
-                    "groupMeta": [{"path": "journey", "describe": "Journey fixture commands"}],
+                    "groupMeta": [{"path": "journey-transitive", "describe": "Journey transitive fixture commands"}],
                     "commands": [{
-                        "path": "journey transitive show",
+                        "path": "journey-transitive show",
                         "describe": "Return a marker imported from the transitive fixture dependency",
                         "operationType": "execute",
                         "handler": "./commands/show.js#default",
@@ -1496,7 +1554,7 @@ def _run_marketplace_lifecycle_steps(journey: Journey, project_root: str | Path,
             if not any(item.get("id") == plugin_id and item.get("version") == version for item in entries):
                 raise RuntimeError("S-010.8 fixture plugin was not discoverable in the project plugin list")
 
-            show = ["journey", "transitive", "show", "--json"]
+            show = ["journey-transitive", "show", "--json"]
             output = _json(cli(show), show)
             if marker not in json.dumps(output, sort_keys=True):
                 raise RuntimeError("S-010.8 fixture command did not load its dependency from the configured npm source")
@@ -1613,23 +1671,55 @@ def _run_marketplace_lifecycle_steps(journey: Journey, project_root: str | Path,
     gateway = base_env.get("KB_JOURNEY_BASE_URL", "http://127.0.0.1:4000").rstrip("/")
 
     def assert_unknown_service_does_not_start_runtime() -> None:
-        if not project_id:
-            raise RuntimeError("S-192 requires the registered project identity from project-registered state")
         headers = {"Authorization": f"Bearer {base_env.get('KB_JOURNEY_SERVICE_TOKEN', '')}"}
-        unknown_url = f"{gateway}{project_service_path(project_id, 'unknown-service', 'health')}"
-        status, raw, _ = open_http(http_opener, urllib.request.Request(unknown_url, headers=headers), timeout=30, env=base_env)
-        unknown = read_ux_http_result(raw, status)
-        if status != 404 or unknown.get("error", {}).get("code") != "KB_PROJECT_SERVICE_NOT_FOUND":
-            raise RuntimeError("unknown project service did not return catalogued KB_PROJECT_SERVICE_NOT_FOUND")
-        health_status, health_raw, _ = open_http(
-            http_opener, urllib.request.Request(f"{gateway}/health", headers=headers), timeout=30, env=base_env,
-        )
-        health = read_ux_http_result(health_raw, health_status)
-        runtimes = health.get("data", {}).get("projectRuntimes", {}).get("runtimes", [])
-        if health_status != 200 or any(
-            isinstance(runtime, dict) and runtime.get("projectId") == project_id for runtime in runtimes
-        ):
-            raise RuntimeError("unknown project service acquired a project runtime")
+        idle_env = dict(base_env)
+        export_project_identity_to_child_environment(
+            idle_env, project_id="", project_root="", project_b_id="", project_b_root="")
+        with tempfile.TemporaryDirectory(prefix="kb-marketplace-s192-idle-") as temporary:
+            idle_project = Path(temporary) / "kb-s192-idle-project"
+            idle_project.mkdir()
+            add = kb_command(["project", "add", str(idle_project), "--json"])
+            registration = _json(_run(add, cwd=idle_project, env=idle_env, runner=runner), add)
+            registered = registration.get("project") if isinstance(registration, dict) else None
+            temp_id = registered.get("id") if isinstance(registered, dict) else None
+            if not isinstance(temp_id, str) or not temp_id:
+                raise RuntimeError("S-192.1 kb project add returned no disposable project ID")
+            primary_error: BaseException | None = None
+            try:
+                def assert_no_runtime(phase: str) -> None:
+                    health_status, health_raw, _ = open_http(
+                        http_opener, urllib.request.Request(f"{gateway}/health", headers=headers),
+                        timeout=30, env=base_env,
+                    )
+                    health = read_ux_http_result(health_raw, health_status)
+                    runtimes = health.get("data", {}).get("projectRuntimes", {}).get("runtimes", [])
+                    if health_status != 200 or any(
+                        isinstance(runtime, dict) and runtime.get("projectId") == temp_id for runtime in runtimes
+                    ):
+                        raise RuntimeError(f"unknown project service runtime check failed {phase}")
+
+                assert_no_runtime("before request")
+                unknown_url = f"{gateway}{project_service_path(temp_id, 'unknown-service', 'health')}"
+                status, raw, _ = open_http(
+                    http_opener, urllib.request.Request(unknown_url, headers=headers), timeout=30, env=base_env)
+                unknown = read_ux_http_result(raw, status)
+                if status != 404 or unknown.get("error", {}).get("code") != "KB_PROJECT_SERVICE_NOT_FOUND":
+                    raise RuntimeError("unknown project service did not return catalogued KB_PROJECT_SERVICE_NOT_FOUND")
+                assert_no_runtime("after request")
+            except BaseException as error:
+                primary_error = error
+                raise
+            finally:
+                remove = kb_command(["project", "remove", temp_id, "--yes", "--json"])
+                removed = _run(remove, cwd=idle_project, env=idle_env, runner=runner)
+                if removed.returncode != 0:
+                    message = (
+                        "could not remove disposable S-192.1 project registration: "
+                        f"{(removed.stderr or removed.stdout).strip()}"
+                    )
+                    if primary_error is None:
+                        raise RuntimeError(message)
+                    sys.stderr.write(f"warning: {message}\n")
 
     journey.step("reject an unknown project service without starting its runtime", "marketplace",
                  assert_unknown_service_does_not_start_runtime, cases=["S-192.1"])
@@ -1743,9 +1833,13 @@ def _run_marketplace_lifecycle_steps(journey: Journey, project_root: str | Path,
             except ValueError as error:
                 raise RuntimeError("gateway-backed plugin command did not return a JSON error envelope") from error
             failure = decode_ux_error_result(payload)
+            unreachable_hints = {
+                f'Run "kb-create start --platform-root {platform_root}" and retry the command.',
+                f'Run "kb-create start --platform-root {installed_path(platform_root, "currentLink")}" and retry the command.',
+            }
             if (result.returncode != 1 or not isinstance(failure, dict)
                     or failure.get("code") != "KB_HOST_UNREACHABLE"
-                    or failure.get("hint") != 'Run "kb-create start", or "kb-create doctor" if the host should already be running.'):
+                    or failure.get("hint") not in unreachable_hints):
                 raise RuntimeError(f"stopped host returned an unexpected gateway error: {payload!r}")
         finally:
             start_command = ["kb-create", "start", "--platform-root", str(platform_root), "--json"]
@@ -1883,18 +1977,35 @@ def _run_marketplace_lifecycle_steps(journey: Journey, project_root: str | Path,
                  requires=("step:install Commit into the project for the route lifecycle",))
 
     def update_commit() -> None:
-        command = ["marketplace", "update", "@kb-labs/commit", "--scope", "project", "--json"]
-        with invocation_context(step_id="S-012.1"):
-            result = cli(command)
-        payload = _json(result, command)
-        if (result.returncode != 0 or payload.get("scope") != "project"
-                or not isinstance(payload.get("installed"), list)
-                or not isinstance(payload.get("warnings"), list)):
-            raise RuntimeError("marketplace update did not report a successful result")
-        if not any(isinstance(item, dict) and item.get("id") == commit_package
-                   and item.get("version") == update_fixture["version"]
-                   for item in payload["installed"]):
-            raise RuntimeError(f"marketplace update did not report Commit {update_fixture['version']}")
+        workspace = Path(base_env.get("KB_JOURNEY_WORKSPACE_ROOT", Path(__file__).resolve().parents[2]))
+        source_version = commit_fixture_source_version(workspace)
+        update_error: BaseException | None = None
+        try:
+            command = ["marketplace", "update", "@kb-labs/commit", "--scope", "project", "--json"]
+            with invocation_context(step_id="S-012.1"):
+                result = cli(command)
+            payload = _json(result, command)
+            if (result.returncode != 0 or payload.get("scope") != "project"
+                    or not isinstance(payload.get("installed"), list)
+                    or not isinstance(payload.get("warnings"), list)):
+                raise RuntimeError("marketplace update did not report a successful result")
+            if not any(isinstance(item, dict) and item.get("id") == commit_package
+                       and item.get("version") == update_fixture["version"]
+                       for item in payload["installed"]):
+                raise RuntimeError(f"marketplace update did not report Commit {update_fixture['version']}")
+        except BaseException as error:
+            update_error = error
+            raise
+        finally:
+            try:
+                restore_commit_latest_dist_tag(registry, source_version, base_env, runner)
+            except Exception as restore_error:
+                if update_error is None:
+                    raise
+                sys.stderr.write(
+                    f"warning: failed to restore @kb-labs/commit latest dist-tag to {source_version}: "
+                    f"{restore_error}\n"
+                )
     journey.step("update installed Commit version", "marketplace", update_commit, cases=["S-012.1"],
                  requires=("step:publish next-major Commit update fixture",))
 
@@ -2151,6 +2262,17 @@ def run_marketplace_steps(journey: Journey, project_root: str | Path, project_id
                  lambda: installed_root_case(redirected_platform_dir=True),
                  cases=["S-287.9"])
 
+    lock_file = project / ".kb" / "marketplace.lock"
+    try:
+        initial_lock = json.loads(lock_file.read_text())
+    except (OSError, json.JSONDecodeError):
+        initial_lock = {}
+    unrelated_originally_installed = (
+        isinstance(initial_lock, dict)
+        and isinstance(initial_lock.get("plugins"), dict)
+        and "@kb-labs/review" in initial_lock["plugins"]
+    )
+
     def restore_fixture() -> None:
         if not isinstance(fixture_entry, dict):
             raise RuntimeError("marketplace lifecycle has no captured Commit fixture lock entry to restore")
@@ -2166,17 +2288,22 @@ def run_marketplace_steps(journey: Journey, project_root: str | Path, project_id
         except (OSError, json.JSONDecodeError):
             lock = {}
         entry = lock.get("plugins", {}).get("@kb-labs/commit") if isinstance(lock, dict) else None
-        if entry == fixture_entry:
-            return
-        if isinstance(entry, dict):
-            uninstall = kb_command([ "marketplace", "uninstall", "@kb-labs/commit", "--json"])
-            _output(_run(uninstall, cwd=project, env=base_env, runner=runner), uninstall)
-        install = kb_command(["marketplace", "install", f"{package}@{version}", "--json"])
-        _output(_run(install, cwd=project, env=base_env, runner=runner), install)
-        lock = json.loads(lock_file.read_text())
-        entry = lock.get("plugins", {}).get("@kb-labs/commit")
         if entry != fixture_entry:
-            raise RuntimeError("marketplace lifecycle cleanup did not restore the complete captured Commit fixture lock entry")
+            if isinstance(entry, dict):
+                uninstall = kb_command([ "marketplace", "uninstall", "@kb-labs/commit", "--json"])
+                _output(_run(uninstall, cwd=project, env=base_env, runner=runner), uninstall)
+            install = kb_command(["marketplace", "install", f"{package}@{version}", "--json"])
+            _output(_run(install, cwd=project, env=base_env, runner=runner), install)
+            lock = json.loads(lock_file.read_text())
+            entry = lock.get("plugins", {}).get("@kb-labs/commit")
+            if entry != fixture_entry:
+                raise RuntimeError("marketplace lifecycle cleanup did not restore the complete captured Commit fixture lock entry")
+        if (not unrelated_originally_installed
+                and isinstance(lock, dict)
+                and isinstance(lock.get("plugins"), dict)
+                and "@kb-labs/review" in lock["plugins"]):
+            uninstall_review = kb_command(["marketplace", "uninstall", "@kb-labs/review", "--json"])
+            _output(_run(uninstall_review, cwd=project, env=base_env, runner=runner), uninstall_review)
 
     try:
         _run_marketplace_lifecycle_steps(journey, project, registry, project_id, base_env, runner,

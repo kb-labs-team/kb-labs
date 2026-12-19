@@ -133,9 +133,26 @@ func operationDiagnostic(root, correlationID, logPath string, failure *diag.Diag
 	if err != nil {
 		return contracts.NewDiag("KB_INSTALL_DIAGNOSTIC_UNAVAILABLE", "The operation failed and the diagnostic dossier could not be written.", "inspect the local operation log", err)
 	}
+	attachOperationDossierMeta(failure, logPath, path)
+	return failure
+}
+
+func attachOperationDossierMeta(failure *diag.Diag, logPath, diagnosticPath string) {
+	if failure == nil {
+		return
+	}
+	allowLog := len(diag.UndeclaredDetailFields(failure.Code, []string{"logPath"})) == 0
+	allowDiagnostic := len(diag.UndeclaredDetailFields(failure.Code, []string{"diagnosticPath"})) == 0
+	if !allowLog && !allowDiagnostic {
+		return
+	}
 	if failure.Meta == nil {
 		failure.Meta = map[string]any{}
 	}
-	failure.Meta["logPath"], failure.Meta["diagnosticPath"] = logPath, path
-	return failure
+	if allowLog {
+		failure.Meta["logPath"] = logPath
+	}
+	if allowDiagnostic {
+		failure.Meta["diagnosticPath"] = diagnosticPath
+	}
 }

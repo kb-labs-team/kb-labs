@@ -76,7 +76,7 @@ node --input-type=module -e 'import { verifyManifestBinaryFiles, verifyNativeBin
 journey_phase_end
 
 journey_phase_start "prepare-provisional-release-indexes"
-journey_prepare_candidate_indexes "$ROOT" "$PACKAGES" "$OUT" "$TARGET" "$BINARY_VERSION" "$SOURCE_COMMIT"
+journey_prepare_candidate_indexes "$ROOT" "$PACKAGES" "$OUT" "$TARGET" "$BINARY_VERSION" "$SOURCE_COMMIT" --emit-versions-only
 journey_phase_end
 
 journey_phase_start "build-versioned-journey-binaries"

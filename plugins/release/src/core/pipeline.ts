@@ -133,6 +133,7 @@ async function _runPipeline(ctx: {
     scope,
     flow,                                     // already includes defaultFlow fallback
     bumpOverride: config.bump as VersionBump | undefined,
+    targetVersion: options.targetVersion,
     channel,
   });
 
@@ -170,7 +171,7 @@ async function _runPipeline(ctx: {
         });
         deleteCheckpoint(repoRoot);
         const resumeReport = buildReport('verifying', plan, repoRoot, dryRun, startTime, {
-          ok: resumeGit.committed,
+          ok: resumeGit.committed || resumeGit.pushed,
           published: existingCheckpoint.publishedPackages.map(p => `${p.name}@${p.version}`),
           git: resumeGit,
           timingMs: Date.now() - startTime,
@@ -446,7 +447,7 @@ async function _runPipeline(ctx: {
 
   // 10. Report
   const report = buildReport('verifying', plan, repoRoot, dryRun, startTime, {
-    ok: (!gitResult || gitResult.committed),
+    ok: !gitResult || gitResult.committed || gitResult.pushed,
     published: publishResult.published,
     alreadyPublished: publishResult.alreadyPublished,
     skipped: publishResult.skipped,

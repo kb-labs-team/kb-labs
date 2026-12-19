@@ -35,6 +35,10 @@ class PluginIsolationStepsTest(unittest.TestCase):
                     elif command[3] == "reset":
                         staged_fixture = False
                     return subprocess.CompletedProcess(command, 0, "", "")
+                if command[1:3] == ["marketplace", "install"] and "@kb-labs/review" in command:
+                    return subprocess.CompletedProcess(command, 0, '{"ok":true,"data":{}}', "")
+                if command[1:3] == ["marketplace", "uninstall"] and "@kb-labs/review" in command:
+                    return subprocess.CompletedProcess(command, 0, '{"ok":true,"data":{}}', "")
                 if "review" in command and Path(_kwargs.get("cwd", "")) == project_b and not staged_fixture:
                     return subprocess.CompletedProcess(command, 1, "", "No changed files found")
                 return subprocess.CompletedProcess(command, 0, "", "")
@@ -56,10 +60,14 @@ class PluginIsolationStepsTest(unittest.TestCase):
                     elif command[3] == "reset":
                         staged_fixture = False
                     return subprocess.CompletedProcess(command, 0, "", "")
+                if command[1:3] == ["marketplace", "install"] and "@kb-labs/review" in command:
+                    return subprocess.CompletedProcess(command, 0, '{"ok":true,"data":{}}', "")
+                if command[1:3] == ["marketplace", "uninstall"] and "@kb-labs/review" in command:
+                    return subprocess.CompletedProcess(command, 0, '{"ok":true,"data":{}}', "")
                 if "review" in command and Path(_kwargs.get("cwd", "")) == project_b:
                     if not staged_fixture:
                         return subprocess.CompletedProcess(command, 1, "", "No changed files found")
-                    payload = {"findings": [], "metadata": {"mode": "heuristic", "analyzedFiles": 1}}
+                    payload = {"passed": True, "issues": [], "summary": "Review passed. No issues found."}
                     return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": payload}), "")
                 package = "@kb-labs/review" if "review" in command else "@kb-labs/commit"
                 output = f"KB_PLUGIN_NOT_FOUND: {package} is not installed. Run kb marketplace install {package}."

@@ -5,14 +5,26 @@
  * Re-exports from manifest.ts for convenience.
  */
 
+export {
+  STUDIO_NAVIGATION_SECTIONS,
+  normalizeStudioNavigationSection,
+} from './manifest.js';
+
 export type {
   StudioConfig,
+  StudioNavigationConfig,
+  StudioNavigationSection,
   StudioPageEntry,
   StudioMenuEntry,
   StudioPanelEntry,
 } from './manifest.js';
 
-import type { StudioMenuEntry, StudioPageEntry, StudioPanelEntry } from './manifest.js';
+import type {
+  StudioMenuEntry,
+  StudioNavigationSection,
+  StudioPageEntry,
+  StudioPanelEntry,
+} from './manifest.js';
 
 /** One installed plugin's browser-safe Studio V2 contribution. */
 export interface StudioPluginEntryV2 {
@@ -23,6 +35,7 @@ export interface StudioPluginEntryV2 {
   remoteEntryUrl: string;
   pages: StudioPageEntry[];
   menus: StudioMenuEntry[];
+  navigation?: { section: StudioNavigationSection };
   panel?: StudioPanelEntry;
 }
 

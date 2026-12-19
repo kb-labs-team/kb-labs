@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from installed_fixture import installed_path
 from invocations import (
     TimeoutExpired,
     decode_ux_error_result,
@@ -43,6 +44,12 @@ def create_studio_environment(service_env: dict[str, str], *, mode: str, project
         "KB_STUDIO_PROJECT_ROOT": project_root,
         "KB_STUDIO_KB_BIN": kb_bin,
     })
+    if platform_root := service_env.get("KB_JOURNEY_PLATFORM_ROOT"):
+        studio_env["KB_PLATFORM_ROOT"] = platform_root
+        if not studio_env.get("KB_HOME"):
+            candidate_home = installed_path(Path(platform_root), "kbHomeDirectory")
+            if candidate_home.is_dir():
+                studio_env["KB_HOME"] = str(candidate_home)
     if mode == "secured":
         if admin_email := service_env.get("KB_JOURNEY_ADMIN_EMAIL"):
             studio_env["KB_STUDIO_ADMIN_EMAIL"] = admin_email

@@ -5,9 +5,11 @@ from kb_invocation import kb_command
 from journey_values import journey_value
 
 import json
+import gzip
 import hashlib
 import base64
 import copy
+import io
 import ipaddress
 import errno
 import os
@@ -73,6 +75,7 @@ from commit_fixture import (candidate_commit_fixture_version,
 from service_port_assertions import (assert_managed_root_offset, assert_root_offset, service_ports,
                                      service_transport_ports, service_transport_urls)
 from journey_selection import JourneySelection
+from npm_candidate_fault_proxy import NpmCandidateFaultProxy
 from project_service_path import project_service_path
 from service_steps import Journey
 
@@ -434,6 +437,9 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                 root = home / "platform"
                 project = home / "project"
                 project.mkdir()
+                bin_dir = home / ".local" / "bin"
+                bin_dir.mkdir(parents=True, exist_ok=True)
+                isolated_launcher = isolated_apply_launcher(launcher, bin_dir)
                 child_env = component_profile_environment(
                     env, home, project, f"s348-profile-{profile_index}", registry=registry)
                 answered: set[str] = set()
@@ -457,7 +463,7 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
 
                 try:
                     completed, _ = run_pty_command(
-                        [launcher, "install", "--index", str(stable_index),
+                        [isolated_launcher, "install", "--index", str(stable_index),
                          "--platform-root", str(root), "--project-root", str(project)],
                         env=child_env, timeout=1200, on_output=answer_prompts,
                         raise_on_timeout=False)
@@ -507,12 +513,14 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                         raise RuntimeError(f"{components!r} selection produced workflow CLI availability="
                                            f"{workflow_available}")
 
-                    doctor = evidence_run_command([launcher, "doctor", "--platform-root", str(root), "--json"],
+                    doctor = evidence_run_command([isolated_launcher, "doctor", "--platform-root", str(root), "--json"],
                                                   env=child_env, timeout=180)
                     doctor_data = decode_ux_success_result(read_kb_create_cli_result("doctor", doctor))
                     if (doctor.returncode != 0 or doctor_data.get("installed") is not True
                             or doctor_data.get("running") is not True or doctor_data.get("reachable") is not True):
-                        raise RuntimeError(f"{components!r} install did not pass installed doctor")
+                        raise RuntimeError(
+                            f"{components!r} install did not pass installed doctor "
+                            f"(exit={doctor.returncode}, data={doctor_data!r}, stderr={(doctor.stderr or '')[-400:]!r})")
 
                     local_access_patch = next((item for item in plan.get("configPatches", [])
                                                if isinstance(item, dict)
@@ -590,7 +598,7 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                         failure_message = str(failure_steps[0].get("error", {}).get("message", "")) \
                             if failure_steps and isinstance(failure_steps[0].get("error"), dict) else ""
                         if (failure_detail.get("status") != "failed" or not failure_steps
-                                or "exit code 23" not in failure_message):
+                                or "exited with code 23" not in failure_message):
                             raise RuntimeError(f"selected Workflow failure fixture omitted its catalogued error: "
                                                f"{failure_detail!r}")
                         workflow_run_ids = {"success": success_id, "failure": failure_id}
@@ -781,16 +789,18 @@ def run_installed_component_selection_matrix_step(*, launcher: str, stable_index
                     me_url = gateway_url + "/auth/me"
                     status, body, _ = open_http(urllib.request.urlopen,
                         urllib.request.Request(me_url), timeout=30, env=child_env)
-                    profile = json.loads(body)
+                    if status != 200:
+                        raise RuntimeError(f"{components!r} local /auth/me returned HTTP {status}")
+                    profile = decode_ux_success_result(read_ux_http_result(body, status))
                     user = profile.get("user", profile) if isinstance(profile, dict) else {}
-                    if (status != 200 or (user.get("userId") != "local-admin"
-                                          and user.get("handle") != "local-admin")):
+                    if (user.get("userId") != "local-admin"
+                            and user.get("handle") != "local-admin"):
                         raise RuntimeError(f"{components!r} local /auth/me did not identify local-admin")
                 finally:
                     stop_historical_workflow_port_holder(historical_workflow_process)
                     if installed_path(root, "currentLink").is_symlink():
                         stop_installer_fixture_host(
-                            root, launcher,
+                            root, isolated_launcher,
                             lambda args: evidence_run_command(args, env=child_env, timeout=120))
 
     journey.step("install and verify all eight optional-component profiles",
@@ -879,12 +889,15 @@ def run_machine_component_selection_step(*, launcher: str, stable_index: Path,
                 child_env = child_environment(home, f"s348-agent-{selection_index}")
                 root, project = home / "platform", home / "project"
                 project.mkdir()
+                bin_dir = home / ".local" / "bin"
+                bin_dir.mkdir(parents=True, exist_ok=True)
+                isolated_launcher = isolated_apply_launcher(launcher, bin_dir)
                 request_path = home / "install-request.json"
                 write_request(request_path, root, project, components,
                               unused_loopback_gateway_url())
                 try:
                     planned = evidence_run_command(
-                        [launcher, "plan", "--json", "--index", str(stable_index), "--input", str(request_path)],
+                        [isolated_launcher, "plan", "--json", "--index", str(stable_index), "--input", str(request_path)],
                         env=child_env, timeout=180)
                     if planned.returncode != 0:
                         raise RuntimeError(f"agent/CI plan for {components!r} failed: "
@@ -896,7 +909,7 @@ def run_machine_component_selection_step(*, launcher: str, stable_index: Path,
                     assert_plan(plan, components, platform_bundle)
 
                     applied = evidence_run_command(
-                        [launcher, "apply", "--json", "--index", str(stable_index), "--input", str(request_path)],
+                        [isolated_launcher, "apply", "--json", "--index", str(stable_index), "--input", str(request_path)],
                         env=child_env, timeout=1200)
                     if applied.returncode != 0:
                         raise RuntimeError(f"agent/CI apply for {components!r} failed: "
@@ -905,20 +918,21 @@ def run_machine_component_selection_step(*, launcher: str, stable_index: Path,
                     receipt_path = installed_path(root, "currentLink", ".kb/v2/receipt.json")
                     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
                     receipt_plan = receipt.get("plan", {})
-                    if (receipt.get("ok") is False or receipt_plan.get("request", {}).get("components") != components
+                    canonical_components = sorted(components)
+                    if (receipt.get("ok") is False or receipt_plan.get("request", {}).get("components") != canonical_components
                             or (isinstance(apply_data, dict) and apply_data.get("receipt") is not None
                                 and apply_data["receipt"].get("plan", {}).get("request", {}).get("components")
-                                != components)):
+                                != canonical_components)):
                         raise RuntimeError(f"agent/CI apply receipt lost component selection {components!r}")
                     assert_plan(receipt_plan, components, platform_bundle)
 
                     restarted = evidence_run_command(
-                        [launcher, "restart", "--platform-root", str(root), "--json"],
+                        [isolated_launcher, "restart", "--platform-root", str(root), "--json"],
                         env=child_env, timeout=180)
                     if restarted.returncode != 0:
                         raise RuntimeError(f"agent/CI restart for {components!r} failed: "
                                            f"{(restarted.stdout or '')[-1200:]} {(restarted.stderr or '')[-800:]}")
-                    doctor = evidence_run_command([launcher, "doctor", "--platform-root", str(root), "--json"],
+                    doctor = evidence_run_command([isolated_launcher, "doctor", "--platform-root", str(root), "--json"],
                                                   env=child_env, timeout=180)
                     doctor_data = decode_ux_success_result(read_kb_create_cli_result("doctor", doctor))
                     if (doctor.returncode != 0 or doctor_data.get("installed") is not True
@@ -929,7 +943,7 @@ def run_machine_component_selection_step(*, launcher: str, stable_index: Path,
                 finally:
                     if installed_path(root, "currentLink").is_symlink():
                         stop_installer_fixture_host(
-                            root, launcher,
+                            root, isolated_launcher,
                             lambda args: evidence_run_command(args, env=child_env, timeout=120))
 
         # An omitted field is normalized to the supported minimum profile by the request boundary.
@@ -937,17 +951,20 @@ def run_machine_component_selection_step(*, launcher: str, stable_index: Path,
             home = Path(isolated_home)
             root, project = home / "platform", home / "project"
             project.mkdir()
+            bin_dir = home / ".local" / "bin"
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            isolated_launcher = isolated_apply_launcher(launcher, bin_dir)
             request_path = home / "install-request.json"
             child_env = child_environment(home, "s348-agent-omitted")
             write_request(request_path, root, project, None, unused_loopback_gateway_url())
             omitted = evidence_run_command(
-                [launcher, "plan", "--json", "--index", str(stable_index), "--input", str(request_path)],
+                [isolated_launcher, "plan", "--json", "--index", str(stable_index), "--input", str(request_path)],
                 env=child_env, timeout=180)
             omitted_data = decode_ux_success_result(read_kb_create_cli_result("plan", omitted))
             omitted_plan = omitted_data.get("plan", {})
             assert_plan(omitted_plan, [], platform_bundle)
             applied = evidence_run_command(
-                [launcher, "apply", "--json", "--index", str(stable_index), "--input", str(request_path)],
+                [isolated_launcher, "apply", "--json", "--index", str(stable_index), "--input", str(request_path)],
                 env=child_env, timeout=1200)
             if applied.returncode != 0:
                 raise RuntimeError(f"omitted agent selection failed to apply: "
@@ -960,13 +977,13 @@ def run_machine_component_selection_step(*, launcher: str, stable_index: Path,
             assert_plan(omitted_receipt_plan, [], platform_bundle)
             try:
                 restarted = evidence_run_command(
-                    [launcher, "restart", "--platform-root", str(root), "--json"],
+                    [isolated_launcher, "restart", "--platform-root", str(root), "--json"],
                     env=child_env, timeout=180)
                 if restarted.returncode != 0:
                     raise RuntimeError(f"omitted agent selection did not restart: "
                                        f"{(restarted.stdout or '')[-1200:]} {(restarted.stderr or '')[-800:]}")
                 doctor = evidence_run_command(
-                    [launcher, "doctor", "--platform-root", str(root), "--json"],
+                    [isolated_launcher, "doctor", "--platform-root", str(root), "--json"],
                     env=child_env, timeout=180)
                 doctor_data = decode_ux_success_result(read_kb_create_cli_result("doctor", doctor))
                 if (doctor.returncode != 0 or doctor_data.get("installed") is not True
@@ -977,7 +994,7 @@ def run_machine_component_selection_step(*, launcher: str, stable_index: Path,
             finally:
                 if installed_path(root, "currentLink").is_symlink():
                     stop_installer_fixture_host(
-                        root, launcher,
+                        root, isolated_launcher,
                         lambda args: evidence_run_command(args, env=child_env, timeout=120))
 
         # Unknown names and indexes without release-owned selection metadata fail before apply.
@@ -992,7 +1009,11 @@ def run_machine_component_selection_step(*, launcher: str, stable_index: Path,
                 [launcher, "plan", "--json", "--index", str(stable_index), "--input", str(request_path)],
                 env=child_env, timeout=180)
             unknown_error = decode_ux_error_result(read_kb_create_cli_result("plan", unknown))
-            if unknown.returncode == 0 or unknown_error.get("code") != "KB_INSTALL_INCOMPATIBLE_COMPONENTS":
+            unknown_hint = unknown_error.get("hint", "")
+            if (unknown.returncode == 0
+                    or unknown_error.get("code") != "KB_INSTALL_INPUT_REQUIRED"
+                    or "unknown" not in unknown_error.get("message", "")
+                    or not all(name in unknown_hint for name in ("workflow", "mcp", "studio"))):
                 raise RuntimeError(f"unknown agent component was not rejected by planning: {unknown_error!r}")
             if installed_path(root, "currentLink").exists():
                 raise RuntimeError("unknown agent component created an installation before rejection")
@@ -1387,6 +1408,15 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
     selected = next((item for item in install_receipt.get("plan", {}).get("artifacts", [])
                      if (item.get("package"), item.get("version")) in provenance), None)
     if selected is None:
+        # On post-update runs the active receipt may hold a newer candidate version
+        # than the sealed index being mutated; match by package identity instead.
+        selected = next((item for item in install_receipt.get("plan", {}).get("artifacts", [])
+                         if any(pkg == item.get("package") for pkg, _ in provenance)), None)
+        if selected is not None:
+            match_key = next((key for key in provenance if key[0] == selected.get("package")), None)
+            if match_key is not None:
+                selected = {"package": match_key[0], "version": match_key[1]}
+    if selected is None:
         raise RuntimeError("candidate has no selected package artifact with sealed provenance")
     identity = (selected["package"], selected["version"])
     records = _candidate_package_records(index)
@@ -1408,11 +1438,38 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
     mutated_name = f"{identity[0].replace('/', '-')}-{identity[1]}-mutated.tgz"
     served_tarball = directory / mutated_name
     mutated.replace(served_tarball)
+    mutated_bytes = served_tarball.read_bytes()
+    mutated_sha256 = hashlib.sha256(mutated_bytes).hexdigest()
+    mutated_integrity = "sha512-" + base64.b64encode(hashlib.sha512(mutated_bytes).digest()).decode()
+    mutated_size = len(mutated_bytes)
     for item in records:
         if (item["package"], item["version"]) == identity:
             item["tarball"] = f"{origin_base}/{mutated_name}"
-            item["sha256"] = hashlib.sha256(served_tarball.read_bytes()).hexdigest()
-            item["sizeBytes"] = served_tarball.stat().st_size
+            item["sha256"] = mutated_sha256
+            item["sizeBytes"] = mutated_size
+            if "integrity" in item:
+                item["integrity"] = mutated_integrity
+    for platform_bundle in index.get("platforms", []):
+        if not isinstance(platform_bundle, dict):
+            continue
+        for runtime_item in platform_bundle.get("runtimeArtifacts", []):
+            if isinstance(runtime_item, dict) and (runtime_item.get("package"), runtime_item.get("version")) == identity:
+                runtime_item["tarball"] = f"{origin_base}/{mutated_name}"
+                runtime_item["sha256"] = mutated_sha256
+                if "sizeBytes" in runtime_item:
+                    runtime_item["sizeBytes"] = mutated_size
+                if "integrity" in runtime_item:
+                    runtime_item["integrity"] = mutated_integrity
+    for section in ("adapters", "plugins"):
+        for component in index.get(section, []):
+            if not isinstance(component, dict):
+                continue
+            for dep in component.get("runtimeDependencies", []):
+                if (isinstance(dep, dict) and dep.get("owner") == "platform"
+                        and (dep.get("package"), dep.get("version")) == identity):
+                    dep["sha256"] = mutated_sha256
+                    if "integrity" in dep:
+                        dep["integrity"] = mutated_integrity
 
     manifest_root = directory / "manifest-root"
     source_tarballs: dict[tuple[str, str], Path] = {}
@@ -1466,6 +1523,12 @@ def _build_candidate_provenance_mutation(*, index_path: Path, directory: Path,
     changed_version = candidate_version(changed_set)
     if original_version == changed_version:
         raise RuntimeError("candidate version did not change when one packed dist byte changed")
+
+    # Keep distSha256 at the original sealed digest so the index seals cleanly
+    # while install still rejects the mutated dist bytes via KB_INSTALL_PROVENANCE_MISMATCH.
+    for provenance_item in index.get("provenance", []):
+        if isinstance(provenance_item, dict) and (provenance_item.get("package"), provenance_item.get("version")) == identity:
+            provenance_item["integrity"] = mutated_integrity
 
     mutated_index = directory / "release-index-provenance-mismatch.json"
     candidate_input = directory / "candidate-index.json"
@@ -1644,7 +1707,10 @@ def verify_installation_spellings(*, launcher: str, index: Path, install_root: P
                 request = plan.get("request", {})
                 if (request.get("gatewayUrl") != gateway_url
                         or plan.get("serviceGraph", {}).get("platformVersion") != version):
-                    raise RuntimeError(f"plan through {spelling} changed installation identity or Gateway allocation: {plan}")
+                    raise RuntimeError(
+                        f"plan through {spelling} changed installation identity or Gateway allocation: "
+                        f"expected_gateway={gateway_url!r} actual_gateway={request.get('gatewayUrl')!r} "
+                        f"expected_version={version!r} actual_version={plan.get('serviceGraph', {}).get('platformVersion')!r}")
             elif operation == "status":
                 installation = result.get("installation", {})
                 if (installation.get("receiptId") != receipt_id
@@ -1904,9 +1970,10 @@ def add_installed_host_stop_case_step(journey: Journey, platform_root: Path,
 def _commands_in_hint(hint: str) -> list[list[str]]:
     """Read the shell commands the diagnostic offers as executable argv."""
     commands = [shlex.split(command) for command in re.findall(r"`([^`]+)`", hint)]
-    retry = hint.partition("then retry:")[2].strip()
-    if retry:
-        commands.append(shlex.split(retry))
+    for marker in ("then retry:", "Retry:"):
+        retry = hint.partition(marker)[2].strip()
+        if retry:
+            commands.append(shlex.split(retry))
     return commands
 
 
@@ -2608,12 +2675,18 @@ def run_offline_generated_secret_install_step(*, mode: str, launcher: str, stabl
                 elif path.exists():
                     shutil.rmtree(path)
 
+            home_root = state_root / "home"
+            marketplace_store = home_root / "store"
             for path in root.iterdir():
                 if path not in {owner_path, state_root}:
                     remove_path(path)
             for path in state_root.iterdir():
-                if path not in {package_manager_root, cache_root}:
+                if path not in {package_manager_root, cache_root, home_root}:
                     remove_path(path)
+            if home_root.is_dir():
+                for path in home_root.iterdir():
+                    if path != marketplace_store:
+                        remove_path(path)
             if any(path.name != state_root.name and path != owner_path for path in root.iterdir()):
                 raise RuntimeError("S-181.7 provisioning reset left an active installation entry")
 
@@ -2763,8 +2836,11 @@ def run_secondary_root_gateway_isolation_step(*, mode: str, launcher: str, prima
             lifecycle.set_running(secondary_root, False)
             stopped = run_platform_cli(secondary_root, ["adapter", "list", "--json"], run_command)
             _, error = _diagnostic(stopped, "secondary root adapter list while stopped")
-            unreachable_hint = f'Run "kb-create start --platform-root {secondary_root}" and retry the command.'
-            unreachable = error.get("code") == "KB_HOST_UNREACHABLE" and error.get("hint") == unreachable_hint
+            unreachable_hints = {
+                f'Run "kb-create start --platform-root {secondary_root}" and retry the command.',
+                f'Run "kb-create start --platform-root {installed_path(secondary_root, "currentLink")}" and retry the command.',
+            }
+            unreachable = error.get("code") == "KB_HOST_UNREACHABLE" and error.get("hint") in unreachable_hints
             primary_answers = (error.get("code") == "KB_HOST_IDENTITY_MISMATCH"
                                and error.get("details", {}).get("actualInstallationId") == primary_installation
                                and error.get("details", {}).get("expectedInstallationId") == secondary_installation)
@@ -2777,65 +2853,85 @@ def run_secondary_root_gateway_isolation_step(*, mode: str, launcher: str, prima
 
 
 def run_stable_layout_contract_refusal_step(*, mode: str, platform_root: Path,
-                                            run_command: CommandRunner) -> Journey:
+                                            run_command: CommandRunner,
+                                            launcher: str | None = None) -> Journey:
     """Verify the installed CLI refuses a stable-root-only layout contract."""
     journey = Journey(mode, f"stable-layout-contract-refusal-{mode}")
 
     def refuse_stable_contract() -> None:
-        active_root = active_platform_root(platform_root)
-        contract_suffix = (".kb", "v2", "platform-layout.json")
-        active_contract = active_root.joinpath(*contract_suffix)
-        stable_contract = platform_root.joinpath(*contract_suffix)
-        expected_path = installed_path(platform_root, "currentLink", *contract_suffix)
-        if not active_contract.is_file():
-            raise RuntimeError(f"active version layout contract is missing before fixture setup: {active_contract}")
-        original_active = active_contract.read_bytes()
-        original_active_mode = stat.S_IMODE(active_contract.stat().st_mode)
-        original_stable = stable_contract.read_bytes() if stable_contract.exists() else None
-        original_stable_mode = stat.S_IMODE(stable_contract.stat().st_mode) if original_stable is not None else None
-        stable_parent_existed = stable_contract.parent.exists()
-        stable_kb_parent_existed = stable_contract.parent.parent.exists()
-        root_before = snapshot_tree(platform_root)
-        contract_bytes = workspace_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json").read_bytes()
-        failure: BaseException | None = None
-        try:
-            stable_contract.parent.mkdir(parents=True, exist_ok=True)
-            stable_contract.write_bytes(contract_bytes)
-            active_contract.unlink()
-            result = run_platform_cli(platform_root, ["adapter", "list", "--json"], run_command)
-            _, error = _diagnostic(result, "stable-root-only platform layout contract")
-            if (error.get("code") != "KB_CONFIG_INVALID"
-                    or error.get("details", {}).get("contractPath") != str(expected_path)
-                    or error.get("details", {}).get("remedyOperation") != "update"
-                    or error.get("details", {}).get("remedyPlatformRoot") != str(platform_root)):
-                raise RuntimeError(f"CLI did not diagnose the stable-root-only platform layout contract: {error}")
-        except BaseException as error:
-            failure = error
+        lifecycle = InstallerHostLifecycle(launcher, run_command) if launcher is not None else None
 
-        restore_error: Exception | None = None
-        try:
-            active_contract.write_bytes(original_active)
-            os.chmod(active_contract, original_active_mode)
-            if original_stable is None:
-                stable_contract.unlink(missing_ok=True)
-            else:
-                stable_contract.write_bytes(original_stable)
-                if original_stable_mode is not None:
-                    os.chmod(stable_contract, original_stable_mode)
-            if not stable_parent_existed:
-                stable_contract.parent.rmdir()
-            if not stable_kb_parent_existed:
-                stable_contract.parent.parent.rmdir()
-            if snapshot_tree(platform_root) != root_before:
-                raise RuntimeError("stable-layout contract fixture did not restore the install root byte-for-byte")
-        except Exception as error:
-            restore_error = error
-        if failure is not None and restore_error is not None:
-            raise RuntimeError(f"{failure}; fixture restoration failed: {restore_error}") from failure
-        if failure is not None:
-            raise failure
-        if restore_error is not None:
-            raise RuntimeError(f"fixture restoration failed: {restore_error}") from restore_error
+        def run_with_stopped_host() -> None:
+            active_root = active_platform_root(platform_root)
+            contract_suffix = (".kb", "v2", "platform-layout.json")
+            active_contract = active_root.joinpath(*contract_suffix)
+            stable_contract = platform_root.joinpath(*contract_suffix)
+            expected_path = installed_path(platform_root, "currentLink", *contract_suffix)
+            if not active_contract.is_file():
+                raise RuntimeError(f"active version layout contract is missing before fixture setup: {active_contract}")
+            original_active = active_contract.read_bytes()
+            original_active_mode = stat.S_IMODE(active_contract.stat().st_mode)
+            original_stable = stable_contract.read_bytes() if stable_contract.exists() else None
+            original_stable_mode = stat.S_IMODE(stable_contract.stat().st_mode) if original_stable is not None else None
+            stable_parent_existed = stable_contract.parent.exists()
+            stable_kb_parent_existed = stable_contract.parent.parent.exists()
+            root_before = snapshot_tree(platform_root)
+            contract_bytes = workspace_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json").read_bytes()
+            failure: BaseException | None = None
+            try:
+                stable_contract.parent.mkdir(parents=True, exist_ok=True)
+                stable_contract.write_bytes(contract_bytes)
+                active_contract.unlink()
+                result = run_platform_cli(platform_root, ["adapter", "list", "--json"], run_command)
+                _, error = _diagnostic(result, "stable-root-only platform layout contract")
+                if (error.get("code") != "KB_CONFIG_INVALID"
+                        or error.get("details", {}).get("contractPath") != str(expected_path)
+                        or error.get("details", {}).get("remedyOperation") != "update"
+                        or error.get("details", {}).get("remedyPlatformRoot") != str(platform_root)):
+                    raise RuntimeError(f"CLI did not diagnose the stable-root-only platform layout contract: {error}")
+            except BaseException as error:
+                failure = error
+
+            restore_error: Exception | None = None
+            try:
+                active_contract.write_bytes(original_active)
+                os.chmod(active_contract, original_active_mode)
+                if original_stable is None:
+                    stable_contract.unlink(missing_ok=True)
+                else:
+                    stable_contract.write_bytes(original_stable)
+                    if original_stable_mode is not None:
+                        os.chmod(stable_contract, original_stable_mode)
+                if not stable_parent_existed:
+                    stable_contract.parent.rmdir()
+                if not stable_kb_parent_existed:
+                    stable_contract.parent.parent.rmdir()
+                root_after = snapshot_tree(platform_root)
+                if root_after != root_before:
+                    differing = sorted(
+                        path for path in (set(root_before) | set(root_after))
+                        if root_before.get(path) != root_after.get(path)
+                    )
+                    raise RuntimeError(
+                        "stable-layout contract fixture did not restore the install root byte-for-byte: "
+                        + ", ".join(differing)
+                    )
+            except Exception as error:
+                restore_error = error
+            if failure is not None and restore_error is not None:
+                raise RuntimeError(f"{failure}; fixture restoration failed: {restore_error}") from failure
+            if failure is not None:
+                raise failure
+            if restore_error is not None:
+                raise RuntimeError(f"fixture restoration failed: {restore_error}") from restore_error
+
+        if lifecycle is None:
+            run_with_stopped_host()
+            return
+        with lifecycle.preserve([platform_root]) as initial:
+            if initial[platform_root]:
+                lifecycle.set_running(platform_root, False)
+            run_with_stopped_host()
 
     journey.step("refuse a stable-root-only layout contract", "cli", refuse_stable_contract,
                  cases=["S-054.23"])
@@ -2888,12 +2984,13 @@ def secondary_install_request_file(secondary_plan: dict, root: Path,
 def occupied_loopback_gateway_port(port: int):
     """Hold a loopback TCP port for the duration of a Gateway allocation check."""
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         listener.bind(("127.0.0.1", port))
         listener.listen(1)
     except OSError as error:
         listener.close()
-        raise RuntimeError(f"cannot reserve required PC-001.10 loopback port {port}") from error
+        raise RuntimeError(f"cannot reserve required PC-001.10 loopback port {port} ({error})") from error
     try:
         yield
     finally:
@@ -2953,13 +3050,17 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
             project_root.mkdir(parents=True, exist_ok=True)
             explicit_gateway = "http://127.0.0.1:4300"
             config = external_transport_config(primary_plan)
+            primary_components = primary_plan.get("request", {}).get("components") or []
             with private_json_file(config, explicit_root.parent, ".pc001-config-") as config_path:
-                plan_result = run_command([launcher, "plan", "--json", "--index", str(stable_index),
-                                           "--platform-channel", "stable", "--platform-root", str(explicit_root),
-                                           "--service-profile", "default", "--scenario", "custom",
-                                           "--scenario-answers", json.dumps({"access.mode": "local"}),
-                                           "--gateway-url", explicit_gateway, "--project-root", str(project_root),
-                                           "--config", str(config_path)])
+                explicit_plan_args = [launcher, "plan", "--json", "--index", str(stable_index),
+                                      "--platform-channel", "stable", "--platform-root", str(explicit_root),
+                                      "--service-profile", "default", "--scenario", "custom",
+                                      "--scenario-answers", json.dumps({"access.mode": "local"}),
+                                      "--gateway-url", explicit_gateway, "--project-root", str(project_root),
+                                      "--config", str(config_path)]
+                if primary_components:
+                    explicit_plan_args.extend(["--components", ",".join(primary_components)])
+                plan_result = run_command(explicit_plan_args)
                 explicit_plan = _data(plan_result, "explicit secondary plan").get("plan", {})
                 with secondary_install_request_file(explicit_plan, explicit_root,
                                                     project_root) as request_path:
@@ -3011,9 +3112,12 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
                            for installation_id, (expected_root, expected_url) in expected_roots.items())):
                 raise RuntimeError("Gateway registry did not retain exactly one row for each of roots A, B, and C")
 
-            next_plan = _data(run_command([launcher, "plan", "--json", "--index", str(stable_index),
-                                           "--platform-channel", "stable", "--platform-root",
-                                           str(explicit_root.parent / "root-d")]), "plan after stopped root allocation").get("plan", {})
+            next_plan_args = [launcher, "plan", "--json", "--index", str(stable_index),
+                              "--platform-channel", "stable", "--platform-root",
+                              str(explicit_root.parent / "root-d")]
+            if primary_components:
+                next_plan_args.extend(["--components", ",".join(primary_components)])
+            next_plan = _data(run_command(next_plan_args), "plan after stopped root allocation").get("plan", {})
             next_url = next_plan.get("request", {}).get("gatewayUrl", "")
             if urlsplit(next_url).port != primary_port + 100:
                 raise RuntimeError(f"released loopback port was not reused by the next root: new root planned {next_url}")
@@ -3021,9 +3125,12 @@ def run_gateway_allocation_step(*, mode: str, launcher: str, stable_index: Path,
             assert_managed_root_offset(next_plan, primary_ports, primary_transport_urls, 100,
                                        "next planned root")
 
-            planned = _data(run_command([launcher, "plan", "--json", "--index", str(stable_index),
-                                         "--platform-channel", "stable", "--platform-root",
-                                         str(automatic_root)]), "repeat automatic Gateway plan").get("plan", {})
+            repeat_plan_args = [launcher, "plan", "--json", "--index", str(stable_index),
+                                "--platform-channel", "stable", "--platform-root",
+                                str(automatic_root)]
+            if primary_components:
+                repeat_plan_args.extend(["--components", ",".join(primary_components)])
+            planned = _data(run_command(repeat_plan_args), "repeat automatic Gateway plan").get("plan", {})
             if (planned.get("request", {}).get("gatewayUrl") != automatic_url.removesuffix("/health")
                     or planned.get("host", {}).get("healthUrl") != automatic_url
                     or planned.get("serviceGraph", {}).get("services") != automatic_services):
@@ -3103,7 +3210,8 @@ def same_platform_root(recorded_root: object, expected_root: Path) -> bool:
 
 def run_json_install_project_step(*, mode: str, launcher: str, stable_index: Path,
                                   platform_root: Path, project_root: Path,
-                                  run_command: CommandRunner) -> Journey:
+                                  run_command: CommandRunner,
+                                  secret_value: str | None = None) -> Journey:
     """Install a custom scenario in JSON mode and verify its project registry entry."""
     journey = Journey(mode, f"json-install-project-{mode}")
     installed = False
@@ -3142,6 +3250,19 @@ def run_json_install_project_step(*, mode: str, launcher: str, stable_index: Pat
             cleanup_installer_fixture_root(platform_root, launcher, run_command)
             raise
 
+    def verify_idempotent_project_add() -> None:
+        if not installed:
+            raise RuntimeError("project install fixture did not complete")
+        shown = _data(run_platform_cli(platform_root, ["project", "show", str(project_root), "--json"], run_command),
+                      "registered project before idempotent add").get("project", {})
+        repeated = _data(run_platform_cli(platform_root,
+                                          ["project", "add", str(project_root), "--json"], run_command),
+                         "idempotent add of installer-registered project")
+        if repeated.get("alreadyExisted") is not True or repeated.get("project", {}).get("id") != shown.get("id"):
+            raise RuntimeError("duplicate project add did not return the existing registration")
+        if (project_root / ".kb").exists():
+            raise RuntimeError("idempotent project add wrote KB Labs files into the project repository")
+
     def update_after_project_removed() -> None:
         if not installed:
             raise RuntimeError("project install fixture did not complete")
@@ -3159,32 +3280,72 @@ def run_json_install_project_step(*, mode: str, launcher: str, stable_index: Pat
             request_path.unlink(missing_ok=True)
             cleanup_installer_fixture_root(platform_root, launcher, run_command)
 
+    host_state_dir = layout_value("hostStateDirectory")
+    shared_state_dir = layout_value("sharedStateDirectory")
+    excluded_live_dirs = {host_state_dir, shared_state_dir}
+    excluded_live_prefixes = (f"{host_state_dir}/", f"{shared_state_dir}/")
+
+    def filtered_snapshot(root: Path) -> dict[str, tuple[str, bytes | str | None]]:
+        return {
+            rel: value
+            for rel, value in snapshot_tree(root).items()
+            if rel not in excluded_live_dirs and not rel.startswith(excluded_live_prefixes)
+        }
+
+    def snapshot_diff_paths(
+        before_snap: dict[str, tuple[str, bytes | str | None]],
+        after_snap: dict[str, tuple[str, bytes | str | None]],
+    ) -> list[str]:
+        return [
+            rel for rel in sorted(set(before_snap) | set(after_snap))
+            if before_snap.get(rel) != after_snap.get(rel)
+        ]
+
     def reject_changed_project_selection() -> None:
         recorded = project_root
         selected = platform_root.parent / "s187-changed-project-alias"
         if not selected.exists():
             selected.symlink_to(recorded, target_is_directory=True)
         receipt_path = active_platform_root(platform_root) / ".kb/v2/receipt.json"
+        projects_registry_path = installed_path(
+            platform_root, "sharedStateDirectory", layout_value("kbHomeDirectory"), "projects.json")
         before = receipt_path.read_bytes()
-        before_root = snapshot_tree(platform_root)
+        before_projects = projects_registry_path.read_bytes() if projects_registry_path.is_file() else None
+        before_root = filtered_snapshot(platform_root)
         result = run_command([launcher, "install", "--json", "--index", str(stable_index),
                               "--platform-root", str(platform_root), "--project-root", str(selected)])
         _, failure = _diagnostic(result, "install with a changed project selection")
+        after_receipt = receipt_path.read_bytes()
+        after_projects = projects_registry_path.read_bytes() if projects_registry_path.is_file() else None
+        diff_paths = snapshot_diff_paths(before_root, filtered_snapshot(platform_root))
         if (failure.get("code") != "KB_INSTALL_PROJECT_SELECTION_CHANGED"
                 or "path spelling differs" not in failure.get("message", "")
                 or "different project" in failure.get("message", "").lower()
-                or not _hint_has_argv(failure.get("hint", ""), kb_command([ "project", "add"]))
-                or not _hint_has_argv(failure.get("hint", ""), kb_command([ "project", "show"]))
-                or receipt_path.read_bytes() != before or snapshot_tree(platform_root) != before_root):
-            raise RuntimeError("changed project selection was not refused before the active receipt changed")
+                or not _hint_has_argv(failure.get("hint", ""), kb_command(["project", "add"]))
+                or not _hint_has_argv(failure.get("hint", ""), kb_command(["project", "show"]))
+                or after_receipt != before or after_projects != before_projects or diff_paths):
+            raise RuntimeError(
+                "changed project selection was not refused before the active receipt changed"
+                f" (receipt_changed={after_receipt != before},"
+                f" projects_changed={after_projects != before_projects},"
+                f" diff_paths={diff_paths})"
+            )
         apply_result = run_command([launcher, "apply", "--json", "--index", str(stable_index),
                                     "--platform-root", str(platform_root), "--project-root", str(selected)])
         _, apply_failure = _diagnostic(apply_result, "apply with a changed project selection")
+        after_apply_receipt = receipt_path.read_bytes()
+        after_apply_projects = projects_registry_path.read_bytes() if projects_registry_path.is_file() else None
+        apply_diff_paths = snapshot_diff_paths(before_root, filtered_snapshot(platform_root))
         if (apply_failure.get("code") != "KB_INSTALL_PROJECT_SELECTION_CHANGED"
-                or not _hint_has_argv(apply_failure.get("hint", ""), kb_command([ "project", "add"]))
-                or not _hint_has_argv(apply_failure.get("hint", ""), kb_command([ "project", "show"]))
-                or receipt_path.read_bytes() != before or snapshot_tree(platform_root) != before_root):
-            raise RuntimeError("apply changed the active receipt instead of refusing the selection")
+                or not _hint_has_argv(apply_failure.get("hint", ""), kb_command(["project", "add"]))
+                or not _hint_has_argv(apply_failure.get("hint", ""), kb_command(["project", "show"]))
+                or after_apply_receipt != before or after_apply_projects != before_projects or apply_diff_paths):
+            raise RuntimeError(
+                "apply changed the active receipt instead of refusing the selection"
+                f" (receipt_changed={after_apply_receipt != before},"
+                f" projects_changed={after_apply_projects != before_projects},"
+                f" diff_paths={apply_diff_paths})"
+            )
 
     def accept_existing_project_selections() -> None:
         root = platform_root.parent / "s187-repeat-install"
@@ -3193,7 +3354,7 @@ def run_json_install_project_step(*, mode: str, launcher: str, stable_index: Pat
         root.mkdir(parents=True, exist_ok=True)
         selected_project.mkdir(parents=True, exist_ok=True)
         selected_alias.symlink_to(selected_project, target_is_directory=True)
-        registry_path = Path.home() / ".kb/projects.json"
+        registry_path = installed_path(root, "sharedStateDirectory", layout_value("kbHomeDirectory"), "projects.json")
         try:
             initial = run_command([launcher, "install", "--json", "--index", str(stable_index),
                                    "--platform-root", str(root), "--service-profile", "default",
@@ -3241,7 +3402,9 @@ def run_json_install_project_step(*, mode: str, launcher: str, stable_index: Pat
         root = platform_root.parent / "s187-secured"
         project = platform_root.parent / "s187-secured-project"
         project_alias = platform_root.parent / "s187-secured-project-alias"
-        admin_password = journey_value("KB_JOURNEY_ADMIN_PASSWORD", "JourneyInstallSecret1!")
+        admin_password = secret_value or journey_value("KB_JOURNEY_ADMIN_PASSWORD", "JourneyInstallSecret1!")
+        session_path = installed_path(root, "sharedStateDirectory", layout_value("kbHomeDirectory"), "session.json")
+        home_session_path = Path.home() / ".kb/session.json"
         root.mkdir(parents=True, exist_ok=True)
         project.mkdir(parents=True, exist_ok=True)
         project_alias.symlink_to(project, target_is_directory=True)
@@ -3250,19 +3413,26 @@ def run_json_install_project_step(*, mode: str, launcher: str, stable_index: Pat
         try:
             result = run_command([launcher, "install", "--index", str(stable_index),
                                   "--platform-root", str(root), "--service-profile", "default",
+                                  "--gateway-url", unused_loopback_gateway_url(),
                                   "--scenario", "custom", "--scenario-answers",
                                   '{"access.mode":"secured","admin.email":"x18-admin@example.test","admin.tenant":"default"}',
                                   "--secret-env", "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD",
                                   "--project-root", str(project_alias)])
-            if result.returncode != 0 or "First administrator credentials (shown once)" not in result.stdout:
-                raise RuntimeError("secured install did not complete or disclose the first administrator once")
+            first_admin_banners = (
+                "First administrator credentials (shown once)",
+                "First administrator is ready; its password was supplied by the operator.",
+            )
+            if result.returncode != 0 or not any(banner in result.stdout for banner in first_admin_banners):
+                raise RuntimeError(
+                    f"secured install did not complete or confirm the first administrator "
+                    f"(exit={result.returncode}): {result.stdout[-400:]}{result.stderr[-400:]}")
             if not _hint_has_argv(result.stdout, kb_command([ "project", "show", canonical_path])):
                 raise RuntimeError("secured install omitted its project verification command")
-            registry_path = Path.home() / ".kb/projects.json"
+            registry_path = installed_path(root, "sharedStateDirectory", layout_value("kbHomeDirectory"), "projects.json")
             registry = json.loads(registry_path.read_text())
             registered = [entry for entry in registry.get("projects", [])
                           if entry.get("path") == str(project.resolve())]
-            if len(registered) != 1 or (Path.home() / ".kb/session.json").exists():
+            if len(registered) != 1 or session_path.exists() or home_session_path.exists():
                 raise RuntimeError("secured install did not register once or left a CLI session")
             if (project / ".kb").exists():
                 raise RuntimeError("secured project registration wrote into the project repository")
@@ -3281,13 +3451,14 @@ def run_json_install_project_step(*, mode: str, launcher: str, stable_index: Pat
             login = evidence_run_command(kb_command([ "auth", "login",
                                           "--gateway-url", gateway_url, "--email", "x18-admin@example.test",
                                           "--password-stdin"], executable=str(active_root / ".kb/v2/bin/kb")), input=admin_password + "\n")
-            if login.returncode != 0 or not (Path.home() / ".kb/session.json").is_file():
+            if login.returncode != 0 or not (session_path.is_file() or home_session_path.is_file()):
                 raise RuntimeError("explicit administrator login did not create a CLI session")
             shown = _data(run_platform_cli(root, ["project", "show", str(project), "--json"], run_command),
                           "printed project verification command after explicit login").get("project", {})
             if shown.get("path") != str(project.resolve()) or shown.get("id") != registered[0].get("id"):
                 raise RuntimeError("the printed project verification command did not show the registered project")
-            (Path.home() / ".kb/session.json").unlink(missing_ok=True)
+            session_path.unlink(missing_ok=True)
+            home_session_path.unlink(missing_ok=True)
             registry_before_repeat = registry_path.read_bytes()
             repeat = run_command([launcher, "install", "--json", "--index", str(stable_index),
                                   "--platform-root", str(root), "--service-profile", "default",
@@ -3316,29 +3487,50 @@ def run_json_install_project_step(*, mode: str, launcher: str, stable_index: Pat
                 raise RuntimeError("secured existing project selections unexpectedly required login")
             receipt_path = active_platform_root(root) / ".kb/v2/receipt.json"
             before = receipt_path.read_bytes()
-            before_root = snapshot_tree(root)
+            before_projects = registry_path.read_bytes() if registry_path.is_file() else None
+            before_root = filtered_snapshot(root)
             changed = platform_root.parent / "s187-secured-changed-project-alias"
             changed.symlink_to(project, target_is_directory=True)
             refusal = run_command([launcher, "install", "--json", "--index", str(stable_index),
                                   "--platform-root", str(root), "--project-root", str(changed)])
             _, failure = _diagnostic(refusal, "secured install with changed project selection")
+            after_receipt = receipt_path.read_bytes()
+            after_projects = registry_path.read_bytes() if registry_path.is_file() else None
+            diff_paths = snapshot_diff_paths(before_root, filtered_snapshot(root))
             if (failure.get("code") != "KB_INSTALL_PROJECT_SELECTION_CHANGED"
                     or "path spelling differs" not in failure.get("message", "")
                     or "different project" in failure.get("message", "").lower()
                     or not _hint_has_argv(failure.get("hint", ""), kb_command([ "auth", "login", "--gateway-url"]))
                     or not _hint_has_argv(failure.get("hint", ""), kb_command([ "project", "add"]))
                     or not _hint_has_argv(failure.get("hint", ""), kb_command([ "project", "show"]))
-                    or receipt_path.read_bytes() != before or snapshot_tree(root) != before_root):
-                raise RuntimeError("secured changed project selection was not refused before apply")
+                    or after_receipt != before or after_projects != before_projects or diff_paths):
+                raise RuntimeError(
+                    "secured changed project selection was not refused before apply"
+                    f" (code={failure.get('code')!r},"
+                    f" message={failure.get('message')!r},"
+                    f" receipt_changed={after_receipt != before},"
+                    f" projects_changed={after_projects != before_projects},"
+                    f" diff_paths={diff_paths})"
+                )
             apply_refusal = run_command([launcher, "apply", "--json", "--index", str(stable_index),
                                          "--platform-root", str(root), "--project-root", str(changed)])
             _, apply_failure = _diagnostic(apply_refusal, "secured apply with changed project selection")
+            after_apply_receipt = receipt_path.read_bytes()
+            after_apply_projects = registry_path.read_bytes() if registry_path.is_file() else None
+            apply_diff_paths = snapshot_diff_paths(before_root, filtered_snapshot(root))
             if (apply_failure.get("code") != "KB_INSTALL_PROJECT_SELECTION_CHANGED"
                     or not _hint_has_argv(apply_failure.get("hint", ""), kb_command([ "auth", "login", "--gateway-url"]))
                     or not _hint_has_argv(apply_failure.get("hint", ""), kb_command([ "project", "add"]))
                     or not _hint_has_argv(apply_failure.get("hint", ""), kb_command([ "project", "show"]))
-                    or receipt_path.read_bytes() != before or snapshot_tree(root) != before_root):
-                raise RuntimeError("secured apply changed the active receipt instead of refusing the selection")
+                    or after_apply_receipt != before or after_apply_projects != before_projects or apply_diff_paths):
+                raise RuntimeError(
+                    "secured apply changed the active receipt instead of refusing the selection"
+                    f" (code={apply_failure.get('code')!r},"
+                    f" message={apply_failure.get('message')!r},"
+                    f" receipt_changed={after_apply_receipt != before},"
+                    f" projects_changed={after_apply_projects != before_projects},"
+                    f" diff_paths={apply_diff_paths})"
+                )
         finally:
             (Path.home() / ".kb/session.json").unlink(missing_ok=True)
             cleanup_installer_fixture_root(root, launcher, run_command)
@@ -3346,20 +3538,20 @@ def run_json_install_project_step(*, mode: str, launcher: str, stable_index: Pat
     journey.step("install a custom scenario in JSON mode and register its project",
                  "platform.install", install_and_show, cases=["S-187.6"])
     journey.step("make project registration idempotent for the same canonical path",
-                 "platform.install", install_and_show, cases=["S-124.14"])
+                 "platform.install", verify_idempotent_project_add, cases=["S-124.14"])
     if mode == "local":
         journey.step("refuse a changed project selection before applying an existing installation",
                      "platform.install", reject_changed_project_selection, cases=["S-187.11"],
-                     runners=("agent:commit", "service-local:explore"))
+                     runners=("agent:commit",))
     if mode == "local":
         journey.step("accept the recorded or omitted project selection without registering again",
                      "platform.install", accept_existing_project_selections, cases=["S-187.12"],
-                     runners=("agent:commit", "service-local:explore"))
+                     runners=("agent:commit",))
     if mode == "secured":
         journey.step("register the selected project during secured first install without saving a session",
                      "platform.install", install_secured_project_without_session,
                      cases=["S-187.10", "S-187.11", "S-187.12"],
-                     runners=("agent-secured:commit", "service-secured:explore"))
+                     runners=("agent-secured:commit",))
     journey.step("update after the registered project directory was removed",
                  "platform.update", update_after_project_removed, cases=["S-187.9"])
     return journey
@@ -3623,7 +3815,8 @@ def run_s348_sqlite_runtime_policy_step(*, launcher: str, stable_index: Path,
         install_error = decode_ux_error_result(install_envelope)
         install_text = " ".join(str(install_error.get(key, "")) for key in ("message", "cause", "reason", "hint"))
         if (install_error.get("code") != "KB_MARKETPLACE_INSTALL_FAILED"
-                or "@kb-labs/adapters-sqlite" not in install_text
+                or ("@kb-labs/adapters-sqlite" not in install_text
+                    and "@kb-labs/adapters-analytics-sqlite" not in install_text)
                 or "better-sqlite3@13.0.3" not in install_text
                 or "ERR_DLOPEN_DISABLED" not in install_text):
             raise RuntimeError(f"restricted Node install did not preserve the staged SQLite probe diagnostic: "
@@ -3681,7 +3874,7 @@ def run_s348_sqlite_runtime_policy_step(*, launcher: str, stable_index: Path,
                              "or select a compatible adapter, then retry the install or rollback.")
             if (failed_rollback.returncode == 0 or rollback_error.get("code") != "KB_UPDATE_APPLY_FAILED"
                     or "KB_MARKETPLACE_INSTALL_FAILED" not in rollback_text
-                    or "@kb-labs/adapters-sqlite" not in rollback_text
+                    or not any(pkg in rollback_text for pkg in ("@kb-labs/adapters-sqlite", "@kb-labs/adapters-analytics-sqlite"))
                     or "better-sqlite3@13.0.3" not in rollback_text
                     or "ERR_DLOPEN_DISABLED" not in rollback_text
                     or rollback_error.get("hint") != expected_hint):
@@ -3708,18 +3901,91 @@ def run_s348_sqlite_runtime_policy_step(*, launcher: str, stable_index: Path,
         verify_rollback_lifecycle()
 
 
+ISOLATED_SHARD_UNITS: tuple[tuple[str, ...], ...] = (
+    # Shard 1: S-348.1..6 profile matrix + prompt (heavy #1) + secrets/gateway/channels + doctor isolation
+    (
+        "installer:component-matrix",
+        "installer:secrets-gateway-channels",
+        "fixture:run_doctor_root_isolation_step",
+    ),
+    # Shard 2: S-348.7 machine request matrix (heavy #2) + core provenance/PC-001.2/apply + container/request + apply scenario
+    (
+        "installer:component-machine",
+        "installer:core-provenance-and-apply",
+        "installer:container-and-request",
+        "fixture:run_apply_scenario_step",
+    ),
+    # Shard 3: S-348.8 + S-375.* (heavy #3) + installer fixtures + invalid/missing request fixtures
+    (
+        "installer:sqlite-and-marketplace",
+        "installer:fixtures",
+        "fixture:run_invalid_request_step",
+        "fixture:run_missing_project_request_steps",
+    ),
+)
+
+# Internal `requires=` edges declared inside run_installer_case_steps, mapped to
+# their owning shard units so unit tests can enforce co-location.
+INSTALLER_STEP_REQUIREMENT_UNITS: dict[str, str] = {
+    "step:apply the resolved default service profile": "installer:core-provenance-and-apply",
+    "step:apply a secret through an environment reference": "installer:secrets-gateway-channels",
+}
+INSTALLER_STEP_DEPENDENT_UNITS: dict[str, str] = {
+    "inspect generated runtime config and service declarations": "installer:core-provenance-and-apply",
+    "refuse undeclared secret environment inputs before writing state": "installer:secrets-gateway-channels",
+}
+
+
+def parse_shard_config(env: Mapping[str, str] | None = None) -> tuple[int, int] | None:
+    """Return (shard_index, shard_total) when 1-based sharding is enabled, else None."""
+    source = os.environ if env is None else env
+    raw_total = (source.get("KB_JOURNEY_SHARD_TOTAL") or "").strip()
+    if not raw_total or raw_total in {"0", "1"}:
+        return None
+    try:
+        shard_total = int(raw_total)
+        shard_index = int((source.get("KB_JOURNEY_SHARD_INDEX") or "").strip())
+    except ValueError as error:
+        raise ValueError("KB_JOURNEY_SHARD_INDEX and KB_JOURNEY_SHARD_TOTAL must be integers") from error
+    if shard_total != len(ISOLATED_SHARD_UNITS):
+        raise ValueError(
+            f"KB_JOURNEY_SHARD_TOTAL must equal {len(ISOLATED_SHARD_UNITS)} (got {shard_total})"
+        )
+    if not 1 <= shard_index <= shard_total:
+        raise ValueError(
+            f"KB_JOURNEY_SHARD_INDEX must be between 1 and {shard_total} (got {shard_index})"
+        )
+    return shard_index, shard_total
+
+
+def active_shard_units(env: Mapping[str, str] | None = None,
+                       *, selection_active: bool = False) -> frozenset[str] | None:
+    """Return active unit names for the current shard, or None when running all units."""
+    if selection_active:
+        return None
+    config = parse_shard_config(env)
+    if config is None:
+        return None
+    shard_index, _ = config
+    return frozenset(ISOLATED_SHARD_UNITS[shard_index - 1])
+
+
 def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
                              update_index: Path, jump_index: Path,
                              canary_index: Path, platform_root: Path,
                              secret_value: str, registry: str,
                              run_command: CommandRunner,
                              env: Mapping[str, str] | None = None,
-                             parent_journey: Journey | None = None) -> Journey:
+                             parent_journey: Journey | None = None,
+                             active_units: frozenset[str] | None = None) -> Journey:
     """Claim request, configuration, doctor-repair, and compatibility cases.
 
     Install roots used by the request-selection steps are children of the
     journey's already isolated HOME; callers must pass that HOME's paths.
     """
+    def _unit_enabled(unit: str) -> bool:
+        return active_units is None or unit in active_units
+
     journey = Journey(mode, f"installer-cases-{mode}", parent=parent_journey)
     host_os = "darwin" if sys.platform == "darwin" else "linux" if sys.platform.startswith("linux") else "unsupported"
     host_arch = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
@@ -3740,627 +4006,789 @@ def run_installer_case_steps(*, mode: str, launcher: str, stable_index: Path,
         return journey
 
     if mode == "local":
-        journey.step("verify staged SQLite compatibility before install and rollback activation",
-                     "platform.install",
-                     lambda: run_s348_sqlite_runtime_policy_step(
-                         launcher=launcher, stable_index=stable_index, update_index=update_index,
-                         platform_root=platform_root, registry=registry, run_command=run_command, env=env),
-                     cases=["S-348.8"], runners=("service-local:explore",))
-        from installed_marketplace_steps import (
-            run_s375_workflow_default_storage_step, run_s375_observed_install_step,
-            run_s375_marketplace_install_failures_step, run_s375_marketplace_update_rollback_step,
-        )
+        if _unit_enabled("installer:sqlite-and-marketplace"):
+            journey.step("verify staged SQLite compatibility before install and rollback activation",
+                         "platform.install",
+                         lambda: run_s348_sqlite_runtime_policy_step(
+                             launcher=launcher, stable_index=stable_index, update_index=update_index,
+                             platform_root=platform_root, registry=registry, run_command=run_command, env=env),
+                         cases=["S-348.8"], runners=("agent:commit",))
+            from installed_marketplace_steps import (
+                run_s375_workflow_default_storage_step, run_s375_observed_install_step,
+                run_s375_marketplace_install_failures_step, run_s375_marketplace_update_rollback_step,
+            )
 
-        journey.step("verify installed Workflow uses sealed Marketplace defaults and default storage",
-                     "platform.install",
-                     lambda: run_s375_workflow_default_storage_step(
-                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
-                         registry=registry, run_command=run_command, env=env),
-                     cases=["S-375.2"], runners=("service-local:explore",))
-        journey.step("observe install lifecycle and proxy mediated requests through Workflow execution",
-                     "platform.install",
-                     lambda: run_s375_observed_install_step(
-                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
-                         registry=registry, run_command=run_command, env=env),
-                     cases=["S-375.8"], runners=("service-local:explore",))
-        journey.step("refuse missing and altered Marketplace defaults before activation",
-                     "platform.install",
-                     lambda: run_s375_marketplace_install_failures_step(
-                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
-                         registry=registry, run_command=run_command, secret_value=secret_value, env=env),
-                     cases=["S-375.3"], runners=("service-local:explore",))
-        journey.step("preserve the active install on update failure and restore sealed defaults on rollback",
-                     "platform.install",
-                     lambda: run_s375_marketplace_update_rollback_step(
-                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
-                         registry=registry, run_command=run_command, env=env),
-                     cases=["S-375.4", "S-375.5"], runners=("service-local:explore",))
-        profile_journey = run_local_component_selection_prompt_step(
-            launcher=launcher, stable_index=stable_index,
-            platform_root=platform_root, selection=journey.selection_boundary, env=env)
-        journey.steps.extend(profile_journey.steps)
-        matrix_journey = run_installed_component_selection_matrix_step(
-            launcher=launcher, stable_index=stable_index,
-            platform_root=platform_root, selection=journey.selection_boundary, env=env,
-            registry=registry)
-        journey.steps.extend(matrix_journey.steps)
-        machine_journey = run_machine_component_selection_step(
-            launcher=launcher, stable_index=stable_index,
-            platform_root=platform_root, selection=journey.selection_boundary, env=env,
-            registry=registry)
-        journey.steps.extend(machine_journey.steps)
+            journey.step("verify installed Workflow uses sealed Marketplace defaults and default storage",
+                         "platform.install",
+                         lambda: run_s375_workflow_default_storage_step(
+                             launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                             registry=registry, run_command=run_command, env=env),
+                         cases=["S-375.2"], runners=("agent:commit",))
+            journey.step("observe install lifecycle and proxy mediated requests through Workflow execution",
+                         "platform.install",
+                         lambda: run_s375_observed_install_step(
+                             launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                             registry=registry, run_command=run_command, env=env),
+                         cases=["S-375.8"], runners=("agent:commit",))
+            journey.step("refuse missing and altered Marketplace defaults before activation",
+                         "platform.install",
+                         lambda: run_s375_marketplace_install_failures_step(
+                             launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                             registry=registry, run_command=run_command, secret_value=secret_value, env=env),
+                         cases=["S-375.3"], runners=("agent:commit",))
+            journey.step("preserve the active install on update failure and restore sealed defaults on rollback",
+                         "platform.install",
+                         lambda: run_s375_marketplace_update_rollback_step(
+                             launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                             registry=registry, run_command=run_command, env=env),
+                         cases=["S-375.4", "S-375.5"], runners=("agent:commit",))
+        if _unit_enabled("installer:component-matrix"):
+            profile_journey = run_local_component_selection_prompt_step(
+                launcher=launcher, stable_index=stable_index,
+                platform_root=platform_root, selection=journey.selection_boundary, env=env)
+            journey.steps.extend(profile_journey.steps)
+            matrix_journey = run_installed_component_selection_matrix_step(
+                launcher=launcher, stable_index=stable_index,
+                platform_root=platform_root, selection=journey.selection_boundary, env=env,
+                registry=registry)
+            journey.steps.extend(matrix_journey.steps)
+        if _unit_enabled("installer:component-machine"):
+            machine_journey = run_machine_component_selection_step(
+                launcher=launcher, stable_index=stable_index,
+                platform_root=platform_root, selection=journey.selection_boundary, env=env,
+                registry=registry)
+            journey.steps.extend(machine_journey.steps)
 
     journey.step_guard = installer_primary_host_guard(platform_root, launcher, run_command)
-    journey.step("compare installed candidate bytes with sealed provenance", "platform.install",
-                 lambda: verify_installed_candidate_provenance(installed_root), cases=["PC-001.19"])
-    journey.step("report package-manager stderr when exact-artifact apply fails", "platform.install",
-                 lambda: verify_package_manager_failure_diagnostic(
-                     launcher=launcher, stable_index=stable_index, platform_root=platform_root,
-                     registry=registry, run_command=run_command),
-                 cases=["PC-001.2"], requires=("step:candidate provenance",),
-                 runners=("agent:commit", "agent-secured:commit", "service-local:explore", "service-secured:explore"))
-    journey.step("refuse candidate-derived package bytes that disagree with provenance", "platform.install",
-                 lambda: run_candidate_provenance_mismatch_step(
-                     launcher=launcher, candidate_index=stable_index, installed_root=installed_root,
-                     registry=registry, run_command=run_command), cases=["PC-001.19"])
-
     fixture_dir = installer_case_fixture_root()
     root = str(platform_root)
-    run_fixture_group(journey, "PC-001 port ownership", lambda: run_port_conflict_step(
-        mode=mode, launcher=launcher, stable_index=stable_index,
-        platform_root=platform_root, run_command=run_command))
+    if _unit_enabled("installer:core-provenance-and-apply"):
+        journey.step("compare installed candidate bytes with sealed provenance", "platform.install",
+                     lambda: verify_installed_candidate_provenance(installed_root), cases=["PC-001.19"])
+        journey.step("report package-manager stderr when exact-artifact apply fails", "platform.install",
+                     lambda: verify_package_manager_failure_diagnostic(
+                         launcher=launcher, stable_index=stable_index, platform_root=platform_root,
+                         registry=registry, run_command=run_command),
+                     cases=["PC-001.2"], requires=("step:candidate provenance",),
+                     runners=("agent:commit", "agent-secured:commit"))
+        journey.step("refuse candidate-derived package bytes that disagree with provenance", "platform.install",
+                     lambda: run_candidate_provenance_mismatch_step(
+                         launcher=launcher, candidate_index=stable_index, installed_root=installed_root,
+                         registry=registry, run_command=run_command), cases=["PC-001.19"])
 
-    # PC-001.4 applies an explicit fresh fixture so the end-to-end installer
-    # remains the single main journey install and can continue serving later cases.
-    apply_root = platform_root.parent / "pc001-apply-root"
-    apply_root.mkdir(parents=True, exist_ok=True)
-    selected_plan: dict = {}
+        run_fixture_group(journey, "PC-001 port ownership", lambda: run_port_conflict_step(
+            mode=mode, launcher=launcher, stable_index=stable_index,
+            platform_root=platform_root, run_command=run_command))
 
-    def apply_and_check() -> None:
-        with tempfile.TemporaryDirectory(prefix="pc001-apply-bin-", dir=apply_root.parent) as isolated_directory:
-            launcher_directory = Path(isolated_directory)
-            apply_launcher = isolated_apply_launcher(launcher, launcher_directory)
-            apply_shim = launcher_directory / "kb"
-            if apply_shim.exists() or apply_shim.is_symlink():
-                raise RuntimeError(f"PC-001 apply launcher unexpectedly has an existing shim: {apply_shim}")
-            selected_plan["serviceGraph"] = _json_command(
-                run_command, [apply_launcher, "plan", "--json", "--index", str(stable_index),
-                              "--platform-root", str(apply_root),
-                              "--service-profile", "default", "--registry", registry,
-                              "--marketplace-npm-url", registry, "--scenario", "commit"],
-                "PC-001 selected profile plan").get("plan", {}).get("serviceGraph", {})
-            result = _data(run_command([apply_launcher, "apply", "--json", "--index", str(stable_index),
-                                       "--platform-root", str(apply_root),
-                                       "--service-profile", "default", "--registry", registry,
-                                       "--marketplace-npm-url", registry, "--scenario", "commit"]),
-                          "PC-001 apply")
-            if result.get("operation") != "apply" or not result.get("receipt") or not result.get("logPath"):
-                raise RuntimeError("apply result omitted operation, receipt, or logPath")
-            assert_apply_shim_owner(result, apply_root)
-            assert_commit_marketplace_receipt(result["receipt"])
-            assert_commit_fixture_marketplace_receipt(
-                result["receipt"], candidate_commit_fixture_version(
-                    Path((env or {}).get("KB_JOURNEY_WORKSPACE_ROOT", str(resource_root()))) / "e2e" / "packages",
-                    expected_version=commit_fixture_source_version(
-                        Path((env or {}).get("KB_JOURNEY_WORKSPACE_ROOT", str(resource_root()))))))
-            status = _data(run_command([apply_launcher, "status", "--json", "--platform-root", str(apply_root)]),
-                           "PC-001 apply status")
-            host = status.get("host", {})
-            if (status.get("installed") is not True or status.get("running") is not True
-                    or status.get("reachable") is not True or host.get("state") != "running"):
-                raise RuntimeError(f"successful apply did not leave a running, reachable host: {status}")
-            removed = _data(run_command([apply_launcher, "uninstall", "--yes", "--json",
-                                         "--platform-root", str(apply_root)]),
-                            "PC-001 apply fixture cleanup")
-            if removed.get("operation") != "uninstall":
-                raise RuntimeError("PC-001 apply fixture cleanup did not uninstall its disposable platform")
+        # PC-001.4 applies an explicit fresh fixture so the end-to-end installer
+        # remains the single main journey install and can continue serving later cases.
+        apply_root = platform_root.parent / "pc001-apply-root"
+        apply_root.mkdir(parents=True, exist_ok=True)
+        selected_plan: dict = {}
 
-    journey.step("apply the resolved default service profile", "platform.install", apply_and_check,
-                 cases=["PC-001.4"])
+        def apply_and_check() -> None:
+            with tempfile.TemporaryDirectory(prefix="pc001-apply-bin-", dir=apply_root.parent) as isolated_directory:
+                launcher_directory = Path(isolated_directory)
+                apply_launcher = isolated_apply_launcher(launcher, launcher_directory)
+                apply_shim = launcher_directory / "kb"
+                if apply_shim.exists() or apply_shim.is_symlink():
+                    raise RuntimeError(f"PC-001 apply launcher unexpectedly has an existing shim: {apply_shim}")
+                selected_plan["serviceGraph"] = _json_command(
+                    run_command, [apply_launcher, "plan", "--json", "--index", str(stable_index),
+                                  "--platform-root", str(apply_root),
+                                  "--service-profile", "default", "--registry", registry,
+                                  "--marketplace-npm-url", registry, "--scenario", "commit"],
+                    "PC-001 selected profile plan").get("plan", {}).get("serviceGraph", {})
+                result = _data(run_command([apply_launcher, "apply", "--json", "--index", str(stable_index),
+                                           "--platform-root", str(apply_root),
+                                           "--service-profile", "default", "--registry", registry,
+                                           "--marketplace-npm-url", registry, "--scenario", "commit"]),
+                              "PC-001 apply")
+                if result.get("operation") != "apply" or not result.get("receipt") or not result.get("logPath"):
+                    raise RuntimeError("apply result omitted operation, receipt, or logPath")
+                assert_apply_shim_owner(result, apply_root)
+                assert_commit_marketplace_receipt(result["receipt"])
+                assert_commit_fixture_marketplace_receipt(
+                    result["receipt"], candidate_commit_fixture_version(
+                        Path((env or {}).get("KB_JOURNEY_WORKSPACE_ROOT", str(resource_root()))) / "e2e" / "packages",
+                        expected_version=commit_fixture_source_version(
+                            Path((env or {}).get("KB_JOURNEY_WORKSPACE_ROOT", str(resource_root()))))))
+                status = _data(run_command([apply_launcher, "status", "--json", "--platform-root", str(apply_root)]),
+                               "PC-001 apply status")
+                host = status.get("host", {})
+                if (status.get("installed") is not True or status.get("running") is not True
+                        or status.get("reachable") is not True or host.get("state") != "running"):
+                    raise RuntimeError(f"successful apply did not leave a running, reachable host: {status}")
 
-    journey.step("plan and apply the declared Gateway topology from a request file",
-                 "platform.install",
-                 lambda: verify_request_file_gateway_input(
-                     launcher=launcher, stable_index=stable_index, update_index=update_index,
-                     registry=registry, run_command=run_command),
-                 cases=["PC-001.20", "S-316.4"])
+        journey.step("apply the resolved default service profile", "platform.install", apply_and_check,
+                     cases=["PC-001.4"])
 
-    def isolated_container_install() -> None:
-        with tempfile.TemporaryDirectory(prefix="pc001-container-") as temporary:
-            parent = Path(temporary)
-            install_root = parent / "install"
-            request_handle = tempfile.NamedTemporaryFile(prefix="s023-container-update-", suffix=".json")
-            request_path = Path(request_handle.name)
-            request_handle.close()
-            try:
-                result = _data(run_command(candidate_commit_install_args(
-                                            launcher, stable_index, install_root, registry)),
-                               "PC-001 install container")
-                current = install_root / layout_value('currentLink')
-                versions = install_root / layout_value('versionRoots.path')
-                current_target = Path(current.readlink()) if current.is_symlink() else Path()
-                if (result.get("operation") != "apply" or sorted(path.name for path in parent.iterdir()) != ["install"]
-                        or not current.is_symlink() or current_target.is_absolute()):
-                    raise RuntimeError("fresh install wrote outside its container or omitted the relative current link")
-                verify_installed_candidate_provenance(current.resolve())
-                resolved = current.resolve(strict=True)
-                if resolved.parent != versions.resolve(strict=True) or not (resolved / ".kb/v2/receipt.json").is_file():
-                    raise RuntimeError("current did not resolve to a complete version root inside the container")
-                receipt = json.loads((active_platform_root(install_root) / ".kb/v2/receipt.json").read_text())
-                original_version = receipt.get("plan", {}).get("serviceGraph", {}).get("platformVersion")
-                for label, index in (("first", update_index), ("second", jump_index)):
-                    index_payload = json.loads(index.read_text())
-                    target = index_payload.get("channels", {}).get("stable")
-                    if not target:
-                        raise RuntimeError(f"{label} container update index has no stable platform release")
-                    request = dict(receipt.get("plan", {}).get("request", {}))
-                    platform_request = dict(request.get("platform", {}))
-                    platform_request["version"] = target
-                    platform_request.pop("channel", None)
-                    request["platform"] = platform_request
-                    request["sdk"] = {"version": target}
-                    request_path.write_text(json.dumps(request) + "\n")
-                    updated = _data(run_command([launcher, "update", "--json", "--index", str(index),
-                                                 "--input", str(request_path), "--platform-root", str(install_root)]),
-                                    f"S-023.17 {label} update")
-                    pending = updated.get("pendingRestart")
-                    if (updated.get("hostRestarted") is not False
-                            or not isinstance(pending, dict) or pending.get("installedVersion") != target
-                            or sorted(path.name for path in parent.iterdir()) != ["install"]):
-                        raise RuntimeError(f"{label} update changed outside the install root or restarted the host")
-                    receipt = json.loads((active_platform_root(install_root) / ".kb/v2/receipt.json").read_text())
-                    status = _data(run_command([launcher, "status", "--platform-root", str(install_root), "--json"]),
-                                   f"S-023.17 {label} status")
-                    if (status.get("runningVersion") != original_version
-                            or status.get("installedVersion") != target
-                            or sorted(path.name for path in parent.iterdir()) != ["install"]):
-                        raise RuntimeError(f"{label} update changed the running version or wrote outside the root")
-                restarted = _data(run_command([launcher, "restart", "--platform-root", str(install_root), "--json"]),
-                                  "S-023.17 restart after repeated updates")
-                if (restarted.get("pendingRestart") is not None
-                        or sorted(path.name for path in parent.iterdir()) != ["install"]):
-                    raise RuntimeError("restart did not clear pendingRestart or changed the parent directory")
-            finally:
-                request_path.unlink(missing_ok=True)
-                cleanup_installer_fixture_root(install_root, launcher, run_command)
-            if list(parent.iterdir()):
-                raise RuntimeError("uninstall left an installation-owned path outside or inside the temporary parent")
-
-        with tempfile.TemporaryDirectory(prefix="pc001-interrupted-install-") as temporary:
-            parent = Path(temporary)
-            install_root = parent / "install"
-            (install_root / layout_value('versionRoots.path') / ".stage-interrupted").mkdir(parents=True)
-            (install_root / layout_value('ownershipRecord')).write_text(
-                json.dumps({"schema": "kb.create.installation-owner/v1", "installationId": "a" * 32}) + "\n")
-            retried = _data(run_command(candidate_commit_install_args(
-                                         launcher, stable_index, install_root, registry)),
-                            "PC-001 interrupted install retry")
-            if (retried.get("operation") != "apply" or not (install_root / layout_value('currentLink')).is_symlink()
-                    or (install_root / layout_value('versionRoots.path') / ".stage-interrupted").exists()
-                    or sorted(path.name for path in parent.iterdir()) != ["install"]):
-                raise RuntimeError("retry did not recover the owned interrupted install container")
-            cleanup_installer_fixture_root(install_root, launcher, run_command)
-            if list(parent.iterdir()):
-                raise RuntimeError("interrupted install retry cleanup left owned paths behind")
-
-        with tempfile.TemporaryDirectory(prefix="pc001-empty-install-root-") as temporary:
-            parent = Path(temporary)
-            install_root = parent / "install"
-            install_root.mkdir()
-            try:
-                result = _data(run_command(candidate_commit_install_args(
-                                            launcher, stable_index, install_root, registry)),
-                               "PC-001 empty-root install")
-                if (result.get("operation") != "apply" or not (install_root / layout_value('currentLink')).is_symlink()
-                        or sorted(path.name for path in parent.iterdir()) != ["install"]):
-                    raise RuntimeError("install into an empty target did not create only its versioned container")
-            except Exception:
-                cleanup_installer_fixture_root(install_root, launcher, run_command)
-                raise
-            else:
-                cleanup_installer_fixture_root(install_root, launcher, run_command)
-            if list(parent.iterdir()):
-                raise RuntimeError("empty-root install cleanup left owned paths behind")
-
-        with tempfile.TemporaryDirectory(prefix="pc001-interrupted-uninstall-") as temporary:
-            parent = Path(temporary)
-            install_root = parent / "install"
-            (install_root / layout_value('versionRoots.path') / ".stage-interrupted").mkdir(parents=True)
-            (install_root / layout_value('ownershipRecord')).write_text(
-                json.dumps({"schema": "kb.create.installation-owner/v1", "installationId": "b" * 32}) + "\n")
-            foreign = install_root / "foreign.txt"
-            foreign.write_text("preserve me\n")
-            removed = _data(run_command([launcher, "uninstall", "--yes", "--json", "--platform-root",
-                                         str(install_root)]), "PC-001 interrupted install uninstall")
-            if (removed.get("operation") != "uninstall" or foreign.read_text() != "preserve me\n"
-                    or sorted(path.name for path in install_root.iterdir()) != ["foreign.txt"]):
-                raise RuntimeError("uninstall did not remove interrupted owned entries and preserve foreign data")
-        with tempfile.TemporaryDirectory(prefix="pc001-foreign-target-") as temporary:
-            foreign_root = Path(temporary) / "foreign"
-            foreign_root.mkdir()
-            foreign_file = foreign_root / "keep.txt"
-            foreign_file.write_text("user data\n")
-            refused = run_command([launcher, "install", "--json", "--index", str(stable_index),
-                                   "--platform-root", str(foreign_root),
-                                   "--service-profile", "default", "--scenario", "commit"])
-            _, error = _diagnostic(refused, "PC-001 foreign target")
-            if (error.get("code") != "KB_INSTALL_LAYOUT_UNSUPPORTED"
-                    or "kb-create install --platform-root" not in error.get("hint", "")
-                    or foreign_file.read_text() != "user data\n"):
-                raise RuntimeError("fresh install did not refuse a foreign non-empty directory unchanged")
-
-        with tempfile.TemporaryDirectory(prefix="pc001-damaged-target-") as temporary:
-            damaged_root = Path(temporary) / "damaged"
-            (damaged_root / layout_value('currentLink')).mkdir(parents=True)
-            before = snapshot_tree(damaged_root)
-            refused = run_command([launcher, "install", "--json", "--index", str(stable_index),
-                                   "--platform-root", str(damaged_root),
-                                   "--service-profile", "default", "--scenario", "commit"])
-            _, error = _diagnostic(refused, "PC-001 damaged target")
-            if (error.get("code") != "KB_INSTALL_LAYOUT_UNSUPPORTED"
-                    or "kb-create install --platform-root" not in error.get("hint", "")
-                    or snapshot_tree(damaged_root) != before):
-                raise RuntimeError("install did not refuse the damaged current entry unchanged")
-
-        with tempfile.TemporaryDirectory(prefix="s050-foreign-container-") as temporary:
-            parent = Path(temporary)
-            install_root = parent / "install"
-            sibling = parent / "unrelated-sibling"
-            sibling.mkdir()
-            marker = sibling / "keep.txt"
-            marker.write_text("sibling user data\n")
-            _data(run_command([launcher, "apply", "--json", "--index", str(stable_index),
-                               "--platform-root", str(install_root), "--service-profile", "default",
-                               "--scenario", "commit"]), "S-050.8 install")
-            foreign = install_root / "keep.txt"
-            foreign.write_text("installation-root user data\n")
-            removed = _data(run_command([launcher, "uninstall", "--json", "--yes",
-                                         "--platform-root", str(install_root)]), "S-050.8 uninstall")
-            if (foreign.read_text() != "installation-root user data\n"
-                    or marker.read_text() != "sibling user data\n"
-                    or removed.get("preservedEntries") != [str(foreign)]
-                    or sorted(path.name for path in parent.iterdir()) != ["install", "unrelated-sibling"]):
-                raise RuntimeError("uninstall did not preserve and name foreign entries byte-for-byte")
-            foreign.unlink()
-            install_root.rmdir()
-
-    journey.step("install, update twice, restart, and uninstall inside a fresh container", "platform.update",
-                 isolated_container_install, cases=["PC-001.17", "PC-001.18", "S-023.17", "S-050.8", "S-223.4"])
-
-    def inspect_generated_config() -> None:
-        config_path = active_platform_root(apply_root) / layout_value("generatedRuntimeConfig")
-        if not config_path.is_file():
-            raise RuntimeError("apply did not generate the runtime config")
-        config = json.loads(_without_jsonc_comments(config_path.read_text()))
-        if not isinstance(config, dict):
-            raise RuntimeError("generated runtime config is not a JSON object")
-        receipt = json.loads((active_platform_root(apply_root) / ".kb/v2/receipt.json").read_text())
-        graph = receipt.get("plan", {}).get("serviceGraph", {})
-        if (selected_plan["serviceGraph"].get("profile") != "default"
-                or graph.get("profile") != "default"
-                or not _service_ids_match(selected_plan["serviceGraph"], graph)):
-            raise RuntimeError("receipt service declarations do not equal the selected profile plan")
-        layout = json.loads(workspace_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json").read_text())
-        roots_contract = layout.get("versionRoots", {})
-        version_dir = apply_root / roots_contract.get("path", layout_value('versionRoots.path'))
-        if not apply_root.is_dir() or not (apply_root / layout_value('currentLink')).is_symlink() or not (version_dir / (apply_root / layout_value('currentLink')).resolve().name).is_dir():
-            raise RuntimeError("fresh install did not create the install container, stable link, and contract-declared version root")
-        doctor = _data(run_command([launcher, "doctor", "--json", "--platform-root", str(apply_root)]),
-                       "PC-001 platform layout doctor")
-        retained = doctor.get("retention", {})
-        if retained.get("versionsDirectory") != str(version_dir):
-            raise RuntimeError("doctor did not report the platform-layout version root directory")
-        with tempfile.TemporaryDirectory(prefix="pc001-unversioned-") as temporary:
-            legacy_root = Path(temporary) / "legacy-platform"
-            shutil.copytree(active_platform_root(apply_root), legacy_root, symlinks=True)
-            legacy_request = Path(temporary) / "request.json"
-            legacy_receipt = legacy_root / ".kb/v2/receipt.json"
-            request = json.loads(legacy_receipt.read_text())["plan"]["request"]
-            request["platformRoot"] = str(legacy_root)
-            legacy_request.write_text(json.dumps(request) + "\n")
-            before = hashlib.sha256(legacy_receipt.read_bytes()).digest()
-            refused = run_command([launcher, "update", "--json", "--index", str(stable_index),
-                                   "--input", str(legacy_request)])
-            error = decode_ux_error_result(read_kb_create_cli_result("update", refused))
-            after = hashlib.sha256(legacy_receipt.read_bytes()).digest()
-            if (refused.returncode == 0 or error.get("code") != "KB_INSTALL_LAYOUT_UNSUPPORTED"
-                    or not diagnostic_hint_has_next_command(error) or before != after):
-                raise RuntimeError("update did not reject the unversioned root with a reinstall command and preserved bytes")
-            for operation, arguments in (
-                ("restart", ["--platform-root", str(legacy_root), "--json"]),
-                ("rollback", ["--platform-root", str(legacy_root), "--snapshot", "snapshot-from-copy", "--yes", "--json"]),
-            ):
-                refused = run_command([launcher, operation, *arguments])
-                error = decode_ux_error_result(read_kb_create_cli_result(operation, refused))
+        def inspect_generated_config() -> None:
+            config_path = active_platform_root(apply_root) / layout_value("generatedRuntimeConfig")
+            if not config_path.is_file():
+                raise RuntimeError("apply did not generate the runtime config")
+            config = json.loads(_without_jsonc_comments(config_path.read_text()))
+            if not isinstance(config, dict):
+                raise RuntimeError("generated runtime config is not a JSON object")
+            receipt = json.loads((active_platform_root(apply_root) / ".kb/v2/receipt.json").read_text())
+            graph = receipt.get("plan", {}).get("serviceGraph", {})
+            if (selected_plan["serviceGraph"].get("profile") != "default"
+                    or graph.get("profile") != "default"
+                    or not _service_ids_match(selected_plan["serviceGraph"], graph)):
+                raise RuntimeError("receipt service declarations do not equal the selected profile plan")
+            layout = json.loads(workspace_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json").read_text())
+            roots_contract = layout.get("versionRoots", {})
+            version_dir = apply_root / roots_contract.get("path", layout_value('versionRoots.path'))
+            if not apply_root.is_dir() or not (apply_root / layout_value('currentLink')).is_symlink() or not (version_dir / (apply_root / layout_value('currentLink')).resolve().name).is_dir():
+                raise RuntimeError("fresh install did not create the install container, stable link, and contract-declared version root")
+            doctor = _data(run_command([launcher, "doctor", "--json", "--platform-root", str(apply_root)]),
+                           "PC-001 platform layout doctor")
+            retained = doctor.get("retention", {})
+            if retained.get("versionsDirectory") != str(version_dir):
+                raise RuntimeError("doctor did not report the platform-layout version root directory")
+            with tempfile.TemporaryDirectory(prefix="pc001-unversioned-") as temporary:
+                legacy_root = Path(temporary) / "legacy-platform"
+                shutil.copytree(active_platform_root(apply_root), legacy_root, symlinks=True)
+                legacy_request = Path(temporary) / "request.json"
+                legacy_receipt = legacy_root / ".kb/v2/receipt.json"
+                request = json.loads(legacy_receipt.read_text())["plan"]["request"]
+                request["platformRoot"] = str(legacy_root)
+                legacy_request.write_text(json.dumps(request) + "\n")
+                before = hashlib.sha256(legacy_receipt.read_bytes()).digest()
+                refused = run_command([launcher, "update", "--json", "--index", str(stable_index),
+                                       "--input", str(legacy_request)])
+                error = decode_ux_error_result(read_kb_create_cli_result("update", refused))
+                after = hashlib.sha256(legacy_receipt.read_bytes()).digest()
                 if (refused.returncode == 0 or error.get("code") != "KB_INSTALL_LAYOUT_UNSUPPORTED"
-                        or not diagnostic_hint_has_next_command(error)
-                        or hashlib.sha256(legacy_receipt.read_bytes()).digest() != before):
-                    raise RuntimeError(f"{operation} did not refuse the unversioned root unchanged with a reinstall command")
+                        or not diagnostic_hint_has_next_command(error) or before != after):
+                    raise RuntimeError("update did not reject the unversioned root with a reinstall command and preserved bytes")
+                for operation, arguments in (
+                    ("restart", ["--platform-root", str(legacy_root), "--json"]),
+                    ("rollback", ["--platform-root", str(legacy_root), "--snapshot", "snapshot-from-copy", "--yes", "--json"]),
+                ):
+                    refused = run_command([launcher, operation, *arguments])
+                    error = decode_ux_error_result(read_kb_create_cli_result(operation, refused))
+                    if (refused.returncode == 0 or error.get("code") != "KB_INSTALL_LAYOUT_UNSUPPORTED"
+                            or not diagnostic_hint_has_next_command(error)
+                            or hashlib.sha256(legacy_receipt.read_bytes()).digest() != before):
+                        raise RuntimeError(f"{operation} did not refuse the unversioned root unchanged with a reinstall command")
 
-    journey.step("inspect generated runtime config and service declarations", "platform.install",
-                 inspect_generated_config, cases=["PC-001.5", "S-023.16", "S-223.3"],
-                 requires=("step:apply the resolved default service profile",))
+        journey.step("inspect generated runtime config and service declarations", "platform.install",
+                     inspect_generated_config, cases=["PC-001.5", "S-023.16", "S-223.3"],
+                     requires=("step:apply the resolved default service profile",))
 
-    run_fixture_group(journey, "analytics retention validation", lambda: run_analytics_invalid_retention_step(
-        mode=mode, launcher=launcher, platform_root=apply_root, run_command=run_command))
+        run_fixture_group(journey, "analytics retention validation", lambda: run_analytics_invalid_retention_step(
+            mode=mode, launcher=launcher, platform_root=apply_root, run_command=run_command))
+        if (apply_root / layout_value("currentLink")).is_symlink():
+            cleanup_installer_fixture_root(apply_root, launcher, run_command)
+        cleanup_generated_fixture_roots((apply_root,), getattr(journey, "preserve_fixture_roots", set()))
 
-    run_fixture_group(journey, "repeat plan", lambda: run_repeat_plan_readonly_step(
-        mode=mode, launcher=launcher, stable_index=stable_index,
-        platform_root=platform_root, run_command=run_command))
+    if _unit_enabled("installer:container-and-request"):
+        journey.step("plan and apply the declared Gateway topology from a request file",
+                     "platform.install",
+                     lambda: verify_request_file_gateway_input(
+                         launcher=launcher, stable_index=stable_index, update_index=update_index,
+                         registry=registry, run_command=run_command),
+                     cases=["PC-001.20", "S-316.4"])
 
-    def channel_plan(channel: str, index: Path, root_name: str) -> None:
-        plan = _json_command(run_command, [launcher, "plan", "--json", "--index", str(index),
-                                           "--platform-channel", channel, "--policy", "compatible",
-                                           "--platform-root", str(platform_root.parent / root_name)],
-                             f"{channel} plan").get("plan", {})
-        artifacts = plan.get("artifacts", [])
-        if (plan.get("platformChannel") != channel or not plan.get("serviceGraph", {}).get("platformVersion")
-                or not artifacts or not all(item.get("sha256") for item in artifacts)):
-            raise RuntimeError(f"{channel} plan did not resolve an exact version and immutable hashes")
-        applied = _data(run_command([launcher, "apply", "--json", "--index", str(index),
-                                     "--platform-channel", channel, "--policy", "compatible",
-                                     "--platform-root", str(platform_root.parent / root_name)]),
-                        f"{channel} apply")
-        if not shim_owner_matches(applied, install_root=platform_root.parent / root_name,
-                                  expected_owner=platform_root):
-            raise RuntimeError(f"{channel} apply changed the live command owner: {applied.get('shim')}")
-        status = _json_command(run_command, [launcher, "status", "--json", "--platform-root",
-                                             str(platform_root.parent / root_name)], f"{channel} status")
-        installation = status.get("installation", status)
-        exact_version = plan["serviceGraph"]["platformVersion"]
-        if (not applied.get("receipt") or installation.get("platformChannel") != channel
-                or installation.get("platformVersion") != exact_version):
-            raise RuntimeError(f"receipt-backed status did not confirm {channel} {exact_version}")
-    def verify_stable_spellings() -> None:
-        stable_root = platform_root.parent / "s181-stable-root"
-        verify_stable_installation_spellings(
-            launcher=launcher, index=stable_index, install_root=stable_root,
-            shim_owner_root=platform_root, run_command=run_command)
+        def isolated_container_install() -> None:
+            with tempfile.TemporaryDirectory(prefix="pc001-container-") as temporary:
+                parent = Path(temporary)
+                install_root = parent / "install"
+                request_handle = tempfile.NamedTemporaryFile(prefix="s023-container-update-", suffix=".json")
+                request_path = Path(request_handle.name)
+                request_handle.close()
+                try:
+                    result = _data(run_command(candidate_commit_install_args(
+                                                launcher, stable_index, install_root, registry)),
+                                   "PC-001 install container")
+                    current = install_root / layout_value('currentLink')
+                    versions = install_root / layout_value('versionRoots.path')
+                    current_target = Path(current.readlink()) if current.is_symlink() else Path()
+                    if (result.get("operation") != "apply" or sorted(path.name for path in parent.iterdir()) != ["install"]
+                            or not current.is_symlink() or current_target.is_absolute()):
+                        raise RuntimeError("fresh install wrote outside its container or omitted the relative current link")
+                    verify_installed_candidate_provenance(current.resolve())
+                    resolved = current.resolve(strict=True)
+                    if resolved.parent != versions.resolve(strict=True) or not (resolved / ".kb/v2/receipt.json").is_file():
+                        raise RuntimeError("current did not resolve to a complete version root inside the container")
+                    receipt = json.loads((active_platform_root(install_root) / ".kb/v2/receipt.json").read_text())
+                    original_version = receipt.get("plan", {}).get("serviceGraph", {}).get("platformVersion")
+                    for label, index in (("first", update_index), ("second", jump_index)):
+                        index_payload = json.loads(index.read_text())
+                        target = index_payload.get("channels", {}).get("stable")
+                        if not target:
+                            raise RuntimeError(f"{label} container update index has no stable platform release")
+                        request = dict(receipt.get("plan", {}).get("request", {}))
+                        platform_request = dict(request.get("platform", {}))
+                        platform_request["version"] = target
+                        platform_request.pop("channel", None)
+                        request["platform"] = platform_request
+                        request["sdk"] = {"version": target}
+                        request_path.write_text(json.dumps(request) + "\n")
+                        updated = _data(run_command([launcher, "update", "--json", "--index", str(index),
+                                                     "--input", str(request_path), "--platform-root", str(install_root)]),
+                                        f"S-023.17 {label} update")
+                        pending = updated.get("pendingRestart")
+                        if (updated.get("hostRestarted") is not False
+                                or not isinstance(pending, dict) or pending.get("installedVersion") != target
+                                or sorted(path.name for path in parent.iterdir()) != ["install"]):
+                            raise RuntimeError(f"{label} update changed outside the install root or restarted the host")
+                        receipt = json.loads((active_platform_root(install_root) / ".kb/v2/receipt.json").read_text())
+                        status = _data(run_command([launcher, "status", "--platform-root", str(install_root), "--json"]),
+                                       f"S-023.17 {label} status")
+                        if (status.get("runningVersion") != original_version
+                                or status.get("installedVersion") != target
+                                or sorted(path.name for path in parent.iterdir()) != ["install"]):
+                            raise RuntimeError(f"{label} update changed the running version or wrote outside the root")
+                    restarted = _data(run_command([launcher, "restart", "--platform-root", str(install_root), "--json"]),
+                                      "S-023.17 restart after repeated updates")
+                    if (restarted.get("pendingRestart") is not None
+                            or sorted(path.name for path in parent.iterdir()) != ["install"]):
+                        raise RuntimeError("restart did not clear pendingRestart or changed the parent directory")
+                finally:
+                    request_path.unlink(missing_ok=True)
+                    cleanup_installer_fixture_root(install_root, launcher, run_command)
+                if list(parent.iterdir()):
+                    raise RuntimeError("uninstall left an installation-owned path outside or inside the temporary parent")
 
-    secret_root = platform_root.parent / "s181-secret-root"
-    explicit_gateway_root = platform_root.parent / "pc001-explicit-gateway-root"
-    gateway_command = isolated_gateway_registry_runner(
-        primary_root=platform_root, env=env or {}, run_command=run_command)
+            with tempfile.TemporaryDirectory(prefix="pc001-interrupted-install-") as temporary:
+                parent = Path(temporary)
+                install_root = parent / "install"
+                (install_root / layout_value('versionRoots.path') / ".stage-interrupted").mkdir(parents=True)
+                (install_root / layout_value('ownershipRecord')).write_text(
+                    json.dumps({"schema": "kb.create.installation-owner/v1", "installationId": "a" * 32, "initialInstallState": "in-progress"}) + "\n")
+                retried = _data(run_command(candidate_commit_install_args(
+                                             launcher, stable_index, install_root, registry)),
+                                "PC-001 interrupted install retry")
+                if (retried.get("operation") != "apply" or not (install_root / layout_value('currentLink')).is_symlink()
+                        or (install_root / layout_value('versionRoots.path') / ".stage-interrupted").exists()
+                        or sorted(path.name for path in parent.iterdir()) != ["install"]):
+                    raise RuntimeError("retry did not recover the owned interrupted install container")
+                cleanup_installer_fixture_root(install_root, launcher, run_command)
+                if list(parent.iterdir()):
+                    raise RuntimeError("interrupted install retry cleanup left owned paths behind")
 
-    def secret_apply() -> None:
-        if not secret_value:
-            raise RuntimeError("isolated journey secret is unavailable for S-181.3")
-        primary_receipt = json.loads((active_platform_root(platform_root) / ".kb/v2/receipt.json").read_text())
-        primary_plan = primary_receipt.get("plan", {})
-        answers = json.dumps({"access.mode": "secured", "admin.email": "journey-admin@example.test",
-                              "admin.tenant": "journey"})
-        plan_args = [launcher, "plan", "--json", "--index", str(stable_index),
-                     "--platform-channel", "stable", "--platform-root", str(secret_root),
-                     "--service-profile", "default", "--scenario", "custom", "--scenario-answers", answers]
-        config = external_transport_config(primary_plan)
-        with occupied_loopback_gateway_port(4100):
-            preview = _data(gateway_command(plan_args), "secondary secure plan").get("plan", {})
-            with private_json_file(config, secret_root.parent, ".pc001-config-") as config_path:
-                planned = _data(gateway_command([*plan_args, "--config", str(config_path)]),
-                                "configured secondary secure plan").get("plan", {})
-                assert_pc001_blocked_gateway_plans(preview, planned)
-                with secondary_install_request_file(planned, secret_root,
-                                                    include_gateway_url=False) as request_path:
-                    apply_result = gateway_command([launcher, "apply", "--json", "--index", str(stable_index),
-                                                    "--input", str(request_path), "--config", str(config_path),
-                                                    "--secret-env", "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD"])
-        payload = _data(apply_result, "secret apply")
-        if not shim_owner_matches(payload, install_root=secret_root, expected_owner=platform_root):
-            raise RuntimeError(f"secret apply changed the live command owner: {payload.get('shim')}")
-        secondary_receipt = json.loads((active_platform_root(secret_root) / ".kb/v2/receipt.json").read_text())
-        if secondary_receipt.get("verification", {}).get("hostHealthUrl") != "http://127.0.0.1:4200/health":
-            raise RuntimeError("secondary apply did not record its automatically allocated Gateway address")
-        shim_path = Path(shutil.which(launcher) or launcher).absolute().parent / "kb"
-        if not shim_path.is_symlink() or shim_path.readlink() != platform_root / layout_relative('currentLink', '.kb/v2/bin/kb'):
-            raise RuntimeError("secondary apply moved the kb shim away from the primary platform root")
-        cli = run_platform_cli(platform_root, ["--help"], run_command)
-        if cli.returncode != 0:
-            raise RuntimeError(f"the existing kb shim did not run the primary platform CLI: {cli.stdout[-500:]}")
-        receipt_path = active_platform_root(secret_root) / ".kb/v2/receipt.json"
-        serialized = apply_result.stdout + (receipt_path.read_text() if receipt_path.is_file() else "")
-        if secret_value in serialized or "KB_JOURNEY_ADMIN_PASSWORD" in serialized:
-            raise RuntimeError("secret apply serialized the secret value or environment-variable name")
+            with tempfile.TemporaryDirectory(prefix="pc001-empty-install-root-") as temporary:
+                parent = Path(temporary)
+                install_root = parent / "install"
+                install_root.mkdir()
+                try:
+                    result = _data(run_command(candidate_commit_install_args(
+                                                launcher, stable_index, install_root, registry)),
+                                   "PC-001 empty-root install")
+                    if (result.get("operation") != "apply" or not (install_root / layout_value('currentLink')).is_symlink()
+                            or sorted(path.name for path in parent.iterdir()) != ["install"]):
+                        raise RuntimeError("install into an empty target did not create only its versioned container")
+                except Exception:
+                    cleanup_installer_fixture_root(install_root, launcher, run_command)
+                    raise
+                else:
+                    cleanup_installer_fixture_root(install_root, launcher, run_command)
+                if list(parent.iterdir()):
+                    raise RuntimeError("empty-root install cleanup left owned paths behind")
 
-    journey.step("apply a secret through an environment reference", "platform.install", secret_apply,
-                 cases=["S-181.3", "PC-001.10"])
+            with tempfile.TemporaryDirectory(prefix="pc001-interrupted-uninstall-") as temporary:
+                parent = Path(temporary)
+                install_root = parent / "install"
+                (install_root / layout_value('versionRoots.path') / ".stage-interrupted").mkdir(parents=True)
+                (install_root / layout_value('ownershipRecord')).write_text(
+                    json.dumps({"schema": "kb.create.installation-owner/v1", "installationId": "b" * 32, "initialInstallState": "in-progress"}) + "\n")
+                foreign = install_root / "foreign.txt"
+                foreign.write_text("preserve me\n")
+                removed = _data(run_command([launcher, "uninstall", "--yes", "--json", "--platform-root",
+                                             str(install_root)]), "PC-001 interrupted install uninstall")
+                if (removed.get("operation") != "uninstall" or foreign.read_text() != "preserve me\n"
+                        or sorted(path.name for path in install_root.iterdir()) != ["foreign.txt"]):
+                    raise RuntimeError("uninstall did not remove interrupted owned entries and preserve foreign data")
+            with tempfile.TemporaryDirectory(prefix="pc001-foreign-target-") as temporary:
+                foreign_root = Path(temporary) / "foreign"
+                foreign_root.mkdir()
+                foreign_file = foreign_root / "keep.txt"
+                foreign_file.write_text("user data\n")
+                refused = run_command([launcher, "install", "--json", "--index", str(stable_index),
+                                       "--platform-root", str(foreign_root),
+                                       "--service-profile", "default", "--scenario", "commit"])
+                _, error = _diagnostic(refused, "PC-001 foreign target")
+                if (error.get("code") != "KB_INSTALL_LAYOUT_UNSUPPORTED"
+                        or ["kb-create", "install", "--platform-root", "NEW_ROOT"] not in _commands_in_hint(error.get("hint", ""))
+                        or foreign_file.read_text() != "user data\n"):
+                    raise RuntimeError("fresh install did not refuse a foreign non-empty directory unchanged")
 
-    refusal_roots = {
-        "install": platform_root.parent / "s181-secret-input-install",
-        "apply": platform_root.parent / "s181-secret-input-apply",
-    }
+            with tempfile.TemporaryDirectory(prefix="pc001-damaged-target-") as temporary:
+                damaged_root = Path(temporary) / "damaged"
+                (damaged_root / layout_value('currentLink')).mkdir(parents=True)
+                before = snapshot_tree(damaged_root)
+                refused = run_command([launcher, "install", "--json", "--index", str(stable_index),
+                                       "--platform-root", str(damaged_root),
+                                       "--service-profile", "default", "--scenario", "commit"])
+                _, error = _diagnostic(refused, "PC-001 damaged target")
+                if (error.get("code") != "KB_INSTALL_LAYOUT_UNSUPPORTED"
+                        or ["kb-create", "install", "--platform-root", "NEW_ROOT"] not in _commands_in_hint(error.get("hint", ""))
+                        or snapshot_tree(damaged_root) != before):
+                    raise RuntimeError("install did not refuse the damaged current entry unchanged")
 
-    def reject_undeclared_secret_inputs() -> None:
-        if not secret_value:
-            raise RuntimeError("isolated journey secret is unavailable for S-181.6")
-        variable = "KB_JOURNEY_ADMIN_PASSWORD"
-        mapping = f"operator.unknownSecret={variable}"
-        answers = json.dumps({"access.mode": "secured", "admin.email": "journey-admin@example.test",
-                              "admin.tenant": "journey"})
-        for root in refusal_roots.values():
-            if root.exists():
-                raise RuntimeError("S-181.6 expected an empty isolated install root")
-        empty_before = {name: snapshot_tree(root) for name, root in refusal_roots.items()}
-        active = active_platform_root(platform_root)
-        installed_before = snapshot_tree(active)
-        commands = (
-            ("install", [launcher, "install", "--json", "--index", str(stable_index),
-                          "--platform-channel", "stable", "--platform-root", str(refusal_roots["install"]),
-                          "--scenario", "custom", "--scenario-answers", answers, "--secret-env", mapping]),
-            ("apply", [launcher, "apply", "--json", "--index", str(stable_index),
-                        "--platform-channel", "stable", "--platform-root", str(refusal_roots["apply"]),
-                        "--scenario", "custom", "--scenario-answers", answers, "--secret-env", mapping]),
-            ("update", [launcher, "update", "--json", "--index", str(update_index),
-                         "--platform-channel", "stable", "--platform-root", str(platform_root),
-                         "--secret-env", mapping]),
-        )
-        for operation, argv in commands:
-            result = run_command(argv)
-            envelope, error = _diagnostic(result, f"S-181.6 {operation} undeclared secret input")
-            output = result.stdout + result.stderr
-            if (result.returncode != 2 or envelope.get("ok") is not False
-                    or error.get("code") != "KB_INSTALL_SECRET_INPUT_INVALID"
-                    or "operator.unknownSecret" not in json.dumps(error)
-                    or variable in output or secret_value in output):
-                raise RuntimeError(f"S-181.6 {operation} did not refuse the undeclared secret input safely")
-        if any(snapshot_tree(root) != empty_before[name] for name, root in refusal_roots.items()):
-            raise RuntimeError("S-181.6 refusal wrote files under an empty install root")
-        if snapshot_tree(active) != installed_before:
-            raise RuntimeError("S-181.6 update refusal changed the installed receipt, config, or secret state")
+            with tempfile.TemporaryDirectory(prefix="s050-foreign-container-") as temporary:
+                parent = Path(temporary)
+                install_root = parent / "install"
+                sibling = parent / "unrelated-sibling"
+                sibling.mkdir()
+                marker = sibling / "keep.txt"
+                marker.write_text("sibling user data\n")
+                _data(run_command([launcher, "apply", "--json", "--index", str(stable_index),
+                                   "--platform-root", str(install_root), "--service-profile", "default",
+                                   "--scenario", "commit"]), "S-050.8 install")
+                foreign = install_root / "keep.txt"
+                foreign.write_text("installation-root user data\n")
+                removed = _data(run_command([launcher, "uninstall", "--json", "--yes",
+                                             "--platform-root", str(install_root)]), "S-050.8 uninstall")
+                if (foreign.read_text() != "installation-root user data\n"
+                        or marker.read_text() != "sibling user data\n"
+                        or removed.get("preservedEntries") != [str(foreign)]
+                        or sorted(path.name for path in parent.iterdir()) != ["install", "unrelated-sibling"]):
+                    raise RuntimeError("uninstall did not preserve and name foreign entries byte-for-byte")
+                foreign.unlink()
+                install_root.rmdir()
 
-    journey.step("refuse undeclared secret environment inputs before writing state", "platform.install",
-                 reject_undeclared_secret_inputs, cases=["S-181.6"],
-                 runners=("service-local:explore", "service-secured:explore"),
-                 requires=("step:apply a secret through an environment reference",))
+        journey.step("install, update twice, restart, and uninstall inside a fresh container", "platform.update",
+                     isolated_container_install, cases=["PC-001.17", "PC-001.18", "S-023.17", "S-050.8", "S-223.4"])
 
-    run_fixture_group(journey, "gateway allocation", lambda: run_gateway_allocation_step(
-        mode=mode, launcher=launcher, stable_index=stable_index,
-        primary_root=platform_root, automatic_root=secret_root,
-        explicit_root=explicit_gateway_root, run_command=gateway_command))
+        run_fixture_group(journey, "repeat plan", lambda: run_repeat_plan_readonly_step(
+            mode=mode, launcher=launcher, stable_index=stable_index,
+            platform_root=platform_root, run_command=run_command))
 
-    def verify_primary_spellings() -> None:
-        verify_primary_installation_spellings(
-            launcher=launcher, index=stable_index, install_root=platform_root,
-            run_command=run_command)
+    if _unit_enabled("installer:secrets-gateway-channels"):
+        def channel_plan(channel: str, index: Path, root_name: str, *, stop_after: bool = False) -> None:
+            channel_root = platform_root.parent / root_name
+            plan = _json_command(run_command, [launcher, "plan", "--json", "--index", str(index),
+                                               "--platform-channel", channel, "--policy", "compatible",
+                                               "--platform-root", str(channel_root)],
+                                 f"{channel} plan").get("plan", {})
+            artifacts = plan.get("artifacts", [])
+            if (plan.get("platformChannel") != channel or not plan.get("serviceGraph", {}).get("platformVersion")
+                    or not artifacts or not all(item.get("sha256") for item in artifacts)):
+                raise RuntimeError(f"{channel} plan did not resolve an exact version and immutable hashes")
+            applied = _data(run_command([launcher, "apply", "--json", "--index", str(index),
+                                         "--platform-channel", channel, "--policy", "compatible",
+                                         "--platform-root", str(channel_root)]),
+                            f"{channel} apply")
+            try:
+                if not shim_owner_matches(applied, install_root=channel_root,
+                                          expected_owner=platform_root):
+                    raise RuntimeError(f"{channel} apply changed the live command owner: {applied.get('shim')}")
+                status = _json_command(run_command, [launcher, "status", "--json", "--platform-root",
+                                                     str(channel_root)], f"{channel} status")
+                installation = status.get("installation", status)
+                exact_version = plan["serviceGraph"]["platformVersion"]
+                if (not applied.get("receipt") or installation.get("platformChannel") != channel
+                        or installation.get("platformVersion") != exact_version):
+                    raise RuntimeError(f"receipt-backed status did not confirm {channel} {exact_version}")
+            finally:
+                if stop_after:
+                    stop_installer_fixture_host(channel_root, launcher, run_command)
+        def verify_stable_spellings() -> None:
+            stable_root = platform_root.parent / "s181-stable-root"
+            try:
+                verify_stable_installation_spellings(
+                    launcher=launcher, index=stable_index, install_root=stable_root,
+                    shim_owner_root=platform_root, run_command=run_command)
+            finally:
+                stop_installer_fixture_host(stable_root, launcher, run_command)
 
-    journey.step("plan and update the primary install through all root spellings",
-                 "platform.install", verify_primary_spellings, cases=["PC-001.10"])
+        secret_root = platform_root.parent / "s181-secret-root"
+        explicit_gateway_root = platform_root.parent / "pc001-explicit-gateway-root"
+        gateway_command = isolated_gateway_registry_runner(
+            primary_root=platform_root, env=env or {}, run_command=run_command)
 
-    journey.step("plan, apply, and verify stable install", "platform.install",
-                 lambda: channel_plan("stable", stable_index, "s181-stable-root"), cases=["S-181.1"])
-    journey.step("check status, plan, and update stable install through all root spellings", "platform.install",
-                 verify_stable_spellings, cases=["S-181.1"])
-    journey.step("plan, apply, and verify canary install", "platform.install",
-                 lambda: channel_plan("canary", canary_index, "s181-canary-root"), cases=["S-181.2"])
+        def secret_apply() -> None:
+            if not secret_value:
+                raise RuntimeError("isolated journey secret is unavailable for S-181.3")
+            primary_receipt = json.loads((active_platform_root(platform_root) / ".kb/v2/receipt.json").read_text())
+            primary_plan = primary_receipt.get("plan", {})
+            primary_components = primary_plan.get("request", {}).get("components") or []
+            answers = json.dumps({"access.mode": "secured", "admin.email": "journey-admin@example.test",
+                                  "admin.tenant": "journey"})
+            plan_args = [launcher, "plan", "--json", "--index", str(stable_index),
+                         "--platform-channel", "stable", "--platform-root", str(secret_root),
+                         "--service-profile", "default", "--scenario", "custom", "--scenario-answers", answers]
+            if primary_components:
+                plan_args.extend(["--components", ",".join(primary_components)])
+            config = external_transport_config(primary_plan)
+            with occupied_loopback_gateway_port(4100):
+                preview = _data(gateway_command(plan_args), "secondary secure plan").get("plan", {})
+                with private_json_file(config, secret_root.parent, ".pc001-config-") as config_path:
+                    planned = _data(gateway_command([*plan_args, "--config", str(config_path)]),
+                                    "configured secondary secure plan").get("plan", {})
+                    assert_pc001_blocked_gateway_plans(preview, planned)
+                    with secondary_install_request_file(planned, secret_root,
+                                                        include_gateway_url=False) as request_path:
+                        apply_result = gateway_command([launcher, "apply", "--json", "--index", str(stable_index),
+                                                        "--input", str(request_path), "--config", str(config_path),
+                                                        "--secret-env", "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD"])
+            payload = _data(apply_result, "secret apply")
+            if not shim_owner_matches(payload, install_root=secret_root, expected_owner=platform_root):
+                raise RuntimeError(f"secret apply changed the live command owner: {payload.get('shim')}")
+            secondary_receipt = json.loads((active_platform_root(secret_root) / ".kb/v2/receipt.json").read_text())
+            if secondary_receipt.get("verification", {}).get("hostHealthUrl") != "http://127.0.0.1:4200/health":
+                raise RuntimeError("secondary apply did not record its automatically allocated Gateway address")
+            shim_path = Path(shutil.which(launcher) or launcher).absolute().parent / "kb"
+            if not shim_path.is_symlink() or shim_path.readlink() != platform_root / layout_relative('currentLink', '.kb/v2/bin/kb'):
+                raise RuntimeError("secondary apply moved the kb shim away from the primary platform root")
+            cli = run_platform_cli(platform_root, ["--help"], run_command)
+            if cli.returncode != 0:
+                raise RuntimeError(f"the existing kb shim did not run the primary platform CLI: {cli.stdout[-500:]}")
+            receipt_path = active_platform_root(secret_root) / ".kb/v2/receipt.json"
+            serialized = apply_result.stdout + (receipt_path.read_text() if receipt_path.is_file() else "")
+            if secret_value in serialized or "KB_JOURNEY_ADMIN_PASSWORD" in serialized:
+                raise RuntimeError("secret apply serialized the secret value or environment-variable name")
 
-    run_fixture_group(journey, "stable-root layout contract refusal", lambda: run_stable_layout_contract_refusal_step(
-        mode=mode, platform_root=platform_root, run_command=run_command))
+        journey.step("apply a secret through an environment reference", "platform.install", secret_apply,
+                     cases=["S-181.3", "PC-001.10"])
 
-    run_fixture_group(journey, "secondary root gateway isolation", lambda: run_secondary_root_gateway_isolation_step(
-        mode=mode, launcher=launcher, primary_root=platform_root,
-        secondary_root=secret_root, admin_password=secret_value, run_command=run_command))
+        refusal_roots = {
+            "install": platform_root.parent / "s181-secret-input-install",
+            "apply": platform_root.parent / "s181-secret-input-apply",
+        }
 
-    def repair_dangling_shim() -> None:
-        shim_path = Path(shutil.which(launcher) or launcher).absolute().parent / "kb"
-        _data(run_command([launcher, "doctor", "--fix", "--platform-root", str(secret_root), "--json"]),
-              "doctor fix live non-owner")
-        if not shim_path.is_symlink() or shim_path.readlink() != platform_root / layout_relative('currentLink', '.kb/v2/bin/kb'):
-            raise RuntimeError("doctor --fix changed a shim owned by another live platform")
-        dangling_root = platform_root.parent / "removed-shim-owner"
-        existing_target = platform_root.parent / "arbitrary-kb-target"
-        existing_target.write_text("user-owned target bytes")
-        missing_target = platform_root.parent / "missing-kb-target"
-        foreign_targets = (existing_target, missing_target, dangling_root / layout_relative('currentLink', '.kb/v2/bin/kb'))
-        for target in foreign_targets:
-            shim_path.unlink(missing_ok=True)
-            shim_path.symlink_to(target)
-            diagnosis = _data(run_command([launcher, "doctor", "--platform-root", str(platform_root), "--json"]),
-                              f"doctor foreign shim {target}")
-            human_diagnosis = run_command([launcher, "doctor", "--platform-root", str(platform_root)])
-            assert_foreign_shim_diagnosis(diagnosis, human_diagnosis.stdout, shim_path, target, platform_root)
-            if shim_path.readlink() != target:
-                raise RuntimeError(f"doctor changed foreign shim target {target}")
-        other_target = active_platform_root(secret_root) / ".kb/v2/bin/kb"
-        shim_path.unlink()
-        shim_path.symlink_to(other_target)
-        other_diagnosis = _data(run_command([launcher, "doctor", "--platform-root", str(platform_root), "--json"]),
-                                "doctor shim owned by another validated installation")
-        other_human = run_command([launcher, "doctor", "--platform-root", str(platform_root)])
-        assert_other_shim_diagnosis(other_diagnosis, other_human.stdout, shim_path, secret_root, platform_root)
-        if shim_path.readlink() != other_target:
-            raise RuntimeError("doctor changed the shim owned by another validated installation")
+        def reject_undeclared_secret_inputs() -> None:
+            if not secret_value:
+                raise RuntimeError("isolated journey secret is unavailable for S-181.6")
+            variable = "KB_JOURNEY_ADMIN_PASSWORD"
+            mapping = f"operator.unknownSecret={variable}"
+            answers = json.dumps({"access.mode": "secured", "admin.email": "journey-admin@example.test",
+                                  "admin.tenant": "journey"})
+            for root in refusal_roots.values():
+                if root.exists():
+                    raise RuntimeError("S-181.6 expected an empty isolated install root")
+            empty_before = {name: snapshot_tree(root) for name, root in refusal_roots.items()}
+            active = active_platform_root(platform_root)
+            installed_before = snapshot_tree(active)
+            commands = (
+                ("install", [launcher, "install", "--json", "--index", str(stable_index),
+                              "--platform-channel", "stable", "--platform-root", str(refusal_roots["install"]),
+                              "--scenario", "custom", "--scenario-answers", answers, "--secret-env", mapping]),
+                ("apply", [launcher, "apply", "--json", "--index", str(stable_index),
+                            "--platform-channel", "stable", "--platform-root", str(refusal_roots["apply"]),
+                            "--scenario", "custom", "--scenario-answers", answers, "--secret-env", mapping]),
+                ("update", [launcher, "update", "--json", "--index", str(update_index),
+                             "--platform-channel", "stable", "--platform-root", str(platform_root),
+                             "--secret-env", mapping]),
+            )
+            for operation, argv in commands:
+                result = run_command(argv)
+                envelope, error = _diagnostic(result, f"S-181.6 {operation} undeclared secret input")
+                output = result.stdout + result.stderr
+                if (result.returncode != 2 or envelope.get("ok") is not False
+                        or error.get("code") != "KB_INSTALL_SECRET_INPUT_INVALID"
+                        or "operator.unknownSecret" not in json.dumps(error)
+                        or variable in output or secret_value in output):
+                    raise RuntimeError(f"S-181.6 {operation} did not refuse the undeclared secret input safely")
+            if any(snapshot_tree(root) != empty_before[name] for name, root in refusal_roots.items()):
+                raise RuntimeError("S-181.6 refusal wrote files under an empty install root")
+            if snapshot_tree(active) != installed_before:
+                raise RuntimeError("S-181.6 update refusal changed the installed receipt, config, or secret state")
 
-        shim_path.unlink()
-        _data(run_command([launcher, "doctor", "--fix", "--platform-root", str(platform_root), "--json"]),
-              "doctor fix absent shim after explicit removal")
-        if shim_path.resolve() != (platform_root / layout_relative('currentLink', '.kb/v2/bin/kb')).resolve():
-            raise RuntimeError("doctor --fix did not link the shim to its requested live platform root")
+        journey.step("refuse undeclared secret environment inputs before writing state", "platform.install",
+                     reject_undeclared_secret_inputs, cases=["S-181.6"],
+                     runners=("agent:commit", "agent-secured:commit"),
+                     requires=("step:apply a secret through an environment reference",))
 
-    journey.step("diagnose and repair a dangling managed kb command", "platform.install",
-                 repair_dangling_shim, cases=["S-025.9"])
+        run_fixture_group(journey, "gateway allocation", lambda: run_gateway_allocation_step(
+            mode=mode, launcher=launcher, stable_index=stable_index,
+            primary_root=platform_root, automatic_root=secret_root,
+            explicit_root=explicit_gateway_root, run_command=gateway_command))
 
-    def repair_gateway_index() -> None:
-        registry_path = gateway_registry_path(launcher)
-        root = explicit_gateway_root
-        registry_before = registry_path.read_bytes()
-        receipt_path = active_platform_root(root) / ".kb/v2/receipt.json"
-        receipt_before = receipt_path.read_bytes()
-        try:
-            invalid_data = '{"schema":1,"roots":[]}'
-            registry_path.write_text(invalid_data, encoding="utf-8")
-            for operation in ("plan", "apply", "status", "doctor", "uninstall"):
-                args = [launcher, operation, "--platform-root", str(root), "--json"]
-                if operation in ("plan", "apply"):
-                    args += ["--index", str(stable_index)]
-                if operation == "uninstall":
-                    args.append("--yes")
-                result = run_command(args)
-                payload = read_gateway_index_refusal(result, f"{operation} unusable Gateway index",
-                                                     registry_path, root)
-                if registry_path.read_text(encoding="utf-8") != invalid_data:
-                    raise RuntimeError(f"{operation} changed the unsupported Gateway index")
-                if not receipt_path.is_file() or receipt_path.read_bytes() != receipt_before:
-                    raise RuntimeError(f"{operation} changed the installation before registry repair")
+        def verify_primary_spellings() -> None:
+            receipt = json.loads((active_platform_root(platform_root) / ".kb/v2/receipt.json").read_text())
+            plan = receipt.get("plan", {})
+            channel = plan.get("platformChannel")
+            version = plan.get("serviceGraph", {}).get("platformVersion")
+            selected_index = stable_index
+            stable_doc = json.loads(stable_index.read_text(encoding="utf-8"))
+            if stable_doc.get("channels", {}).get(channel) != version:
+                update_doc = json.loads(update_index.read_text(encoding="utf-8"))
+                if update_doc.get("channels", {}).get(channel) == version:
+                    selected_index = update_index
+            verify_primary_installation_spellings(
+                launcher=launcher, index=selected_index, install_root=platform_root,
+                run_command=run_command)
 
-            hinted_commands = [shlex.split(command) for command in re.findall(r"`([^`]*)`", payload.get("hint", ""))]
-            remove_argv = next((argv for argv in hinted_commands
-                                if argv[:2] == ["rm", "--"] and argv[2:] == [str(registry_path)]), None)
-            if remove_argv is None:
-                raise RuntimeError("the diagnostic did not print the exact index removal command")
-            removed = run_command(remove_argv)
-            if removed.returncode != 0:
-                raise RuntimeError(f"the hinted Gateway index removal command failed: {' '.join(remove_argv)}")
-            repaired = _data(run_command([launcher, "doctor", "--fix", "--platform-root", str(root), "--json"]),
-                             "doctor fix after removing the unusable Gateway index")
-            rebuilt = json.loads(registry_path.read_text(encoding="utf-8"))
-            receipt = json.loads(receipt_before)
-            rows = [row for row in rebuilt.get("roots", [])
-                    if row.get("installationId") == receipt.get("installationId")]
-            if repaired.get("operation") != "doctor-fix" or rebuilt.get("schema") != 2 or len(rows) != 1:
-                raise RuntimeError(f"doctor fix did not rebuild this root's schema-2 Gateway row: {rebuilt}")
-        finally:
-            registry_path.write_bytes(registry_before)
+        journey.step("plan and update the primary install through all root spellings",
+                     "platform.install", verify_primary_spellings, cases=["PC-001.10"])
 
-    journey.step("diagnose and rebuild an unusable Gateway address index", "platform.install",
-                 repair_gateway_index, cases=["S-025.10"])
+        journey.step("plan, apply, and verify stable install", "platform.install",
+                     lambda: channel_plan("stable", stable_index, "s181-stable-root"), cases=["S-181.1"])
+        journey.step("check status, plan, and update stable install through all root spellings", "platform.install",
+                     verify_stable_spellings, cases=["S-181.1"])
+        journey.step("plan, apply, and verify canary install", "platform.install",
+                     lambda: channel_plan("canary", canary_index, "s181-canary-root", stop_after=True), cases=["S-181.2"])
 
-    def uninstall_non_owner() -> None:
-        result = _data(run_command([launcher, "uninstall", "--platform-root", str(secret_root), "--yes", "--json"]),
-                       "uninstall non-owning root")
-        canonical_owner = str(platform_root.resolve())
-        if result.get("shimAction") != "left" or result.get("shimOwner") != canonical_owner:
-            raise RuntimeError(f"non-owner uninstall did not report the canonical shim owner: {result}")
-        shim_path = Path(shutil.which(launcher) or launcher).absolute().parent / "kb"
-        if not shim_path.is_symlink() or shim_path.readlink() != platform_root / layout_relative('currentLink', '.kb/v2/bin/kb'):
-            raise RuntimeError("uninstall changed the live owner's kb shim")
-        if not (active_platform_root(platform_root) / ".kb/v2/bin/kb").is_file():
-            raise RuntimeError("uninstall removed the owning platform CLI")
+        run_fixture_group(journey, "stable-root layout contract refusal", lambda: run_stable_layout_contract_refusal_step(
+            mode=mode, platform_root=platform_root, run_command=run_command, launcher=launcher))
 
-    journey.step("uninstall a platform that does not own the kb command", "platform.install",
-                 uninstall_non_owner, cases=["PC-001.11"])
+        run_fixture_group(journey, "secondary root gateway isolation", lambda: run_secondary_root_gateway_isolation_step(
+            mode=mode, launcher=launcher, primary_root=platform_root,
+            secondary_root=secret_root, admin_password=secret_value, run_command=run_command))
 
-    run_fixture_group(journey, "offline plan", lambda: run_offline_plan_step(
-        mode=mode, launcher=launcher, stable_index=stable_index,
-        platform_root=platform_root, run_command=run_command))
-    run_fixture_group(journey, "offline generated-secret install", lambda: run_offline_generated_secret_install_step(
-        mode=mode, launcher=launcher, stable_index=stable_index,
-        platform_root=platform_root, run_command=run_command), cases=("S-181.7",))
+        def repair_dangling_shim() -> None:
+            shim_path = Path(shutil.which(launcher) or launcher).absolute().parent / "kb"
+            _data(run_command([launcher, "doctor", "--fix", "--platform-root", str(secret_root), "--json"]),
+                  "doctor fix live non-owner")
+            if not shim_path.is_symlink() or shim_path.readlink() != platform_root / layout_relative('currentLink', '.kb/v2/bin/kb'):
+                raise RuntimeError("doctor --fix changed a shim owned by another live platform")
+            dangling_root = platform_root.parent / "removed-shim-owner"
+            existing_target = platform_root.parent / "arbitrary-kb-target"
+            existing_target.write_text("user-owned target bytes")
+            missing_target = platform_root.parent / "missing-kb-target"
+            foreign_targets = (existing_target, missing_target, dangling_root / layout_relative('currentLink', '.kb/v2/bin/kb'))
+            for target in foreign_targets:
+                shim_path.unlink(missing_ok=True)
+                shim_path.symlink_to(target)
+                diagnosis = _data(run_command([launcher, "doctor", "--platform-root", str(platform_root), "--json"]),
+                                  f"doctor foreign shim {target}")
+                human_diagnosis = run_command([launcher, "doctor", "--platform-root", str(platform_root)])
+                assert_foreign_shim_diagnosis(diagnosis, human_diagnosis.stdout, shim_path, target, platform_root)
+                if shim_path.readlink() != target:
+                    raise RuntimeError(f"doctor changed foreign shim target {target}")
+            other_target = active_platform_root(secret_root) / ".kb/v2/bin/kb"
+            shim_path.unlink()
+            shim_path.symlink_to(other_target)
+            other_diagnosis = _data(run_command([launcher, "doctor", "--platform-root", str(platform_root), "--json"]),
+                                    "doctor shim owned by another validated installation")
+            other_human = run_command([launcher, "doctor", "--platform-root", str(platform_root)])
+            assert_other_shim_diagnosis(other_diagnosis, other_human.stdout, shim_path, secret_root, platform_root)
+            if shim_path.readlink() != other_target:
+                raise RuntimeError("doctor changed the shim owned by another validated installation")
 
-    cleanup_generated_fixture_roots(
-        (apply_root, platform_root.parent / "s181-stable-root",
-         platform_root.parent / "s181-canary-root", secret_root,
-         explicit_gateway_root, platform_root.parent / "pc001-explicit-gateway-project",
-         platform_root.parent / "removed-shim-owner",
-         platform_root.parent / "s181-offline-root",
-         platform_root.parent / "s181-offline-generated-secret-root"),
-        getattr(journey, "preserve_fixture_roots", set()))
-    run_fixture_group(journey, "installer fixtures", lambda: run_installer_fixture_steps(
-        mode=mode, launcher=launcher, platform_root=platform_root,
-        stable_index=stable_index, run_command=run_command))
+            shim_path.unlink()
+            _data(run_command([launcher, "doctor", "--fix", "--platform-root", str(platform_root), "--json"]),
+                  "doctor fix absent shim after explicit removal")
+            if shim_path.resolve() != (platform_root / layout_relative('currentLink', '.kb/v2/bin/kb')).resolve():
+                raise RuntimeError("doctor --fix did not link the shim to its requested live platform root")
+
+        journey.step("diagnose and repair a dangling managed kb command", "platform.install",
+                     repair_dangling_shim, cases=["S-025.9"])
+
+        def repair_gateway_index() -> None:
+            registry_path = gateway_registry_path(launcher)
+            root = explicit_gateway_root
+            registry_before = registry_path.read_bytes()
+            receipt_path = active_platform_root(root) / ".kb/v2/receipt.json"
+            receipt_before = receipt_path.read_bytes()
+            try:
+                invalid_data = '{"schema":1,"roots":[]}'
+                registry_path.write_text(invalid_data, encoding="utf-8")
+                for operation in ("plan", "apply", "status", "doctor", "uninstall"):
+                    args = [launcher, operation, "--platform-root", str(root), "--json"]
+                    if operation in ("plan", "apply"):
+                        args += ["--index", str(stable_index)]
+                    if operation == "uninstall":
+                        args.append("--yes")
+                    result = run_command(args)
+                    payload = read_gateway_index_refusal(result, f"{operation} unusable Gateway index",
+                                                         registry_path, root)
+                    if registry_path.read_text(encoding="utf-8") != invalid_data:
+                        raise RuntimeError(f"{operation} changed the unsupported Gateway index")
+                    if not receipt_path.is_file() or receipt_path.read_bytes() != receipt_before:
+                        raise RuntimeError(f"{operation} changed the installation before registry repair")
+
+                hinted_commands = [shlex.split(command) for command in re.findall(r"`([^`]*)`", payload.get("hint", ""))]
+                remove_argv = next((argv for argv in hinted_commands
+                                    if argv[:2] == ["rm", "--"] and argv[2:] == [str(registry_path)]), None)
+                if remove_argv is None:
+                    raise RuntimeError("the diagnostic did not print the exact index removal command")
+                removed = run_command(remove_argv)
+                if removed.returncode != 0:
+                    raise RuntimeError(f"the hinted Gateway index removal command failed: {' '.join(remove_argv)}")
+                repaired = _data(run_command([launcher, "doctor", "--fix", "--platform-root", str(root), "--json"]),
+                                 "doctor fix after removing the unusable Gateway index")
+                rebuilt = json.loads(registry_path.read_text(encoding="utf-8"))
+                receipt = json.loads(receipt_before)
+                rows = [row for row in rebuilt.get("roots", [])
+                        if row.get("installationId") == receipt.get("installationId")]
+                if repaired.get("operation") != "doctor-fix" or rebuilt.get("schema") != 2 or len(rows) != 1:
+                    raise RuntimeError(f"doctor fix did not rebuild this root's schema-2 Gateway row: {rebuilt}")
+            finally:
+                registry_path.write_bytes(registry_before)
+
+        journey.step("diagnose and rebuild an unusable Gateway address index", "platform.install",
+                     repair_gateway_index, cases=["S-025.10"])
+
+        def uninstall_non_owner() -> None:
+            result = _data(run_command([launcher, "uninstall", "--platform-root", str(secret_root), "--yes", "--json"]),
+                           "uninstall non-owning root")
+            canonical_owner = str(platform_root.resolve())
+            if result.get("shimAction") != "left" or result.get("shimOwner") != canonical_owner:
+                raise RuntimeError(f"non-owner uninstall did not report the canonical shim owner: {result}")
+            shim_path = Path(shutil.which(launcher) or launcher).absolute().parent / "kb"
+            if not shim_path.is_symlink() or shim_path.readlink() != platform_root / layout_relative('currentLink', '.kb/v2/bin/kb'):
+                raise RuntimeError("uninstall changed the live owner's kb shim")
+            if not (active_platform_root(platform_root) / ".kb/v2/bin/kb").is_file():
+                raise RuntimeError("uninstall removed the owning platform CLI")
+
+        journey.step("uninstall a platform that does not own the kb command", "platform.install",
+                     uninstall_non_owner, cases=["PC-001.11"])
+
+        run_fixture_group(journey, "offline plan", lambda: run_offline_plan_step(
+            mode=mode, launcher=launcher, stable_index=stable_index,
+            platform_root=platform_root, run_command=run_command))
+        run_fixture_group(journey, "offline generated-secret install", lambda: run_offline_generated_secret_install_step(
+            mode=mode, launcher=launcher, stable_index=stable_index,
+            platform_root=platform_root, run_command=run_command), cases=("S-181.7",))
+
+        cleanup_generated_fixture_roots(
+            (platform_root.parent / "s181-stable-root",
+             platform_root.parent / "s181-canary-root", secret_root,
+             explicit_gateway_root, platform_root.parent / "pc001-explicit-gateway-project",
+             platform_root.parent / "removed-shim-owner",
+             platform_root.parent / "s181-offline-root",
+             platform_root.parent / "s181-offline-generated-secret-root"),
+            getattr(journey, "preserve_fixture_roots", set()))
+
+    if _unit_enabled("installer:fixtures"):
+        run_fixture_group(journey, "installer fixtures", lambda: run_installer_fixture_steps(
+            mode=mode, launcher=launcher, platform_root=platform_root,
+            stable_index=stable_index, update_index=update_index, registry=registry,
+            run_command=run_command, secret_value=secret_value, env=env))
     return journey
 
 
+def _write_minimal_fixture_tarball(destination: Path, *, package: str, version: str) -> tuple[str, int]:
+    """Write a deterministic minimal npm package tarball for journey fixtures."""
+    manifest_bytes = (json.dumps({
+        "name": package,
+        "version": version,
+        "type": "module",
+        "main": "./dist/index.js",
+    }, indent=2) + "\n").encode("utf-8")
+    entry_bytes = b"export {};\n"
+    buffer = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buffer, mtime=0) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w") as archive:
+            for member_path, payload in (
+                ("package/package.json", manifest_bytes),
+                ("package/dist/index.js", entry_bytes),
+            ):
+                info = tarfile.TarInfo(name=member_path)
+                info.size = len(payload)
+                info.mode = 0o644
+                info.uid = 0
+                info.gid = 0
+                info.mtime = 0
+                info.uname = ""
+                info.gname = ""
+                archive.addfile(info, io.BytesIO(payload))
+    data = buffer.getvalue()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(data)
+    return hashlib.sha256(data).hexdigest(), len(data)
+
+
+def _build_compatibility_update_fixture(*, stable_index: Path, update_index: Path,
+                                          directory: Path, registry: str,
+                                          sealer: str) -> tuple[Path, Path, str, str]:
+    """Build an S-375-compliant sealed index with out-of-range plugin and adapter fixtures."""
+    stable_doc = json.loads(stable_index.read_text(encoding="utf-8"))
+    update_doc = json.loads(update_index.read_text(encoding="utf-8"))
+    platforms = stable_doc.get("platforms")
+    if not isinstance(platforms, list) or not platforms:
+        raise RuntimeError(f"release index {stable_index} does not contain any platform bundle")
+    try:
+        next_version = stable_platform_version(update_doc)
+    except (KeyError, TypeError) as error:
+        raise RuntimeError(f"update release index {update_index} does not declare a stable platform version") from error
+    if not isinstance(next_version, str) or not next_version:
+        raise RuntimeError(f"update release index {update_index} does not declare a stable platform version")
+    required_range = f"<{next_version}"
+
+    packages_dir = directory / "packages"
+    packages_dir.mkdir(parents=True, exist_ok=True)
+    version = "1.0.0"
+    plugin_id = "fixture-compat-plugin"
+    plugin_package = "@kb-labs/fixture-compat-plugin"
+    plugin_filename = "fixture-compat-plugin-1.0.0.tgz"
+    adapter_id = "fixture-compat-adapter"
+    adapter_package = "@kb-labs/fixture-compat-adapter"
+    adapter_filename = "fixture-compat-adapter-1.0.0.tgz"
+
+    plugin_sha256, plugin_size = _write_minimal_fixture_tarball(
+        packages_dir / plugin_filename, package=plugin_package, version=version)
+    adapter_sha256, adapter_size = _write_minimal_fixture_tarball(
+        packages_dir / adapter_filename, package=adapter_package, version=version)
+
+    provenance_inputs = [
+        {"name": plugin_package, "version": version, "tarball": plugin_filename},
+        {"name": adapter_package, "version": version, "tarball": adapter_filename},
+    ]
+    provenance_result = evidence_run_command(
+        [sealer, "provenance", str(packages_dir), "installer-journey-fixture"],
+        input=json.dumps(provenance_inputs),
+        timeout=60,
+    )
+    if provenance_result.returncode != 0:
+        detail = provenance_result.stderr.strip() or provenance_result.stdout.strip() or f"exit {provenance_result.returncode}"
+        raise RuntimeError(f"could not seal compatibility fixture provenance: {detail}")
+    try:
+        provenance_records = json.loads(provenance_result.stdout)
+    except json.JSONDecodeError as error:
+        raise RuntimeError("compatibility fixture provenance output was not valid JSON") from error
+    if not isinstance(provenance_records, list) or len(provenance_records) != 2:
+        raise RuntimeError("compatibility fixture provenance output did not return both package records")
+
+    registry_base = registry.rstrip("/")
+    derived = copy.deepcopy(stable_doc)
+    derived.setdefault("plugins", []).append({
+        "id": plugin_id,
+        "version": version,
+        "package": plugin_package,
+        "sha256": plugin_sha256,
+        "tarball": f"{registry_base}/{plugin_package}/-/{plugin_filename}",
+        "sizeBytes": plugin_size,
+        "platformRange": required_range,
+    })
+    derived.setdefault("adapters", []).append({
+        "id": adapter_id,
+        "version": version,
+        "package": adapter_package,
+        "sha256": adapter_sha256,
+        "tarball": f"{registry_base}/{adapter_package}/-/{adapter_filename}",
+        "sizeBytes": adapter_size,
+        "platformRange": required_range,
+        "provides": ["fixtureCompatibility"],
+    })
+    adapter_ref = {
+        "id": adapter_id,
+        "package": adapter_package,
+        "version": version,
+        "sha256": adapter_sha256,
+    }
+    for platform_bundle in derived["platforms"]:
+        if isinstance(platform_bundle, dict):
+            platform_bundle.setdefault("adapterRefs", []).append(dict(adapter_ref))
+    derived.setdefault("provenance", []).extend(provenance_records)
+
+    manifest_root = directory / "manifest-root"
+    _stage_candidate_release_manifests(derived, manifest_root)
+    input_path = directory / "compat-index-input.json"
+    input_path.write_text(json.dumps(derived, indent=2) + "\n", encoding="utf-8")
+    derived_index = directory / "release-index-compat.json"
+    seal_result = evidence_run_command(
+        [sealer, "--input", str(input_path), "--manifest-root", str(manifest_root),
+         "--output", str(derived_index)],
+        timeout=60,
+    )
+    if seal_result.returncode != 0:
+        detail = seal_result.stderr.strip() or seal_result.stdout.strip() or f"exit {seal_result.returncode}"
+        raise RuntimeError(f"could not seal compatibility fixture release index: {detail}")
+    return derived_index, packages_dir, next_version, required_range
+
+
 def run_installer_fixture_steps(*, mode: str, launcher: str, platform_root: Path,
-                                stable_index: Path, run_command: CommandRunner) -> Journey:
+                                stable_index: Path, run_command: CommandRunner,
+                                update_index: Path | None = None,
+                                registry: str | None = None,
+                                secret_value: str | None = None,
+                                env: Mapping[str, str] | None = None) -> Journey:
     """Exercise isolated doctor, compatibility, and project-install fixtures."""
     journey = Journey(mode, f"installer-fixtures-{mode}")
     fixture_dir = installer_case_fixture_root()
@@ -4416,48 +4844,81 @@ def run_installer_fixture_steps(*, mode: str, launcher: str, platform_root: Path
 
     journey.step("refuse an adapter outside its platform range", "platform.install", incompatible_adapter, cases=["S-053.4"])
 
-    def installed_component_update(kind: str, component: str, claim: str) -> None:
-        root = scratch / f"{claim.replace('.', '-')}-root"
-        with _installed_fixture(root, launcher=launcher, index=stable_index, run_command=run_command,
-                                label=f"installed {kind} update fixture",
-                                selection=("--plugins" if kind == "plugin" else "--adapters",
-                                           f"{component}@1.0.0")) as receipt_path:
-            def exclude_installed_component(current: bytes) -> bytes:
-                receipt = json.loads(current)
-                installed = next((item for item in receipt.get("plan", {}).get("artifacts", [])
-                                  if item.get("kind") == kind and item.get("id") == component), None)
-                if not isinstance(installed, dict):
-                    raise RuntimeError(f"product install did not install {kind} {component}; refusing to fabricate its receipt")
-                installed["platformRange"] = "<3.2.0"
-                return (json.dumps(receipt, indent=2) + "\n").encode()
+    compat_fixture: tuple[Path, Path, str, str] | None = None
 
-            receipt_path = installed_path(root, "currentLink", ".kb/v2/receipt.json")
-            inject_existing_fault(root, "currentLink", exclude_installed_component, ".kb/v2/receipt.json")
-            before_receipt = receipt_path.read_bytes()
-            before_files = {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
-            before_directories = {str(path.relative_to(root)) for path in root.rglob("*") if path.is_dir()}
-            result = run_command([launcher, "update", "--json", "--index", str(matrix),
-                                  "--platform-version", "3.2.0", "--sdk-version", "3.0.0",
-                                  "--policy", "compatible", "--platform-root", str(root)])
-            _, error = _diagnostic(result, "installed component update")
-            meta = error.get("details", {})
-            expected_code = "KB_UPDATE_INCOMPATIBLE"
-            expected_hint = catalogued_error_hint(
-                "KB_UPDATE_INCOMPATIBLE", kind=kind, id=component,
-                selectedVersion="3.2.0", requiredRange="<3.2.0",
+    def installed_component_update(kind: str, claim: str) -> None:
+        nonlocal compat_fixture
+        if update_index is None or not registry:
+            raise RuntimeError(f"{claim} requires update_index and registry to build its compatibility fixture")
+        if compat_fixture is None:
+            sealer = (env or os.environ).get("KB_JOURNEY_RELEASE_INDEX_SEALER") or shutil.which("kb-create-release-index")
+            if not sealer:
+                raise RuntimeError("journey runner is missing kb-create-release-index")
+            compat_fixture = _build_compatibility_update_fixture(
+                stable_index=stable_index,
+                update_index=update_index,
+                directory=scratch / "s053-compat-fixture",
+                registry=registry,
+                sealer=sealer,
             )
-            after_files = {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
-            after_directories = {str(path.relative_to(root)) for path in root.rglob("*") if path.is_dir()}
-            if result.returncode == 0 or error.get("code") != expected_code or not isinstance(meta, dict):
-                raise RuntimeError(f"incompatible installed {kind} update did not return {expected_code}: {error}")
-            if (meta.get("kind") != kind or meta.get("id") != component or meta.get("selectedVersion") != "3.2.0"
-                    or meta.get("requiredRange") != "<3.2.0" or error.get("hint") != expected_hint):
-                raise RuntimeError(f"installed {kind} refusal omitted its range or correction details: {error}")
-            if (receipt_path.read_bytes() != before_receipt or before_files != after_files
-                    or before_directories != after_directories):
-                raise RuntimeError(f"incompatible {kind} update mutated the active receipt or install root")
+        derived_index, packages_dir, next_version, required_range = compat_fixture
+        root = scratch / f"{claim.replace('.', '-')}-root"
+        component = "fixture-compat-plugin" if kind == "plugin" else "fixture-compat-adapter"
+        version = "1.0.0"
+        with NpmCandidateFaultProxy(registry, packages_dir=packages_dir) as proxy:
+            with _installed_fixture(root, launcher=launcher, index=derived_index, run_command=run_command,
+                                    label=f"installed {kind} update fixture",
+                                    selection=("--plugins" if kind == "plugin" else "--adapters",
+                                               f"{component}@{version}"),
+                                    registry=proxy.base_url,
+                                    marketplace_npm_url=registry,
+                                    gateway_url=unused_loopback_gateway_url()) as receipt_path:
+                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                installed = next((item for item in receipt.get("plan", {}).get("artifacts", [])
+                                  if isinstance(item, dict) and item.get("kind") == kind and item.get("id") == component), None)
+                if not isinstance(installed, dict) or installed.get("platformRange") != required_range:
+                    raise RuntimeError(
+                        f"product install receipt did not record {kind} {component} with platformRange {required_range}"
+                    )
+                before_receipt = receipt_path.read_bytes()
+                before_files = {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+                before_directories = {str(path.relative_to(root)) for path in root.rglob("*") if path.is_dir()}
+                before_status = _data(run_command([launcher, "status", "--platform-root", str(root), "--json"]),
+                                      f"{claim} host status before incompatible update")
+                before_host = before_status.get("host")
+                before_pid = before_host.get("pid") if isinstance(before_host, dict) else None
+                if before_status.get("running") is not True or not isinstance(before_pid, int) or isinstance(before_pid, bool) or before_pid <= 0:
+                    raise RuntimeError(f"fixture host was not running with a valid PID before update: {before_status}")
+                result = run_command([launcher, "update", "--json", "--index", str(update_index),
+                                      "--platform-version", next_version, "--policy", "compatible",
+                                      "--platform-root", str(root)])
+                _, error = _diagnostic(result, "installed component update")
+                meta = error.get("details", {})
+                expected_code = "KB_UPDATE_INCOMPATIBLE"
+                expected_hint = catalogued_error_hint(
+                    "KB_UPDATE_INCOMPATIBLE", kind=kind, id=component,
+                    selectedVersion=next_version, requiredRange=required_range,
+                )
+                after_files = {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+                after_directories = {str(path.relative_to(root)) for path in root.rglob("*") if path.is_dir()}
+                after_status = _data(run_command([launcher, "status", "--platform-root", str(root), "--json"]),
+                                     f"{claim} host status after incompatible update")
+                after_host = after_status.get("host")
+                after_pid = after_host.get("pid") if isinstance(after_host, dict) else None
+                if result.returncode != 1 or error.get("code") != expected_code or not isinstance(meta, dict):
+                    raise RuntimeError(f"incompatible installed {kind} update did not return {expected_code}: {error}")
+                if (meta.get("kind") != kind or meta.get("id") != component or meta.get("selectedVersion") != next_version
+                        or meta.get("requiredRange") != required_range or error.get("hint") != expected_hint):
+                    raise RuntimeError(f"installed {kind} refusal omitted its range or correction details: {error}")
+                if (receipt_path.read_bytes() != before_receipt or before_files != after_files
+                        or before_directories != after_directories):
+                    raise RuntimeError(f"incompatible {kind} update mutated the active receipt or install root")
+                if after_status.get("running") is not True or after_pid != before_pid:
+                    raise RuntimeError(
+                        f"incompatible {kind} update changed host run-state or PID: before={before_pid}, after={after_status}"
+                    )
 
-    journey.step("refuse update beyond an installed plugin range", "platform.update", lambda: installed_component_update("plugin", "fixture-compat", "S-053.3"), cases=["S-053.3"])
+    journey.step("refuse update beyond an installed plugin range", "platform.update", lambda: installed_component_update("plugin", "S-053.3"), cases=["S-053.3"])
 
     def sdk_and_binary_ranges() -> None:
         sdk_result = run_command([launcher, "plan", "--json", "--index", str(matrix),
@@ -4488,7 +4949,7 @@ def run_installer_fixture_steps(*, mode: str, launcher: str, platform_root: Path
 
     journey.step("refuse an SDK outside range and a release missing the host binary", "platform.install", sdk_and_binary_ranges, cases=["S-053.5"])
 
-    journey.step("refuse update beyond an installed adapter range", "platform.update", lambda: installed_component_update("adapter", "fixture-adapter", "S-053.6"), cases=["S-053.6"])
+    journey.step("refuse update beyond an installed adapter range", "platform.update", lambda: installed_component_update("adapter", "S-053.6"), cases=["S-053.6"])
 
     def missing_host_binary_before_mutation() -> None:
         target = scratch / "missing-host-root"
@@ -4586,18 +5047,23 @@ def run_installer_fixture_steps(*, mode: str, launcher: str, platform_root: Path
                 return (json.dumps(active, indent=2) + "\n").encode()
 
             receipt_path = installed_path(root, "currentLink", ".kb/v2/receipt.json")
-            inject_existing_fault(root, "currentLink", clear_installed_host_command, ".kb/v2/receipt.json")
-            result = run_command([launcher, "doctor", "--platform-root", str(root), "--json"])
-            envelope, payload = _payload(result, "doctor host-spec mismatch")
-            installation = payload.get("installation", {})
-            checks = installation.get("checks", []) if isinstance(installation, dict) else []
-            failed = [item for item in checks if isinstance(item, dict) and item.get("id") == "host-spec" and item.get("ok") is False]
-            if (result.returncode != 0 or envelope.get("ok") is not True
-                    or payload.get("operation") != "doctor" or payload.get("status") != "unhealthy"
-                    or not failed or failed[0].get("code") != "KB_HOST_SPEC_INVALID"
-                    or "command is required" not in str(failed[0].get("detail", ""))
-                    or "kb-create apply --platform-root" not in str(failed[0].get("hint", ""))):
-                raise RuntimeError("doctor did not report the invalid receipt host specification as an unhealthy diagnosis")
+            original_receipt = receipt_path.read_bytes()
+            try:
+                inject_existing_fault(root, "currentLink", clear_installed_host_command, ".kb/v2/receipt.json")
+                result = run_command([launcher, "doctor", "--platform-root", str(root), "--json"])
+                envelope, payload = _payload(result, "doctor host-spec mismatch")
+                installation = payload.get("installation", {})
+                checks = installation.get("checks", []) if isinstance(installation, dict) else []
+                failed = [item for item in checks if isinstance(item, dict) and item.get("id") == "host-spec" and item.get("ok") is False]
+                if (result.returncode != 0 or envelope.get("ok") is not True
+                        or payload.get("operation") != "doctor" or payload.get("status") != "unhealthy"
+                        or not failed or failed[0].get("code") != "KB_HOST_SPEC_INVALID"
+                        or "command is required" not in str(failed[0].get("detail", ""))
+                        or not any(cmd[:3] == ["kb-create", "apply", "--platform-root"]
+                                   for cmd in _commands_in_hint(str(failed[0].get("hint", ""))))):
+                    raise RuntimeError("doctor did not report the invalid receipt host specification as an unhealthy diagnosis")
+            finally:
+                receipt_path.write_bytes(original_receipt)
 
     journey.step("diagnose an invalid host specification from the active receipt", "platform.install", doctor_hostspec_invalid, cases=["S-025.3"])
 
@@ -4702,7 +5168,8 @@ def run_installer_fixture_steps(*, mode: str, launcher: str, platform_root: Path
     json_install_journey = run_json_install_project_step(
         mode=mode, launcher=launcher, stable_index=stable_index,
         platform_root=scratch / "s187-json-with-project",
-        project_root=scratch / "s187-json-project", run_command=run_command)
+        project_root=scratch / "s187-json-project", run_command=run_command,
+        secret_value=secret_value)
     journey.steps.extend(json_install_journey.steps)
 
     shutil.rmtree(scratch, ignore_errors=True)

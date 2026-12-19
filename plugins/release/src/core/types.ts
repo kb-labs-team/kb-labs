@@ -76,6 +76,10 @@ export interface ReleasePlan {
    */
   flow?: string;
   scope?: string;
+  /** Bump override requested when this plan was computed (used to guard artifact reuse). */
+  requestedBump?: VersionBump;
+  /** Explicit target semver requested when this plan was computed (used to guard artifact reuse). */
+  targetVersion?: string;
 }
 
 export interface CheckResultDetails {
@@ -488,6 +492,8 @@ export interface PipelineOptions {
   scope?: string;
   /** Named flow — selects a release config profile. Packages/versioning replace global values; checks are additive. */
   flow?: string;
+  /** Optional explicit target semver version (mutually exclusive with non-auto bump). */
+  targetVersion?: string;
   config: ReleaseConfig;
   dryRun?: boolean;
   skipChecks?: boolean;

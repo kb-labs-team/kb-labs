@@ -451,7 +451,18 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 	if specs := applied.Plan.Request.MarketplaceInstallSpecs; len(specs) > 0 {
 		installer := deps.Marketplace
 		if installer == nil {
-			installer = marketplace.GatewayInstallClient{}
+			client := marketplace.GatewayInstallClient{}
+			if securedAdmin {
+				password, present, getErr := store.Get(secrets.BootstrapPassword)
+				if getErr != nil {
+					return applyCommandResult{}, contracts.NewDiag(contracts.CodeApplyFailed, "the first administrator password could not be read from the secret store", "check that the platform root is writable, then rerun `kb-create install`", getErr)
+				}
+				if present {
+					client.AdminEmail = adminEmail
+					client.AdminPassword = password
+				}
+			}
+			installer = client
 		}
 		if marketplaceFailure := installMarketplaceScenarioPlugins(applyCtx, platformRoot, &applied, installer); marketplaceFailure != nil {
 			return applyCommandResult{}, applyDossier(root, correlationID, transcript.Path(), planned, redactions, marketplaceFailure)
@@ -679,8 +690,7 @@ func applyDossier(root, correlationID, logPath string, plan contracts.ResolvedIn
 	if err != nil {
 		return diagnosticUnavailable(redactions, err)
 	}
-	failure.Meta = ensureMeta(failure.Meta)
-	failure.Meta["logPath"], failure.Meta["diagnosticPath"] = logPath, path
+	attachOperationDossierMeta(failure, logPath, path)
 	return failure
 }
 

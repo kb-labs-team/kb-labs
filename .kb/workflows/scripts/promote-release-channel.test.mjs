@@ -20,7 +20,7 @@ test('keeps candidate and Marketplace verification before registry and binary ch
   const steps = [
     'const verified = verifyCandidateBundle(bundle',
     'const marketplace = await verifyMarketplaceCandidateRegistry({',
-    'if (normalizeRegistry(marketplace.registry) !== normalizeRegistry(registry))',
+    'expectedRegistry: registry,',
     'transitionRegistryTags({',
     "if (flow === 'platform') promoteBinaryChannel(bundle",
   ].map(marker => source.indexOf(marker));
@@ -38,6 +38,7 @@ function copyScratchRelease(temp, policyText) {
   mkdirSync(join(sourceRoot, 'shared'), { recursive: true });
   writeFileSync(join(sourceRoot, 'core/platform-flow-policy.mjs'), policyText);
   cpSync(resolve(root, 'plugins/release/src/core/delivery-policy.ts'), join(sourceRoot, 'core/delivery-policy.ts'));
+  cpSync(resolve(root, 'plugins/release/src/core/candidate-identity.ts'), join(sourceRoot, 'core/candidate-identity.ts'));
   cpSync(resolve(root, 'plugins/release/src/shared/candidate-bundle.ts'), join(sourceRoot, 'shared/candidate-bundle.ts'));
   const built = spawnSync(resolve(root, 'node_modules/.bin/tsup'), [
     'src/shared/candidate-bundle.ts', '--format', 'esm', '--platform', 'node', '--out-dir', 'dist/shared', '--no-splitting',
@@ -367,6 +368,10 @@ if (args[0] === 'run' && args[1] === 'download') {
   fs.cpSync(source, args[args.indexOf('--dir') + 1], { recursive: true });
   process.exit(0);
 }
+if (args[0] === 'release' && args[1] === 'view') {
+  fs.appendFileSync(process.env.TEST_EVENTS_FILE, 'gh-release-view ' + args[2] + '\\n');
+  process.exit(0);
+}
 if (args[0] === 'release' && args[1] === 'upload') {
   const pointer = JSON.parse(fs.readFileSync(args[3], 'utf8'));
   fs.appendFileSync(process.env.TEST_EVENTS_FILE, 'gh-binary-pointer ' + pointer.channel + ' ' + pointer.candidateId + '\\n');
@@ -406,6 +411,8 @@ process.exit(2);
   assert.deepEqual(events, [
     `npm-dist-tag ${coreName}@${version} canary`,
     `npm-dist-tag ${adapterName}@1.2.3 canary`,
+    `gh-release-view v${version}-binaries`,
+    `gh-release-view binaries-canary`,
     `gh-binary-pointer canary ${candidateId}`,
   ]);
 

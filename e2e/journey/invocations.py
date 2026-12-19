@@ -3,7 +3,9 @@ from __future__ import annotations
 from journey_values import journey_value
 
 from contextvars import ContextVar
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+import hashlib
 import json
 import inspect
 import errno
@@ -280,15 +282,20 @@ def catalogued_error_hint(code: str, **values: str) -> str:
         _invalid_ux_result(f"catalogued error {code} hint needs template value {error.args[0]}")
 
 
-def catalogued_error_message(code: str) -> str:
-    """Read a catalogued error message from its authoritative entry."""
+def catalogued_error_message(code: str, **values: str) -> str:
+    """Read or render a catalogued error message from its authoritative entry."""
     entry = _error_catalog_entries().get(code)
     if entry is None:
         _invalid_ux_result(f"error code {code} is missing from the shared error catalog")
     message = entry.get("message")
     if not isinstance(message, str):
         _invalid_ux_result(f"catalogued error {code} has no message")
-    return message
+    if not values:
+        return message
+    try:
+        return message.format_map(values)
+    except KeyError as error:
+        _invalid_ux_result(f"catalogued error {code} message needs template value {error.args[0]}")
 
 
 @lru_cache(maxsize=None)
@@ -601,6 +608,38 @@ def _error_envelope_from_response(stdout: str, stderr: str) -> dict[str, str] | 
     return None
 
 
+_ELIDE_STDOUT_THRESHOLD_BYTES = 32768
+
+
+def _elide_release_catalog_stdout(stdout: str, exit_code: int | None) -> str:
+    if exit_code != 0 or len(stdout.encode("utf-8")) <= _ELIDE_STDOUT_THRESHOLD_BYTES:
+        return stdout
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError:
+        return stdout
+    if not isinstance(payload, dict):
+        return stdout
+    changed = False
+    for container in (payload.get("data"), payload):
+        if not isinstance(container, dict):
+            continue
+        plan = container.get("plan")
+        if isinstance(plan, dict) and "releaseCatalog" in plan:
+            catalog_value = plan["releaseCatalog"]
+            if not (isinstance(catalog_value, dict) and catalog_value.get("_elided") is True):
+                raw_bytes = json.dumps(catalog_value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                plan["releaseCatalog"] = {
+                    "_elided": True,
+                    "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                    "bytes": len(raw_bytes),
+                }
+                changed = True
+    if not changed:
+        return stdout
+    return json.dumps(payload, ensure_ascii=False)
+
+
 def record_invocation(*, kind: str, argv: list[str], cwd: str | Path | None,
                       env: Mapping[str, str] | None, exit_code: int | None,
                       stdout: str = "", stderr: str = "", duration_seconds: float,
@@ -614,6 +653,8 @@ def record_invocation(*, kind: str, argv: list[str], cwd: str | Path | None,
     if root is None:
         return None
     effective_env = env if env is not None else os.environ
+    ended_dt = datetime.now(timezone.utc)
+    started_dt = ended_dt - timedelta(seconds=max(duration_seconds, 0.0))
     correlated_log_query = _failure_log_query(kind, exit_code, argv, stdout, stderr, cwd, effective_env)
     kb_environment = {key: value for key, value in effective_env.items() if key.startswith("KB_")}
     record = {
@@ -625,9 +666,11 @@ def record_invocation(*, kind: str, argv: list[str], cwd: str | Path | None,
         "cwd": str(cwd or Path.cwd()),
         "home_label": effective_env.get("KB_JOURNEY_HOME_LABEL", "main"),
         "exit_code": exit_code,
-        "stdout": stdout,
+        "stdout": _elide_release_catalog_stdout(stdout, exit_code),
         "stderr": stderr,
         "error": error,
+        "started_at": started_dt.isoformat(),
+        "ended_at": ended_dt.isoformat(),
         "duration_seconds": round(duration_seconds, 3),
     }
     error_envelope = _error_envelope_from_response(stdout, stderr)
@@ -909,7 +952,8 @@ def run_command(argv: list[str], *, cwd: str | Path | None = None,
     if runner is None and monitor_process is not None:
         return _run_monitored_command(argv, cwd=cwd, env=env, timeout=timeout,
                                       monitor_process=monitor_process, started=started, **kwargs)
-    runner = runner or subprocess.run
+    if runner is None or runner is run_command:
+        runner = subprocess.run
     options = {
         "cwd": str(cwd) if cwd else None,
         "env": dict(env) if env is not None else None,
@@ -1072,7 +1116,7 @@ def run_pty_command(argv: list[str], *, cwd: str | Path | None = None,
                                    stdin=slave, stdout=slave, stderr=slave,
                                    close_fds=True, start_new_session=start_new_session,
                                    preexec_fn=(lambda: _acquire_controlling_terminal(slave))
-                                   if linux_readiness else None)
+                                   if start_new_session and os.name == "posix" else None)
         if not on_read_ready:
             os.close(slave)
             slave = -1
@@ -1247,10 +1291,10 @@ def run_streaming_command(argv: list[str], *, cwd: str | Path | None = None,
     duration = time.monotonic() - started
     transcript = "".join(transcript_parts)
     completed = subprocess.CompletedProcess(argv, return_code, stdout=transcript, stderr="")
-    validate_catalogued_cli_status(completed)
     record_invocation(kind="command", argv=argv, cwd=cwd, env=env,
                       exit_code=return_code, stdout=transcript,
                       duration_seconds=duration)
+    validate_catalogued_cli_status(completed)
     return completed, duration
 
 

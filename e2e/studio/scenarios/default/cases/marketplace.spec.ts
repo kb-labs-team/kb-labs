@@ -193,7 +193,7 @@ test('inventory and source failures can be retried @S-182.7 @S-182.8 @S-182.11 @
   await page.getByRole('button', { name: 'Retry' }).click()
   await expect(page.getByText('Adapters unavailable', { exact: true })).toHaveCount(0)
   let failGateway = true
-  await page.route('**/api/v1/plugins/registry', route => failGateway ? route.fulfill({ status: 503 }) : route.continue())
+  await page.route('**/rest/plugins/registry', route => failGateway ? route.fulfill({ status: 503 }) : route.continue())
   await page.goto(`${gateway}/marketplace?tab=discover&source=gateway`)
   await expect(page.getByText('Gateway unavailable', { exact: true })).toBeVisible()
   failGateway = false

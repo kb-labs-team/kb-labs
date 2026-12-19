@@ -54,7 +54,7 @@ test('personal preferences remain available across settings pages @S-362.9', asy
     await page.reload()
     await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
     if (name === 'Navigation') {
-      await expect(page.getByRole('button', { name: 'Add Category' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Add section' })).toBeVisible()
     } else if (name === 'Data & Privacy') {
       await expect(page.getByRole('button', { name: 'Export Settings' })).toBeVisible()
       await expect(page.getByRole('button', { name: 'Import Settings' })).toBeVisible()

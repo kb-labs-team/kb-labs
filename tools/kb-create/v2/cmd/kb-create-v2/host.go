@@ -399,11 +399,29 @@ func supervisorFailure(state host.State, exit error, readinessURL string, waited
 		var parsed struct {
 			Error *diag.Diag `json:"error"`
 		}
+		var raw struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+				Hint    string `json:"hint"`
+			} `json:"error"`
+		}
 		for offset := 0; offset < len(data); offset++ {
 			if data[offset] != '{' {
 				continue
 			}
-			if json.Unmarshal(bytes.TrimSpace(data[offset:]), &parsed) == nil && parsed.Error != nil {
+			candidate := bytes.TrimSpace(data[offset:])
+			if json.Unmarshal(candidate, &parsed) == nil && parsed.Error != nil {
+				// Local supervisor logs come from this launcher binary rather than an
+				// untrusted remote Gateway, so preserve specific validated text/hints.
+				if json.Unmarshal(candidate, &raw) == nil && raw.Error.Code == parsed.Error.Code {
+					if raw.Error.Message != "" {
+						parsed.Error.Message = raw.Error.Message
+					}
+					if raw.Error.Hint != "" {
+						parsed.Error.Hint = raw.Error.Hint
+					}
+				}
 				return parsed.Error
 			}
 		}

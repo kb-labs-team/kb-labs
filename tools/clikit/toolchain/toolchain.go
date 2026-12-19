@@ -114,6 +114,11 @@ type Invocation struct {
 	// SafeCaptureOutput buffers each stream up to MaxCapturedOutputBytes,
 	// redacts the complete stream, then exposes only the sanitized result.
 	SafeCaptureOutput bool
+	// RawJSONStdout skips line-oriented redaction on captured stdout when
+	// SafeCaptureOutput is enabled so structured JSON responses can be decoded
+	// without inserting unescaped quotes. Stderr, CommandError tails, and
+	// caller Stdout writers still receive redacted text.
+	RawJSONStdout bool
 	// Redactions are known secret values replaced before pattern redaction.
 	Redactions []string
 	// MaxCapturedOutputBytes may lower the default safe capture limit; larger
@@ -233,7 +238,11 @@ func run(ctx context.Context, invocation Invocation, operationTimeout time.Durat
 	}
 	result, err := running.finish(started, operationTimeout)
 	if invocation.SafeCaptureOutput {
-		writeSanitized(invocation.Stdout, result.Stdout)
+		stdout := result.Stdout
+		if invocation.RawJSONStdout && invocation.Stdout != nil {
+			stdout = redactText(stdout, sortedRedactions(invocation.Redactions))
+		}
+		writeSanitized(invocation.Stdout, stdout)
 		writeSanitized(invocation.Stderr, result.Stderr)
 	}
 	return result, err
@@ -309,10 +318,14 @@ func (r *runningInvocation) finish(started time.Time, operationTimeout time.Dura
 	<-r.waitDone
 	err := r.waitErr
 	result := Result{Stdout: r.stdout.String(), Stderr: r.stderr.String(), Elapsed: time.Since(started)}
+	var redactions []string
 	if r.invocation.SafeCaptureOutput {
-		redactions := append([]string(nil), r.invocation.Redactions...)
-		sort.SliceStable(redactions, func(i, j int) bool { return len(redactions[i]) > len(redactions[j]) })
-		result.Stdout = r.safeStdout.String(redactions)
+		redactions = sortedRedactions(r.invocation.Redactions)
+		if r.invocation.RawJSONStdout {
+			result.Stdout = r.safeStdout.RawString()
+		} else {
+			result.Stdout = r.safeStdout.String(redactions)
+		}
 		result.Stderr = r.safeStderr.String(redactions)
 		result.StdoutOmitted = r.safeStdout.exceeded
 		result.StderrOmitted = r.safeStderr.exceeded
@@ -346,8 +359,8 @@ func (r *runningInvocation) finish(started time.Time, operationTimeout time.Dura
 		result.ExitCode = exit.ExitCode()
 	}
 	return result, &CommandError{
-		ExitCode: result.ExitCode, StdoutTail: diag.RedactText(strings.TrimRight(tailString(result.Stdout, stderrTailLimit), "\r\n")),
-		StderrTail: diag.RedactText(strings.TrimRight(tailString(result.Stderr, stderrTailLimit), "\r\n")), Err: err,
+		ExitCode: result.ExitCode, StdoutTail: redactText(strings.TrimRight(tailString(result.Stdout, stderrTailLimit), "\r\n"), redactions),
+		StderrTail: redactText(strings.TrimRight(tailString(result.Stderr, stderrTailLimit), "\r\n"), redactions), Err: err,
 		StdoutOmitted: result.StdoutOmitted, StderrOmitted: result.StderrOmitted,
 	}
 }
@@ -406,6 +419,42 @@ func (b *boundedCapture) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+func sortedRedactions(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	redactions := append([]string(nil), values...)
+	sort.SliceStable(redactions, func(i, j int) bool { return len(redactions[i]) > len(redactions[j]) })
+	return redactions
+}
+
+func redactText(value string, redactions []string) string {
+	for _, secret := range redactions {
+		if secret != "" {
+			value = strings.ReplaceAll(value, secret, "[REDACTED]")
+		}
+	}
+	return diag.RedactText(value)
+}
+
+func (b *boundedCapture) RawString() string {
+	if b.exceeded {
+		return b.omittedNotice()
+	}
+	defer func() {
+		clear(b.data)
+		b.data = nil
+	}()
+	value := strings.ToValidUTF8(string(b.data), "\uFFFD")
+	if len(value) > b.limit {
+		clear(b.data)
+		b.data = nil
+		b.exceeded = true
+		return b.omittedNotice()
+	}
+	return value
+}
+
 func (b *boundedCapture) String(redactions []string) string {
 	if b.exceeded {
 		return b.omittedNotice()
@@ -414,13 +463,7 @@ func (b *boundedCapture) String(redactions []string) string {
 		clear(b.data)
 		b.data = nil
 	}()
-	value := string(b.data)
-	for _, secret := range redactions {
-		if secret != "" {
-			value = strings.ReplaceAll(value, secret, "[REDACTED]")
-		}
-	}
-	value = diag.RedactText(value)
+	value := redactText(string(b.data), redactions)
 	value = strings.ToValidUTF8(value, "�")
 	if len(value) > b.limit {
 		clear(b.data)

@@ -364,25 +364,6 @@ const platformProvidedPackages = shippedPlatformPackageSet(
   platformPackage,
 );
 const platformPackageNames = [...platformProvidedPackages];
-const platformRuntimeArtifacts = [...platformProvidedPackages].sort().map(packageName => {
-  const item = byName.get(packageName);
-  if (!item) throw new Error(`platform runtime package ${packageName} is missing from the verified stage manifest`);
-  const tarball = resolve(sourceDirByName.get(packageName) ?? artifactsDir, item.tarball);
-  const bytes = readFileSync(tarball);
-  const sha256 = createHash('sha256').update(bytes).digest('hex');
-  if (sha256 !== item.sha256.toLowerCase()) throw new Error(`platform runtime package ${packageName} sha256 does not match exact staged tarball bytes`);
-  const packageJSON = packageJSONFor(item);
-  if (packageJSON.name !== packageName || packageJSON.version !== item.version) {
-    throw new Error(`platform runtime package ${packageName} identity does not match exact staged tarball bytes`);
-  }
-  return {
-    package: packageName,
-    version: item.version,
-    tarball: tarballURL(item),
-    sha256,
-    integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
-  };
-});
 if (flow === 'platform') {
   validatePlatformArtifactScope({
     stagedPackageNames: stage.map(item => item.name),
@@ -418,6 +399,25 @@ if (platformPeerViolations.length > 0) {
 
 const hostItem = byName.get(hostPackage);
 if (!hostItem) throw new Error(`host package ${hostPackage} is absent from stage manifest; a platform release must ship the host`);
+const platformRuntimeArtifacts = [...platformProvidedPackages].sort().map(packageName => {
+  const item = byName.get(packageName);
+  if (!item) throw new Error(`platform runtime package ${packageName} is missing from the verified stage manifest`);
+  const tarball = resolve(sourceDirByName.get(packageName) ?? artifactsDir, item.tarball);
+  const bytes = readFileSync(tarball);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  if (sha256 !== item.sha256.toLowerCase()) throw new Error(`platform runtime package ${packageName} sha256 does not match exact staged tarball bytes`);
+  const packageJSON = packageJSONFor(item);
+  if (packageJSON.name !== packageName || packageJSON.version !== item.version) {
+    throw new Error(`platform runtime package ${packageName} identity does not match exact staged tarball bytes`);
+  }
+  return {
+    package: packageName,
+    version: item.version,
+    tarball: tarballURL(item),
+    sha256,
+    integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+  };
+});
 const hostBins = packageJSONFor(hostItem).bin ?? {};
 if (typeof hostBins['kb-host'] !== 'string') throw new Error(`${hostPackage} must declare a kb-host executable in its package.json bin`);
 const host = {

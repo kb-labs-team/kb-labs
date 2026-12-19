@@ -1815,4 +1815,153 @@ describe('workflow worker lifecycle', () => {
     }
   });
 
+  // case: S-028.3
+  it('retries markJobFailed with backoff on transient errors before succeeding', async () => {
+    const projectRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'kb-worker-mark-retry-')));
+    const runId = 'run-mark-retry';
+    const jobId = 'job-mark-retry';
+    let queueDrained = false;
+    const completion = createDeferred<void>();
+    const markJobFailed = vi.fn()
+      .mockRejectedValueOnce(new Error('SQLITE_BUSY: database is locked'))
+      .mockRejectedValueOnce(new Error('SQLITE_BUSY: database is locked'))
+      .mockImplementationOnce(async () => { completion.resolve(); });
+    mockRunnerExecute.mockResolvedValue({ status: 'failed', error: { message: 'boom' } });
+    const run = {
+      id: runId,
+      workflowId: 'wf-mark-retry',
+      projectId: 'prj_0000000000000001',
+      status: 'running',
+      env: {},
+      createdAt: new Date().toISOString(),
+      jobs: [{
+        id: jobId,
+        runId,
+        jobName: 'test-job',
+        status: 'queued',
+        steps: [{ id: 'step-1', name: 'Step 1', status: 'queued', spec: { id: 's1', name: 'Step 1', uses: 'test/step' } }],
+      }],
+    } satisfies WorkerRunTestDouble;
+    const engine = {
+      async parkAtActivityBoundary() { return false; },
+      async nextJob() {
+        if (queueDrained) { return null; }
+        queueDrained = true;
+        return { id: `${runId}:queue`, runId, jobId, priority: 'normal', enqueuedAt: new Date().toISOString(), availableAt: Date.now(), jobName: 'test-job' };
+      },
+      async getRun(requestedRunId: string) { return requestedRunId === runId ? run as unknown as WorkflowRun : null; },
+      async markJobStarted() { run.jobs[0]!.status = 'running'; },
+      async markJobCompleted() { completion.resolve(); return { ancillaryFailures: [] }; },
+      markJobFailed,
+      async markStepStarted() { return true; },
+      async markStepCompleted() {},
+      async markStepFailed() {},
+      async markJobInterrupted() {},
+      getStateStore: () => ({ updateStep: vi.fn(async () => null), updateRun: vi.fn(async () => null) }),
+    } satisfies PatchWorkerEngineFixture;
+    const worker = await createWorkflowWorker({
+      projectId: 'prj_0000000000000001',
+      engine: engine as unknown as WorkflowEngine,
+      secretProvider: new EnvSecretProvider(),
+      cliApi: {} as IEntityRegistry,
+      logger: mockLogger(),
+      workspaceRoot: projectRoot,
+      projectRoot,
+      platform: {
+        executionBackend: createWorkflowExecutionBackendFixture().backend,
+        hasExecutionBackend: true,
+        getAdapter: vi.fn().mockReturnValue(undefined),
+      },
+      concurrency: 1,
+    });
+    try {
+      const startPromise = worker.start();
+      await Promise.race([completion.promise, new Promise((_, reject) => setTimeout(() => reject(new Error('worker completion timeout')), 10_000))]);
+      await worker.stop();
+      await startPromise;
+      expect(markJobFailed).toHaveBeenCalledTimes(3);
+    } finally {
+      await rm(projectRoot, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-028.3
+  it('logs a critical diagnostic with runId and jobId if all markJobFailed retries fail', async () => {
+    const projectRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'kb-worker-mark-exhaust-')));
+    const runId = 'run-mark-exhaust';
+    const jobId = 'job-mark-exhaust';
+    let queueDrained = false;
+    const exhausted = createDeferred<void>();
+    const markJobFailed = vi.fn().mockImplementation(async () => {
+      if (markJobFailed.mock.calls.length === 3) {
+        setTimeout(() => exhausted.resolve(), 20);
+      }
+      throw new Error('SQLITE_IOERR');
+    });
+    const logger = mockLogger();
+    const errorSpy = vi.spyOn(logger, 'error');
+    mockRunnerExecute.mockResolvedValue({ status: 'failed', error: { message: 'boom' } });
+    const run = {
+      id: runId,
+      workflowId: 'wf-mark-exhaust',
+      projectId: 'prj_0000000000000001',
+      status: 'running',
+      env: {},
+      createdAt: new Date().toISOString(),
+      jobs: [{
+        id: jobId,
+        runId,
+        jobName: 'test-job',
+        status: 'queued',
+        steps: [{ id: 'step-1', name: 'Step 1', status: 'queued', spec: { id: 's1', name: 'Step 1', uses: 'test/step' } }],
+      }],
+    } satisfies WorkerRunTestDouble;
+    const engine = {
+      async parkAtActivityBoundary() { return false; },
+      async nextJob() {
+        if (queueDrained) { return null; }
+        queueDrained = true;
+        return { id: `${runId}:queue`, runId, jobId, priority: 'normal', enqueuedAt: new Date().toISOString(), availableAt: Date.now(), jobName: 'test-job' };
+      },
+      async getRun(requestedRunId: string) { return requestedRunId === runId ? run as unknown as WorkflowRun : null; },
+      async markJobStarted() { run.jobs[0]!.status = 'running'; },
+      async markJobCompleted() { return { ancillaryFailures: [] }; },
+      markJobFailed,
+      async markStepStarted() { return true; },
+      async markStepCompleted() {},
+      async markStepFailed() {},
+      async markJobInterrupted() {},
+      getStateStore: () => ({ updateStep: vi.fn(async () => null), updateRun: vi.fn(async () => null) }),
+    } satisfies PatchWorkerEngineFixture;
+    const worker = await createWorkflowWorker({
+      projectId: 'prj_0000000000000001',
+      engine: engine as unknown as WorkflowEngine,
+      secretProvider: new EnvSecretProvider(),
+      cliApi: {} as IEntityRegistry,
+      logger,
+      workspaceRoot: projectRoot,
+      projectRoot,
+      platform: {
+        executionBackend: createWorkflowExecutionBackendFixture().backend,
+        hasExecutionBackend: true,
+        getAdapter: vi.fn().mockReturnValue(undefined),
+      },
+      concurrency: 1,
+    });
+    try {
+      const startPromise = worker.start();
+      await Promise.race([exhausted.promise, new Promise((_, reject) => setTimeout(() => reject(new Error('worker exhaustion timeout')), 10_000))]);
+      await worker.stop();
+      await startPromise;
+      expect(markJobFailed).toHaveBeenCalledTimes(3);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('CRITICAL'),
+        expect.any(Error),
+        expect.objectContaining({ runId, jobId, attempts: 3 }),
+      );
+    } finally {
+      await rm(projectRoot, { recursive: true, force: true });
+    }
+  });
+
 });

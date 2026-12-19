@@ -25,19 +25,19 @@ export interface KBSystemHealthIndicatorProps {
 
 const STATUS_CONFIG = {
   healthy: {
-    color: '#52c41a',
+    color: 'var(--success)',
     icon: CheckCircle,
     label: 'Healthy',
     badgeStatus: 'success' as const,
   },
   degraded: {
-    color: '#faad14',
+    color: 'var(--warning)',
     icon: AlertTriangle,
     label: 'Degraded',
     badgeStatus: 'warning' as const,
   },
   down: {
-    color: '#ff4d4f',
+    color: 'var(--error)',
     icon: XCircle,
     label: 'Down',
     badgeStatus: 'error' as const,
@@ -119,7 +119,7 @@ export function KBSystemHealthIndicator({
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 13 }}>Plugins: {health.pluginsMounted ?? 0} mounted</div>
                 {(health.pluginsFailed ?? 0) > 0 && (
-                  <div style={{ color: '#ff4d4f', fontSize: 12, marginTop: 2 }}>
+                  <div style={{ color: 'var(--error-text)', fontSize: 12, marginTop: 2 }}>
                     {health.pluginsFailed} failed
                   </div>
                 )}
@@ -161,7 +161,7 @@ export function KBSystemHealthIndicator({
                   Redis: {health.redisEnabled ? 'enabled' : 'disabled'}
                 </div>
                 {health.redisEnabled && (
-                  <div style={{ fontSize: 12, color: health.redisHealthy ? '#52c41a' : '#ff4d4f', marginTop: 2 }}>
+                  <div style={{ fontSize: 12, color: health.redisHealthy ? 'var(--success-text)' : 'var(--error-text)', marginTop: 2 }}>
                     {health.redisHealthy ? 'healthy ✓' : 'unhealthy ✗'}
                   </div>
                 )}

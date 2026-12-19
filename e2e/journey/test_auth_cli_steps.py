@@ -154,7 +154,7 @@ class CliAuthJourneyTests(unittest.TestCase):
             self.assertEqual(args, ["/isolated/bin/kb", "config", "show", "--json"])
             self.assertEqual((home / ".kb" / "session.json").read_text(encoding="utf-8"), "{ invalid json")
             self.assertNotIn("KB_PLATFORM_ROOT", env)
-            self.assertNotIn("KB_HOME", env)
+            self.assertEqual(env["KB_HOME"], str(home / ".kb"))
             self.assertNotIn("KB_NET_OFFSET", env)
             payload = {"ok": False, "error": {
                 "code": "KB_CONFIG_INVALID",
@@ -174,16 +174,29 @@ class CliAuthJourneyTests(unittest.TestCase):
     def test_anonymous_auth_status_is_verified_through_the_cli_product(self):
         result = subprocess.CompletedProcess(
             ["kb", "auth", "status", "--json"], 0,
-            json.dumps({"ok": True, "data": {"authenticated": False, "session": {"authenticated": False}}}), "",
+            json.dumps({"ok": True, "data": {"sessions": [{"authenticated": False}]}}), "",
         )
         assert_cli_session_absent(result)
 
         authenticated = subprocess.CompletedProcess(
             ["kb", "auth", "status", "--json"], 0,
-            json.dumps({"ok": True, "data": {"authenticated": True, "session": {"authenticated": True}}}), "",
+            json.dumps({"ok": True, "data": {"sessions": [{"authenticated": True}]}}), "",
         )
         with self.assertRaisesRegex(AssertionError, "session is authenticated"):
             assert_cli_session_absent(authenticated)
+
+        for malformed_data in (
+            {"authenticated": False, "session": {"authenticated": False}},
+            {"sessions": []},
+            {"sessions": [{"authenticated": False}, {"authenticated": False}]},
+            {"sessions": ["not-a-dict"]},
+        ):
+            malformed = subprocess.CompletedProcess(
+                ["kb", "auth", "status", "--json"], 0,
+                json.dumps({"ok": True, "data": malformed_data}), "",
+            )
+            with self.subTest(data=malformed_data), self.assertRaises(AssertionError):
+                assert_cli_session_absent(malformed)
 
     # case: S-041.5, S-041.6, S-100.1
     def test_local_status_and_secured_login_status_tokens_commands(self):

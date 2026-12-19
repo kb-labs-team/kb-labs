@@ -39,9 +39,9 @@ import { loadEnvFile } from "./env-loader";
 import { initializePlatform, loadPlatformConfiguration, resolveProjectConfig } from "./platform-init";
 import { shouldShowLimits } from "./helpers/flags";
 import { hasNestedCommands } from "./help-routing";
-import { platform as runtimePlatform, resolvePlatformVersion, type PlatformContainer, type PlatformConfig } from "@kb-labs/core-runtime";
-import { ErrorEnvelopeError, createContextLogger, createErrorEnvelope, createProcessRootLogContext, isAgentDiagnosticsEnabled, type IServiceTransport } from "@kb-labs/core-platform";
-import { isProjectRegistryError, projectErrorEnvelope } from "@kb-labs/core-project-registry";
+import { platform as runtimePlatform, isWorkspaceDevelopmentMode, resolvePlatformVersion, type PlatformContainer, type PlatformConfig } from "@kb-labs/core-runtime";
+import { ErrorEnvelopeError, PlatformLayoutContractError, createContextLogger, createErrorEnvelope, createProcessRootLogContext, isAgentDiagnosticsEnabled, type IServiceTransport } from "@kb-labs/core-platform";
+import { isProjectRegistryError, projectErrorEnvelope, resolvePlatformDataRoot } from "@kb-labs/core-project-registry";
 import { hasUsablePlatformAuth, resolveActiveGateway, resolveActiveGatewayAddress } from "@kb-labs/cli-runtime/gateway";
 import { dispatchWithPlatformAuthGate } from "./platform-auth-gate";
 import { isPlatformAuthExemptFlag } from "./platform-auth-policy";
@@ -193,9 +193,11 @@ async function executeCliInContext(
   const loadedConfigBeforeGates = configResolution.ok ? configResolution.value : undefined;
   if (loadedConfigBeforeGates) {
     const rawPlatform = loadedConfigBeforeGates.rawPlatformConfig?.platform;
-    const components = rawPlatform !== null && typeof rawPlatform === 'object' && !Array.isArray(rawPlatform)
+    const rawComponents = rawPlatform !== null && typeof rawPlatform === 'object' && !Array.isArray(rawPlatform)
       ? (rawPlatform as Record<string, unknown>).components
       : undefined;
+    const effectiveComponents = (loadedConfigBeforeGates.platformConfig as Record<string, unknown> | undefined)?.components;
+    const components = effectiveComponents !== undefined ? effectiveComponents : rawComponents;
     try {
       registryStore.setPlatformComponents(components);
     } catch (error) {
@@ -256,6 +258,15 @@ async function executeCliInContext(
       }
     } catch (error) {
       return reportInitializationError(error, global, jsonPresenterFactory, textPresenterFactory, correlationId);
+    }
+  }
+  if (!isWorkspaceDevelopmentMode(loadedConfig)) {
+    try {
+      await resolvePlatformDataRoot(loadedConfig.platformRoot, false);
+    } catch (error) {
+      if (error instanceof PlatformLayoutContractError) {
+        return reportInitializationError(error, global, jsonPresenterFactory, textPresenterFactory, correlationId);
+      }
     }
   }
   let gatewayTarget: Awaited<ReturnType<typeof configuredGatewayUrl>> | undefined;
@@ -319,23 +330,26 @@ async function executeCliInContext(
       return reportInitializationError(error, global, jsonPresenterFactory, textPresenterFactory, correlationId);
     }
   }
+  const isGlobalHelp = global.help && isPlatformAuthExemptFlag('help') && cmdPath.length === 0;
+  const isGlobalVersion = global.version && isPlatformAuthExemptFlag('version');
   if (projectScope === "required") {
     try {
       loadedConfig = await resolveProjectConfig(cwd, options.moduleUrl, {
         projectId: registeredProjectId,
         env,
+        ...(isGlobalHelp ? { persistCatalogSnapshot: false } : {}),
       });
     } catch (error) {
       return reportInitializationError(error, global, jsonPresenterFactory, textPresenterFactory, correlationId);
     }
   }
 
-  const isGlobalHelp = global.help && isPlatformAuthExemptFlag('help') && cmdPath.length === 0;
-  const isGlobalVersion = global.version && isPlatformAuthExemptFlag('version');
   let initialized: Awaited<ReturnType<typeof initializePlatform>>;
   try {
     initialized = await initializePlatform(loadedConfig, {
-      skipAdapterInitialization: Boolean(isGlobalHelp || isGlobalVersion),
+      skipAdapterInitialization: Boolean(
+        isGlobalHelp || isGlobalVersion || (authRoute.type === 'system-cmd' && authRoute.cmd.skipAdapterInitialization),
+      ),
       resultWriter,
     });
   } catch (error) {
@@ -429,7 +443,7 @@ async function executeCliInContext(
     try {
       const version = await getPlatformVersion();
       if (global.json) {
-        presenter.json({ ok: true, version });
+        presenter.json({ ok: true, data: { version } });
       } else {
         presenter.write(version);
       }
@@ -561,14 +575,14 @@ async function executeCliInContext(
           presenter.json({ ok: false, error: unknownCommand });
         } else {
           presenter.error(
-            `Unknown command: ${input}\nDid you mean:\n${sugs}${diagHint}`,
+            `Unknown command: ${input} [${unknownCommand.code}]\nDid you mean:\n${sugs}${diagHint}`,
           );
         }
       } else {
         if (global.json) {
           presenter.json({ ok: false, error: unknownCommand });
         } else {
-          presenter.error(`Unknown command: ${input}${diagHint}`);
+          presenter.error(`Unknown command: ${input} [${unknownCommand.code}]${diagHint}`);
         }
       }
       return 2;
@@ -814,7 +828,7 @@ async function dispatchPlugin(p: DispatchPluginParams): Promise<number> {
 
   return p.runWithMiddleware(async () => {
     if (p.projectId && p.installedGatewayUrl) {
-      const gatewayClient = resolveProjectRuntimeGateway(p.installedGatewayUrl);
+      const gatewayClient = resolveProjectRuntimeGateway(p.installedGatewayUrl, p.platformRoot);
       return executeViaGateway(gatewayClient, {
         commandId,
         projectId: p.projectId,
@@ -827,7 +841,7 @@ async function dispatchPlugin(p: DispatchPluginParams): Promise<number> {
     }
 
     if (executionMode !== "in-process" && accessMode !== 'local') {
-      const gatewayClient = await tryResolveGateway(p.env.KB_GATEWAY_URL);
+      const gatewayClient = await tryResolveGateway(p.env.KB_GATEWAY_URL, p.platformRoot);
       if (gatewayClient) {
         return executeViaGateway(gatewayClient, {
           commandId,

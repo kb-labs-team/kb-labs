@@ -132,7 +132,7 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
       projectId,
       env: process.env,
     }));
-    expect(mocks.initializePlatform).toHaveBeenCalledExactlyOnceWith(projectConfig, { skipAdapterInitialization: false, resultWriter: expect.any(Function) });
+    expect(mocks.initializePlatform).toHaveBeenCalledExactlyOnceWith(projectConfig, { skipAdapterInitialization: true, resultWriter: expect.any(Function) });
     expect(mocks.loadPlatformConfiguration.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.resolveProjectConfig.mock.invocationCallOrder[0]!,
     );
@@ -268,7 +268,7 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     await executeCli(['config', 'get', '--scope', 'platform', '--help'], { cwd, registerBuiltinCommands: () => {} });
 
     expect(mocks.resolveProjectConfig).not.toHaveBeenCalled();
-    expect(mocks.initializePlatform).toHaveBeenCalledExactlyOnceWith(platformConfig, { skipAdapterInitialization: false, resultWriter: expect.any(Function) });
+    expect(mocks.initializePlatform).toHaveBeenCalledExactlyOnceWith(platformConfig, { skipAdapterInitialization: true, resultWriter: expect.any(Function) });
   });
 
   // case: S-348.4
@@ -301,6 +301,28 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     // The invocation-local selection must not leak into direct registry use.
     expect(registry.resolve(['workflow', 'runs', 'list']).type).toBe('system-cmd');
     expect(registry.resolve(['mcp', 'config']).type).toBe('system-cmd');
+  });
+
+  // case: S-348.1
+  it('reads generated platform.components even when rawPlatformConfig is absent', async () => {
+    const cwd = await isolateEnvironment();
+    const platformConfig = await mockConfig(cwd, 'platform', {
+      gateway: { access: { mode: 'local' } },
+      platform: { deployment: { topology: 'local' } },
+    });
+    platformConfig.rawPlatformConfig = undefined;
+    (platformConfig.platformConfig as Record<string, unknown>).components = [];
+    mocks.loadPlatformConfiguration.mockResolvedValue(platformConfig);
+    mockInitialization();
+
+    let workflowVisible: boolean | undefined;
+    await executeCli(['hello', '--help'], {
+      cwd,
+      registerBuiltinCommands: () => {
+        workflowVisible = new Set(registry.listSystemTopLevel().map(({ name }) => name)).has('workflow');
+      },
+    });
+    expect(workflowVisible).toBe(false);
   });
 
   it("uses the root-resolution project for plugin discovery while initializing adapters from platform config", async () => {
@@ -507,7 +529,7 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
 
   it("skips adapter construction for global help and version without creating .kb state", async () => {
     const cwd = await isolateEnvironment();
-    const platformConfig = await mockConfig(cwd);
+    const platformConfig = await mockConfig(cwd, 'platform', undefined, false);
     await platformConfig.catalog.dispose();
     fixtureCatalogs = fixtureCatalogs.filter((catalog) => catalog !== platformConfig.catalog);
     await rm(process.env.KB_HOME!, { recursive: true, force: true });
@@ -524,5 +546,47 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     expect(mocks.resolveProjectConfig).not.toHaveBeenCalled();
     await expect(access(path.join(cwd, ".kb"))).rejects.toThrow();
     await expect(access(process.env.KB_HOME!)).rejects.toThrow();
+  });
+
+  // case: S-003.4
+  it("opens the project catalog without persisting snapshot or initializing adapters for global help in a registered project", async () => {
+    const cwd = await isolateEnvironment();
+    const platformConfig = await mockConfig(cwd, 'platform', undefined, true);
+    const projectConfig = await mockConfig(cwd, 'required', undefined, true);
+    mocks.loadPlatformConfiguration.mockResolvedValue(platformConfig);
+    mocks.resolveProjectConfig.mockResolvedValue(projectConfig);
+    mockInitialization();
+
+    await executeCli(["--help"], { cwd, registerBuiltinCommands: () => {} });
+
+    expect(mocks.resolveProjectConfig).toHaveBeenCalledExactlyOnceWith(cwd, undefined, expect.objectContaining({
+      env: process.env,
+      persistCatalogSnapshot: false,
+    }));
+    expect(mocks.initializePlatform).toHaveBeenCalledExactlyOnceWith(projectConfig, {
+      skipAdapterInitialization: true,
+      resultWriter: expect.any(Function),
+    });
+  });
+
+  // case: S-054.22
+  it.each([
+    ["config", "set", "platform.adapterOptions.documentDatabase.filename", "database/kb.sqlite"],
+    ["config", "get", "platform.adapterOptions.documentDatabase.filename"],
+    ["config", "show"],
+  ])("skips adapter initialization for %s %s", async (...args) => {
+    const cwd = await isolateEnvironment();
+    const platformConfig = await mockConfig(cwd, 'platform', undefined, true);
+    const projectConfig = await mockConfig(cwd, 'required', undefined, true);
+    mocks.loadPlatformConfiguration.mockResolvedValue(platformConfig);
+    mocks.resolveProjectConfig.mockResolvedValue(projectConfig);
+    mockInitialization();
+
+    await executeCli(args, { cwd, registerBuiltinCommands: () => {} });
+
+    expect(mocks.initializePlatform).toHaveBeenCalledExactlyOnceWith(projectConfig, {
+      skipAdapterInitialization: true,
+      resultWriter: expect.any(Function),
+    });
   });
 });

@@ -1,50 +1,58 @@
 import * as React from 'react';
 import {
-  UICard,
+  UIAccordion,
   UIAlert,
   UIBadge,
-  UITag,
-  UIList,
-  UIListItem,
-  UITypographyText,
-  UITypographyParagraph,
-  UISpace,
-  UIRow,
-  UICol,
-  UISelect,
   UIButton,
-  UIAccordion,
+  UICard,
+  UICheckbox,
+  UICol,
   UIDescriptions,
   UIDescriptionsItem,
+  UIDivider,
+  UIEmptyState,
+  UIErrorState,
+  UIIcon,
+  UIInput,
+  UIInputTextArea,
+  UIList,
+  UIListItem,
   UIMessage,
   UIModal,
-  UIInput,
+  UIPage,
+  UIPageHeader,
+  UIRangePicker,
+  UIRow,
   UISegmented,
-  UIInputTextArea,
-  UIDivider,
+  UISelect,
+  UISpace,
   UISpin,
-  UIIcon,
+  UITag,
+  UITypographyParagraph,
+  UITypographyText,
 } from '@kb-labs/studio-ui-kit';
-import { UIRangePicker, UICheckbox } from '@kb-labs/studio-ui-kit';
-import { LogRow } from '../components/LogRow';
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useLogStream } from '@kb-labs/studio-data-client';
-import { useDataSources } from '../../../providers/data-sources-provider';
-import { useProjectContext } from '../../../providers/project-context-provider';
+import { useLogStream, usePluginsRegistry } from '@kb-labs/studio-data-client';
 import type { LogRecord, LogSummarizeResponse } from '@kb-labs/studio-data-client';
 import type { Dayjs } from 'dayjs';
 import dayjs from 'dayjs';
-import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
-import { AnalyticsSummaryStrip } from '../components/analytics-summary-strip';
+import { useDataSources } from '../../../providers/data-sources-provider';
+import { useProjectContext } from '../../../providers/project-context-provider';
+import { LogRow } from '../components/LogRow';
+import { LogInspectorDrawer, type LogFilterKey } from '../components/LogInspectorDrawer';
 import { resolveLogTimeRange, TIME_RANGES } from '../log-time-range';
+import styles from './logs-page.module.css';
 
-/**
- * Time range presets for quick filtering
- */
-/**
- * Quick question templates for AI summarization
- */
+const LEVEL_OPTIONS = [
+  { label: 'Trace', value: 'trace' },
+  { label: 'Debug', value: 'debug' },
+  { label: 'Info', value: 'info' },
+  { label: 'Warn', value: 'warn' },
+  { label: 'Error', value: 'error' },
+  { label: 'Fatal', value: 'fatal' },
+];
+
 const QUESTION_TEMPLATES = [
   { label: 'What happened?', value: 'What happened in these logs?' },
   { label: 'Show errors', value: 'What errors occurred and what caused them?' },
@@ -54,96 +62,141 @@ const QUESTION_TEMPLATES = [
   { label: 'Root cause', value: 'What is the root cause of the errors?' },
 ];
 
-/**
- * Group logs by a field
- */
-function groupLogsByField(logs: LogRecord[], field: keyof LogRecord): Map<string, LogRecord[]> {
+function getLogTraceId(log: LogRecord): string | undefined {
+  const val = log.traceId ?? log.trace;
+  return typeof val === 'string' && val.length > 0 ? val : undefined;
+}
+
+function getLogServiceId(log: LogRecord): string | undefined {
+  const val = log.serviceId;
+  return typeof val === 'string' && val.length > 0 ? val : undefined;
+}
+
+function groupLogsByField(
+  logs: LogRecord[],
+  picker: (log: LogRecord) => string | undefined,
+): Map<string, LogRecord[]> {
   const groups = new Map<string, LogRecord[]>();
   for (const log of logs) {
-    const key = String(log[field] || 'unknown');
-    if (!groups.has(key)) {
-      groups.set(key, []);
+    const key = picker(log) ?? 'unknown';
+    const existing = groups.get(key);
+    if (existing) {
+      existing.push(log);
+    } else {
+      groups.set(key, [log]);
     }
-    groups.get(key)!.push(log);
   }
   return groups;
 }
 
-/**
- * Calculate log statistics for AI summarization
- */
 function calculateLogStats(logs: LogRecord[]) {
   const stats = {
     total: logs.length,
-    byLevel: {} as Record<string, number>,
-    byPlugin: {} as Record<string, number>,
     errorCount: 0,
     warningCount: 0,
     uniqueTraces: new Set<string>(),
     uniqueExecutions: new Set<string>(),
-    timeRange: {
-      oldest: logs.length > 0 ? logs[0]!.time : null,
-      newest: logs.length > 0 ? logs[logs.length - 1]!.time : null,
-    },
   };
 
   for (const log of logs) {
-    // Count by level
-    stats.byLevel[log.level] = (stats.byLevel[log.level] || 0) + 1;
-
-    // Count by plugin
-    if (log.plugin) {
-      stats.byPlugin[log.plugin] = (stats.byPlugin[log.plugin] || 0) + 1;
-    }
-
-    // Track errors and warnings
-    if (log.level === 'error') {stats.errorCount++;}
-    if (log.level === 'warn') {stats.warningCount++;}
-
-    // Track unique traces and executions
-    if (log.trace) {stats.uniqueTraces.add(log.trace);}
-    if (log.executionId) {stats.uniqueExecutions.add(log.executionId);}
+    if (log.level === 'error' || log.level === 'fatal') stats.errorCount++;
+    if (log.level === 'warn') stats.warningCount++;
+    const traceId = getLogTraceId(log);
+    if (traceId) stats.uniqueTraces.add(traceId);
+    if (log.executionId) stats.uniqueExecutions.add(log.executionId);
   }
 
   return stats;
 }
 
-/**
- * Live Logs Page with AI Summarization support
- *
- * Features:
- * - Real-time log streaming via SSE
- * - Advanced filtering (time, level, plugin, trace)
- * - Log grouping (by trace, execution, plugin)
- * - Expandable log details
- * - Copy traceId/executionId
- * - Statistics for AI summarization
- */
+function levelsToPreset(levels: string[]): 'all' | 'warn' | 'error' | 'custom' {
+  if (levels.length === 0) return 'all';
+  const sorted = [...levels].sort().join(',');
+  if (sorted === 'error,fatal,warn') return 'warn';
+  if (sorted === 'error,fatal') return 'error';
+  return 'custom';
+}
+
 export function LogsPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { projectId: selectedProjectId, setProjectId } = useProjectContext();
-  const requestedProjectId = searchParams.get('projectId');
-  const requestedRunId = searchParams.get('runId');
-  const requestedExecutionId = searchParams.get('executionId');
-  const appliedRequestedProjectId = useRef<string | null>(null);
-  const [runIdFilter, setRunIdFilter] = useState<string | null>(requestedRunId);
-  const [executionIdFilter, setExecutionIdFilter] = useState<string | null>(requestedExecutionId);
   const sources = useDataSources();
+  const registryQuery = usePluginsRegistry(sources.plugins);
+
+  const requestedProjectId = searchParams.get('projectId');
+  const appliedRequestedProjectId = useRef<string | null>(null);
+
+  const viewMode: 'live' | 'history' = searchParams.get('mode') === 'live' ? 'live' : 'history';
+  const selectedLevels = useMemo(
+    () => (searchParams.get('level') ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    [searchParams],
+  );
+  const pluginFilter = searchParams.get('plugin');
+  const serviceFilter = searchParams.get('service');
+  const traceIdFilter = searchParams.get('traceId');
+  const requestIdFilter = searchParams.get('requestId');
+  const runIdFilter = searchParams.get('runId');
+  const executionIdFilter = searchParams.get('executionId');
+  const reasonCodeFilter = searchParams.get('reasonCode');
+  const timeRange = searchParams.get('range') ?? (runIdFilter ? 'all' : '15m');
+  const urlSearch = searchParams.get('search') ?? '';
+
+  const [searchInput, setSearchInput] = useState(urlSearch);
+  const [customTimeRange, setCustomTimeRange] = useState<[Dayjs, Dayjs] | null>(null);
+  const [groupBy, setGroupBy] = useState<'none' | 'trace' | 'execution' | 'plugin'>('none');
+  const [inspectedLog, setInspectedLog] = useState<LogRecord | null>(null);
+
+  const updateParams = React.useCallback(
+    (patch: Record<string, string | null | undefined>) => {
+      const next = new URLSearchParams(searchParams);
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === null || value === undefined || value === '') {
+          next.delete(key);
+        } else {
+          next.set(key, value);
+        }
+      }
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
+
+  // Keep search input synced when URL changes externally (e.g. drill-down from Metrics)
+  useEffect(() => {
+    setSearchInput(urlSearch);
+  }, [urlSearch]);
+
+  // Debounce search updates written into URL (250ms)
+  useEffect(() => {
+    if (searchInput === urlSearch) return;
+    const handle = setTimeout(() => {
+      updateParams({ search: searchInput.trim() || null });
+    }, 250);
+    return () => clearTimeout(handle);
+  }, [searchInput, urlSearch, updateParams]);
+
+  useEffect(() => {
+    if (requestedProjectId && appliedRequestedProjectId.current !== requestedProjectId) {
+      appliedRequestedProjectId.current = requestedProjectId;
+      setProjectId(requestedProjectId);
+    } else if (!requestedProjectId) {
+      appliedRequestedProjectId.current = null;
+    }
+  }, [requestedProjectId, setProjectId]);
+
   const streamFilters = useMemo(
-    () => runIdFilter || executionIdFilter
-      ? { runId: runIdFilter ?? undefined, executionId: executionIdFilter ?? undefined }
-      : undefined,
+    () =>
+      runIdFilter || executionIdFilter
+        ? { runId: runIdFilter ?? undefined, executionId: executionIdFilter ?? undefined }
+        : undefined,
     [runIdFilter, executionIdFilter],
   );
-  const { logs: streamLogs, isConnected, error, clearLogs } = useLogStream(
+  const { logs: streamLogs, isConnected, error: streamError, clearLogs } = useLogStream(
     sources.observability,
     streamFilters,
-    Boolean(selectedProjectId),
+    Boolean(selectedProjectId) && viewMode === 'live',
   );
-  const [viewMode, setViewMode] = useState<'live' | 'history'>(
-    searchParams.get('mode') === 'history' ? 'history' : 'live',
-  );
-  const [searchQuery, setSearchQuery] = useState('');
+
   const [historyRefreshToken, setHistoryRefreshToken] = useState(0);
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPageSize, setHistoryPageSize] = useState(50);
@@ -153,38 +206,18 @@ export function LogsPage() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<Error | null>(null);
   const [historySource, setHistorySource] = useState<string | undefined>(undefined);
-  const [historyStats, setHistoryStats] = useState<any>(null);
+  const [historyStats, setHistoryStats] = useState<{ persistence?: { totalLogs?: number } } | null>(null);
 
-  // Pause/Resume state
   const [isPaused, setIsPaused] = useState(false);
   const [frozenLogs, setFrozenLogs] = useState<LogRecord[]>([]);
 
-  // Update frozen logs when not paused
   useEffect(() => {
     if (!isPaused) {
       setFrozenLogs(streamLogs);
     }
   }, [streamLogs, isPaused]);
 
-  // Filters
-  const [levelFilter, setLevelFilter] = useState<string | null>(null);
-  const [pluginFilter, setPluginFilter] = useState<string | null>(null);
-  const [timeRange, setTimeRange] = useState<string>(requestedRunId ? 'all' : '15m');
-  const [customTimeRange, setCustomTimeRange] = useState<[Dayjs, Dayjs] | null>(null);
-  const [groupBy, setGroupBy] = useState<'none' | 'trace' | 'execution' | 'plugin'>('none');
-
-  useEffect(() => {
-    if (requestedProjectId && appliedRequestedProjectId.current !== requestedProjectId) {
-      appliedRequestedProjectId.current = requestedProjectId;
-      setProjectId(requestedProjectId);
-    } else if (!requestedProjectId) {
-      appliedRequestedProjectId.current = null;
-    }
-    setRunIdFilter(requestedRunId);
-    setExecutionIdFilter(requestedExecutionId);
-  }, [requestedProjectId, requestedRunId, requestedExecutionId, setProjectId]);
-
-  // AI Summarize Modal
+  // AI Summarize Modal state
   const [summarizeModalOpen, setSummarizeModalOpen] = useState(false);
   const [customQuestion, setCustomQuestion] = useState('');
   const [includeContext, setIncludeContext] = useState({
@@ -197,14 +230,29 @@ export function LogsPage() {
   const [summarizing, setSummarizing] = useState(false);
   const [summaryResult, setSummaryResult] = useState<LogSummarizeResponse | null>(null);
 
-  useEffect(() => {
-    if (viewMode !== 'history' || !selectedProjectId) {return;}
-    setHistoryPage(1);
-  }, [viewMode, levelFilter, pluginFilter, timeRange, customTimeRange, searchQuery, selectedProjectId]);
+  const levelParam = selectedLevels.join(',');
 
-  // Query logs history from backend with server-side filtering/pagination/search
   useEffect(() => {
-    if (viewMode !== 'history' || !selectedProjectId) {return;}
+    if (viewMode !== 'history' || !selectedProjectId) return;
+    setHistoryPage(1);
+  }, [
+    viewMode,
+    levelParam,
+    pluginFilter,
+    serviceFilter,
+    traceIdFilter,
+    requestIdFilter,
+    runIdFilter,
+    executionIdFilter,
+    reasonCodeFilter,
+    timeRange,
+    customTimeRange,
+    urlSearch,
+    selectedProjectId,
+  ]);
+
+  useEffect(() => {
+    if (viewMode !== 'history' || !selectedProjectId) return;
 
     let cancelled = false;
     const requestProjectId = selectedProjectId;
@@ -214,26 +262,19 @@ export function LogsPage() {
       setHistoryError(null);
 
       try {
-        const query: any = {
+        const query: Record<string, string | number> = {
           limit: historyPageSize,
           offset: (historyPage - 1) * historyPageSize,
         };
-
-        if (levelFilter) {
-          query.level = levelFilter;
-        }
-        if (pluginFilter) {
-          query.plugin = pluginFilter;
-        }
-        if (executionIdFilter) {
-          query.executionId = executionIdFilter;
-        }
-        if (runIdFilter) {
-          query.runId = runIdFilter;
-        }
-        if (searchQuery.trim()) {
-          query.search = searchQuery.trim();
-        }
+        if (levelParam) query.level = levelParam;
+        if (pluginFilter) query.plugin = pluginFilter;
+        if (serviceFilter) query.service = serviceFilter;
+        if (traceIdFilter) query.traceId = traceIdFilter;
+        if (requestIdFilter) query.requestId = requestIdFilter;
+        if (runIdFilter) query.runId = runIdFilter;
+        if (executionIdFilter) query.executionId = executionIdFilter;
+        if (reasonCodeFilter) query.reasonCode = reasonCodeFilter;
+        if (urlSearch.trim()) query.search = urlSearch.trim();
 
         const selectedTimeRange = resolveLogTimeRange(timeRange, customTimeRange);
         if (selectedTimeRange) {
@@ -241,31 +282,38 @@ export function LogsPage() {
           query.to = selectedTimeRange.to;
         }
 
-        const result: any = await sources.observability.queryLogs(query);
+        const result = (await sources.observability.queryLogs(query)) as unknown as {
+          logs?: LogRecord[];
+          total?: number;
+          source?: string;
+          stats?: { persistence?: { totalLogs?: number } };
+          data?: {
+            logs?: LogRecord[];
+            total?: number;
+            source?: string;
+            stats?: { persistence?: { totalLogs?: number } };
+          };
+        };
         const data = result?.logs ? result : result?.data ?? {};
+        if (cancelled) return;
 
-        if (cancelled) {return;}
-
-        const logs = Array.isArray(data.logs) ? data.logs : [];
+        const nextLogs = Array.isArray(data.logs) ? data.logs : [];
         setHistoryProjectId(requestProjectId);
-        setHistoryLogs(logs);
-        setHistoryTotal(typeof data.total === 'number' ? data.total : logs.length);
+        setHistoryLogs(nextLogs);
+        setHistoryTotal(typeof data.total === 'number' ? data.total : nextLogs.length);
         setHistorySource(typeof data.source === 'string' ? data.source : undefined);
         setHistoryStats(data.stats ?? null);
-      } catch (err: any) {
-        if (cancelled) {return;}
+      } catch (err: unknown) {
+        if (cancelled) return;
         setHistoryError(err instanceof Error ? err : new Error(String(err)));
         setHistoryLogs([]);
         setHistoryTotal(0);
       } finally {
-        if (!cancelled) {
-          setHistoryLoading(false);
-        }
+        if (!cancelled) setHistoryLoading(false);
       }
     };
 
     void fetchHistory();
-
     return () => {
       cancelled = true;
     };
@@ -273,269 +321,312 @@ export function LogsPage() {
     viewMode,
     historyPage,
     historyPageSize,
-    levelFilter,
+    levelParam,
     pluginFilter,
-    executionIdFilter,
+    serviceFilter,
+    traceIdFilter,
+    requestIdFilter,
     runIdFilter,
+    executionIdFilter,
+    reasonCodeFilter,
     timeRange,
     customTimeRange,
-    searchQuery,
+    urlSearch,
     historyRefreshToken,
     sources.observability,
     selectedProjectId,
   ]);
 
-  // Calculate filtered logs
-  const logs = viewMode === 'history'
+  const rawLogs = viewMode === 'history'
     ? (historyProjectId === selectedProjectId ? historyLogs : [])
     : (isPaused ? frozenLogs : streamLogs);
 
   const filteredLogs = useMemo(() => {
-    let filtered = [...logs];
+    if (viewMode === 'history') return rawLogs;
+    let filtered = [...rawLogs];
+    if (selectedLevels.length > 0) {
+      const set = new Set(selectedLevels);
+      filtered = filtered.filter((log) => set.has(log.level));
+    }
+    if (pluginFilter) filtered = filtered.filter((log) => log.plugin === pluginFilter);
+    if (serviceFilter) filtered = filtered.filter((log) => getLogServiceId(log) === serviceFilter);
+    if (traceIdFilter) filtered = filtered.filter((log) => getLogTraceId(log) === traceIdFilter);
+    if (requestIdFilter) filtered = filtered.filter((log) => log.requestId === requestIdFilter);
+    if (runIdFilter) filtered = filtered.filter((log) => log.runId === runIdFilter);
+    if (executionIdFilter) filtered = filtered.filter((log) => log.executionId === executionIdFilter);
+    if (reasonCodeFilter) filtered = filtered.filter((log) => log.reasonCode === reasonCodeFilter);
 
-    // In history mode level/plugin/time/search are applied on backend.
-    // In live mode apply all filters client-side.
-    if (viewMode !== 'history') {
-      if (runIdFilter) {
-        filtered = filtered.filter((log) => log.runId === runIdFilter);
-      }
-      if (executionIdFilter) {
-        filtered = filtered.filter((log) => log.executionId === executionIdFilter);
-      }
-      if (levelFilter) {
-        filtered = filtered.filter((log) => log.level === levelFilter);
-      }
-
-      if (pluginFilter) {
-        filtered = filtered.filter((log) => log.plugin === pluginFilter);
-      }
-
-      if (timeRange === 'custom') {
-        if (customTimeRange) {
-          const [start, end] = customTimeRange;
-          filtered = filtered.filter((log) => {
-            const logTime = dayjs(log.time);
-            return logTime.isAfter(start) && logTime.isBefore(end);
-          });
-        }
-      } else if (timeRange !== 'all') {
-        const rangeMinutes = TIME_RANGES[timeRange as keyof typeof TIME_RANGES]?.minutes ?? 15;
-        const cutoff = Date.now() - rangeMinutes * 60 * 1000;
-        filtered = filtered.filter((log) => new Date(log.time).getTime() >= cutoff);
-      }
-
-      if (searchQuery.trim()) {
-        const query = searchQuery.trim().toLowerCase();
+    if (timeRange === 'custom') {
+      if (customTimeRange) {
+        const [start, end] = customTimeRange;
         filtered = filtered.filter((log) => {
-          const haystack = [
-            String(log.msg ?? ''),
-            String(log.plugin ?? ''),
-            String(log.trace ?? log['traceId'] ?? ''),
-            String(log.executionId ?? ''),
-            JSON.stringify(log.meta ?? {}),
-          ].join(' ').toLowerCase();
-          return haystack.includes(query);
+          const t = dayjs(log.time);
+          return t.isAfter(start) && t.isBefore(end);
         });
       }
+    } else if (timeRange !== 'all') {
+      const mins = TIME_RANGES[timeRange as keyof typeof TIME_RANGES]?.minutes ?? 15;
+      const cutoff = Date.now() - mins * 60 * 1000;
+      filtered = filtered.filter((log) => new Date(log.time).getTime() >= cutoff);
+    }
+
+    if (urlSearch.trim()) {
+      const q = urlSearch.trim().toLowerCase();
+      filtered = filtered.filter((log) =>
+        [
+          String(log.msg ?? ''),
+          String(log.plugin ?? ''),
+          String(log.serviceId ?? ''),
+          String(log.reasonCode ?? ''),
+          getLogTraceId(log) ?? '',
+          String(log.executionId ?? ''),
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(q),
+      );
     }
 
     return filtered;
-  }, [logs, viewMode, levelFilter, pluginFilter, timeRange, customTimeRange, searchQuery]);
+  }, [
+    rawLogs,
+    viewMode,
+    selectedLevels,
+    pluginFilter,
+    serviceFilter,
+    traceIdFilter,
+    requestIdFilter,
+    runIdFilter,
+    executionIdFilter,
+    reasonCodeFilter,
+    timeRange,
+    customTimeRange,
+    urlSearch,
+  ]);
 
-  // Calculate statistics (for AI summarization)
   const stats = useMemo(() => calculateLogStats(filteredLogs), [filteredLogs]);
 
-  // Get unique plugins for filter dropdown
-  const uniquePlugins = useMemo(() => {
-    return Array.from(new Set([...streamLogs, ...historyLogs].map((log) => log.plugin).filter(Boolean)));
+  const pluginOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const log of [...streamLogs, ...historyLogs]) {
+      if (log.plugin) names.add(log.plugin);
+    }
+    for (const entry of registryQuery.data?.manifests ?? []) {
+      const entryAny = entry as { pluginId?: string; id?: string; manifest?: { id?: string } };
+      if (entryAny.pluginId) names.add(entryAny.pluginId);
+      if (entryAny.manifest?.id) names.add(entryAny.manifest.id);
+    }
+    return Array.from(names).sort().map((p) => ({ label: p, value: p }));
+  }, [streamLogs, historyLogs, registryQuery.data]);
+
+  const serviceOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const log of [...streamLogs, ...historyLogs]) {
+      const svc = getLogServiceId(log);
+      if (svc) names.add(svc);
+    }
+    return Array.from(names).sort().map((s) => ({ label: s, value: s }));
   }, [streamLogs, historyLogs]);
 
-  // Group logs if needed
-  const groupedLogs = useMemo(() => {
-    if (groupBy === 'none') {return null;}
+  const activeChips = useMemo(() => {
+    const chips: Array<{ key: string; label: string }> = [];
+    if (levelParam) chips.push({ key: 'level', label: `level: ${levelParam}` });
+    if (serviceFilter) chips.push({ key: 'service', label: `service: ${serviceFilter}` });
+    if (pluginFilter) chips.push({ key: 'plugin', label: `plugin: ${pluginFilter}` });
+    if (traceIdFilter) chips.push({ key: 'traceId', label: `traceId: ${traceIdFilter}` });
+    if (requestIdFilter) chips.push({ key: 'requestId', label: `requestId: ${requestIdFilter}` });
+    if (runIdFilter) chips.push({ key: 'runId', label: `runId: ${runIdFilter}` });
+    if (executionIdFilter) chips.push({ key: 'executionId', label: `executionId: ${executionIdFilter}` });
+    if (reasonCodeFilter) chips.push({ key: 'reasonCode', label: `reasonCode: ${reasonCodeFilter}` });
+    return chips;
+  }, [
+    levelParam,
+    serviceFilter,
+    pluginFilter,
+    traceIdFilter,
+    requestIdFilter,
+    runIdFilter,
+    executionIdFilter,
+    reasonCodeFilter,
+  ]);
 
-    switch (groupBy) {
-      case 'trace':
-        return groupLogsByField(filteredLogs, 'traceId');
-      case 'execution':
-        return groupLogsByField(filteredLogs, 'executionId');
-      case 'plugin':
-        return groupLogsByField(filteredLogs, 'plugin');
-      default:
-        return null;
-    }
-  }, [filteredLogs, groupBy]);
-
-  /**
-   * Render grouped logs
-   */
-  const renderGroupedLogs = () => {
-    if (!groupedLogs) {return null;}
-
-    const groups = Array.from(groupedLogs.entries());
-
-    return (
-      <UIAccordion
-        ghost
-        items={groups.map(([key, groupLogs]) => ({
-          key,
-          label: `${key} (${groupLogs.length} logs)`,
-          children: (
-            <div>
-              {groupLogs.map((log, index) => (
-                <LogRow key={`${log.time}-${index}`} log={log} />
-              ))}
-            </div>
-          ),
-        }))}
-      />
-    );
+  const clearAllFilters = () => {
+    setSearchInput('');
+    updateParams({
+      level: null,
+      service: null,
+      plugin: null,
+      traceId: null,
+      requestId: null,
+      runId: null,
+      executionId: null,
+      reasonCode: null,
+      search: null,
+    });
   };
 
-  /**
-   * Handle AI Summarization
-   */
+  const handleApplyInspectorFilter = (key: LogFilterKey, value: string) => {
+    updateParams({ [key]: value });
+  };
+
+  const groupedLogs = useMemo(() => {
+    if (groupBy === 'none') return null;
+    if (groupBy === 'trace') return groupLogsByField(filteredLogs, getLogTraceId);
+    if (groupBy === 'execution') return groupLogsByField(filteredLogs, (l) => l.executionId);
+    return groupLogsByField(filteredLogs, (l) => l.plugin);
+  }, [filteredLogs, groupBy]);
+
   const handleSummarize = async () => {
     setSummarizing(true);
     setSummaryResult(null);
-
     try {
-      // Build request
-      const request = {
+      const result = await sources.observability.summarizeLogs({
         question: customQuestion,
         includeContext,
         timeRange: resolveLogTimeRange(timeRange, customTimeRange),
         filters: {
-          level: levelFilter || undefined,
+          level: levelParam || undefined,
           plugin: pluginFilter || undefined,
           runId: runIdFilter || undefined,
+          traceId: traceIdFilter || undefined,
           executionId: executionIdFilter || undefined,
         },
         groupBy: groupBy !== 'none' ? groupBy : undefined,
-      };
-
-      // Call API through data source
-      // Note: HttpClient auto-unwraps { ok: true, data: {...} } envelope
-      const result = await sources.observability.summarizeLogs(request);
-
-      // Store the full result data for structured rendering
+      });
       setSummaryResult(result);
-    } catch (err: any) {
-      UIMessage.error('Failed to generate summary: ' + err.message);
+    } catch (err: unknown) {
+      UIMessage.error('Failed to generate summary: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
       setSummarizing(false);
     }
   };
 
-  /**
-   * Open AI Summarize modal
-   */
-  const openSummarizeModal = () => {
-    setSummarizeModalOpen(true);
-    setSummaryResult(null);
-    setCustomQuestion('');
-  };
+  const severityPreset = levelsToPreset(selectedLevels);
 
   return (
-    <UIPage width="full">
+    <UIPage style={{ maxWidth: 1280 }}>
       <UIPageHeader
-        title="Live Logs"
-        description="Real-time application logs with AI-ready filtering and grouping"
+        title="Logs"
         actions={
-          <UIButton
-            variant="primary"
-            icon={<UIIcon name="RobotOutlined" />}
-            onClick={openSummarizeModal}
-            disabled={filteredLogs.length === 0}
-          >
-            AI Summarize
-          </UIButton>
+          <div className={styles.headerActions}>
+            <UISegmented
+              value={viewMode}
+              onChange={(value) => updateParams({ mode: value === 'live' ? 'live' : null })}
+              options={[
+                { label: 'History', value: 'history' },
+                { label: 'Live', value: 'live' },
+              ]}
+            />
+            <UIButton
+              variant="primary"
+              icon={<UIIcon name="RobotOutlined" />}
+              onClick={() => {
+                setSummarizeModalOpen(true);
+                setSummaryResult(null);
+                setCustomQuestion('');
+              }}
+              disabled={filteredLogs.length === 0}
+            >
+              AI Summarize
+            </UIButton>
+          </div>
         }
       />
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 24 }}>
-        {/* Connection Status */}
-        {!isConnected && !error && viewMode === 'live' && (
+      <div className={styles.stack}>
+        {!isConnected && !streamError && viewMode === 'live' && (
           <UIAlert
-            message="Connecting to log stream..."
+            message="Connecting to live log stream..."
             variant="info"
             showIcon
             icon={<UIIcon name="SyncOutlined" spin />}
           />
         )}
 
-        {error && viewMode === 'live' && (
-          <UIAlert
-            message="Connection failed"
-            description={error.message + ' - Make sure REST API is running on localhost:5050'}
-            variant="error"
-            showIcon
+        {streamError && viewMode === 'live' && (
+          <UIErrorState
+            layout="panel"
+            title="Live log stream unavailable"
+            description={streamError.message}
           />
         )}
 
         {viewMode === 'history' && historyError && (
-          <UIAlert
-            message="Observability logs unavailable"
-            description="Source: REST API observability logs. Run kb-create doctor --platform-root <platform-root> to diagnose the unavailable service."
-            variant="error"
-            showIcon
+          <UIErrorState
+            layout="panel"
+            title="Observability logs unavailable"
+            description={
+              historyError.message
+                ? `Source: REST API observability logs. Run kb-create doctor --platform-root <platform-root> to diagnose the unavailable service. (${historyError.message})`
+                : 'Source: REST API observability logs. Run kb-create doctor --platform-root <platform-root> to diagnose the unavailable service.'
+            }
+            onRetry={() => setHistoryRefreshToken((v) => v + 1)}
           />
         )}
 
-        {/* Toolbar — one row, no labels, placeholders do the talking */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div className={styles.toolbar}>
           <UISegmented
-            value={viewMode}
-            onChange={(value) => setViewMode(value as 'live' | 'history')}
+            value={severityPreset}
+            onChange={(value) => {
+              if (value === 'all') updateParams({ level: null });
+              else if (value === 'warn') updateParams({ level: 'warn,error,fatal' });
+              else if (value === 'error') updateParams({ level: 'error,fatal' });
+            }}
             options={[
-              { label: 'Live', value: 'live' },
-              { label: 'History', value: 'history' },
+              { label: 'All', value: 'all' },
+              { label: 'Warn+', value: 'warn' },
+              { label: 'Errors', value: 'error' },
             ]}
           />
           <UIInput
-            value={searchQuery}
-            onChange={(value: string) => setSearchQuery(value)}
+            value={searchInput}
+            onChange={(value: string) => setSearchInput(value)}
             placeholder={viewMode === 'history' ? 'Search history…' : 'Search live logs…'}
             allowClear
             prefix={<UIIcon name="SearchOutlined" style={{ color: 'var(--text-tertiary)' }} />}
-            style={{ flex: '1 1 220px', minWidth: 180 }}
+            className={styles.searchInput}
           />
           <UISelect
-            style={{ width: 130 }}
-            placeholder="All levels"
+            mode="multiple"
+            style={{ width: 118 }}
+            placeholder="Levels"
             allowClear
-            value={levelFilter ?? undefined}
-            onChange={(v) => setLevelFilter(v as string | null)}
-            options={[
-              { label: 'Trace', value: 'trace' },
-              { label: 'Debug', value: 'debug' },
-              { label: 'Info', value: 'info' },
-              { label: 'Warning', value: 'warn' },
-              { label: 'Error', value: 'error' },
-            ]}
+            maxTagCount="responsive"
+            value={selectedLevels}
+            onChange={(values: string[]) => updateParams({ level: values.length ? values.join(',') : null })}
+            options={LEVEL_OPTIONS}
           />
           <UISelect
-            style={{ width: 150 }}
-            placeholder="All plugins"
+            style={{ width: 132 }}
+            placeholder="Service"
             allowClear
+            value={serviceFilter ?? undefined}
+            onChange={(v) => updateParams({ service: (v as string) || null })}
+            options={serviceOptions}
+          />
+          <UISelect
+            style={{ width: 140 }}
+            placeholder="Plugin"
+            allowClear
+            showSearch
             value={pluginFilter ?? undefined}
-            onChange={(v) => setPluginFilter(v as string | null)}
-            options={uniquePlugins.map((plugin) => ({ label: String(plugin), value: String(plugin) }))}
+            onChange={(v) => updateParams({ plugin: (v as string) || null })}
+            options={pluginOptions}
           />
           <UISelect
-            style={{ width: 150 }}
+            style={{ width: 118 }}
             value={timeRange}
-            onChange={(v) => setTimeRange(v as string)}
+            onChange={(v) => updateParams({ range: (v as string) || null })}
             options={Object.entries(TIME_RANGES).map(([key, { label }]) => ({ label, value: key }))}
           />
           <UISelect
-            style={{ width: 150 }}
+            style={{ width: 124 }}
             value={groupBy}
             onChange={(v) => setGroupBy(v as 'none' | 'trace' | 'plugin' | 'execution')}
             options={[
-              { label: 'No grouping', value: 'none' },
+              { label: 'No group', value: 'none' },
               { label: 'Trace ID', value: 'trace' },
-              { label: 'Execution ID', value: 'execution' },
+              { label: 'Execution', value: 'execution' },
               { label: 'Plugin', value: 'plugin' },
             ]}
           />
@@ -549,93 +640,114 @@ export function LogsPage() {
           />
         )}
 
-        {/* Headline stats — the numbers you check first */}
-        <AnalyticsSummaryStrip
-          metrics={[
-            { label: 'Total', value: viewMode === 'history' ? historyTotal : filteredLogs.length },
-            { label: 'Errors', value: stats.errorCount, valueColor: stats.errorCount > 0 ? 'var(--error)' : undefined },
-            { label: 'Warnings', value: stats.warningCount, valueColor: stats.warningCount > 0 ? 'var(--warning)' : undefined },
-            { label: 'Unique Traces', value: stats.uniqueTraces.size },
-            { label: 'Unique Executions', value: stats.uniqueExecutions.size },
-          ]}
-        />
-
-        {viewMode === 'history' && (
-          <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-            {historySource
-              ? `Source: ${historySource}${historyStats?.persistence ? ` · persisted logs: ${historyStats.persistence.totalLogs}` : ''}`
-              : 'Showing stored logs with server-side filtering and search'}
-          </UITypographyText>
+        {activeChips.length > 0 && (
+          <div className={styles.chipBar}>
+            {activeChips.map((chip) => (
+              <UITag
+                key={chip.key}
+                closable
+                onClose={() => updateParams({ [chip.key]: null })}
+              >
+                {chip.label}
+              </UITag>
+            ))}
+            <UIButton size="small" variant="text" onClick={clearAllFilters}>
+              Clear all
+            </UIButton>
+          </div>
         )}
 
-        {/* Logs — dense rows, no card framing, just a bordered panel */}
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-            <UISpace size="small">
-              <UITypographyText strong>
-                {groupBy === 'none'
-                  ? (viewMode === 'history' ? 'Historical Logs' : 'Recent Logs')
-                  : `Logs grouped by ${groupBy}`}
-              </UITypographyText>
-              <UIBadge
-                count={viewMode === 'history' ? historyTotal : filteredLogs.length}
-                showZero
-                style={{ backgroundColor: 'var(--text-tertiary)' }}
-              />
-            </UISpace>
-            <UISpace>
-              {viewMode === 'live' ? (
-                <>
-                  <UIButton
-                    size="small"
-                    icon={isPaused ? <UIIcon name="SyncOutlined" /> : <UIIcon name="ClockCircleOutlined" />}
-                    onClick={() => setIsPaused(!isPaused)}
-                    variant={isPaused ? 'primary' : 'default'}
-                  >
-                    {isPaused ? 'Resume' : 'Pause'}
-                  </UIButton>
-                  <UIButton size="small" onClick={clearLogs}>
-                    Clear
-                  </UIButton>
-                </>
-              ) : (
+        <div className={styles.summaryBar}>
+          <div className={styles.summaryStats}>
+            <span>
+              <span className={styles.summaryStrong}>
+                {(viewMode === 'history' ? historyTotal : filteredLogs.length).toLocaleString()}
+              </span>{' '}
+              matched
+            </span>
+            <span>·</span>
+            <span className={stats.errorCount > 0 ? styles.summaryError : undefined}>
+              {stats.errorCount} {stats.errorCount === 1 ? 'error' : 'errors'}
+            </span>
+            <span>·</span>
+            <span className={stats.warningCount > 0 ? styles.summaryWarning : undefined}>
+              {stats.warningCount} {stats.warningCount === 1 ? 'warning' : 'warnings'}
+            </span>
+            <span>·</span>
+            <span>
+              {stats.uniqueTraces.size} {stats.uniqueTraces.size === 1 ? 'trace' : 'traces'}
+            </span>
+            <span>·</span>
+            <span>
+              {stats.uniqueExecutions.size} {stats.uniqueExecutions.size === 1 ? 'execution' : 'executions'}
+            </span>
+            {viewMode === 'history' && historySource && (
+              <>
+                <span>·</span>
+                <span>
+                  {historySource}
+                  {historyStats?.persistence?.totalLogs !== undefined
+                    ? ` (${historyStats.persistence.totalLogs.toLocaleString()} persisted)`
+                    : ''}
+                </span>
+              </>
+            )}
+          </div>
+          <div className={styles.summaryRight}>
+            {viewMode === 'live' ? (
+              <>
                 <UIButton
                   size="small"
-                  icon={<UIIcon name="ReloadOutlined" />}
-                  loading={historyLoading}
-                  onClick={() => setHistoryRefreshToken((v) => v + 1)}
+                  icon={isPaused ? <UIIcon name="SyncOutlined" /> : <UIIcon name="ClockCircleOutlined" />}
+                  onClick={() => setIsPaused(!isPaused)}
+                  variant={isPaused ? 'primary' : 'default'}
                 >
-                  Refresh
+                  {isPaused ? 'Resume' : 'Pause'}
                 </UIButton>
-              )}
-            </UISpace>
+                <UIButton size="small" variant="text" onClick={clearLogs}>
+                  Clear
+                </UIButton>
+              </>
+            ) : (
+              <UIButton
+                size="small"
+                variant="text"
+                icon={<UIIcon name="ReloadOutlined" />}
+                loading={historyLoading}
+                onClick={() => setHistoryRefreshToken((v) => v + 1)}
+              >
+                Refresh
+              </UIButton>
+            )}
           </div>
+        </div>
 
-          <div style={{ border: '1px solid var(--border-primary)', borderRadius: 10, overflow: 'hidden' }}>
+        <div className={styles.logPanel}>
             {viewMode === 'history' && historyLoading ? (
-              <div style={{ textAlign: 'center', padding: '40px 0' }}>
-                <UISpin tip="Loading historical logs..." />
+              <div className={styles.centerSpin}>
+                <UISpin tip="Loading stored logs..." />
               </div>
             ) : filteredLogs.length === 0 ? (
-              <UIAlert
-                message="No logs match current filters"
+              <UIEmptyState
+                title="No logs match current filters"
                 description={
                   viewMode === 'history'
-                    ? 'Adjust filters or search query for historical data'
-                    : 'Adjust filters or wait for new logs to arrive'
+                    ? 'Adjust filters or widen the time range to see more stored records.'
+                    : 'Waiting for new log records matching the active filters.'
                 }
-                variant="info"
-                showIcon
-                style={{ border: 'none' }}
               />
             ) : groupBy === 'none' ? (
-              <div style={{ maxHeight: 640, overflow: 'auto' }}>
+              <div className={styles.logScroll}>
                 <UIList
                   split={false}
                   dataSource={filteredLogs}
                   renderItem={(log, index) => (
                     <UIListItem style={{ padding: 0, display: 'block' }}>
-                      <LogRow key={`${log.time}-${index}`} log={log} />
+                      <LogRow
+                        key={log.id ?? `${log.time}-${index}`}
+                        log={log}
+                        onInspect={setInspectedLog}
+                      />
                     </UIListItem>
                   )}
                   pagination={
@@ -658,24 +770,48 @@ export function LogsPage() {
                           },
                         }
                       : filteredLogs.length > 50
-                      ? {
-                          pageSize: 50,
-                          showSizeChanger: true,
-                          showTotal: (total: number) => `Total ${total} logs`,
-                          pageSizeOptions: ['25', '50', '100', '200'],
-                        }
-                      : false
+                        ? {
+                            pageSize: 50,
+                            showSizeChanger: true,
+                            showTotal: (total: number) => `Total ${total} logs`,
+                            pageSizeOptions: ['25', '50', '100', '200'],
+                          }
+                        : false
                   }
                 />
               </div>
             ) : (
-              renderGroupedLogs()
+              <UIAccordion
+                ghost
+                items={Array.from(groupedLogs?.entries() ?? []).map(([key, groupLogs]) => ({
+                  key,
+                  label: `${key} (${groupLogs.length} logs)`,
+                  children: (
+                    <div>
+                      {groupLogs.map((log, index) => (
+                        <LogRow
+                          key={log.id ?? `${log.time}-${index}`}
+                          log={log}
+                          onInspect={setInspectedLog}
+                        />
+                      ))}
+                    </div>
+                  ),
+                }))}
+              />
             )}
           </div>
-        </div>
       </div>
 
-      {/* AI Summarize Modal */}
+      <LogInspectorDrawer
+        log={inspectedLog}
+        open={Boolean(inspectedLog)}
+        source={sources.observability}
+        onClose={() => setInspectedLog(null)}
+        onSelectLog={setInspectedLog}
+        onApplyFilter={handleApplyInspectorFilter}
+      />
+
       <UIModal
         title={
           <UISpace>
@@ -703,51 +839,33 @@ export function LogsPage() {
         ]}
       >
         <UISpace direction="vertical" style={{ width: '100%' }} size="large">
-          {/* Data Preview */}
           <UICard size="small" style={{ backgroundColor: 'var(--bg-tertiary)' }}>
             <UIRow gutter={16}>
               <UICol span={6}>
                 <UITypographyText type="secondary">Logs to analyze:</UITypographyText>
-                <div>
-                  <UITypographyText strong>{filteredLogs.length}</UITypographyText>
-                </div>
+                <div><UITypographyText strong>{filteredLogs.length}</UITypographyText></div>
               </UICol>
               <UICol span={6}>
                 <UITypographyText type="secondary">Errors:</UITypographyText>
-                <div>
-                  <UITypographyText type="danger" strong>
-                    {stats.errorCount}
-                  </UITypographyText>
-                </div>
+                <div><UITypographyText type="danger" strong>{stats.errorCount}</UITypographyText></div>
               </UICol>
               <UICol span={6}>
                 <UITypographyText type="secondary">Warnings:</UITypographyText>
-                <div>
-                  <UITypographyText type="warning" strong>
-                    {stats.warningCount}
-                  </UITypographyText>
-                </div>
+                <div><UITypographyText type="warning" strong>{stats.warningCount}</UITypographyText></div>
               </UICol>
               <UICol span={6}>
                 <UITypographyText type="secondary">Time range:</UITypographyText>
-                <div>
-                  <UITypographyText strong>{TIME_RANGES[timeRange as keyof typeof TIME_RANGES]?.label}</UITypographyText>
-                </div>
+                <div><UITypographyText strong>{TIME_RANGES[timeRange as keyof typeof TIME_RANGES]?.label ?? timeRange}</UITypographyText></div>
               </UICol>
             </UIRow>
           </UICard>
 
-          {/* Quick Templates */}
           <div>
             <UITypographyText strong>Quick Questions:</UITypographyText>
             <div style={{ marginTop: 8 }}>
               <UISpace wrap>
                 {QUESTION_TEMPLATES.map((template) => (
-                  <UIButton
-                    key={template.label}
-                    size="small"
-                    onClick={() => setCustomQuestion(template.value)}
-                  >
+                  <UIButton key={template.label} size="small" onClick={() => setCustomQuestion(template.value)}>
                     {template.label}
                   </UIButton>
                 ))}
@@ -757,7 +875,6 @@ export function LogsPage() {
 
           <UIDivider style={{ margin: '8px 0' }} />
 
-          {/* Custom Question */}
           <div>
             <UITypographyText strong>Your Question:</UITypographyText>
             <UIInputTextArea
@@ -769,56 +886,29 @@ export function LogsPage() {
             />
           </div>
 
-          {/* Context Options */}
           <div>
             <UITypographyText strong>Include in context:</UITypographyText>
             <div style={{ marginTop: 8 }}>
               <UISpace direction="vertical">
-                <UICheckbox
-                  checked={includeContext.errors}
-                  onChange={(checked) =>
-                    setIncludeContext({ ...includeContext, errors: checked })
-                  }
-                >
+                <UICheckbox checked={includeContext.errors} onChange={(checked) => setIncludeContext({ ...includeContext, errors: checked })}>
                   Error messages and stack traces
                 </UICheckbox>
-                <UICheckbox
-                  checked={includeContext.warnings}
-                  onChange={(checked) =>
-                    setIncludeContext({ ...includeContext, warnings: checked })
-                  }
-                >
+                <UICheckbox checked={includeContext.warnings} onChange={(checked) => setIncludeContext({ ...includeContext, warnings: checked })}>
                   Warning messages
                 </UICheckbox>
-                <UICheckbox
-                  checked={includeContext.info}
-                  onChange={(checked) =>
-                    setIncludeContext({ ...includeContext, info: checked })
-                  }
-                >
+                <UICheckbox checked={includeContext.info} onChange={(checked) => setIncludeContext({ ...includeContext, info: checked })}>
                   Info-level logs
                 </UICheckbox>
-                <UICheckbox
-                  checked={includeContext.metadata}
-                  onChange={(checked) =>
-                    setIncludeContext({ ...includeContext, metadata: checked })
-                  }
-                >
+                <UICheckbox checked={includeContext.metadata} onChange={(checked) => setIncludeContext({ ...includeContext, metadata: checked })}>
                   Metadata (traceId, executionId, etc.)
                 </UICheckbox>
-                <UICheckbox
-                  checked={includeContext.stackTraces}
-                  onChange={(checked) =>
-                    setIncludeContext({ ...includeContext, stackTraces: checked })
-                  }
-                >
+                <UICheckbox checked={includeContext.stackTraces} onChange={(checked) => setIncludeContext({ ...includeContext, stackTraces: checked })}>
                   Full stack traces
                 </UICheckbox>
               </UISpace>
             </div>
           </div>
 
-          {/* Summary Result */}
           {summarizing && (
             <div style={{ textAlign: 'center', padding: '24px 0' }}>
               <UISpin tip="Analyzing logs with AI..." size="large" />
@@ -827,16 +917,7 @@ export function LogsPage() {
 
           {summaryResult && !summarizing && (
             <UISpace direction="vertical" size="middle" style={{ width: '100%', marginTop: 16 }}>
-              {/* Statistics Card */}
-              <UICard
-                title={
-                  <UISpace>
-                    <UIIcon name="InfoCircleOutlined" />
-                    <span>Statistics</span>
-                  </UISpace>
-                }
-                size="small"
-              >
+              <UICard title="Statistics" size="small">
                 <UIDescriptions column={2} size="small">
                   <UIDescriptionsItem label="Total Logs">{summaryResult.summary.total}</UIDescriptionsItem>
                   <UIDescriptionsItem label="Time Range">
@@ -845,101 +926,18 @@ export function LogsPage() {
                       : 'All time'}
                   </UIDescriptionsItem>
                 </UIDescriptions>
-
-                {/* Level breakdown */}
-                {summaryResult.summary.stats?.byLevel && Object.keys(summaryResult.summary.stats.byLevel).length > 0 && (
-                  <>
-                    <UIDivider style={{ margin: '12px 0' }} />
-                    <UITypographyText strong>By Level:</UITypographyText>
-                    <div style={{ marginTop: 8 }}>
-                      <UISpace wrap>
-                        {Object.entries(summaryResult.summary.stats.byLevel).map(([level, count]) => (
-                          <UITag key={level} color={
-                            level === 'error' ? 'red' :
-                            level === 'warn' ? 'orange' :
-                            level === 'info' ? 'blue' :
-                            'default'
-                          }>
-                            {level}: {count}
-                          </UITag>
-                        ))}
-                      </UISpace>
-                    </div>
-                  </>
-                )}
-
-                {/* Plugin breakdown */}
-                {summaryResult.summary.stats?.byPlugin && Object.keys(summaryResult.summary.stats.byPlugin).length > 0 && (
-                  <>
-                    <UIDivider style={{ margin: '12px 0' }} />
-                    <UITypographyText strong>By Plugin (Top 5):</UITypographyText>
-                    <div style={{ marginTop: 8 }}>
-                      <UISpace wrap>
-                        {Object.entries(summaryResult.summary.stats.byPlugin)
-                          .sort((a: any, b: any) => b[1] - a[1])
-                          .slice(0, 5)
-                          .map(([plugin, count]) => (
-                            <UITag key={plugin}>{plugin}: {count}</UITag>
-                          ))}
-                      </UISpace>
-                    </div>
-                  </>
-                )}
               </UICard>
-
-              {/* Top Errors Card */}
-              {summaryResult.summary.stats?.topErrors && summaryResult.summary.stats.topErrors.length > 0 && (
-                <UICard
-                  title={
-                    <UISpace>
-                      <UIIcon name="BugOutlined" />
-                      <span>Top Errors</span>
-                    </UISpace>
-                  }
-                  size="small"
-                >
-                  <UIList
-                    size="small"
-                    dataSource={summaryResult.summary.stats.topErrors.slice(0, 5)}
-                    renderItem={(err: any, idx: number) => (
-                      <UIListItem>
-                        <UITypographyText>
-                          <UITypographyText type="secondary">{idx + 1}.</UITypographyText>{' '}
-                          <UITypographyText code>{err.message}</UITypographyText>{' '}
-                          <UITypographyText type="secondary">({err.count} times)</UITypographyText>
-                        </UITypographyText>
-                      </UIListItem>
-                    )}
-                  />
-                </UICard>
-              )}
-
-              {/* AI Analysis Card */}
               {summaryResult.aiSummary && (
                 <UIAlert
                   variant="info"
                   showIcon
                   icon={<UIIcon name="RobotOutlined" />}
                   message="AI Analysis"
-                  description={
-                    <UISpace direction="vertical" size="small" style={{ width: '100%' }}>
-                      {summaryResult.aiSummary.split('\n\n').map((paragraph, idx) => (
-                        <UITypographyParagraph key={idx} style={{ marginBottom: 0 }}>
-                          {paragraph}
-                        </UITypographyParagraph>
-                      ))}
-                    </UISpace>
-                  }
+                  description={summaryResult.aiSummary}
                 />
               )}
-
-              {/* Info message if AI not available */}
               {!summaryResult.aiSummary && summaryResult.message && (
-                <UIAlert
-                  message={summaryResult.message}
-                  variant="info"
-                  showIcon
-                />
+                <UIAlert message={summaryResult.message} variant="info" showIcon />
               )}
             </UISpace>
           )}

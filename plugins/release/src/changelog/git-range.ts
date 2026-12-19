@@ -3,6 +3,8 @@
  */
 
 import { simpleGit } from 'simple-git';
+import semver from 'semver';
+import { isStableFlowTag } from '../core/tag';
 import type { GitRange } from './types';
 
 /**
@@ -55,8 +57,19 @@ async function findFirstCommit(git: ReturnType<typeof simpleGit>): Promise<strin
   }
 }
 
+function isStableTag(tag: string, tagGlob?: string): boolean {
+  if (tagGlob) {
+    return isStableFlowTag('', tag, tagGlob.replace('*', '{version}'));
+  }
+  const version = /(?:^|[-v@/])(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/.exec(tag)?.[1];
+  if (!version) {
+    return true;
+  }
+  return Boolean(semver.valid(version) && !semver.prerelease(version));
+}
+
 /**
- * Find last release tag
+ * Find last stable release tag reachable from HEAD
  */
 export async function findLastTag(
   git: ReturnType<typeof simpleGit>,
@@ -67,18 +80,32 @@ export async function findLastTag(
     // `git describe` finds the nearest tag reachable from HEAD. Unlike a
     // lexical sort of `git tag`, this neither crosses into another flow nor
     // picks an old tag merely because its name sorts later.
-    const args = ['describe', '--tags', '--abbrev=0'];
-    if (tagGlob) { args.push('--match', tagGlob); }
-    args.push('HEAD');
-    const recentTag = (await git.raw(args)).trim();
+    const excludes = tagGlob && /(?:^|[^*])v\*$/.test(tagGlob) ? [`${tagGlob}-*`] : [];
+    const seen = new Set<string>();
 
-    if (!recentTag) { return null; }
-    if (!requireSigned) { return recentTag; }
+    while (true) {
+      const args = ['describe', '--tags', '--abbrev=0'];
+      if (tagGlob) { args.push('--match', tagGlob); }
+      for (const pattern of excludes) { args.push('--exclude', pattern); }
+      args.push('HEAD');
 
-    const signed = await filterSignedTags(git, [recentTag]);
-    return signed[0] ?? null;
+      const recentTag = (await git.raw(args)).trim();
+      if (!recentTag || seen.has(recentTag)) { return null; }
+      seen.add(recentTag);
+
+      if (!isStableTag(recentTag, tagGlob)) {
+        excludes.push(recentTag);
+        continue;
+      }
+
+      if (!requireSigned) { return recentTag; }
+
+      const signed = await filterSignedTags(git, [recentTag]);
+      if (signed[0]) { return signed[0]; }
+      excludes.push(recentTag);
+    }
   } catch (error) {
-    // No tags or error, return null
+    // No matching stable tags or error, return null
     return null;
   }
 }

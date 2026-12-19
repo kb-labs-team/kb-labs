@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 function generatedPackageManifests(directory) {
@@ -41,7 +41,7 @@ const value = (name) => {
   const index = args.indexOf(name);
   return index >= 0 ? args[index + 1] : undefined;
 };
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (process.argv[1] && basename(resolve(process.argv[1])) === 'release-index-package-stage.mjs' && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const packagesDirectory = value('--packages-dir');
   const outputDirectory = value('--output-dir');
   if (!packagesDirectory || !outputDirectory) throw new Error('--packages-dir and --output-dir are required');

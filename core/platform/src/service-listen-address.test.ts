@@ -409,4 +409,47 @@ describe('resolveServiceListenAddress', () => {
       message: expect.stringContaining('GATEWAY_PORT'),
     });
   });
+
+  // case: S-005.2, S-005.3
+  it('falls back to configured Gateway address for a client-profile receipt without hostHealthUrl', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'kb-gateway-client-'));
+    try {
+      await mkdir(path.join(root, '.kb', 'v2'), { recursive: true });
+      await writeFile(path.join(root, '.kb', 'v2', 'receipt.json'), JSON.stringify({
+        installationId: 'client-root',
+        plan: { serviceGraph: { profile: 'client' } },
+      }));
+
+      await expect(resolveCliGatewayAddress(root, { gatewayPort: '4321', netOffset: 0 }))
+        .resolves.toEqual({ gatewayUrl: 'http://127.0.0.1:4321', platformRoot: root });
+      await expect(resolveCliGatewayTarget(root, { gatewayPort: '4321', netOffset: 0 }))
+        .resolves.toEqual({ gatewayUrl: 'http://127.0.0.1:4321', platformRoot: root });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-005.2, S-005.3
+  it('still rejects a client-profile receipt without installationId and a non-client receipt without hostHealthUrl', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'kb-gateway-client-invalid-'));
+    try {
+      await mkdir(path.join(root, '.kb', 'v2'), { recursive: true });
+      await writeFile(path.join(root, '.kb', 'v2', 'receipt.json'), JSON.stringify({
+        plan: { serviceGraph: { profile: 'client' } },
+      }));
+      await expect(resolveCliGatewayAddress(root, { netOffset: 0 })).rejects.toMatchObject({
+        envelope: { code: 'KB_INSTALL_RECEIPT_UNAVAILABLE' },
+      });
+
+      await writeFile(path.join(root, '.kb', 'v2', 'receipt.json'), JSON.stringify({
+        installationId: 'full-root',
+        plan: { serviceGraph: { profile: 'full' } },
+      }));
+      await expect(resolveCliGatewayAddress(root, { netOffset: 0 })).rejects.toMatchObject({
+        envelope: { code: 'KB_INSTALL_RECEIPT_UNAVAILABLE' },
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

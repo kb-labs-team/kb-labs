@@ -45,6 +45,8 @@ export interface Command {
   scope: CommandScope;
   /** Public access is explicit; system commands otherwise require a user session. */
   authProtection?: 'public' | 'session';
+  /** Skip adapter initialization when running this command. */
+  skipAdapterInitialization?: boolean;
   /** Registry test fixture for the command's safe JSON success path. */
   jsonTest: SystemCommandJsonTest;
   describe: string;
@@ -170,6 +172,8 @@ export interface SystemCommandConfig<
   scope: CommandScope;
   /** Public access is explicit; system commands otherwise require a user session. */
   authProtection?: 'public' | 'session';
+  /** Skip adapter initialization when running this command. */
+  skipAdapterInitialization?: boolean;
   /** Registry test fixture or explicit reason this command has no safe valid path. */
   jsonTest: SystemCommandJsonTest;
   /** Command description (required for system commands) */
@@ -324,13 +328,14 @@ export function defineSystemCommand<
 >(
   config: SystemCommandConfig<TFlags, TResult, TArgv>
 ): Command {
-  const { name, scope, authProtection, jsonTest, description, longDescription, category, aliases, examples, flags, handler, formatter } = config;
+  const { name, scope, authProtection, skipAdapterInitialization, jsonTest, description, longDescription, category, aliases, examples, flags, handler, formatter } = config;
 
   // Return command with direct handler (no wrapping needed - system commands don't use V3 defineCommand)
   return {
     name,
     scope,
     authProtection,
+    skipAdapterInitialization,
     jsonTest,
     describe: description,
     longDescription,

@@ -13,8 +13,8 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
-from invocations import (catalogued_error_hint, invocation_context, read_ux_cli_result, run_command,
-                         store_report_secret)
+from invocations import (catalogued_error_hint, decode_ux_success_result, invocation_context,
+                         read_ux_cli_result, run_command, store_report_secret)
 from kb_invocation import kb_command, kb_login_shell
 from journey_resources import read_installed_platform_resource
 from journey_values import journey_value
@@ -412,18 +412,14 @@ def opaque_host_credential_mcp_rejection(project_id: str, cleanup_token: str) ->
         namespace_id = profile.get("tenantId") if isinstance(profile, dict) else None
         if profile_status != 200 or not isinstance(namespace_id, str) or not namespace_id:
             return f"authenticated Gateway profile did not provide a tenantId (HTTP {profile_status})"
-        status, raw, _ = gateway_request(
+        status, registration, _ = gateway_request(
             "/hosts/register", method="POST",
             payload={"name": "journey-mcp-opaque-auth", "namespaceId": namespace_id,
                      "capabilities": [], "workspacePaths": []},
-            response_kind="raw", step="register disposable MCP auth host",
+            step="register disposable MCP auth host",
         )
         if status != 201:
             return f"host registration returned HTTP {status}, expected HTTP 201"
-        try:
-            registration = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            return f"host registration returned invalid JSON: {error}"
         host_id = registration.get("hostId") if isinstance(registration, dict) else None
         token = registration.get("machineToken") if isinstance(registration, dict) else None
         if not isinstance(host_id, str) or not isinstance(token, str):
@@ -702,11 +698,13 @@ def secured_project_catalog_isolation(project_a: str, project_b: str, token: str
         if project_id == project_a:
             if commit_tool("commit plan apply") not in names:
                 return "Project A's authenticated catalog omitted its project-only Commit tool"
-            if "kb-labs-review__review_run" in names:
-                return "Project A's authenticated catalog included Project B's Review tool"
-        else:
             if "kb-labs-review__review_run" not in names:
-                return "Project B's authenticated catalog omitted its project-only Review tool"
+                return "Project A's authenticated catalog omitted its project-only Review tool"
+        else:
+            if not names:
+                return "Project B's authenticated catalog was empty"
+            if "kb-labs-review__review_run" in names:
+                return "Project B's authenticated catalog included Project A's Review tool"
             if commit_tool("commit plan apply") in names:
                 return "Project B's authenticated catalog included Project A's Commit tool"
     return None
@@ -767,14 +765,74 @@ def commit_tool_schema(project_id: str, token: str) -> str | None:
     return None
 
 
-def apply_commit_plan(project_id: str, token: str, project_root: str) -> str | None:
+def _read_fixture_handoff() -> tuple[Path | None, dict]:
     fixture_path = journey_value("KB_JOURNEY_PROJECT_FIXTURES_FILE", "")
-    preparation_result = None
-    if fixture_path and Path(fixture_path).is_file():
-        handoff = json.loads(Path(fixture_path).read_text(encoding="utf-8"))
-        preparation_result = handoff.get("commitPlanPreparationResult")
+    if not fixture_path:
+        return None, {}
+    path = Path(fixture_path)
+    if not path.is_file():
+        return path, {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return path, data if isinstance(data, dict) else {}
+
+
+def _recreate_commit_plan(project_root: str) -> dict:
+    """Stage a small tracked change in Project A and create a fresh Commit plan."""
+    root = Path(project_root)
+    marker = root / "journey-mcp-plan-fixture.md"
+    marker.write_text(f"MCP commit plan parity fixture {uuid.uuid4().hex}\n", encoding="utf-8")
+    git_add = run_command(["git", "-C", str(root), "add", marker.name], env=os.environ, timeout=30)
+    if git_add.returncode != 0:
+        raise RuntimeError(f"could not stage Commit plan parity fixture: {git_add.stderr or git_add.stdout}")
+    command = kb_command(["commit", "plan", "create", "--scope", "root", "--json"])
+    generated = run_command(command, cwd=str(root), env=os.environ, timeout=300)
+    if generated.returncode != 0:
+        raise RuntimeError(
+            f"could not recreate Commit plan (exit {generated.returncode}): "
+            f"{generated.stderr or generated.stdout}"
+        )
+    result = decode_ux_success_result(read_ux_cli_result(generated))
+    plan = result.get("plan") if isinstance(result, dict) else None
+    plan_path = result.get("planPath") if isinstance(result, dict) else None
+    commits = plan.get("commits") if isinstance(plan, dict) else None
+    if (not isinstance(plan_path, str) or not Path(plan_path).is_absolute()
+            or not isinstance(commits, list) or not commits
+            or not isinstance(commits[0], dict) or not isinstance(commits[0].get("id"), str)):
+        raise RuntimeError("recreated Commit plan did not return a valid planPath and commit id")
+    preparation_result = {"path": plan_path, "planId": commits[0]["id"], "totalCommits": len(commits)}
+    handoff_path, handoff = _read_fixture_handoff()
+    if handoff_path is not None and handoff:
+        handoff["commitPlanPreparationResult"] = preparation_result
+        handoff_path.write_text(json.dumps(handoff), encoding="utf-8")
+    return preparation_result
+
+
+def _parse_plan_show_payload(plan_show) -> dict | None:
+    if plan_show.returncode != 0 or not plan_show.stdout.strip():
+        return None
+    try:
+        parsed = json.loads(plan_show.stdout)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict) or parsed.get("ok") is not True:
+        return None
+    data = parsed.get("data")
+    return data if isinstance(data, dict) else None
+
+
+def apply_commit_plan(project_id: str, token: str, project_root: str) -> str | None:
+    _, handoff = _read_fixture_handoff()
+    preparation_result = handoff.get("commitPlanPreparationResult")
     plan_show = run_command(["kb", "commit", "plan", "show", "--json"],
                             cwd=project_root, env=os.environ, timeout=30)
+    plan_data = _parse_plan_show_payload(plan_show)
+    if plan_data is not None and not plan_data.get("hasPlan"):
+        try:
+            preparation_result = _recreate_commit_plan(project_root)
+        except (OSError, ValueError, RuntimeError) as error:
+            return f"failed to recreate Commit plan before MCP apply: {error}"
+        plan_show = run_command(["kb", "commit", "plan", "show", "--json"],
+                                cwd=project_root, env=os.environ, timeout=30)
     status, body = mcp_call(project_id, 1402, commit_tool("commit plan apply"), {}, token)
     if status != 200:
         return f"commit plan apply returned HTTP {status}"
@@ -816,16 +874,29 @@ def cli_mcp_read_parity(project_id: str, token: str, project_root: str) -> str |
     if not isinstance(cli_result, dict) or cli_result.get("ok") is not True or not cli_result.get("data"):
         return "CLI commit plan show did not return a successful non-empty result envelope"
     cli_data = cli_result["data"]
+    if isinstance(cli_data, dict) and not cli_data.get("hasPlan"):
+        try:
+            _recreate_commit_plan(project_root)
+        except (OSError, ValueError, RuntimeError) as error:
+            return f"failed to recreate Commit plan before CLI/MCP parity check: {error}"
+        cli = run_command(["kb", "commit", "plan", "show", "--json"],
+                          cwd=project_root, env=os.environ, timeout=30)
+        if cli.returncode != 0 or not cli.stdout.strip():
+            return f"CLI commit plan show after recreate returned exit {cli.returncode} without JSON output: {cli.stderr[:1000]}"
+        try:
+            cli_result = json.loads(cli.stdout)
+        except json.JSONDecodeError as error:
+            return f"CLI commit plan show after recreate did not return JSON: {error}"
+        if not isinstance(cli_result, dict) or cli_result.get("ok") is not True or not cli_result.get("data"):
+            return "CLI commit plan show after recreate did not return a successful non-empty result envelope"
+        cli_data = cli_result["data"]
     if not isinstance(cli_data, dict) or cli_data.get("hasPlan") is not True:
         return "CLI commit plan show did not report the prepared plan as present"
     prepared_plan = cli_data.get("plan")
     if not isinstance(prepared_plan, dict):
         return "CLI commit plan show did not return the prepared plan"
-    fixture_path = journey_value("KB_JOURNEY_PROJECT_FIXTURES_FILE", "")
-    preparation_result = None
-    if fixture_path and Path(fixture_path).is_file():
-        handoff = json.loads(Path(fixture_path).read_text(encoding="utf-8"))
-        preparation_result = handoff.get("commitPlanPreparationResult")
+    _, handoff = _read_fixture_handoff()
+    preparation_result = handoff.get("commitPlanPreparationResult")
     if not isinstance(preparation_result, dict):
         return "project fixture handoff did not identify the prepared commit plan"
     prepared_ids = [item.get("id") for item in prepared_plan.get("commits", []) if isinstance(item, dict)]
@@ -1013,6 +1084,26 @@ def project_runtime_mcp_without_workflow() -> str | None:
     return None
 
 
+def _unwrap_mcp_tool_data(structured: dict[str, object]) -> object:
+    """Unwrap an MCP UX envelope whose data payload may be a nested JSON string or dict."""
+    current: object = structured
+    for _ in range(4):
+        if isinstance(current, str):
+            try:
+                current = json.loads(current)
+            except ValueError:
+                return current
+            continue
+        if isinstance(current, dict) and "result" in current:
+            current = current["result"]
+            continue
+        if isinstance(current, dict) and current.get("ok") is True and "data" in current:
+            current = current["data"]
+            continue
+        return current
+    return current
+
+
 def project_readonly_tool_isolation(project_a: str, project_b: str, token: str) -> str | None:
     """Read Project A's Commit plan, then verify the same read-only tool is absent from B (S-199.4)."""
     tool_name = commit_tool("commit plan show")
@@ -1032,7 +1123,32 @@ def project_readonly_tool_isolation(project_a: str, project_b: str, token: str) 
     structured_a = result_a.get("structuredContent")
     if not isinstance(structured_a, dict):
         return "Project A's read-only Commit plan tool returned no structured result"
-    result_data = structured_a.get("result", structured_a)
+    result_data = _unwrap_mcp_tool_data(structured_a)
+    if isinstance(result_data, dict) and not result_data.get("hasPlan"):
+        _, handoff = _read_fixture_handoff()
+        project_a_root = handoff.get("projectARoot")
+        if isinstance(project_a_root, str) and project_a_root:
+            try:
+                _recreate_commit_plan(project_a_root)
+            except (OSError, ValueError, RuntimeError) as error:
+                return f"failed to recreate Commit plan before read-only tool isolation check: {error}"
+            with invocation_context(step_id="mcp.project-readonly-tool"):
+                status_a, body_a, _ = _request(
+                    project_service_path(project_a, "mcp"), method="POST", token=token,
+                    step="project A read-only Commit tool call",
+                    accept="application/json, text/event-stream",
+                    payload={"jsonrpc": "2.0", "id": 1994, "method": "tools/call",
+                             "params": {"name": tool_name, "arguments": {"json": True}}},
+                )
+            if status_a != 200:
+                return f"Project A's read-only Commit plan tool returned HTTP {status_a}"
+            result_a = body_a.get("result") if isinstance(body_a, dict) else None
+            if not isinstance(result_a, dict) or result_a.get("isError") is True:
+                return "Project A's read-only Commit plan tool did not succeed"
+            structured_a = result_a.get("structuredContent")
+            if not isinstance(structured_a, dict):
+                return "Project A's read-only Commit plan tool returned no structured result"
+            result_data = _unwrap_mcp_tool_data(structured_a)
     if not isinstance(result_data, dict) or result_data.get("hasPlan") is not True:
         return "Project A's read-only Commit plan tool did not return its project plan"
 
@@ -1122,7 +1238,7 @@ def run_agent_session_steps(journey: Journey, project_id: str, token: str,
         with invocation_context(step_id="S-141.4"):
             status, body, _ = _ux_request(f"{base}/{missing_id}", token=token)
         rendered = json.dumps(body, ensure_ascii=False) if isinstance(body, (dict, list)) else str(body)
-        error = body.get("error") if isinstance(body, dict) else None
+        error = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else (body if isinstance(body, dict) else None)
         if (status != 404 or not isinstance(error, dict)
                 or error.get("code") != "KB_RUNTIME_RESOURCE_NOT_FOUND"
                 or error.get("details", {}).get("sessionId") != missing_id):
@@ -1139,7 +1255,7 @@ def run_agent_session_steps(journey: Journey, project_id: str, token: str,
                 base, method="POST", token=token,
                 payload={"agentId": "agent-does-not-exist", "task": "Summarize the project"},
             )
-        error = body.get("error") if isinstance(body, dict) else None
+        error = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else (body if isinstance(body, dict) else None)
         if (status != 404 or not isinstance(error, dict)
                 or error.get("code") != "KB_AGENT_NOT_FOUND"
                 or error.get("details", {}).get("agentId") != "agent-does-not-exist"):
@@ -1152,7 +1268,7 @@ def run_agent_session_steps(journey: Journey, project_id: str, token: str,
         path = project_service_path(project_id, "rest", "plugins/agents/unknown-route")
         with invocation_context(step_id="S-141.6"):
             status, body, _ = _ux_request(path, token=token)
-        error = body.get("error") if isinstance(body, dict) else None
+        error = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else (body if isinstance(body, dict) else None)
         if (status != 404 or not isinstance(error, dict)
                 or error.get("code") != "KB_RUNTIME_RESOURCE_NOT_FOUND"
                 or "@kb-labs/agents" not in str(error.get("message", ""))

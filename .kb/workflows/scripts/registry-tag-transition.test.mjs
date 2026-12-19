@@ -135,3 +135,47 @@ test('requiring readback rolls back a successful tag write that cannot be confir
   }), /not yet visible as 2\.0\.0/);
   assert.deepEqual(h.tags.get('@kb-labs/a'), { canary: '1.0.0', latest: '1.0.0' });
 });
+
+test('keeps polling past transient readback errors in recovery and visibility loops without rolling back', () => {
+  // Post-write visibility loop: transient 502 then success
+  const h1 = registryHarness({ '@kb-labs/a': { latest: '1.0.0' } });
+  let viewAfterWrite = 0;
+  const runNpm1 = (args, env) => {
+    if (args[0] === 'view' && h1.tags.get('@kb-labs/a')?.latest === '2.0.0') {
+      viewAfterWrite += 1;
+      if (viewAfterWrite === 1) throw new Error('HTTP 502 Bad Gateway');
+    }
+    return h1.runNpm(args, env);
+  };
+  const r1 = transitionRegistryTags({
+    artifacts: [{ name: '@kb-labs/a', version: '2.0.0' }],
+    registry, tag: 'latest', env: {}, runNpm: runNpm1, sleep: () => {}, requireVisible: true,
+  });
+  assert.deepEqual(r1, { moved: ['@kb-labs/a'] });
+  assert.equal(viewAfterWrite, 2);
+  assert.equal(h1.tags.get('@kb-labs/a').latest, '2.0.0');
+
+  // Recovery loop after lost add response: transient timeout then confirmed landed
+  const h2 = registryHarness({ '@kb-labs/a': { latest: '1.0.0' } });
+  let recoveryViews = 0;
+  let addFailedOnce = false;
+  const runNpm2 = (args, env) => {
+    if (args[0] === 'dist-tag' && args[1] === 'add' && !addFailedOnce) {
+      addFailedOnce = true;
+      h2.runNpm(args, env);
+      throw new Error('ETIMEDOUT waiting for response');
+    }
+    if (args[0] === 'view' && addFailedOnce && recoveryViews < 1) {
+      recoveryViews += 1;
+      throw new Error('E503 service unavailable');
+    }
+    return h2.runNpm(args, env);
+  };
+  const r2 = transitionRegistryTags({
+    artifacts: [{ name: '@kb-labs/a', version: '2.0.0' }],
+    registry, tag: 'latest', env: {}, runNpm: runNpm2, sleep: () => {}, requireVisible: true,
+  });
+  assert.deepEqual(r2, { moved: ['@kb-labs/a'] });
+  assert.equal(recoveryViews, 1);
+  assert.equal(h2.tags.get('@kb-labs/a').latest, '2.0.0');
+});

@@ -113,6 +113,32 @@ describe('HttpSseGatewayTransport project runtime execution', () => {
     })();
     await expect(execution).rejects.toMatchObject({ envelope: { code: 'KB_HOST_UNREACHABLE' } });
   });
+
+  // case: S-203.14
+  it('includes platformRoot and start hint when a configured platform Gateway is unreachable', async () => {
+    vi.spyOn(AuthSessionOwner.prototype, 'load').mockResolvedValue({
+      kind: 'session', gatewayUrl: 'https://gateway.test', accessToken: 'session-token',
+      refresh: vi.fn(), save: vi.fn(),
+    });
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('connection refused')));
+    const transport = new HttpSseGatewayTransport({
+      gatewayUrl: 'https://gateway.test',
+      credentialKind: 'session',
+      platformRoot: '/opt/kb',
+    });
+    const execution = (async () => {
+      for await (const event of transport.executeProject!('prj_fixture', {
+        requestId: 'req-host-down-hint', pluginId: '@kb-labs/fixture', commandPath: 'commit preview', input: { argv: [], flags: {} },
+      })) { void event; }
+    })();
+    await expect(execution).rejects.toMatchObject({
+      envelope: {
+        code: 'KB_HOST_UNREACHABLE',
+        details: { address: 'https://gateway.test', platformRoot: '/opt/kb' },
+        hint: 'Run "kb-create start --platform-root /opt/kb" and retry the command.',
+      },
+    });
+  });
   it('cancels project runtime execution by aborting the streamed project request', async () => {
     vi.spyOn(AuthSessionOwner.prototype, 'load').mockResolvedValue({
       kind: 'session', gatewayUrl: 'https://gateway.test', accessToken: 'session-token',

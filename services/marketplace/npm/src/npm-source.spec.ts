@@ -963,6 +963,102 @@ describe('NpmPackageSource', () => {
     }
   });
 
+  it('provisions isolated HOME and package-manager directories for bootstrap pnpm even when ambient HOME is unset', async () => {
+    const fixtureRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-isolated-home-'));
+    const registry = await createLocalRegistry(fixtureRoot);
+    const { root: temporaryRoot, home } = await createInstallRoot();
+    const root = await fs.realpath(temporaryRoot);
+    const artifactCacheRoot = path.join(home, 'store', 'artifacts');
+    const cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-sealed-home-'));
+    const packageId = '@kb-labs/offline-file-adapter';
+    const originalHome = process.env.HOME;
+    let registryClosed = false;
+    try {
+      await registry.publish(packageId);
+      const source = new NpmPackageSource({ registryUrl: registry.url, artifactCacheRoot });
+      const resolved = await source.resolve(`${packageId}@1.0.0`);
+      const archive = await fs.readFile(path.join(fixtureRoot, 'publish', `${packageId.replaceAll('/', '__')}-1.0.0.tgz`));
+      const sha256 = crypto.createHash('sha256').update(archive).digest('hex');
+      await source.verifyArtifact(resolved, sha256);
+
+      const offlinePackage = { ...resolved, downloadUrl: undefined };
+      const sealedArchive = Buffer.from('local sealed platform artifact');
+      const sealedSHA256 = crypto.createHash('sha256').update(sealedArchive).digest('hex');
+      const sealedDir = path.join(cacheRoot, 'packages');
+      await fs.mkdir(sealedDir, { recursive: true });
+      await fs.writeFile(path.join(sealedDir, `${sealedSHA256}.tgz`), sealedArchive);
+      await fs.mkdir(path.join(root, '.kb', 'v2'), { recursive: true });
+      await fs.symlink(cacheRoot, path.join(root, '.kb', 'v2', 'cache'), 'dir');
+      const canonicalArchive = path.join(await fs.realpath(cacheRoot), 'packages', `${sealedSHA256}.tgz`);
+      await fs.appendFile(path.join(root, 'pnpm-workspace.yaml'), `  "@kb-labs/platform-core": file:${canonicalArchive}\n`);
+
+      const realCorepackHome = getCorepackHome();
+      const pnpmScript = path.join(realCorepackHome, 'v1', 'pnpm', '11.4.0', 'bin', 'pnpm.cjs');
+      const packageManagerRoot = path.join(home, 'pm-state');
+      const isolatedCorepackHome = path.join(packageManagerRoot, 'corepack');
+      const pnpmCacheDir = path.join(packageManagerRoot, 'pnpm-cache');
+      await fs.mkdir(isolatedCorepackHome, { recursive: true });
+
+      const capturedEnvPath = path.join(home, 'captured-bootstrap-env.json');
+      const wrapper = path.join(home, 'pnpm-env-capture.cjs');
+      const expectedDirs = [
+        path.join(packageManagerRoot, 'home'),
+        pnpmCacheDir,
+        path.join(packageManagerRoot, 'npm-cache'),
+        path.join(packageManagerRoot, 'xdg-cache'),
+        path.join(packageManagerRoot, 'xdg-data'),
+        path.join(packageManagerRoot, 'xdg-state'),
+        path.join(packageManagerRoot, 'node-gyp'),
+      ];
+      await fs.writeFile(wrapper, [
+        "const fs = require('node:fs');",
+        "const { spawnSync } = require('node:child_process');",
+        `const expectedDirs = ${JSON.stringify(expectedDirs)};`,
+        'const dirExists = Object.fromEntries(expectedDirs.map((dir) => [dir, fs.existsSync(dir)]));',
+        `fs.writeFileSync(${JSON.stringify(capturedEnvPath)}, JSON.stringify({ HOME: process.env.HOME ?? null, dirExists }));`,
+        `const result = spawnSync(process.execPath, [${JSON.stringify(pnpmScript)}, ...process.argv.slice(2)], { stdio: 'inherit' });`,
+        'process.exit(result.status ?? 1);',
+      ].join('\n'));
+      const storeDir = path.join(packageManagerRoot, 'pnpm-store');
+      await isolatePnpmEnvironment(home, registry.url, storeDir);
+      await registry.close();
+      registryClosed = true;
+
+      delete process.env.HOME;
+      await source.install(offlinePackage, root, {
+        bootstrap: {
+          sha256,
+          platformRuntimeCacheRoot: path.join(root, '.kb', 'v2', 'cache'),
+          sealedArtifacts: [{ package: '@kb-labs/platform-core', version: '2.120.1', sha256: sealedSHA256 }],
+          platformRuntimeArtifacts: [],
+          pnpm: {
+            node: process.execPath,
+            script: wrapper,
+            corepackHome: isolatedCorepackHome,
+            offline: true,
+            cacheDir: pnpmCacheDir,
+            storeDir,
+          },
+        },
+      });
+
+      const captured = JSON.parse(await fs.readFile(capturedEnvPath, 'utf8')) as {
+        HOME: string | null;
+        dirExists: Record<string, boolean>;
+      };
+      expect(captured.HOME).toBe(path.join(packageManagerRoot, 'home'));
+      for (const dir of expectedDirs) {
+        expect(captured.dirExists[dir]).toBe(true);
+      }
+    } finally {
+      if (originalHome === undefined) { delete process.env.HOME; } else { process.env.HOME = originalHome; }
+      if (!registryClosed) { await registry.close(); }
+      await fs.rm(fixtureRoot, { recursive: true, force: true });
+      await fs.rm(root, { recursive: true, force: true });
+      await fs.rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
+
   it('validates explicit sealed pins from the staged plan without consulting a missing receipt', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-staged-pins-'));
     const cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-staged-cache-'));
@@ -1862,8 +1958,11 @@ describe('NpmPackageSource', () => {
       expect(error).toMatchObject({
         name: 'PlatformArtifactPinsError',
         code: 'KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING',
+        platformRoot: root,
+        packageId: '@kb-labs/adapters-analytics-file',
+        version: '2.120.1',
         message: "The installed platform is missing kb-create's sealed artifact overrides. No package was installed.",
-        hint: `Run "kb-create update --platform-root ${JSON.stringify(root)}" and retry "kb marketplace install @kb-labs/adapters-analytics-file@2.120.1 --scope platform".`,
+        hint: `Run "kb-create update --platform-root ${root}" and retry "kb marketplace install @kb-labs/adapters-analytics-file@2.120.1 --scope platform".`,
       });
       expect(await fs.readFile(workspaceFile, 'utf8')).toBe(original);
       expect(JSON.parse(await fs.readFile(packageFile, 'utf8')).dependencies).toEqual({});

@@ -262,8 +262,7 @@ class PlatformUpdateStepsTest(unittest.TestCase):
         elif args[1] == "restart":
             self.running_version = json.loads(self.receipt.read_text())["plan"]["serviceGraph"]["platformVersion"]
             self.pending_restart = None
-            stdout = json.dumps({"ok": True, "operation": "restart", "host": {"pid": 1234},
-                                 "runningVersion": self.running_version})
+            stdout = json.dumps({"ok": True, "operation": "restart", "host": {"pid": 1234}})
         elif args[1] == "doctor":
             pending = self.pending_restart if self.running_version != json.loads(self.receipt.read_text())["plan"]["serviceGraph"]["platformVersion"] else None
             if "--json" not in args:

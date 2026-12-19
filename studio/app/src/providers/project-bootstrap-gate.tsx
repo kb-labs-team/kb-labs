@@ -1,9 +1,10 @@
 import * as React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { UIButton } from '@kb-labs/studio-ui-kit';
+import { UIAuthShell, UIButton, UIErrorState, UISkeleton } from '@kb-labs/studio-ui-kit';
 import type { ProjectEntry } from '@kb-labs/core-contracts';
 import { useProjects } from '@kb-labs/studio-data-client';
 import { AddProjectModal } from '@/modules/projects/components/add-project-modal';
+import styles from '@/pages/account-pages.module.css';
 import { useDataSources } from './data-sources-provider';
 import { useProjectContext } from './project-context-provider';
 
@@ -35,23 +36,29 @@ export function ProjectBootstrapGate({ children }: { children: React.ReactNode }
 
   if (query.isLoading || (!hasLoadedRegistry && !query.isError)) {
     return (
-      <main data-testid="project-registry-loading" role="status" style={screenStyle}>
-        <p>Loading registered projects…</p>
-      </main>
+      <UIAuthShell testId="project-registry-loading" role="status" maxWidth={420}>
+        <p className={styles.loadingStatus}>Loading registered projects…</p>
+        <div style={{ marginTop: 16 }}>
+          <UISkeleton active lines={3} />
+        </div>
+      </UIAuthShell>
     );
   }
 
   if (query.isError && (!projects || projects.length === 0 || !selectedProjectIsValid)) {
     return (
-      <main style={screenStyle}>
-        <section style={cardStyle}>
-          <h1>Projects unavailable</h1>
-          <p>Studio could not load registered projects. Retry to try again.</p>
-          <UIButton variant="primary" loading={query.isFetching} onClick={() => void query.refetch()}>
-            Retry
-          </UIButton>
-        </section>
-      </main>
+      <UIAuthShell maxWidth={440}>
+        <UIErrorState
+          layout="panel"
+          title="Projects unavailable"
+          description="Studio could not load registered projects. Retry to try again."
+          action={(
+            <UIButton variant="primary" loading={query.isFetching} onClick={() => void query.refetch()}>
+              Retry
+            </UIButton>
+          )}
+        />
+      </UIAuthShell>
     );
   }
 
@@ -72,29 +79,14 @@ export function ProjectBootstrapGate({ children }: { children: React.ReactNode }
 
   if (!selectedProjectIsValid) {
     return (
-      <main data-testid="project-registry-loading" role="status" style={screenStyle}>
-        <p>Preparing your project…</p>
-      </main>
+      <UIAuthShell testId="project-registry-loading" role="status" maxWidth={420}>
+        <p className={styles.loadingStatus}>Preparing your project…</p>
+        <div style={{ marginTop: 16 }}>
+          <UISkeleton active lines={2} />
+        </div>
+      </UIAuthShell>
     );
   }
 
   return <>{children}</>;
 }
-
-const screenStyle: React.CSSProperties = {
-  minHeight: '100vh',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: 24,
-  background: 'var(--bg-primary)',
-};
-
-const cardStyle: React.CSSProperties = {
-  width: 'min(100%, 420px)',
-  padding: 32,
-  border: '1px solid var(--border-primary)',
-  borderRadius: 16,
-  background: 'var(--bg-primary)',
-  boxShadow: 'var(--shadow-elevated)',
-};

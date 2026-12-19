@@ -5,13 +5,21 @@
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { readPlatformReleaseConfig, releaseFlowRootPackages, shippedPlatformPackageSet } from './platform-release-config.mjs';
+import { readPlatformReleaseConfig, readWorkspaceAdapterPackages, releaseFlowRootPackages, shippedPlatformPackageSet } from './platform-release-config.mjs';
 import { computeMarketplaceArtifactClosure } from './marketplace-release-artifact.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const DEFAULT_CONFIG = `${repoRoot}tools/kb-create/config/platform-release.jsonc`;
 
 export function releaseFlowRoots({ configPath = DEFAULT_CONFIG, flow, workspacePackages }) {
+  if (flow === 'workspace-adapters') {
+    const workspaceConfigPath = `${repoRootFor(configPath)}.kb/kb.config.jsonc`;
+    const releaseAdapters = readPlatformReleaseConfig(configPath).marketplacePackages;
+    return [...new Set([
+      ...readWorkspaceAdapterPackages(workspaceConfigPath),
+      ...releaseAdapters,
+    ])].sort();
+  }
   const config = readPlatformReleaseConfig(configPath);
   const packageManifests = workspacePackages ?? discoverWorkspacePackages(repoRootFor(configPath));
   if (flow === 'platform') return [...shippedPlatformPackageSet(releaseFlowRootPackages(config), packageManifests)].sort();
@@ -19,7 +27,7 @@ export function releaseFlowRoots({ configPath = DEFAULT_CONFIG, flow, workspaceP
     ...config.marketplacePackages,
     ...config.marketplacePlugins,
   ]), packageManifests)].sort();
-  throw new Error(`release flow "${flow}" is not declared; declared flows: marketplace, platform`);
+  throw new Error(`release flow "${flow}" is not declared; declared flows: marketplace, platform, workspace-adapters`);
 }
 
 function repoRootFor(configPath) {
@@ -45,7 +53,7 @@ function discoverWorkspacePackages(repoRoot) {
 function main(argv) {
   const [flow, ...extra] = argv;
   if (!flow || extra.length > 0) {
-    process.stderr.write('usage: release-flow-roots.mjs <platform|marketplace>\n');
+    process.stderr.write('usage: release-flow-roots.mjs <platform|marketplace|workspace-adapters>\n');
     return 2;
   }
   try {

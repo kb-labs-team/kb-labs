@@ -114,13 +114,45 @@ export async function verifyRcEvidence(request, get) {
 
 }
 
+/** Fetch every page of a GitHub Actions list endpoint and fail closed on incomplete or inconsistent listings. */
+export async function fetchAllGitHubListPages(fetchPage, basePath, listKey) {
+  const items = [];
+  let totalCount;
+  for (let page = 1; ; page += 1) {
+    const separator = basePath.includes('?') ? '&' : '?';
+    const payload = await fetchPage(`${basePath}${separator}per_page=100&page=${page}`);
+    if (!Array.isArray(payload?.[listKey]) || !Number.isInteger(payload.total_count) || payload.total_count < 0) {
+      throw new Error(`Incomplete ${listKey} listing`);
+    }
+    if (totalCount === undefined) {
+      totalCount = payload.total_count;
+    } else if (payload.total_count !== totalCount) {
+      throw new Error(`Incomplete ${listKey} listing`);
+    }
+    items.push(...payload[listKey]);
+    if (items.length === totalCount) {
+      return { total_count: totalCount, [listKey]: items };
+    }
+    if (items.length > totalCount || payload[listKey].length === 0) {
+      throw new Error(`Incomplete ${listKey} listing`);
+    }
+  }
+}
+
 /** Adapter for authenticated, read-only GitHub API requests. */
 export function githubReader(request) {
   const base = `repos/${request.repository}`;
+  const fetchJson = path => JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] }));
   return async (key, sha) => {
     if (key === 'buildRecordZip') {
       if (!/^[1-9]\d*$/.test(sha ?? '')) throw new Error('Invalid build record ID');
-      return execFileSync('gh', ['api', `${base}/actions/artifacts/${sha}/zip`], { maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+      return execFileSync('gh', ['api', `${base}/actions/artifacts/${sha}/zip`], { maxBuffer: 1024 * 1024, timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] });
+    }
+    if (key === 'jobs') {
+      return fetchAllGitHubListPages(fetchJson, `${base}/actions/runs/${request.runId}/attempts/${request.attempt}/jobs`, 'jobs');
+    }
+    if (key === 'artifacts') {
+      return fetchAllGitHubListPages(fetchJson, `${base}/actions/runs/${request.runId}/artifacts`, 'artifacts');
     }
     const paths = {
       master: `${base}/branches/master`,
@@ -128,11 +160,9 @@ export function githubReader(request) {
       ref: `${base}/git/ref/tags/${encodeURIComponent(request.tag)}`,
       tag: `${base}/git/tags/${sha}`,
       run: `${base}/actions/runs/${request.runId}`,
-      jobs: `${base}/actions/runs/${request.runId}/attempts/${request.attempt}/jobs?per_page=100`,
-      artifacts: `${base}/actions/runs/${request.runId}/artifacts?per_page=100`,
     };
     if (!Object.hasOwn(paths, key)) throw new Error('Unknown GitHub evidence request');
-    return JSON.parse(execFileSync('gh', ['api', paths[key]], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+    return fetchJson(paths[key]);
   };
 }
 

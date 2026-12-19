@@ -1,6 +1,6 @@
 {
   "schema": "kb.create.release-index/v2",
-  "digest": "a337b69c8bacc3702d37b0ce05ac5f2085e0a503247caa0035ee58b2091fa260",
+  "digest": "17631102387a7e36f08d5741cb7df8400d7c9767da0a190db7cb1131a953c4a5",
   "channels": {
     "stable": "3.2.0"
   },
@@ -81,7 +81,7 @@
       "id": "platform",
       "version": "3.2.0",
       "package": "@kb/fixture-platform",
-      "sha256": "fixture-platform-sha256",
+      "sha256": "427352452cdf8d5dcf20512d0ef25c3685cb511a47d0c04bffa123552b7bc6f7",
       "tarball": "https://example.test/fixture-platform.tgz",
       "sdkRange": "\u003e=3.0.0 \u003c4.0.0",
       "profiles": {
@@ -157,12 +157,19 @@
         "command": "node_modules/.bin/kb-host",
         "healthUrl": "http://127.0.0.1:4000/health"
       },
+      "config": [
+        {
+          "id": "platform.adapterOptions",
+          "path": "/platform/adapterOptions",
+          "default": "{\"serviceTransport\":{\"services\":{\"gateway\":{\"url\":\"http://127.0.0.1:4000\"}}}}"
+        }
+      ],
       "binaries": [
         {
           "id": "kb-create",
           "os": "linux",
           "arch": "amd64",
-          "url": "https://example.test/kb-create",
+          "url": "https://example.test/v3.2.0/kb-create",
           "sha256": "fixture-binary-sha256",
           "filename": "kb-create"
         }
@@ -172,7 +179,7 @@
           "id": "fixture-adapter",
           "package": "@kb/fixture-adapter",
           "version": "1.0.0",
-          "sha256": "fixture-adapter"
+          "sha256": "dba25e06466685046172f0c2afc176629f4cc91a93ea0e130e01fdce48242576"
         }
       ]
     }
@@ -182,21 +189,21 @@
       "id": "sdk",
       "version": "3.0.0",
       "package": "@kb/fixture-sdk",
-      "sha256": "fixture-sdk-3.0.0",
+      "sha256": "2a10761eedcbb3c84697f2e50c0df91512e8a4df761094c390d13a52a76fb201",
       "tarball": "https://example.test/fixture-sdk-3.0.0.tgz"
     },
     {
       "id": "sdk",
       "version": "3.2.0",
       "package": "@kb/fixture-sdk",
-      "sha256": "fixture-sdk-3.2.0",
+      "sha256": "e2b12e4a2bf551420ca1d43f302d587cb7d584c9bba4b97a086ac00ecd04748c",
       "tarball": "https://example.test/fixture-sdk-3.2.0.tgz"
     },
     {
       "id": "sdk",
       "version": "4.0.0",
       "package": "@kb/fixture-sdk",
-      "sha256": "fixture-sdk-4.0.0",
+      "sha256": "4828cd9210388de0fc1c89dd21d06c1c10780074ef6ea3f21df782ec6f4fec51",
       "tarball": "https://example.test/fixture-sdk-4.0.0.tgz"
     }
   ],
@@ -205,7 +212,7 @@
       "id": "fixture-compat",
       "version": "1.0.0",
       "package": "@kb/fixture-compat",
-      "sha256": "fixture-compat",
+      "sha256": "6f948260a674dac801e398e9bc59edafc23772ff48743af5ca958066e8da3e73",
       "tarball": "https://example.test/fixture-compat-1.0.0.tgz",
       "platformRange": "\u003c3.2.0"
     },
@@ -213,7 +220,7 @@
       "id": "fixture-plugin",
       "version": "1.0.0",
       "package": "@kb/fixture-plugin",
-      "sha256": "fixture-plugin",
+      "sha256": "50ce5fc897143615a4b7243251f0bf767a0d3a3c6e926dffdcd55eaba361fd72",
       "tarball": "https://example.test/fixture-plugin-1.0.0.tgz",
       "platformRange": "\u003c3.2.0"
     },
@@ -221,7 +228,7 @@
       "id": "fixture-sdk-incompat",
       "version": "1.0.0",
       "package": "@kb/fixture-sdk-incompat",
-      "sha256": "fixture-sdk-incompat",
+      "sha256": "8ef043d12517697a19d2a84f9b972d96f729ff5d1085b2681c9365b9b5a778be",
       "tarball": "https://example.test/fixture-sdk-incompat-1.0.0.tgz",
       "platformRange": "\u003e=3.0.0",
       "sdkRange": "\u003c3.0.0"
@@ -232,12 +239,78 @@
       "id": "fixture-adapter",
       "version": "1.0.0",
       "package": "@kb/fixture-adapter",
-      "sha256": "fixture-adapter",
+      "sha256": "dba25e06466685046172f0c2afc176629f4cc91a93ea0e130e01fdce48242576",
       "tarball": "https://example.test/fixture-adapter-1.0.0.tgz",
       "platformRange": "\u003c3.2.0",
       "provides": [
         "fixtureCapability"
       ]
+    }
+  ],
+  "provenance": [
+    {
+      "sourceRevision": "installer-journey-fixture",
+      "integrity": "sha512-//l+YMlaZfaFzZlq+ThjnXPA6DINYaATttJh2DuA+qnFVqP++b1ah+wgzqHRtWw2pvK2uFLwD26R1694QBW/Bg==",
+      "distSha256": "d250a5d291d5cc5e8aa74411f08ead75e43726d947b2e7a10156fcd493a4a37a",
+      "contentScope": "dist",
+      "package": "@kb/fixture-adapter",
+      "version": "1.0.0"
+    },
+    {
+      "sourceRevision": "installer-journey-fixture",
+      "integrity": "sha512-wqT9BKZ8pPkagaImpPrRTfy+3h7uDpCdJHUilg0fkWrEP+2LZFzbLlOvVtKHk6jwqHYLIHnPmVT5pMj5pODWCw==",
+      "distSha256": "d250a5d291d5cc5e8aa74411f08ead75e43726d947b2e7a10156fcd493a4a37a",
+      "contentScope": "dist",
+      "package": "@kb/fixture-compat",
+      "version": "1.0.0"
+    },
+    {
+      "sourceRevision": "installer-journey-fixture",
+      "integrity": "sha512-aNBZjotIQIMLI06rGQXly9zlJsdtuXIu5Glc3vM+/mOasUukvU5JfQtzg24DxKKI0lwXJxL3IM+NMu54mjokFg==",
+      "distSha256": "d250a5d291d5cc5e8aa74411f08ead75e43726d947b2e7a10156fcd493a4a37a",
+      "contentScope": "dist",
+      "package": "@kb/fixture-platform",
+      "version": "3.2.0"
+    },
+    {
+      "sourceRevision": "installer-journey-fixture",
+      "integrity": "sha512-FejCMAYY21X1lOE2PiXfhBV4COkOb5/ltMF30Gk1CoxghOlcdnaYSQaND5bAvPy+mniE4cLTkOK4ahC5/NRlQA==",
+      "distSha256": "d250a5d291d5cc5e8aa74411f08ead75e43726d947b2e7a10156fcd493a4a37a",
+      "contentScope": "dist",
+      "package": "@kb/fixture-plugin",
+      "version": "1.0.0"
+    },
+    {
+      "sourceRevision": "installer-journey-fixture",
+      "integrity": "sha512-cy2NW2oBERPljUC7cfwghhzOohDKXZohkNgK3EXQwuY2TRyFtSb8vAbfD1n35kSIQyEayKoChTlODBYT09gKew==",
+      "distSha256": "d250a5d291d5cc5e8aa74411f08ead75e43726d947b2e7a10156fcd493a4a37a",
+      "contentScope": "dist",
+      "package": "@kb/fixture-sdk-incompat",
+      "version": "1.0.0"
+    },
+    {
+      "sourceRevision": "installer-journey-fixture",
+      "integrity": "sha512-2Iu9ilenY4MMREQQdhGTG1YEXSz7vehLXiehB+yAy6YCL6Faa4Ujc/L/Vw+xkiSlL6N6woscdu0V3mzOK05cTA==",
+      "distSha256": "d250a5d291d5cc5e8aa74411f08ead75e43726d947b2e7a10156fcd493a4a37a",
+      "contentScope": "dist",
+      "package": "@kb/fixture-sdk",
+      "version": "3.0.0"
+    },
+    {
+      "sourceRevision": "installer-journey-fixture",
+      "integrity": "sha512-lsO2MfcEfo7q4zBS82OdUtWfQOf7fW0uoC12PLLPn/1E2HMFsny5jvVTdW+K2+LvXchywnvNAvjSaK1r5IWlSQ==",
+      "distSha256": "d250a5d291d5cc5e8aa74411f08ead75e43726d947b2e7a10156fcd493a4a37a",
+      "contentScope": "dist",
+      "package": "@kb/fixture-sdk",
+      "version": "3.2.0"
+    },
+    {
+      "sourceRevision": "installer-journey-fixture",
+      "integrity": "sha512-JN4jRZDG8rH6CSVS1sJY42tsZ17nThewx5fwU8eQUjUTyFhNgiQdQIDC4EjWKggOQQ4/EaHzLxAZr25HnVI4vQ==",
+      "distSha256": "d250a5d291d5cc5e8aa74411f08ead75e43726d947b2e7a10156fcd493a4a37a",
+      "contentScope": "dist",
+      "package": "@kb/fixture-sdk",
+      "version": "4.0.0"
     }
   ]
 }

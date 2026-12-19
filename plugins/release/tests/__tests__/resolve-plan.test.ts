@@ -166,4 +166,42 @@ describe('resolvePlan', () => {
     expect(reason).toMatch(/channel "stable"/);
     expect(planRelease).toHaveBeenCalledWith(expect.objectContaining({ channel: 'canary' }));
   });
+
+  it('rejects a plan when requested targetVersion differs from the persisted targetVersion', async () => {
+    const pkgPath = await writePackage('pkg-a', '@kb-labs/a', '2.116.14');
+    await writePlan(makePlan(pkgPath, { targetVersion: '2.117.0' }));
+
+    const { source, reason } = await resolvePlan({
+      repoRoot, config: {}, flow: 'platform', targetVersion: '2.118.0', stage: 'pre-bump',
+    });
+
+    expect(source).toBe('computed');
+    expect(reason).toMatch(/targetVersion "2\.117\.0"/);
+    expect(planRelease).toHaveBeenCalledWith(expect.objectContaining({ targetVersion: '2.118.0' }));
+  });
+
+  it('rejects a plan when requested bumpOverride differs from the persisted requestedBump', async () => {
+    const pkgPath = await writePackage('pkg-a', '@kb-labs/a', '2.116.14');
+    await writePlan(makePlan(pkgPath, { requestedBump: 'patch' }));
+
+    const { source, reason } = await resolvePlan({
+      repoRoot, config: {}, flow: 'platform', bumpOverride: 'minor', stage: 'pre-bump',
+    });
+
+    expect(source).toBe('computed');
+    expect(reason).toMatch(/bump "patch"/);
+    expect(planRelease).toHaveBeenCalledWith(expect.objectContaining({ bumpOverride: 'minor' }));
+  });
+
+  it('reuses a plan when targetVersion and requestedBump match', async () => {
+    const pkgPath = await writePackage('pkg-a', '@kb-labs/a', '2.116.14');
+    await writePlan(makePlan(pkgPath, { targetVersion: '2.117.0', requestedBump: 'auto' }));
+
+    const { source } = await resolvePlan({
+      repoRoot, config: {}, flow: 'platform', targetVersion: '2.117.0', bumpOverride: 'auto', stage: 'pre-bump',
+    });
+
+    expect(source).toBe('artifact');
+    expect(planRelease).not.toHaveBeenCalled();
+  });
 });

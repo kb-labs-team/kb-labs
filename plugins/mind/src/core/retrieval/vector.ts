@@ -9,6 +9,14 @@ function isAdapterUnavailableError(error: unknown): error is Error {
   return error instanceof Error && error.name === 'AdapterUnavailableError';
 }
 
+function isAdapterCredentialsMissingError(error: unknown): error is Error {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  return error.name === 'AdapterCredentialsMissingError'
+    || (error as { code?: unknown }).code === 'KB_ADAPTER_CREDENTIALS_MISSING';
+}
+
 export async function vectorSearch(
   queryText: string,
   vectorStore: IVectorStore,
@@ -29,7 +37,7 @@ export async function vectorSearch(
   try {
     vector = await embed(queryText);
   } catch (err) {
-    if (isAdapterUnavailableError(err)) { throw err; }
+    if (isAdapterUnavailableError(err) || isAdapterCredentialsMissingError(err)) { throw err; }
     throw new Error(`mind: query embedding failed — ${err instanceof Error ? err.message : String(err)}`);
   }
   try {

@@ -8,6 +8,7 @@ from project_service_path import project_service_path
 
 import json
 import os
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -95,7 +96,8 @@ def run_analytics_steps(journey: Journey, *, token: str, project_id: str, projec
                         opener=urllib.request.urlopen) -> None:
     """Claim event persistence and project API isolation with explicit step IDs."""
     event_type = "case.analytics.persist"
-    source = "case-fixture"
+    source = "@kb-labs/e2e-analytics-emitter"
+    encoded_source = urllib.parse.quote(source, safe="")
     before = datetime.now(timezone.utc) - timedelta(seconds=2)
     project_a = project_root
     project_b = project_b_root
@@ -115,7 +117,7 @@ def run_analytics_steps(journey: Journey, *, token: str, project_id: str, projec
         else "fixture analytics plugin install and both project invocations must succeed; provide registered project roots"
     ), cases=["S-191.1"])
 
-    query_path = project_service_path(project_id, "rest", "analytics/events?type=" + event_type + "&source=" + source
+    query_path = project_service_path(project_id, "rest", "analytics/events?type=" + event_type + "&source=" + encoded_source
                   + "&from=" + before.isoformat() + "&to="
                   + (datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat())
     with invocation_context(step_id="S-191.2"):
@@ -178,7 +180,7 @@ def run_analytics_steps(journey: Journey, *, token: str, project_id: str, projec
     project_runs: list[object] = []
     for project_id in projects:
         with invocation_context(step_id="S-201.3"):
-            status, body = _request("GET", project_service_path(project_id, "rest", f"analytics/events?source={source}"),
+            status, body = _request("GET", project_service_path(project_id, "rest", f"analytics/events?source={encoded_source}"),
                                     token=token, opener=opener)
         with invocation_context(step_id="S-201.3"):
             run_status, runs = _request("GET", project_service_path(project_id, "workflow", "runs"),
@@ -187,10 +189,10 @@ def run_analytics_steps(journey: Journey, *, token: str, project_id: str, projec
         project_runs.append(runs if run_status == 200 else None)
     journey.step("project analytics API isolation", "analytics", lambda: (
         None if all(projects) and len(project_events) == 2 and all(runs is not None for runs in project_runs)
-        and all(any(event.get("projectId") == project_id for event in events)
-                for project_id, events in zip(projects, project_events))
-        and not any(event.get("projectId") == projects[1] for event in project_events[0])
-        and not any(event.get("projectId") == projects[0] for event in project_events[1])
+        and _marker_event(project_events[0], marker_a) is not None
+        and _marker_event(project_events[0], marker_b) is None
+        and _marker_event(project_events[1], marker_b) is not None
+        and _marker_event(project_events[1], marker_a) is None
         else "project analytics responses did not contain only their requested project's events"
     ), cases=["S-201.3"])
 

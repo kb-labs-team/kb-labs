@@ -136,7 +136,15 @@ export function registerEnvelopeMiddleware<Server extends FastifyInstance>(
         ...(safeResult.error.details ?? {}),
         ...(producerStack ? { producerStack } : {}),
       });
-      return JSON.stringify(safeResult);
+      const responseResult = typeof safeResult.error.cause === 'string' && /(?:^|\n)\s*at\s+|file:\/\//.test(safeResult.error.cause)
+        ? {
+            ...safeResult,
+            error: Object.fromEntries(
+              Object.entries(safeResult.error).filter(([key]) => key !== 'cause'),
+            ),
+          }
+        : safeResult;
+      return JSON.stringify(responseResult);
     }
 
     // Skip raw OpenAPI spec — marked by x-openapi-spec header set in shared-http

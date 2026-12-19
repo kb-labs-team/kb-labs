@@ -12,6 +12,16 @@ import type { CliFlagDecl } from './cli-schema.js';
 
 // ─── Studio V2 (Module Federation Pages) ───────────────────────────
 
+export {
+  STUDIO_NAVIGATION_SECTIONS,
+  normalizeStudioNavigationSection,
+} from './studio-navigation.js';
+export type {
+  StudioNavigationConfig,
+  StudioNavigationSection,
+} from './studio-navigation.js';
+import type { StudioNavigationConfig } from './studio-navigation.js';
+
 /**
  * Studio configuration for plugin UI pages.
  * Each page is a Module Federation remote React component.
@@ -26,6 +36,8 @@ export interface StudioConfig {
   pages: StudioPageEntry[];
   /** Navigation menu entries */
   menus?: StudioMenuEntry[];
+  /** Plugin-level navigation hint inside Studio Apps */
+  navigation?: StudioNavigationConfig;
   panel?: StudioPanelEntry;
 }
 

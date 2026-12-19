@@ -262,6 +262,62 @@ func TestSafeCaptureRedactsWholeSplitStreamsBeforeExposure(t *testing.T) {
 	}
 }
 
+func TestSafeCaptureRawJSONStdoutPreservesJSONAndRedactsExposure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture requires POSIX")
+	}
+	tool := filepath.Join(t.TempDir(), "json-tool")
+	const knownSecret = "known-json-secret"
+	const patternSecret = "pattern-json-secret"
+	payload := `{"ok":true,"data":{"token":"` + patternSecret + `","note":"TOKEN=` + patternSecret + `","extra":"` + knownSecret + `"}}`
+	script := "#!/bin/sh\nprintf '%s' '" + payload + "' >&1\nprintf '%s\\n' 'TOKEN=" + patternSecret + " " + knownSecret + "' >&2\nexit 17\n"
+	if err := os.WriteFile(tool, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr strings.Builder
+	result, err := Run(context.Background(), Invocation{
+		Tool: "fixture", Executable: tool, Operation: OperationPackageManager,
+		SafeCaptureOutput: true, RawJSONStdout: true, MaxCapturedOutputBytes: 64 * 1024,
+		Redactions: []string{knownSecret}, Stdout: &stdout, Stderr: &stderr,
+	})
+	var failure *CommandError
+	if !errors.As(err, &failure) || failure.ExitCode != 17 {
+		t.Fatalf("failure = %#v, want exit code 17", err)
+	}
+	if result.Stdout != payload {
+		t.Fatalf("RawJSONStdout altered stdout:\n got: %s\nwant: %s", result.Stdout, payload)
+	}
+	for label, value := range map[string]string{
+		"result stderr": result.Stderr, "caller stdout writer": stdout.String(), "caller stderr writer": stderr.String(),
+		"command error": err.Error(), "stdout tail": failure.StdoutTail, "stderr tail": failure.StderrTail,
+	} {
+		if strings.Contains(value, patternSecret) || strings.Contains(value, knownSecret) {
+			t.Fatalf("%s exposed secret: %q", label, value)
+		}
+	}
+}
+
+func TestSafeCaptureRawJSONStdoutDropsOversizedStream(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture requires POSIX")
+	}
+	tool := filepath.Join(t.TempDir(), "oversized-json-tool")
+	script := "#!/bin/sh\nprintf '%s' '{\"data\":\"" + strings.Repeat("a", 200) + "\"}' >&1\n"
+	if err := os.WriteFile(tool, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Run(context.Background(), Invocation{
+		Tool: "fixture", Executable: tool, Operation: OperationPackageManager,
+		SafeCaptureOutput: true, RawJSONStdout: true, MaxCapturedOutputBytes: 64,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !result.StdoutOmitted || !strings.Contains(result.Stdout, "omitted") {
+		t.Fatalf("expected oversized raw JSON stdout to be omitted, got %#v", result)
+	}
+}
+
 // case: S-285.18
 func TestSafeCaptureDropsWholeStreamWhenLimitIsExceeded(t *testing.T) {
 	if runtime.GOOS == "windows" {

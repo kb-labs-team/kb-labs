@@ -206,6 +206,16 @@ class DockerBuildInputsTest(unittest.TestCase):
             self.assertIn("docker compose exec -T platform test -f /tmp/kb-e2e-ready", content)
             self.assertIn("docker compose ps --all --status exited --quiet platform", content)
 
+    def test_e2e_platform_entrypoint_relies_on_marketplace_default_adapters(self):
+        entrypoint = (ROOT / "e2e" / "platform" / "entrypoint.sh").read_text()
+        self.assertNotIn("ADAPTERS=", entrypoint)
+        self.assertNotIn("--adapters", entrypoint)
+        self.assertNotIn("--plugins", entrypoint)
+
+    def test_e2e_platform_entrypoint_selects_full_optional_components(self):
+        entrypoint = (ROOT / "e2e" / "platform" / "entrypoint.sh").read_text()
+        self.assertIn("--components mcp,studio,workflow", entrypoint)
+
 
 if __name__ == "__main__":
     unittest.main()

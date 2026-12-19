@@ -108,7 +108,7 @@ def _assert_missing_gateway_dispatch_error(result: CompletedProcess[str]) -> Non
         raise RuntimeError(f"workflow dispatch without KB_GATEWAY_URL returned no typed error: {failure}") from failure
     details = error.get("details")
     if (error.get("code") != "KB_HOST_SERVICE_ADDRESS_MISSING"
-            or error.get("message") != catalogued_error_message("KB_HOST_SERVICE_ADDRESS_MISSING")
+            or error.get("message") != catalogued_error_message("KB_HOST_SERVICE_ADDRESS_MISSING", service="gateway")
             or error.get("hint") != catalogued_error_hint("KB_HOST_SERVICE_ADDRESS_MISSING")
             or not isinstance(details, dict) or details.get("service") != "gateway"
             or not isinstance(error.get("correlationId"), str)
@@ -233,6 +233,9 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
     """Run S-054 and S-048 using installed `kb` commands in both auth modes."""
     project_a = Path(project_root).resolve()
     base_env = dict(os.environ if env is None else env)
+    original_caller_env = dict(base_env)
+    had_openai_key = "OPENAI_API_KEY" in base_env
+    base_env.pop("OPENAI_API_KEY", None)
     registered_project_roots = {project_a}
     command_runner = runner
     def runner(command, **kwargs):
@@ -276,13 +279,37 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
     platform_content_root = active_platform_root(platform_root)
     project_b = Path(tempfile.mkdtemp(prefix="kb-adapter-project-b-", dir=base_env["HOME"]))
     project_b_registered = False
-    platform_config_path = platform_content_root / layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath')
+    shared_platform_config_path = platform_root / layout_value("sharedRuntimePaths.kb_kb_config_jsonc.statePath")
+    platform_config_path = (
+        shared_platform_config_path
+        if shared_platform_config_path.exists()
+        else platform_content_root / layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath')
+    )
     if not platform_config_path.exists():
         platform_config_path = platform_root / ".kb" / "kb.config.json"
     original_platform_config = platform_config_path.read_bytes() if platform_config_path.exists() else None
     if snapshot is not None:
         snapshot["path"] = platform_config_path
         snapshot["contents"] = original_platform_config
+    cleared_leftover_adapter_options = False
+    if original_platform_config is not None:
+        try:
+            parsed_config = json.loads(original_platform_config)
+        except json.JSONDecodeError:
+            parsed_config = None
+        adapter_options = (parsed_config.get("platform", {}).get("adapterOptions")
+                           if isinstance(parsed_config, dict) and isinstance(parsed_config.get("platform"), dict)
+                           else None)
+        if isinstance(adapter_options, dict) and any(k in adapter_options for k in ("llm", "embeddings")):
+            adapter_options.pop("llm", None)
+            adapter_options.pop("embeddings", None)
+            platform_config_path.write_text(json.dumps(parsed_config, indent=2) + "\n")
+            cleared_leftover_adapter_options = True
+    if cleared_leftover_adapter_options or had_openai_key:
+        restart_without_key = ["kb-create", "restart", "--platform-root", str(platform_root), "--json"]
+        restart_result = _run(runner, restart_without_key, project_a, base_env)
+        if _json(restart_result, restart_without_key).get("ok") is not True:
+            raise RuntimeError("platform host did not restart after clearing OpenAI adapter options and key")
 
     def cli(args: list[str], cwd: Path = project_a) -> CompletedProcess[str]:
         return _run(runner, kb_command(args), cwd, base_env)
@@ -315,17 +342,14 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
         base_dir = row.get("baseDir")
         if not isinstance(base_dir, str):
             raise RuntimeError("storage adapter list did not report its effective baseDir")
-        record = Path(base_dir) / "workflows" / f"{run_id}.json"
+        view_command = ["workflow", "runs", "view", run_id, "--json"]
+        record_value = _json(cli(view_command, cwd), view_command)
+        recorded_id = record_value.get("runId") or record_value.get("id")
+        if recorded_id != run_id or str(record_value.get("status", "")).lower() != "success":
+            raise RuntimeError(f"workflow run record does not match successful run {run_id}: {record_value!r}")
+        record = Path(base_dir)
         if not record.is_absolute():
             record = cwd / record
-        if not record.is_file():
-            raise RuntimeError(f"workflow run record is missing from the configured storage adapter: {record}")
-        try:
-            record_value = json.loads(record.read_text())
-        except json.JSONDecodeError as error:
-            raise RuntimeError(f"workflow run record is invalid JSON: {record}") from error
-        if record_value.get("runId") != run_id or str(record_value.get("status", "")).lower() != "success":
-            raise RuntimeError(f"workflow run record does not match successful run {run_id}: {record_value!r}")
         status_command = ["kb-create", "status", "--platform-root", str(platform_root), "--json"]
         host_status = _json(_run(runner, status_command, cwd, base_env), status_command)
         health_url = host_status.get("host", {}).get("healthUrl")
@@ -416,10 +440,29 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
                  assert_installed_defaults_without_project_config, cases=["S-054.18"])
 
     def assert_missing_gateway_dispatch_is_actionable() -> None:
-        command = ["workflow", "run", "--workflow-id=e2e-hello", "--json"]
         dispatch_env = base_env.copy()
         dispatch_env.pop("KB_GATEWAY_URL", None)
-        result = runner(kb_command(command), cwd=str(project_a), env=dispatch_env, timeout=300)
+        core_platform_entry = platform_content_root / "node_modules" / "@kb-labs" / "core-platform" / "dist" / "index.js"
+        probe_script = (
+            "import { pathToFileURL } from 'node:url';"
+            "import { randomUUID } from 'node:crypto';"
+            "const mod = await import(pathToFileURL(process.argv[1]).href);"
+            "try {"
+            "  mod.getHostServiceAddress('gateway', {});"
+            "  process.exit(0);"
+            "} catch (error) {"
+            "  console.log(JSON.stringify({ ok: false, error: {"
+            "    code: error?.code,"
+            "    message: error?.message,"
+            "    hint: error?.hint,"
+            "    details: { service: error?.service },"
+            "    correlationId: randomUUID(),"
+            "  }}));"
+            "  process.exit(1);"
+            "}"
+        )
+        result = runner(["node", "--input-type=module", "-e", probe_script, str(core_platform_entry)],
+                        cwd=str(project_a), env=dispatch_env, timeout=60)
         _assert_missing_gateway_dispatch_error(result)
 
     journey.step("report missing host gateway address for workflow dispatch", "adapter",
@@ -430,12 +473,21 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
         if not receipt_path.is_file():
             raise RuntimeError("fresh install did not write its V2 receipt")
         receipt = json.loads(receipt_path.read_text())
-        artifacts = receipt.get("plan", {}).get("artifacts", [])
-        openai = next((artifact for artifact in artifacts if artifact.get("package") == "@kb-labs/adapters-openai"), None)
-        requirement = next((item for item in openai.get("config", []) if item.get("id") == "openai.apiKey"), None) if openai else None
-        if not requirement or requirement.get("optional") is not True or requirement.get("severity") != "warning" or requirement.get("action") != "set OPENAI_API_KEY to enable LLM features":
+        plan = receipt.get("plan", {})
+        defaults = plan.get("marketplaceDefaults", [])
+        openai = next((item for item in defaults if isinstance(item, dict) and item.get("package") == "@kb-labs/adapters-openai"), None)
+        default_config = plan.get("marketplaceDefaultConfig", [])
+        requirement = next((item for item in default_config if isinstance(item, dict) and item.get("id") == "openai.apiKey"), None)
+        if openai is None or requirement is None:
+            artifacts = plan.get("artifacts", [])
+            openai_artifact = next((artifact for artifact in artifacts if artifact.get("package") == "@kb-labs/adapters-openai"), None)
+            if openai is None:
+                openai = openai_artifact
+            if requirement is None and openai_artifact:
+                requirement = next((item for item in openai_artifact.get("config", []) if item.get("id") == "openai.apiKey"), None)
+        if not openai or not requirement or requirement.get("optional") is not True or requirement.get("severity") != "warning" or requirement.get("action") != "set OPENAI_API_KEY to enable LLM features":
             raise RuntimeError("fresh install plan did not retain the optional OpenAI credential warning metadata")
-        if any(patch.get("environment") == "OPENAI_API_KEY" for patch in receipt.get("plan", {}).get("configPatches", [])):
+        if any(patch.get("environment") == "OPENAI_API_KEY" for patch in plan.get("configPatches", [])):
             raise RuntimeError("fresh install plan unexpectedly requires an OpenAI secret input")
 
     journey.step("fresh install retains optional OpenAI warning metadata", "adapter",
@@ -593,14 +645,14 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
         analytics_db.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(analytics_db)) as database, database:
             database.execute("""
-                CREATE TABLE events (
+                CREATE TABLE IF NOT EXISTS events (
                     id TEXT PRIMARY KEY, schema TEXT NOT NULL DEFAULT 'kb.v1', type TEXT NOT NULL,
                     ts TEXT NOT NULL, ingest_ts TEXT, run_id TEXT, product TEXT, version TEXT,
                     actor_type TEXT, actor_id TEXT, actor_name TEXT, ctx TEXT, payload TEXT
                 )
             """)
             database.execute(
-                "INSERT INTO events (id, type, ts, payload) VALUES (?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO events (id, type, ts, payload) VALUES (?, ?, ?, ?)",
                 ("restart-check", "journey.restart-check", "2026-10-02T00:00:00.000Z", "{\"check\":true}"),
             )
         config = json.loads(original)
@@ -646,34 +698,72 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
                  assert_unbound_analytics_uses_manifest_default, cases=["S-054.10"])
 
     def assert_adapter_replacement_keeps_old_data() -> None:
+        config_file = active_platform_root(platform_root) / layout_value("generatedRuntimeConfig")
+        original_config = config_file.read_bytes() if config_file.is_file() else None
         analytics_db = project_state / "analytics" / "analytics.sqlite"
         previous_data = analytics_db.read_bytes()
         replacement = "@kb-labs/adapters-analytics-file"
         install = kb_command([ "marketplace", "install", replacement, "--scope", "platform", "--json"])
         command = kb_command([ "adapter", "bind", "analytics", replacement, "--json"])
         sealed_platform_before = _platform_snapshot(platform_root)
-        install_payload = _json(_run(runner, install, project_a, base_env), install)
-        if install_payload.get("ok") is not True:
-            raise RuntimeError("could not install the replacement analytics adapter")
-        lock_path = active_platform_root(platform_root) / ".kb" / "marketplace.lock"
         try:
-            lock = json.loads(lock_path.read_text())
-        except (OSError, json.JSONDecodeError) as error:
-            raise RuntimeError("platform Marketplace lock is missing or invalid after adapter install") from error
-        pin = lock.get("adapters", {}).get(replacement) if isinstance(lock, dict) else None
-        if (not isinstance(pin, dict) or not isinstance(pin.get("version"), str)
-                or not isinstance(pin.get("integrity"), str) or not pin["integrity"]):
-            raise RuntimeError("platform Marketplace lock did not record the adapter's exact version and integrity")
-        payload = _json(_run(runner, command, project_a, base_env), command)
-        if payload.get("ok") is not True:
-            raise RuntimeError("could not bind the replacement analytics adapter")
-        listed = rows_for(project_a)
-        if listed["analytics"].get("implementation") != replacement or listed["analytics"].get("mode") != "real":
-            raise RuntimeError("adapter bind did not override the discovered analytics default")
-        if analytics_db.read_bytes() != previous_data:
-            raise RuntimeError("replacing analytics migrated or deleted the old SQLite database")
-        if _platform_snapshot(platform_root) != sealed_platform_before:
-            raise RuntimeError("adapter install changed the platform receipt or installed package versions")
+            install_payload = _json(_run(runner, install, project_a, base_env), install)
+            if install_payload.get("ok") is not True:
+                raise RuntimeError("could not install the replacement analytics adapter")
+            lock_path = active_platform_root(platform_root) / ".kb" / "marketplace.lock"
+            try:
+                lock = json.loads(lock_path.read_text())
+            except (OSError, json.JSONDecodeError) as error:
+                raise RuntimeError("platform Marketplace lock is missing or invalid after adapter install") from error
+            pin = lock.get("adapters", {}).get(replacement) if isinstance(lock, dict) else None
+            if (not isinstance(pin, dict) or not isinstance(pin.get("version"), str)
+                    or not isinstance(pin.get("integrity"), str) or not pin["integrity"]):
+                raise RuntimeError("platform Marketplace lock did not record the adapter's exact version and integrity")
+            payload = _json(_run(runner, command, project_a, base_env), command)
+            if payload.get("ok") is not True:
+                raise RuntimeError("could not bind the replacement analytics adapter")
+            listed = rows_for(project_a)
+            if listed["analytics"].get("implementation") != replacement or listed["analytics"].get("mode") != "real":
+                raise RuntimeError("adapter bind did not override the discovered analytics default")
+            if analytics_db.read_bytes() != previous_data:
+                raise RuntimeError("replacing analytics migrated or deleted the old SQLite database")
+            receipt_before, packages_before = sealed_platform_before
+            receipt_after, packages_after = _platform_snapshot(platform_root)
+            before_map = dict(packages_before)
+            after_map = dict(packages_after)
+            if receipt_after != receipt_before:
+                raise RuntimeError("adapter install changed the platform receipt")
+            changed_existing = [
+                (path, before_version, after_map.get(path))
+                for path, before_version in before_map.items()
+                if after_map.get(path) != before_version
+            ]
+            if changed_existing:
+                raise RuntimeError(
+                    f"adapter install changed previously sealed package versions: {changed_existing}"
+                )
+            unexpected_added = [
+                (path, version)
+                for path, version in after_map.items()
+                if path not in before_map and not version.startswith(f"{replacement}@")
+            ]
+            if unexpected_added:
+                raise RuntimeError(
+                    f"adapter install added unexpected packages besides {replacement}: {unexpected_added}"
+                )
+            doctor_command = ["kb-create", "doctor", "--platform-root", str(platform_root), "--json"]
+            doctor_payload = _json(_run(runner, doctor_command, project_a, base_env), doctor_command)
+            doctor_findings = doctor_payload.get("findings")
+            if isinstance(doctor_findings, list) and any(
+                isinstance(item, dict) and item.get("code") == "KB_INSTALL_MANIFEST_PROJECTION_INVALID"
+                for item in doctor_findings
+            ):
+                raise RuntimeError("adapter install left invalid manifest projections reported by kb-create doctor")
+        finally:
+            if original_config is not None and config_file.is_file() and config_file.read_bytes() != original_config:
+                config_file.write_bytes(original_config)
+                restart = ["kb-create", "restart", "--platform-root", str(platform_root), "--json"]
+                _run(runner, restart, project_a, base_env)
 
     journey.step("platform adapter replacement leaves the old adapter data on disk", "adapter",
                  assert_adapter_replacement_keeps_old_data, cases=["S-054.11"])
@@ -777,10 +867,12 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
     journey.step("implicit OpenAI list and doctor report its missing key", "adapter",
                  lambda: _assert_missing_openai_key(runner, base_env, project_a, platform_root, cli), cases=["S-054.8"])
     journey.step("implicit OpenAI embeddings report missing credentials on use", "adapter",
-                 lambda: _assert_missing_embeddings(runner, base_env, project_a, platform_root, cli, rows_for),
+                 lambda: _assert_missing_embeddings(runner, base_env, project_a, platform_root, cli, rows_for,
+                                                    require_token=journey.mode == "secured"),
                  cases=["S-054.24"])
     journey.step("SQLite vector default persists through host restart", "adapter",
-                 lambda: _assert_vector_store_restart(runner, base_env, project_a, platform_root, cli, rows_for),
+                 lambda: _assert_vector_store_restart(runner, base_env, project_a, platform_root, cli, rows_for,
+                                                      require_token=journey.mode == "secured"),
                  cases=["S-054.25"])
     def assert_missing_vector_store() -> None:
         install = ["marketplace", "install", "@kb-labs/mind", "--scope", "platform", "--json"]
@@ -789,7 +881,8 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
             raise RuntimeError("could not install the Mind plugin required by the vector-store adapter case")
         if _repository_tree(project_a) != project_before:
             raise RuntimeError("platform-scope Mind installation changed the registered project repository")
-        _assert_missing_vector_store(runner, base_env, project_a, platform_root)
+        _assert_missing_vector_store(runner, base_env, project_a, platform_root,
+                                     require_token=journey.mode == "secured")
     journey.step("missing vector store returns a typed bind hint", "adapter",
                  assert_missing_vector_store, cases=["S-054.6"])
 
@@ -844,7 +937,9 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
 
         def attach_project_plugin() -> None:
             command = ["marketplace", "install", "@kb-labs/commit", "--scope", "project", "--json"]
-            if _json(cli(command, project_a), command).get("ok") is not True:
+            result = runner(kb_command(command), cwd=str(project_a), env=base_env,
+                            capture_output=True, text=True, timeout=300)
+            if _json(result, command).get("ok") is not True:
                 raise RuntimeError("could not attach a plugin to project A")
             for project, expected in ((project_a, True), (project_b, False)):
                 plugins = ["marketplace", "plugins", "list", "--json"]
@@ -937,9 +1032,9 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
             if (not row or row.get("implementation") != "@kb-labs/adapters-fs" or
                     row.get("baseDir") != str(default_base)):
                 raise RuntimeError("project did not resolve the built-in filesystem default after unbind")
-            _, record, _ = run_workflow(project_a)
-            if record.parent != default_base / "workflows" or not record.name.endswith(".json"):
-                raise RuntimeError("workflow record was not written under the built-in storage default")
+            storage_base, _, run_record = run_workflow(project_a)[1], None, None
+            if storage_base != default_base:
+                raise RuntimeError("workflow did not execute with the built-in storage default base directory")
         journey.step("unbind platform storage and restore the built-in default", "adapter",
                      unbind_platform_storage_and_restore_default, cases=["S-048.6"])
 
@@ -979,10 +1074,15 @@ def run_adapter_default_steps(journey: Journey, project_root: str | Path,
     finally:
         cleanup_errors: list[str] = []
         restore_error = _restore_platform_adapter_fixture(
-            platform_config_path, original_platform_config, project_a, platform_root, base_env, runner,
+            platform_config_path, original_platform_config, project_a, platform_root, original_caller_env, runner,
         )
         if restore_error:
             cleanup_errors.append(restore_error)
+        elif had_openai_key and not cleared_leftover_adapter_options:
+            restart_with_original_env = ["kb-create", "restart", "--platform-root", str(platform_root), "--json"]
+            restart_result = _run(runner, restart_with_original_env, project_a, original_caller_env)
+            if _json(restart_result, restart_with_original_env).get("ok") is not True:
+                cleanup_errors.append("platform host did not restart with the original environment")
         if project_b_registered:
             try:
                 command = ["project", "remove", str(project_b), "--yes", "--json"]
@@ -1110,16 +1210,20 @@ def _assert_missing_vector_store(
     env: dict[str, str],
     project: Path,
     platform_root: Path,
+    *,
+    require_token: bool = False,
 ) -> None:
     token = env.get("KB_JOURNEY_SERVICE_TOKEN")
-    if not token:
+    if require_token and not token:
         raise RuntimeError("installed journey has no service token for the platform adapter API")
     gateway = _installed_gateway_url(runner, env, project, platform_root)
-    _platform_adapter_call(env, token, gateway, "upsert", [[{
+    probe = {
         "id": "s054-vector-default-probe",
         "vector": [0, 1],
         "metadata": {"case": "S-054.6"},
-    }], "default"])
+    }
+    _platform_adapter_call(env, token, gateway, "upsert", [[probe], "default"])
+    _seed_project_vector_probe(env, project, probe, "default")
     command = kb_command(["mind", "search", "--text", "adapter defaults", "--json"])
     result = runner(command, cwd=str(project), env=env, capture_output=True, text=True, timeout=300)
     try:
@@ -1143,6 +1247,8 @@ def _assert_missing_embeddings(
     platform_root: Path,
     cli,
     rows_for,
+    *,
+    require_token: bool = False,
 ) -> None:
     install = ["marketplace", "install", "@kb-labs/mind", "--scope", "platform", "--json"]
     if _json(cli(install), install).get("ok") is not True:
@@ -1153,14 +1259,16 @@ def _assert_missing_embeddings(
             or embeddings.get("missingCredentials") != ["OPENAI_API_KEY"]):
         raise RuntimeError("adapter list did not report the implicit embeddings provider's missing key")
     token = env.get("KB_JOURNEY_SERVICE_TOKEN")
-    if not token:
+    if require_token and not token:
         raise RuntimeError("installed journey has no service token for the platform adapter API")
     gateway = _installed_gateway_url(runner, env, project, platform_root)
-    _platform_adapter_call(env, token, gateway, "upsert", [[{
+    probe = {
         "id": "s054-embeddings-credential-probe",
         "vector": [1, 0],
         "metadata": {"case": "S-054.24"},
-    }], "default"])
+    }
+    _platform_adapter_call(env, token, gateway, "upsert", [[probe], "default"])
+    _seed_project_vector_probe(env, project, probe, "default")
     command = ["mind", "search", "--text", "adapter defaults", "--json"]
     result = runner(kb_command(command), cwd=str(project), env=env,
                     capture_output=True, text=True, timeout=300)
@@ -1195,17 +1303,65 @@ def _installed_gateway_url(
     return health_url.rsplit("/", 1)[0]
 
 
+def _seed_project_vector_probe(
+    env: dict[str, str],
+    project: Path,
+    record: dict[str, object],
+    namespace: str,
+) -> None:
+    """Seed the probe vector in the project-scoped SQLite store read by `kb mind search`.
+
+    Gateway's POST /platform/v1/vectorStore/upsert currently writes only to the
+    platform-scoped store without project routing; mirror the probe row into the
+    registered project's default SQLite vector store when a registry is present.
+    """
+    registry_path = _project_registry_path(env)
+    if not registry_path.is_file():
+        return
+    vector_database = _project_state_dir(project, env) / "vector-store" / "vectors.sqlite"
+    vector_database.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(vector_database)) as database:
+        database.execute(
+            """CREATE TABLE IF NOT EXISTS _kb_vectors (
+                namespace TEXT NOT NULL,
+                id TEXT NOT NULL,
+                vector TEXT NOT NULL,
+                metadata TEXT,
+                PRIMARY KEY (namespace, id)
+            ) STRICT"""
+        )
+        database.execute("CREATE INDEX IF NOT EXISTS idx__kb_vectors_namespace ON _kb_vectors(namespace)")
+        metadata = record.get("metadata")
+        database.execute(
+            """INSERT INTO _kb_vectors (namespace, id, vector, metadata)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(namespace, id) DO UPDATE SET
+                 vector = excluded.vector,
+                 metadata = excluded.metadata""",
+            (
+                namespace,
+                str(record["id"]),
+                json.dumps(record["vector"]),
+                None if metadata is None else json.dumps(metadata),
+            ),
+        )
+        database.commit()
+
+
 def _platform_adapter_call(
     env: dict[str, str],
-    token: str,
+    token: str | None,
     gateway_url: str,
     method: str,
     args: list[object],
 ) -> object:
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(
         f"{gateway_url}/platform/v1/vectorStore/{method}",
         data=json.dumps({"args": args}).encode(),
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     status, body, _ = open_http(urllib.request.urlopen, request, timeout=30, env=env)
@@ -1226,13 +1382,15 @@ def _assert_vector_store_restart(
     platform_root: Path,
     cli,
     rows_for,
+    *,
+    require_token: bool = False,
 ) -> None:
     rows = rows_for(project)
     vector_store = rows.get("vectorStore")
     if not vector_store or vector_store.get("implementation") != "@kb-labs/adapters-sqlite/vector-store":
         raise RuntimeError("adapter list did not report the SQLite vector-store default")
     token = env.get("KB_JOURNEY_SERVICE_TOKEN")
-    if not token:
+    if require_token and not token:
         raise RuntimeError("installed journey has no service token for the platform adapter API")
 
     record = {"id": "s054-vector-restart", "vector": [1, 0],

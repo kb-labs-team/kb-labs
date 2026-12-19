@@ -9,8 +9,11 @@ export function resolveProjectScope(
   flags: Record<string, unknown> = {},
   hasRegisteredProject = false,
 ): 'platform' | 'required' {
-  if (global.version || (global.help && cmdPath.length === 0)) {
+  if (global.version) {
     return 'platform';
+  }
+  if (global.help && cmdPath.length === 0) {
+    return hasRegisteredProject ? 'required' : 'platform';
   }
   if (route.type === 'not-found' || route.type === 'ambiguous') {
     return route.type === 'not-found' && cmdPath.length > 0 && hasRegisteredProject

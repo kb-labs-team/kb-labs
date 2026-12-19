@@ -33,6 +33,8 @@ test('the platform release config binds every persistent built-in used by a fres
   assert.equal(config.adapters.llm, undefined, 'llm remains selected by its adapter manifest default');
   assert.equal(config.adapterOptions.storage, undefined,
     'the filesystem adapter manifest owns the implicit per-project storage path');
+  assert.equal(config.adapterOptions.analytics, undefined,
+    'the SQLite analytics adapter manifest owns the implicit per-project analytics path');
   const developerConfigPath = fileURLToPath(new URL('../../../.kb/kb.config.jsonc', import.meta.url));
   const developerConfig = readPlatformReleaseConfig(developerConfigPath);
   assert.equal(developerConfig.adapterOptions.storage.baseDir, 'storage',

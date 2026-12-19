@@ -120,3 +120,58 @@ test('installer coverage collects completed evidence after another runner crashe
     assert.equal(report.releasePassed, false);
   }
 });
+
+test('installer journey workspace builds set NODE_ENV=production so rspack disables dev MF DTS workers', () => {
+  const buildSteps = [
+    workflow.jobs.prepare.steps.find(step => step.name === 'Build affected workspace packages'),
+    workflow.jobs.native_macos.steps.find(step => step.name === 'Build native Journey runner inputs'),
+    workflow.jobs.coverage.steps.find(step => step.name === 'Build the case coverage CLI'),
+    workflow.jobs.evidence_diagnostic.steps.find(step => step.name === 'Build the case coverage CLI for diagnostics'),
+  ];
+
+  for (const step of buildSteps) {
+    assert.ok(step, 'expected workflow build step');
+    assert.equal(step.env?.NODE_ENV, 'production', `${step.name} must set NODE_ENV=production`);
+  }
+});
+
+test('native macOS journey builds scoped platform, workspace adapters, and QA packages instead of all affected packages', () => {
+  const buildStep = workflow.jobs.native_macos.steps.find(step => step.name === 'Build native Journey runner inputs');
+  assert.ok(buildStep, 'expected native_macos build step');
+  assert.match(buildStep.run, /--packages "\$\(node tools\/kb-create\/scripts\/release-flow-roots\.mjs platform\),\$\(node tools\/kb-create\/scripts\/release-flow-roots\.mjs workspace-adapters\),@kb-labs\/qa"/);
+  assert.doesNotMatch(buildStep.run, /--affected/);
+  const adapters = spawnSync('node', ['tools/kb-create/scripts/release-flow-roots.mjs', 'workspace-adapters'], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.equal(adapters.status, 0, adapters.stderr);
+  const adapterSet = new Set(adapters.stdout.trim().split(',').filter(Boolean));
+  for (const pkg of [
+    '@kb-labs/adapters-openai',
+    '@kb-labs/adapters-workspace-localfs',
+    '@kb-labs/adapters-sqlite',
+    '@kb-labs/adapters-vibeproxy',
+  ]) {
+    assert.ok(adapterSet.has(pkg), `workspace-adapters must include ${pkg}`);
+  }
+});
+
+test('native macOS journey installs and runs Playwright from e2e/studio', () => {
+  const installStep = workflow.jobs.native_macos.steps.find(step => step.name === 'Install isolated Playwright browser');
+  assert.ok(installStep, 'expected native_macos Playwright install step');
+  assert.equal(installStep.run, 'corepack pnpm --dir e2e/studio exec playwright install chromium');
+  const nativeRun = readFileSync(path.join(root, 'e2e/journey/native-run.sh'), 'utf8');
+  assert.match(nativeRun, /KB_JOURNEY_STUDIO_PLAYWRIGHT_BIN="\$ROOT\/e2e\/studio\/node_modules\/\.bin\/playwright"/);
+});
+
+test('journey batch preserves partial reports and summarizes invocation timings on timeout', () => {
+  const batchWorkflow = load(readFileSync(path.join(root, '.github/workflows/journey-batch.yml'), 'utf8'));
+  for (const mode of ['local', 'secured']) {
+    const job = batchWorkflow.jobs[mode];
+    const preserve = job.steps.find(step => step.name === 'Preserve partial reports and invocation timings');
+    assert.ok(preserve, `expected ${mode} preserve step`);
+    assert.equal(preserve.if, 'always()');
+    assert.match(preserve.run, /interrupted-reports/);
+    assert.match(preserve.run, /calls\.jsonl/);
+  }
+});

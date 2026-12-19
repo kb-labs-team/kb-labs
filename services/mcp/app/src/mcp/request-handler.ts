@@ -35,10 +35,13 @@ export function mcpToolSuccess(data: string, ui: UIOutput[] = []): CallToolResul
 }
 
 /** Build a structured tool result without stringifying its machine payload. */
-export function mcpToolSuccessValue(data: unknown): CallToolResult {
+export function mcpToolSuccessValue(data: unknown, ui: UIOutput[] = []): CallToolResult {
+  const machineResult = ui.length > 0
+    ? createUxSuccessResult(data, { ui })
+    : createUxSuccessResult(data);
   return {
     content: [{ type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data) }],
-    structuredContent: { ...createUxSuccessResult(data) },
+    structuredContent: { ...machineResult },
     isError: false,
   };
 }
@@ -305,6 +308,14 @@ export async function executeToolCall(args: ExecuteToolCallArgs): Promise<CallTo
 
   if (!result.success) {
     return errorResult(result.error);
+  }
+  try {
+    const parsed: unknown = JSON.parse(result.output);
+    if (parsed !== null && typeof parsed === 'object') {
+      return mcpToolSuccessValue(parsed, result.structured);
+    }
+  } catch {
+    // Preserve non-JSON string outputs as plain text.
   }
   return mcpToolSuccess(result.output, result.structured);
 }

@@ -12,14 +12,20 @@ import (
 	"github.com/kb-labs/create/v2/contracts"
 )
 
-const installEndpoint = "/api/v1/marketplace/packages/install"
+const (
+	installEndpoint  = "/api/v1/marketplace/packages/install"
+	loginCLIEndpoint = "/auth/login/cli"
+	logoutEndpoint   = "/auth/logout"
+)
 
 type InstallClient interface {
 	Install(ctx context.Context, gatewayOrigin string, specs []string) ([]contracts.MarketplaceInstallRecord, error)
 }
 
 type GatewayInstallClient struct {
-	HTTP *http.Client
+	HTTP          *http.Client
+	AdminEmail    string
+	AdminPassword string
 }
 
 type InstallFailure struct {
@@ -53,14 +59,27 @@ func (client GatewayInstallClient) Install(ctx context.Context, gatewayOrigin st
 	if err != nil {
 		return nil, fmt.Errorf("encode Marketplace install request: %w", err)
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(gatewayOrigin, "/")+installEndpoint, bytes.NewReader(body))
+	baseOrigin := strings.TrimRight(gatewayOrigin, "/")
+	httpClient := client.HTTP
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	var accessToken string
+	if client.AdminEmail != "" && client.AdminPassword != "" {
+		token, err := loginCLI(ctx, httpClient, baseOrigin, client.AdminEmail, client.AdminPassword)
+		if err != nil {
+			return nil, err
+		}
+		accessToken = token
+		defer bestEffortLogout(ctx, httpClient, baseOrigin, accessToken)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseOrigin+installEndpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create Marketplace install request: %w", err)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	httpClient := client.HTTP
-	if httpClient == nil {
-		httpClient = http.DefaultClient
+	if accessToken != "" {
+		request.Header.Set("Authorization", "Bearer "+accessToken)
 	}
 	response, err := httpClient.Do(request)
 	if err != nil {
@@ -128,4 +147,64 @@ func (client GatewayInstallClient) Install(ctx context.Context, gatewayOrigin st
 		}
 	}
 	return result.Installed, nil
+}
+
+func loginCLI(ctx context.Context, httpClient *http.Client, baseOrigin, email, password string) (string, error) {
+	payload, err := json.Marshal(struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}{Email: email, Password: password})
+	if err != nil {
+		return "", fmt.Errorf("encode Gateway CLI login request: %w", err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseOrigin+loginCLIEndpoint, bytes.NewReader(payload))
+	if err != nil {
+		return "", fmt.Errorf("create Gateway CLI login request: %w", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := httpClient.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("authenticate to Gateway for Marketplace install: request failed")
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		return "", fmt.Errorf("read Gateway CLI login response: %w", err)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return "", fmt.Errorf("authenticate to Gateway for Marketplace install returned HTTP %d", response.StatusCode)
+	}
+	var envelope struct {
+		OK   *bool `json:"ok"`
+		Data *struct {
+			AccessToken string `json:"accessToken"`
+		} `json:"data"`
+		AccessToken string `json:"accessToken"`
+	}
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return "", fmt.Errorf("Gateway CLI login response did not include an access token")
+	}
+	if envelope.OK != nil {
+		if !*envelope.OK || envelope.Data == nil || envelope.Data.AccessToken == "" {
+			return "", fmt.Errorf("Gateway CLI login response did not include an access token")
+		}
+		return envelope.Data.AccessToken, nil
+	}
+	if envelope.AccessToken == "" {
+		return "", fmt.Errorf("Gateway CLI login response did not include an access token")
+	}
+	return envelope.AccessToken, nil
+}
+
+func bestEffortLogout(ctx context.Context, httpClient *http.Client, baseOrigin, accessToken string) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseOrigin+logoutEndpoint, nil)
+	if err != nil {
+		return
+	}
+	request.Header.Set("Authorization", "Bearer "+accessToken)
+	response, err := httpClient.Do(request)
+	if err != nil {
+		return
+	}
+	_ = response.Body.Close()
 }

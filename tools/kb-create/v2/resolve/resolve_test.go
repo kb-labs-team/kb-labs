@@ -82,7 +82,7 @@ func TestExplicitComponentSelectionProjectsThroughPlanIntoInstalledConfig(t *tes
 	platform := catalog.PlatformBundle{Config: []catalog.ConfigRequirement{{
 		ID: "platform.components", Path: "/platform/components", Default: `["studio"]`,
 	}}}
-	patches, err := configPatches(platform, nil, nil, nil, catalog.Catalog{}, request, contracts.ServiceGraph{}, false)
+	patches, err := configPatches(platform, nil, nil, nil, catalog.Catalog{}, request, contracts.ServiceGraph{}, OperationInstall, false)
 	if err != nil {
 		t.Fatalf("configPatches() error = %v", err)
 	}
@@ -130,7 +130,7 @@ func TestExplicitEmptyComponentSelectionProjectsAsEmptyArray(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	patches, err := configPatches(catalog.PlatformBundle{}, nil, nil, nil, catalog.Catalog{}, request, contracts.ServiceGraph{}, false)
+	patches, err := configPatches(catalog.PlatformBundle{}, nil, nil, nil, catalog.Catalog{}, request, contracts.ServiceGraph{}, OperationInstall, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -973,8 +973,36 @@ func TestPlanAllowsMissingOptionalSecretAndRetainsWarning(t *testing.T) {
 func TestPlanStillRejectsMissingRequiredSecret(t *testing.T) {
 	source := catalog.Catalog{Channels: map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"}, Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", SHA256: "platform", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: map[string]contracts.ServiceGraph{"default": {Services: []contracts.Service{{ID: "gateway", Command: "serve"}}}}, Config: []catalog.ConfigRequirement{{ID: "gateway.token", Secret: true, Required: true, Env: "GATEWAY_TOKEN", Services: []string{"gateway"}}}}}}
 	_, err := planWithFixtureProvenance(contracts.InstallRequest{PlatformRoot: "/tmp/x"}, source)
-	if launcherErr, ok := err.(*diag.Diag); !ok || launcherErr.Code != contracts.CodeInputRequired {
+	launcherErr, ok := err.(*diag.Diag)
+	if !ok || launcherErr.Code != contracts.CodeInputRequired {
 		t.Fatalf("missing required secret error = %T %#v", err, err)
+	}
+	envelope, envErr := diag.ToEnvelope(launcherErr)
+	if envErr != nil {
+		t.Fatalf("missing required secret violated its catalogued detail contract: %v", envErr)
+	}
+	if envelope.Code != contracts.CodeInputRequired || envelope.Details["field"] != "gateway.token" {
+		t.Fatalf("missing required secret envelope = %#v", envelope)
+	}
+}
+
+// case: S-023.12
+func TestPlanUpdateRejectsMissingRequiredSecretAsCataloguedOperationFailure(t *testing.T) {
+	source := catalog.Catalog{Channels: map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"}, Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", SHA256: "platform", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: map[string]contracts.ServiceGraph{"default": {Services: []contracts.Service{{ID: "gateway", Command: "serve"}}}}, Config: []catalog.ConfigRequirement{{ID: "gateway.token", Secret: true, Required: true, Env: "GATEWAY_TOKEN", Services: []string{"gateway"}}}}}}
+	_, err := planWithFixtureProvenanceOptions(contracts.InstallRequest{PlatformRoot: "/tmp/x"}, source, Options{Operation: OperationUpdate})
+	failure, ok := err.(*diag.Diag)
+	if !ok || failure.Code != contracts.CodeConfigRequired {
+		t.Fatalf("update missing required secret error = %#v, want %s diagnostic", err, contracts.CodeConfigRequired)
+	}
+	envelope, envErr := diag.ToEnvelope(failure)
+	if envErr != nil {
+		t.Fatalf("update missing required secret violated its catalogued detail contract: %v", envErr)
+	}
+	if envelope.Code != contracts.CodeConfigRequired || envelope.Details["field"] != "gateway.token" {
+		t.Fatalf("update missing required secret envelope = %#v", envelope)
+	}
+	if got := diag.ExitCode(failure).Code(); got != 1 {
+		t.Fatalf("update missing required secret exit code = %d, want operation-failure status 1", got)
 	}
 }
 

@@ -667,4 +667,55 @@ describe('loadPlatformConfig', () => {
       },
     })
   })
+
+  // case: S-054.23
+  it('fails closed before openCatalog writes any snapshot when active platform-layout.json is missing', async () => {
+    const installRoot = path.join(tmpDir, 'layout-missing-install')
+    const activeVersionRoot = path.join(installRoot, 'current')
+    const stateHome = path.join(installRoot, 'state', 'home')
+    const projectRoot = path.join(tmpDir, 'layout-missing-project')
+    mkdirSync(path.join(installRoot, '.kb', 'v2'), { recursive: true })
+    writeFileSync(path.join(installRoot, '.kb', 'v2', 'platform-layout.json'), JSON.stringify({}))
+    mkdirSync(path.join(activeVersionRoot, '.kb', 'v2'), { recursive: true })
+    mkdirSync(path.join(activeVersionRoot, 'node_modules', '@kb-labs', 'cli-bin'), { recursive: true })
+    writeFileSync(
+      path.join(activeVersionRoot, '.kb', 'v2', 'receipt.json'),
+      JSON.stringify({
+        id: 'test-receipt',
+        installationId: 'test-installation',
+        plan: {
+          request: { gatewayUrl: 'http://127.0.0.1:4100' },
+          serviceGraph: { platformVersion: 'test' },
+        },
+        verification: { hostHealthUrl: 'http://127.0.0.1:4100/health' },
+      }),
+    )
+    mkdirSync(stateHome, { recursive: true })
+    makeProjectDir(projectRoot)
+
+    await expect(
+      loadPlatformConfig({
+        startDir: projectRoot,
+        projectScope: 'platform',
+        env: {
+          KB_PLATFORM_ROOT: realpathSync(activeVersionRoot),
+          KB_HOME: stateHome,
+        },
+        loadEnvFile: false,
+      }),
+    ).rejects.toMatchObject({
+      name: 'PlatformLayoutContractError',
+      contractPath: path.join(realpathSync(activeVersionRoot), '.kb', 'v2', 'platform-layout.json'),
+      remedy: {
+        operation: 'update',
+        platformRoot: realpathSync(installRoot),
+      },
+    })
+
+    // Ensure openCatalog never wrote a snapshot into activeVersionRoot/.kb or state/home
+    expect(() => readFileSync(path.join(activeVersionRoot, '.kb', 'registry.snapshot.json'))).toThrow()
+    expect(() => readFileSync(path.join(activeVersionRoot, '.kb', 'catalog.snapshot.json'))).toThrow()
+    expect(() => readFileSync(path.join(stateHome, 'registry.snapshot.json'))).toThrow()
+    expect(() => readFileSync(path.join(stateHome, 'catalog.snapshot.json'))).toThrow()
+  })
 })

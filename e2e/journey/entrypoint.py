@@ -121,8 +121,10 @@ def _bind_release_candidate_reports(report_dir: Path, before: Mapping[Path, tupl
         report_selector = case_run.get("runnerSelector")
         if not isinstance(report_selector, str):
             raise ValueError(f"Journey report {path.name} has no registered runner identity")
-        requires_installed_receipt = runner_installs_platform(report_selector)
         existing_digest = case_run.get("installedReleaseDigest")
+        requires_installed_receipt = runner_installs_platform(report_selector) and (
+            runner_exit_code == 0 or existing_digest is not None
+        )
         if (installed_release_digest is None and requires_installed_receipt):
             raise ValueError("Journey runner did not snapshot the installed receipt digest before teardown")
         if existing_digest is not None and existing_digest != installed_release_digest:

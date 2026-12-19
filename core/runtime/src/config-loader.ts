@@ -60,8 +60,8 @@ import {
 import { createHealthContributor, openCatalog } from '@kb-labs/core-registry';
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
 import { findRegisteredProjectRoot, resolveRoots, type RootsResolution } from "@kb-labs/core-workspace";
-import { canonicalizeProjectPath, createProjectRegistry, ProjectRegistryError } from "@kb-labs/core-project-registry";
-import { AdapterProjectScopeError, PlatformConfigError, registerProcessSensitiveValues } from "@kb-labs/core-platform";
+import { canonicalizeProjectPath, createProjectRegistry, ProjectRegistryError, resolvePlatformDataRoot } from "@kb-labs/core-project-registry";
+import { AdapterProjectScopeError, PlatformConfigError, PlatformLayoutContractError, registerProcessSensitiveValues } from "@kb-labs/core-platform";
 
 import { CONFIG_FIELD_SCOPE, type PlatformConfig } from "./config.js";
 import { requireProjectContext } from "./project-context.js";
@@ -574,6 +574,15 @@ export async function loadPlatformConfig(
     rawConfig: rawProjectConfig,
     rawPlatformConfig,
   });
+  if (!workspaceDevelopment) {
+    try {
+      await resolvePlatformDataRoot(roots.platformRoot, false);
+    } catch (error) {
+      if (error instanceof PlatformLayoutContractError) {
+        throw error;
+      }
+    }
+  }
   const catalog = options.catalog ?? await openCatalog({
     platformRoot: roots.platformRoot,
     projectRoot: projectScope === 'platform' ? roots.platformRoot : configRoot,

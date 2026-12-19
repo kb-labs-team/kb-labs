@@ -132,7 +132,11 @@ async function selectCliGateway(
 
 export async function readInstalledPlatformIdentity(platformRoot: string): Promise<{ id: string; gatewayUrl: string } | undefined> {
   const receiptPath = path.join(platformRoot, '.kb', 'v2', 'receipt.json');
-  let receipt: { installationId?: string; verification?: { hostHealthUrl?: string } };
+  let receipt: {
+    installationId?: string;
+    plan?: { serviceGraph?: { profile?: string } };
+    verification?: { hostHealthUrl?: string };
+  };
   try {
     receipt = JSON.parse(await readFile(receiptPath, 'utf8')) as typeof receipt;
   } catch (error) {
@@ -142,7 +146,16 @@ export async function readInstalledPlatformIdentity(platformRoot: string): Promi
       hint: `Run "kb-create update --platform-root ${platformRoot}" or reinstall the platform, then retry the command.`,
     }));
   }
-  if (!receipt.installationId || !receipt.verification?.hostHealthUrl) {
+  if (!receipt.installationId) {
+    throw new ErrorEnvelopeError(createErrorEnvelope('KB_INSTALL_RECEIPT_UNAVAILABLE', {
+      cause: `The active platform receipt at ${receiptPath} has no installationId or verified Gateway URL.`,
+      hint: `Run "kb-create update --platform-root ${platformRoot}" or reinstall the platform, then retry the command.`,
+    }));
+  }
+  if (!receipt.verification?.hostHealthUrl) {
+    if (receipt.plan?.serviceGraph?.profile === 'client') {
+      return undefined;
+    }
     throw new ErrorEnvelopeError(createErrorEnvelope('KB_INSTALL_RECEIPT_UNAVAILABLE', {
       cause: `The active platform receipt at ${receiptPath} has no installationId or verified Gateway URL.`,
       hint: `Run "kb-create update --platform-root ${platformRoot}" or reinstall the platform, then retry the command.`,

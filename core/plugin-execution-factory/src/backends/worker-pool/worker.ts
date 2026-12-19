@@ -125,6 +125,8 @@ export class Worker extends EventEmitter<WorkerEvents> {
   private transportServer: PlatformTransportServer | null = null;
   private termination: Promise<ProcessTreeResult> | null = null;
   private _treeUnverified = false;
+  // Build fingerprints for plugins already imported into this worker's ESM cache.
+  private readonly loadedPluginFingerprints = new Map<string, string>();
 
   constructor(options: WorkerOptions) {
     super();
@@ -499,7 +501,7 @@ export class Worker extends EventEmitter<WorkerEvents> {
       return;
     }
 
-    if (this._state === 'busy') {
+    if (this._state === 'busy' || this._state === 'idle') {
       this._state = 'draining';
     }
 
@@ -603,6 +605,28 @@ export class Worker extends EventEmitter<WorkerEvents> {
   private stopTransportServer(): void {
     this.transportServer?.stop();
     this.transportServer = null;
+  }
+
+  /**
+   * Returns true if this worker has already recorded a build fingerprint for `pluginKey`.
+   */
+  hasLoadedPlugin(pluginKey: string): boolean {
+    return this.loadedPluginFingerprints.has(pluginKey);
+  }
+
+  /**
+   * Returns true if this worker previously loaded `pluginKey` with a different build fingerprint.
+   */
+  hasStalePlugin(pluginKey: string, fingerprint: string): boolean {
+    const loaded = this.loadedPluginFingerprints.get(pluginKey);
+    return loaded !== undefined && loaded !== fingerprint;
+  }
+
+  /**
+   * Record the build fingerprint loaded by this worker for `pluginKey`.
+   */
+  recordPluginFingerprint(pluginKey: string, fingerprint: string): void {
+    this.loadedPluginFingerprints.set(pluginKey, fingerprint);
   }
 
   /**

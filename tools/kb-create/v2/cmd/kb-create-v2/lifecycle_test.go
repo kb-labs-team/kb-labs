@@ -471,6 +471,25 @@ func TestMarketplaceInstallFailureIncludesOperationLogAndDiagnosticDossier(t *te
 	}
 }
 
+func TestOperationDiagnosticOmitsUndeclaredDossierFieldsForCatalogCodes(t *testing.T) {
+	root := t.TempDir()
+	failure := contracts.HostSpecDiagnostic("invalid host spec", "fix host spec", "bad url", fmt.Errorf("bad url"))
+	result := operationDiagnostic(root, "host-spec-invalid", filepath.Join(root, "operation.log"), failure, nil)
+	envelope, err := diag.ToEnvelope(result)
+	if err != nil {
+		t.Fatalf("operationDiagnostic produced contract violation: %v", err)
+	}
+	if envelope.Code != contracts.CodeHostSpecInvalid {
+		t.Fatalf("code = %q, want %q", envelope.Code, contracts.CodeHostSpecInvalid)
+	}
+	if _, hasLog := envelope.Details["logPath"]; hasLog {
+		t.Fatalf("unexpected undeclared logPath detail on %s: %#v", envelope.Code, envelope.Details)
+	}
+	if _, hasDiag := envelope.Details["diagnosticPath"]; hasDiag {
+		t.Fatalf("unexpected undeclared diagnosticPath detail on %s: %#v", envelope.Code, envelope.Details)
+	}
+}
+
 // case: S-268.13
 func TestMarketplaceDiagnosticWriteFailureRedactsFilesystemPathAndCause(t *testing.T) {
 	const secret = "filesystem-path-private-value"

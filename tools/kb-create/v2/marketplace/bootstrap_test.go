@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -101,7 +102,7 @@ func TestMachineBootstrapperSendsExactPinsAndSealedExpectations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
-	if gotInvocation.Dir != stage || !gotInvocation.SafeCaptureOutput || gotInvocation.Executable != "/usr/bin/node" ||
+	if gotInvocation.Dir != stage || !gotInvocation.SafeCaptureOutput || !gotInvocation.RawJSONStdout || gotInvocation.Executable != "/usr/bin/node" ||
 		!reflect.DeepEqual(gotInvocation.Args, []string{entrypoint, "bootstrap-adapters", "--json"}) {
 		t.Fatalf("bootstrap invocation = %#v", gotInvocation)
 	}
@@ -600,5 +601,237 @@ func TestBootstrapPreservesPlainFingerprint(t *testing.T) {
 	failure := contracts.MarketplaceInstallDiagnostic("defaults", "configured", err)
 	if failure.Meta["packageManagerDiagnostic"] != "PNPM_OBSERVED_ERRNO_ENOENT\nPNPM_ENOENT_STDERR_PLAIN_EMBEDDED_LONG" {
 		t.Fatal("fingerprint missing from bootstrap diagnostic")
+	}
+}
+
+func TestBootstrapEnvironmentIsolatesManagedHome(t *testing.T) {
+	t.Setenv("HOME", "/ambient/must-not-leak")
+	environment := bootstrapEnvironment(BootstrapPnpm{
+		Node: "/opt/node/bin/node", CorepackHome: "/platform/state/package-manager/corepack",
+		CacheDir: "/platform/state/package-manager/pnpm-cache", StoreDir: "/platform/state/package-manager/pnpm-store",
+	}, "/platform/state/home", nil)
+	got := make(map[string]string, len(environment))
+	for _, item := range environment {
+		name, value, ok := strings.Cut(item, "=")
+		if !ok {
+			t.Fatalf("bootstrap environment entry has no separator: %q", item)
+		}
+		got[name] = value
+	}
+	wantHome := filepath.Join("/platform/state/package-manager", "home")
+	if got["HOME"] != wantHome {
+		t.Fatalf("HOME = %q, want isolated managed home %q", got["HOME"], wantHome)
+	}
+}
+
+func TestMachineBootstrapperCreatesManagedPackageManagerDirs(t *testing.T) {
+	stage := t.TempDir()
+	entrypoint := filepath.Join(stage, "node_modules", "@kb-labs", "marketplace-app", "dist", "bin.js")
+	if err := os.MkdirAll(filepath.Dir(entrypoint), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entrypoint, []byte("// fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storedPin, kbHome := writeSQLiteAdapterFixture(t, stage, "@kb-labs/adapters-fs", "2.0.0", "", "")
+	t.Setenv(contracts.KBHomeEnv, kbHome)
+	pin := contracts.MarketplacePackagePin{
+		ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0",
+		SHA256: storedPin.SHA256, Integrity: storedPin.Integrity,
+		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
+	}
+	layout, err := versionroot.ForPlatformPath(stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pmRoot := layout.PackageManagerStateDir()
+	expectedDirs := []string{
+		filepath.Join(pmRoot, "home"),
+		contracts.PackageManagerPnpmCacheDirectory(pmRoot),
+		filepath.Join(pmRoot, "npm-cache"),
+		filepath.Join(pmRoot, "xdg-cache"),
+		filepath.Join(pmRoot, "xdg-data"),
+		filepath.Join(pmRoot, "xdg-state"),
+		filepath.Join(pmRoot, "node-gyp"),
+	}
+	var gotInvocation toolchain.Invocation
+	bootstrapper := MachineBootstrapper{
+		NodePath: "/usr/bin/node", PnpmScript: "/opt/corepack/pnpm.cjs",
+		MutationLock: MutationLockToken{Path: filepath.Join(stage, ".kb", "v2", "marketplace.lock.guard"), Token: strings.Repeat("d", 48)},
+		Runner: func(_ context.Context, invocation toolchain.Invocation) (toolchain.Result, error) {
+			gotInvocation = invocation
+			for _, dir := range expectedDirs {
+				info, statErr := os.Stat(dir)
+				if statErr != nil || !info.IsDir() {
+					t.Fatalf("expected package-manager dir %q to exist before invoking runner: %v", dir, statErr)
+				}
+			}
+			writePackageJSON(t, stage, pin.Package, `{"name":"@kb-labs/adapters-fs","version":"2.0.0"}`)
+			lockBytes, lockMarshalErr := json.Marshal(Lock{Schema: Schema, Adapters: map[string]Item{"fs": {Version: pin.Version, Package: pin.Package, ResolvedPath: "node_modules/" + pin.Package, Integrity: pin.Integrity, Source: "marketplace", MarketplaceSource: "npm", MarketplaceSourceURL: pin.Source.URL, SignatureStatus: "unsigned", ArtifactSHA256: pin.SHA256, ManagedBy: "release-default", Enabled: true}}})
+			if lockMarshalErr != nil {
+				t.Fatal(lockMarshalErr)
+			}
+			if mkdirErr := os.MkdirAll(filepath.Join(stage, ".kb"), 0o700); mkdirErr != nil {
+				t.Fatal(mkdirErr)
+			}
+			if writeErr := os.WriteFile(filepath.Join(stage, ".kb", "marketplace.lock"), lockBytes, 0o600); writeErr != nil {
+				t.Fatal(writeErr)
+			}
+			recordBytes, _ := json.Marshal(BootstrapEnvelope{OK: true, Data: &BootstrapResult{Schema: BootstrapResultSchema, Installed: []BootstrapInstalled{{ID: "fs", Kind: "adapter", Package: pin.Package, Version: pin.Version, SHA256: pin.SHA256, Integrity: pin.Integrity, Source: BootstrapSource{Kind: "npm", URL: pin.Source.URL}, SignatureStatus: "unsigned", ManagedBy: "release-default", ResolvedPath: "node_modules/" + pin.Package, Enabled: true}}}})
+			return toolchain.Result{Stdout: string(recordBytes)}, nil
+		},
+	}
+	if _, err := bootstrapper.Bootstrap(context.Background(), stage, []contracts.MarketplacePackagePin{pin}, nil, nil, nil); err != nil {
+		t.Fatalf("bootstrap failed: %v", err)
+	}
+	wantHomeEntry := "HOME=" + filepath.Join(pmRoot, "home")
+	foundHome := false
+	for _, entry := range gotInvocation.Env {
+		if entry == wantHomeEntry {
+			foundHome = true
+			break
+		}
+	}
+	if !foundHome {
+		t.Fatalf("invocation Env missing %q", wantHomeEntry)
+	}
+}
+
+func TestVerifyStagedBootstrapStateAcceptsExtensionStorePreservedPlugin(t *testing.T) {
+	stage := t.TempDir()
+	kbHome := t.TempDir()
+	t.Setenv(contracts.KBHomeEnv, kbHome)
+
+	plugin := "@kb-labs/commit"
+	version := "2.121.0"
+	digest := strings.Repeat("e", 64)
+	integrity := "sha512-commit-fixture"
+
+	entryDir := filepath.Join(kbHome, "store", "entries", "@kb-labs+commit@2.121.0")
+	if err := os.MkdirAll(filepath.Join(entryDir, "node_modules", "@kb-labs", "commit"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(entryDir, "entry.json"), []byte(`{"schema":"kb.store-entry/1","name":"@kb-labs/commit","version":"2.121.0","integrity":"`+integrity+`","artifactSha256":"`+digest+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(entryDir, "node_modules", "@kb-labs", "commit", "package.json"), []byte(`{"name":"@kb-labs/commit","version":"2.121.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(stage, ".kb"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Staged lock written by TS `writeMarketplaceLockAtPath` uses multi-line indentation for `provides`
+	// and omits `resolvedPath` because plugins stay in the Extension Store.
+	stagedLock := `{
+  "schema": "kb.marketplace/3",
+  "plugins": {
+    "@kb-labs/commit": {
+      "version": "2.121.0",
+      "integrity": "sha512-commit-fixture",
+      "package": "@kb-labs/commit",
+      "artifactSha256": "` + digest + `",
+      "enabled": true,
+      "source": "marketplace",
+      "primaryKind": "plugin",
+      "provides": [
+        "plugin",
+        "cli-command"
+      ],
+      "marketplaceSource": "npm",
+      "marketplaceSourceUrl": "https://registry.npmjs.org",
+      "signatureStatus": "unsigned"
+    }
+  }
+}`
+	if err := os.WriteFile(filepath.Join(stage, ".kb", "marketplace.lock"), []byte(stagedLock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	request := BootstrapRequest{
+		Schema: BootstrapSchema,
+		PreservedEntries: []PreservedEntry{{
+			ID: plugin, Kind: "plugin", Package: plugin, ArtifactSHA256: digest,
+			Entry: Item{
+				Version: version, Integrity: integrity, Package: plugin, Source: "marketplace",
+				MarketplaceSource: "npm", MarketplaceSourceURL: "https://registry.npmjs.org",
+				SignatureStatus: "unsigned", ArtifactSHA256: digest, Enabled: true,
+				Extra: map[string]json.RawMessage{
+					"primaryKind": json.RawMessage(`"plugin"`),
+					"provides":    json.RawMessage(`["plugin","cli-command"]`),
+				},
+			},
+		}},
+	}
+	if err := verifyStagedBootstrapState(stage, request); err != nil {
+		t.Fatalf("verifyStagedBootstrapState rejected preserved Extension Store plugin: %v", err)
+	}
+
+	// Mutating resolvedPath into stage node_modules must still be rejected.
+	if err := os.WriteFile(filepath.Join(stage, ".kb", "marketplace.lock"), []byte(strings.Replace(stagedLock, `"enabled": true,`, `"resolvedPath": "./node_modules/@kb-labs/commit", "enabled": true,`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyStagedBootstrapState(stage, request); err == nil {
+		t.Fatal("verifyStagedBootstrapState accepted preserved Extension Store plugin with unexpected resolvedPath")
+	}
+}
+
+func TestMachineBootstrapperDecodesJSONStdoutContainingSecretLikeFields(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture requires POSIX")
+	}
+	stage := t.TempDir()
+	entrypoint := filepath.Join(stage, "node_modules", "@kb-labs", "marketplace-app", "dist", "bin.js")
+	if err := os.MkdirAll(filepath.Dir(entrypoint), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entrypoint, []byte("// fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const secret = "bootstrap-secret-canary"
+	fakeNode := filepath.Join(t.TempDir(), "fake-node")
+	// Previously diag.RedactText rewrote TOKEN=... and key: {...} inside raw JSON
+	// strings by inserting unescaped quotes, breaking json.Unmarshal.
+	payload := `{"ok":false,"error":{"code":"KB_MARKETPLACE_INSTALL_FAILED","message":"failed with TOKEN=` + secret + ` and key: {bad}","hint":"retry with api_key=` + secret + `"}}`
+	script := "#!/bin/sh\nprintf '%s' '" + payload + "'\n"
+	if err := os.WriteFile(fakeNode, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bootstrapper := MachineBootstrapper{
+		NodePath: fakeNode, PnpmScript: "/opt/corepack/pnpm.cjs",
+		MutationLock: MutationLockToken{Path: filepath.Join(stage, "marketplace.lock.guard"), Token: strings.Repeat("d", 48)},
+	}
+	_, err := bootstrapper.Bootstrap(context.Background(), stage, []contracts.MarketplacePackagePin{{ID: "sqlite", Package: "@kb-labs/adapters-sqlite", Version: "1.0.0"}}, nil, nil, nil)
+	if err == nil {
+		t.Fatal("expected structured bootstrap failure")
+	}
+	if strings.Contains(err.Error(), "decode Marketplace bootstrap response") {
+		t.Fatalf("JSON stdout was corrupted before decode: %v", err)
+	}
+	if !strings.Contains(err.Error(), "KB_MARKETPLACE_INSTALL_FAILED") {
+		t.Fatalf("expected decoded error code, got: %v", err)
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("decoded error message leaked secret: %v", err)
+	}
+}
+
+func TestFormatBootstrapDecodeErrorIncludesBoundedSanitizedContext(t *testing.T) {
+	const secret = "decode-error-secret-canary"
+	raw := `{"ok":true,"note":"TOKEN=` + secret + `",invalid}`
+	var env BootstrapEnvelope
+	decodeErr := json.Unmarshal([]byte(raw), &env)
+	if decodeErr == nil {
+		t.Fatal("expected JSON decode error")
+	}
+	err := formatBootstrapDecodeError(raw, decodeErr)
+	text := err.Error()
+	for _, want := range []string{"stdoutBytes=", "offset=", "snippet="} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("decode error missing %q: %s", want, text)
+		}
+	}
+	if strings.Contains(text, secret) {
+		t.Fatalf("decode error snippet leaked secret: %s", text)
 	}
 }

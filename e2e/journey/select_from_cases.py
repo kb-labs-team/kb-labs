@@ -1231,9 +1231,45 @@ def installer_matrix_cases(results: list[dict]) -> list[dict[str, str]]:
             for selector in selectors_from_coverage(results)]
 
 
+def release_mode_claimed_steps(results: list[dict], mode: str, root: Path | None = None) -> list[str]:
+    """Return claimed step IDs belonging to active or planned release cases for one mode."""
+    if mode not in {"local", "secured"}:
+        raise ValueError(f"unsupported QA coverage mode: {mode!r}")
+    root = resource_root() if root is None else root
+    steps: set[str] = set()
+    for coverage in results:
+        if coverage.get("mode") != mode:
+            continue
+        for case in coverage.get("cases", []):
+            if case.get("release") is not True or case.get("status") not in {"active", "planned"}:
+                continue
+            for step in case.get("steps", []):
+                step_id = step.get("stepId")
+                if not isinstance(step_id, str):
+                    continue
+                for claim in step.get("claims", []):
+                    if claim.get("kind") not in {"journey", "e2e"}:
+                        continue
+                    source = str(claim.get("source", ""))
+                    if not source.startswith(("e2e/journey/", "e2e/studio/", "e2e/")):
+                        continue
+                    declaration = _step_declaration(source, int(claim.get("line", 0)), root)
+                    selectors = declaration.get("runners") or runners_for_source(source, mode)
+                    if any(selector in RUNNERS and RUNNERS[selector].mode == mode for selector in selectors):
+                        steps.add(step_id)
+                        break
+    return sorted(steps)
+
+
 def main() -> int:
     if sys.argv[1:] == ["--installer-matrix"]:
         print(json.dumps(installer_matrix_cases(coverage_results())), flush=True)
+        return 0
+    if sys.argv[1:] == ["--release-local-steps"]:
+        steps = release_mode_claimed_steps(coverage_results(), "local")
+        if not steps:
+            raise ValueError("No claimed local release steps were found.")
+        print(",".join(steps), flush=True)
         return 0
     if sys.argv[1:] == ["--write-plan-baseline"]:
         root = resource_root()

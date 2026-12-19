@@ -166,6 +166,9 @@ class NpmCandidateFaultProxy:
             route = "/__journey_candidate__/" + quote(package_name, safe="") + "/" + quote(archive_path.name)
             self.local_packages.setdefault(package_name, {})[version] = (manifest, data, route)
             self.local_tarballs[unquote(route)] = (package_name, version, data)
+            unscoped = package_name.rsplit("/", 1)[-1]
+            npm_tarball_route = f"/{package_name}/-/{unscoped}-{version}.tgz"
+            self.local_tarballs[npm_tarball_route] = (package_name, version, data)
 
     def _package_for_metadata(self, path: str) -> tuple[str, dict[str, tuple[dict, bytes, str]]] | None:
         normalized = path.strip("/")

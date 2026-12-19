@@ -566,3 +566,60 @@ func TestRegistryRejectsMissingMutationCapability(t *testing.T) {
 		t.Fatalf("unauthorized writer changed registry: %v", err)
 	}
 }
+
+func TestRegistryReadPrunesMissingRootsWithoutWalkingVersionTree(t *testing.T) {
+	base := t.TempDir()
+	keptRoot, keptCurrent, keptActive := installedRootSpellings(t, filepath.Join(base, "kept"))
+	removedRoot, _, _ := installedRootSpellings(t, filepath.Join(base, "removed"))
+	danglingRoot, danglingCurrent, danglingActive := installedRootSpellings(t, filepath.Join(base, "dangling"))
+	receiptlessRoot, _, receiptlessActive := installedRootSpellings(t, filepath.Join(base, "receiptless"))
+
+	registry := Registry{Path: filepath.Join(base, "launcher", "gateway-roots.json")}
+	if err := registry.Writer(Apply).RegisterMany([]Root{
+		{PlatformRoot: keptRoot, URL: "http://127.0.0.1:4000"},
+		{PlatformRoot: removedRoot, URL: "http://127.0.0.1:4100"},
+		{PlatformRoot: danglingRoot, URL: "http://127.0.0.1:4200"},
+		{PlatformRoot: receiptlessRoot, URL: "http://127.0.0.1:4300"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Place a symlink inside keptActive/node_modules that escapes the install root.
+	// Full ValidateStructure() rejects this while walking versions/*/node_modules;
+	// Registry.Read() must rely on O(1) presence checks and keep the root.
+	nodeModules := filepath.Join(keptActive, "node_modules")
+	if err := os.MkdirAll(nodeModules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "outside"), filepath.Join(nodeModules, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	keptLayout, err := versionroot.ForPlatformPath(keptRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keptLayout.ValidateStructure(); err == nil {
+		t.Fatal("expected ValidateStructure to reject escaping symlink inside node_modules")
+	}
+
+	if err := os.RemoveAll(removedRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(danglingActive); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(danglingCurrent); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(receipt.Path(receiptlessActive)); err != nil {
+		t.Fatal(err)
+	}
+
+	roots, err := registry.Read()
+	if err != nil {
+		t.Fatalf("Registry.Read() error = %v; want O(1) presence check without walking node_modules", err)
+	}
+	if len(roots) != 1 || roots[0].PlatformRoot != keptCurrent || roots[0].URL != "http://127.0.0.1:4000" {
+		t.Fatalf("Registry.Read() = %#v, want only %s", roots, keptCurrent)
+	}
+}

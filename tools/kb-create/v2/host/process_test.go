@@ -33,6 +33,41 @@ import (
 
 var fakeHostBinary string
 
+// case: S-226.4
+func TestQueryActiveWorkWaitsPastHealthProbeTimeoutAndRespectsContext(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/active-work" {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case <-time.After(1200 * time.Millisecond):
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `[{"id":"run-1","kind":"workflow","owningService":"project:prj_1/workflow"}]`)
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+
+	runner := &ProcessRunner{
+		ControlAddress:    server.URL,
+		ControlCredential: "test-token",
+	}
+	items, err := runner.QueryActiveWork(context.Background())
+	if err != nil {
+		t.Fatalf("QueryActiveWork failed during >1s runtime restart: %v", err)
+	}
+	if len(items) != 1 || items[0].ID != "run-1" || items[0].OwningService != "project:prj_1/workflow" {
+		t.Fatalf("unexpected active work items: %+v", items)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	if _, err := runner.QueryActiveWork(ctx); err == nil {
+		t.Fatal("expected QueryActiveWork to fail when caller context expires")
+	}
+}
+
 // case: S-285.17
 func TestHealthProbeReadsReportedStudioURL(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{{`{"data":{"studio":{"url":"http://example.test/"}}}`, "http://example.test/"}, {`{"data":{}}`, ""}} {
@@ -999,6 +1034,7 @@ func TestReadyTimeoutKillsHost(t *testing.T) {
 
 func TestTypedStartupEnvelopeIsTheHostFailureCause(t *testing.T) {
 	f := newRunner(t, 10, 5, "-startup-error")
+	f.runner.Spec.Env = map[string]string{"KB_NET_OFFSET": "0"}
 	f.runner.SecretEnv = func() (secrets.Environment, error) {
 		return secrets.Environment{Values: map[string]string{"API_TOKEN": "fake-secret-token"}}, nil
 	}
@@ -1011,6 +1047,7 @@ func TestTypedStartupEnvelopeIsTheHostFailureCause(t *testing.T) {
 		!strings.Contains(fmt.Sprint(typed.Meta["stderrTail"]), `"code":"KB_CONFIG_INVALID"`) ||
 		strings.Contains(fmt.Sprint(typed.Meta["stderrTail"]), "fake-secret-token") ||
 		!strings.Contains(fmt.Sprint(typed.Meta["stderrTail"]), "[REDACTED]") ||
+		!strings.Contains(typed.Hint, "kb config set --scope platform platform.adapterOptions.analytics.retentionDays 90") ||
 		typed.Message != "Adapter option \"platform.adapterOptions.analytics.retentionDays\" is invalid: must be a positive integer." {
 		t.Fatalf("typed startup diagnostic = %#v; want original catalogued config error with host evidence", err)
 	}
@@ -1306,5 +1343,90 @@ func TestRootConflictNamesPidWhenRootIsUnknown(t *testing.T) {
 	envelope, err := diag.ToEnvelope(known)
 	if err != nil || envelope.Details["nextCommand"] != want {
 		t.Fatalf("root conflict envelope command = %q, error = %v", envelope.Details["nextCommand"], err)
+	}
+}
+
+func TestRegisteredPortConflictWithRootsUsesPreReadRoots(t *testing.T) {
+	base := t.TempDir()
+	platformRoot := filepath.Join(base, "platform", "current")
+	if err := os.MkdirAll(platformRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Poison the on-disk registry so any re-read would return KB_GATEWAY_INDEX_UNAVAILABLE.
+	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "xdg"))
+	registryPath := gateway.RegistryPath(base)
+	if err := os.MkdirAll(filepath.Dir(registryPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(registryPath, []byte(`{"schema":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	otherRoot := filepath.Join(base, "other", "current")
+	if failure := RegisteredPortConflictWithRoots(platformRoot, "status", []gateway.Root{
+		{PlatformRoot: otherRoot, URL: "http://127.0.0.1:" + port},
+	}); failure != nil {
+		t.Fatalf("unrelated root caused conflict: %+v", failure)
+	}
+
+	failure := RegisteredPortConflictWithRoots(platformRoot, "status", []gateway.Root{
+		{PlatformRoot: platformRoot, URL: "http://127.0.0.1:" + port},
+	})
+	if failure == nil {
+		t.Fatalf("expected port conflict for occupied registered port %s", port)
+	}
+	if failure.Code == contracts.CodeGatewayIndexUnavailable {
+		t.Fatalf("RegisteredPortConflictWithRoots re-read the poisoned on-disk registry: %+v", failure)
+	}
+	if failure.Code != contracts.CodePortInUse && failure.Code != contracts.CodeHostAlreadyRunning {
+		t.Fatalf("unexpected conflict diagnostic code = %q (%+v)", failure.Code, failure)
+	}
+}
+
+func TestListenerOwnerFastPath(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		_ = listener.Close()
+		t.Fatal(err)
+	}
+	selfPID := strconv.Itoa(os.Getpid())
+
+	if runtime.GOOS == "linux" {
+		owner, known := linuxListenerOwnerLookup(port)
+		if !known || owner.PID != selfPID || owner.Command == "" {
+			_ = listener.Close()
+			t.Fatalf("linuxListenerOwnerLookup(%s) = (%+v, %t), want PID %s and known=true", port, owner, known, selfPID)
+		}
+		if got := listenerOwner(port); got.PID != selfPID || got.Command == "" {
+			_ = listener.Close()
+			t.Fatalf("listenerOwner(%s) = %+v, want PID %s", port, got, selfPID)
+		}
+		_ = listener.Close()
+		if owner, known := linuxListenerOwnerLookup(port); !known || owner.PID != "" || owner.Command != "" {
+			t.Fatalf("closed port linuxListenerOwnerLookup(%s) = (%+v, %t), want empty owner and known=true", port, owner, known)
+		}
+		return
+	}
+
+	defer listener.Close()
+	if owner, known := linuxListenerOwnerLookup(port); known || owner.PID != "" || owner.Command != "" {
+		t.Fatalf("non-Linux linuxListenerOwnerLookup(%s) = (%+v, %t), want empty and known=false", port, owner, known)
+	}
+	if got := listenerOwner(port); got.PID != selfPID {
+		t.Fatalf("listenerOwner(%s) = %+v, want PID %s", port, got, selfPID)
 	}
 }

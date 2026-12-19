@@ -448,7 +448,7 @@ export interface CatalogTemplateParameters {
   "KB_MARKETPLACE_MUTATION_BUSY": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_INVALID": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": { "package": string; "scope": string };
-  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": Record<never, never>;
+  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": { "package": string; "platformRoot": string; "version": string };
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": { "package": string; "scope": string };
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": Record<never, never>;
   "KB_MARKETPLACE_RESOLUTION_FAILED": { "package": string; "scope": string };
@@ -689,7 +689,7 @@ export interface CatalogProducerInputFor {
   "KB_HOST_UNHEALTHY": CatalogProducerCommon & ({ details: { "module": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "module": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "module"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "module"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_UNREACHABLE": CatalogProducerCommon & ({ details: { "address": string; "platformRoot"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "address": string; "platformRoot"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "address"?: string; "platformRoot"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "address"?: string; "platformRoot"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_VERSION_SKEW": CatalogProducerCommon & ({ details: { "client": string; "host": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "client": string; "host": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "client"?: string; "host"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "client"?: string; "host"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
-  "KB_INSTALL_APPLY_FAILED": CatalogProducerCommon & ({ details?: { "diagnosticPath"?: string; "logPath"?: string; "packageManagerExitCode"?: string; "packageManagerStderrTail"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "diagnosticPath"?: string; "logPath"?: string; "packageManagerExitCode"?: string; "packageManagerStderrTail"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "diagnosticPath"?: string; "logPath"?: string; "packageManagerExitCode"?: string; "packageManagerStderrTail"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "diagnosticPath"?: string; "logPath"?: string; "packageManagerExitCode"?: string; "packageManagerStderrTail"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_INSTALL_APPLY_FAILED": CatalogProducerCommon & ({ details?: { "diagnosticPath"?: string; "logPath"?: string; "packageManagerExitCode"?: string; "packageManagerStderrTail"?: string; "path"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "diagnosticPath"?: string; "logPath"?: string; "packageManagerExitCode"?: string; "packageManagerStderrTail"?: string; "path"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "diagnosticPath"?: string; "logPath"?: string; "packageManagerExitCode"?: string; "packageManagerStderrTail"?: string; "path"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "diagnosticPath"?: string; "logPath"?: string; "packageManagerExitCode"?: string; "packageManagerStderrTail"?: string; "path"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_INSTALL_ARTIFACT_MANIFEST_MISMATCH": CatalogProducerCommon & ({ details: { "artifact": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "artifact": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "artifact"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "artifact"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_INSTALL_BOOTSTRAP_CREDENTIAL_LOCKED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_INSTALL_CONFIG_REQUIRED": CatalogProducerCommon & ({ details: { "field": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "field": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "field"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "field"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
@@ -697,7 +697,7 @@ export interface CatalogProducerInputFor {
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_INSTALL_DOCTOR_INPUT_INVALID": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": CatalogProducerCommon & ({ details: { "path": string; "reason": string; "removeCommand": string; "repairCommand": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "path": string; "reason": string; "removeCommand"?: string; "repairCommand"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "path"?: string; "reason"?: string; "removeCommand": string; "repairCommand": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "path"?: string; "reason"?: string; "removeCommand"?: string; "repairCommand"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
-  "KB_INSTALL_INCOMPATIBLE_COMPONENTS": CatalogProducerCommon & ({ details?: { "id"?: string; "kind"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "id"?: string; "kind"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "id"?: string; "kind"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "id"?: string; "kind"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_INSTALL_INCOMPATIBLE_COMPONENTS": CatalogProducerCommon & ({ details?: { "id"?: string; "kind"?: string; "policy"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "id"?: string; "kind"?: string; "policy"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "id"?: string; "kind"?: string; "policy"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "id"?: string; "kind"?: string; "policy"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_INSTALL_INDEX_SCHEMA_UNSUPPORTED": CatalogProducerCommon & ({ details?: { "actual"?: string; "expected"?: string; "gate"?: string; "path"?: string; "supported"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "actual"?: string; "expected"?: string; "gate"?: string; "path"?: string; "supported"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "actual"?: string; "expected"?: string; "gate"?: string; "path"?: string; "supported"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "actual"?: string; "expected"?: string; "gate"?: string; "path"?: string; "supported"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_INSTALL_INPUT_REQUIRED": CatalogProducerCommon & ({ details?: { "field"?: string; "registry"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "field"?: string; "registry"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "field"?: string; "registry"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "field"?: string; "registry"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_INSTALL_INTERRUPTED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -749,7 +749,7 @@ export interface CatalogProducerInputFor {
   "KB_MARKETPLACE_MUTATION_BUSY": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_PACKAGE_INVALID": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": CatalogProducerCommon & ({ details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
-  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": CatalogProducerCommon & ({ details: { "package": string; "platformRoot": string; "version": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "package"?: string; "platformRoot"?: string; "version"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "package": string; "platformRoot": string; "version": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "platformRoot"?: string; "version"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": CatalogProducerCommon & ({ details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_MARKETPLACE_RESOLUTION_FAILED": CatalogProducerCommon & ({ details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "package": string; "scope": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "package"?: string; "scope"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
@@ -992,7 +992,7 @@ export interface CatalogDetailsFor {
   "KB_HOST_UNHEALTHY": { "module": string };
   "KB_HOST_UNREACHABLE": { "address": string; "platformRoot"?: string };
   "KB_HOST_VERSION_SKEW": { "client": string; "host": string };
-  "KB_INSTALL_APPLY_FAILED": { "diagnosticPath"?: string; "logPath"?: string; "packageManagerExitCode"?: string; "packageManagerStderrTail"?: string };
+  "KB_INSTALL_APPLY_FAILED": { "diagnosticPath"?: string; "logPath"?: string; "packageManagerExitCode"?: string; "packageManagerStderrTail"?: string; "path"?: string; "reason"?: string };
   "KB_INSTALL_ARTIFACT_MANIFEST_MISMATCH": { "artifact": string };
   "KB_INSTALL_BOOTSTRAP_CREDENTIAL_LOCKED": Record<string, never>;
   "KB_INSTALL_CONFIG_REQUIRED": { "field": string };
@@ -1000,7 +1000,7 @@ export interface CatalogDetailsFor {
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": Record<string, never>;
   "KB_INSTALL_DOCTOR_INPUT_INVALID": Record<string, never>;
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": { "path": string; "reason": string; "removeCommand": string; "repairCommand": string };
-  "KB_INSTALL_INCOMPATIBLE_COMPONENTS": { "id"?: string; "kind"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string };
+  "KB_INSTALL_INCOMPATIBLE_COMPONENTS": { "id"?: string; "kind"?: string; "policy"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string };
   "KB_INSTALL_INDEX_SCHEMA_UNSUPPORTED": { "actual"?: string; "expected"?: string; "gate"?: string; "path"?: string; "supported"?: string };
   "KB_INSTALL_INPUT_REQUIRED": { "field"?: string; "registry"?: string };
   "KB_INSTALL_INTERRUPTED": Record<string, never>;
@@ -1052,7 +1052,7 @@ export interface CatalogDetailsFor {
   "KB_MARKETPLACE_MUTATION_BUSY": Record<string, never>;
   "KB_MARKETPLACE_PACKAGE_INVALID": Record<string, never>;
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": { "package": string; "scope": string };
-  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": Record<string, never>;
+  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": { "package": string; "platformRoot": string; "version": string };
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": { "package": string; "scope": string };
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": Record<string, never>;
   "KB_MARKETPLACE_RESOLUTION_FAILED": { "package": string; "scope": string };
@@ -1382,7 +1382,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": ["package","scope"],
-  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
+  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": ["package","platformRoot","version"],
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": ["package","scope"],
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": [],
   "KB_MARKETPLACE_RESOLUTION_FAILED": ["package","scope"],
@@ -1984,7 +1984,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": ["package","scope"],
-  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
+  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": ["package","platformRoot","version"],
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": ["package","scope"],
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": [],
   "KB_MARKETPLACE_RESOLUTION_FAILED": ["package","scope"],
@@ -2285,7 +2285,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": ["package","scope"],
-  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
+  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": ["package","platformRoot","version"],
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": ["package","scope"],
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": [],
   "KB_MARKETPLACE_RESOLUTION_FAILED": ["package","scope"],
@@ -2887,7 +2887,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_MARKETPLACE_MUTATION_BUSY": [],
   "KB_MARKETPLACE_PACKAGE_INVALID": [],
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": ["package","scope"],
-  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": [],
+  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": ["package","platformRoot","version"],
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": ["package","scope"],
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": [],
   "KB_MARKETPLACE_RESOLUTION_FAILED": ["package","scope"],
@@ -3128,7 +3128,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_HOST_UNHEALTHY": [],
   "KB_HOST_UNREACHABLE": ["platformRoot"],
   "KB_HOST_VERSION_SKEW": [],
-  "KB_INSTALL_APPLY_FAILED": ["diagnosticPath","logPath","packageManagerExitCode","packageManagerStderrTail"],
+  "KB_INSTALL_APPLY_FAILED": ["diagnosticPath","logPath","packageManagerExitCode","packageManagerStderrTail","path","reason"],
   "KB_INSTALL_ARTIFACT_MANIFEST_MISMATCH": [],
   "KB_INSTALL_BOOTSTRAP_CREDENTIAL_LOCKED": [],
   "KB_INSTALL_CONFIG_REQUIRED": [],
@@ -3136,7 +3136,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": [],
   "KB_INSTALL_DOCTOR_INPUT_INVALID": [],
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": [],
-  "KB_INSTALL_INCOMPATIBLE_COMPONENTS": ["id","kind","requiredRange","selectedVersion","target"],
+  "KB_INSTALL_INCOMPATIBLE_COMPONENTS": ["id","kind","policy","requiredRange","selectedVersion","target"],
   "KB_INSTALL_INDEX_SCHEMA_UNSUPPORTED": ["actual","expected","gate","path","supported"],
   "KB_INSTALL_INPUT_REQUIRED": ["field","registry"],
   "KB_INSTALL_INTERRUPTED": [],
@@ -3790,7 +3790,7 @@ export interface CatalogHintTemplateParameters {
   "KB_MARKETPLACE_MUTATION_BUSY": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_INVALID": Record<never, never>;
   "KB_MARKETPLACE_PACKAGE_TOO_FRESH": { "package": string; "scope": string };
-  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": Record<never, never>;
+  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": { "package": string; "platformRoot": string; "version": string };
   "KB_MARKETPLACE_PROVENANCE_REQUIRED": { "package": string; "scope": string };
   "KB_MARKETPLACE_REGISTRY_INTEGRITY": Record<never, never>;
   "KB_MARKETPLACE_RESOLUTION_FAILED": { "package": string; "scope": string };

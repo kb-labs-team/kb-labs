@@ -115,6 +115,12 @@ for (const name of wantedSet) {
 }
 
 writeFileSync(join(stage, 'manifest.json'), `${JSON.stringify([...packages.values()], null, 2)}\n`);
+if (args.includes('--emit-versions-only')) {
+  const baseVersion = packages.get(DEFAULT_PLATFORM_PACKAGE)?.version;
+  const { binaryTargetVersions } = deriveJourneyVersions(baseVersion, stage);
+  writeFileSync(join(resolve(output, '..'), 'journey-binary-target-versions.json'), `${JSON.stringify(binaryTargetVersions, null, 2)}\n`);
+  process.exit(0);
+}
 const provenanceManifest = writeProvenanceManifest(stage, sourceRevision);
 
 const adapterConfig = JSON.stringify(releaseConfig.adapters);
@@ -158,11 +164,17 @@ if (args.includes('--base-only')) process.exit(0);
 // the release registry manifest while retaining its code, so the stable channel
 // resolves one coherent N+1 release across the selected platform composition.
 const baseVersion = stablePlatformVersion(JSON.parse(readFileSync(output, 'utf8')));
-const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(baseVersion ?? '');
-if (!match) throw new Error(`platform release version is not a stable semantic version: ${baseVersion}`);
-const updateVersion = deriveCandidateVersion(`${match[1]}.${match[2]}.${Number(match[3]) + 1}`, stage, sealer);
-const jumpVersion = `${match[1]}.${match[2]}.${Number(match[3]) + 2}`;
-const minorVersion = `${match[1]}.${Number(match[2]) + 1}.0`;
+const {
+  updateVersion,
+  jumpVersion,
+  minorVersion,
+  failedHostVersion,
+  healthyHostVersion,
+  configFailureVersion,
+  doctorFailureVersion,
+  canaryVersion,
+  binaryTargetVersions,
+} = deriveJourneyVersions(baseVersion, stage);
 const updateOutput = join(resolve(output, '..'), 'release-index-update.json');
 const updatePackagesDir = join(resolve(output, '..'), 'update-packages');
 // Derive from the sealed base stage (exactly the wanted packages, one version
@@ -233,7 +245,6 @@ if (minor.status !== 0) process.exit(minor.status ?? 1);
 
 // This release has a real, sealed gateway artifact whose service entrypoint
 // exits non-zero. It exercises recovery after switch and failed host health.
-const failedHostVersion = `${match[1]}.${Number(match[2]) + 2}.0`;
 const failedHostPackagesDir = join(resolve(output, '..'), 'failed-host-packages');
 prepareJourneyUpdatePackages(stage, failedHostPackagesDir, failedHostVersion, {
   publishDir: packagesDir,
@@ -265,7 +276,6 @@ if (failedHost.status !== 0) process.exit(failedHost.status ?? 1);
 
 // After proving automatic restore, the journey installs a later healthy
 // release and proves the last-healthy root is pruned only after health passes.
-const healthyHostVersion = `${match[1]}.${Number(match[2]) + 2}.1`;
 const healthyHostPackagesDir = join(resolve(output, '..'), 'healthy-host-packages');
 prepareJourneyUpdatePackages(stage, healthyHostPackagesDir, healthyHostVersion, { publishDir: packagesDir, digestTool: sealer, platformMembers: releaseConfig.platformMembers });
 const healthyHostProvenance = writeProvenanceManifest(healthyHostPackagesDir, sourceRevision);
@@ -338,13 +348,13 @@ for (const binary of updateBinaryManifest.binaries) {
 const stagedFailureCandidates = [
   {
     key: 'config',
-    version: `${match[1]}.${Number(match[2]) + 1}.1`,
+    version: configFailureVersion,
     requirement: { id: 'journey.update.requiredConfig', path: '/platform/journey/updateRequired', required: true,
       hint: 'Configure platform.journey.updateRequired before retrying the update.' },
   },
   {
     key: 'doctor',
-    version: `${match[1]}.${Number(match[2]) + 1}.2`,
+    version: doctorFailureVersion,
     requirement: { id: 'journey.update.requiredSecret', path: '/platform/journey/updateSecret', required: true,
       secret: true, env: 'KB_JOURNEY_UPDATE_REQUIRED_SECRET', services: ['gateway'],
       hint: 'Configure KB_JOURNEY_UPDATE_REQUIRED_SECRET before retrying the update.' },
@@ -375,7 +385,6 @@ for (const candidate of stagedFailureCandidates) {
 // Re-seal the same runtime and SDK tarballs under a canary prerelease version.
 // This is an immutable channel entry with a visible version marker, not a
 // rewrite of the installed platform or a resolver shortcut.
-const canaryVersion = `${match[1]}.${match[2]}.${Number(match[3]) + 2}-canary.1`;
 const canaryPackagesDir = join(resolve(output, '..'), 'canary-packages');
 prepareJourneyUpdatePackages(stage, canaryPackagesDir, canaryVersion, { publishDir: packagesDir, digestTool: sealer, platformMembers: releaseConfig.platformMembers });
 const canaryProvenance = writeProvenanceManifest(canaryPackagesDir, sourceRevision);
@@ -400,17 +409,42 @@ const canary = spawnSync(process.execPath, [
 ], { stdio: 'inherit' });
 if (canary.status !== 0) process.exit(canary.status ?? 1);
 
-const binaryTargetVersions = [...new Set([
-  binaryVersion,
-  updateVersion,
-  jumpVersion,
-  minorVersion,
-  failedHostVersion,
-  healthyHostVersion,
-  ...stagedFailureCandidates.map(candidate => candidate.version),
-  canaryVersion,
-])];
 writeFileSync(join(resolve(output, '..'), 'journey-binary-target-versions.json'), `${JSON.stringify(binaryTargetVersions, null, 2)}\n`);
+
+function deriveJourneyVersions(base, stageDir) {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(base ?? '');
+  if (!match) throw new Error(`platform release version is not a stable semantic version: ${base}`);
+  const updateVersion = deriveCandidateVersion(`${match[1]}.${match[2]}.${Number(match[3]) + 1}`, stageDir, sealer);
+  const jumpVersion = `${match[1]}.${match[2]}.${Number(match[3]) + 2}`;
+  const minorVersion = `${match[1]}.${Number(match[2]) + 1}.0`;
+  const failedHostVersion = `${match[1]}.${Number(match[2]) + 2}.0`;
+  const healthyHostVersion = `${match[1]}.${Number(match[2]) + 2}.1`;
+  const configFailureVersion = `${match[1]}.${Number(match[2]) + 1}.1`;
+  const doctorFailureVersion = `${match[1]}.${Number(match[2]) + 1}.2`;
+  const canaryVersion = `${match[1]}.${match[2]}.${Number(match[3]) + 2}-canary.1`;
+  const binaryTargetVersions = [...new Set([
+    binaryVersion,
+    updateVersion,
+    jumpVersion,
+    minorVersion,
+    failedHostVersion,
+    healthyHostVersion,
+    configFailureVersion,
+    doctorFailureVersion,
+    canaryVersion,
+  ])];
+  return {
+    updateVersion,
+    jumpVersion,
+    minorVersion,
+    failedHostVersion,
+    healthyHostVersion,
+    configFailureVersion,
+    doctorFailureVersion,
+    canaryVersion,
+    binaryTargetVersions,
+  };
+}
 
 function writeProvenanceManifest(directory, revision) {
   const provenance = prepareReleaseProvenance(directory, revision, sealer);

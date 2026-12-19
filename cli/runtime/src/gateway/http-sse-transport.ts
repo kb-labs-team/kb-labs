@@ -20,13 +20,17 @@ import type {
 import { AuthSessionOwner } from '@kb-labs/sdk/gateway';
 import { authRequiredForGateway } from '@kb-labs/sdk/gateway';
 
+export type HttpSseGatewayTransportConfig = GatewayClientConfig & {
+  platformRoot?: string;
+};
+
 export class HttpSseGatewayTransport implements IGatewayClient {
-  private readonly config: GatewayClientConfig;
+  private readonly config: HttpSseGatewayTransportConfig;
   private readonly auth = new AuthSessionOwner();
   private abortControllers = new Map<string, AbortController>();
   private projectRuntimeExecutions = new Set<string>();
 
-  constructor(config: GatewayClientConfig) {
+  constructor(config: HttpSseGatewayTransportConfig) {
     this.config = config;
   }
 
@@ -99,7 +103,13 @@ export class HttpSseGatewayTransport implements IGatewayClient {
     } catch {
       if (controller.signal.aborted) { throw new DOMException('Request aborted', 'AbortError'); }
       throw new ErrorEnvelopeError(createErrorEnvelope('KB_HOST_UNREACHABLE', {
-        details: { address: new URL(this.config.gatewayUrl).origin },
+        details: {
+          address: new URL(this.config.gatewayUrl).origin,
+          ...(this.config.platformRoot ? { platformRoot: this.config.platformRoot } : {}),
+        },
+        ...(this.config.platformRoot
+          ? { hint: `Run "kb-create start --platform-root ${this.config.platformRoot}" and retry the command.` }
+          : {}),
         correlationId: randomUUID(),
       }));
     }

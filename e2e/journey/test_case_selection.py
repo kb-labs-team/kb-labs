@@ -777,23 +777,24 @@ class CaseJourneySelectionTests(unittest.TestCase):
 
     # case: S-262.8
     def test_partial_batch_keeps_all_same_mode_claim_owners(self):
-        source = "e2e/journey/installer_case_steps.py"
+        source = "e2e/journey/runner.py"
         root = Path(__file__).resolve().parents[2]
         line = next(line for line, declaration in _case_declarations(source, root).items()
-                    if "S-187.11" in declaration.get("cases", ()))
+                    if "S-203.13" in (declaration.get("cases") or ())
+                    and "service-local:explore" in (declaration.get("runners") or ()))
         results = [{
             "mode": "local",
             "cases": [{
-                "id": "S-187",
+                "id": "S-203",
                 "status": "active",
                 "release": True,
-                "steps": [{"stepId": "S-187.11", "claims": [{
+                "steps": [{"stepId": "S-203.13", "claims": [{
                     "source": source, "kind": "journey", "line": line,
                 }]}],
             }],
         }]
         self.assertEqual(runners_for_case_selection(
-            results, "S-187.11", "local"),
+            results, "S-203.13", "local"),
             ["agent:commit", "service-local:explore"],
         )
 
@@ -993,6 +994,32 @@ class CaseJourneySelectionTests(unittest.TestCase):
             case_run = journey.result().case_run
             self.assertNotIn("partial", case_run)
             self.assertEqual(case_run["selection"], ["S-042"])
+
+    def test_release_mode_claimed_steps_excludes_unclaimed_and_other_mode_steps(self):
+        from select_from_cases import release_mode_claimed_steps
+
+        root = Path(__file__).resolve().parents[2]
+        local_source = "e2e/journey/project_identity_steps.py"
+        local_line = next(line for line, decl in _case_declarations(local_source, root).items()
+                          if "S-196.1" in (decl.get("cases") or ()))
+        secured_source = "e2e/journey/runner.py"
+        secured_line = next(line for line, decl in _case_declarations(secured_source, root).items()
+                            if "service-secured:explore" in (decl.get("runners") or ())
+                            and "service-local:explore" not in (decl.get("runners") or ()))
+        secured_case = next(iter(_case_declarations(secured_source, root)[secured_line]["cases"]))
+        sample = [{
+            "mode": "local",
+            "cases": [{
+                "id": "S-196", "release": True, "status": "active",
+                "steps": [
+                    {"stepId": "S-196.1", "claims": [{"kind": "journey", "source": local_source, "line": local_line}]},
+                    {"stepId": "S-196.8", "claims": []},
+                    {"stepId": secured_case, "claims": [{"kind": "journey", "source": secured_source, "line": secured_line}]},
+                ],
+            }],
+        }]
+        self.assertEqual(release_mode_claimed_steps(sample, "local", root=root), ["S-196.1"])
+
 
 if __name__ == "__main__":
     unittest.main()

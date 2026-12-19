@@ -6,6 +6,7 @@
  */
 
 import { EventEmitter } from 'node:events';
+import * as path from 'node:path';
 import type { WorkerPoolConfig, UIPromptMessage } from './types.js';
 import type { PlatformServices } from '@kb-labs/plugin-contracts';
 import type { Worker } from './worker.js';
@@ -19,6 +20,7 @@ import { PoolStatsTracker } from './pool-stats.js';
 import { WorkerLifecycleManager, createWorkerFailureRecord } from './pool-lifecycle.js';
 import { PoolQueueManager } from './pool-queue.js';
 import { PoolExecutor } from './pool-executor.js';
+import { computePluginBuildFingerprint } from './plugin-fingerprint.js';
 
 /**
  * Pool events.
@@ -124,9 +126,9 @@ export class WorkerPool extends EventEmitter<PoolEvents> {
     this.queueManager = new PoolQueueManager(this.config, {
       onTrackQueueWaitTime: (waitTimeMs) =>
         this.statsTracker.trackQueueWaitTime(waitTimeMs),
-      onGetAvailableWorker: () => this.executor.getAvailableWorker(),
-      onExecuteOnWorker: (worker, request, timeoutMs, startTime, onLog, onUIPrompt, onLoggerLog, uiPromptHint, signal, onProcessStarted) =>
-        this.executor.executeOnWorker(worker, request, timeoutMs, startTime, onLog, onUIPrompt, onLoggerLog, uiPromptHint, signal, onProcessStarted),
+      onGetAvailableWorker: (pluginKey, pluginFingerprint) => this.executor.getAvailableWorker(pluginKey, pluginFingerprint),
+      onExecuteOnWorker: (worker, request, timeoutMs, startTime, onLog, onUIPrompt, onLoggerLog, uiPromptHint, signal, onProcessStarted, pluginBuild) =>
+        this.executor.executeOnWorker(worker, request, timeoutMs, startTime, onLog, onUIPrompt, onLoggerLog, uiPromptHint, signal, onProcessStarted, pluginBuild),
       onAcquireTimeout: () => {
         this.statsTracker.stats.acquireTimeouts++;
       },
@@ -221,8 +223,42 @@ export class WorkerPool extends EventEmitter<PoolEvents> {
     this.statsTracker.incrementPluginConcurrency(pluginId);
 
     try {
+      const pluginKey = request.pluginRoot ? path.resolve(request.pluginRoot) : undefined;
+      let pluginFingerprint: string | undefined;
+      let pluginFingerprintPromise: Promise<string | undefined> | undefined;
+
+      if (pluginKey) {
+        if (this.executor.hasLoadedPlugin(pluginKey)) {
+          pluginFingerprint = await computePluginBuildFingerprint(pluginKey, request.handlerRef);
+          if (this.lifecycleManager.isShuttingDownState()) {
+            return {
+              ok: false,
+              ...normalizeExecutionFailure(new AbortError('Pool is shutting down')),
+              executionTimeMs: performance.now() - startTime,
+            };
+          }
+          if (options?.signal?.aborted) {
+            return {
+              ok: false,
+              ...normalizeExecutionFailure(new AbortError('Request aborted')),
+              executionTimeMs: performance.now() - startTime,
+            };
+          }
+        } else {
+          // Cold load: do not yield before worker dispatch so immediate active
+          // cancellation still registers on and kills the dispatched worker.
+          pluginFingerprintPromise = computePluginBuildFingerprint(pluginKey, request.handlerRef);
+        }
+      }
+
+      const pluginBuild = {
+        key: pluginKey,
+        fingerprint: pluginFingerprint,
+        fingerprintPromise: pluginFingerprintPromise,
+      };
+
       // Try to get available worker immediately
-      const worker = this.executor.getAvailableWorker();
+      const worker = this.executor.getAvailableWorker(pluginKey, pluginFingerprint);
 
       if (worker) {
         return await this.executor.executeOnWorker(
@@ -236,6 +272,7 @@ export class WorkerPool extends EventEmitter<PoolEvents> {
           options?.uiPromptHint,
           options?.signal,
           options?.onProcessStarted,
+          pluginBuild,
         );
       }
 
@@ -284,6 +321,7 @@ export class WorkerPool extends EventEmitter<PoolEvents> {
         options?.onUIPrompt,
         options?.uiPromptHint,
         options?.onProcessStarted,
+        pluginBuild,
       );
     } finally {
       this.statsTracker.decrementPluginConcurrency(pluginId);

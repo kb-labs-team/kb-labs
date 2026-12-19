@@ -72,6 +72,24 @@ class ProjectRegistryEnvironmentTests(unittest.TestCase):
         self.assertEqual(actual["KB_PLATFORM_ROOT"], "/explicit-platform")
         self.assertEqual(actual["KB_HOME"], "/explicit-home")
 
+    def test_resolves_v2_layout_platform_root_and_shared_kb_home(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "platform"
+            version = root / "versions" / "1.0.0"
+            version.mkdir(parents=True)
+            (root / "current").symlink_to("versions/1.0.0")
+            source = {"HOME": "/isolated-home", "KB_JOURNEY_PLATFORM_ROOT": str(root)}
+
+            actual = service_runner._project_registry_environment(source)
+
+            self.assertEqual(actual["KB_PLATFORM_ROOT"], str(version.resolve()))
+            self.assertEqual(
+                actual["KB_HOME"],
+                str(service_runner.installed_path(root, "sharedStateDirectory",
+                                                  service_runner.layout_value("kbHomeDirectory"))),
+            )
+
 
 class WorkflowActiveWorkTests(unittest.TestCase):
     def test_lists_only_running_workflow_jobs_as_active(self):

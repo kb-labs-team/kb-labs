@@ -18,6 +18,7 @@ import (
 	"github.com/kb-labs/create/v2/installed"
 	"github.com/kb-labs/create/v2/lifecycle"
 	"github.com/kb-labs/create/v2/receipt"
+	"github.com/kb-labs/create/v2/render"
 	"github.com/kb-labs/create/v2/runtime"
 	"github.com/kb-labs/create/v2/shim"
 	"github.com/kb-labs/create/v2/supervisor"
@@ -232,6 +233,16 @@ func (i doctorCommandInput) fixDoctor(response doctor.Response) (doctorFixResult
 			break
 		}
 	}
+	configRepairRequested := false
+	if response.Installation != nil {
+		for _, check := range response.Installation.Checks {
+			if check.ID == "config" && !check.OK {
+				configRepairRequested = true
+				projectionRepairRequested = true
+				break
+			}
+		}
+	}
 	unresolvedRequiredInput := false
 	state, err := host.StateForRoot(root)
 	if err != nil {
@@ -258,6 +269,13 @@ func (i doctorCommandInput) fixDoctor(response doctor.Response) (doctorFixResult
 			}
 			if err := installed.EnsureProjections(activeRoot, active.Plan.Artifacts); err != nil {
 				return "", err
+			}
+			if configRepairRequested && active.Plan.Host != nil {
+				renderPlan := active.Plan
+				renderPlan.Request.PlatformRoot = activeRoot
+				if _, err := render.Write(renderPlan); err != nil {
+					return "", err
+				}
 			}
 			input, inputErr := automaticDoctorInput(activeRoot)
 			if inputErr != nil {
@@ -327,11 +345,14 @@ func automaticDoctorInput(platformRoot string) (doctor.Input, error) {
 			paths = append(paths, requirement.Path)
 		}
 	}
+	for _, requirement := range active.Plan.MarketplaceDefaultConfig {
+		paths = append(paths, requirement.Path)
+	}
 	configured, err := installed.ConfiguredPaths(platformRoot, paths)
 	if err != nil {
 		return doctor.Input{}, err
 	}
-	return installed.DoctorInput(platformRoot, active.Plan.Artifacts, configured)
+	return installed.DoctorInputWithDefaults(platformRoot, active.Plan.Artifacts, active.Plan.MarketplaceDefaultConfig, configured)
 }
 
 func projectionFindings(issues []installed.ProjectionIssue) []doctor.Finding {

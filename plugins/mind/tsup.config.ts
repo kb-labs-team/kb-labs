@@ -15,8 +15,15 @@ export default defineConfig({
     '@kb-labs/sdk',
   ],
   dts: {
+    entry: {
+      index: 'src/index.ts',
+      manifest: 'src/manifest.ts',
+      'core/index': 'src/core/index.ts',
+      'core/testing': 'src/core/testing.ts',
+      'contracts/index': 'src/contracts/index.ts',
+    },
     resolve: false,
-    skipLibCheck: true,
+    compilerOptions: { skipLibCheck: true },
   },
   clean: true,
   sourcemap: true,

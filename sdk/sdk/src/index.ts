@@ -387,8 +387,14 @@ export {
 } from "@kb-labs/perm-presets";
 
 // Studio V2 types (Module Federation pages)
+export {
+  STUDIO_NAVIGATION_SECTIONS,
+  normalizeStudioNavigationSection,
+} from "@kb-labs/plugin-contracts/studio-navigation";
 export type {
   StudioConfig,
+  StudioNavigationConfig,
+  StudioNavigationSection,
   StudioPageEntry,
   StudioMenuEntry,
 } from "@kb-labs/plugin-contracts";

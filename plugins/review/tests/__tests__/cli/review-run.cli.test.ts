@@ -242,4 +242,50 @@ describe('review:run', () => {
       expect.objectContaining({ files: expect.any(Array) }),
     );
   });
+
+  // case: S-015.4
+  it('returns KB_ADAPTER_NOT_CONFIGURED when mode=llm and platform.adapters.llm is missing', async () => {
+    mockedGetReposWithChanges.mockResolvedValue(['packages/core']);
+    mockedResolveGitScope.mockResolvedValue({
+      files: [{ path: 'src/index.ts', content: 'export const x = 1;' }],
+    } as unknown as ScopedFiles);
+
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui, platformConfig: { platform: { adapters: {} } } });
+    const result = await reviewRunCommand.execute(
+      ctx,
+      mockCLIInput({ flags: { mode: 'llm', json: true } }),
+    );
+
+    expect(mockedRunReview).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_ADAPTER_NOT_CONFIGURED',
+        details: { service: 'llm' },
+      },
+    });
+  });
+
+  // case: S-015.4
+  it('proceeds to runReview when mode=llm and platform.adapters.llm is configured', async () => {
+    mockedGetReposWithChanges.mockResolvedValue(['packages/core']);
+    mockedResolveGitScope.mockResolvedValue({
+      files: [{ path: 'src/index.ts', content: 'export const x = 1;' }],
+    } as unknown as ScopedFiles);
+    mockedRunReview.mockResolvedValue(makeReviewResult() as unknown as ReviewResult);
+
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({
+      ui,
+      platformConfig: { platform: { adapters: { llm: '@kb-labs/adapters-openai' } } },
+    });
+    const result = await reviewRunCommand.execute(
+      ctx,
+      mockCLIInput({ flags: { mode: 'llm', json: true } }),
+    );
+
+    expect(mockedRunReview).toHaveBeenCalledOnce();
+    expect(result).toEqual({ passed: true, issues: [], summary: 'Review passed. No issues found.' });
+  });
 });

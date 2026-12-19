@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from platform_update_variant_steps import _file_fingerprints, _install_vibeproxy_adapter, run_platform_update_variant_steps
+from platform_update_variant_steps import _file_fingerprints, _install_vibeproxy_adapter, _wait_for_staging_event, run_platform_update_variant_steps
 from service_steps import Journey
 from installed_fixture import layout_relative, layout_value
 from journey_resources import workspace_resource
@@ -219,7 +219,7 @@ class PlatformUpdateVariantStepsTests(unittest.TestCase):
                 registered.append((name, list(cases), check, tuple(requires)))
 
             def fake_runner(args, cwd):
-                if args[1] == "commit":
+                if args[1] == "project":
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {}}), "")
                 if args[1] in ("--version", "version"):
                     code = "KB_CLI_PLATFORM_VERSION_UNAVAILABLE"
@@ -230,6 +230,7 @@ class PlatformUpdateVariantStepsTests(unittest.TestCase):
                     code = "KB_INSTALL_APPLY_FAILED"
                     return subprocess.CompletedProcess(args, 1, json.dumps({"ok": False, "error": {
                         "code": code, "message": catalogued_error_message(code),
+                        "cause": "artifact checksum mismatch for fixture binary",
                         "hint": catalogued_error_hint(code)}}), "")
                 if args[1] == "status":
                     return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "data": {
@@ -317,6 +318,25 @@ class PlatformUpdateVariantStepsTests(unittest.TestCase):
                 )
             plan_step = next(check for name, cases, check in registered if "S-023.2" in cases)
             plan_step()
+
+    # case: S-023.13
+    def test_wait_for_staging_event_unwraps_clikit_stream_data(self):
+        import threading
+
+        class FakeProcess:
+            def __init__(self, lines):
+                self.lines = lines
+                self.changed = threading.Condition()
+                self.process = self
+
+            def poll(self):
+                return 0
+
+        wrapped = FakeProcess([json.dumps({"ok": True, "data": {
+            "phase": "Download and verify artifacts",
+            "state": "started",
+        }})])
+        self.assertTrue(_wait_for_staging_event(wrapped, timeout=1))
 
 
 if __name__ == "__main__":

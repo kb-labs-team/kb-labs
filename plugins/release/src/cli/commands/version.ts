@@ -17,7 +17,8 @@ import { resolvePlan } from '../../shared/resolve-plan';
 interface VersionFlags {
   scope?: string;
   flow?: string;
-  bump?: 'patch' | 'minor' | 'major' | 'auto';
+  bump?: VersionBump;
+  version?: string;
   channel?: ReleaseChannel;
   'dry-run'?: boolean;
   json?: boolean;
@@ -81,7 +82,8 @@ export default defineCommand({
         config,
         scope: flags.scope,
         flow: flags.flow,
-        bumpOverride: flags.bump as VersionBump | undefined,
+        bumpOverride: flags.bump,
+        targetVersion: flags.version,
         channel: config.channel,
       });
 
@@ -128,7 +130,8 @@ export default defineCommand({
         config,
         scope: flags.scope,
         flow: flags.flow,
-        bumpOverride: flags.bump as VersionBump | undefined,
+        bumpOverride: flags.bump,
+        targetVersion: flags.version,
         channel: config.channel,
         stage: 'pre-bump',
       });

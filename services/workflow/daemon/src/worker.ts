@@ -1337,14 +1337,44 @@ export async function createWorkflowWorker(
         const jobDuration = Date.now() - jobStartTime;
 
         const retryPolicy = failedStepRetry ?? job.retries;
-        await engine.markJobFailed(
-          run.id,
-          job.id,
-          err,
-          failedStepFailure,
-          retryPolicy,
-          failedStepId,
-        );
+        const markFailedBackoffsMs = [100, 250, 500];
+        let lastMarkFailedError: unknown;
+        let markedFailed = false;
+        for (let attempt = 0; attempt < markFailedBackoffsMs.length; attempt++) {
+          try {
+            await engine.markJobFailed(
+              run.id,
+              job.id,
+              err,
+              failedStepFailure,
+              retryPolicy,
+              failedStepId,
+            );
+            markedFailed = true;
+            break;
+          } catch (markErr) {
+            lastMarkFailedError = markErr;
+            if (attempt < markFailedBackoffsMs.length - 1) {
+              await new Promise((resolve) => setTimeout(resolve, markFailedBackoffsMs[attempt]!));
+            }
+          }
+        }
+        if (!markedFailed) {
+          const markErrMessage = lastMarkFailedError instanceof Error
+            ? lastMarkFailedError.message
+            : String(lastMarkFailedError);
+          jobLogger.error(
+            'CRITICAL: Failed to persist job failure after retries; job may remain running',
+            lastMarkFailedError instanceof Error ? lastMarkFailedError : new Error(markErrMessage),
+            {
+              runId: run.id,
+              jobId: job.id,
+              jobName: job.jobName,
+              attempts: markFailedBackoffsMs.length,
+              originalError: err.message,
+            },
+          );
+        }
 
         // Track job processing failed
         analytics

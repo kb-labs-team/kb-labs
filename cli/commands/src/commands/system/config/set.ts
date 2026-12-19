@@ -10,6 +10,7 @@
  * touched.
  */
 
+import path from 'node:path';
 import {
   ConfigWriteError,
   configErrorEnvelope,
@@ -74,6 +75,7 @@ export type ConfigSetResult = CommandResult & {
 export const configSet = defineSystemCommand<Flags, ConfigSetResult>({
   name: 'set',
   scope: 'project',
+  skipAdapterInitialization: true,
   jsonTest: { noSafeValidPath: "This command writes persistent configuration." },
   description: 'Set a configuration value in the user config (comments are preserved)',
   longDescription:
@@ -158,7 +160,17 @@ export const configSet = defineSystemCommand<Flags, ConfigSetResult>({
         effectiveAdapters: effectivePlatform?.adapters,
       });
       const pluginSettings = segments[0] === 'plugins' && segments.length >= 3
-        ? await pluginSettingsSchemaFor(segments[1]!)
+        ? await pluginSettingsSchemaFor(
+            segments[1]!,
+            scope === 'platform'
+              ? {
+                  platformRoot: roots.platformRoot,
+                  ...(ctx.hostContext?.host === 'cli' && ctx.hostContext.resolvePlatformVersion
+                    ? { resolvePlatformVersion: ctx.hostContext.resolvePlatformVersion }
+                    : {}),
+                }
+              : undefined,
+          )
         : undefined;
       const pluginValidator = pluginSettings
         ? await resolvePluginSettingsValidator(pluginSettings.schema, pluginSettings.packageRoot, segments[1])
@@ -171,16 +183,22 @@ export const configSet = defineSystemCommand<Flags, ConfigSetResult>({
         );
       }
       const manifestDefaults = runtimeConfig.pluginSettingsDefaults
-        ?.find(({ configSection }) => configSection === segments[1])?.data ?? {};
+        ?.find(({ configSection }) => configSection === segments[1])?.data
+        ?? pluginSettings?.defaults
+        ?? {};
       const platformPluginBaseSettings = segments[0] === 'plugins' && segments[1]
         ? valueAtPath(platformBaseData, ['plugins', segments[1]]).value
         : undefined;
+      const pluginBaseSettings = mergeOverlay(
+        manifestDefaults,
+        isRecord(platformPluginBaseSettings) ? platformPluginBaseSettings : {},
+      ) as Record<string, unknown>;
       const validatePluginSettings = scope === 'platform' && pluginValidator
         ? async (document: Record<string, unknown>) => {
             const platformSettings = valueAtPath(document, ['plugins', segments[1]!]).value;
             const projectPluginSettings = valueAtPath(projectSettings, ['plugins', segments[1]!]).value;
             const effectiveSettings = mergeOverlay(
-              isRecord(platformPluginBaseSettings) ? platformPluginBaseSettings : manifestDefaults,
+              pluginBaseSettings,
               mergeOverlay(
                 isRecord(platformSettings) ? platformSettings : {},
                 isRecord(projectPluginSettings) ? projectPluginSettings : {},
@@ -189,9 +207,12 @@ export const configSet = defineSystemCommand<Flags, ConfigSetResult>({
             const validation = await pluginValidator.validate(effectiveSettings);
             if (!validation.valid) {
               const settingPath = segments.join('.');
-              throw new ConfigWriteError('KB_PLUGIN_SETTINGS_INVALID', `${settingPath}: ${validation.cause}`, {
+              return [{
+                code: 'KB_PLUGIN_SETTINGS_INVALID' as const,
                 path: settingPath,
-              }, { cause: validation.cause });
+                message: validation.cause ?? 'Plugin settings do not match the declared schema.',
+                details: { path: settingPath },
+              }];
             }
             return [];
           }
@@ -208,9 +229,7 @@ export const configSet = defineSystemCommand<Flags, ConfigSetResult>({
             dryRun: Boolean(flags['dry-run']),
             settingsSchema: pluginSettings?.schema,
             settingsPackageRoot: pluginSettings?.packageRoot,
-            baseSettings: platformPluginBaseSettings && typeof platformPluginBaseSettings === 'object' && !Array.isArray(platformPluginBaseSettings)
-              ? platformPluginBaseSettings as Record<string, unknown>
-              : manifestDefaults,
+            baseSettings: pluginBaseSettings,
           }).then((written) => ({
             filePath: written.filePath,
             previousValue: written.previousValue,
@@ -262,7 +281,7 @@ export const configSet = defineSystemCommand<Flags, ConfigSetResult>({
         nextCommand: scope === 'platform' && segments[0] === 'platform'
           && (segments[1] === 'adapters' || segments[1] === 'adapterOptions')
           && result.changed && !result.dryRun
-          ? `kb-create restart --platform-root ${JSON.stringify(roots.platformRoot)}`
+          ? `kb-create restart --platform-root ${JSON.stringify(platformInstallRoot(roots.platformRoot))}`
           : undefined,
       };
     } catch (error) {
@@ -292,6 +311,11 @@ export const configSet = defineSystemCommand<Flags, ConfigSetResult>({
     ctx.ui.success(title, { sections: [{ header: 'Config', items }] });
   },
 });
+
+function platformInstallRoot(platformRoot: string): string {
+  const normalized = path.resolve(platformRoot);
+  return path.basename(normalized) === 'current' ? path.dirname(normalized) : normalized;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);

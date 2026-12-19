@@ -1,10 +1,10 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { execSync } from 'node:child_process';
-import { commitAndTagRelease } from '../../src/core/publisher';
+import { commitAndTagRelease, updatePackageVersion } from '../../src/core/publisher';
 import type { ReleasePlan } from '../../src/core/types';
 
 // Reproduces the "tag says one version, package.json says another" incident:
@@ -94,5 +94,69 @@ describe('commitAndTagRelease — tag/version consistency', () => {
     expect(result.tagged).toEqual(['platform-v1.1.0']);
     const remoteTags = execSync(`git ls-remote --tags "${remote}"`, { cwd: root }).toString();
     expect(remoteTags).toContain('refs/tags/platform-v1.1.0');
+  });
+
+  it('reuses an existing tag idempotently when it already points to HEAD', async () => {
+    ({ root, remote } = makeRepo());
+
+    const plan: ReleasePlan = {
+      packages: [
+        { name: '@scope/alpha', path: join(root, 'alpha'), gitRoot: root, currentVersion: '1.0.0', nextVersion: '1.0.0', bump: 'none', isPublished: false },
+      ],
+      strategy: 'semver',
+      registry: 'https://registry.npmjs.org',
+      rollbackEnabled: true,
+      channel: 'stable',
+    };
+
+    execSync('git tag -a platform-v1.0.0 -m "existing"', { cwd: root });
+
+    const result = await commitAndTagRelease({ cwd: root, plan, flowName: 'platform' });
+
+    expect(result.tagged).toEqual(['platform-v1.0.0']);
+    expect(result.pushed).toBe(true);
+    const remoteTags = execSync(`git ls-remote --tags "${remote}"`, { cwd: root }).toString();
+    expect(remoteTags).toContain('refs/tags/platform-v1.0.0');
+  });
+
+  it('fails closed when an existing tag points to a different commit than HEAD', async () => {
+    ({ root, remote } = makeRepo());
+
+    execSync('git tag platform-v1.1.0', { cwd: root });
+    writeFileSync(join(root, 'alpha', 'package.json'), JSON.stringify({ name: '@scope/alpha', version: '1.1.0' }));
+    execSync('git add -A && git commit -q -m "advance head"', { cwd: root });
+
+    const plan: ReleasePlan = {
+      packages: [
+        { name: '@scope/alpha', path: join(root, 'alpha'), gitRoot: root, currentVersion: '1.1.0', nextVersion: '1.1.0', bump: 'none', isPublished: false },
+      ],
+      strategy: 'semver',
+      registry: 'https://registry.npmjs.org',
+      rollbackEnabled: true,
+      channel: 'stable',
+    };
+
+    await expect(commitAndTagRelease({ cwd: root, plan, flowName: 'platform' })).rejects.toThrow(
+      /already exists and points to/,
+    );
+  });
+
+  it('updatePackageVersion is a no-op when package.json already matches nextVersion', async () => {
+    ({ root, remote } = makeRepo());
+    const pkgJsonPath = join(root, 'alpha', 'package.json');
+    const customFormatting = '{"name":"@scope/alpha","version":"1.0.0"}';
+    writeFileSync(pkgJsonPath, customFormatting, 'utf-8');
+
+    await updatePackageVersion({
+      name: '@scope/alpha',
+      path: join(root, 'alpha'),
+      gitRoot: root,
+      currentVersion: '1.0.0',
+      nextVersion: '1.0.0',
+      bump: 'none',
+      isPublished: false,
+    });
+
+    expect(readFileSync(pkgJsonPath, 'utf-8')).toBe(customFormatting);
   });
 });

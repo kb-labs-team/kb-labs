@@ -4,7 +4,7 @@
 // candidate bytes and run smoke; this script is the only place that makes a
 // release installable by moving npm dist-tags and the binary channel pointer.
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,6 +49,25 @@ const root = mkdtempSync(join(tmpdir(), 'kb-release-promotion-'));
 const bundle = join(root, 'bundle');
 const npmrc = join(root, '.npmrc');
 const run = (command, commandArgs, options = {}) => execFileSync(command, commandArgs, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options }).trim();
+const sleepSync = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const isTransientError = error => {
+  if (error?.killed === true) return true;
+  if (['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENETUNREACH'].includes(error?.code)) return true;
+  const text = `${error?.message ?? ''}\n${error?.stderr?.toString?.() ?? ''}\n${error?.stdout?.toString?.() ?? ''}`;
+  if (/\b(?:E401|E403|E404|E409|EPUBLISHCONFLICT|ENEEDAUTH)\b|\bHTTP\s+(?:401|403|404)\b/i.test(text)) return false;
+  return /\b(?:E429|E500|E502|E503|E504|429|500|502|503|504|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN)\b|too many requests|bad gateway|service unavailable|gateway timeout|timed?\s*out|connection reset|socket hang up|unexpected eof/i.test(text);
+};
+const runWithRetry = (command, commandArgs, { maxAttempts = 3, baseDelayMs = 2000, maxDelayMs = 5000, ...options } = {}) => {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return run(command, commandArgs, { timeout: 30_000, ...options });
+    } catch (error) {
+      if (attempt >= maxAttempts || !isTransientError(error)) throw error;
+      const delayMs = Math.min(maxDelayMs, baseDelayMs * (2 ** (attempt - 1)));
+      if (delayMs > 0) sleepSync(delayMs);
+    }
+  }
+};
 
 try {
   run('gh', ['run', 'download', candidateRunId, '--repo', repository, '--name', `release-candidate-${candidateId}`, '--dir', bundle]);
@@ -93,7 +112,7 @@ try {
     registry,
     tag: npmTag,
     env: npmEnv,
-    runNpm: (npmArgs, env) => run('npm', npmArgs, { env }),
+    runNpm: (npmArgs, env) => runWithRetry('npm', npmArgs, { env, timeout: 30_000, maxAttempts: 4 }),
   });
 
   if (flow === 'platform') promoteBinaryChannel(bundle, { repository, channel, candidateId, version });
@@ -110,10 +129,19 @@ function promoteBinaryChannel(bundleDir, { repository, channel, candidateId, ver
   const pointer = join(bundleDir, 'channel.json');
   const tag = `v${version}-binaries`;
   writeFileSync(pointer, `${JSON.stringify({ schema: 2, channel, tag, candidateId, indexDigest }, null, 2)}\n`);
+  runWithRetry('gh', ['release', 'view', tag, '--repo', repository], { timeout: 30_000 });
   const channelRelease = `binaries-${channel}`;
-  try {
-    run('gh', ['release', 'upload', channelRelease, pointer, '--repo', repository, '--clobber']);
-  } catch {
-    run('gh', ['release', 'create', channelRelease, pointer, '--repo', repository, '--title', `KB Labs binaries ${channel} channel`, '--notes', 'Managed by the release workflow engine after verified candidate smoke.']);
+  const viewResult = spawnSync('gh', ['release', 'view', channelRelease, '--repo', repository], {
+    encoding: 'utf8',
+    timeout: 30_000,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (viewResult.status === 0 && !viewResult.error) {
+    runWithRetry('gh', ['release', 'upload', channelRelease, pointer, '--repo', repository, '--clobber'], { timeout: 30_000 });
+  } else if (/release not found/i.test(viewResult.stderr ?? '')) {
+    runWithRetry('gh', ['release', 'create', channelRelease, pointer, '--repo', repository, '--title', `KB Labs binaries ${channel} channel`, '--notes', 'Managed by the release workflow engine after verified candidate smoke.'], { timeout: 30_000 });
+  } else {
+    const detail = (viewResult.stderr ?? viewResult.error?.message ?? '').trim();
+    throw new Error(`failed to inspect binary channel release ${channelRelease}: ${detail || `exit ${viewResult.status ?? 'unknown'}`}`);
   }
 }

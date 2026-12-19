@@ -150,6 +150,34 @@ describe('workflow:runs watch', () => {
     expect(result).toHaveProperty('ok', false);
   });
 
+  // case: S-027.2
+  it('returns an error when the SSE stream closes without a terminal event', async () => {
+    mockFetchWithSse([
+      { type: 'run.snapshot', payload: { status: 'running' } },
+      { type: 'log.appended', payload: { level: 'info', message: 'still running' } },
+    ]);
+
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui });
+    const result = await runsWatchCommand.execute(
+      ctx,
+      mockCLIInput({ argv: ['run-abc'] }),
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_RUNTIME_COMMAND_FAILED',
+        diagnostics: [
+          expect.objectContaining({
+            code: 'WORKFLOW_STREAM_ENDED_EARLY',
+            path: 'run-abc',
+          }),
+        ],
+      },
+    });
+  });
+
   it('CW-04: --json flag emits JSON objects per event', async () => {
     mockFetchWithSse([
       { type: 'run.snapshot', payload: { status: 'running' } },

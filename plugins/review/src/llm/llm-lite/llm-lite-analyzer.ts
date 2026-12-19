@@ -6,7 +6,7 @@
  */
 
 import type { ReviewFinding, InputFile, IDiffProvider, ReviewConfig } from '../../contracts/index.js';
-import { useLLM, useAnalytics, useConfig } from '@kb-labs/sdk';
+import { AdapterUnavailableError, useLLM, useAnalytics, useConfig } from '@kb-labs/sdk';
 import {
   createToolExecutor,
   buildToolDefinitions,
@@ -173,7 +173,7 @@ export class LLMLiteAnalyzer {
     // Initialize
     const llm = useLLM({ tier: 'medium' });
     if (!llm) {
-      throw new Error('LLM not available for llm-lite mode');
+      throw new AdapterUnavailableError('llm');
     }
 
     // Get review config from kb.config.json

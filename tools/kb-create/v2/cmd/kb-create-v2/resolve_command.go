@@ -36,6 +36,7 @@ type planInput struct {
 	Direct        directRequest
 	ScenarioID    string
 	Answers       string
+	SecretEnv     string
 	Resume        bool
 	Executable    string
 	KnownGateways []gateway.Root
@@ -590,6 +591,15 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 				}
 				return resolvedPlan{}, response.Error
 			}
+		}
+	}
+	if input.SecretEnv != "" {
+		secretIDs := make([]string, 0)
+		for _, mapping := range splitSecretMappings(input.SecretEnv) {
+			secretIDs = append(secretIDs, mapping[0])
+		}
+		if validationErr := resolve.ValidatePlanSecretInputIDs(*response.Plan, secretIDs); validationErr != nil {
+			return resolvedPlan{}, asDiag(validationErr)
 		}
 	}
 	if pendingScenario != nil {

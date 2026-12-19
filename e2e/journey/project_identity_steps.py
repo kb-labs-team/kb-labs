@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from kb_invocation import kb_command
 from installed_fixture import (active_platform_root, configure_hermetic_cli_fixture,
-                               layout_relative, layout_value)
+                               installed_path, layout_relative, layout_value)
 
 from project_service_path import project_service_path
 
@@ -24,6 +24,7 @@ from invocations import (
     run_command,
     run_with_runner,
 )
+from journey_values import journey_value
 from marketplace_steps import _output, _registry_version
 
 
@@ -194,6 +195,27 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
                      requires=("step:register isolated project A and B",))
 
         def adapter_bindings() -> str | None:
+            def normalize(payload: object, project_id: str, project: Path) -> tuple[object | None, str | None]:
+                if not isinstance(payload, dict) or not isinstance(payload.get("adapters"), list):
+                    return payload, None
+                normalized_payload = dict(payload)
+                if "projectRoot" in normalized_payload:
+                    project_root_value = normalized_payload.pop("projectRoot")
+                    if project_root_value != str(project.resolve()):
+                        return None, f"adapter list projectRoot did not match {project.resolve()}: {project_root_value!r}"
+                normalized_adapters = []
+                for entry in normalized_payload["adapters"]:
+                    if not isinstance(entry, dict):
+                        normalized_adapters.append(entry)
+                        continue
+                    item = dict(entry)
+                    if item.get("slot") == "storage" and "baseDir" in item:
+                        base_dir = item.pop("baseDir")
+                        if not isinstance(base_dir, str) or project_id not in base_dir:
+                            return None, f"storage adapter baseDir is not scoped to {project_id}: {base_dir!r}"
+                    normalized_adapters.append(item)
+                return {**normalized_payload, "adapters": normalized_adapters}, None
+
             outputs = []
             for project in projects:
                 result = run(project, "adapter", "list", "--json", step_id="S-043.4")
@@ -203,7 +225,10 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
                     payload = _cli_success(result)
                 except ValueError as error:
                     return f"adapter list returned an invalid UX result in {project.name}: {error}"
-                outputs.append(payload)
+                normalized, scope_error = normalize(payload, ids[project], project)
+                if scope_error:
+                    return scope_error
+                outputs.append(normalized)
                 for config in (project / ".kb" / "kb.config.json", project / ".kb" / "kb.config.jsonc"):
                     if config.exists() and '"adapters"' in config.read_text():
                         return f"{project.name} config contains project-scoped adapter settings"
@@ -295,9 +320,12 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
                      platform_plugin_is_available, cases=["S-043.7"],
                      requires=("step:register isolated project A and B",))
 
+        def _resolve_active_root(path: Path) -> Path:
+            return active_platform_root(path) if installed_path(path, "currentLink").is_symlink() else path
+
         def peer_sdk_without_root() -> str | None:
             platform_root = Path(env["KB_PLATFORM_ROOT"])
-            active_root = active_platform_root(platform_root)
+            active_root = _resolve_active_root(platform_root)
             try:
                 platform_plugins = json.loads((active_root / ".kb" / "marketplace.lock").read_text()).get("plugins", {})
                 qa_record = platform_plugins.get("@kb-labs/qa", {})
@@ -337,7 +365,7 @@ def run_project_registry_steps(journey: Journey, cli: str, env: dict[str, str], 
                          requires=("step:resolve platform plugin alongside project plugins",))
 
         def explicit_platform_root() -> str | None:
-            active_root = active_platform_root(Path(env["KB_PLATFORM_ROOT"]))
+            active_root = _resolve_active_root(Path(env["KB_PLATFORM_ROOT"]))
             explicit_env = dict(env)
             explicit_env["KB_PLATFORM_ROOT"] = str(active_root)
             result = run(projects[1], "qa", "cases", "list", "--json", step_id="S-320.2",
@@ -453,6 +481,7 @@ def run_project_registration_case_steps(journey: Journey, cli: str, env: dict[st
         for project in projects.values():
             project.mkdir()
         ids: dict[str, str] = {}
+        names: dict[str, str] = {}
 
         def run(cwd: Path, *args: str) -> CompletedProcess[str]:
             return run_with_runner(runner, kb_command([*args], executable=cli), cwd=cwd,
@@ -473,7 +502,11 @@ def run_project_registration_case_steps(journey: Journey, cli: str, env: dict[st
             identifier = row.get("id")
             if not isinstance(identifier, str) or not identifier:
                 return None, f"kb project add omitted the ID for {name}"
+            registered_name = row.get("name")
+            if not isinstance(registered_name, str) or not registered_name:
+                return None, f"kb project add omitted the name for {name}"
             ids[name] = identifier
+            names[name] = registered_name
             return row, None
 
         def add_first() -> str | None:
@@ -520,7 +553,7 @@ def run_project_registration_case_steps(journey: Journey, cli: str, env: dict[st
             for name in ("project-a", "project-b"):
                 row = by_id.get(ids[name])
                 if (not isinstance(row, dict) or row.get("path") != str(projects[name].resolve())
-                        or row.get("name") != name or not isinstance(row.get("status"), str)):
+                        or row.get("name") != names[name] or not isinstance(row.get("status"), str)):
                     return f"project list omitted complete registry details for {name}"
             if result.returncode != 0:
                 return "project list failed outside registered projects"
@@ -538,7 +571,7 @@ def run_project_registration_case_steps(journey: Journey, cli: str, env: dict[st
             row = payload.get("project", {}) if isinstance(payload, dict) else {}
             state_dir = row.get("stateDir")
             if (row.get("id") != ids["project-a"] or row.get("path") != str(projects["project-a"].resolve())
-                    or row.get("name") != "project-a" or row.get("declaration") != "missing"
+                    or row.get("name") != names["project-a"] or row.get("declaration") != "missing"
                     or not isinstance(row.get("status"), str) or not isinstance(state_dir, str)
                     or not Path(state_dir).is_absolute()):
                 return "project show omitted the registered project's identity, declaration, status, or state directory"
@@ -715,6 +748,12 @@ def run_project_registry_corruption_case_step(
                                     if isinstance(item, dict) and isinstance(item.get("id"), str)
                                     and item.get("id") != registered_id
                                 }
+                                health_project_ids = {
+                                    item.get("id") for item in before_rows
+                                    if isinstance(item, dict) and isinstance(item.get("id"), str)
+                                    and item.get("id") != registered_id
+                                    and item.get("pathExists") is True
+                                }
                                 if not valid_project_ids or valid_project_id not in valid_project_ids:
                                     failure = "pre-corruption registry listing omitted its valid projects"
                                 registered_ids = {item.get("id") for item in contents["projects"]
@@ -817,7 +856,7 @@ def run_project_registry_corruption_case_step(
                                         host_ids = {item.get("id") for item in project_rows if isinstance(item, dict)} if isinstance(project_rows, list) else set()
                                         if status != 200 or host_ids != valid_project_ids:
                                             failure = "host did not list the complete valid project set after restart"
-                                        for project_id in sorted(valid_project_ids) if failure is None else ():
+                                        for project_id in sorted(health_project_ids) if failure is None else ():
                                             good_status, good_health, _ = gateway_request(
                                                 project_service_path(project_id, "rest", "health"), service_token)
                                             if (good_status != 200 or not isinstance(good_health, dict)
@@ -849,7 +888,18 @@ def run_project_registry_corruption_case_step(
                                                 logs = invoke(fixture, "logs", "query", "--level", "error",
                                                               "--limit", "100", "--json")
                                                 try:
-                                                    log_rows = _cli_success(logs).get("logs", [])
+                                                    logs_payload = _cli_success(logs)
+                                                    query_data = (
+                                                        logs_payload.get("data")
+                                                        if isinstance(logs_payload, dict)
+                                                        and isinstance(logs_payload.get("data"), dict)
+                                                        else logs_payload
+                                                    )
+                                                    log_rows = (
+                                                        query_data.get("logs", [])
+                                                        if isinstance(query_data, dict)
+                                                        else []
+                                                    )
                                                 except ValueError as error:
                                                     failure = f"host error log query returned invalid output: {error}"
                                                 else:
@@ -938,9 +988,17 @@ def run_mcp_project_identity_step(journey: Journey, repo_root: Path) -> None:
             nested.mkdir(parents=True)
             worktree.parent.mkdir(parents=True)
             (project / "README.md").write_text("project A fixture\n", encoding="utf-8")
+            installed_platform = journey_value("KB_JOURNEY_PLATFORM_ROOT", "")
+            installed_root = (
+                active_platform_root(Path(installed_platform))
+                if installed_platform and installed_path(Path(installed_platform), "currentLink").is_symlink()
+                else Path(installed_platform) if installed_platform else None
+            )
             env = configure_hermetic_cli_fixture(
                 home,
                 env=os.environ,
+                workspace_root=repo_root,
+                installed_platform_root=installed_root,
                 source_config=repo_root / ".kb" / "kb.config.jsonc",
             )
 

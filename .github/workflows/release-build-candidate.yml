@@ -293,7 +293,25 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      - name: Prune intermediate build outputs after candidate upload
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Reclaims runner disk space after immutable candidate artifacts are uploaded and verified.
+        run: |
+          set -euo pipefail
+          rm -rf -- .kb/release/artifacts dist && go clean -cache -modcache
+
+      - name: Prune non-canary bundle payloads after candidate upload
+        if: ${{ !inputs.deliver_canary }}
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Reclaims runner disk space when canary delivery does not need staged npm/binary payloads while preserving provenance.json and release-index.json.
+        run: |
+          set -euo pipefail
+          rm -rf -- .kb/release/bundle/npm .kb/release/bundle/binaries .kb/release/marketplace-artifacts
+
       - name: Set up OCI builder for isolated candidate archives
+        id: buildx
         if: inputs.experimental_oci_sidecar && inputs.flow == 'platform'
         env:
           RELEASE_PREFLIGHT_COVERAGE: hosted-only
@@ -343,6 +361,26 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Prune OCI build outputs and builder caches
+        if: inputs.experimental_oci_sidecar && inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Reclaims runner disk space after OCI sidecar archives are uploaded while keeping tracked deploy config and oci-sidecar.json.
+        run: |
+          set -euo pipefail
+          rm -rf -- \
+            .kb/deploy/state-daemon \
+            .kb/deploy/gateway-app \
+            .kb/deploy/marketplace-app \
+            .kb/deploy/rest-api-app \
+            .kb/deploy/studio-app \
+            .kb/deploy/workflow-daemon \
+            .kb/deploy/mcp-app \
+            .kb/deploy/marketplace-registry-app \
+            .kb/release/oci-sidecar/*.oci.tar \
+            .kb/release/oci-sidecar/*.metadata.json
+          docker buildx prune --builder "${{ steps.buildx.outputs.name }}" --all --force && docker system prune --all --force && df -h / "$RUNNER_TEMP"
+
       - name: Build isolated RC smoke toolchain
         id: build-rc-smoke-image
         if: inputs.experimental_rc_tag != ''
@@ -355,6 +393,7 @@ jobs:
           image="$(cat "$RUNNER_TEMP/rc-smoke-image-id")"
           [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
           echo "image=$image" >> "$GITHUB_OUTPUT"
+          docker builder prune --all --force && df -h / "$RUNNER_TEMP"
 
       - name: Capture locked RC dependencies
         id: capture-rc-dependencies

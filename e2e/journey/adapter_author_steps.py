@@ -177,7 +177,7 @@ def run_adapter_author_steps(
         state["scaffold_attempted"] = True
         command_args = ["scaffold", "run", "adapter", "demo-adapter", "--scope", "@acme",
                         "--mode", "standalone", "--yes", "--json"]
-        _, data = cli(command_args, platform, "S-346.1")
+        _, data = cli(command_args, platform_content, "S-346.1")
         manifest_path = adapter_dir / "src" / "manifest.ts"
         package_path = adapter_dir / "package.json"
         if not adapter_dir.is_dir() or not package_path.is_file() or not manifest_path.is_file():

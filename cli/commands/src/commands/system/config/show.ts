@@ -234,6 +234,7 @@ type ConfigShowResult = CommandResult & {
 export const configShow = defineSystemCommand<ConfigShowFlags, ConfigShowResult>({
   name: 'show',
   scope: 'project',
+  skipAdapterInitialization: true,
   jsonTest: { safeArgs: [] },
   description: 'Show the effective (merged) platform config with per-field provenance',
   longDescription:

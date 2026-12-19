@@ -120,9 +120,13 @@ export const manifest = {
           flow: { type: 'string', description: 'Named release flow from release.flows' },
           bump: {
             type: 'string',
-            choices: ['patch', 'minor', 'major', 'auto'] as const,
+            choices: ['patch', 'minor', 'major', 'auto', 'none'] as const,
             default: 'auto',
             description: 'Version bump strategy',
+          },
+          version: {
+            type: 'string',
+            description: 'Exact target semver version (mutually exclusive with non-auto --bump)',
           },
           channel: {
             type: 'string',
@@ -156,9 +160,13 @@ export const manifest = {
           scope: { type: 'string', description: 'Package scope or glob pattern (e.g. @my-org/core, packages/*)' },
           bump: {
             type: 'string',
-            choices: ['patch', 'minor', 'major', 'auto'] as const,
+            choices: ['patch', 'minor', 'major', 'auto', 'none'] as const,
             default: 'auto',
             description: 'Version bump override (default: auto-detect from commits)',
+          },
+          version: {
+            type: 'string',
+            description: 'Exact target semver version (mutually exclusive with non-auto --bump)',
           },
           strict: { type: 'boolean', description: 'Fail on any check failure' },
           channel: {
@@ -252,7 +260,7 @@ export const manifest = {
         examples: [
           'kb release artifact create --flow platform',
           'kb release artifact create --release-tag platform-v2.105.0',
-          'kb release artifact create --flow sdk --out-dir .kb/release/artifacts',
+          'kb release artifact create --flow platform --out-dir .kb/release/artifacts',
         ],
       },
 
@@ -360,7 +368,7 @@ export const manifest = {
         examples: [
           'kb release stable publish',
           'kb release stable publish --flow platform',
-          'kb release stable publish --flow sdk',
+          'kb release stable publish --flow platform --json',
           'kb release stable publish --scope @kb-labs/core',
           'kb release stable publish --dry-run',
           'kb release stable publish --tag next',
@@ -461,7 +469,7 @@ export const manifest = {
           json: { type: 'boolean', description: 'Output in JSON format' },
         }),
 
-        examples: ['kb release status --flow platform', 'kb release status --flow sdk --json'],
+        examples: ['kb release status --flow platform', 'kb release status --flow platform --json'],
       },
 
       // release:changelog - Generate changelog
@@ -656,9 +664,13 @@ export const manifest = {
           flow: { type: 'string', description: 'Named release flow from release.flows' },
           bump: {
             type: 'string',
-            choices: ['patch', 'minor', 'major', 'auto'] as const,
+            choices: ['patch', 'minor', 'major', 'auto', 'none'] as const,
             default: 'auto',
             description: 'Version bump override',
+          },
+          version: {
+            type: 'string',
+            description: 'Exact target semver version (mutually exclusive with non-auto --bump)',
           },
           channel: {
             type: 'string',
@@ -694,8 +706,12 @@ export const manifest = {
           flow: { type: 'string', description: 'Named release flow from release.flows' },
           bump: {
             type: 'string',
-            choices: ['patch', 'minor', 'major', 'auto'] as const,
+            choices: ['patch', 'minor', 'major', 'auto', 'none'] as const,
             description: 'Version bump override (used to reload plan)',
+          },
+          version: {
+            type: 'string',
+            description: 'Exact target semver version (mutually exclusive with non-auto --bump)',
           },
           channel: {
             type: 'string',
@@ -941,6 +957,7 @@ export const manifest = {
   studio: {
     version: 2 as const,
     remoteName: 'releasePlugin',
+    navigation: { section: 'delivery' as const },
     pages: [
       {
         id: 'release.overview',

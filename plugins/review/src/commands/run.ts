@@ -9,6 +9,7 @@ import {
   useConfig,
   validationError,
   handleError,
+  AdapterUnavailableError,
   type PluginCommandContextV3,
   type CLIInput,
   type CommandResult,
@@ -206,6 +207,22 @@ function toAgentReport(result: ReviewResult): AgentReviewReport {
   return { passed, issues, summary };
 }
 
+function hasConfiguredLLM(config: unknown): boolean {
+  if (typeof config !== 'object' || config === null) {
+    return false;
+  }
+  const platform = (config as Record<string, unknown>).platform;
+  if (typeof platform !== 'object' || platform === null) {
+    return false;
+  }
+  const adapters = (platform as Record<string, unknown>).adapters;
+  if (typeof adapters !== 'object' || adapters === null) {
+    return false;
+  }
+  const llm = (adapters as Record<string, unknown>).llm;
+  return typeof llm === 'string' ? llm.trim().length > 0 : Array.isArray(llm) && llm.length > 0;
+}
+
 export default defineCommand<unknown, CLIInput<RunFlags>, ReviewResult | AgentReviewReport>({
   id: 'review:run',
   description: 'Run code review analysis',
@@ -347,6 +364,13 @@ export default defineCommand<unknown, CLIInput<RunFlags>, ReviewResult | AgentRe
             ? 'No staged files found. Stage files with `git add` first, or use `--scope=changed`.'
             : 'No changed files found. Use `--scope=all` to review all files, or `--files` to specify files explicitly.';
           return validationError(hint);
+        }
+
+        if (mode === 'llm') {
+          const rawPlatformConfig = await ctx.platform.config.getRawConfig();
+          if (!hasConfiguredLLM(rawPlatformConfig)) {
+            throw new AdapterUnavailableError('llm');
+          }
         }
 
         // Run review

@@ -23,7 +23,7 @@ import { agentSocketPath, getHostServiceAddress } from '@kb-labs/core-platform';
 /**
  * Resolve the execution transport for a Gateway selected by the CLI bootstrap owner.
  */
-export async function resolveTransport(gatewayUrl: string): Promise<IGatewayClient> {
+export async function resolveTransport(gatewayUrl: string, platformRoot?: string): Promise<IGatewayClient> {
   const HOST_AGENT_SOCKET = agentSocketPath();
   // 1. Host Agent IPC socket (same-host deployment, workspace agent)
   if (await isSocketAlive(HOST_AGENT_SOCKET)) {
@@ -34,6 +34,7 @@ export async function resolveTransport(gatewayUrl: string): Promise<IGatewayClie
   return new HttpSseGatewayTransport({
     gatewayUrl: getHostServiceAddress('gateway', { KB_GATEWAY_URL: gatewayUrl }),
     credentialKind: 'either',
+    ...(platformRoot ? { platformRoot } : {}),
   });
 }
 

@@ -11,7 +11,7 @@ import type { AdapterManifest } from "@kb-labs/sdk/adapters";
 export const manifest: AdapterManifest = {
   schema: 'kb.adapter/1',
   manifestVersion: "1.0.0",
-  id: "analytics-file",
+  id: "@kb-labs/adapters-analytics-file",
   name: "File Analytics",
   version: "1.0.0",
   description: "Local filesystem analytics adapter for development and testing",

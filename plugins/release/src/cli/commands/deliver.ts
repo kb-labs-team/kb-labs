@@ -16,7 +16,9 @@
  * Verdaccio-pre-flight flow from ADR-0001) and remains in place unchanged.
  */
 
-import { appendFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { defineCommand, type CLIInput, type PluginCommandContextV3, useLoader, useConfig, useEnv, type CommandResult } from '@kb-labs/sdk';
 import { createErrorEnvelope } from '@kb-labs/sdk/errors';
@@ -38,6 +40,111 @@ import { resolveFlowName, type FlowResolvableFlags } from '../../shared/resolve-
 
 const REGISTRY_VERIFY_RETRIES = 5;
 const REGISTRY_VISIBILITY_DEADLINE_MS = 15 * 60_000;
+const REGISTRY_DIGEST_TIMEOUT_MS = 15_000;
+const DIST_TAG_TIMEOUT_MS = 30_000;
+
+function ensureTrailingSlash(value: string): string {
+  return value.endsWith('/') ? value : `${value}/`;
+}
+
+function encodePackagePath(packageName: string): string {
+  return packageName.startsWith('@') ? packageName.replace('/', '%2f') : packageName;
+}
+
+async function fetchRegistryTarballDigest(
+  registryUrl: URL,
+  packageName: string,
+  version: string,
+): Promise<{ sha256: string; integrity: string }> {
+  const packagePath = encodePackagePath(packageName);
+  const metadataUrl = new URL(`${packagePath}/${encodeURIComponent(version)}`, ensureTrailingSlash(registryUrl.href));
+  const metadataResponse = await fetch(metadataUrl, { signal: AbortSignal.timeout(REGISTRY_DIGEST_TIMEOUT_MS) });
+  if (!metadataResponse.ok) {
+    throw new Error(`Registry metadata request failed for ${packageName}@${version}: HTTP ${metadataResponse.status}`);
+  }
+  const metadata = await metadataResponse.json() as { dist?: { tarball?: unknown } };
+  const tarball = metadata?.dist?.tarball;
+  if (typeof tarball !== 'string') {
+    throw new Error(`Registry metadata has no tarball URL for ${packageName}@${version}`);
+  }
+  const tarballUrl = new URL(tarball);
+  if (tarballUrl.origin !== registryUrl.origin || tarballUrl.username || tarballUrl.password) {
+    throw new Error(`Registry tarball URL is outside the configured registry origin for ${packageName}@${version}`);
+  }
+  const bytesResponse = await fetch(tarballUrl, { signal: AbortSignal.timeout(REGISTRY_DIGEST_TIMEOUT_MS) });
+  if (!bytesResponse.ok) {
+    throw new Error(`Registry tarball fetch failed for ${packageName}@${version}: HTTP ${bytesResponse.status}`);
+  }
+  const bytes = Buffer.from(await bytesResponse.arrayBuffer());
+  return {
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+  };
+}
+
+async function readCurrentDistTag(
+  registryUrl: URL,
+  packageName: string,
+  tag: string,
+): Promise<string | undefined> {
+  const packagePath = encodePackagePath(packageName);
+  const packumentUrl = new URL(packagePath, ensureTrailingSlash(registryUrl.href));
+  const response = await fetch(packumentUrl, { signal: AbortSignal.timeout(REGISTRY_DIGEST_TIMEOUT_MS) });
+  if (!response.ok) {
+    throw new Error(`Registry packument request failed for ${packageName}: HTTP ${response.status}`);
+  }
+  const packument = await response.json() as { 'dist-tags'?: Record<string, string> };
+  return packument['dist-tags']?.[tag];
+}
+
+function addDistTag(options: {
+  name: string;
+  version: string;
+  tag: string;
+  registry: string;
+  token?: string;
+}): Promise<void> {
+  const { name, version, tag, registry, token } = options;
+  return new Promise((resolvePromise, reject) => {
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    if (token) {
+      env.NODE_AUTH_TOKEN = token;
+      const registryHost = new URL(registry).host;
+      delete env[`NPM_CONFIG_//${registryHost}/:_authToken`];
+      env[`npm_config_//${registryHost}/:_authToken`] = token;
+    }
+    const child = spawn(
+      'npm',
+      ['dist-tag', 'add', `${name}@${version}`, tag, `--registry=${registry}`, '--no-update-notifier'],
+      { stdio: ['ignore', 'pipe', 'pipe'], shell: false, env },
+    );
+    let stderr = '';
+    let stdout = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) { return; }
+      settled = true;
+      child.kill('SIGTERM');
+      reject(new Error(`npm dist-tag add timed out after ${DIST_TAG_TIMEOUT_MS}ms for ${name}@${version}`));
+    }, DIST_TAG_TIMEOUT_MS);
+    timer.unref();
+    child.stdout?.on('data', (d: Buffer) => { stdout += d.toString(); });
+    child.stderr?.on('data', (d: Buffer) => { stderr += d.toString(); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (settled) { return; }
+      settled = true;
+      if (code === 0) { resolvePromise(); }
+      else { reject(new Error(stderr || stdout || `npm dist-tag add exited with code ${code}`)); }
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      if (settled) { return; }
+      settled = true;
+      reject(err);
+    });
+  });
+}
 
 interface DeliverFlags extends FlowResolvableFlags {
   'bundle-dir'?: string;
@@ -258,14 +365,71 @@ export default defineCommand({
         registry,
       });
 
-      const conflict = publishResult.results.find(result => result.alreadyPublished);
-      if (conflict) {
-        publishLoader.fail(`Immutable version already exists: ${conflict.name}@${conflict.version}`);
-        const error = createErrorEnvelope('KB_RELEASE_VERSION_CONFLICT', {
-          details: { package: conflict.name, version: conflict.version },
-          hint: `Build a new higher-version candidate with kb release plan --flow ${flowResult} --channel canary --bump patch --json, then deliver its bundle using the digest and identity values in the hosted build run summary.`,
-        });
-        return { ok: false, error };
+      const alreadyPublishedResults = publishResult.results.filter(result => result.alreadyPublished);
+      if (alreadyPublishedResults.length > 0) {
+        const registryUrl = new URL(registry);
+        const token = useEnv('NPM_TOKEN') ?? useEnv('NODE_AUTH_TOKEN');
+        for (const entry of alreadyPublishedResults) {
+          const artifact = candidate.artifacts.find(a => a.name === entry.name && a.version === entry.version);
+          if (!artifact) {
+            publishLoader.fail(`Immutable version already exists with missing candidate artifact: ${entry.name}@${entry.version}`);
+            return {
+              ok: false,
+              error: createErrorEnvelope('KB_RELEASE_VERSION_CONFLICT', {
+                details: { package: entry.name, version: entry.version },
+                hint: `Build a new higher-version candidate with kb release plan --flow ${flowResult} --channel canary --bump patch --json, then deliver its bundle using the digest and identity values in the hosted build run summary.`,
+              }),
+            };
+          }
+          const localBytes = readFileSync(join(candidate.artifactsDir, artifact.tarball));
+          const expectedSha256 = artifact.sha256;
+          const expectedIntegrity = `sha512-${createHash('sha512').update(localBytes).digest('base64')}`;
+          let actual: { sha256: string; integrity: string };
+          try {
+            actual = await fetchRegistryTarballDigest(registryUrl, entry.name, entry.version);
+          } catch (err) {
+            const reason = err instanceof Error ? err.message : String(err);
+            publishLoader.fail(`Immutable version already exists and could not be verified: ${entry.name}@${entry.version}`);
+            return {
+              ok: false,
+              error: createErrorEnvelope('KB_RELEASE_VERSION_CONFLICT', {
+                message: `Registry already contains ${entry.name}@${entry.version} and its bytes could not be verified: ${reason}`,
+                details: { package: entry.name, version: entry.version },
+                hint: `Build a new higher-version candidate with kb release plan --flow ${flowResult} --channel canary --bump patch --json, then deliver its bundle using the digest and identity values in the hosted build run summary.`,
+              }),
+            };
+          }
+          if (actual.sha256 !== expectedSha256 || actual.integrity !== expectedIntegrity) {
+            publishLoader.fail(`Immutable version bytes conflict with candidate: ${entry.name}@${entry.version}`);
+            return {
+              ok: false,
+              error: createErrorEnvelope('KB_RELEASE_VERSION_CONFLICT', {
+                message: `Registry bytes conflict with candidate for ${entry.name}@${entry.version} (expected sha256=${expectedSha256}, actual sha256=${actual.sha256}).`,
+                details: { package: entry.name, version: entry.version },
+                hint: `Build a new higher-version candidate with kb release plan --flow ${flowResult} --channel canary --bump patch --json, then deliver its bundle using the digest and identity values in the hosted build run summary.`,
+              }),
+            };
+          }
+          if (!dryRun) {
+            try {
+              const currentTagVersion = await readCurrentDistTag(registryUrl, entry.name, npmTag);
+              if (currentTagVersion !== entry.version) {
+                await addDistTag({ name: entry.name, version: entry.version, tag: npmTag, registry, token });
+              }
+            } catch (err) {
+              const reason = err instanceof Error ? err.message : String(err);
+              publishLoader.fail(`Failed to ensure dist-tag "${npmTag}" on identical package ${entry.name}@${entry.version}`);
+              return {
+                ok: false,
+                error: {
+                  code: 'KB_RUNTIME_COMMAND_FAILED',
+                  message: `Bytes match for ${entry.name}@${entry.version}, but ensuring dist-tag "${npmTag}" failed: ${reason}`,
+                  hint: `Retry delivery with: kb release artifact publish --flow ${flowResult} --bundle-dir "${bundleDir}" --expected-digest "${expectedDigest}" --candidate-id "${candidateId}" --commit "${commit}" --version "${version}" --target ${targetName} --json`,
+                },
+              };
+            }
+          }
+        }
       }
 
       const failed = publishResult.results.filter(r => !r.success);

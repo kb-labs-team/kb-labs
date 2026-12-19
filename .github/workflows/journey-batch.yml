@@ -130,6 +130,45 @@ jobs:
         uses: ./.github/actions/journey-docker
       - name: Run local journey stage
         run: node scripts/ci/journey-batch-selection.mjs run "$BATCH_SELECTION" -- e2e/journey/batch.sh mode local "$BATCH_PRODUCER_INPUT" "$BATCH_OUTPUT"
+      - name: Preserve partial reports and invocation timings
+        if: always()
+        env:
+          BATCH_MODE: local
+        run: |
+          if [ -d .journey/reports ] && [ ! -s "$BATCH_OUTPUT/$BATCH_MODE/case-scoreboard.json" ]; then
+            mkdir -p "$BATCH_OUTPUT/$BATCH_MODE/interrupted-reports"
+            cp -R .journey/reports/. "$BATCH_OUTPUT/$BATCH_MODE/interrupted-reports/" || true
+          fi
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from collections import defaultdict
+          from pathlib import Path
+
+          calls = Path('.journey/reports/invocations/calls.jsonl')
+          if calls.is_file():
+              totals = defaultdict(lambda: [0, 0.0])
+              first = last = None
+              count = 0
+              for line in calls.open(encoding='utf-8'):
+                  try:
+                      row = json.loads(line)
+                  except json.JSONDecodeError:
+                      continue
+                  step = row.get('step_id')
+                  if not isinstance(step, str):
+                      continue
+                  seconds = row.get('duration_seconds')
+                  seconds = seconds if isinstance(seconds, (int, float)) else 0
+                  totals[step][0] += 1
+                  totals[step][1] += seconds
+                  first = first or step
+                  last = step
+                  count += 1
+              print('### Journey batch local invocation timing')
+              print(f'{count} recorded calls; first step: `{first or "unknown"}`; last step: `{last or "unknown"}`.')
+              for step, (calls_count, seconds) in sorted(totals.items(), key=lambda item: item[1][1], reverse=True)[:10]:
+                  print(f'- `{step}`: {calls_count} calls, {seconds:.1f}s')
+          PY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -175,6 +214,45 @@ jobs:
         uses: ./.github/actions/journey-docker
       - name: Run secured journey stage
         run: node scripts/ci/journey-batch-selection.mjs run "$BATCH_SELECTION" -- e2e/journey/batch.sh mode secured "$BATCH_PRODUCER_INPUT" "$BATCH_OUTPUT"
+      - name: Preserve partial reports and invocation timings
+        if: always()
+        env:
+          BATCH_MODE: secured
+        run: |
+          if [ -d .journey/reports ] && [ ! -s "$BATCH_OUTPUT/$BATCH_MODE/case-scoreboard.json" ]; then
+            mkdir -p "$BATCH_OUTPUT/$BATCH_MODE/interrupted-reports"
+            cp -R .journey/reports/. "$BATCH_OUTPUT/$BATCH_MODE/interrupted-reports/" || true
+          fi
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from collections import defaultdict
+          from pathlib import Path
+
+          calls = Path('.journey/reports/invocations/calls.jsonl')
+          if calls.is_file():
+              totals = defaultdict(lambda: [0, 0.0])
+              first = last = None
+              count = 0
+              for line in calls.open(encoding='utf-8'):
+                  try:
+                      row = json.loads(line)
+                  except json.JSONDecodeError:
+                      continue
+                  step = row.get('step_id')
+                  if not isinstance(step, str):
+                      continue
+                  seconds = row.get('duration_seconds')
+                  seconds = seconds if isinstance(seconds, (int, float)) else 0
+                  totals[step][0] += 1
+                  totals[step][1] += seconds
+                  first = first or step
+                  last = step
+                  count += 1
+              print('### Journey batch secured invocation timing')
+              print(f'{count} recorded calls; first step: `{first or "unknown"}`; last step: `{last or "unknown"}`.')
+              for step, (calls_count, seconds) in sorted(totals.items(), key=lambda item: item[1][1], reverse=True)[:10]:
+                  print(f'- `{step}`: {calls_count} calls, {seconds:.1f}s')
+          PY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:

@@ -221,7 +221,7 @@ describe('registerEnvelopeMiddleware', () => {
         correlationId: 'diagnostic-request-1',
         details: { originalCode: 'KB_CONFIG_LLM_KEY_INVALID', fields: 'provider,apiKey' },
       });
-      expect(error.cause).toContain('diagnostic producer failed: [REDACTED]');
+      expect(error.cause).toBeUndefined();
       expect(JSON.stringify(error)).not.toContain(privateValue);
       expect(failureRecord?.[2]).toMatchObject({
         errorCode: error.code,
@@ -229,6 +229,7 @@ describe('registerEnvelopeMiddleware', () => {
         originalCode: 'KB_CONFIG_LLM_KEY_INVALID',
         fields: 'provider,apiKey',
       });
+      expect(failureRecord?.[2]?.producerStack).toContain('diagnostic producer failed: [REDACTED]');
       expect(failureRecord?.[1]?.stack).toContain('diagnostic producer failed: [REDACTED]');
       expect(JSON.stringify(failureRecord)).not.toContain(privateValue);
     });

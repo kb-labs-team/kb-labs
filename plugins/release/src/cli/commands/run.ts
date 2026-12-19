@@ -28,6 +28,7 @@ import {
   type ReleaseConfig,
   type ReleaseChannel,
   type ReleaseReport,
+  type VersionBump,
   type CheckResult,
   type PublishablePackage,
   type PublishResult,
@@ -40,7 +41,8 @@ import { publishPackagesWithOTP } from '../../shared/publish-with-otp';
 interface RunFlags {
   scope?: string;
   flow?: string;
-  bump?: 'patch' | 'minor' | 'major' | 'auto';
+  bump?: VersionBump;
+  version?: string;
   strict?: boolean;
   channel?: ReleaseChannel;
   'dry-run'?: boolean;
@@ -60,6 +62,7 @@ const BUMP_SYMBOL: Record<string, string> = {
   minor: '+',
   patch: '·',
   auto: '?',
+  none: '=',
 };
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -363,6 +366,7 @@ export default defineCommand({
         flow: flags.flow,
         // config.bump is already VersionBump | undefined — same type as bumpOverride
         bumpOverride: config.bump,
+        targetVersion: flags.version,
         channel,
       });
       planLoader.succeed(`Found ${plan.packages.length} package(s)`);
@@ -408,6 +412,7 @@ export default defineCommand({
         scopeCwd,
         scope: flags.scope,
         flow: flags.flow,
+        targetVersion: flags.version,
         config,
         dryRun,
         skipChecks: flags['skip-checks'],

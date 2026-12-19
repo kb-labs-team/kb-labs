@@ -33,6 +33,25 @@ export default defineConfig({
     'react',
     'react-dom'
   ],
+  dts: {
+    entry: {
+      index: 'src/index.ts',
+      manifest: 'src/manifest.ts',
+      'tracing/index': 'src/tracing/index.ts',
+      'tools/index': 'src/tools/index.ts',
+      'core/index': 'src/core/index.ts',
+      'contracts/index': 'src/contracts/index.ts',
+      'runtime/index': 'src/runtime/index.ts',
+      'mcp/index': 'src/mcp/index.ts',
+      'sdk/index': 'src/sdk/index.ts',
+      'sdk/testing': 'src/sdk/testing.ts',
+      'history/index': 'src/history/index.ts',
+      'kernel/index': 'src/kernel/index.ts',
+      'store/index': 'src/store/index.ts',
+    },
+    resolve: false,
+    compilerOptions: { skipLibCheck: true },
+  },
   esbuildOptions(options) {
     options.jsx = 'automatic';
     return options;

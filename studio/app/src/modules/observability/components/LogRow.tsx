@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, PanelRightOpen } from 'lucide-react';
 import { UIButton, UITypographyParagraph } from '@kb-labs/studio-ui-kit';
 import type { LogRecord } from '@kb-labs/studio-data-client';
+import styles from './LogRow.module.css';
 
 const LEVEL_COLORS: Record<string, string> = {
+  fatal: 'var(--error)',
   error: 'var(--error)',
   warn: 'var(--warning)',
   info: 'var(--info)',
@@ -11,17 +13,50 @@ const LEVEL_COLORS: Record<string, string> = {
   trace: 'var(--text-tertiary)',
 };
 
-function formatTime(timestamp: string): string {
-  return new Date(timestamp).toLocaleTimeString();
+const LEVEL_LABELS: Record<string, string> = {
+  fatal: 'FTL',
+  error: 'ERR',
+  warn: 'WRN',
+  info: 'INF',
+  debug: 'DBG',
+  trace: 'TRC',
+};
+
+function formatTimeWithMs(timestamp: string): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const ss = String(date.getSeconds()).padStart(2, '0');
+  const ms = String(date.getMilliseconds()).padStart(3, '0');
+  return `${hh}:${mm}:${ss}.${ms}`;
+}
+
+export interface LogRowProps {
+  log: LogRecord;
+  onInspect?: (log: LogRecord) => void;
 }
 
 /**
- * Compact, single-line log row — click to expand raw JSON.
- * Replaces the old UIAccordion-per-row rendering (huge padding, generic chevron).
+ * Compact log row — click or press Enter to expand inline JSON (S-270.7).
+ * Mutes debug/trace lines so info, warn, and error entries stand out naturally.
  */
-export function LogRow({ log }: { log: LogRecord }) {
+export function LogRow({ log, onInspect }: LogRowProps) {
   const [expanded, setExpanded] = useState(false);
-  const levelColor = LEVEL_COLORS[log.level] ?? 'var(--text-tertiary)';
+  const levelKey = String(log.level ?? 'info').toLowerCase();
+  const levelColor = LEVEL_COLORS[levelKey] ?? 'var(--text-tertiary)';
+  const levelLabel = LEVEL_LABELS[levelKey] ?? levelKey.toUpperCase().slice(0, 3);
+  const serviceId = typeof log.serviceId === 'string' && log.serviceId ? log.serviceId : undefined;
+  const reasonCode = typeof log.reasonCode === 'string' && log.reasonCode ? log.reasonCode : undefined;
+  const isQuietLevel = levelKey === 'debug' || levelKey === 'trace';
+  const isErrorLevel = levelKey === 'error' || levelKey === 'fatal';
+
+  const messageClass = [
+    styles.message,
+    isQuietLevel ? styles.messageMuted : isErrorLevel ? styles.messageError : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   const jsonString = useMemo(() => {
     try {
@@ -39,62 +74,69 @@ export function LogRow({ log }: { log: LogRecord }) {
             : undefined,
         },
         null,
-        2
+        2,
       );
     }
   }, [log]);
 
   return (
-    <div style={{ borderBottom: '1px solid var(--border-primary)' }}>
-      <UIButton
-        variant="text"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((v) => !v)}
-        style={{
-          width: '100%',
-          height: 'auto',
-          justifyContent: 'flex-start',
-          textAlign: 'left',
-          fontFamily: 'ui-monospace, monospace',
-          fontSize: 12,
-        }}
-      >
-        {expanded ? (
-          <ChevronDown size={12} style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
-        ) : (
-          <ChevronRight size={12} style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
-        )}
-        <span style={{ width: 3, height: 14, borderRadius: 2, background: levelColor, flexShrink: 0 }} />
-        <span style={{ color: 'var(--text-tertiary)', flexShrink: 0 }}>{formatTime(log.time)}</span>
-        <span style={{ color: levelColor, fontWeight: 600, flexShrink: 0, minWidth: 44 }}>
-          {log.level.toUpperCase()}
-        </span>
-        {log.plugin && <span style={{ color: 'var(--info)', flexShrink: 0 }}>[{log.plugin}]</span>}
-        <span
-          style={{
-            color: 'var(--text-primary)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            flex: 1,
-          }}
+    <div className={styles.rowWrap}>
+      <div className={styles.rowLine}>
+        <UIButton
+          variant="text"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+          className={styles.rowButton}
         >
-          {String(log.msg || '(no message)')}
-          {log.err ? ` (${String(log.err.name || 'Error')})` : ''}
-        </span>
-      </UIButton>
+          {expanded ? (
+            <ChevronDown size={12} style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
+          ) : (
+            <ChevronRight size={12} style={{ flexShrink: 0, color: 'var(--text-tertiary)' }} />
+          )}
+          <span className={styles.bar} style={{ background: levelColor }} />
+          <span className={styles.time}>{formatTimeWithMs(log.time)}</span>
+          <span className={styles.level} style={{ color: levelColor }}>
+            {levelLabel}
+          </span>
+          {serviceId && serviceId !== log.plugin && (
+            <span className={styles.serviceBadge}>{serviceId}</span>
+          )}
+          {log.plugin && <span className={styles.pluginBadge}>[{log.plugin}]</span>}
+          {reasonCode && <span className={styles.reasonBadge}>{reasonCode}</span>}
+          <span className={messageClass}>
+            {String(log.msg || '(no message)')}
+            {log.err ? ` (${String(log.err.name || 'Error')})` : ''}
+          </span>
+        </UIButton>
+
+        {onInspect && (
+          <UIButton
+            variant="text"
+            size="small"
+            aria-label="Inspect"
+            title="Inspect log details"
+            className={styles.inspectBtn}
+            icon={<PanelRightOpen size={14} />}
+            onClick={(e) => {
+              e.stopPropagation();
+              onInspect(log);
+            }}
+          />
+        )}
+      </div>
+
       {expanded && (
-        <div style={{ background: 'var(--bg-tertiary)', padding: 12 }}>
+        <div className={styles.expanded}>
+          {onInspect && (
+            <div className={styles.expandedActions}>
+              <UIButton size="small" onClick={() => onInspect(log)}>
+                Open in Inspector
+              </UIButton>
+            </div>
+          )}
           <UITypographyParagraph
             copyable={{ text: jsonString }}
-            style={{
-              marginBottom: 0,
-              fontSize: 12,
-              fontFamily: 'ui-monospace, monospace',
-              whiteSpace: 'pre-wrap',
-              maxHeight: 400,
-              overflow: 'auto',
-            }}
+            className={styles.jsonPre}
           >
             {jsonString}
           </UITypographyParagraph>
@@ -103,4 +145,3 @@ export function LogRow({ log }: { log: LogRecord }) {
     </div>
   );
 }
-

@@ -71,21 +71,20 @@ func TestUpdatePreservesTheResolverCodeForMalformedRequestData(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, failure, code, _ := executeForTest(t, operationTestSetup{
+	_, failure, code, raw := executeForTest(t, operationTestSetup{
 		Operation: "update", Index: indexPath, Input: requestPath, JSON: true,
 		NodePreflight: func() error { return nil },
 	})
-	if failure == nil {
-		t.Fatal("invalid update request unexpectedly resolved")
+	if failure != nil {
+		t.Fatalf("update --json returned non-stream failure: %v", failure)
 	}
-	if failure.Code != contracts.CodeInputRequired {
-		t.Fatalf("invalid request code = %q, want %q", failure.Code, contracts.CodeInputRequired)
+	errorRecord := errorFromJSONStream(t, raw, code)
+	if errorRecord.Code != contracts.CodeInputRequired {
+		t.Fatalf("invalid request code = %q, want %q", errorRecord.Code, contracts.CodeInputRequired)
 	}
-	if code != diag.ExitCode(failure).Code() {
-		t.Fatalf("invalid request process code = %d, catalog code = %d", code, diag.ExitCode(failure).Code())
-	}
-	if _, err := diag.ToEnvelope(failure); err != nil {
-		t.Fatalf("invalid request diagnostic violated its declared contract: %v", err)
+	wantCode := diag.ExitCode(diag.New(contracts.CodeInputRequired, "invalid")).Code()
+	if code != wantCode {
+		t.Fatalf("invalid request process code = %d, catalog code = %d", code, wantCode)
 	}
 }
 
@@ -155,7 +154,7 @@ func TestUpdateBadChecksumIndexReturnsCataloguedApplyFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, failure, exitCode, _ := executeForTest(t, operationTestSetup{
+	_, failure, exitCode, raw := executeForTest(t, operationTestSetup{
 		Operation: "update", Index: indexPath, JSON: true,
 		Direct: directRequest{PlatformRoot: inst.root, PlatformVersion: "2.0.0", SDKVersion: "2.0.0", Policy: "compatible", GatewayURL: freeTestGatewayURL(t)},
 		RuntimeDeps: &runtime.Dependencies{Artifacts: artifacts.Composite{
@@ -163,14 +162,12 @@ func TestUpdateBadChecksumIndexReturnsCataloguedApplyFailure(t *testing.T) {
 		}},
 		NodePreflight: func() error { return nil },
 	})
-	if failure == nil {
-		t.Fatal("update accepted the checksum-corrupt artifact")
+	if failure != nil {
+		t.Fatalf("update --json returned non-stream failure: %v", failure)
 	}
-	if failure.Code != contracts.CodeApplyFailed || exitCode != 1 {
-		t.Fatalf("bad-checksum update = code %q / exit %d; want %q / exit 1", failure.Code, exitCode, contracts.CodeApplyFailed)
-	}
-	if _, err := diag.ToEnvelope(failure); err != nil {
-		t.Fatalf("bad-checksum update violated the diagnostic contract: %v", err)
+	errorRecord := errorFromJSONStream(t, raw, exitCode)
+	if errorRecord.Code != contracts.CodeApplyFailed || exitCode != 1 {
+		t.Fatalf("bad-checksum update = code %q / exit %d; want %q / exit 1", errorRecord.Code, exitCode, contracts.CodeApplyFailed)
 	}
 	if got, err := os.ReadFile(receiptPath); err != nil || string(got) != string(receiptBefore) {
 		t.Fatalf("bad-checksum update changed the active receipt: %v", err)
@@ -262,7 +259,7 @@ func TestUpdateBadPackageChecksumPreservesSharedStateAndReturnsOperationFailure(
 	if packageErr != nil {
 		t.Fatal(packageErr)
 	}
-	_, failure, exitCode, _ := executeForTest(t, operationTestSetup{
+	_, failure, exitCode, raw := executeForTest(t, operationTestSetup{
 		Operation: "update", Index: indexPath, JSON: true,
 		Direct: directRequest{PlatformRoot: inst.root, PlatformVersion: "2.0.0", SDKVersion: "2.0.0", Policy: "compatible", GatewayURL: freeTestGatewayURL(t)},
 		RuntimeDeps: &runtime.Dependencies{Artifacts: artifacts.Composite{
@@ -271,18 +268,15 @@ func TestUpdateBadPackageChecksumPreservesSharedStateAndReturnsOperationFailure(
 		}},
 		NodePreflight: func() error { return nil },
 	})
-	if failure == nil || failure.Code != contracts.CodeApplyFailed || exitCode != 1 {
-		failureCode := ""
-		if failure != nil {
-			failureCode = failure.Code
-		}
-		t.Fatalf("bad-package-checksum update = code %q / exit %d; want %q / exit 1", failureCode, exitCode, contracts.CodeApplyFailed)
+	if failure != nil {
+		t.Fatalf("update --json returned non-stream failure: %v", failure)
 	}
-	if !strings.Contains(failure.Cause, "checksum mismatch") {
-		t.Fatalf("bad-package-checksum update cause = %q, want package checksum mismatch", failure.Cause)
+	errorRecord := errorFromJSONStream(t, raw, exitCode)
+	if errorRecord.Code != contracts.CodeApplyFailed || exitCode != 1 {
+		t.Fatalf("bad-package-checksum update = code %q / exit %d; want %q / exit 1", errorRecord.Code, exitCode, contracts.CodeApplyFailed)
 	}
-	if _, err := diag.ToEnvelope(failure); err != nil {
-		t.Fatalf("bad-package-checksum update violated its diagnostic contract: %v", err)
+	if !strings.Contains(errorRecord.Cause, "checksum mismatch") {
+		t.Fatalf("bad-package-checksum update cause = %q, want package checksum mismatch", errorRecord.Cause)
 	}
 	if stateAfter := snapshotStateTree(t, filepath.Join(inst.root, "state")); !reflect.DeepEqual(stateAfter, stateBefore) {
 		t.Fatalf("bad-package-checksum update changed shared state: before=%#v after=%#v", stateBefore, stateAfter)
@@ -430,7 +424,7 @@ func TestUpdateDownloadFailurePreservesActiveInstallation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, failure, exitCode, _ := executeForTest(t, operationTestSetup{
+	_, failure, exitCode, raw := executeForTest(t, operationTestSetup{
 		Operation: "update", Index: indexPath, JSON: true,
 		Direct: directRequest{PlatformRoot: inst.root, PlatformVersion: "2.0.0", SDKVersion: "2.0.0", Policy: "compatible", GatewayURL: freeTestGatewayURL(t)},
 		RuntimeDeps: &runtime.Dependencies{Artifacts: artifacts.Composite{
@@ -438,11 +432,12 @@ func TestUpdateDownloadFailurePreservesActiveInstallation(t *testing.T) {
 		}},
 		NodePreflight: func() error { return nil },
 	})
-	if failure == nil || failure.Code != contracts.CodeApplyFailed || exitCode != 1 {
-		t.Fatalf("download-failed update = code %v / exit %d; want %q / exit 1", failure, exitCode, contracts.CodeApplyFailed)
+	if failure != nil {
+		t.Fatalf("update --json returned non-stream failure: %v", failure)
 	}
-	if _, err := diag.ToEnvelope(failure); err != nil {
-		t.Fatalf("download-failed update violated the diagnostic contract: %v", err)
+	errorRecord := errorFromJSONStream(t, raw, exitCode)
+	if errorRecord.Code != contracts.CodeApplyFailed || exitCode != 1 {
+		t.Fatalf("download-failed update = code %q / exit %d; want %q / exit 1", errorRecord.Code, exitCode, contracts.CodeApplyFailed)
 	}
 	if got, err := os.ReadFile(receiptPath); err != nil || string(got) != string(receiptBefore) {
 		t.Fatalf("download-failed update changed the active receipt: %v", err)
@@ -718,5 +713,146 @@ func TestUpdateMapsTargetPlanCompatibilityToUpdateCode(t *testing.T) {
 	details := errorValue["details"].(map[string]any)
 	if details["kind"] != "sdk" || details["id"] != "sdk" || details["selectedVersion"] != "3.2.0" || details["requiredRange"] != "<3.0.0" {
 		t.Fatalf("update target plan details = %#v", details)
+	}
+}
+
+type streamErrorRecord struct {
+	Code  string `json:"code"`
+	Cause string `json:"cause"`
+	Hint  string `json:"hint"`
+}
+
+func errorFromJSONStream(t *testing.T, output string, processExitCode int) streamErrorRecord {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	if len(lines) == 0 || lines[0] == "" {
+		t.Fatalf("update JSON stream omitted its terminal error record: %q", output)
+	}
+	var terminal struct {
+		OK    bool              `json:"ok"`
+		Error streamErrorRecord `json:"error"`
+		Meta  struct {
+			Stream struct {
+				Terminal bool `json:"terminal"`
+				ExitCode int  `json:"exitCode"`
+			} `json:"stream"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &terminal); err != nil {
+		t.Fatalf("decode update stream terminal record: %v: %s", err, lines[len(lines)-1])
+	}
+	if terminal.OK || !terminal.Meta.Stream.Terminal || terminal.Meta.Stream.ExitCode != processExitCode || terminal.Error.Code == "" {
+		t.Fatalf("update stream terminal record does not match process exit %d: %s", processExitCode, lines[len(lines)-1])
+	}
+	return terminal.Error
+}
+
+type progressRecordingInstaller struct {
+	recordingInstaller
+}
+
+func (p *progressRecordingInstaller) Prepare(items []contracts.Artifact) (contracts.PreparedArtifacts, error) {
+	return progressRecordingPreparedArtifacts{install: func(progress func(string, bool) error) error {
+		if progress != nil {
+			if err := progress("Download and verify artifacts", true); err != nil {
+				return err
+			}
+			if err := progress("Download and verify artifacts", false); err != nil {
+				return err
+			}
+		}
+		return p.Install(items)
+	}}, nil
+}
+
+type progressRecordingPreparedArtifacts struct {
+	install func(func(string, bool) error) error
+}
+
+func (p progressRecordingPreparedArtifacts) Install(progress func(string, bool) error) error {
+	return p.install(progress)
+}
+
+func (progressRecordingPreparedArtifacts) Close() error { return nil }
+
+// case: S-023.13
+func TestUpdateJSONEmitsStagingProgressAndTerminalRecord(t *testing.T) {
+	inst := newInstallation(t)
+	source := testReleaseCatalog(t, "2.0.0")
+	source.Platforms[0].Config = []catalog.ConfigRequirement{{
+		ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`,
+	}}
+	sealed, err := sealTestCatalog(t, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexPath := filepath.Join(t.TempDir(), "release-index.json")
+	if err := os.WriteFile(indexPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installer := &progressRecordingInstaller{}
+	_, failure, exitCode, raw := executeForTest(t, operationTestSetup{
+		Operation: "update", Index: indexPath, JSON: true,
+		Direct:        directRequest{PlatformRoot: inst.root, PlatformVersion: "2.0.0", SDKVersion: "2.0.0", Policy: "compatible", GatewayURL: freeTestGatewayURL(t)},
+		RuntimeDeps:   &runtime.Dependencies{Artifacts: installer},
+		NodePreflight: func() error { return nil },
+	})
+	if failure != nil || exitCode != 0 {
+		t.Fatalf("update --json failed: exit=%d failure=%v output=%s", exitCode, failure, raw)
+	}
+	lines := strings.Split(strings.TrimSpace(raw), "\n")
+	if len(lines) < 3 {
+		t.Fatalf("update --json stream omitted progress, result, or terminal records: %s", raw)
+	}
+	sawStarted := false
+	resultCount := 0
+	for index, line := range lines {
+		var record struct {
+			OK   bool            `json:"ok"`
+			Data json.RawMessage `json:"data"`
+			Meta struct {
+				Stream struct {
+					Result   bool `json:"result"`
+					Terminal bool `json:"terminal"`
+					ExitCode int  `json:"exitCode"`
+				} `json:"stream"`
+			} `json:"meta"`
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("decode update stream record %d: %v: %s", index+1, err, line)
+		}
+		if !record.OK {
+			t.Fatalf("update stream record %d was not ok: %s", index+1, line)
+		}
+		if record.Meta.Stream.Terminal {
+			if index != len(lines)-1 || record.Meta.Stream.ExitCode != 0 || string(record.Data) != "null" {
+				t.Fatalf("update stream terminal record mismatch: %s", line)
+			}
+			continue
+		}
+		if index == len(lines)-1 {
+			t.Fatalf("update stream omitted terminal record: %s", line)
+		}
+		if record.Meta.Stream.Result {
+			resultCount++
+			continue
+		}
+		var event struct {
+			Phase string `json:"phase"`
+			State string `json:"state"`
+		}
+		if err := json.Unmarshal(record.Data, &event); err == nil && event.State == "started" && strings.Contains(strings.ToLower(event.Phase), "download and verify") {
+			sawStarted = true
+		}
+	}
+	if !sawStarted {
+		t.Fatalf("update --json stream omitted a started staging progress event: %s", raw)
+	}
+	if resultCount != 1 {
+		t.Fatalf("update --json stream result count = %d, want 1: %s", resultCount, raw)
 	}
 }

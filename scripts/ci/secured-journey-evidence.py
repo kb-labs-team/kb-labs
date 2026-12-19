@@ -4,12 +4,18 @@ import os
 from pathlib import Path
 
 
+def _shard_number(entry):
+    shard = entry.get("shard", 0)
+    return shard if isinstance(shard, int) and not isinstance(shard, bool) and shard > 0 else 0
+
+
 def summarize(matrix, root):
     records = {}
     for path in root.rglob("installer-journey-job.json"):
         try:
             row = json.loads(path.read_text())
-            records.setdefault(row["selector"], []).append((row, path.parent))
+            key = (row["selector"], _shard_number(row))
+            records.setdefault(key, []).append((row, path.parent))
         except (OSError, ValueError, KeyError, TypeError):
             continue
     results = []
@@ -17,12 +23,13 @@ def summarize(matrix, root):
         if item["mode"] != "secured":
             continue
         selector = item["selector"]
-        matches = records.get(selector, [])
+        shard = _shard_number(item)
+        matches = records.get((selector, shard), [])
         status = "missing"
         if len(matches) == 1:
             row, directory = matches[0]
             reports = []
-            for report in directory.rglob("service-*.json"):
+            for report in (*directory.rglob("service-*.json"), *directory.rglob("installer-case-*.json")):
                 try:
                     value = json.loads(report.read_text())
                     if isinstance(value.get("case_run"), dict) and value["case_run"].get("mode") == "secured":
@@ -34,7 +41,10 @@ def summarize(matrix, root):
                 status = "missing-evidence"
         elif len(matches) > 1:
             status = "duplicate"
-        results.append({"selector": selector, "status": status})
+        result = {"selector": selector, "status": status}
+        if shard:
+            result["shard"] = shard
+        results.append(result)
     return {"runners": results, "passed": all(r["status"] == "success" for r in results)}
 
 

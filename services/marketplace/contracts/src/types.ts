@@ -132,6 +132,16 @@ export interface MarketplaceSource extends PackageSource {
   resolveIdentity(identity: string): Promise<MarketplaceSourceResolution>;
   /** Verify exact archive bytes without mutating the installation. */
   verifyArtifact?(pkg: ResolvedPackage, expectedSha256: string, options?: { offline?: boolean }): Promise<void>;
+  /** Install multiple verified bootstrap packages in a single package-manager mutation. */
+  installBatch?(
+    items: Array<{
+      pkg: ResolvedPackage;
+      sha256: string;
+      runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[];
+    }>,
+    root: string,
+    opts: Omit<NonNullable<MarketplaceInstallOptions['bootstrap']>, 'sha256' | 'runtimeDependencies'>,
+  ): Promise<InstalledPackage[]>;
   /** Rehydrate an archive digest from source bytes after checking the package's published integrity pin. */
   rehydrateArtifactSha256?(pkg: ResolvedPackage, installedPackageRoot: string, options?: { offline?: boolean; expectedSha256?: string }): Promise<string>;
   /** Fetch/cache an exact runtime dependency archive and bind it as a pnpm override. */

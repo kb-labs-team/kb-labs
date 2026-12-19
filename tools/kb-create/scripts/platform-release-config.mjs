@@ -111,6 +111,22 @@ export function readReleaseFlowConfig(path, flowName) {
   };
 }
 
+export function readWorkspaceAdapterPackages(path) {
+  const config = readConfigFile(path);
+  const adapters = config.platform?.adapters;
+  if (!adapters || typeof adapters !== 'object' || Array.isArray(adapters)) {
+    throw new Error(`platform.adapters is required in ${path}`);
+  }
+  const packages = new Set();
+  for (const value of Object.values(adapters)) {
+    if (typeof value !== 'string' || !value.trim()) continue;
+    const spec = value.trim();
+    const parts = spec.split('/');
+    packages.add(spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]);
+  }
+  return [...packages].sort();
+}
+
 function readConfigFile(path) {
   const source = readFileSync(path, 'utf8');
   return JSON.parse(path.endsWith('.jsonc') ? stripJsonComments(source) : source);

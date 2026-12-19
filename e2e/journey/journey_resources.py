@@ -611,8 +611,13 @@ def installer_record_path(install_root: Path, record: str) -> Path:
     return installed_path(install_root, f"installerRecords.{record}")
 
 
+def _file_sha256(path: Path) -> bytes:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").digest()
+
+
 def snapshot_tree(root: Path) -> dict[str, tuple[str, bytes | str | None]]:
-    """Capture file content and links below root."""
+    """Capture file content digests and links below root."""
     snapshot = {}
     for path in root.rglob("*"):
         relative = str(path.relative_to(root))
@@ -621,12 +626,12 @@ def snapshot_tree(root: Path) -> dict[str, tuple[str, bytes | str | None]]:
         elif path.is_dir():
             snapshot[relative] = ("directory", None)
         elif path.is_file():
-            snapshot[relative] = ("file", path.read_bytes())
+            snapshot[relative] = ("file", _file_sha256(path))
     return snapshot
 
 
 def snapshot_state_tree(root: Path) -> dict[str, tuple[str, int, int, bytes | str | None]]:
-    """Capture shared state bytes and filesystem metadata below root."""
+    """Capture shared state digests and filesystem metadata below root."""
     snapshot = {}
     root_info = root.lstat()
     snapshot["."] = ("directory", root_info.st_mode, root_info.st_mtime_ns, None)
@@ -638,7 +643,7 @@ def snapshot_state_tree(root: Path) -> dict[str, tuple[str, int, int, bytes | st
         elif path.is_dir():
             snapshot[relative] = ("directory", info.st_mode, info.st_mtime_ns, None)
         elif path.is_file():
-            snapshot[relative] = ("file", info.st_mode, info.st_mtime_ns, path.read_bytes())
+            snapshot[relative] = ("file", info.st_mode, info.st_mtime_ns, _file_sha256(path))
     return snapshot
 
 

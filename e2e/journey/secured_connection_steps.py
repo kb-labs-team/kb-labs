@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 import urllib.request
 
 from gateway_sessions import SavedGatewaySession, gateway_session
-from installed_fixture import saved_release_index
+from installed_fixture import installed_path, saved_release_index
 from invocations import (decode_ux_error_result, decode_ux_success_result, invocation_context,
                          open_http, read_ux_cli_result, read_ux_http_result,
                          store_report_secret, run_command)
@@ -169,7 +169,7 @@ def validate_cli_case(case_id: str, returncode: int, output: str, payload: dict 
         "S-031.1": returncode == 0 and session.get("authenticated") is True
         and session.get("tokenExpired") is True and session.get("gatewayUrl") == gateway
         and isinstance(session.get("path"), str)
-        and Path(session["path"]).parent.name == ".kb"
+        and Path(session["path"]).parent.name in {".kb", "home"}
         and Path(session["path"]).name == "session.json",
         "S-031.2": returncode == 0 and bool(output.strip()),
         "S-031.3": returncode != 0 and "kb auth login" in output.lower()
@@ -347,7 +347,7 @@ def register_secured_connection_steps(journey: Journey, env: dict[str, str]) -> 
         validate_cli_case("S-005.1", result.returncode, result.stdout, value,
                           root=str(actual or ""), sealed_index=sealed_index)
         _expect(actual == str(root), "kb-create apply did not report the requested isolated platform root")
-        state["client_cli"] = str(root / ".kb/v2/bin/kb")
+        state["client_cli"] = str(installed_path(root, "currentLink", ".kb/v2/bin/kb"))
         return None
 
     journey.step("apply isolated client platform", "auth.secured", apply_isolated_platform, cases=["S-005.1"])

@@ -20,7 +20,7 @@ from invocations import CompletedProcess, decode_ux_error_result, decode_ux_succ
 import jsonl
 from journey_resources import active_platform_root, preserved_fixture_roots, register_preserved_fixture_root
 from npm_candidate_fault_proxy import NpmCandidateFaultProxy
-from installer_case_steps import (assert_s348_default_adapter_rows, assert_s348_openai_credential_warnings, component_profile_environment, selected_component_service_ids)
+from installer_case_steps import (assert_s348_default_adapter_rows, assert_s348_openai_credential_warnings, component_profile_environment, isolated_apply_launcher, selected_component_service_ids)
 CommandRunner = Callable[..., CompletedProcess]
 
 def _gateway_registry_path(launcher: str, env: Mapping[str, str]) -> Path:
@@ -28,16 +28,38 @@ def _gateway_registry_path(launcher: str, env: Mapping[str, str]) -> Path:
     return Path(env.get("XDG_DATA_HOME") or home / ".local" / "share") / "kb-create" / "gateway-roots.json"
 
 
+def _spec_matches_install_record(spec: str, record: Mapping[str, object]) -> bool:
+    if spec == record.get("spec"):
+        return True
+    package = record.get("package")
+    record_id = record.get("id")
+    version = record.get("version")
+    for candidate in (package, record_id):
+        if isinstance(candidate, str) and candidate:
+            if spec == candidate or (isinstance(version, str) and version and spec == f"{candidate}@{version}"):
+                return True
+    return False
+
+
 def assert_s375_marketplace_install_provenance(receipt: Mapping[str, object]) -> None:
-    """Match every selected sealed Marketplace default to its installed receipt record."""
+    """Match sealed Marketplace default adapters and any requested non-adapter installs."""
     plan = receipt.get("plan")
     pins = plan.get("marketplaceDefaults") if isinstance(plan, Mapping) else None
+    request = plan.get("request") if isinstance(plan, Mapping) else None
+    install_specs = request.get("marketplaceInstallSpecs") if isinstance(request, Mapping) else None
+    allowed_specs = [spec for spec in (install_specs or []) if isinstance(spec, str) and spec]
     installs = receipt.get("marketplaceInstalls")
     if not isinstance(pins, list) or not pins or not isinstance(installs, list):
         raise RuntimeError("installed receipt omitted Marketplace default pins or provenance records")
-    records_by_id = {record.get("id"): record for record in installs
-                     if isinstance(record, Mapping) and isinstance(record.get("id"), str)}
-    if len(records_by_id) != len(installs) or len(pins) != len({
+    adapter_records = [record for record in installs
+                       if isinstance(record, Mapping) and record.get("primaryKind", "adapter") == "adapter"]
+    other_records = [record for record in installs
+                     if isinstance(record, Mapping) and record.get("primaryKind", "adapter") != "adapter"]
+    if len(adapter_records) + len(other_records) != len(installs):
+        raise RuntimeError("installed receipt contains an invalid Marketplace provenance record")
+    records_by_id = {record.get("id"): record for record in adapter_records
+                     if isinstance(record.get("id"), str)}
+    if len(records_by_id) != len(adapter_records) or len(pins) != len({
             pin.get("id") for pin in pins if isinstance(pin, Mapping)}):
         raise RuntimeError("installed receipt contains duplicate Marketplace default pins or provenance records")
     pin_ids = {pin.get("id") for pin in pins if isinstance(pin, Mapping)}
@@ -59,6 +81,11 @@ def assert_s375_marketplace_install_provenance(receipt: Mapping[str, object]) ->
                 or not isinstance(expected_source_url, str) or not expected_source_url
                 or record.get("sourceUrl") != expected_source_url):
             raise RuntimeError(f"Marketplace provenance does not match the sealed default pin {pin['id']!r}")
+    for record in other_records:
+        if not any(_spec_matches_install_record(spec, record) for spec in allowed_specs):
+            raise RuntimeError(
+                f"installed receipt contains unexpected non-adapter Marketplace record {record.get('id')!r}"
+            )
 
 
 def component_profile_cli_command(platform_root: Path, args: Sequence[str]) -> list[str]:
@@ -456,7 +483,20 @@ def _s375_lock_matches_receipt(lock_bytes: bytes, receipt: Mapping[str, object])
     records = receipt.get("marketplaceInstalls")
     if not isinstance(records, list):
         raise RuntimeError("S-375 receipt omitted Marketplace install provenance")
-    by_id = {row.get("id"): row for row in records if isinstance(row, Mapping)}
+    plan = receipt.get("plan")
+    request = plan.get("request") if isinstance(plan, Mapping) else None
+    install_specs = request.get("marketplaceInstallSpecs") if isinstance(request, Mapping) else None
+    allowed_specs = [spec for spec in (install_specs or []) if isinstance(spec, str) and spec]
+    adapter_records = [row for row in records
+                       if isinstance(row, Mapping) and row.get("primaryKind", "adapter") == "adapter"]
+    other_records = [row for row in records
+                     if isinstance(row, Mapping) and row.get("primaryKind", "adapter") != "adapter"]
+    for record in other_records:
+        if not any(_spec_matches_install_record(spec, record) for spec in allowed_specs):
+            raise RuntimeError(
+                f"S-375 receipt contains unexpected non-adapter Marketplace record {record.get('id')!r}"
+            )
+    by_id = {row.get("id"): row for row in adapter_records}
     if not by_id or set(by_id) != set(adapters):
         raise RuntimeError("S-375 Marketplace lock does not contain exactly the receipt's default adapter entries")
     for adapter_id, record in by_id.items():
@@ -587,13 +627,16 @@ def run_s375_workflow_default_storage_step(*, launcher: str, stable_index: Path,
         root = home / "platform"
         project = home / "project"
         project.mkdir()
+        bin_dir = home / ".local" / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        isolated_launcher = isolated_apply_launcher(launcher, bin_dir)
         child_env = component_profile_environment(env, home, project, "s375-workflow-defaults", registry=registry)
         child_env["KB_JOURNEY_PLATFORM_ROOT"] = str(root)
         answered: set[str] = set()
 
         def answer_prompts(transcript: str) -> str | None:
             answers = (
-                ("Scenario [", "\n"),
+                ("Scenario [", "custom\n"),
                 ("Platform channel [", "\n"),
                 ("Optional components [", "workflow\n"),
                 ("Studio access [", "\n"),
@@ -607,7 +650,7 @@ def run_s375_workflow_default_storage_step(*, launcher: str, stable_index: Path,
             return None
 
         completed, _ = run_pty_command(
-            [launcher, "install", "--index", str(stable_index), "--platform-root", str(root),
+            [isolated_launcher, "install", "--index", str(stable_index), "--platform-root", str(root),
              "--project-root", str(project)],
             env=child_env, timeout=1200, on_output=answer_prompts, raise_on_timeout=False,
         )
@@ -646,7 +689,7 @@ def run_s375_workflow_default_storage_step(*, launcher: str, stable_index: Path,
             raise RuntimeError("S-375.2 installed CLI could not list default adapters")
         assert_s348_default_adapter_rows(rows)
 
-        doctor = evidence_run_command([launcher, "doctor", "--platform-root", str(root), "--json"],
+        doctor = evidence_run_command([isolated_launcher, "doctor", "--platform-root", str(root), "--json"],
                                       env=child_env, timeout=180)
         doctor_data = decode_ux_success_result(read_kb_create_cli_result("doctor", doctor))
         if (doctor.returncode != 0 or doctor_data.get("installed") is not True
@@ -865,7 +908,10 @@ def _s375_test_index(*, workspace: Path, candidate_root: Path, original_index: P
             "--output", str(output)]
     prepared = evidence_run_command(args, cwd=str(workspace), env=env, timeout=900)
     if prepared.returncode != 0 or not output.is_file():
-        raise RuntimeError("S-375 could not seal the isolated index from candidate tarballs")
+        detail = ((prepared.stderr or "")[-600:] + " " + (prepared.stdout or "")[-600:]).strip()
+        raise RuntimeError(
+            f"S-375 could not seal the isolated index from candidate tarballs "
+            f"(exit={prepared.returncode}): {detail}")
 
     # The release preparer publishes generated Marketplace update tarballs
     # beside its input packages; retain those exact bytes for the fault proxy.
@@ -1104,7 +1150,7 @@ def run_s375_marketplace_install_failures_step(*, launcher: str, stable_index: P
                                         for path in _s375_install_log_files(root, install_env)}
                     args = [launcher, "install", "--json", "--index", str(derived_index),
                             "--platform-root", str(root), "--service-profile", "default",
-                            "--scenario", "explore", "--secret-env",
+                            "--scenario", "custom", "--secret-env",
                             "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD",
                             "--marketplace-npm-url", proxy.base_url]
                     completed = run_command(args, env=install_env, timeout=1200)
@@ -1224,6 +1270,9 @@ def run_s375_observed_install_step(*, launcher: str, stable_index: Path,
                                         run_command=run_command, env=base_env) as root:
                     project = root.parent / "project"
                     project.mkdir()
+                    bin_dir = root.parent / ".local" / "bin"
+                    bin_dir.mkdir(parents=True, exist_ok=True)
+                    isolated_launcher = isolated_apply_launcher(launcher, bin_dir)
                     child_env = component_profile_environment(
                         base_env, root.parent, project, "s375-observed-install", registry=registry)
                     child_env["KB_JOURNEY_PLATFORM_ROOT"] = str(root)
@@ -1237,9 +1286,9 @@ def run_s375_observed_install_step(*, launcher: str, stable_index: Path,
                     if "OPENAI_API_KEY" in child_env:
                         raise RuntimeError("S-375.8 observer install unexpectedly has OPENAI_API_KEY")
                     install = run_command(
-                        [launcher, "install", "--json", "--index", str(index_path),
+                        [isolated_launcher, "install", "--json", "--index", str(index_path),
                          "--platform-root", str(root), "--project-root", str(project),
-                         "--service-profile", "default", "--scenario", "explore",
+                         "--service-profile", "default", "--scenario", "custom",
                          "--components", "workflow", "--secret-env",
                          "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD",
                          "--registry", registry, "--marketplace-npm-url", marketplace_proxy.base_url],
@@ -1285,7 +1334,7 @@ def run_s375_observed_install_step(*, launcher: str, stable_index: Path,
                         raise RuntimeError("S-375.8 installed adapter diagnostics failed")
                     assert_s348_default_adapter_rows(rows)
                     doctor = evidence_run_command(
-                        [launcher, "doctor", "--platform-root", str(root), "--json"],
+                        [isolated_launcher, "doctor", "--platform-root", str(root), "--json"],
                         env=child_env, timeout=180)
                     doctor_data = decode_ux_success_result(read_kb_create_cli_result("doctor", doctor))
                     if (doctor.returncode != 0 or doctor_data.get("installed") is not True
@@ -1396,7 +1445,7 @@ def run_s375_marketplace_update_rollback_step(*, launcher: str, stable_index: Pa
                 install = run_command(
                     [launcher, "install", "--json", "--index", str(stable_index),
                      "--platform-root", str(failure_root), "--service-profile", "default",
-                     "--scenario", "explore", "--components", "workflow", "--secret-env",
+                     "--scenario", "custom", "--components", "workflow", "--secret-env",
                      "gateway.bootstrap.password=KB_JOURNEY_ADMIN_PASSWORD",
                      "--registry", registry, "--marketplace-npm-url", proxy.base_url],
                     env=failure_env, timeout=1200)

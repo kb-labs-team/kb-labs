@@ -29,7 +29,7 @@ def _git(args: list[str], cwd: Path) -> None:
 
 
 def _gateway_mode(platform: Path) -> str | None:
-    config_path = platform / layout_value("sharedRuntimePaths.kb_kb_config_jsonc.platformPath")
+    config_path = platform / layout_value("generatedRuntimeConfig")
     config = json.loads(config_path.read_text(encoding="utf-8"))
     return config.get("gateway", {}).get("access", {}).get("mode")
 
@@ -77,13 +77,13 @@ def run_worktree_steps(
             # registry so this fixture cannot change another Journey's runtime.
             fixture_platform = root / "platform"
             source_home = Path(child_env.get("HOME", str(Path.home())))
-            password = child_env.get("KB_JOURNEY_ADMIN_PASSWORD")
-            if not password:
-                return "worktree fixture requires the Journey installer password"
             if mode not in {"local", "secured"}:
                 return "worktree fixture requires a local or secured mode"
             answers = {"access.mode": mode}
             if mode == "secured":
+                password = child_env.get("KB_JOURNEY_ADMIN_PASSWORD")
+                if not password:
+                    return "worktree fixture requires the Journey installer password"
                 email = child_env.get("KB_JOURNEY_ADMIN_EMAIL")
                 if not email:
                     return "secured worktree fixture requires the Journey administrator email"

@@ -360,7 +360,161 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           });
         }
         await this.writePreservedLocalEntries(lockPath, preservedRecords);
+        const batchableBySource = new Map<MarketplaceSource, typeof prepared>();
         for (const item of prepared) {
+          const usesExtensionStore = this.extensionStore !== undefined &&
+            (ctx.scope === 'project' || item.resolved.primaryKind === 'plugin');
+          if (!usesExtensionStore && typeof item.source.installBatch === 'function') {
+            const group = batchableBySource.get(item.source) ?? [];
+            group.push(item);
+            batchableBySource.set(item.source, group);
+          }
+        }
+        const batchedHandled = new Set<typeof prepared[number]>();
+        for (const [source, group] of batchableBySource) {
+          if (group.length <= 1) { continue; }
+          for (const item of group) { batchedHandled.add(item); }
+          const lock = await readLockOrThrow(scopeRoot, ctx.scope, ctx.scope, lockPath);
+          for (const item of group) {
+            if (!item.resolved.primaryKind) {
+              throw new PackageClassificationError(item.resolved.id, item.resolved.version);
+            }
+            if (item.resolved.primaryKind !== item.pin.kind) {
+              throw new InvalidEntityError(`Marketplace ${item.pin.kind} installation requires a Registry package classified as "${item.pin.kind}"; "${item.resolved.id}" is "${item.resolved.primaryKind ?? 'unknown'}".`);
+            }
+            const installedPin = findInstalledPin(lock, item.resolved.id, undefined);
+            if (installedPin) {
+              const installedVersion = installedPin.version;
+              if (!semver.valid(installedVersion) || !semver.valid(item.resolved.version)) {
+                throw new MarketplaceVersionError('INVALID_VERSION', item.resolved.id, installedVersion, item.resolved.version);
+              }
+              const order = semver.compare(item.resolved.version, installedVersion);
+              if (order === 0 && item.resolved.integrity !== installedPin.integrity) {
+                throw new MarketplaceVersionError('INTEGRITY_MISMATCH', item.resolved.id, installedVersion, item.resolved.version);
+              }
+              if (order < 0) {
+                throw new MarketplaceVersionError('VERSION_NOT_HIGHER', item.resolved.id, installedVersion, item.resolved.version);
+              }
+            }
+          }
+          const batchResults = await source.installBatch!(
+            group.map(item => ({
+              pkg: item.resolved,
+              sha256: item.pin.sha256,
+              runtimeDependencies: item.pin.runtimeDependencies,
+            })),
+            scopeRoot,
+            {
+              pnpm: request.pnpm,
+              platformRuntimeCacheRoot: request.platformRuntimeCacheRoot,
+              sealedArtifacts: request.sealedArtifacts,
+              platformRuntimeArtifacts: request.platformRuntimeArtifacts,
+            },
+          );
+          if (batchResults.length !== group.length) {
+            throw bootstrapInputError(`Marketplace batch install returned ${batchResults.length} results for ${group.length} pinned packages.`);
+          }
+          for (const item of group) {
+            completed.push({ source, packageName: item.pin.package });
+          }
+          const batchWarnings: string[] = [];
+          for (let index = 0; index < group.length; index++) {
+            const item = group[index]!;
+            const result = batchResults[index]!;
+            const spec = `${item.pin.package}@${item.pin.version}`;
+            const primaryKind = await this.detectKind(result.packageRoot);
+            if (primaryKind === null) {
+              throw new InvalidEntityError(
+                `Package "${result.id}" (resolved from "${spec}") is not a valid KB Labs entity — ` +
+                `no plugin/adapter/workflow manifest found. Nothing was installed.`,
+              );
+            }
+            this.assertScopeAllowsKind(ctx.scope, primaryKind);
+            if (primaryKind !== item.pin.kind) {
+              throw new InvalidEntityError(`Marketplace ${item.pin.kind} installation requires an installed manifest classified as "${item.pin.kind}"; "${result.id}" is "${primaryKind}".`);
+            }
+            const strategy = this.strategies.get(primaryKind);
+            const canonicalId = strategy?.resolveId
+              ? await strategy.resolveId(result.packageRoot)
+              : result.id;
+            if (!canonicalId) {
+              throw new InvalidEntityError(
+                `Package "${result.id}" (resolved from "${spec}") does not declare a canonical entity ID. ` +
+                'Declare the ID in its KB manifest and retry the install.',
+              );
+            }
+            if (canonicalId !== item.pin.id) {
+              throw new InvalidEntityError(
+                `Package requested as "${item.pin.id}" declares manifest identity "${canonicalId}". ` +
+                `Publish the package with matching Registry identity and manifest ID, then rerun "kb marketplace install ${spec}".`,
+              );
+            }
+            const provides = strategy ? await strategy.extractProvides(result.packageRoot) : [primaryKind];
+            const trust: 'trusted' | 'untrusted' = item.signatureStatus === 'verified' ? 'trusted' : 'untrusted';
+            const archiveSha256 = item.pin.sha256;
+            if (!archiveSha256 || !/^[a-f0-9]{64}$/.test(archiveSha256)) {
+              throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_INTEGRITY_MISMATCH', {
+                details: { package: result.id, scope: ctx.scope },
+                message: 'Marketplace source did not provide a verified archive SHA-256.',
+              }));
+            }
+            const entryOptions = {
+              version: result.version,
+              integrity: result.integrity,
+              artifactSha256: archiveSha256,
+              managedBy: item.pin.managedBy,
+              primaryKind,
+              provides,
+              trust,
+              signature: item.resolved.signature,
+              marketplaceSignatureSubject: item.resolved.signatureSubject,
+              marketplaceSource: source.kind,
+              marketplaceSourceUrl: source.sourceUrl || source.registrySourceUrl
+                ? normalizeBootstrapSourceUrl(source.sourceUrl ?? source.registrySourceUrl!) : undefined,
+              marketplaceSourceChannel: source.kind === 'registry' ? (item.pin.sourceChannel ?? 'ordered') : undefined,
+              marketplaceSourceKeyFingerprint: source.kind === 'registry'
+                ? keyFingerprint(source.verificationKey) : undefined,
+              signatureStatus: item.signatureStatus,
+              enabled: item.pin.enabled,
+            };
+            const packagePath = relativeToRoot(scopeRoot, result.packageRoot);
+            const entry = item.resolved.source === 'marketplace'
+              ? createMarketplaceEntry({ ...entryOptions, source: 'marketplace', package: result.id, resolvedPath: packagePath })
+              : createMarketplaceEntry({ ...entryOptions, source: 'local', resolvedPath: packagePath });
+            await addToMarketplaceLockAtPath(lockPath, canonicalId, entry, ctx.scope);
+            if (!this.extensionStore) {
+              await this.cacheManifest(scopeRoot, canonicalId, result.packageRoot, primaryKind, result.integrity, undefined, ctx.scope, lockPath);
+            }
+            if (strategy?.afterInstall) {
+              try {
+                await strategy.afterInstall(canonicalId, result.packageRoot, this, ctx);
+              } catch (err) {
+                batchWarnings.push(`afterInstall for ${canonicalId}: ${(err as Error).message}`);
+              }
+            }
+            stagedPackages.push({
+              pin: item.pin,
+              install: {
+                scope: ctx.scope,
+                installed: [{
+                  spec,
+                  id: canonicalId,
+                  version: result.version,
+                  primaryKind,
+                  provides,
+                  packageRoot: result.packageRoot,
+                  scope: ctx.scope,
+                  source: source.kind,
+                  signatureStatus: item.signatureStatus,
+                }],
+                warnings: batchWarnings,
+                diagnostics: [],
+              },
+            });
+          }
+        }
+        for (const item of prepared) {
+          if (batchedHandled.has(item)) { continue; }
           const install = await this.installInScope(
             ctx,
             scopeRoot,
@@ -1474,11 +1628,13 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   }
 
   private async resolveEntryPath(scopeRoot: string, id: string, entry: MarketplaceLockEntry): Promise<string | undefined> {
+    if ('link' in entry && entry.link) {return path.resolve(scopeRoot, entry.link);}
+    if ('resolvedPath' in entry && entry.resolvedPath && !entry.resolvedPath.startsWith('store:')) {
+      return path.resolve(scopeRoot, entry.resolvedPath);
+    }
     if (entry.source === 'marketplace' && 'package' in entry && typeof entry.package === 'string' && this.extensionStore && entry.version) {
       return (await this.extensionStore.lookup({ name: entry.package, version: entry.version, expectedIntegrity: entry.integrity }))?.packageRoot;
     }
-    if ('link' in entry && entry.link) {return path.resolve(scopeRoot, entry.link);}
-    if ('resolvedPath' in entry && entry.resolvedPath) {return path.resolve(scopeRoot, entry.resolvedPath);}
     return undefined;
   }
 

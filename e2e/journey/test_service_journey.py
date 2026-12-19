@@ -1259,6 +1259,48 @@ raise SystemExit(1)
                           ("fixture fails", "FAIL", ["S-900.2"])])
         self.assertEqual(report.steps[-1].message, "fixture left a host running")
 
+    def test_replay_steps_preserves_original_duration_seconds(self):
+        from service_steps import StepResult
+
+        fixture = Journey("local", "fixture-durations")
+        fixture.steps.append(StepResult("slow pass", "journey.test", "local", "PASS", 42.5, "passed", ["S-900.1"], None, "case:S-900.1"))
+        fixture.steps.append(StepResult("slow fail", "journey.test", "local", "FAIL", 13.25, "boom", ["S-900.2"], None, "case:S-900.2"))
+        report = Journey("local", "reporting")
+
+        replay_steps(fixture, report)
+
+        self.assertEqual([step.duration_seconds for step in report.steps], [42.5, 13.25])
+
+    def test_replay_steps_preserves_skipped_and_blocked_rows(self):
+        from service_steps import StepResult
+
+        fixture = Journey("local", "fixture-rows")
+        fixture.step("fixture passes", "journey.test", lambda: None, cases=["S-900.1"])
+        fixture.step("fixture fails", "journey.test", lambda: "broken", cases=["S-900.2"])
+        fixture.steps.append(StepResult(
+            "wrong runner step", "journey.test", "local", "SKIPPED", 0.0,
+            "registered for runner(s) service-local:explore; this execution used agent:commit",
+            ["S-900.3"], {"selectionRole": "unselected"}, "case:S-900.3"))
+        fixture.steps.append(StepResult(
+            "blocked step", "journey.test", "local", "BLOCKED", 0.1,
+            "prerequisite missing", ["S-900.4"], {"missingStateKey": "host-running"}, "case:S-900.4"))
+        report = Journey("local", "reporting")
+
+        replay_steps(fixture, report)
+
+        self.assertEqual(
+            [(s.name, s.status, s.message, s.cases, s.details, s.step_id) for s in report.steps],
+            [
+                ("fixture passes", "PASS", "passed", ["S-900.1"], None, "case:S-900.1"),
+                ("fixture fails", "FAIL", "broken", ["S-900.2"], None, "case:S-900.2"),
+                ("wrong runner step", "SKIPPED",
+                 "registered for runner(s) service-local:explore; this execution used agent:commit",
+                 ["S-900.3"], {"selectionRole": "unselected"}, "case:S-900.3"),
+                ("blocked step", "BLOCKED", "prerequisite missing",
+                 ["S-900.4"], {"missingStateKey": "host-running"}, "case:S-900.4"),
+            ],
+        )
+
     def test_journey_registry_is_shared_with_npm_resolution(self):
         compose = (Path(__file__).parent / "docker-compose.yml").read_text()
         registry = re.search(r"^\s+KB_JOURNEY_REGISTRY:\s*(.+)$", compose, re.MULTILINE)

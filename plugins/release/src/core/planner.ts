@@ -12,7 +12,7 @@ import globby from 'globby';
 import { discoverSubRepoPaths } from '@kb-labs/sdk';
 import type { PackageVersion, VersionBump, ReleaseConfig, ReleasePlan, ReleaseChannel } from './types';
 import { applyVersionStrategy, applyCanarySuffix, type VersionStrategy } from './versioning-strategies';
-import { isStableFlowTag, buildReleaseTag } from './tag';
+import { isStableFlowTag, buildReleaseTag, parseFlowTagVersion } from './tag';
 
 /**
  * Find the most recent git tag for a package.
@@ -77,6 +77,39 @@ async function getCommitsSinceTag(
   }
 }
 
+/**
+ * Parse a stable semver version from the last matching release tag.
+ * Reuses `parseFlowTagVersion` for flow-scoped tags and falls back to
+ * legacy `<pkg>@<version>` and `v<version>` tag formats.
+ */
+export function parseLastTagVersion(
+  tag: string,
+  pkgName: string,
+  flowName?: string,
+  tagPattern?: string,
+): string | null {
+  if (flowName) {
+    const flowVersion = parseFlowTagVersion(flowName, tag, tagPattern);
+    if (flowVersion && !semver.prerelease(flowVersion)) {
+      return flowVersion;
+    }
+  }
+  const pkgPrefix = `${pkgName}@`;
+  if (tag.startsWith(pkgPrefix)) {
+    const version = tag.slice(pkgPrefix.length);
+    if (semver.valid(version) && !semver.prerelease(version)) {
+      return version;
+    }
+  }
+  if (tag.startsWith('v')) {
+    const version = tag.slice(1);
+    if (semver.valid(version) && !semver.prerelease(version)) {
+      return version;
+    }
+  }
+  return null;
+}
+
 export interface PlannerOptions {
   cwd: string;
   config: ReleaseConfig;
@@ -84,6 +117,8 @@ export interface PlannerOptions {
   /** Named flow — selects a release config profile. Packages/versioning replace global values; checks are additive. */
   flow?: string;
   bumpOverride?: VersionBump;
+  /** Exact target semver version — mutually exclusive with non-auto bumpOverride. */
+  targetVersion?: string;
   /** Release track. Defaults to 'stable'. See ReleaseChannel. */
   channel?: ReleaseChannel;
 }
@@ -171,7 +206,20 @@ export async function discoverCurrentPackages(
  * Plan release by detecting changes and computing version bumps
  */
 export async function planRelease(options: PlannerOptions): Promise<ReleasePlan> {
-  const { cwd, scope, bumpOverride, channel = 'stable' } = options;
+  const { cwd, scope, bumpOverride, targetVersion, channel = 'stable' } = options;
+
+  if (targetVersion !== undefined) {
+    const normalizedTarget = semver.valid(targetVersion);
+    if (!normalizedTarget || targetVersion !== normalizedTarget) {
+      throw new Error(`Invalid targetVersion "${targetVersion}": expected an exact semver string (e.g. "2.121.0")`);
+    }
+    if (channel === 'stable' && semver.prerelease(targetVersion)) {
+      throw new Error(`targetVersion "${targetVersion}" cannot be a prerelease when channel is "stable"`);
+    }
+    if (bumpOverride !== undefined && bumpOverride !== 'auto') {
+      throw new Error(`targetVersion "${targetVersion}" cannot be combined with --bump "${bumpOverride}" (use --bump auto or omit --bump)`);
+    }
+  }
 
   // Flow resolution — completely replaces packages/versioningStrategy/checks in config.
   // MUST happen before discoverPackages so globally-excluded packages can appear in a flow.
@@ -207,6 +255,7 @@ export async function planRelease(options: PlannerOptions): Promise<ReleasePlan>
 
   // Compute version bumps
   const registry = resolvePublishRegistry(config, channel);
+  const flowTagPattern = options.flow ? config.flows?.[options.flow]?.tagPattern : undefined;
   let planPackages: PackageVersion[] = [];
   for (const pkg of modifiedPackages) {
     const bump = bumpOverride || config.bump || 'auto';
@@ -218,6 +267,22 @@ export async function planRelease(options: PlannerOptions): Promise<ReleasePlan>
     let gitRoot = pkg.gitRoot;
     if (!gitRoot) {
       gitRoot = await git.revparse(['--show-toplevel']).catch(() => pkg.path);
+    }
+
+    if (targetVersion !== undefined) {
+      if (semver.lt(targetVersion, pkg.currentVersion)) {
+        throw new Error(
+          `Cannot downgrade ${pkg.name} from ${pkg.currentVersion} to targetVersion ${targetVersion}`,
+        );
+      }
+      planPackages.push({
+        ...pkg,
+        gitRoot,
+        nextVersion: targetVersion,
+        bump: detectBumpType(pkg.currentVersion, targetVersion),
+        versionPinned: true,
+      });
+      continue;
     }
 
     // Idempotent check: if package.json was bumped beyond HEAD — by a previous
@@ -250,6 +315,30 @@ export async function planRelease(options: PlannerOptions): Promise<ReleasePlan>
         versionPinned: true,
       });
       continue;
+    }
+
+    // Committed pre-bump guard: if the version committed at HEAD is already
+    // ahead of the latest stable release tag (e.g. a previous run bumped and
+    // committed package.json to 2.121.0 while the latest tag is still 2.120.0),
+    // treat that version as final under auto bump instead of bumping again to
+    // 2.122.0.
+    if (bump === 'auto') {
+      const lastTag = await findLastReleaseTag(git, pkg.name, flowTagGlob);
+      const lastTagVersion = lastTag
+        ? parseLastTagVersion(lastTag, pkg.name, options.flow, flowTagPattern)
+        : null;
+      if (lastTagVersion && semver.valid(pkg.currentVersion) && semver.gt(pkg.currentVersion, lastTagVersion)) {
+        const alreadyPublished = await isVersionPublished(pkg.name, pkg.currentVersion, registry);
+        planPackages.push({
+          ...pkg,
+          gitRoot,
+          nextVersion: pkg.currentVersion,
+          bump: 'none',
+          isPublished: alreadyPublished,
+          versionPinned: true,
+        });
+        continue;
+      }
     }
 
     const nextVersion = await computeNextVersion(
@@ -289,6 +378,8 @@ export async function planRelease(options: PlannerOptions): Promise<ReleasePlan>
     planPackages = applyCanarySuffix(planPackages, shortSha);
   }
 
+  const requestedBump = bumpOverride ?? config.bump;
+
   return {
     packages: planPackages,
     strategy: config.strategy || 'semver',
@@ -297,6 +388,8 @@ export async function planRelease(options: PlannerOptions): Promise<ReleasePlan>
     channel,
     flow: options.flow,
     scope,
+    ...(requestedBump !== undefined && { requestedBump }),
+    ...(targetVersion !== undefined && { targetVersion }),
   };
 }
 

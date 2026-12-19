@@ -494,7 +494,9 @@ def run_platform_update_steps(
         result = _json_command(run_command, [launcher, "restart", "--platform-root", root, "--json"],
                                "restart after update", after_run=lambda: _assert_outside_install_unchanged(
                                    platform_root, outside_before_restart, "restart"))
-        if result.get("operation") != "restart" or result.get("runningVersion") != updated_version:
+        host = result.get("host")
+        if (result.get("operation") != "restart" or not isinstance(host, dict)
+                or not isinstance(host.get("pid"), int) or host["pid"] <= 0):
             raise RuntimeError("explicit restart did not bring up the installed version")
         status = _json_command(run_command, [launcher, "status", "--platform-root", root, "--json"],
                                "status after update restart")

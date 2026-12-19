@@ -239,6 +239,51 @@ describe('login()', () => {
 
     expect(screen.getByTestId('status').textContent).toBe('authenticated');
     expect(screen.getByTestId('userId').textContent).toBe('u1');
+    expect(screen.getByTestId('email').textContent).toBe('alice@test.com');
+  });
+
+  // case: S-020.3, S-020.7
+  it('fetches /auth/me after login when POST /auth/login returns { ok: true } without user fields', async () => {
+    vi.stubGlobal('fetch', mockFetch({
+      '/api/auth/me': { status: 401, body: {} },
+      '/api/auth/permissions': { status: 401, body: {} },
+    }));
+
+    let authRef: ReturnType<typeof useAuth> | null = null;
+
+    function Grabber() {
+      authRef = useAuth();
+      return <TestComponent />;
+    }
+
+    render(
+      <AuthProvider>
+        <Grabber />
+      </AuthProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('status').textContent).toBe('anonymous'),
+    );
+
+    const fetchAfterLogin = mockFetch({
+      '/api/auth/login': { status: 200, body: { ok: true } },
+      '/api/auth/me': { status: 200, body: success(ME_RESPONSE) },
+      '/api/auth/permissions': { status: 200, body: success(PERMS_RESPONSE) },
+    });
+    vi.stubGlobal('fetch', fetchAfterLogin);
+
+    await act(async () => {
+      await authRef!.login('alice@test.com', 'Password123!');
+    });
+
+    expect(screen.getByTestId('status').textContent).toBe('authenticated');
+    expect(screen.getByTestId('userId').textContent).toBe('u1');
+    expect(screen.getByTestId('email').textContent).toBe('alice@test.com');
+    expect(fetchAfterLogin).toHaveBeenCalledWith(
+      expect.stringContaining('/auth/me'),
+      expect.objectContaining({ credentials: 'include' }),
+    );
   });
 
   it('stays anonymous when login POST returns 401', async () => {

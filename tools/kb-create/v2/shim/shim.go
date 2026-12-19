@@ -81,7 +81,18 @@ func Classify(launcher, platformRoot string) (Classification, error) {
 		return Classification{}, err
 	}
 	classification := Classification{Kind: ClassificationForeign, Link: link, Target: target, LinkIsSymlink: true}
-	owner, valid := installationForTarget(target)
+	var owner installationOwner
+	var valid bool
+	if requestedValid {
+		if candidate, managed := managedRoot(target); managed &&
+			(filepath.Clean(candidate) == filepath.Clean(requested.root) ||
+				filepath.Clean(candidate) == filepath.Clean(requested.platformRoot)) {
+			owner, valid = requested, true
+		}
+	}
+	if !valid {
+		owner, valid = installationForTarget(target)
+	}
 	if !valid {
 		return classification, nil
 	}
@@ -159,7 +170,7 @@ func EnsureVersionTarget(platformRoot, versionRoot string) error {
 		return fmt.Errorf("version target %s is outside the install root versions directory", versionRoot)
 	}
 	stableEntry := filepath.Join(layout.PlatformRoot(), "node_modules", "@kb-labs", "cli-bin", "dist", "bin.js")
-	return ensureTarget(filepath.Join(versionRoot, ".kb", "v2", "bin", "kb"), stableEntry, platformRoot)
+	return ensureTarget(filepath.Join(versionRoot, ".kb", "v2", "bin", "kb"), stableEntry, layout.PlatformRoot())
 }
 
 type installationOwner struct {

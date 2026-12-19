@@ -22,7 +22,10 @@ test('registry actions use the selected project @S-120.16', async ({ page }) => 
       configurable: true,
     })
   })
+  const initialRegistry = page.waitForResponse(response =>
+    response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/rest/studio/registry'))
   await page.goto(`${gateway}/`)
+  await initialRegistry
   await expect(page.getByRole('button', { name: 'Search ⌘K' })).toBeVisible({ timeout: 20_000 })
   const projectId = await page.evaluate(() => localStorage.getItem('kb-studio-active-project'))
   expect(projectId).toBeTruthy()
@@ -78,7 +81,10 @@ test('registry actions report clipboard and refresh failures separately @S-120.1
       configurable: true,
     })
   })
+  const initialRegistry = page.waitForResponse(response =>
+    response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/rest/studio/registry'))
   await page.goto(`${gateway}/`)
+  await initialRegistry
   await expect(page.getByRole('button', { name: 'Search ⌘K' })).toBeVisible({ timeout: 20_000 })
   const projectId = await page.evaluate(() => localStorage.getItem('kb-studio-active-project'))
   expect(projectId).toBeTruthy()

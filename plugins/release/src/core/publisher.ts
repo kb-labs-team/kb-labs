@@ -17,6 +17,10 @@ export async function updatePackageVersion(pkg: PackageVersion): Promise<void> {
   const packageJsonPath = join(pkg.path, 'package.json');
   const packageJson = JSON.parse(await readFile(packageJsonPath, 'utf-8'));
 
+  if (packageJson.version === pkg.nextVersion) {
+    return;
+  }
+
   packageJson.version = pkg.nextVersion;
 
   await writeFile(packageJsonPath, JSON.stringify(packageJson, null, 2) + '\n', 'utf-8');
@@ -312,6 +316,34 @@ async function assertTagVersionsMatchDisk(pkgs: PackageVersion[]): Promise<void>
 }
 
 /**
+ * Ensure `tagName` exists and points to `HEAD`.
+ * - Missing tag: create it at `HEAD`.
+ * - Existing tag pointing to `HEAD`: idempotent no-op.
+ * - Existing tag pointing to a different commit: fail closed.
+ */
+async function ensureTagAtHead(
+  git: {
+    raw(args: string[]): Promise<string>;
+    addTag(name: string): Promise<unknown>;
+    revparse(args: string[]): Promise<string>;
+  },
+  tagName: string,
+): Promise<void> {
+  const existing = (await git.raw(['tag', '-l', tagName])).trim();
+  if (!existing) {
+    await git.addTag(tagName);
+    return;
+  }
+  const tagCommit = (await git.raw(['rev-list', '-n', '1', `refs/tags/${tagName}`])).trim();
+  const headCommit = (await git.revparse(['HEAD'])).trim();
+  if (tagCommit !== headCommit) {
+    throw new Error(
+      `Tag "${tagName}" already exists and points to ${tagCommit.slice(0, 12)}, not HEAD (${headCommit.slice(0, 12)}). Refusing to overwrite an existing release tag.`,
+    );
+  }
+}
+
+/**
  * Commit and tag release changes
  *
  * Each package is committed inside its own git repo (supports submodules).
@@ -452,7 +484,7 @@ export async function commitAndTagRelease(options: {
         if (singleVersionAcrossPlan) {
           // One tag per flow release: `{flow}-v{version}` (see ./tag.ts).
           const tagName = buildReleaseTag(flowName, plan.packages[0]!.nextVersion, tagPattern);
-          await rootGit.addTag(tagName);
+          await ensureTagAtHead(rootGit, tagName);
           rootTagged = [tagName];
         } else {
           // Packages in this release genuinely diverge in version (a
@@ -462,7 +494,7 @@ export async function commitAndTagRelease(options: {
           // note), kept for safety rather than crashing.
           for (const pkg of pkgs) {
             const tagName = `${pkg.name}@${pkg.nextVersion}`;
-            await rootGit.addTag(tagName);
+            await ensureTagAtHead(rootGit, tagName);
             rootTagged.push(tagName);
           }
         }

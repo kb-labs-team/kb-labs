@@ -90,6 +90,7 @@ if (remappedChild) {
     process.exit(1);
   }
 
+  const jsonRequested = process.argv.some((arg) => arg === '--json' || arg.startsWith('--json='));
   const token = randomBytes(32).toString('hex');
   const challengePath = path.join(tmpdir(), `kb-result-channel-${token}`);
   const resultPath = path.join(tmpdir(), `kb-result-output-${token}`);
@@ -99,10 +100,12 @@ if (remappedChild) {
   let resultCreated = false;
   let exitCode = 1;
   try {
-    resultFd = openSync(resultPath, 'wx+', 0o600);
-    resultCreated = true;
-    unlinkSync(resultPath);
-    resultCreated = false;
+    if (jsonRequested) {
+      resultFd = openSync(resultPath, 'wx+', 0o600);
+      resultCreated = true;
+      unlinkSync(resultPath);
+      resultCreated = false;
+    }
     const writeFd = openSync(challengePath, 'wx', 0o600);
     challengeCreated = true;
     try {
@@ -115,18 +118,17 @@ if (remappedChild) {
     challengeCreated = false;
     const challenge = Buffer.from(JSON.stringify({
       token,
-      resultDescriptor: descriptorIdentity(resultFd),
+      resultDescriptor: descriptorIdentity(jsonRequested ? resultFd! : 1),
       challengeDescriptor: descriptorIdentity(challengeFd),
     })).toString('base64url');
     const env = { ...process.env };
     const child = spawnSync(process.execPath, [process.argv[1]!, `${INTERNAL_RESULT_CHANNEL}${challenge}`, ...process.argv.slice(2)], {
       env,
-      stdio: [0, 2, 2, resultFd, challengeFd],
+      stdio: [0, 2, 2, jsonRequested ? resultFd! : 1, challengeFd],
     });
-    const resultBytes = fstatSync(resultFd).size;
+    const resultBytes = jsonRequested ? fstatSync(resultFd!).size : 0;
     // Only `--json` promises an envelope for every outcome. A text-mode command reports its own
     // failure on stderr (descriptor 2 is inherited), so an empty result channel is not a defect there.
-    const jsonRequested = process.argv.includes('--json');
     if (child.error || child.signal || child.status === null || (jsonRequested && resultBytes === 0 && child.status !== 0)) {
       const cause = child.signal
         ? `terminated by signal ${child.signal}`
@@ -137,11 +139,11 @@ if (remappedChild) {
             : `exited with status ${child.status} without returning a result`;
       await reportCliResultFailure(cause);
       exitCode = 1;
-    } else if (resultBytes > 0) {
+    } else if (jsonRequested && resultBytes > 0) {
       const buffer = Buffer.alloc(64 * 1024);
       let resultOffset = 0;
       let bytesRead = 0;
-      while ((bytesRead = readSync(resultFd, buffer, 0, buffer.length, resultOffset)) > 0) {
+      while ((bytesRead = readSync(resultFd!, buffer, 0, buffer.length, resultOffset)) > 0) {
         writeAllSync(1, buffer.subarray(0, bytesRead));
         resultOffset += bytesRead;
       }

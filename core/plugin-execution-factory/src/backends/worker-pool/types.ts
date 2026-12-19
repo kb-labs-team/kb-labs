@@ -339,6 +339,18 @@ export type WorkerMessage =
 // ============================================================================
 
 /**
+ * Build fingerprint metadata attached to an execution request.
+ */
+export interface PluginBuildInfo {
+  /** Resolved plugin root key for build-fingerprint invalidation. */
+  key?: string;
+  /** Resolved build fingerprint, when already computed before dispatch. */
+  fingerprint?: string;
+  /** In-flight build fingerprint promise for cold loads (avoids blocking dispatch). */
+  fingerprintPromise?: Promise<string | undefined>;
+}
+
+/**
  * Queued execution request.
  */
 export interface QueuedRequest {
@@ -372,6 +384,12 @@ export interface QueuedRequest {
   onProcessStarted?: (identity: ProcessIdentity) => Promise<void>;
   /** Context-specific hint used when no UI prompt responder is available. */
   uiPromptHint?: string;
+  /** Resolved plugin root key for build-fingerprint invalidation. */
+  pluginKey?: string;
+  /** Build fingerprint computed when this request was enqueued. */
+  pluginFingerprint?: string;
+  /** In-flight build fingerprint promise for cold queued loads. */
+  pluginFingerprintPromise?: Promise<string | undefined>;
 }
 
 // ============================================================================

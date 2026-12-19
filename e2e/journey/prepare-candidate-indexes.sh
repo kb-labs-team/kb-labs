@@ -22,5 +22,8 @@ journey_prepare_candidate_indexes() {
   if [[ -s "$target/binary-manifest-map.json" ]]; then
     args+=(--binary-manifest-map "$target/binary-manifest-map.json")
   fi
+  if (( $# > 6 )); then
+    args+=("${@:7}")
+  fi
   node "$root/e2e/platform/prepare-release-index.mjs" "${args[@]}"
 }

@@ -119,8 +119,8 @@ test('selected project workflow history shows its successful and failed runs @S-
   await expect(page.getByText('journey-fails@1.0.0', { exact: true })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Status', exact: true })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Started At', exact: true })).toBeVisible();
-  await expect(page.getByText('SUCCESS', { exact: true })).toBeVisible();
-  await expect(page.getByText('FAILED', { exact: true })).toBeVisible();
+  await expect(page.getByText('SUCCESS', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('FAILED', { exact: true }).first()).toBeVisible();
 });
 
 test('selected Workflow and Studio expose successful and catalogued failed run details @S-348.4', async ({ page }) => {
@@ -139,7 +139,7 @@ test('selected Workflow and Studio expose successful and catalogued failed run d
   await expect(page.getByLabel('Run header').getByText('FAILED', { exact: true })).toBeVisible()
   await page.getByRole('tab', { name: 'Logs', exact: true }).click()
   await expect(page.getByText('Deliberate failure', { exact: false }).last()).toBeVisible()
-  await expect(page.getByText('Shell command failed with exit code 23', { exact: false }).last()).toBeVisible()
+  await expect(page.getByText('Shell command exited with code 23', { exact: false }).last()).toBeVisible()
   await expect(page.getByText('journey-failure-diagnostic', { exact: false }).last()).toBeVisible()
 })
 
@@ -164,7 +164,7 @@ test('workflow run details expose terminal status, logs, and completed step arti
   await expect(outputsArtifact.locator('..').getByText('"commit"', { exact: true })).toBeVisible();
   await expect(outputsArtifact.locator('..').getByText('"studio-artifact-visible"', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Logs', exact: true }).click();
-  await expect(page.getByText('hello', { exact: false }).last()).toBeVisible();
+  await expect(page.getByLabel('Logs', { exact: true }).getByText('hello', { exact: false }).last()).toBeVisible();
 
   await page.goto(`${GATEWAY}/p/workflows/runs/${encodeURIComponent(failedRunId!)}`);
   await expect(page.getByRole('heading', { name: 'journey-fails', exact: true })).toBeVisible();
@@ -174,7 +174,7 @@ test('workflow run details expose terminal status, logs, and completed step arti
   await expect(page.getByLabel('Run header').getByText('FAILED', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Logs', exact: true }).click();
   await expect(page.getByText('Deliberate failure', { exact: false }).last()).toBeVisible();
-  await expect(page.getByText('Shell command failed with exit code 23', { exact: false }).last()).toBeVisible();
+  await expect(page.getByText('Shell command exited with code 23', { exact: false }).last()).toBeVisible();
   await expect(page.getByText('journey-failure-diagnostic', { exact: false }).last()).toBeVisible();
 });
 

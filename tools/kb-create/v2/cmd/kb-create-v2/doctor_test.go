@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/doctor"
 	"github.com/kb-labs/create/v2/shim"
@@ -216,5 +217,138 @@ func TestDoctorHandlerReturnsTypedFindingsAndNextAction(t *testing.T) {
 	if finding.Code == "" || finding.Component != "@kb/plugin" || finding.Path != "/plugin/token" ||
 		finding.Action != "set PLUGIN_TOKEN" || finding.Hint != "Set PLUGIN_TOKEN and rerun doctor." {
 		t.Fatalf("doctor finding is missing its typed action: %#v", finding)
+	}
+}
+
+func TestDoctorFixRestoresMissingConfigAndPreservesUnresolvedRequiredInput(t *testing.T) {
+	inst := newInstallation(t)
+	layout, err := versionroot.ForPlatformPath(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeRoot, err := layout.Active()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgDir := filepath.Join(activeRoot, "node_modules", "@kb", "plugin")
+	if err := os.MkdirAll(pkgDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), []byte(`{"name":"@kb/plugin","version":"1.0.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	receiptPath := filepath.Join(activeRoot, ".kb", "v2", "receipt.json")
+	var receipt contracts.InstallReceipt
+	existing, err := os.ReadFile(receiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(existing, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	receipt.Plan.Artifacts = []contracts.Artifact{{
+		ID: "plugin", Package: "@kb/plugin", Version: "1.0.0",
+		Config: []contracts.ConfigRequirement{{
+			ID: "fixture.secret", Path: "/fixture/secret", Required: true, Secret: true, Hint: "supply secret",
+		}},
+	}}
+	data, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(receiptPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(activeRoot, contracts.GeneratedRuntimeConfigPath())); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	var res doctorFixResult
+	response := doctor.Response{
+		Installation: &doctor.Section{Checks: []doctor.Check{{ID: "config", OK: false}}},
+	}
+	var failure *diag.Diag
+	res, failure = (doctorCommandInput{PlatformRoot: inst.root, Executable: ""}).fixDoctor(response)
+	if failure != nil {
+		t.Fatalf("fixDoctor failed: %#v", failure)
+	}
+	if len(res.Repair.RequiredInput) != 1 {
+		t.Fatalf("expected 1 unresolved requiredInput, got %#v", res.Repair.RequiredInput)
+	}
+	if res.HostRestarted {
+		t.Fatalf("expected HostRestarted=false, got true")
+	}
+	if _, err := os.Stat(filepath.Join(activeRoot, contracts.GeneratedRuntimeConfigPath())); err != nil {
+		t.Fatalf("expected missing generated runtime config to be restored: %v", err)
+	}
+}
+
+func TestAutomaticDoctorInputIncludesMarketplaceDefaultConfigWarnings(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	inst := newInstallation(t)
+	layout, err := versionroot.ForPlatformPath(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeRoot, err := layout.Active()
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiptPath := filepath.Join(activeRoot, ".kb", "v2", "receipt.json")
+	var active contracts.InstallReceipt
+	existing, err := os.ReadFile(receiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(existing, &active); err != nil {
+		t.Fatal(err)
+	}
+	active.Plan.Artifacts = nil
+	active.Plan.MarketplaceDefaultConfig = []contracts.ConfigRequirement{
+		{
+			ID:       "llm.openai.apiKey",
+			Path:     "/platform/adapterOptions/llm/apiKey",
+			Required: true,
+			Optional: true,
+			Severity: doctor.SeverityWarning,
+			Secret:   true,
+			Env:      "OPENAI_API_KEY",
+			Hint:     "Set OPENAI_API_KEY to enable LLM requests.",
+		},
+		{
+			ID:       "embeddings.openai.apiKey",
+			Path:     "/platform/adapterOptions/embeddings/apiKey",
+			Required: true,
+			Optional: true,
+			Severity: doctor.SeverityWarning,
+			Secret:   true,
+			Env:      "OPENAI_API_KEY",
+			Hint:     "Set OPENAI_API_KEY to enable embeddings requests.",
+		},
+	}
+	data, err := json.Marshal(active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(receiptPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	input, err := automaticDoctorInput(activeRoot)
+	if err != nil {
+		t.Fatalf("automaticDoctorInput failed: %v", err)
+	}
+	findings := doctor.Diagnose(input.Manifests, input.Configured)
+	if len(findings) != 2 {
+		t.Fatalf("expected 2 warning findings, got %#v", findings)
+	}
+	wantPaths := []string{
+		"/platform/adapterOptions/embeddings/apiKey",
+		"/platform/adapterOptions/llm/apiKey",
+	}
+	for index, wantPath := range wantPaths {
+		finding := findings[index]
+		if finding.Code != doctor.CodeAdapterCredentialsMissing || finding.Severity != doctor.SeverityWarning || finding.Path != wantPath {
+			t.Fatalf("finding[%d] = %#v, want code=%s severity=%s path=%s", index, finding, doctor.CodeAdapterCredentialsMissing, doctor.SeverityWarning, wantPath)
+		}
 	}
 }

@@ -65,6 +65,7 @@ export default defineCommand<unknown, CLIInput<RunsWatchFlags>, unknown>({
         const decoder = new TextDecoder();
         let buffer = '';
         const stepIds = new Map<string, string>();
+        let sawTerminalEvent = false;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -135,6 +136,7 @@ export default defineCommand<unknown, CLIInput<RunsWatchFlags>, unknown>({
 
               // Terminal events
               if (event.type === 'run.finished' || event.type === 'run.failed' || event.type === 'run.cancelled') {
+                sawTerminalEvent = true;
                 const finalStatus = event.payload?.['status'] as string ?? event.type.split('.')[1];
                 if (!outputJson) { ctx.ui?.write?.(`Run ${finalStatus.toUpperCase()}. Use 'kb workflow runs view ${runId}' for details.`); }
                 if (finalStatus !== 'success') {
@@ -146,6 +148,23 @@ export default defineCommand<unknown, CLIInput<RunsWatchFlags>, unknown>({
               // Ignore malformed events
             }
           }
+        }
+
+        if (!sawTerminalEvent) {
+          return {
+            ok: false,
+            error: {
+              code: 'KB_RUNTIME_COMMAND_FAILED',
+              message: `Event stream for workflow run ${runId} closed before reaching a terminal status.`,
+              hint: `Inspect the run with: kb workflow runs view ${runId}`,
+              diagnostics: [{
+                code: 'WORKFLOW_STREAM_ENDED_EARLY',
+                severity: 'error',
+                path: runId,
+                message: 'SSE stream ended without a terminal event (run.finished, run.failed, or run.cancelled).',
+              }],
+            },
+          };
         }
 
         return { events };

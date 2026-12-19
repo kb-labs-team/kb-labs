@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { attachBuildRecord } from './rc-evidence-test-fixture.mjs';
 import assert from 'node:assert/strict';
-import { verifyRcEvidence } from './verify-rc-evidence.mjs';
+import { fetchAllGitHubListPages, githubReader, verifyRcEvidence } from './verify-rc-evidence.mjs';
 
 const commit = 'a'.repeat(40);
 const digest = 'b'.repeat(64);
@@ -134,4 +134,82 @@ test('S-377.3 rejects substituted build record and mismatched capture identity',
   original.artifacts.artifacts[4].digest = other.artifacts.artifacts[0].digest;
   original.buildRecordZip = other.buildRecordZip;
   await assert.rejects(verifyRcEvidence(request, async key => original[key]), /Invalid authenticated capture record/);
+});
+
+test('fetchAllGitHubListPages collects multiple pages and fails closed on incomplete listings', async () => {
+  const allArtifacts = Array.from({ length: 105 }, (_, i) => ({ id: i + 1, name: `a-${i + 1}` }));
+  const seen = [];
+  const full = await fetchAllGitHubListPages(async path => {
+    seen.push(path);
+    const page = Number(new URLSearchParams(path.split('?')[1]).get('page'));
+    return { total_count: 105, artifacts: allArtifacts.slice((page - 1) * 100, page * 100) };
+  }, 'repos/kb-labs-team/kb-labs/actions/runs/123/artifacts', 'artifacts');
+  assert.deepEqual(seen, [
+    'repos/kb-labs-team/kb-labs/actions/runs/123/artifacts?per_page=100&page=1',
+    'repos/kb-labs-team/kb-labs/actions/runs/123/artifacts?per_page=100&page=2',
+  ]);
+  assert.equal(full.total_count, 105);
+  assert.equal(full.artifacts.length, 105);
+  assert.equal(full.artifacts[104].id, 105);
+
+  const empty = await fetchAllGitHubListPages(async () => ({ total_count: 0, jobs: [] }), 'repos/o/r/jobs', 'jobs');
+  assert.deepEqual(empty, { total_count: 0, jobs: [] });
+
+  // Empty page before total_count
+  await assert.rejects(fetchAllGitHubListPages(async path => {
+    const page = Number(new URLSearchParams(path.split('?')[1]).get('page'));
+    return { total_count: 105, artifacts: page === 1 ? allArtifacts.slice(0, 100) : [] };
+  }, 'repos/o/r/artifacts', 'artifacts'), /Incomplete artifacts listing/);
+
+  // total_count drifts between pages
+  await assert.rejects(fetchAllGitHubListPages(async path => {
+    const page = Number(new URLSearchParams(path.split('?')[1]).get('page'));
+    return page === 1
+      ? { total_count: 105, jobs: allArtifacts.slice(0, 100) }
+      : { total_count: 106, jobs: allArtifacts.slice(100) };
+  }, 'repos/o/r/jobs', 'jobs'), /Incomplete jobs listing/);
+
+  // Missing total_count or non-array items
+  await assert.rejects(fetchAllGitHubListPages(async () => ({ artifacts: [] }), 'p', 'artifacts'), /Incomplete artifacts listing/);
+  await assert.rejects(fetchAllGitHubListPages(async () => ({ total_count: 1, artifacts: null }), 'p', 'artifacts'), /Incomplete artifacts listing/);
+  await assert.rejects(fetchAllGitHubListPages(async () => ({ total_count: 1, artifacts: [{ id: 1 }, { id: 2 }] }), 'p', 'artifacts'), /Incomplete artifacts listing/);
+});
+
+test('githubReader paginates both artifacts and jobs endpoints across >100 records', async t => {
+  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const cwd = mkdtempSync(join(tmpdir(), 'kb-reader-pages-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const callsFile = join(cwd, 'calls');
+  writeFileSync(callsFile, '');
+  writeFileSync(join(cwd, 'gh'), `#!/bin/sh
+echo "$*" >> "${callsFile}"
+case "$*" in
+  *"/jobs?per_page=100&page=1") node -e "console.log(JSON.stringify({total_count:102,jobs:Array.from({length:100},(_,i)=>({name:'j'+i}))}))";;
+  *"/jobs?per_page=100&page=2") node -e "console.log(JSON.stringify({total_count:102,jobs:[{name:'j100'},{name:'RC aggregate release gate'}]}))";;
+  *"/artifacts?per_page=100&page=1") node -e "console.log(JSON.stringify({total_count:101,artifacts:Array.from({length:100},(_,i)=>({id:i+1}))}))";;
+  *"/artifacts?per_page=100&page=2") node -e "console.log(JSON.stringify({total_count:101,artifacts:[{id:101}]}))";;
+  *) exit 99;;
+esac
+`, { mode: 0o700 });
+  const prevPath = process.env.PATH;
+  process.env.PATH = `${cwd}:${prevPath}`;
+  t.after(() => { process.env.PATH = prevPath; });
+  const reader = githubReader(request);
+  const jobs = await reader('jobs');
+  const artifacts = await reader('artifacts');
+  assert.equal(jobs.total_count, 102);
+  assert.equal(jobs.jobs.length, 102);
+  assert.equal(jobs.jobs[101].name, 'RC aggregate release gate');
+  assert.equal(artifacts.total_count, 101);
+  assert.equal(artifacts.artifacts.length, 101);
+  assert.equal(artifacts.artifacts[100].id, 101);
+  assert.equal(readFileSync(callsFile, 'utf8'), [
+    'api repos/kb-labs-team/kb-labs/actions/runs/123/attempts/1/jobs?per_page=100&page=1',
+    'api repos/kb-labs-team/kb-labs/actions/runs/123/attempts/1/jobs?per_page=100&page=2',
+    'api repos/kb-labs-team/kb-labs/actions/runs/123/artifacts?per_page=100&page=1',
+    'api repos/kb-labs-team/kb-labs/actions/runs/123/artifacts?per_page=100&page=2',
+    '',
+  ].join('\n'));
 });

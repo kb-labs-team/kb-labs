@@ -12,7 +12,9 @@ import (
 	"syscall"
 	"time"
 
+	clikitcommand "github.com/kb-labs/clikit/command"
 	"github.com/kb-labs/clikit/diag"
+	"github.com/kb-labs/clikit/stream"
 	sharedtoolchain "github.com/kb-labs/clikit/toolchain"
 	"github.com/kb-labs/create/v2/artifacts"
 	"github.com/kb-labs/create/v2/catalog"
@@ -59,6 +61,31 @@ type updateCommandInput struct {
 
 func updateActivationRetryHint(input updateCommandInput) string {
 	return "the installed version is unchanged; inspect permissions and rerun `" + input.RetryCommand + "`"
+}
+
+func executeUpdateStream(ctx context.Context, input updateCommandInput, deps commandDependencies) (streamCompletion, *diag.Diag) {
+	writer := stream.New(clikitcommand.StreamWriter(deps.Command))
+	if deps.Runtime == nil {
+		deps.Runtime = &runtime.Dependencies{}
+	}
+	deps.Runtime.Progress = streamProgress{writer: writer}
+	result, failure := executeUpdate(ctx, input, deps)
+	if failure != nil {
+		if err := writer.Fail(failure); err != nil {
+			return streamCompletion{}, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Update progress could not be written.")
+		}
+		if err := writer.Finish(writer.ExitStatus()); err != nil {
+			return streamCompletion{}, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Update progress could not be completed.")
+		}
+		return streamCompletion{ExitStatus: writer.ExitStatus()}, nil
+	}
+	if err := writer.Result(result); err != nil {
+		return streamCompletion{}, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Update progress could not be written.")
+	}
+	if err := writer.Finish(writer.ExitStatus()); err != nil {
+		return streamCompletion{}, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Update progress could not be completed.")
+	}
+	return streamCompletion{ExitStatus: writer.ExitStatus()}, nil
 }
 
 func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps commandDependencies) (updateCommandResult, *diag.Diag) {

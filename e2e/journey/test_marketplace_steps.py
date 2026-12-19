@@ -29,6 +29,7 @@ from marketplace_steps import (_output, _platform_snapshot, authenticate_secured
                                prepare_commit_project_fixture,
                                prepare_registry_commit_project_fixture,
                                publish_commit_update_fixture,
+                              restore_commit_latest_dist_tag,
                                run_ordered_source_journey_steps,
                                run_plugin_policy_diagnostic_step,
                                register_transitive_npm_dependency_step,
@@ -325,6 +326,25 @@ class MarketplaceStepTests(unittest.TestCase):
         self.assertEqual(published[0]["registry"], "http://registry.test")
         self.assertEqual(published[0]["files"], ["kb-labs-commit-3.0.0.tgz"])
         self.assertNotEqual(published[0]["home"], "/journey-home")
+
+    def test_restore_commit_latest_dist_tag_sets_npm_auth_and_runs_dist_tag_add(self):
+        commands = []
+        npmrc_contents = []
+
+        def fake_run(command, *, cwd, env, capture_output, text, timeout):
+            commands.append(command)
+            npmrc_contents.append(Path(env["npm_config_userconfig"]).read_text(encoding="utf-8"))
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with patch("marketplace_steps.open_http",
+                   return_value=(201, json.dumps({"token": "tok-s350"}).encode("utf-8"), {})):
+            restore_commit_latest_dist_tag("http://registry.test/", "2.121.0",
+                                           {"HOME": "/journey-home"}, fake_run)
+
+        self.assertEqual(commands, [
+            ["npm", "dist-tag", "add", "@kb-labs/commit@2.121.0", "latest", "--registry=http://registry.test"],
+        ])
+        self.assertEqual(npmrc_contents, ["//registry.test/:_authToken=tok-s350\n"])
 
     def test_shared_commit_fixture_uses_release_one_npm_source_without_registry_lane(self):
         with tempfile.TemporaryDirectory(prefix="kb-marketplace-default-fixture-") as directory:
@@ -1248,7 +1268,7 @@ class MarketplaceStepTests(unittest.TestCase):
                             "error": {
                                 "code": "KB_HOST_UNREACHABLE",
                                 "message": "The platform host is unreachable.",
-                                "hint": 'Run "kb-create start", or "kb-create doctor" if the host should already be running.',
+                                "hint": f'Run "kb-create start --platform-root {platform_root}" and retry the command.',
                             },
                         }), "")
                 elif args[:3] == ["journey", "analytics", "emit"]:
@@ -1505,7 +1525,8 @@ class MarketplaceStepTests(unittest.TestCase):
                           f"/api/v1/projects/{project_id}/{service_id}/{path}".rstrip("/")), \
                     patch("marketplace_steps.run_plugin_policy_diagnostic_step", side_effect=fail_unrelated_policy_claim), \
                     patch("marketplace_steps.validate_shared_failure", side_effect=fail_unrelated_error_claim), \
-                    patch("marketplace_steps.publish_commit_update_fixture", return_value="3.0.0"):
+                    patch("marketplace_steps.publish_commit_update_fixture", return_value="3.0.0"), \
+                    patch("marketplace_steps.restore_commit_latest_dist_tag") as restore_tag:
                 run_marketplace_steps(journey, project, "prj_marketplace_fixture", "http://registry.test", env, fake_run, fake_http,
                                       commit_case_hook=fake_commit_case_hook, fixture_entry=fixture_entry)
 
@@ -1544,7 +1565,8 @@ class MarketplaceStepTests(unittest.TestCase):
                             calls.index(("kb", "marketplace", "install", "@kb-labs/review@2.120.1",
                                          "--scope", "project", "--json")))
             self.assertEqual([call[0] for call in http_calls], [
-                "http://gateway.test/api/v1/projects/prj_marketplace_fixture/unknown-service/health",
+                "http://gateway.test/health",
+                "http://gateway.test/api/v1/projects/prj_kb-s192-idle-project/unknown-service/health",
                 "http://gateway.test/health",
                 "http://gateway.test/api/v1/projects/prj_marketplace_fixture/rest/plugins/commit/status",
                 "http://gateway.test/api/v1/projects/prj_marketplace_fixture/rest/plugins/commit/status",
@@ -1552,6 +1574,11 @@ class MarketplaceStepTests(unittest.TestCase):
                 "http://gateway.test/api/v1/projects/prj_marketplace_fixture/rest/plugins/commit/status",
                 "http://gateway.test/api/v1/projects/prj_marketplace_fixture/rest/api/v1/plugins/commit/status",
             ])
+            self.assertEqual(restore_tag.call_count, 1)
+            self.assertEqual(restore_tag.call_args.args[:2], (
+                "http://registry.test",
+                commit_fixture_source_version(Path(__file__).resolve().parents[2]),
+            ))
             self.assertTrue(all(call[1] == "Bearer fixture-token" for call in http_calls))
             self.assertEqual(route_observations[0], (False, False))
             self.assertEqual(route_observations[-3], (False, True))
@@ -1565,6 +1592,7 @@ class MarketplaceStepTests(unittest.TestCase):
 
             lock_path = project / ".kb" / "marketplace.lock"
             self.assertIn("@kb-labs/commit", json.loads(lock_path.read_text())["plugins"])
+            self.assertNotIn("@kb-labs/review", json.loads(lock_path.read_text())["plugins"])
             fixture_file = home / "summary" / "project-fixtures-local.json"
             env["KB_JOURNEY_PROJECT_FIXTURES_FILE"] = str(fixture_file)
             graph = FlowGraph(journey, {"marketplace-fixtures": ("marketplace-available",)})
@@ -1669,7 +1697,8 @@ class MarketplaceStepTests(unittest.TestCase):
                                side_effect=fail_unrelated_policy_claim), \
                             patch("marketplace_steps.validate_shared_failure",
                                   side_effect=fail_unrelated_error_claim), \
-                            patch("marketplace_steps.publish_commit_update_fixture", return_value="3.0.0"):
+                            patch("marketplace_steps.publish_commit_update_fixture", return_value="3.0.0"), \
+                            patch("marketplace_steps.restore_commit_latest_dist_tag"):
                         run_marketplace_steps(trial, project, "prj_marketplace_fixture", "http://registry.test", env, fake_run, fake_http,
                                               commit_case_hook=fake_commit_case_hook,
                                               fixture_entry=trial_fixture_entry)

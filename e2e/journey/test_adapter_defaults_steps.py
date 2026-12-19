@@ -201,7 +201,7 @@ class InstalledDefaultAdapterGapTests(unittest.TestCase):
     def test_missing_gateway_dispatch_error_is_catalogued_and_correlated(self):
         error = {
             "code": "KB_HOST_SERVICE_ADDRESS_MISSING",
-            "message": catalogued_error_message("KB_HOST_SERVICE_ADDRESS_MISSING"),
+            "message": catalogued_error_message("KB_HOST_SERVICE_ADDRESS_MISSING", service="gateway"),
             "hint": catalogued_error_hint("KB_HOST_SERVICE_ADDRESS_MISSING"),
             "details": {"service": "gateway"},
             "correlationId": "corr-missing-gateway",
@@ -216,7 +216,7 @@ class InstalledDefaultAdapterGapTests(unittest.TestCase):
     def test_missing_gateway_dispatch_error_rejects_other_service_or_no_correlation(self):
         error = {
             "code": "KB_HOST_SERVICE_ADDRESS_MISSING",
-            "message": catalogued_error_message("KB_HOST_SERVICE_ADDRESS_MISSING"),
+            "message": catalogued_error_message("KB_HOST_SERVICE_ADDRESS_MISSING", service="state-broker"),
             "hint": catalogued_error_hint("KB_HOST_SERVICE_ADDRESS_MISSING"),
             "details": {"service": "state-broker"},
         }
@@ -732,12 +732,12 @@ class AdapterDefaultJourneyTests(unittest.TestCase):
                     value.setdefault("platform", {}).setdefault("adapterOptions", {})[parts[2]] = json.loads(raw)
                     write_config(platform_root, value)
                     return subprocess.CompletedProcess(command, 0, json.dumps({
-                        "ok": True, "file": str(platform_config), "scope": "platform",
+                        "ok": True, "file": str(shared_config), "scope": "platform",
                     }), "")
                 if args[:2] == ["config", "get"] and args[2:4] == ["--scope", "platform"]:
                     value = config(platform_root).get("platform", {}).get("adapterOptions", {}).get("storage")
                     return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True, "data": {
-                        "value": value, "file": str(platform_config),
+                        "value": value, "file": str(shared_config),
                     }}), "")
                 if args[:2] == ["adapter", "bind"]:
                     value = config(platform_root)
@@ -750,10 +750,20 @@ class AdapterDefaultJourneyTests(unittest.TestCase):
                     value.setdefault("platform", {}).setdefault("adapterOptions", {}).pop("storage", None)
                     write_config(platform_root, value)
                     return subprocess.CompletedProcess(command, 0, json.dumps({"ok": True}), "")
+                if command[0] == "node" and "--input-type=module" in command:
+                    error = {
+                        "code": "KB_HOST_SERVICE_ADDRESS_MISSING",
+                        "message": catalogued_error_message("KB_HOST_SERVICE_ADDRESS_MISSING", service="gateway"),
+                        "hint": catalogued_error_hint("KB_HOST_SERVICE_ADDRESS_MISSING"),
+                        "details": {"service": "gateway"},
+                        "correlationId": "corr-adapter-workflow-gateway",
+                    }
+                    return subprocess.CompletedProcess(command, 1,
+                        json.dumps({"ok": False, "error": error}), "")
                 if args[:2] == ["workflow", "run"] and "KB_GATEWAY_URL" not in env:
                     error = {
                         "code": "KB_HOST_SERVICE_ADDRESS_MISSING",
-                        "message": catalogued_error_message("KB_HOST_SERVICE_ADDRESS_MISSING"),
+                        "message": catalogued_error_message("KB_HOST_SERVICE_ADDRESS_MISSING", service="gateway"),
                         "hint": catalogued_error_hint("KB_HOST_SERVICE_ADDRESS_MISSING"),
                         "details": {"service": "gateway"},
                         "correlationId": "corr-adapter-workflow-gateway",
@@ -926,12 +936,12 @@ class AdapterDefaultJourneyTests(unittest.TestCase):
                              if row.value.get("argv", [])[1:3] == ["workflow", "run"]]
             successful_workflow_rows = [row for row in workflow_rows
                                         if json.loads(row["stdout"]).get("ok") is True]
-            failed_workflow_rows = [row for row in workflow_rows
-                                    if json.loads(row["stdout"]).get("ok") is False]
+            failed_gateway_rows = [row.value for row in invocation_records
+                                   if row.value.get("argv", [])[:2] == ["node", "--input-type=module"]]
             self.assertTrue(successful_workflow_rows)
             self.assertTrue(any(
                 json.loads(row["stdout"]).get("error", {}).get("code") == "KB_HOST_SERVICE_ADDRESS_MISSING"
-                for row in failed_workflow_rows))
+                for row in failed_gateway_rows))
             for row in successful_workflow_rows:
                 self.assertTrue(json.loads(row["stdout"])["ok"])
                 self.assertNotIn("[discover]", row["stdout"])

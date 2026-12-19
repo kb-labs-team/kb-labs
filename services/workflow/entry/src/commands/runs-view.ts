@@ -179,7 +179,7 @@ export default defineCommand<unknown, CLIInput<RunsViewFlags>, unknown>({
       const { flags, argv = [] } = input;
       const rawJson = flags?.json;
       const jsonFields: string | undefined =
-        rawJson === true || rawJson === ''
+        rawJson === true || rawJson === '' || rawJson === 'true'
           ? 'all'
           : typeof rawJson === 'string'
             ? rawJson

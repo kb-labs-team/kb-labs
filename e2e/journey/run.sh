@@ -270,6 +270,7 @@ run_journey() {
     -e KB_JOURNEY_RUNNER_SELECTOR -e KB_JOURNEY_SERVICE_PROFILE -e KB_JOURNEY_CASES
     -e KB_JOURNEY_SELECTED_STEPS -e KB_JOURNEY_PREREQUISITE_STEPS -e KB_JOURNEY_PREREQUISITE_FLOWS
     -e KB_JOURNEY_SELECTED_OWNING_STEPS -e KB_JOURNEY_SELECTED_CAPABILITIES
+    -e KB_JOURNEY_SHARD_INDEX -e KB_JOURNEY_SHARD_TOTAL
   )
   if [[ -n "$selection_json" ]]; then
     completion_owners="$(python3 -c 'import json,sys; plan=json.load(sys.stdin); print(json.dumps(plan["selectedOwningStepsByRunner"].get(sys.argv[1], {}), separators=(",",":")))' \

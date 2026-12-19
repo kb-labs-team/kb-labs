@@ -6,7 +6,7 @@
 
 import type { CommitPlan, GitStatus, FileSummary, CommitGroup } from '../../contracts/index.js';
 import type { GenerateOptions } from '../types';
-import { AdapterUnavailableError, useLogger, useAnalytics, useLLM, type LLMMessage } from '@kb-labs/sdk';
+import { AdapterCredentialsMissingError, AdapterUnavailableError, useLogger, useAnalytics, useLLM, type LLMMessage } from '@kb-labs/sdk';
 import { COMMIT_PLAN_TOOL, COMMIT_PLAN_TOOL_PHASE3 } from './commit-tools';
 import { getGitStatus, getAllChangedFiles } from '../analyzer/git-status';
 import { getFileSummaries, getFileDiffs } from '../analyzer/file-summary';
@@ -37,6 +37,17 @@ const CONFIDENCE_THRESHOLD = 0.7;
 /** Maximum retry attempts for LLM generation (both phases) */
 const MAX_LLM_RETRIES = 2;
 const VALID_COMMIT_TYPES = new Set(['feat', 'fix', 'refactor', 'chore', 'docs', 'test', 'build', 'ci', 'perf']);
+
+function isAdapterCredentialsMissingError(error: unknown): boolean {
+  if (error instanceof AdapterCredentialsMissingError) {
+    return true;
+  }
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  return error.name === 'AdapterCredentialsMissingError'
+    || (error as { code?: unknown }).code === 'KB_ADAPTER_CREDENTIALS_MISSING';
+}
 
 function normalizeCommitId(id: string | undefined): string | undefined {
   if (!id) { return undefined; }
@@ -417,7 +428,12 @@ export async function generateCommitPlan(options: GenerateOptions): Promise<Comm
       commits = await validateAndFixCommits(commits, summaries, llm, llmUsed, logger, onProgress);
     } catch (error) {
       // CRITICAL: Re-throw SecretsDetectedError immediately - DO NOT fallback to heuristics!
-      if (error instanceof SecretsDetectedError || (error instanceof Error && error.name === 'AbortError') || options.signal?.aborted) {
+      if (
+        error instanceof SecretsDetectedError
+        || isAdapterCredentialsMissingError(error)
+        || (error instanceof Error && error.name === 'AbortError')
+        || options.signal?.aborted
+      ) {
         throw error;
       }
 

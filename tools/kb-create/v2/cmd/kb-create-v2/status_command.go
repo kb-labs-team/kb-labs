@@ -36,12 +36,14 @@ func executeStatus(ctx context.Context, inv statusCommandInput) (map[string]any,
 	platformRoot := layout.PlatformRoot()
 	active, receiptErr := receipt.Read(platformRoot)
 	var shimState map[string]any
+	kbShimCorrect := false
 	if inv.Executable != "" {
 		classification, classifyErr := shim.Classify(inv.Executable, platformRoot)
 		if classifyErr != nil {
 			return nil, asDiag(classifyErr)
 		}
-		shimState = map[string]any{"linked": classification.Kind == shim.ClassificationOwned, "owner": classification.Owner}
+		kbShimCorrect = classification.Kind == shim.ClassificationOwned
+		shimState = map[string]any{"linked": kbShimCorrect, "owner": classification.Owner}
 	}
 	if receiptErr == nil && active.Plan.ServiceGraph.Profile == "client" {
 		completed, err := (secrets.Store{PlatformRoot: platformRoot}).BootstrapCompleted()
@@ -58,7 +60,8 @@ func executeStatus(ctx context.Context, inv statusCommandInput) (map[string]any,
 	if err != nil {
 		return nil, asDiag(err)
 	}
-	if _, err := (gateway.Registry{OperationRoot: root}).Read(); err != nil {
+	roots, err := (gateway.Registry{OperationRoot: root}).Read()
+	if err != nil {
 		return nil, asDiag(err)
 	}
 	state := runner.State
@@ -68,7 +71,7 @@ func executeStatus(ctx context.Context, inv statusCommandInput) (map[string]any,
 	}
 	status := truth.Status
 	if status.State == host.StateStopped {
-		if failure := host.RegisteredPortConflict(platformRoot, "status"); failure != nil {
+		if failure := host.RegisteredPortConflictWithRoots(platformRoot, "status", roots); failure != nil {
 			return nil, failure
 		}
 	}
@@ -117,7 +120,7 @@ func executeStatus(ctx context.Context, inv statusCommandInput) (map[string]any,
 			next = "Register a project with kb-create install --project-root <path>"
 		}
 	}
-	if inv.Executable != "" && installed && !shim.Correct(inv.Executable, platformRoot) {
+	if inv.Executable != "" && installed && !kbShimCorrect {
 		next = "kb-create install"
 	}
 	if truth.Kind == supervisor.KindHostExited {
@@ -126,7 +129,7 @@ func executeStatus(ctx context.Context, inv statusCommandInput) (map[string]any,
 	}
 	payload["next"] = next
 	if inv.Executable != "" {
-		payload["kbShimCorrect"] = shim.Correct(inv.Executable, platformRoot)
+		payload["kbShimCorrect"] = kbShimCorrect
 		payload["shim"] = shimState
 	}
 	if installed {

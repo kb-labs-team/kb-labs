@@ -291,6 +291,18 @@ def _stage_workspace_node_modules(platform_root: Path, workspace_root: Path,
         package.get("name"): package for package in provenance
         if isinstance(package, dict) and isinstance(package.get("name"), str)
     }
+    marketplace_lock_path = installed_platform_root / ".kb" / "marketplace.lock"
+    marketplace_adapters: dict[str, dict] = {}
+    if marketplace_lock_path.is_file():
+        try:
+            marketplace_lock = json.loads(marketplace_lock_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError("active platform marketplace lock is invalid") from error
+        if isinstance(marketplace_lock, dict) and isinstance(marketplace_lock.get("adapters"), dict):
+            marketplace_adapters = {
+                adapter_id: entry for adapter_id, entry in marketplace_lock["adapters"].items()
+                if isinstance(adapter_id, str) and isinstance(entry, dict)
+            }
     destination_scope.mkdir(parents=True, exist_ok=True)
     if not installed_scope.is_dir():
         raise RuntimeError("active platform adapter package directory is unavailable")
@@ -306,9 +318,19 @@ def _stage_workspace_node_modules(platform_root: Path, workspace_root: Path,
         except (OSError, json.JSONDecodeError) as error:
             raise RuntimeError(f"active platform adapter {package_name} is incomplete") from error
         expected_path = f"node_modules/@kb-labs/{name}"
-        if (not isinstance(record, dict) or record.get("installedPath") != expected_path
-                or record.get("version") != package_manifest.get("version")
-                or package_manifest.get("name") != package_name):
+        if record is not None:
+            valid = (record.get("installedPath") == expected_path
+                     and record.get("version") == package_manifest.get("version")
+                     and package_manifest.get("name") == package_name)
+        else:
+            lock_entry = marketplace_adapters.get(package_name)
+            valid = (isinstance(lock_entry, dict)
+                     and lock_entry.get("resolvedPath") == expected_path
+                     and lock_entry.get("version") == package_manifest.get("version")
+                     and isinstance(lock_entry.get("integrity"), str)
+                     and bool(lock_entry.get("integrity"))
+                     and package_manifest.get("name") == package_name)
+        if not valid:
             raise RuntimeError(f"active platform adapter {package_name} does not match installed provenance")
         target = destination_scope / name
         if target.is_symlink():
@@ -471,7 +493,9 @@ def install_fixture_root(root: Path, *, launcher: str, index: Path, run_command:
         args.extend(("--marketplace-npm-url", marketplace_npm_url))
     result = run_command(args)
     if result.returncode != 0:
-        raise RuntimeError(f"{label}: product install exited {result.returncode}")
+        detail = (result.stderr or "").strip() or (result.stdout or "").strip()
+        suffix = f": {detail[-600:]}" if detail else ""
+        raise RuntimeError(f"{label}: product install exited {result.returncode}{suffix}")
     receipt_path = installed_path(root, "currentLink", ".kb/v2/receipt.json")
     if not receipt_path.is_file():
         raise RuntimeError(f"{label}: product install omitted its active receipt")

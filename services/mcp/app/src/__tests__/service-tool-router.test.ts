@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ILogger, IServiceTransport } from '@kb-labs/core-platform';
+import type { RegisteredServiceCommandOperation } from '@kb-labs/plugin-contracts';
 import type { McpServiceTool } from '../mcp/tool-builder.js';
-import { callServiceTool } from '../mcp/service-tool-router.js';
+import { callRegisteredServiceOperation, callServiceTool } from '../mcp/service-tool-router.js';
 
 const tool: McpServiceTool = {
   name: 'workflow__workflow_run',
@@ -50,6 +51,7 @@ describe('callServiceTool', () => {
       payload: { input: '{}' },
     });
     expect(result.isError).toBe(false);
+    expect(result.structuredContent).toEqual({ ok: true, data: { runId: 'r1' } });
   });
 
   it('returns a catalogued error when the service transport call fails', async () => {
@@ -57,5 +59,65 @@ describe('callServiceTool', () => {
     const result = await callServiceTool(tool, { 'workflow-id': 'missing' }, transport(call), logger);
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_UNEXPECTED' } });
+  });
+
+  // case: S-045.12
+  it('forwards verified identity headers in transport call metadata', async () => {
+    const call = vi.fn<IServiceTransport['call']>().mockResolvedValue({ ok: true, statusCode: 200, payload: { runId: 'r2' } });
+    const forwardedHeaders = {
+      'x-internal-secret': 'secret',
+      'x-kb-auth-type': 'user',
+      'x-kb-auth-user-id': 'user-1',
+    };
+    const result = await callServiceTool(tool, { 'workflow-id': 'release/one', input: '{}' }, transport(call), logger, forwardedHeaders);
+    expect(call).toHaveBeenCalledWith('workflow', {
+      path: '/api/v1/workflows/release%2Fone/runs',
+      metadata: {
+        ...forwardedHeaders,
+        'content-type': 'application/json',
+        'http-method': 'POST',
+      },
+      payload: { input: '{}' },
+    });
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toEqual({ ok: true, data: { runId: 'r2' } });
+  });
+});
+
+describe('callRegisteredServiceOperation', () => {
+  // case: S-045.12
+  it('forwards verified identity headers in transport call metadata', async () => {
+    const call = vi.fn<IServiceTransport['call']>().mockResolvedValue({ ok: true, statusCode: 200, payload: { ok: true } });
+    const forwardedHeaders = {
+      'x-internal-secret': 'secret',
+      'x-kb-auth-type': 'user',
+      'x-kb-auth-user-id': 'user-2',
+    };
+    const operation: RegisteredServiceCommandOperation = {
+      serviceId: 'workflow',
+      operationId: 'runs.get',
+      execute: async (input, request) => {
+        const res = await request({ method: 'GET', path: `/runs/${String(input.id)}` });
+        return res.payload;
+      },
+    };
+    const result = await callRegisteredServiceOperation(
+      { id: 'r2' },
+      operation,
+      '/api/v1',
+      'http://127.0.0.1:4000',
+      transport(call),
+      logger,
+      forwardedHeaders,
+    );
+    expect(call).toHaveBeenCalledWith('workflow', {
+      path: '/api/v1/runs/r2',
+      metadata: {
+        ...forwardedHeaders,
+        'http-method': 'GET',
+      },
+    });
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toEqual({ ok: true, data: { ok: true } });
   });
 });

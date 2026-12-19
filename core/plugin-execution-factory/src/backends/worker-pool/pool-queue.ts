@@ -4,7 +4,7 @@
  * Request queue management for worker pool.
  */
 
-import type { QueuedRequest, UIPromptMessage, WorkerPoolConfig } from './types.js';
+import type { QueuedRequest, UIPromptMessage, WorkerPoolConfig, PluginBuildInfo } from './types.js';
 import type { ExecutionRequest, ExecutionResult } from '../../types.js';
 import type { Worker } from './worker.js';
 import { AbortError, AcquireTimeoutError } from '../../errors.js';
@@ -19,7 +19,7 @@ export class PoolQueueManager {
 
   // Callbacks
   private onTrackQueueWaitTime: (waitTimeMs: number) => void;
-  private onGetAvailableWorker: () => Worker | null;
+  private onGetAvailableWorker: (pluginKey?: string, pluginFingerprint?: string) => Worker | null;
   private onExecuteOnWorker: (
     worker: Worker,
     request: ExecutionRequest,
@@ -31,6 +31,7 @@ export class PoolQueueManager {
     uiPromptHint?: string,
     signal?: AbortSignal,
     onProcessStarted?: (identity: import('@kb-labs/plugin-contracts').ProcessIdentity) => Promise<void>,
+    pluginBuild?: PluginBuildInfo,
   ) => Promise<ExecutionResult>;
   private onAcquireTimeout: () => void;
 
@@ -38,7 +39,7 @@ export class PoolQueueManager {
     config: WorkerPoolConfig,
     callbacks: {
       onTrackQueueWaitTime: (waitTimeMs: number) => void;
-      onGetAvailableWorker: () => Worker | null;
+      onGetAvailableWorker: (pluginKey?: string, pluginFingerprint?: string) => Worker | null;
       onExecuteOnWorker: (
         worker: Worker,
         request: ExecutionRequest,
@@ -50,6 +51,7 @@ export class PoolQueueManager {
         uiPromptHint?: string,
         signal?: AbortSignal,
         onProcessStarted?: (identity: import('@kb-labs/plugin-contracts').ProcessIdentity) => Promise<void>,
+        pluginBuild?: PluginBuildInfo,
       ) => Promise<ExecutionResult>;
       onAcquireTimeout: () => void;
     }
@@ -90,6 +92,7 @@ export class PoolQueueManager {
     onUIPrompt?: (prompt: UIPromptMessage) => Promise<unknown>,
     uiPromptHint?: string,
     onProcessStarted?: (identity: import('@kb-labs/plugin-contracts').ProcessIdentity) => Promise<void>,
+    pluginBuild?: PluginBuildInfo,
   ): Promise<ExecutionResult> {
     return new Promise<ExecutionResult>((resolve, reject) => {
       const queuedAt = Date.now();
@@ -150,6 +153,9 @@ export class PoolQueueManager {
         onUIPrompt,
         uiPromptHint,
         onProcessStarted,
+        pluginKey: pluginBuild?.key,
+        pluginFingerprint: pluginBuild?.fingerprint,
+        pluginFingerprintPromise: pluginBuild?.fingerprintPromise,
         resolve: (result) => {
           clearTimeout(acquireTimeout);
           if (signal) {
@@ -172,6 +178,14 @@ export class PoolQueueManager {
       };
 
       this.queue.push(queuedRequest);
+
+      if (pluginBuild?.fingerprintPromise && pluginBuild.fingerprint === undefined) {
+        void pluginBuild.fingerprintPromise.then((fp) => {
+          if (queuedRequest.pluginFingerprint === undefined && fp !== undefined) {
+            queuedRequest.pluginFingerprint = fp;
+          }
+        });
+      }
     });
   }
 
@@ -180,16 +194,12 @@ export class PoolQueueManager {
    */
   processQueue(): void {
     while (this.queue.length > 0) {
-      const worker = this.onGetAvailableWorker();
-      if (!worker) {
-        break;
-      }
-
-      const queued = this.queue.shift()!;
+      const head = this.queue[0]!;
 
       // Skip if aborted
-      if (queued.signal?.aborted) {
-        queued.resolve({
+      if (head.signal?.aborted) {
+        this.queue.shift();
+        head.resolve({
           ok: false,
           ...normalizeExecutionFailure(new AbortError('Request aborted')),
           executionTimeMs: 0,
@@ -197,10 +207,29 @@ export class PoolQueueManager {
         continue;
       }
 
+      const worker = this.onGetAvailableWorker(head.pluginKey, head.pluginFingerprint);
+      if (!worker) {
+        break;
+      }
+
+      const queued = this.queue.shift()!;
+
       const timeoutMs = queued.request.timeoutMs ?? 30_000;
       const startTime = queued.queuedAt;
 
-      this.onExecuteOnWorker(worker, queued.request, timeoutMs, startTime, queued.onLog, queued.onUIPrompt, queued.onLoggerLog, queued.uiPromptHint, queued.signal, queued.onProcessStarted)
+      this.onExecuteOnWorker(
+        worker,
+        queued.request,
+        timeoutMs,
+        startTime,
+        queued.onLog,
+        queued.onUIPrompt,
+        queued.onLoggerLog,
+        queued.uiPromptHint,
+        queued.signal,
+        queued.onProcessStarted,
+        { key: queued.pluginKey, fingerprint: queued.pluginFingerprint, fingerprintPromise: queued.pluginFingerprintPromise },
+      )
         .then((result) => {
           queued.resolve(result);
           // Process more from queue

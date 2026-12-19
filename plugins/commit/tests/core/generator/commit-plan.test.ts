@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { simpleGit } from 'simple-git';
+import { AdapterCredentialsMissingError } from '@kb-labs/sdk';
 import { createTestContext, mockLLM } from '@kb-labs/sdk/testing';
 import { generateCommitPlan } from '../../../src/core/generator/commit-plan.js';
 
@@ -103,6 +104,45 @@ describe('generateCommitPlan - LLM gating', () => {
       controller.abort();
       await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
       expect(llm.complete).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  // case: S-054.5, S-054.8
+  it('re-throws AdapterCredentialsMissingError instead of falling back to heuristics', async () => {
+    const llm = mockLLM();
+    const credsErr = new AdapterCredentialsMissingError('llm', 'OPENAI_API_KEY', 'platform.adapterOptions.llm.apiKey');
+    vi.mocked(llm.chatWithTools!).mockRejectedValue(credsErr);
+    const { cleanup } = createTestContext({ platform: { llm } });
+
+    try {
+      await expect(generateCommitPlan({
+        cwd: repoDir,
+        llmComplete: async () => ({ content: '' }),
+        onOutput: vi.fn(),
+      })).rejects.toBe(credsErr);
+    } finally {
+      cleanup();
+    }
+  });
+
+  // case: S-054.5, S-054.8
+  it('re-throws cross-realm AdapterCredentialsMissingError by name or code', async () => {
+    const llm = mockLLM();
+    const crossRealmErr = Object.assign(new Error('Adapter "llm" is missing OPENAI_API_KEY.'), {
+      name: 'AdapterCredentialsMissingError',
+      code: 'KB_ADAPTER_CREDENTIALS_MISSING',
+    });
+    vi.mocked(llm.chatWithTools!).mockRejectedValue(crossRealmErr);
+    const { cleanup } = createTestContext({ platform: { llm } });
+
+    try {
+      await expect(generateCommitPlan({
+        cwd: repoDir,
+        llmComplete: async () => ({ content: '' }),
+        onOutput: vi.fn(),
+      })).rejects.toBe(crossRealmErr);
     } finally {
       cleanup();
     }

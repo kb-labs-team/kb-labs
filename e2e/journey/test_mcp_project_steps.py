@@ -129,7 +129,7 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         from invocations import catalogued_error_hint
         host = {"hostId": "host-fixture-1", "machineToken": "opaque-host-token"}
         profile = (200, {"tenantId": "tenant-fixture"}, {})
-        register = (201, json.dumps(host).encode(), {})
+        register = (201, host, {})
         deregister = (204, b"", {})
         error = {"ok": False, "error": {
             "code": "KB_AUTH_MCP_CREDENTIAL_REQUIRED",
@@ -143,6 +143,7 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(gateway_request.call_args_list[0].args[0], "/auth/me")
         self.assertEqual(gateway_request.call_args_list[1].args[0], "/hosts/register")
+        self.assertNotIn("response_kind", gateway_request.call_args_list[1].kwargs)
         self.assertEqual(gateway_request.call_args_list[1].kwargs["payload"]["namespaceId"], "tenant-fixture")
         self.assertEqual(gateway_request.call_args_list[2].kwargs["method"], "DELETE")
         self.assertEqual(mcp_request.call_args.kwargs["token"], "opaque-host-token")
@@ -468,9 +469,9 @@ class ProjectMcpJourneyTests(unittest.TestCase):
         }}
         responses = [
             (401, auth_error, {}),
-            (200, {"result": {"tools": [{"name": commit_tool("commit plan apply")}]}}, {}),
+            (200, {"result": {"tools": [{"name": commit_tool("commit plan apply")}, {"name": "kb-labs-review__review_run"}]}}, {}),
             (401, auth_error, {}),
-            (200, {"result": {"tools": [{"name": "kb-labs-review__review_run"}]}}, {}),
+            (200, {"result": {"tools": [{"name": "kb-labs__mcp_diagnostics"}]}}, {}),
         ]
         green = Journey("secured", "project-catalog-auth")
         with patch("service_runner.request_mcp", side_effect=responses) as request:
@@ -947,6 +948,43 @@ class ProjectMcpJourneyTests(unittest.TestCase):
             with patch("mcp_project_steps.run_command", return_value=bad_cli), \
                  patch("mcp_project_steps.journey_value", return_value=str(fixture_path)):
                 self.assertIn("plan id", cli_mcp_read_parity("prj_a", "token", "/tmp/project-a"))
+
+    def test_cli_mcp_read_parity_recreates_consumed_commit_plan(self):
+        new_plan = {"hasPlan": True, "planPath": "/tmp/recreated/plan.json",
+                    "plan": {"commits": [{"id": "recreated-commit"}]}}
+        empty_show = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps({"ok": True, "data": {"hasPlan": False}}), stderr="")
+        git_add = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        plan_create = subprocess.CompletedProcess(
+            args=[], returncode=0,
+            stdout=json.dumps({"ok": True, "data": {"planPath": "/tmp/recreated/plan.json",
+                                                    "plan": {"commits": [{"id": "recreated-commit"}]}}}),
+            stderr="")
+        fresh_show = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps({"ok": True, "data": new_plan}), stderr="")
+        mcp_response = {"result": {"isError": False,
+                                   "content": [{"text": json.dumps({"ok": True, "data": new_plan})}]}}
+        with tempfile.TemporaryDirectory() as directory:
+            project_root = Path(directory) / "project-a"
+            project_root.mkdir()
+            fixture_path = Path(directory) / "fixtures.json"
+            fixture_path.write_text(json.dumps({
+                "projectARoot": str(project_root),
+                "commitPlanPreparationResult": {"path": "/tmp/old/plan.json", "planId": "old", "totalCommits": 1},
+            }), encoding="utf-8")
+            with patch("mcp_project_steps.run_command",
+                       side_effect=[empty_show, git_add, plan_create, fresh_show]) as run_cli, \
+                 patch("mcp_project_steps.kb_command", side_effect=lambda args: ["kb", *args]), \
+                 patch("service_runner.request_mcp", return_value=(200, mcp_response, {})), \
+                 patch("mcp_project_steps.project_service_path", return_value="/mcp"), \
+                 patch("mcp_project_steps.journey_value", return_value=str(fixture_path)):
+                self.assertIsNone(cli_mcp_read_parity("prj_a", "token", str(project_root)))
+            self.assertEqual(run_cli.call_args_list[1].args[0][:3], ["git", "-C", str(project_root)])
+            self.assertEqual(run_cli.call_args_list[2].args[0],
+                             ["kb", "commit", "plan", "create", "--scope", "root", "--json"])
+            handoff = json.loads(fixture_path.read_text(encoding="utf-8"))
+            self.assertEqual(handoff["commitPlanPreparationResult"]["planId"], "recreated-commit")
+            self.assertTrue((project_root / "journey-mcp-plan-fixture.md").is_file())
 
     def test_project_isolation_checks_catalog_then_typed_unknown_call(self):
         response = tool_error("KB_RUNTIME_MCP_UNKNOWN_TOOL", "Unknown MCP tool", "Call tools/list to discover tools.")

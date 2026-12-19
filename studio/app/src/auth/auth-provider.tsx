@@ -139,6 +139,10 @@ export function AuthProvider({ children, _fetch, _getCookie }: AuthProviderProps
     }
   }, [fetchFn]);
 
+  const fetchCurrentUser = useCallback(async (): Promise<Response> => {
+    return fetchFn(authUrl('/auth/me'), { credentials: 'include' });
+  }, [fetchFn]);
+
   // ── Mount: check session ──────────────────────────────────────────────────
 
   useEffect(() => {
@@ -146,7 +150,7 @@ export function AuthProvider({ children, _fetch, _getCookie }: AuthProviderProps
 
     (async () => {
       try {
-        let res = await fetchFn(authUrl('/auth/me'), { credentials: 'include' });
+        let res = await fetchCurrentUser();
         if (cancelled) return;
 
         // If the access token has expired (401), attempt a transparent refresh
@@ -165,7 +169,7 @@ export function AuthProvider({ children, _fetch, _getCookie }: AuthProviderProps
           }
 
           // Retry /api/auth/me with the newly-issued access cookie.
-          res = await fetchFn(authUrl('/auth/me'), { credentials: 'include' });
+          res = await fetchCurrentUser();
           if (cancelled) return;
         }
 
@@ -189,7 +193,7 @@ export function AuthProvider({ children, _fetch, _getCookie }: AuthProviderProps
     })();
 
     return () => { cancelled = true; };
-  }, [fetchFn, goAnonymous, loadPermissions]);
+  }, [fetchCurrentUser, fetchFn, goAnonymous, loadPermissions]);
 
   // ── auth:unauthenticated event ────────────────────────────────────────────
   // Guard: ignore the event while the initial session check is still in flight.
@@ -225,14 +229,22 @@ export function AuthProvider({ children, _fetch, _getCookie }: AuthProviderProps
         );
       }
 
-      const userData = await readGatewaySuccess<PublicUser>(res);
+      const meRes = await fetchCurrentUser();
+      if (!meRes.ok) {
+        const body = await meRes.json().catch(() => ({})) as { error?: string };
+        throw Object.assign(
+          new Error(body.error ?? 'Failed to load authenticated user'),
+          { status: meRes.status },
+        );
+      }
+      const userData = await readGatewaySuccess<PublicUser>(meRes);
       const perms = await loadPermissions();
 
       setUser(userData);
       setPermissions(perms);
       setStatus('authenticated');
     },
-    [fetchFn, loadPermissions],
+    [fetchCurrentUser, fetchFn, loadPermissions],
   );
 
   const logout = useCallback(async (): Promise<void> => {

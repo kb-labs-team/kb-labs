@@ -718,6 +718,7 @@ export const manifest = {
   studio: {
     version: 2 as const,
     remoteName: 'agentPlugin',
+    navigation: { section: 'work' as const },
     panel: { entry: './NavigationPanel', attentionEntry: './Attention' },
     pages: [
       {

@@ -9,8 +9,23 @@ const GATEWAY = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:4000').replace(/\/
 const analyticsStatsUnsupported = errorCatalog.codes.find(({ code }) => code === 'KB_ANALYTICS_STATS_UNSUPPORTED')
 const studioAccessMode = process.env.KB_ACCESS_MODE ?? 'local'
 
+async function signInIfSecured(page: import('@playwright/test').Page) {
+  if (studioAccessMode !== 'secured') return
+  const email = process.env.KB_STUDIO_ADMIN_EMAIL
+  const password = process.env.KB_STUDIO_ADMIN_PASSWORD
+  expect(email, 'KB_STUDIO_ADMIN_EMAIL is required in secured mode').toBeTruthy()
+  expect(password, 'KB_STUDIO_ADMIN_PASSWORD is required in secured mode').toBeTruthy()
+  await page.goto(`${GATEWAY}/`)
+  await expect(page).toHaveURL(/\/login$/)
+  await page.getByLabel('Email').fill(email!)
+  await page.getByLabel('Password').fill(password!)
+  await page.getByRole('button', { name: /sign in|log in/i }).click()
+  await expect(page).not.toHaveURL(/\/login$/)
+}
+
 test('Analytics stats unsupported shows catalog guidance @S-121.8', async ({ page }) => {
   test.skip(process.env.KB_STUDIO_FRESH_HOST_JOURNEY !== '1', 'Enabled by the fresh-host journey hook')
+  await signInIfSecured(page)
   const projectId = process.env.KB_STUDIO_PROJECT_ID!
   expect(projectId).toBeTruthy()
   expect(analyticsStatsUnsupported).toBeDefined()
@@ -28,6 +43,7 @@ test('Analytics stats unsupported shows catalog guidance @S-121.8', async ({ pag
 
 test('Project Analytics overview and retired routes @S-121.1 @S-121.7', async ({ page }) => {
   test.skip(!process.env.KB_ANALYTICS_PLUGIN_PROJECT, 'Requires a project with Analytics enabled')
+  await signInIfSecured(page)
   await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), process.env.KB_ANALYTICS_PLUGIN_PROJECT!)
   await page.goto(`${GATEWAY}/p/analytics/overview`)
   await expect(page.getByRole('heading', { name: 'Analytics Overview', exact: true })).toBeVisible()
@@ -43,6 +59,7 @@ test('Project Analytics overview and retired routes @S-121.1 @S-121.7', async ({
 test('Analytics event filters and details @S-121.2 @S-121.5', async ({ page }) => {
   test.skip(!hasFixtures('KB_STUDIO_ANALYTICS_EVENT_TYPE', 'KB_STUDIO_ANALYTICS_SOURCE',
     'KB_STUDIO_ANALYTICS_EVENT_ID', 'KB_ANALYTICS_PLUGIN_PROJECT'), 'Requires seeded project analytics')
+  await signInIfSecured(page)
   const type = requireFixture('KB_STUDIO_ANALYTICS_EVENT_TYPE')
   const source = requireFixture('KB_STUDIO_ANALYTICS_SOURCE')
   await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), requireFixture('KB_ANALYTICS_PLUGIN_PROJECT'))
@@ -82,6 +99,7 @@ test('Analytics event filters and details @S-121.2 @S-121.5', async ({ page }) =
 
 test('Analytics usage period and model filters update the trend @S-121.3 @S-121.4', async ({ page }) => {
   test.skip(!process.env.KB_ANALYTICS_PLUGIN_PROJECT, 'Requires seeded project analytics')
+  await signInIfSecured(page)
   await page.addInitScript(id => localStorage.setItem('kb-studio-active-project', id), process.env.KB_ANALYTICS_PLUGIN_PROJECT!)
   await page.goto(`${GATEWAY}/p/analytics/llm`)
   await expect(page.getByRole('heading', { name: 'AI spend' })).toBeVisible()
@@ -101,6 +119,7 @@ test('Analytics usage period and model filters update the trend @S-121.3 @S-121.
 
 test('Project Analytics signals volatile persistence @S-275.1', async ({ page }) => {
   test.skip(!process.env.KB_ANALYTICS_PLUGIN_PROJECT, 'Requires an Analytics project')
+  await signInIfSecured(page)
   const id = process.env.KB_ANALYTICS_PLUGIN_PROJECT!
   await page.addInitScript(project => localStorage.setItem('kb-studio-active-project', project), id)
   await page.route(`**${projectServicePath(id, 'rest', 'plugins/analytics/overview')}*`, async route => {
@@ -140,7 +159,7 @@ test('Installed analytics preserves recorded activity across restart @S-347.1 @S
   await expect(page.getByText('Total Events', { exact: true })).toBeVisible()
   if (!initial.llm.calls) await expect(page.getByText('No model usage recorded', { exact: true }).first()).toBeVisible()
   const kb = requireFixture('KB_STUDIO_KB_BIN')
-  const root = requireFixture('KB_PLATFORM_ROOT')
+  const root = process.env.KB_PLATFORM_ROOT || process.env.KB_JOURNEY_PLATFORM_ROOT || requireFixture('KB_PLATFORM_ROOT')
   restartPlatform(join(dirname(kb), 'kb-create'), root)
   await verifyEvent()
   const after = page.waitForResponse(r => r.url().includes('/plugins/analytics/overview'))
@@ -217,6 +236,7 @@ test('Observability names the unhealthy runtime @S-122.4', async ({ page }) => {
   const projectName = requireFixture('KB_STUDIO_DIAGNOSTIC_PROJECT')
   const unhealthyRuntime = requireFixture('KB_STUDIO_UNHEALTHY_RUNTIME')
   const healthError = requireFixture('KB_STUDIO_RUNTIME_ERROR')
+  await signInIfSecured(page)
   await page.goto(`${GATEWAY}/observability/metrics`)
   await expect(page.getByText(unhealthyRuntime, { exact: true })).toBeVisible()
   await expect(page.getByText(/unhealthy|degraded/i)).toBeVisible()
@@ -229,6 +249,7 @@ if (hasFixtures('KB_STUDIO_ADMIN_TOKEN', 'KB_STUDIO_MEMBER_TOKEN')) {
 test('Supported platform settings persist and validate @S-183.1 @S-183.2 @S-183.3 @S-183.4 @S-183.5', async ({ page, request }) => {
   const adminToken = requireFixture('KB_STUDIO_ADMIN_TOKEN')
   const memberToken = requireFixture('KB_STUDIO_MEMBER_TOKEN')
+  await signInIfSecured(page)
   await page.goto(`${GATEWAY}/settings`)
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
   await expect(page.getByLabel('platform.execution.mode')).toBeVisible()
@@ -262,6 +283,7 @@ test('Project analytics and dashboard remain isolated @S-201.1 @S-201.2 @S-201.4
   const bName = requireFixture('KB_STUDIO_PROJECT_B_NAME')
   const aMarker = requireFixture('KB_STUDIO_PROJECT_A_EVENT')
   const bMarker = requireFixture('KB_STUDIO_PROJECT_B_EVENT')
+  const source = process.env.KB_STUDIO_ANALYTICS_SOURCE || '@kb-labs/e2e-analytics-emitter'
   const selectProject = async (name: string) => {
     await page.getByRole('button', { name: /Active project:/ }).click()
     await page.getByRole('menuitem', { name, exact: true }).click()
@@ -276,7 +298,7 @@ test('Project analytics and dashboard remain isolated @S-201.1 @S-201.2 @S-201.4
     await page.getByRole('combobox', { name: 'Event type' }).click()
     await page.getByRole('option', { name: 'case.analytics.persist', exact: true }).click()
     await page.getByRole('combobox', { name: 'Source' }).click()
-    await page.getByRole('option', { name: 'case-fixture', exact: true }).click()
+    await page.getByRole('option', { name: source, exact: true }).click()
     await page.getByRole('button', { name: 'case.analytics.persist', exact: true }).first().click()
     await expect(page.getByRole('dialog')).toContainText(marker)
     await expect(page.getByRole('dialog')).not.toContainText(other)
@@ -284,6 +306,7 @@ test('Project analytics and dashboard remain isolated @S-201.1 @S-201.2 @S-201.4
     await expect(page.getByRole('button', { name: `Active project: ${name}` })).toBeVisible()
   }
 
+  await signInIfSecured(page)
   await page.goto(`${GATEWAY}/`)
   await verifyProject(aName, aMarker, bMarker)
   await verifyProject(bName, bMarker, aMarker)
@@ -329,6 +352,7 @@ test('Logs project deep link yields to manual project selection @S-201.5', async
     })
   }
 
+  await connectToInstalledStudio(page.request)
   await page.goto(`${GATEWAY}/observability/logs?projectId=${projectA.id}&mode=history`)
   await expect(page.getByRole('button', { name: `Active project: ${projectA.name}` })).toBeVisible()
   await expect(page.getByText('a-only-log', { exact: true })).toBeVisible()
@@ -352,7 +376,7 @@ test('Project selector stays in the sidebar and switching clears stale analytics
   await expect(selector).toBeVisible()
   const search = page.getByRole('button', { name: /search/i })
   await expect(search).toBeVisible()
-  expect((await selector.boundingBox())!.y).toBeGreaterThan((await search.boundingBox())!.y)
+  expect((await selector.boundingBox())!.y).toBeLessThan((await search.boundingBox())!.y)
 
   await selector.click()
   await page.getByRole('menuitem', { name: bName, exact: true }).click()
@@ -370,6 +394,7 @@ test('Project selector stays in the sidebar and switching clears stale analytics
 
 test('Analytics plugin shows measured coverage and filters the whole report @S-121.9', async ({ page }) => {
   test.skip(!process.env.KB_ANALYTICS_PLUGIN_PROJECT, 'Requires the project with seeded analytics plugin usage')
+  await signInIfSecured(page)
   const id = process.env.KB_ANALYTICS_PLUGIN_PROJECT!
   await page.addInitScript(project => localStorage.setItem('kb-studio-active-project', project), id)
   const report = page.waitForResponse(response => response.url().includes('/plugins/analytics/report?'))
@@ -395,6 +420,7 @@ test('Analytics plugin shows measured coverage and filters the whole report @S-1
 
 test('AI spend stays readable when automatic appearance changes live @S-121.12', async ({ page }) => {
   test.skip(!process.env.KB_ANALYTICS_PLUGIN_PROJECT, 'Requires the project with seeded analytics plugin usage')
+  await signInIfSecured(page)
   const id = process.env.KB_ANALYTICS_PLUGIN_PROJECT!
   await page.addInitScript(project => {
     localStorage.setItem('kb-studio-active-project', project)
@@ -467,6 +493,7 @@ function requireFixture(name: string): string {
 
 test('Event filters and detail handle long values @S-121.16', async ({ page }) => {
   test.skip(!process.env.KB_ANALYTICS_PLUGIN_PROJECT, 'Requires an Analytics project')
+  await signInIfSecured(page)
   const project = process.env.KB_ANALYTICS_PLUGIN_PROJECT!
   const type = 'llm.completion.completed.with.a.long.event.type.for.layout'
   const source = '@kb-labs/a-very-long-project-source-name-for-layout-verification'

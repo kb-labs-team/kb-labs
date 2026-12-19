@@ -13,3 +13,4 @@ export * from './UIDescriptions';
 export * from './UITimeline';
 export * from './UITree';
 export * from './UIList';
+export * from './UIMetricBand';

@@ -24,7 +24,7 @@ import type { PluginContextDescriptor } from '@kb-labs/plugin-contracts';
 import { createMockUI, createMockPlatform } from './test-mocks.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, utimesSync } from 'node:fs';
 import { installPlatformResolveHook } from '../platform-resolve/index.js';
 
 describe('Sandbox Runner', () => {
@@ -126,6 +126,35 @@ describe('Sandbox Runner', () => {
       expect(typeof result.executionMeta.endTime).toBe('number');
       expect(typeof result.executionMeta.duration).toBe('number');
       expect(result.executionMeta.duration).toBeGreaterThanOrEqual(0);
+    });
+
+    // case: S-003.5
+    it('reloads a rebuilt handler file in-process when mtime or size changes', async () => {
+      const handlerPath = join(testDir, 'rebuilt-handler.mjs');
+      const descriptor: PluginContextDescriptor = {
+        hostType: 'cli',
+        pluginId: '@kb-labs/test',
+        pluginVersion: '1.0.0',
+        requestId: 'req-rebuild',
+        handlerId: 'demo:hello',
+        permissions: {},
+        hostContext: { host: 'cli', binaryName: 'kb', argv: [], flags: {} },
+      };
+
+      writeFileSync(handlerPath, "export default { async execute() { return 'hello v1'; } };\n");
+      const first = await runInProcess({
+        descriptor, platform: mockPlatform, ui: mockUI, handlerPath, input: {}, cwd: testDir,
+      });
+      expect(first.data).toBe('hello v1');
+
+      writeFileSync(handlerPath, "export default { async execute() { return 'hello v2 updated'; } };\n");
+      const bumpedTime = new Date(Date.now() + 2000);
+      utimesSync(handlerPath, bumpedTime, bumpedTime);
+
+      const second = await runInProcess({
+        descriptor, platform: mockPlatform, ui: mockUI, handlerPath, input: {}, cwd: testDir,
+      });
+      expect(second.data).toBe('hello v2 updated');
     });
 
     it('loads the named export declared by a handler reference', async () => {

@@ -115,3 +115,32 @@ it.each([true, false])('commits conditional writes independently of a rolled-bac
     await rm(root, { recursive: true, force: true });
   }
 });
+
+// case: S-002.4, S-002.5, S-029.5
+it('serializes concurrent updateOne calls across two connections without SQLITE_BUSY', async () => {
+  interface CounterDocument extends BaseDocument {
+    count: number;
+  }
+
+  const root = await mkdtemp(join(tmpdir(), 'kb-doc-concurrent-update-'));
+  const config = { filename: join(root, 'test.sqlite'), ttlSweepIntervalMs: 0 };
+  const first = createSqliteDocumentDatabase(config);
+  const second = createSqliteDocumentDatabase(config);
+  const collection = 'concurrent_updates';
+  try {
+    await first.ensureCollection(collection);
+    const record = await first.insertOne<CounterDocument>(collection, { count: 0 });
+    const iterations = 20;
+    const updates = Array.from({ length: iterations }, (_, index) => {
+      const client = index % 2 === 0 ? first : second;
+      return client.updateOne<CounterDocument>(collection, { id: record.id }, { $inc: { count: 1 } });
+    });
+
+    await Promise.all(updates);
+    await expect(first.findById<CounterDocument>(collection, record.id)).resolves.toMatchObject({ count: iterations });
+  } finally {
+    await second.close();
+    await first.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

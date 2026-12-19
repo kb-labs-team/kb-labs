@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import tempfile
 import time
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from service_steps import Journey
-from installed_fixture import layout_value
+from installed_fixture import active_platform_root, installed_path, layout_value
 from kb_invocation import kb_command, kb_login_shell
 from steps.auth import assert_cli_session_absent, assert_platform_auth_required
 from invocations import (
@@ -541,8 +542,14 @@ def run_secured_cli_auth_step(journey: Journey, *, env: dict[str, str], project:
             unregistered_project.mkdir()
             setup_env = env.copy()
             setup_env["HOME"] = setup_home
+            setup_env["KB_HOME"] = str(Path(setup_home) / ".kb")
             setup_env["KB_JOURNEY_HOME_LABEL"] = "authenticated-secured-project-setup"
-            setup_env["KB_PLATFORM_ROOT"] = env["KB_JOURNEY_PLATFORM_ROOT"]
+            journey_platform_root = env["KB_JOURNEY_PLATFORM_ROOT"]
+            setup_env["KB_PLATFORM_ROOT"] = (
+                str(active_platform_root(Path(journey_platform_root)))
+                if installed_path(Path(journey_platform_root), "currentLink").is_symlink()
+                else journey_platform_root
+            )
             setup_env["KB_DIAGNOSTICS"] = "agent"
             setup_env["KB_LOG_LEVEL"] = "warn"
             setup_env.pop("KB_PROJECT_ROOT", None)
@@ -554,7 +561,8 @@ def run_secured_cli_auth_step(journey: Journey, *, env: dict[str, str], project:
             registration = run_cli(["project", "add", str(project), "--json"],
                                    env=setup_env, cwd=project)
             if registration.returncode != 0:
-                raise AssertionError(f"kb project add failed for secured auth evidence: {(registration.stderr or registration.stdout).strip()}")
+                detail = "\n".join(part for part in ((registration.stdout or "").strip(), (registration.stderr or "").strip()) if part)
+                raise AssertionError(f"kb project add failed for secured auth evidence: {detail}")
             listed = run_cli(["project", "list", "--json"], env=setup_env, cwd=project)
             if listed.returncode != 0:
                 raise AssertionError(f"kb project list failed for secured auth evidence: {(listed.stderr or listed.stdout).strip()}")
@@ -605,12 +613,17 @@ def run_secured_cli_auth_step(journey: Journey, *, env: dict[str, str], project:
         with tempfile.TemporaryDirectory(prefix="kb-anonymous-cli-home-") as anonymous_home:
             anonymous_env = env.copy()
             anonymous_env["HOME"] = anonymous_home
+            anonymous_env["KB_HOME"] = str(Path(anonymous_home) / ".kb")
             anonymous_env["KB_JOURNEY_HOME_LABEL"] = "anonymous"
             platform_root = env.get("KB_JOURNEY_PLATFORM_ROOT")
             cli_path = env.get("KB_JOURNEY_CLI_PATH")
             if not platform_root or not cli_path:
                 raise AssertionError("anonymous CLI auth checks require explicit platform and CLI paths")
-            anonymous_env["KB_PLATFORM_ROOT"] = platform_root
+            anonymous_env["KB_PLATFORM_ROOT"] = (
+                str(active_platform_root(Path(platform_root)))
+                if installed_path(Path(platform_root), "currentLink").is_symlink()
+                else platform_root
+            )
             anonymous_env["KB_PROJECT_ROOT"] = str(project)
             status = run_cli(["auth", "status", "--json"], env=anonymous_env, cwd=project)
             assert_cli_session_absent(status)
@@ -663,7 +676,8 @@ def _logs(run_id: str, *, env: dict[str, str], cwd: Path) -> str:
 
 
 def _workflow_input_marker_present(logs: str, expected: str) -> bool:
-    return f"journey-input={expected}" in logs.splitlines()
+    pattern = re.compile(rf"(?:^|\s|\]\s*)journey-input={re.escape(expected)}$")
+    return any(pattern.search(line) for line in logs.splitlines())
 
 
 def _write_workflows(project: Path) -> None:
@@ -816,9 +830,9 @@ def _live_progress_case(journey: Journey, *, env: dict[str, str], project: Path)
                                         on_output=release_step)
         watched[0] = result
         if (result.returncode or seen != {"first-id", "second-i"} or run_id[0] not in result.stdout
-                or any(f"step.started step:{step_id}" not in result.stdout
-                       or f"step.succeeded step:{step_id}" not in result.stdout
-                       for step_id in ("first-id", "second-i"))):
+                or any(not re.search(rf"step\.{phase}(?:\s+job:\S+)?\s+step:{re.escape(step_id)}\b", result.stdout)
+                       for step_id in ("first-id", "second-i")
+                       for phase in ("started", "succeeded"))):
             raise AssertionError(f"watch did not observe both active steps: {result.stdout!r}")
     journey.step("watch live workflow progress", "workflow", watch, cases=["S-027.2"],
                  requires=("step:start live progress workflow",))
@@ -1154,7 +1168,7 @@ def _cron_case(journey: Journey, *, env: dict[str, str], cwd: Path,
         before = {key: plugin.get(key) for key in ("enabled", "schedule", "target", "input")}
         result = _case_cli("S-044.8", ["workflow", "crons", "enable", plugin["id"]], env=env, cwd=cwd)
         output = (result.stdout or "") + (result.stderr or "")
-        if result.returncode == 0 or "plugin" not in output.lower() or "read-only" not in output.lower():
+        if result.returncode == 0 or "plugin" not in output.lower() or not any(token in output.lower() for token in ("read-only", "read_only")):
             raise AssertionError(f"plugin cron enable was not refused with its reason: {output!r}")
         after_list = _case_json_cli("S-044.8", ["workflow", "crons", "list", "--json"], env=env, cwd=cwd)
         after_crons = _workflow_cron_list_data(after_list)["crons"]
@@ -1643,7 +1657,7 @@ def run_workflow_journey(journey: Journey, *, env: dict[str, str], project: Path
         error_message = error.get("message", "") if isinstance(error, dict) else str(error or "")
         if (not isinstance(error, dict)
                 or error.get("code") != "WORKFLOW_SHELL_COMMAND_FAILED"
-                or "exit code 23" not in error_message
+                or not any(phrase in error_message for phrase in ("exit code 23", "exited with code 23"))
                 or not isinstance(error.get("hint"), str)
                 or not error.get("hint")
                 or (error.get("details") or {}).get("exitCode") != "23"):

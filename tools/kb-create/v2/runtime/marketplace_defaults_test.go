@@ -373,3 +373,76 @@ func TestRollbackRestoresTargetMarketplaceLockAndDefaultEntries(t *testing.T) {
 		t.Fatalf("rollback Marketplace lock = %#v", got)
 	}
 }
+
+func TestApplyAndRollbackRestoreManifestsAndStageRootForMarketplaceBootstrap(t *testing.T) {
+	root := t.TempDir()
+	stage := t.TempDir()
+	artifact := contracts.Artifact{ID: "workflow", Kind: "platform-member", Package: "@kb-labs/workflow-entry", Version: "2.121.0"}
+	pin := contracts.MarketplacePackagePin{
+		ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.121.0",
+		SHA256: strings.Repeat("c", 64), Integrity: "sha512-fs",
+		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
+	}
+	writePkg := func(base string) {
+		dir := filepath.Join(base, "node_modules", "@kb-labs", "workflow-entry")
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"@kb-labs/workflow-entry","version":"2.121.0"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePkg(root)
+	writePkg(stage)
+	var gotBootstrapRoots []string
+	bootstrap := marketplaceBootstrapFunc(func(_ context.Context, gotRoot string, pins []contracts.MarketplacePackagePin, _ []marketplace.PreservedEntry, _, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+		gotBootstrapRoots = append(gotBootstrapRoots, gotRoot)
+		// Simulate pnpm add relinking node_modules and dropping kb-create.manifest.json
+		_ = os.Remove(filepath.Join(gotRoot, "node_modules", "@kb-labs", "workflow-entry", "kb-create.manifest.json"))
+		return []contracts.MarketplaceInstallRecord{{
+			ID: pin.ID, Package: pin.Package, Spec: pin.Package + "@" + pin.Version, Version: pin.Version,
+			SHA256: pin.SHA256, Integrity: pin.Integrity, PrimaryKind: "adapter",
+			Source: pin.Source.Kind, SourceURL: pin.Source.URL, SignatureStatus: "unsigned",
+		}}, nil
+	})
+	plan := planIn(root, "manifest-reconcile")
+	plan.Artifacts = []contracts.Artifact{artifact}
+	plan.MarketplaceDefaults = []contracts.MarketplacePackagePin{pin}
+	if _, err := Apply(context.Background(), plan, Dependencies{
+		Artifacts: &fakeInstaller{}, Host: &fakeHostStart{}, MarketplaceBootstrap: bootstrap,
+		Clock: fixedClock{Time: time.Unix(10, 0)},
+	}); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "node_modules", "@kb-labs", "workflow-entry", "kb-create.manifest.json")); err != nil {
+		t.Fatalf("Apply did not restore kb-create.manifest.json after bootstrap: %v", err)
+	}
+	applied, err := receiptpkg.Read(root)
+	if err != nil {
+		t.Fatalf("read applied receipt: %v", err)
+	}
+	if err := receiptpkg.Write(stage, applied); err != nil {
+		t.Fatalf("seed stage outgoing receipt: %v", err)
+	}
+	snapshotDir, err := installerSnapshots(stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := receiptpkg.CreateSnapshot(root, snapshotDir, time.Unix(11, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotBootstrapRoots = nil
+	if _, err := Rollback(stage, snapshot.ID, Dependencies{
+		Artifacts: &fakeInstaller{}, MarketplaceBootstrap: bootstrap,
+		Clock: fixedClock{Time: time.Unix(12, 0)},
+	}); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	if len(gotBootstrapRoots) != 1 || gotBootstrapRoots[0] != stage {
+		t.Fatalf("Rollback passed bootstrap root(s) %#v, want [%q]", gotBootstrapRoots, stage)
+	}
+	if _, err := os.Stat(filepath.Join(stage, "node_modules", "@kb-labs", "workflow-entry", "kb-create.manifest.json")); err != nil {
+		t.Fatalf("Rollback did not restore kb-create.manifest.json after bootstrap: %v", err)
+	}
+}

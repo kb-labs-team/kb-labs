@@ -59,8 +59,30 @@ jobs:
         run: make build -C tools/kb-devkit
       - name: Install workspace dependencies
         run: e2e/journey/install-workspace-dependencies.sh
+      - id: devkit-cas
+        name: Restore kb-devkit content-addressed cache
+        uses: ./.github/actions/devkit-cas
+        with:
+          mode: ${{ github.ref == 'refs/heads/master' && 'off' || 'read-write' }}
+          namespace: journey
       - name: Build affected workspace packages
+        env:
+          # Production JS artifacts; disables dev-only MF DTS workers that OOM on 7 GB macOS runners.
+          NODE_ENV: production
+          DEVKIT_CACHE_HIT: ${{ steps.devkit-cas.outputs.cache-hit }}
+          DEVKIT_CACHE_MODE: ${{ steps.devkit-cas.outputs.cache-mode }}
+          DEVKIT_CACHE_STORE_PATH: ${{ steps.devkit-cas.outputs.store-path }}
         run: ./tools/kb-devkit/kb-devkit run build --affected
+      - name: Archive built workspace dist directories
+        run: |
+          mkdir -p .journey
+          find . -maxdepth 4 -type d -name dist -not -path './node_modules/*' -not -path '*/node_modules/*' -not -path './.journey/*' -print0 | tar --null -T - -czf .journey/workspace-dist.tar.gz
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: installer-journey-workspace-dist
+          path: .journey/workspace-dist.tar.gz
+          if-no-files-found: error
+          retention-days: 1
       - name: Verify packed SDK consumer contract
         run: pnpm --filter @kb-labs/sdk test:packed-consumer
       - name: Validate QA cases and test claims
@@ -79,7 +101,29 @@ jobs:
       - id: matrix
         name: Select journeys from release case claims
         run: |
-          journeys=$(python3 e2e/journey/select_from_cases.py --installer-matrix)
+          journeys=$(python3 - <<'PY'
+          import json, os, subprocess, sys
+          sys.path.insert(0, "e2e/journey")
+          from installer_case_steps import ISOLATED_SHARD_UNITS
+
+          raw = subprocess.check_output(
+              ["python3", "e2e/journey/select_from_cases.py", "--installer-matrix"],
+              text=True,
+          )
+          items = json.loads(raw)
+          shard_total = len(ISOLATED_SHARD_UNITS)
+          sharded_selectors = {"agent:commit", "agent-secured:commit"}
+          selection_active = bool(os.environ.get("KB_JOURNEY_CASES", "").strip())
+          expanded = []
+          for item in items:
+              if not selection_active and item.get("selector") in sharded_selectors:
+                  for shard in range(1, shard_total + 1):
+                      expanded.append({**item, "shard": shard, "shard_total": shard_total})
+              else:
+                  expanded.append({**item, "shard": 0, "shard_total": 0})
+          print(json.dumps(expanded))
+          PY
+          )
           printf 'journeys=%s\n' "$journeys" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -93,7 +137,7 @@ jobs:
           include-hidden-files: true
 
   journey:
-    name: Journey ${{ matrix.case.selector }}
+    name: Journey ${{ matrix.case.selector }}${{ matrix.case.shard_total > 1 && format(' (shard {0}/{1})', matrix.case.shard, matrix.case.shard_total) || '' }}
     needs: prepare
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.case.mode == 'secured' && !inputs.require_secured }}
@@ -130,10 +174,31 @@ jobs:
           print(f"KB_JOURNEY_EXPECTED_RELEASE_DIGEST={value['releaseDigest']}")
           print(f"KB_JOURNEY_EXPECTED_INVENTORY_SHA256={value['inventorySha256']}")
           PY
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: startsWith(matrix.case.selector, 'service-')
+        with:
+          name: installer-journey-workspace-dist
+          path: .journey
+      - name: Extract built workspace dist directories
+        if: startsWith(matrix.case.selector, 'service-')
+        run: tar -xzf .journey/workspace-dist.tar.gz
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        if: startsWith(matrix.case.selector, 'service-')
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: startsWith(matrix.case.selector, 'service-')
+        with:
+          node-version-file: package.json
+          cache: pnpm
+      - name: Install workspace dependencies
+        if: startsWith(matrix.case.selector, 'service-')
+        run: e2e/journey/install-workspace-dependencies.sh
       - name: Run journey in a fresh container
         env:
           KB_JOURNEY_SERVICE_PROFILE: ${{ startsWith(matrix.case.selector, 'service-') && 'nightly' || '' }}
           KB_JOURNEY_ONLY: ${{ matrix.case.selector }}
+          KB_JOURNEY_SHARD_INDEX: ${{ matrix.case.shard_total > 1 && matrix.case.shard || '' }}
+          KB_JOURNEY_SHARD_TOTAL: ${{ matrix.case.shard_total > 1 && matrix.case.shard_total || '' }}
         run: e2e/journey/run.sh --no-build
       - name: Stop journey containers
         if: always()
@@ -159,6 +224,9 @@ jobs:
                       row = json.loads(line)
                   except json.JSONDecodeError:
                       continue
+                  argv = row.get('argv')
+                  if isinstance(argv, list) and any(isinstance(arg, str) and arg.endswith('service_runner.py') for arg in argv):
+                      continue
                   step = row.get('step_id')
                   if not isinstance(step, str):
                       continue
@@ -182,20 +250,34 @@ jobs:
           MATRIX_MODE: ${{ matrix.case.mode }}
           MATRIX_OS: ${{ matrix.os }}
           MATRIX_CASE: ${{ matrix.case.selector }}
+          MATRIX_SHARD: ${{ matrix.case.shard }}
+          MATRIX_SHARD_TOTAL: ${{ matrix.case.shard_total }}
         run: |
           name=$(node scripts/ci/sanitize-artifact-name.mjs "$MATRIX_OS" "$MATRIX_CASE")
-          printf 'name=service-journey-results-%s-%s\n' "$MATRIX_MODE" "${name#service-journey-results-}" >> "$GITHUB_OUTPUT"
+          suffix="${name#service-journey-results-}"
+          if [ "${MATRIX_SHARD_TOTAL:-0}" -gt 1 ]; then
+            suffix="${suffix}-shard${MATRIX_SHARD}"
+          fi
+          printf 'name=service-journey-results-%s-%s\n' "$MATRIX_MODE" "$suffix" >> "$GITHUB_OUTPUT"
 
       - name: Record journey job outcome
         if: always()
         env:
           MATRIX_CASE: ${{ matrix.case.selector }}
           MATRIX_MODE: ${{ matrix.case.mode }}
+          MATRIX_SHARD: ${{ matrix.case.shard }}
+          MATRIX_SHARD_TOTAL: ${{ matrix.case.shard_total }}
           JOURNEY_STATUS: ${{ job.status }}
         run: |
           mkdir -p .journey/reports
-          jq -n --arg selector "$MATRIX_CASE" --arg mode "$MATRIX_MODE" --arg status "$JOURNEY_STATUS" \
-            '{selector: $selector, mode: $mode, status: $status}' > .journey/reports/installer-journey-job.json
+          if [ "${MATRIX_SHARD_TOTAL:-0}" -gt 1 ]; then
+            jq -n --arg selector "$MATRIX_CASE" --arg mode "$MATRIX_MODE" --arg status "$JOURNEY_STATUS" \
+              --argjson shard "$MATRIX_SHARD" --argjson shardTotal "$MATRIX_SHARD_TOTAL" \
+              '{selector: $selector, mode: $mode, status: $status, shard: $shard, shardTotal: $shardTotal}' > .journey/reports/installer-journey-job.json
+          else
+            jq -n --arg selector "$MATRIX_CASE" --arg mode "$MATRIX_MODE" --arg status "$JOURNEY_STATUS" \
+              '{selector: $selector, mode: $mode, status: $status}' > .journey/reports/installer-journey-job.json
+          fi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -256,19 +338,29 @@ jobs:
       - name: Install workspace dependencies through native registry
         run: e2e/journey/install-workspace-dependencies.sh --native
       - name: Build native Journey runner inputs
+        env:
+          # Production JS artifacts; disables dev-only MF DTS workers that OOM on 7 GB macOS runners.
+          NODE_ENV: production
         run: |
           make build -C tools/kb-devkit
-          ./tools/kb-devkit/kb-devkit run build --affected
+          ./tools/kb-devkit/kb-devkit run build --packages "$(node tools/kb-create/scripts/release-flow-roots.mjs platform),$(node tools/kb-create/scripts/release-flow-roots.mjs workspace-adapters),@kb-labs/qa"
       - name: Build the native release-index sealer
         run: |
           mkdir -p "$RUNNER_TEMP/kb-journey-tools"
           (cd tools/kb-create && CGO_ENABLED=0 go build -trimpath \
             -o "$RUNNER_TEMP/kb-journey-tools/kb-create-release-index" ./v2/cmd/kb-create-release-index)
           echo "KB_JOURNEY_RELEASE_INDEX_SEALER=$RUNNER_TEMP/kb-journey-tools/kb-create-release-index" >> "$GITHUB_ENV"
+      - name: Restore Playwright Chromium cache
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/journey-playwright-browsers
+          key: journey-playwright-chromium-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('e2e/studio/package.json') }}
       - name: Install isolated Playwright browser
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
-        run: corepack pnpm exec playwright install chromium
+        run: corepack pnpm --dir e2e/studio exec playwright install chromium
       - name: Run the registered release Journey natively
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
@@ -323,10 +415,12 @@ jobs:
           name: installer-journey-candidate
           path: .journey/candidate
       - name: Build the case coverage CLI
+        env:
+          NODE_ENV: production
         run: |
           make build -C tools/kb-devkit
           e2e/journey/install-workspace-dependencies.sh
-          ./tools/kb-devkit/kb-devkit run build --packages "$(node tools/kb-create/scripts/release-flow-roots.mjs platform),@kb-labs/qa"
+          ./tools/kb-devkit/kb-devkit run build --packages "$(node tools/kb-create/scripts/release-flow-roots.mjs platform),$(node tools/kb-create/scripts/release-flow-roots.mjs workspace-adapters),@kb-labs/qa"
       - name: Record expected secured runner evidence
         if: always()
         env:
@@ -352,7 +446,7 @@ jobs:
                 continue
               fi
               run_files="${run_files:+$run_files,}$report"
-            done < <(find ".journey/reports/$mode" -type f -name 'service-*.json' -print | sort)
+            done < <(find ".journey/reports/$mode" -type f \( -name 'service-*.json' -o -name 'installer-case-*.json' \) -print | sort)
             if [ -z "$run_files" ]; then mode_status=1; fi
             args=(qa coverage show --level all --mode "$mode" --json)
             if [ -n "$run_files" ]; then args+=(--run "$run_files"); fi
@@ -488,10 +582,12 @@ jobs:
           fi
       - name: Build the case coverage CLI for diagnostics
         if: steps.evidence-inputs.outputs.has_records == 'true'
+        env:
+          NODE_ENV: production
         run: |
           make build -C tools/kb-devkit
           e2e/journey/install-workspace-dependencies.sh
-          ./tools/kb-devkit/kb-devkit run build --packages "$(node tools/kb-create/scripts/release-flow-roots.mjs platform),@kb-labs/qa"
+          ./tools/kb-devkit/kb-devkit run build --packages "$(node tools/kb-create/scripts/release-flow-roots.mjs platform),$(node tools/kb-create/scripts/release-flow-roots.mjs workspace-adapters),@kb-labs/qa"
       - name: Evaluate hosted PC-001.2 evidence diagnostically
         if: steps.evidence-inputs.outputs.has_records == 'true'
         continue-on-error: true

@@ -3,6 +3,7 @@
  * Mock implementation of ObservabilityDataSource
  */
 
+import type { ServiceObservabilityHealth } from '@kb-labs/core-contracts';
 import type { ObservabilityDataSource } from '../sources/observability-source';
 import type {
   StateBrokerStats,
@@ -205,6 +206,35 @@ export class MockObservabilitySource implements ObservabilityDataSource {
         startTime: new Date(startTime).toISOString(),
         lastRequest: new Date(now - 2_500).toISOString(),
       },
+    };
+  }
+
+  async getProjectRestHealth(): Promise<ServiceObservabilityHealth> {
+    await delay(100);
+    return {
+      schema: 'kb.observability/1',
+      contractVersion: '1.0',
+      serviceId: 'rest',
+      instanceId: 'mock-rest:1',
+      observedAt: new Date().toISOString(),
+      status: 'healthy',
+      uptimeSec: 7200,
+      metricsEndpoint: '/metrics',
+      logsSource: 'rest',
+      capabilities: ['httpMetrics', 'eventLoopMetrics', 'operationMetrics', 'logCorrelation'],
+      checks: [
+        { id: 'registry', status: 'ok', message: 'Registry snapshot loaded' },
+        { id: 'plugin-routes', status: 'ok', message: 'Mock plugin routes mounted' },
+      ],
+      snapshot: {
+        cpuPercent: 2.1,
+        rssBytes: 180 * 1024 * 1024,
+        heapUsedBytes: 72 * 1024 * 1024,
+        eventLoopLagMs: 12.4,
+        activeOperations: 1,
+      },
+      topOperations: [],
+      state: 'active',
     };
   }
 

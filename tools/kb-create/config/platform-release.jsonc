@@ -31,9 +31,6 @@
       "kvStore": {
         "filename": "database/kb.sqlite"
       },
-      "analytics": {
-        "dbPath": "analytics/analytics.sqlite"
-      },
       "logger": {
         "level": "info",
         "streaming": {

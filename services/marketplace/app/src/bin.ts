@@ -15,7 +15,7 @@ if (process.argv[2] === 'bootstrap-adapters') {
     cwd: process.cwd(),
     stdin: process.stdin,
     stdout: process.stdout,
-    createService: platformRoot => createMarketplaceService(platformRoot, new NoOpLogger(), { useExtensionStore: false }),
+    createService: platformRoot => createMarketplaceService(platformRoot, new NoOpLogger()),
   }).then(code => { process.exitCode = code; }, () => { process.exitCode = 1; });
 } else {
   bootstrap(process.cwd()).catch(() => {

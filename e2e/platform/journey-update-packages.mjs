@@ -164,7 +164,7 @@ const value = name => {
   return index < 0 ? undefined : process.argv[index + 1];
 };
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && basename(process.argv[1]) === 'journey-update-packages.mjs' && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const baseVersion = value('--base-version');
   const packagesDir = value('--packages-dir');
   const digestTool = value('--digest-tool');

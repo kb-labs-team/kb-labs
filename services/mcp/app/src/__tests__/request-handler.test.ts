@@ -562,4 +562,65 @@ describe('executeToolCall', () => {
     expectSharedMachineResult(successFixture);
     expectSharedMachineResult(failureFixture);
   });
+
+  // case: S-199.4
+  it('returns parsed JSON objects in structuredContent.data without double-encoding', async () => {
+    const payload = { ok: true, items: [{ id: 'a' }] };
+    executeCommandV3.mockImplementationOnce(async (options: { onResult?: (result: { ok: true; data: unknown }) => void }) => {
+      options.onResult?.({ ok: true, data: payload });
+      return 0;
+    });
+    const jsonResult = await executeToolCall({
+      name: tool.name,
+      args: {},
+      visibleTools: [tool],
+      permits: allow,
+      tenantId: 't1',
+      resolvePlatform,
+      logger: requestLogger,
+    });
+    expect(jsonResult.isError).toBe(false);
+    expectSharedMachineResult(jsonResult.structuredContent);
+    expect(jsonResult.structuredContent).toEqual({ ok: true, data: { ok: true, data: payload } });
+
+    executeCommandV3.mockImplementationOnce(async () => {
+      callOutput.getStore()?.text.push('plain text output');
+      return 0;
+    });
+    const textResult = await executeToolCall({
+      name: tool.name,
+      args: {},
+      visibleTools: [tool],
+      permits: allow,
+      tenantId: 't1',
+      resolvePlatform,
+      logger: requestLogger,
+    });
+    expect(textResult.isError).toBe(false);
+    expectSharedMachineResult(textResult.structuredContent);
+    expect(textResult.structuredContent).toEqual({ ok: true, data: 'plain text output' });
+
+    const uiOutput = uiOutputContractCases.message.output;
+    executeCommandV3.mockImplementationOnce(async () => {
+      callOutput.getStore()?.text.push(JSON.stringify(payload));
+      callOutput.getStore()?.structured.push(uiOutput);
+      return 0;
+    });
+    const jsonWithUiResult = await executeToolCall({
+      name: tool.name,
+      args: {},
+      visibleTools: [tool],
+      permits: allow,
+      tenantId: 't1',
+      resolvePlatform,
+      logger: requestLogger,
+    });
+    expect(jsonWithUiResult.isError).toBe(false);
+    expectSharedMachineResult(jsonWithUiResult.structuredContent);
+    expect(jsonWithUiResult.structuredContent).toEqual({
+      ok: true,
+      data: payload,
+      meta: { ui: [uiOutput] },
+    });
+  });
 });

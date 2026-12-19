@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { execSync } from 'node:child_process';
 import { matchesPackagePattern } from '../../src/core/planner';
-import { planRelease } from '../../src/core/planner';
+import { planRelease, parseLastTagVersion } from '../../src/core/planner';
 
 // ─── matchesPackagePattern ────────────────────────────────────────────────────
 
@@ -378,6 +378,160 @@ describe('planRelease — auto bump at an already-tagged commit (idempotent CI r
 
       expect(plan.packages.map(p => p.nextVersion)).toEqual(['2.119.0', '2.119.0']);
       expect(plan.packages.every(p => p.bump === 'none')).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('parseLastTagVersion', () => {
+  it('parses flow-scoped, package-scoped, and v-prefixed stable tags', () => {
+    expect(parseLastTagVersion('platform-v2.120.0', '@scope/alpha', 'platform')).toBe('2.120.0');
+    expect(parseLastTagVersion('custom-2.120.0', '@scope/alpha', 'platform', 'custom-{version}')).toBe('2.120.0');
+    expect(parseLastTagVersion('@scope/alpha@2.120.0', '@scope/alpha')).toBe('2.120.0');
+    expect(parseLastTagVersion('v2.120.0', '@scope/alpha')).toBe('2.120.0');
+    expect(parseLastTagVersion('platform-v2.120.0-rc.1', '@scope/alpha', 'platform')).toBeNull();
+    expect(parseLastTagVersion('other-v2.120.0', '@scope/alpha', 'platform')).toBeNull();
+  });
+});
+
+describe('planRelease — committed pre-bump guard, targetVersion, and --bump none', () => {
+  it('pins a committed pre-bump version (2.121.0 > tag 2.120.0) under auto bump instead of double-bumping', async () => {
+    const root = realpathSync(makeTmpMonorepo([
+      { name: '@scope/alpha', version: '2.120.0' },
+      { name: '@scope/beta', version: '2.120.0' },
+    ]));
+    try {
+      execSync('git add -A && git commit -q -m "chore(release): 2.120.0"', { cwd: root });
+      execSync('git tag platform-v2.120.0', { cwd: root });
+
+      writeFileSync(join(root, 'packages', 'alpha', 'package.json'), JSON.stringify({ name: '@scope/alpha', version: '2.121.0' }));
+      writeFileSync(join(root, 'packages', 'beta', 'package.json'), JSON.stringify({ name: '@scope/beta', version: '2.121.0' }));
+      execSync('git add -A && git commit -q -m "feat: pre-bump to 2.121.0"', { cwd: root });
+
+      const plan = await planRelease({
+        cwd: root,
+        config: { flows: { platform: { versioningStrategy: 'lockstep' } } },
+        flow: 'platform',
+      });
+
+      expect(plan.packages.map(p => p.nextVersion)).toEqual(['2.121.0', '2.121.0']);
+      expect(plan.packages.every(p => p.bump === 'none')).toBe(true);
+      expect(plan.packages.every(p => p.versionPinned === true)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('aligns mixed pinned and unbumped packages in lockstep to the pinned pre-bump version', async () => {
+    const root = realpathSync(makeTmpMonorepo([
+      { name: '@scope/alpha', version: '2.120.0' },
+      { name: '@scope/beta', version: '2.120.0' },
+    ]));
+    try {
+      execSync('git add -A && git commit -q -m "chore(release): 2.120.0"', { cwd: root });
+      execSync('git tag platform-v2.120.0', { cwd: root });
+
+      writeFileSync(join(root, 'packages', 'alpha', 'package.json'), JSON.stringify({ name: '@scope/alpha', version: '2.121.0' }));
+      execSync('git add -A && git commit -q -m "feat: pre-bump alpha only"', { cwd: root });
+
+      const plan = await planRelease({
+        cwd: root,
+        config: { flows: { platform: { versioningStrategy: 'lockstep' } } },
+        flow: 'platform',
+      });
+
+      expect(plan.packages.map(p => p.nextVersion)).toEqual(['2.121.0', '2.121.0']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('throws in lockstep when committed pre-bump versions conflict', async () => {
+    const root = realpathSync(makeTmpMonorepo([
+      { name: '@scope/alpha', version: '2.120.0' },
+      { name: '@scope/beta', version: '2.120.0' },
+    ]));
+    try {
+      execSync('git add -A && git commit -q -m "chore(release): 2.120.0"', { cwd: root });
+      execSync('git tag platform-v2.120.0', { cwd: root });
+
+      writeFileSync(join(root, 'packages', 'alpha', 'package.json'), JSON.stringify({ name: '@scope/alpha', version: '2.121.0' }));
+      writeFileSync(join(root, 'packages', 'beta', 'package.json'), JSON.stringify({ name: '@scope/beta', version: '2.122.0' }));
+      execSync('git add -A && git commit -q -m "feat: divergent pre-bumps"', { cwd: root });
+
+      await expect(planRelease({
+        cwd: root,
+        config: { flows: { platform: { versioningStrategy: 'lockstep' } } },
+        flow: 'platform',
+      })).rejects.toThrow(/conflicting already-resolved versions/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('pins exact targetVersion and persists targetVersion & requestedBump on the plan', async () => {
+    const root = realpathSync(makeTmpMonorepo([
+      { name: '@scope/alpha', version: '2.120.0' },
+    ]));
+    try {
+      execSync('git add -A && git commit -q -m "init"', { cwd: root });
+
+      const plan = await planRelease({
+        cwd: root,
+        config: { flows: { platform: { versioningStrategy: 'lockstep' } } },
+        flow: 'platform',
+        bumpOverride: 'auto',
+        targetVersion: '2.121.0',
+      });
+
+      expect(plan.targetVersion).toBe('2.121.0');
+      expect(plan.requestedBump).toBe('auto');
+      expect(plan.packages[0]!.nextVersion).toBe('2.121.0');
+      expect(plan.packages[0]!.bump).toBe('minor');
+      expect(plan.packages[0]!.versionPinned).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects invalid, prerelease (stable), conflicting bump, and downgrade targetVersion values', async () => {
+    const root = realpathSync(makeTmpMonorepo([
+      { name: '@scope/alpha', version: '2.120.0' },
+    ]));
+    try {
+      execSync('git add -A && git commit -q -m "init"', { cwd: root });
+      const base = { cwd: root, config: { flows: { platform: { versioningStrategy: 'lockstep' as const } } }, flow: 'platform' };
+
+      await expect(planRelease({ ...base, targetVersion: 'v2.121.0' })).rejects.toThrow(/Invalid targetVersion/);
+      await expect(planRelease({ ...base, targetVersion: '2.121.0-rc.1', channel: 'stable' })).rejects.toThrow(/prerelease/);
+      await expect(planRelease({ ...base, targetVersion: '2.121.0', bumpOverride: 'minor' })).rejects.toThrow(/cannot be combined/);
+      await expect(planRelease({ ...base, targetVersion: '2.119.0' })).rejects.toThrow(/downgrade/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the current version when --bump none is passed even with new commits', async () => {
+    const root = realpathSync(makeTmpMonorepo([
+      { name: '@scope/alpha', version: '2.120.0' },
+    ]));
+    try {
+      execSync('git add -A && git commit -q -m "init"', { cwd: root });
+      execSync('git tag platform-v2.120.0', { cwd: root });
+      writeFileSync(join(root, 'packages', 'alpha', 'index.js'), 'export const x = 1;\n');
+      execSync('git add -A && git commit -q -m "feat: add x"', { cwd: root });
+
+      const plan = await planRelease({
+        cwd: root,
+        config: { flows: { platform: { versioningStrategy: 'lockstep' } } },
+        flow: 'platform',
+        bumpOverride: 'none',
+      });
+
+      expect(plan.requestedBump).toBe('none');
+      expect(plan.packages[0]!.nextVersion).toBe('2.120.0');
+      expect(plan.packages[0]!.bump).toBe('none');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

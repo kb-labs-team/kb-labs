@@ -215,10 +215,12 @@ def assert_cli_session_absent(result: CompletedProcess[str]) -> None:
         payload = decode_ux_success_result(read_ux_cli_result(result))
     except (json.JSONDecodeError, ValueError) as error:
         raise AssertionError("kb auth status --json did not return JSON") from error
-    session = payload.get("session") if isinstance(payload, dict) else None
+    sessions = payload.get("sessions") if isinstance(payload, dict) else None
     if result.returncode != 0 or not isinstance(payload, dict):
         raise AssertionError(f"kb auth status --json did not report an unauthenticated session: {payload!r}")
-    if not isinstance(session, dict) or session.get("authenticated") is not False:
+    if (not isinstance(sessions, list) or len(sessions) != 1
+            or not isinstance(sessions[0], dict)
+            or sessions[0].get("authenticated") is not False):
         raise AssertionError("kb auth status --json reported that the CLI session is authenticated")
 
 
@@ -227,14 +229,20 @@ def run_cli_corrupt_session_file(cli_path: str, env: dict[str, str]) -> None:
     with tempfile.TemporaryDirectory(prefix="kb-journey-auth-home-") as home:
         isolated_env = dict(env)
         isolated_env["HOME"] = home
+        isolated_env["KB_HOME"] = str(Path(home) / ".kb")
         isolated_env["KB_JOURNEY_HOME_LABEL"] = "corrupt-auth-session"
         status = run_command(kb_command([ "auth", "status", "--json"], executable=cli_path), env=isolated_env)
         try:
             status_data = decode_ux_success_result(read_ux_cli_result(status))
         except (json.JSONDecodeError, ValueError) as error:
             raise AssertionError("kb auth status did not expose the session path") from error
-        session_path = Path(status_data["session"]["path"])
-        session_path.parent.mkdir(parents=True)
+        session_entry = (
+            status_data.get("session")
+            if isinstance(status_data.get("session"), dict)
+            else status_data["sessions"][0]
+        )
+        session_path = Path(session_entry["path"])
+        session_path.parent.mkdir(parents=True, exist_ok=True)
         session_path.write_text("{ invalid json", encoding="utf-8")
         command = kb_command([ "config", "show", "--json"], executable=cli_path)
         result = run_command(command, env=isolated_env)

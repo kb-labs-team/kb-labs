@@ -4,7 +4,7 @@
  * Execution logic for worker pool.
  */
 
-import type { WorkerPoolConfig, UIPromptMessage } from './types.js';
+import type { WorkerPoolConfig, UIPromptMessage, PluginBuildInfo } from './types.js';
 import type { Worker } from './worker.js';
 import type { ExecutionRequest, ExecutionResult } from '../../types.js';
 import { WorkerCrashedError } from '../../errors.js';
@@ -50,9 +50,23 @@ export class PoolExecutor {
   }
 
   /**
-   * Get first available worker.
+   * Returns true if any worker in the pool has already recorded a build fingerprint for `pluginKey`.
    */
-  getAvailableWorker(): Worker | null {
+  hasLoadedPlugin(pluginKey: string): boolean {
+    for (const worker of this.workers.values()) {
+      if (worker.hasLoadedPlugin(pluginKey)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Get first available worker.
+   * When `pluginKey` and `pluginFingerprint` are provided, any idle worker that
+   * already loaded a different build of that plugin is recycled and skipped.
+   */
+  getAvailableWorker(pluginKey?: string, pluginFingerprint?: string): Worker | null {
     for (const worker of this.workers.values()) {
       if (worker.isAvailable) {
         // Check if worker needs recycling
@@ -61,6 +75,7 @@ export class PoolExecutor {
             this.config.maxRequestsPerWorker,
             this.config.maxUptimeMsPerWorker
           )
+          || (pluginKey !== undefined && pluginFingerprint !== undefined && worker.hasStalePlugin(pluginKey, pluginFingerprint))
         ) {
           this.onRecycleWorker(worker);
           continue;
@@ -85,11 +100,35 @@ export class PoolExecutor {
     uiPromptHint?: string,
     signal?: AbortSignal,
     onProcessStarted?: (identity: import('@kb-labs/plugin-contracts').ProcessIdentity) => Promise<void>,
+    pluginBuild?: PluginBuildInfo,
   ): Promise<ExecutionResult> {
     this.onTotalRequests();
 
+    const pluginKey = pluginBuild?.key;
+    let fingerprintSettled = false;
+    let pendingFingerprint: Promise<string | undefined> | undefined;
+
+    if (pluginKey) {
+      if (pluginBuild.fingerprint !== undefined) {
+        worker.recordPluginFingerprint(pluginKey, pluginBuild.fingerprint);
+        fingerprintSettled = true;
+      } else if (pluginBuild.fingerprintPromise) {
+        pendingFingerprint = pluginBuild.fingerprintPromise.then((fp) => {
+          if (fp && !fingerprintSettled && !worker.hasLoadedPlugin(pluginKey)) {
+            worker.recordPluginFingerprint(pluginKey, fp);
+            fingerprintSettled = true;
+          }
+          return fp;
+        });
+      }
+    }
+
     try {
       const result = await worker.execute(request, timeoutMs, onLog, onUIPrompt, onLoggerLog, uiPromptHint, signal, onProcessStarted);
+
+      if (pendingFingerprint) {
+        await pendingFingerprint;
+      }
 
       if (result.ok) {
         this.onSuccessCount();
@@ -106,6 +145,7 @@ export class PoolExecutor {
 
       return result;
     } catch (error) {
+      fingerprintSettled = true;
       this.onErrorCount();
 
       if (error instanceof WorkerCrashedError) {

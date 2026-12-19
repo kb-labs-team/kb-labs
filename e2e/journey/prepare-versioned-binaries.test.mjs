@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -43,7 +43,8 @@ test('versioned journey binaries are stamped, staged and sealed for the target p
     const map = JSON.parse(readFileSync(join(output, 'binary-manifest-map.json'), 'utf8'));
     const manifestPath = map[version];
     assert.ok(manifestPath, 'target version has a binary manifest');
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    assert.equal(isAbsolute(manifestPath), false, 'binary manifest map must store relative paths');
+    const manifest = JSON.parse(readFileSync(join(output, manifestPath), 'utf8'));
     assert.equal(manifest.binaries.length, 4);
     const binary = manifest.binaries.find(entry => entry.os === 'linux' && entry.arch === 'amd64');
     assert.ok(binary, 'target includes the Linux runner binary');

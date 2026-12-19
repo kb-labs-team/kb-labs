@@ -60,6 +60,79 @@ test('S-377.11 bootstraps missing packages only with authenticated repository la
 
 test('S-377.11 distinguishes missing package from API errors', () => {
   assert.equal(parsePackageResponse(1, 'HTTP/2.0 404 Not Found\r\n\r\n{}'), null);
-  assert.throws(() => parsePackageResponse(1, 'HTTP/2.0 403 Forbidden\r\n\r\n{}'));
-  assert.throws(() => parsePackageResponse(1, 'network error'));
+  assert.throws(
+    () => parsePackageResponse(1, 'HTTP/2.0 403 Forbidden\r\n\r\n{}', 'gh: forbidden Bearer ghp_secret123'),
+    err => /Package API failed \(HTTP 403\): gh: forbidden Bearer \[redacted\]/.test(err.message) && !err.message.includes('ghp_secret123'),
+  );
+  assert.throws(() => parsePackageResponse(1, 'network error', 'timeout'), /Package API unavailable: timeout/);
+});
+
+test('S-377.11 parses package responses with interim headers and blank lines in JSON body', () => {
+  const response = 'HTTP/1.1 100 Continue\r\n\r\nHTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\n\n  "name": "stage-kb-gateway",\n  "repository": { "full_name": "kb-labs-team/kb-labs" }\n}';
+  assert.deepEqual(parsePackageResponse(0, response), {
+    name: 'stage-kb-gateway',
+    repository: { full_name: 'kb-labs-team/kb-labs' },
+  });
+});
+
+test('S-377.11 retries post-copy verifyStagePackages on lag and transient 5xx but fails closed on 403 or foreign repo', () => {
+  const plan = stagePlan(evidence, '123').slice(0, 1);
+  let calls = 0;
+  const sleeps = [];
+  verifyStagePackages(plan, () => {
+    calls += 1;
+    if (calls === 1) return null;
+    if (calls === 2) throw new Error('Package API failed (HTTP 502): Bad Gateway');
+    if (calls === 3) return { name: 'stage-' + plan[0].name };
+    return { name: 'stage-' + plan[0].name, repository: { full_name: 'kb-labs-team/kb-labs' } };
+  }, false, { maxAttempts: 6, baseDelayMs: 2000, maxDelayMs: 5000, sleep: ms => sleeps.push(ms) });
+  assert.equal(calls, 4);
+  assert.deepEqual(sleeps, [2000, 3000, 4000]);
+
+  let forbiddenCalls = 0;
+  assert.throws(() => verifyStagePackages(plan, () => {
+    forbiddenCalls += 1;
+    throw new Error('Package API failed (HTTP 403): Forbidden');
+  }, false, { maxAttempts: 6, sleep: () => {} }), /HTTP 403/);
+  assert.equal(forbiddenCalls, 1);
+
+  let foreignCalls = 0;
+  assert.throws(() => verifyStagePackages(plan, () => {
+    foreignCalls += 1;
+    return { name: 'stage-' + plan[0].name, repository: { full_name: 'other/repo' } };
+  }, false, { maxAttempts: 6, sleep: () => {} }), /missing or not linked/);
+  assert.equal(foreignCalls, 1);
+});
+
+test('S-377.11 retries transient skopeo errors but never retries digest mismatch', () => {
+  const raw = Buffer.from('manifest');
+  const digest = 'sha256:' + createHash('sha256').update(raw).digest('hex');
+  const plan = stagePlan({ ...evidence, images: Object.fromEntries(IMAGE_NAMES.map(name => [name, `ghcr.io/kb-labs-team/${name}@${digest}`])) }, '123').slice(0, 1);
+
+  let copyAttempts = 0;
+  let inspectAttempts = 0;
+  const timeouts = [];
+  copyStageImages(plan, (_cmd, args, opts) => {
+    timeouts.push([args[0], opts?.timeout]);
+    if (args[0] === 'copy') {
+      copyAttempts += 1;
+      if (copyAttempts === 1) throw new Error('HTTP 503 service unavailable');
+      return '';
+    }
+    inspectAttempts += 1;
+    if (inspectAttempts === 1) throw new Error('unexpected EOF');
+    return raw;
+  }, '/archives', { baseDelayMs: 0, sleep: () => {} });
+  assert.equal(copyAttempts, 2);
+  assert.equal(inspectAttempts, 2);
+  assert.deepEqual(timeouts[0], ['copy', 300_000]);
+  assert.deepEqual(timeouts[2], ['inspect', 30_000]);
+
+  let mismatchInspects = 0;
+  assert.throws(() => copyStageImages(plan, (_cmd, args) => {
+    if (args[0] === 'copy') return '';
+    mismatchInspects += 1;
+    return Buffer.from('wrong');
+  }, '/archives', { baseDelayMs: 0, sleep: () => {} }), /Stage digest mismatch/);
+  assert.equal(mismatchInspects, 1);
 });

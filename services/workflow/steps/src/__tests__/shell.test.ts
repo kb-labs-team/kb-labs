@@ -602,6 +602,7 @@ describe('shellHandler — execution-boundary cancellation', () => {
           details: { signal: 'SIGKILL' },
         },
       })
+      expect(result).not.toHaveProperty('exitCode')
     } finally { cleanup() }
   })
 
@@ -626,6 +627,7 @@ describe('shellHandler — execution-boundary cancellation', () => {
           details: { signal: 'SIGKILL' },
         },
       })
+      expect(result).not.toHaveProperty('exitCode')
       expect(ctx.api.events.emit).not.toHaveBeenCalledWith('log.line', expect.objectContaining({ line: 'must-not-run' }))
     } finally { cleanup() }
   })

@@ -69,6 +69,7 @@ export function acquireHandle(opts: AcquireOpts): SharedHandle {
   }
 
   const handle = new Database(key, { readonly: opts.readonly ?? false });
+  handle.pragma('busy_timeout = 5000');
   if (!opts.readonly && opts.wal !== false) {
     handle.pragma('journal_mode = WAL');
   }

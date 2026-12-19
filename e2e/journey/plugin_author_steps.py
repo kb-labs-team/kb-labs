@@ -438,7 +438,7 @@ def run_commit_case_steps(journey: Journey, project: Path, kb_path: Path, regist
     def s015_heuristic() -> None:
         command = ["review", "run", "--mode=heuristic"]
         result = cli(command, step_id="S-015.1")
-        if result.returncode != 0 or "Files:" not in result.stdout:
+        if result.returncode != 0 or "Files:" not in (result.stdout + result.stderr):
             raise RuntimeError("S-015.1 did not complete and identify the reviewed change set")
         if "Found " not in result.stderr:
             raise RuntimeError("S-203.1 human-mode progress was not written to stderr")
@@ -449,13 +449,13 @@ def run_commit_case_steps(journey: Journey, project: Path, kb_path: Path, regist
         command = ["review", "run", "--mode=heuristic", "--json"]
         result = cli(command, step_id="S-015.2")
         payload = _json_payload(result, kb_command([ *command], executable=str(kb_path)))
-        findings = payload.get("findings")
-        if not isinstance(findings, list):
-            raise RuntimeError("S-015.2 review JSON contains no findings array")
-        for finding in findings:
-            if (not isinstance(finding, dict) or not isinstance(finding.get("file"), str)
-                    or not isinstance(finding.get("line"), int)):
-                raise RuntimeError("S-015.2 produced a finding without file path and line reference")
+        issues = payload.get("issues")
+        if not isinstance(issues, list):
+            raise RuntimeError("S-015.2 review JSON contains no issues array")
+        for issue in issues:
+            if (not isinstance(issue, dict) or not isinstance(issue.get("file"), str)
+                    or not isinstance(issue.get("line"), int)):
+                raise RuntimeError("S-015.2 produced an issue without file path and line reference")
 
     journey.step("inspect heuristic review findings", "commit-plugin", s015_findings, cases=["S-015.2", "S-203.1"], runners=("service-local:explore", "service-secured:explore"))
 
@@ -463,30 +463,62 @@ def run_commit_case_steps(journey: Journey, project: Path, kb_path: Path, regist
         command = ["review", "run", "--json"]
         result = cli(command, step_id="S-015.3")
         payload = _json_payload(result, kb_command([ *command], executable=str(kb_path)))
-        if result.returncode != 0 or not isinstance(payload.get("findings"), list):
+        if result.returncode != 0 or not isinstance(payload.get("issues"), list):
             raise RuntimeError("S-015.3 did not return a valid JSON review result")
 
     journey.step("return a JSON review result", "commit-plugin", s015_json, cases=["S-015.3"], runners=("service-local:explore", "service-secured:explore"))
 
+    def _run_with_unbound_llm(
+        step_id: str,
+        command: list[str],
+        *,
+        require_llm_in_output: bool = False,
+    ) -> None:
+        platform_root_value = env.get("KB_JOURNEY_PLATFORM_ROOT") or env.get("KB_PLATFORM_ROOT")
+        platform_root = Path(platform_root_value) if platform_root_value else None
+        config_path = (
+            platform_root / layout_value("sharedRuntimePaths.kb_kb_config_jsonc.statePath")
+            if platform_root is not None
+            else None
+        )
+        saved_config = config_path.read_bytes() if config_path is not None and config_path.is_file() else None
+        unbound = False
+        try:
+            with invocation_context():
+                unbind = run_with_runner(command_runner,
+                    kb_command([ "adapter", "unbind", "llm", "--json"], executable=str(kb_path)),
+                    cwd=project, env=env, timeout=60)
+            if unbind.returncode != 0:
+                raise RuntimeError(f"could not remove the platform LLM binding for {step_id}")
+            unbound = True
+            result = cli(command, step_id=step_id)
+            output = result.stdout + result.stderr
+            missing_llm_detail = require_llm_in_output and "llm" not in output.lower()
+            if (result.returncode == 0 or "KB_ADAPTER_NOT_CONFIGURED" not in output
+                    or missing_llm_detail or "kb adapter bind llm" not in output):
+                raise RuntimeError(f"{step_id} did not return the typed missing-LLM guidance: {output[-800:]}")
+        finally:
+            if unbound:
+                if saved_config is not None and config_path is not None and platform_root is not None:
+                    config_path.write_bytes(saved_config)
+                    kb_create = shutil.which("kb-create", path=env.get("PATH"))
+                    if kb_create:
+                        with invocation_context():
+                            restart = run_with_runner(command_runner,
+                                [kb_create, "restart", "--platform-root", str(platform_root), "--json"],
+                                cwd=project, env=env, timeout=180)
+                        if restart.returncode != 0:
+                            raise RuntimeError(f"could not restart host to reload restored LLM binding after {step_id}")
+                else:
+                    with invocation_context():
+                        restore = run_with_runner(command_runner,
+                            kb_command([ "adapter", "bind", "llm", "@kb-labs/adapters-openai", "--json"], executable=str(kb_path)),
+                            cwd=project, env=env, timeout=60)
+                    if restore.returncode != 0:
+                        raise RuntimeError(f"could not restore the platform LLM binding after {step_id}")
+
     def missing_llm_review() -> None:
-        with invocation_context():
-            unbind = run_with_runner(command_runner,
-                kb_command([ "adapter", "unbind", "llm", "--scope", "platform", "--json"], executable=str(kb_path)),
-                cwd=project, env=env, timeout=60)
-        if unbind.returncode != 0:
-            raise RuntimeError("could not remove the platform LLM binding for S-015.4")
-        command = ["review", "run", "--mode=llm", "--json"]
-        result = cli(command, step_id="S-015.4")
-        output = result.stdout + result.stderr
-        if (result.returncode == 0 or "KB_ADAPTER_UNAVAILABLE" not in output
-                or "kb adapter bind llm" not in output):
-            raise RuntimeError(f"S-015.4 did not return the typed missing-LLM guidance: {output[-800:]}")
-        with invocation_context():
-            restore = run_with_runner(command_runner,
-                kb_command([ "adapter", "bind", "llm", "@kb-labs/adapters-openai", "--scope", "platform", "--json"], executable=str(kb_path)),
-                cwd=project, env=env, timeout=60)
-        if restore.returncode != 0:
-            raise RuntimeError("could not restore the platform LLM binding after S-015.4")
+        _run_with_unbound_llm("S-015.4", ["review", "run", "--mode=llm", "--json"])
 
     journey.step("report missing LLM capability for deep Review", "commit-plugin",
                  missing_llm_review, cases=["S-015.4"], runners=("service-local:explore", "service-secured:explore"))
@@ -517,24 +549,7 @@ def run_commit_case_steps(journey: Journey, project: Path, kb_path: Path, regist
                  runners=("service-local:explore", "service-secured:explore"))
 
     def s160_missing_llm() -> None:
-        with invocation_context():
-            unbind = run_with_runner(command_runner,
-                kb_command([ "adapter", "unbind", "llm", "--scope", "platform", "--json"], executable=str(kb_path)),
-                cwd=project, env=env, timeout=60)
-        if unbind.returncode != 0:
-            raise RuntimeError("could not remove the platform LLM binding for S-160.2")
-        command = ["commit", "commit", "--dry-run"]
-        result = cli(command, step_id="S-160.2")
-        output = result.stdout + result.stderr
-        if (result.returncode == 0 or "KB_ADAPTER_UNAVAILABLE" not in output
-                or "llm" not in output.lower() or "kb adapter bind llm" not in output):
-            raise RuntimeError(f"S-160.2 did not return the typed missing-LLM guidance: {output[-800:]}")
-        with invocation_context():
-            restore = run_with_runner(command_runner,
-                kb_command([ "adapter", "bind", "llm", "@kb-labs/adapters-openai", "--scope", "platform", "--json"], executable=str(kb_path)),
-                cwd=project, env=env, timeout=60)
-        if restore.returncode != 0:
-            raise RuntimeError("could not restore the deterministic fixture LLM binding after S-160.2")
+        _run_with_unbound_llm("S-160.2", ["commit", "commit", "--dry-run"], require_llm_in_output=True)
 
     journey.step("report missing deterministic LLM capability", "commit-plugin",
                  s160_missing_llm, cases=["S-160.2"],
@@ -643,6 +658,7 @@ def run_commit_case_steps(journey: Journey, project: Path, kb_path: Path, regist
             return None
         with invocation_context(step_id="S-030.3"):
             result, _ = run_pty_command(command, cwd=project, env=env, timeout=90,
+                                        start_new_session=True,
                                         on_output=interrupt_on_generation)
         transcript = result.stdout
         if not sent_interrupt or result.returncode != 130 or "EPIPE" in transcript:

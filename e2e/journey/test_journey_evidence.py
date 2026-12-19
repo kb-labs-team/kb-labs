@@ -355,6 +355,34 @@ class ReleaseCandidateReportBindingTests(unittest.TestCase):
                     report_dir, before, identity, runner_exit_code=0,
                     runner_selector="agent:commit", installed_release_digest=None)
 
+    def test_failed_installing_runner_binds_failure_report_without_receipt(self):
+        import entrypoint
+
+        identity = {"sourceCommit": "a" * 40, "sourceTree": "e" * 40,
+                    "releaseIndexSha256": "b" * 64, "releaseDigest": "f" * 64,
+                    "inventorySha256": "c" * 64}
+        with tempfile.TemporaryDirectory() as temporary:
+            report_dir = Path(temporary)
+            current = report_dir / "service-local.json"
+            current.write_text(json.dumps({"case_run": {"mode": "local",
+                                                          "runnerSelector": "service-local:explore",
+                                                          "claims": []}}))
+            before = entrypoint._report_file_state(report_dir)
+            current.write_text(json.dumps({
+                "case_run": {
+                    "mode": "local",
+                    "runnerSelector": "service-local:explore",
+                    "claims": [{"claimId": "PC-001.17", "kind": "journey", "status": "FAIL"}],
+                }
+            }))
+            entrypoint._bind_release_candidate_reports(
+                report_dir, before, identity, runner_exit_code=1,
+                runner_selector="service-local:explore", installed_release_digest=None)
+            bound = json.loads(current.read_text())
+            self.assertEqual(bound["case_run"]["releaseCandidate"], identity)
+            self.assertEqual(bound["execution"], {"runnerSelector": "service-local:explore", "exitCode": 1})
+            self.assertNotIn("installedReleaseDigest", bound["case_run"])
+
 
 class ReleaseCandidateMatrixCommandTests(unittest.TestCase):
     @staticmethod

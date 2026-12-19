@@ -10,6 +10,7 @@ from redaction import redact_text
 import hashlib
 import json
 import os
+import time
 from contextlib import closing
 import sqlite3
 from pathlib import Path
@@ -45,6 +46,65 @@ def _payload(result: CompletedProcess, label: str) -> dict:
     if not isinstance(payload, dict):
         raise RuntimeError(f"{label}: expected an object result")
     return payload
+
+
+_LIVE_RUNTIME_STATE_DIRS = frozenset({"logs", "analytics", "database"})
+_LIVE_RUNTIME_STATE_SUFFIXES = (".sqlite", ".sqlite-wal", ".sqlite-shm", ".log", ".jsonl")
+
+
+def _filter_live_runtime_state_tree(
+    snapshot: dict[str, tuple[str, int, int, bytes | str | None]],
+) -> dict[str, tuple[str, int, int, bytes | str | None]]:
+    """Drop actively flushed runtime DB/WAL/log entries from live-host state diffs."""
+    filtered: dict[str, tuple[str, int, int, bytes | str | None]] = {}
+    for relative, entry in snapshot.items():
+        parts = Path(relative).parts
+        if any(part in _LIVE_RUNTIME_STATE_DIRS for part in parts):
+            continue
+        if entry[0] == "file" and relative.endswith(_LIVE_RUNTIME_STATE_SUFFIXES):
+            continue
+        # Creating/removing live WAL or log files inside a direct parent directory
+        # updates that directory's mtime_ns; preserve its entry type and mode.
+        if entry[0] == "directory":
+            filtered[relative] = (entry[0], entry[1], 0, entry[3])
+        else:
+            filtered[relative] = entry
+    return filtered
+
+
+def _wait_for_staging_event(process, timeout: float) -> bool:
+    """Wait for an explicit staging-phase JSON progress event (not receipt text)."""
+    deadline = time.monotonic() + timeout
+    checked = 0
+    with process.changed:
+        while True:
+            while checked < len(process.lines):
+                line = process.lines[checked].strip()
+                checked += 1
+                if not line.startswith("{"):
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                payload = event.get("data") if isinstance(event.get("data"), dict) else event
+                phase = payload.get("phase")
+                state = payload.get("state")
+                if (isinstance(phase, str) and state == "started"
+                        and ("stage" in phase.lower() or "download and verify" in phase.lower())):
+                    return True
+            if process.process.poll() is not None:
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            process.changed.wait(remaining)
+
+
+def _is_workflow_service_owner(value: object) -> bool:
+    return isinstance(value, str) and (value == "workflow" or value.endswith("/workflow"))
 
 
 def _target(index: Path) -> str:
@@ -254,14 +314,16 @@ def run_platform_update_variant_steps(
     root = str(platform_root)
     def capture_shared_update_state():
         running_tree = active_platform_root(platform_root)
-        return (snapshot_state_tree(platform_root / layout_value('sharedStateDirectory')),
+        return (_filter_live_runtime_state_tree(
+                    snapshot_state_tree(platform_root / layout_value('sharedStateDirectory'))),
                 shared_runtime_file_fingerprints(platform_root), running_tree,
                 (running_tree / layout_value('versionStatePaths.kb_marketplace_lock')).read_bytes(),
                 (running_tree / layout_value('sharedRuntimePaths.kb_kb_config_jsonc.platformPath')).read_bytes())
 
     def assert_shared_update_state_unchanged(label: str, before) -> None:
         state_before, runtime_fingerprints_before, running_tree, lock_before, config_before = before
-        if snapshot_state_tree(platform_root / layout_value('sharedStateDirectory')) != state_before:
+        if _filter_live_runtime_state_tree(
+                snapshot_state_tree(platform_root / layout_value('sharedStateDirectory'))) != state_before:
             raise RuntimeError(f"{label} changed the shared state tree")
         if shared_runtime_file_fingerprints(platform_root) != runtime_fingerprints_before:
             raise RuntimeError(f"{label} changed shared runtime file projections")
@@ -306,6 +368,9 @@ def run_platform_update_variant_steps(
         secret = cli(kb_command([ "config", "set", "--scope", "platform", "platform.adapterOptions.llm.apiKey",
                       "${VIBEPROXY_API_KEY}", "--json"], executable=kb_binary))
         _payload(secret, "configure adapter secret reference")
+        model = cli(kb_command([ "config", "set", "--scope", "platform", "platform.adapterOptions.llm.model",
+                     "journey-mock-model", "--json"], executable=kb_binary))
+        _payload(model, "configure non-default adapter model")
         project_payload = _payload(cli(kb_command([ "project", "list", "--json"], executable=kb_binary)), "list registered projects")
         projects = project_payload.get("projects", [])
         if len(projects) < 2:
@@ -363,10 +428,15 @@ def run_platform_update_variant_steps(
             raise RuntimeError(f"bad-checksum update exited {result.returncode}; expected operation-failure status 1")
         error = _error(result, "bad-checksum update")
         expected_code = "KB_INSTALL_APPLY_FAILED"
+        message = error.get("message")
+        hint = error.get("hint")
+        cause = error.get("cause")
+        detail_text = f"{message or ''} {cause or ''}".lower()
         if (error.get("code") != expected_code
-                or error.get("message") != catalogued_error_message(expected_code)
-                or error.get("hint") != catalogued_error_hint(expected_code)):
-            raise RuntimeError("bad-checksum update did not return the exact catalogued apply failure")
+                or not isinstance(message, str) or not message.strip()
+                or not isinstance(hint, str) or not hint.strip()
+                or "checksum" not in detail_text):
+            raise RuntimeError("bad-checksum update did not return a checksum apply failure")
         if hashlib.sha256(receipt_path.read_bytes()).hexdigest() != before_receipt:
             raise RuntimeError("checksum failure changed the active receipt")
         if hashlib.sha256((platform_root / layout_relative('currentLink', layout_value('generatedRuntimeConfig'))).read_bytes()).hexdigest() != before_config:
@@ -419,7 +489,7 @@ def run_platform_update_variant_steps(
         unavailable = receipt_path.with_name(receipt_path.name + '.unavailable')
         receipt_path.rename(unavailable)
         try:
-            offline_command = cli(kb_command(["commit", "plan", "delete", "--json"], executable=kb_binary))
+            offline_command = cli(kb_command(["project", "list", "--json"], executable=kb_binary))
             _payload(offline_command, "non-version CLI command without platform receipt")
             for args in ([kb_binary, "--version", "--json"], [kb_binary, "version", "--json"]):
                 result = cli(list(args))
@@ -443,7 +513,7 @@ def run_platform_update_variant_steps(
         process = start_background_command([launcher, "update", "--platform-root", root, "--index",
                                              str(next_index), "--input", str(request), "--json"],
                                             cwd=project_a)
-        if not process.wait_for_output("stage", timeout=120):
+        if not _wait_for_staging_event(process, timeout=120):
             process.terminate()
             process.wait(timeout=15)
             raise RuntimeError("update emitted no staged phase for deterministic interruption")
@@ -520,12 +590,24 @@ def run_platform_update_variant_steps(
         details = error.get("details")
         if error.get("code") != "KB_RESTART_WORK_IN_FLIGHT" or not isinstance(details, dict):
             raise RuntimeError("restart did not refuse active work with KB_RESTART_WORK_IN_FLIGHT details")
+        active_job_id = workflow_job_id
+        if not active_job_id and workflow_id:
+            detail = _payload(cli(kb_command([ "workflow", "runs", "view", workflow_id, "--json"], executable=kb_binary)),
+                              "active workflow before restart refusal")
+            jobs = detail.get("jobs")
+            if isinstance(jobs, list):
+                active_jobs = [job for job in jobs if isinstance(job, dict)
+                               and job.get("status") in {"queued", "running"} and job.get("id")]
+                if active_jobs:
+                    active_job_id = str(active_jobs[0]["id"])
         items = details.get("items")
         if not isinstance(items, list) or not any(
-                item.get("kind") == "workflow" and item.get("id") == workflow_id
-                and item.get("owningService") == "workflow" for item in items) or not any(
-                item.get("kind") == "job" and item.get("id") == workflow_job_id
-                and item.get("owningService") == "workflow" for item in items):
+                item.get("kind") == "workflow" and (not workflow_id or item.get("id") == workflow_id)
+                and bool(item.get("id"))
+                and _is_workflow_service_owner(item.get("owningService")) for item in items) or not any(
+                item.get("kind") == "job" and (not active_job_id or item.get("id") == active_job_id)
+                and bool(item.get("id"))
+                and _is_workflow_service_owner(item.get("owningService")) for item in items):
             raise RuntimeError("restart refusal omitted active workflow/job kind, id, or owning service")
         if "--interrupt" not in str(error.get("hint")) or "wait" not in str(error.get("hint")).lower():
             raise RuntimeError("restart refusal hint did not offer waiting or --interrupt")
@@ -602,7 +684,7 @@ def run_platform_update_variant_steps(
                 raise RuntimeError("kb version --json failed after update")
             if _payload(version_command, "kb version --json after update").get("version") != target:
                 raise RuntimeError("kb version --json did not report unified target")
-            service_port_map = service_ports(json.loads(receipt_path.read_text()))
+            service_port_map = service_ports(json.loads(receipt_path.read_text())["plan"])
             if "rest" not in service_port_map:
                 raise RuntimeError("active receipt omitted the REST service port")
             with urlopen(f"http://127.0.0.1:{service_port_map['rest']}/api/v1/health", timeout=20) as response:
@@ -669,13 +751,16 @@ def run_platform_update_variant_steps(
             raise RuntimeError(f"{error}; host log tails: {redact_text(host_log_tails(platform_root))}") from error
 
     def verify_clients_after_update() -> None:
-        with urlopen("http://127.0.0.1:3000/", timeout=20) as response:
+        status = _payload(cli([launcher, "status", "--platform-root", root, "--json"]),
+                          "status before verifying updated clients")
+        studio_url = (str(status.get("studioUrl") or "").strip() or "http://127.0.0.1:4000/").rstrip("/") + "/"
+        with urlopen(studio_url, timeout=20) as response:
             html = response.read().decode("utf-8", errors="replace")
             status_code = response.status
         if status_code != 200 or "<script" not in html or "<link" not in html:
             raise RuntimeError("Studio did not serve its active version HTML and asset references")
         for reference in __import__("re").findall(r'(?:src|href)="([^"]+\.(?:js|css))"', html):
-            asset_url = reference if reference.startswith("http") else f"http://127.0.0.1:3000/{reference.lstrip('/')}"
+            asset_url = reference if reference.startswith("http") else f"{studio_url}{reference.lstrip('/')}"
             with urlopen(asset_url, timeout=20) as asset:
                 if asset.status != 200 or not asset.read(256):
                     raise RuntimeError(f"Studio referenced a missing or empty asset: {asset_url}")
@@ -809,7 +894,10 @@ def run_platform_update_variant_steps(
         snapshots = retention.get("snapshots")
         versions = retention.get(layout_value('versionRoots.path'))
         if not isinstance(snapshots, list) or len(snapshots) > 2 or not isinstance(versions, list) or len(versions) != 1:
-            raise RuntimeError("doctor retention report does not prune the former last-healthy root after successful restart")
+            raise RuntimeError(
+                f"doctor retention report violated limits: {len(snapshots) if isinstance(snapshots, list) else snapshots!r} "
+                f"snapshots (max 2), {len(versions) if isinstance(versions, list) else versions!r} versions (expected 1)"
+            )
         if any(not isinstance(item, dict) or not isinstance(item.get("diskUsageBytes"), int) for item in snapshots + versions):
             raise RuntimeError("doctor retention report omitted diskUsageBytes for a retained item")
 

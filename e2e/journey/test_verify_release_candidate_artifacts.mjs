@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   verifyArtifactAPIRecords,
   buildS3531Evidence,
   verifyCandidateRunIdentity,
   verifyPlanPackageSet,
+  listRunArtifacts,
 } from './verify_release_candidate_artifacts.mjs';
 
 const candidateId = 'candidate-353';
@@ -33,6 +37,33 @@ test('S-375.1 binds exactly the two uploaded artifact API records to this run an
     [`release-candidate-${candidateId}`]: { id: '21', workflowRunId: runId, digest: digestA },
     [`marketplace-candidate-${candidateId}`]: { id: '22', workflowRunId: runId, digest: digestB },
   });
+});
+
+test('S-375.1 normalizes bare 64-hex and sha256:-prefixed upload digests case-insensitively', () => {
+  const bareA = '1'.repeat(64);
+  const bareBUpper = 'A'.repeat(64);
+  const records = artifactRows();
+  records[1].digest = `sha256:${'a'.repeat(64)}`;
+  const result = verifyArtifactAPIRecords({ records, candidateId, runId,
+    platformArtifactId: '21', marketplaceArtifactId: '22',
+    platformDigest: bareA, marketplaceDigest: bareBUpper });
+  assert.deepEqual(result, {
+    [`release-candidate-${candidateId}`]: { id: '21', workflowRunId: runId, digest: digestA },
+    [`marketplace-candidate-${candidateId}`]: { id: '22', workflowRunId: runId, digest: `sha256:${'a'.repeat(64)}` },
+  });
+  const prefixedUpper = verifyArtifactAPIRecords({ records, candidateId, runId,
+    platformArtifactId: '21', marketplaceArtifactId: '22',
+    platformDigest: digestA.toUpperCase(), marketplaceDigest: `SHA256:${bareBUpper}` });
+  assert.deepEqual(prefixedUpper, result);
+
+  for (const badDigest of ['not-a-digest', '1'.repeat(63), `sha512:${bareA}`, '']) {
+    assert.throws(() => verifyArtifactAPIRecords({ records: artifactRows(), candidateId, runId,
+      platformArtifactId: '21', marketplaceArtifactId: '22',
+      platformDigest: badDigest, marketplaceDigest: digestB }), /upload metadata is incomplete/);
+  }
+  assert.throws(() => verifyArtifactAPIRecords({ records: artifactRows(), candidateId, runId,
+    platformArtifactId: '21', marketplaceArtifactId: '22',
+    platformDigest: '2'.repeat(64), marketplaceDigest: digestB }), /artifact API identity or digest differs/);
 });
 
 test('S-375.1 rejects duplicate, stale, differently named, or digest-mismatched artifact records', () => {
@@ -131,4 +162,110 @@ test('S-375.1 hosted verifier precedes evidence upload and candidate delivery', 
     'post-upload integrity verification must gate evidence retention and canary delivery');
   assert.match(workflow.slice(verify, evidenceUpload), /--evidence-path/);
   assert.match(workflow.slice(evidenceUpload, canary), /if-no-files-found: error/);
+});
+
+test('S-375.1 CLI writes JSON evidence cleanly when --evidence-path is passed', () => {
+  const temp = mkdtempSync(join(tmpdir(), 's375-1-evidence-path-'));
+  try {
+    const evidencePath = join(temp, 'evidence.json');
+    const scriptPath = resolve('e2e/journey/verify_release_candidate_artifacts.mjs');
+    const scriptUrl = pathToFileURL(scriptPath).href;
+    const harness = [
+      "import { readFileSync } from 'node:fs';",
+      "import { registerHooks } from 'node:module';",
+      `const targetUrl = ${JSON.stringify(scriptUrl)};`,
+      'registerHooks({',
+      '  load(url, context, nextLoad) {',
+      '    if (url === targetUrl) {',
+      "      const source = readFileSync(new URL(url), 'utf8')",
+      "        .replace('export async function verifyDownloadedArtifacts(options) {',",
+      "          'export async function verifyDownloadedArtifacts(options) { return { schema: \"kb.journey.release-candidate-artifact-evidence/v1\", status: \"PASS\", candidateId: options.candidateId }; } async function _unusedVerifyDownloadedArtifacts(options) {');",
+      "      return { format: 'module', source, shortCircuit: true };",
+      '    }',
+      '    return nextLoad(url, context);',
+      '  },',
+      '});',
+      `process.argv = [process.execPath, ${JSON.stringify(scriptPath)},`,
+      "  '--candidate-id', 'candidate-353',",
+      "  '--commit-sha', 'a'.repeat(40),",
+      "  '--run-id', '987654321',",
+      "  '--version', '2.0.0',",
+      "  '--platform-artifact-id', '21',",
+      "  '--marketplace-artifact-id', '22',",
+      "  '--platform-digest', 'sha256:' + '1'.repeat(64),",
+      "  '--marketplace-digest', 'sha256:' + '2'.repeat(64),",
+      "  '--platform-dir', '.',",
+      "  '--marketplace-dir', '.',",
+      "  '--plan-path', 'plan.json',",
+      `  '--evidence-path', ${JSON.stringify(evidencePath)},`,
+      '];',
+      'await import(targetUrl);',
+    ].join('\n');
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', harness], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GITHUB_REPOSITORY: 'kb-labs-team/kb-labs',
+        GITHUB_TOKEN: 'test-token',
+      },
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const written = JSON.parse(readFileSync(evidencePath, 'utf8'));
+    assert.deepEqual(written, {
+      schema: 'kb.journey.release-candidate-artifact-evidence/v1',
+      status: 'PASS',
+      candidateId: 'candidate-353',
+    });
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('S-375.1 listRunArtifacts sets request timeout signal and fails closed on incomplete listings', async () => {
+  const signals = [];
+  const full = await listRunArtifacts({
+    apiUrl: 'https://api.github.com',
+    repository: 'kb-labs-team/kb-labs',
+    runId,
+    token: 'tok',
+    fetchImpl: async (url, init) => {
+      signals.push(init?.signal);
+      const page = Number(new URL(url).searchParams.get('page'));
+      const slice = page === 1
+        ? Array.from({ length: 100 }, (_, i) => ({ id: i + 1 }))
+        : [{ id: 101 }];
+      return { ok: true, status: 200, json: async () => ({ total_count: 101, artifacts: slice }) };
+    },
+  });
+  assert.equal(full.length, 101);
+  assert.equal(signals.length, 2);
+  assert.ok(signals.every(signal => signal instanceof AbortSignal));
+
+  await assert.rejects(() => listRunArtifacts({
+    apiUrl: 'https://api.github.com',
+    repository: 'kb-labs-team/kb-labs',
+    runId,
+    token: 'tok',
+    fetchImpl: async url => {
+      const page = Number(new URL(url).searchParams.get('page'));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ total_count: 2, artifacts: page === 1 ? [{ id: 1 }] : [] }),
+      };
+    },
+  }), /incomplete: got 1, expected 2/);
+
+  await assert.rejects(() => listRunArtifacts({
+    apiUrl: 'https://api.github.com',
+    repository: 'kb-labs-team/kb-labs',
+    runId,
+    token: 'tok',
+    fetchImpl: async url => {
+      const page = Number(new URL(url).searchParams.get('page'));
+      return page === 1
+        ? { ok: true, status: 200, json: async () => ({ total_count: 101, artifacts: Array.from({ length: 100 }, (_, i) => ({ id: i + 1 })) }) }
+        : { ok: true, status: 200, json: async () => ({ total_count: 102, artifacts: [{ id: 101 }] }) };
+    },
+  }), /total_count changed from 101 to 102/);
 });

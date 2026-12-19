@@ -244,6 +244,56 @@ class PtyInvocationTest(unittest.TestCase):
             self.assertLessEqual(artifact.stat().st_size, invocations.MAX_ERROR_LOG_BYTES + 128)
             self.assertTrue(content.endswith("[truncated by journey evidence limit]\n"))
 
+    def test_record_invocation_adds_timestamps_and_elides_large_release_catalog_on_success(self):
+        from datetime import datetime
+        import hashlib
+
+        catalog = {"entries": [{"id": f"pkg-{i}", "payload": "x" * 200} for i in range(200)]}
+        expected_raw = json.dumps(catalog, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        expected_marker = {
+            "_elided": True,
+            "sha256": hashlib.sha256(expected_raw).hexdigest(),
+            "bytes": len(expected_raw),
+        }
+        secret = "must-stay-redacted-secret"
+        with tempfile.TemporaryDirectory(prefix="journey-invocation-elide-") as temp:
+            root = Path(temp)
+            env = {"KB_JOURNEY_API_TOKEN": secret}
+            with invocations.invocation_context(report_root=root):
+                nested_stdout = json.dumps({"ok": True, "token": secret, "data": {"plan": {"releaseCatalog": catalog}}})
+                ok_nested = invocations.record_invocation(
+                    kind="command", argv=["kb-create", "plan"], cwd=root, env=env, exit_code=0,
+                    stdout=nested_stdout, duration_seconds=1.5,
+                )
+                top_stdout = json.dumps({"plan": {"releaseCatalog": catalog}})
+                ok_top = invocations.record_invocation(
+                    kind="command", argv=["kb-create", "plan"], cwd=root, env=env, exit_code=0,
+                    stdout=top_stdout, duration_seconds=0.5,
+                )
+                fail_rec = invocations.record_invocation(
+                    kind="command", argv=["kb-create", "plan"], cwd=root, env=env, exit_code=1,
+                    stdout=nested_stdout, duration_seconds=0.25,
+                )
+                small_stdout = json.dumps({"data": {"plan": {"releaseCatalog": {"entries": [1]}}}})
+                small_rec = invocations.record_invocation(
+                    kind="command", argv=["kb-create", "plan"], cwd=root, env=env, exit_code=0,
+                    stdout=small_stdout, duration_seconds=0.1,
+                )
+            lines = [json.loads(line) for line in (root / "invocations" / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+
+        for rec in (ok_nested, ok_top, fail_rec, small_rec):
+            started = datetime.fromisoformat(rec["started_at"])
+            ended = datetime.fromisoformat(rec["ended_at"])
+            self.assertIsNotNone(started.tzinfo)
+            self.assertIsNotNone(ended.tzinfo)
+            self.assertLessEqual(started, ended)
+        self.assertEqual(json.loads(lines[0]["stdout"])["data"]["plan"]["releaseCatalog"], expected_marker)
+        self.assertNotIn(secret, lines[0]["stdout"])
+        self.assertIn("[REDACTED]", lines[0]["stdout"])
+        self.assertEqual(json.loads(lines[1]["stdout"])["plan"]["releaseCatalog"], expected_marker)
+        self.assertEqual(json.loads(lines[2]["stdout"])["data"]["plan"]["releaseCatalog"], catalog)
+        self.assertEqual(json.loads(lines[3]["stdout"])["data"]["plan"]["releaseCatalog"], {"entries": [1]})
+
     def test_unexpected_correlation_parser_reads_json_and_catalog_rendered_human_output(self):
         correlation_id = "cli-text-correlation-1"
         catalog_path = Path(__file__).resolve().parents[2] / "core/platform/src/error-envelope/errors.catalog.json"

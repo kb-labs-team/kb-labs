@@ -18,6 +18,7 @@ import (
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/doctor"
+	"github.com/kb-labs/create/v2/installed"
 	"github.com/kb-labs/create/v2/lifecycle"
 	"github.com/kb-labs/create/v2/marketplace"
 	"github.com/kb-labs/create/v2/receipt"
@@ -196,6 +197,11 @@ func apply(ctx context.Context, plan contracts.ResolvedInstallPlan, deps Depende
 	marketplaceInstalls, err := bootstrapMarketplaceDefaults(ctx, plan, deps.MarketplaceBootstrap, deps.MarketplacePreservedEntries)
 	if err != nil {
 		return contracts.InstallReceipt{}, errors.Join(err, previousProjections.Restore())
+	}
+	if len(marketplaceInstalls) > 0 || len(deps.MarketplacePreservedEntries) > 0 {
+		if err := restoreInstalledManifestsAfterBootstrap(plan.Request.PlatformRoot, plan.Artifacts); err != nil {
+			return contracts.InstallReceipt{}, errors.Join(fmt.Errorf("restore installed artifact manifests after Marketplace bootstrap: %w", err), previousProjections.Restore())
+		}
 	}
 	// The Marketplace one-shot command owns the new Marketplace entries in the
 	// lock. Re-projecting platform artifacts afterwards preserves those entries.
@@ -624,9 +630,14 @@ func Rollback(platformRoot, snapshotID string, deps Dependencies) (contracts.Sna
 		if deps.MarketplaceBootstrap == nil {
 			return snapshot, fmt.Errorf("rollback: Marketplace bootstrap executor is unavailable for target lock restoration")
 		}
-		marketplaceRecords, bootstrapErr := bootstrapMarketplaceDefaults(ctx, active.Plan, deps.MarketplaceBootstrap, preserved)
+		bootstrapPlan := active.Plan
+		bootstrapPlan.Request.PlatformRoot = platformRoot
+		marketplaceRecords, bootstrapErr := bootstrapMarketplaceDefaults(ctx, bootstrapPlan, deps.MarketplaceBootstrap, preserved)
 		if bootstrapErr != nil {
 			return snapshot, fmt.Errorf("rollback: rematerialize target Marketplace entries: %w", bootstrapErr)
+		}
+		if err := restoreInstalledManifestsAfterBootstrap(platformRoot, active.Plan.Artifacts); err != nil {
+			return snapshot, fmt.Errorf("rollback: restore installed artifact manifests after Marketplace bootstrap: %w", err)
 		}
 		active.MarketplaceInstalls = marketplaceRecords
 		if err := receipt.Write(platformRoot, active); err != nil {
@@ -720,6 +731,28 @@ func (state projectionState) Restore() error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func restoreInstalledManifestsAfterBootstrap(root string, artifacts []contracts.Artifact) error {
+	for _, artifact := range artifacts {
+		if artifact.IsBinary() || artifact.Package == "" || artifact.Version == "" {
+			continue
+		}
+		packageJSON := filepath.Join(root, "node_modules", filepath.FromSlash(artifact.Package), "package.json")
+		if _, err := os.Stat(packageJSON); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		if _, err := installed.Load(root, artifact); err == nil {
+			continue
+		}
+		if err := installed.Write(root, artifact); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func stopFailedHost(stop func() error, cause error) error {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import contextlib
 import fnmatch
 import hashlib
 import io
@@ -19,6 +20,7 @@ import socket
 from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 from unittest.mock import patch
 
@@ -59,7 +61,7 @@ from service_port_assertions import service_transport_ports, service_transport_u
 from installer_case_steps import read_gateway_index_refusal
 from installer_case_steps import (verify_primary_installation_spellings,
                                   verify_stable_installation_spellings)
-from installed_fixture import active_path
+from installed_fixture import active_path, installed_path, layout_value
 from installer_case_steps import (assert_immutable_publish_conflict,
                                   assert_provenance_mismatch_refusal)
 from invocations import PtyCommandTimeout, decode_ux_error_result, read_kb_create_cli_result
@@ -749,6 +751,110 @@ class InstallerCaseStepsTest(unittest.TestCase):
         self.assertNotIn("--registry", captured["argv"])
         self.assertNotIn("npm_config_registry", captured["env"])
         self.assertNotIn("NPM_CONFIG_REGISTRY", captured["env"])
+
+    # case: PC-001.19
+    def test_candidate_provenance_mutation_updates_platform_runtime_dependencies_only(self):
+        import tarfile
+        import io
+        with tempfile.TemporaryDirectory(prefix="journey-pc001-19-deps-") as temporary:
+            directory = Path(temporary)
+            original_tgz = directory / "orig.tgz"
+            with tarfile.open(original_tgz, "w:gz") as archive:
+                pkg = json.dumps({"name": "@kb-labs/shared-pkg", "version": "1.0.0"}).encode()
+                info = tarfile.TarInfo("package/package.json")
+                info.size = len(pkg)
+                archive.addfile(info, io.BytesIO(pkg))
+                js = b"export const value = 1;\n"
+                js_info = tarfile.TarInfo("package/dist/index.js")
+                js_info.size = len(js)
+                archive.addfile(js_info, io.BytesIO(js))
+            orig_bytes = original_tgz.read_bytes()
+            orig_sha = "1" * 64
+            orig_sri = "sha512-orig"
+            dist_sha = "d" * 64
+            index = {
+                "channels": {"stable": "1.0.0"},
+                "platforms": [{
+                    "version": "1.0.0",
+                    "members": [{
+                        "package": "@kb-labs/shared-pkg", "version": "1.0.0",
+                        "tarball": "http://origin.test/orig.tgz",
+                        "sha256": orig_sha, "integrity": orig_sri, "sizeBytes": len(orig_bytes),
+                    }],
+                    "runtimeArtifacts": [{
+                        "package": "@kb-labs/shared-pkg", "version": "1.0.0",
+                        "tarball": "http://origin.test/orig.tgz",
+                        "sha256": orig_sha, "integrity": orig_sri, "sizeBytes": len(orig_bytes),
+                    }],
+                }],
+                "adapters": [{
+                    "id": "fs", "package": "@kb-labs/adapters-fs", "version": "1.0.0",
+                    "runtimeDependencies": [
+                        {"package": "@kb-labs/shared-pkg", "version": "1.0.0", "owner": "platform",
+                         "sha256": orig_sha, "integrity": orig_sri},
+                        {"package": "@kb-labs/shared-pkg", "version": "1.0.0", "owner": "marketplace",
+                         "sha256": orig_sha, "integrity": orig_sri},
+                    ],
+                }],
+                "plugins": [{
+                    "id": "commit", "package": "@kb-labs/commit", "version": "1.0.0",
+                    "runtimeDependencies": [
+                        {"package": "@kb-labs/shared-pkg", "version": "1.0.0", "owner": "platform",
+                         "sha256": orig_sha, "integrity": orig_sri},
+                    ],
+                }],
+                "provenance": [{
+                    "package": "@kb-labs/shared-pkg", "version": "1.0.0",
+                    "distSha256": dist_sha,
+                }],
+            }
+            index_path = directory / "release-index.json"
+            index_path.write_text(json.dumps(index), encoding="utf-8")
+            receipt = {"plan": {"artifacts": [{
+                "kind": "npm", "package": "@kb-labs/shared-pkg", "version": "1.0.0",
+            }]}}
+            captured_input = {}
+
+            def fake_open(_opener, request, **_kwargs):
+                return 200, orig_bytes, {}
+
+            def fake_sealer(cmd, **_kwargs):
+                if cmd[0] == "node":
+                    pkg_dir = cmd[cmd.index("--packages-dir") + 1]
+                    return subprocess.CompletedProcess(
+                        cmd, 0, "1.0.0-changed\n" if pkg_dir.endswith("changed") else "1.0.0-orig\n", "")
+                if cmd[0] == "fake-sealer" and "--input" in cmd:
+                    captured_input["index"] = json.loads(Path(cmd[cmd.index("--input") + 1]).read_text())
+                    Path(cmd[cmd.index("--output") + 1]).write_text(json.dumps(captured_input["index"]))
+                return subprocess.CompletedProcess(cmd, 0, "{}", "")
+
+            with patch("installer_case_steps.open_http", side_effect=fake_open), \
+                 patch("installer_case_steps._mutate_candidate_dist",
+                       side_effect=lambda src, dst, _pkg: dst.write_bytes(src.read_bytes() + b"x")), \
+                 patch("installer_case_steps._extract_candidate_package"), \
+                 patch("installer_case_steps._verify_candidate_package_tarball"), \
+                 patch("installer_case_steps._repack_candidate_with_changed_mtimes",
+                       side_effect=lambda src, dst: dst.write_bytes(src.read_bytes())), \
+                 patch("installer_case_steps._stage_candidate_release_manifests"), \
+                 patch("installer_case_steps.evidence_run_command", side_effect=fake_sealer):
+                installer_case_steps._build_candidate_provenance_mutation(
+                    index_path=index_path, directory=directory / "out",
+                    sealer="fake-sealer", install_receipt=receipt,
+                    origin_base="http://origin.test",
+                )
+            mutated = captured_input["index"]
+            mutated_sha = mutated["platforms"][0]["runtimeArtifacts"][0]["sha256"]
+            mutated_sri = mutated["platforms"][0]["runtimeArtifacts"][0]["integrity"]
+            self.assertNotEqual(mutated_sha, orig_sha)
+            adapter_deps = mutated["adapters"][0]["runtimeDependencies"]
+            self.assertEqual(adapter_deps[0]["sha256"], mutated_sha)
+            self.assertEqual(adapter_deps[0]["integrity"], mutated_sri)
+            self.assertEqual(adapter_deps[1]["sha256"], orig_sha)
+            self.assertEqual(adapter_deps[1]["integrity"], orig_sri)
+            plugin_dep = mutated["plugins"][0]["runtimeDependencies"][0]
+            self.assertEqual(plugin_dep["sha256"], mutated_sha)
+            self.assertEqual(plugin_dep["integrity"], mutated_sri)
+            self.assertEqual(mutated["provenance"][0]["distSha256"], dist_sha)
 
     def test_candidate_provenance_refusal_accepts_tarball_integrity_mismatch(self):
         package = "@kb-labs/adapters-openai"
@@ -1805,9 +1911,10 @@ class InstallerCaseStepsTest(unittest.TestCase):
             index.write_text("{}")
             calls = []
             host_running = False
+            last_install_root = platform
 
             def run_command(args, **kwargs):
-                nonlocal host_running
+                nonlocal host_running, last_install_root
                 calls.append(args)
                 if args[1] in {"start", "install"}:
                     host_running = True
@@ -1815,6 +1922,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                     host_running = False
                 if args[1] == "install":
                     install_root = Path(args[args.index("--platform-root") + 1])
+                    last_install_root = install_root
                     self.assertTrue(install_root.is_dir(), "JSON installer fixture root must exist before install")
                     try:
                         active = active_platform_root(install_root)
@@ -1857,14 +1965,14 @@ class InstallerCaseStepsTest(unittest.TestCase):
                     (active_root / ".kb/v2/bin/kb").write_text("fixture")
                     if first_install and "--project-root" in args:
                         selected_path = canonical_path
-                        registry_path = Path.home() / ".kb/projects.json"
+                        registry_path = installed_path(install_root, "sharedStateDirectory", layout_value("kbHomeDirectory"), "projects.json")
                         registry_path.parent.mkdir(parents=True, exist_ok=True)
                         entries = json.loads(registry_path.read_text()).get("projects", []) if registry_path.exists() else []
                         entries.append({"id": "prj_0123456789abcdef", "path": selected_path})
                         registry_path.write_text(json.dumps({"projects": entries}))
                     if "--secret-env" in args:
                         selected_path = str(Path(args[args.index("--project-root") + 1]).resolve())
-                        registry_path = Path.home() / ".kb/projects.json"
+                        registry_path = installed_path(install_root, "sharedStateDirectory", layout_value("kbHomeDirectory"), "projects.json")
                         registry_path.parent.mkdir(parents=True, exist_ok=True)
                         registry_path.write_text(json.dumps({"projects": [{"id": "prj_0123456789abcdef", "path": selected_path}]}))
                         return subprocess.CompletedProcess(args, 0,
@@ -1890,7 +1998,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 2, error, "")
                 if args[1] == "project":
                     if len(args) > 2 and args[2] == "show":
-                        registry_path = Path.home() / ".kb/projects.json"
+                        registry_path = installed_path(last_install_root, "sharedStateDirectory", layout_value("kbHomeDirectory"), "projects.json")
                         projects = json.loads(registry_path.read_text()).get("projects", []) if registry_path.exists() else []
                         project = next((entry for entry in projects
                                         if entry.get("path") == str(Path(args[3]).resolve())), None)
@@ -1901,7 +2009,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
                             "project": project}}), "")
                     if len(args) > 2 and args[2] == "add":
                         selected_path = str(Path(args[3]).resolve())
-                        registry_path = Path.home() / ".kb/projects.json"
+                        registry_path = installed_path(last_install_root, "sharedStateDirectory", layout_value("kbHomeDirectory"), "projects.json")
                         registry_path.parent.mkdir(parents=True, exist_ok=True)
                         entries = []
                         if registry_path.exists():
@@ -1950,16 +2058,17 @@ class InstallerCaseStepsTest(unittest.TestCase):
             self.assertEqual(update_args[1], "update")
             self.assertEqual(update_args[update_args.index("--input") + 1], str(platform.parent / "s187-receipt-request.json"))
             with patch.dict(os.environ, {"HOME": str(isolated_home),
-                                         "KB_JOURNEY_ADMIN_PASSWORD": "x18-journey-first-admin",
-                                         "KB_JOURNEY_RUNNER_SELECTOR": "agent-secured:commit"}), \
+                                         "KB_JOURNEY_RUNNER_SELECTOR": "agent-secured:commit"}, clear=True), \
                     patch.object(installer_case_steps, "evidence_run_command", run_command):
                 secured_journey = run_json_install_project_step(mode="secured", launcher="kb-create", stable_index=index,
                                                                 platform_root=platform, project_root=project,
-                                                                run_command=run_command)
+                                                                run_command=run_command,
+                                                                secret_value="x18-journey-first-admin")
             secured_step = next(step for step in secured_journey.steps if "secured first install" in step.name)
             self.assertEqual(secured_step.cases, ["S-187.10", "S-187.11", "S-187.12"])
             self.assertEqual(secured_step.status, "PASS", secured_step.message)
             self.assertFalse((isolated_home / ".kb/session.json").exists())
+            self.assertFalse((platform.parent / "s187-secured" / "state" / "home" / "session.json").exists())
 
     def test_installer_fixture_cleanup_stops_running_host_before_removing_root(self):
         with tempfile.TemporaryDirectory(prefix="journey-installer-cleanup-") as temp:
@@ -3342,7 +3451,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             cli.write_text("export {};\n")
             index = root / "release-index.json"
             index.write_text('{"platforms": []}')
-            env = {"KB_JOURNEY_RUNNER_SELECTOR": "service-secured:explore",
+            env = {"KB_JOURNEY_RUNNER_SELECTOR": "agent-secured:commit",
                    "KB_JOURNEY_SELECTED_STEPS": "PC-001.2"}
 
             for provenance_error, expected_status in ((None, "PASS"), ("candidate bytes differ", "BLOCKED")):
@@ -3388,7 +3497,7 @@ class InstallerCaseStepsTest(unittest.TestCase):
             def fail_every_command(args):
                 return subprocess.CompletedProcess(args, 2, '{"ok":false,"error":{"code":"FAKE_FAILURE"}}', "")
 
-            with patch.dict(os.environ, {"KB_JOURNEY_RUNNER_SELECTOR": "service-local:explore"}), \
+            with patch.dict(os.environ, {"KB_JOURNEY_RUNNER_SELECTOR": "agent:commit"}), \
                     patch("installer_case_steps.installer_scenario_resources",
                           return_value=[case_catalog_root()]), \
                     patch("installer_case_steps.isolated_gateway_registry_runner", return_value=fail_every_command):
@@ -3413,6 +3522,316 @@ class InstallerCaseStepsTest(unittest.TestCase):
             blocked = {"PC-001.5", "S-023.16", "S-223.3", "S-181.6"}
             self.assertTrue(all(claims[claim] == "BLOCKED" for claim in blocked))
             self.assertTrue(all(claims[claim] == "FAIL" for claim in expected - blocked))
+
+    def test_isolated_shard_units_form_disjoint_dependency_safe_partition(self):
+        shards = installer_case_steps.ISOLATED_SHARD_UNITS
+        self.assertEqual(len(shards), 3)
+        expected_units = {
+            "installer:component-matrix",
+            "installer:component-machine",
+            "installer:sqlite-and-marketplace",
+            "installer:core-provenance-and-apply",
+            "installer:container-and-request",
+            "installer:secrets-gateway-channels",
+            "installer:fixtures",
+            "fixture:run_doctor_root_isolation_step",
+            "fixture:run_apply_scenario_step",
+            "fixture:run_invalid_request_step",
+            "fixture:run_missing_project_request_steps",
+        }
+        unit_to_shard = {}
+        for index, units in enumerate(shards, start=1):
+            self.assertTrue(units, f"shard {index} must not be empty")
+            for unit in units:
+                self.assertNotIn(unit, unit_to_shard, f"unit {unit} assigned to multiple shards")
+                unit_to_shard[unit] = index
+        self.assertEqual(set(unit_to_shard), expected_units)
+        # Keep the three heavy local blocks on distinct shards.
+        self.assertEqual(len({
+            unit_to_shard["installer:component-matrix"],
+            unit_to_shard["installer:component-machine"],
+            unit_to_shard["installer:sqlite-and-marketplace"],
+        }), 3)
+        # Keep every internal requires= pair co-located on the same shard.
+        for req_step, dep_step in (
+            ("step:apply the resolved default service profile",
+             "inspect generated runtime config and service declarations"),
+            ("step:apply a secret through an environment reference",
+             "refuse undeclared secret environment inputs before writing state"),
+        ):
+            req_unit = installer_case_steps.INSTALLER_STEP_REQUIREMENT_UNITS[req_step]
+            dep_unit = installer_case_steps.INSTALLER_STEP_DEPENDENT_UNITS[dep_step]
+            self.assertEqual(unit_to_shard[req_unit], unit_to_shard[dep_unit],
+                             f"{dep_step} must share a shard with {req_step}")
+        # Unselected runs respect shard_total=3; partial selections and unset/0/1 run everything.
+        self.assertIsNone(installer_case_steps.active_shard_units({}))
+        self.assertIsNone(installer_case_steps.active_shard_units({"KB_JOURNEY_SHARD_TOTAL": "0"}))
+        self.assertIsNone(installer_case_steps.active_shard_units({"KB_JOURNEY_SHARD_TOTAL": "1"}))
+        self.assertIsNone(installer_case_steps.active_shard_units(
+            {"KB_JOURNEY_SHARD_INDEX": "2", "KB_JOURNEY_SHARD_TOTAL": "3"}, selection_active=True))
+        for index in (1, 2, 3):
+            self.assertEqual(
+                installer_case_steps.active_shard_units(
+                    {"KB_JOURNEY_SHARD_INDEX": str(index), "KB_JOURNEY_SHARD_TOTAL": "3"}),
+                frozenset(shards[index - 1]),
+            )
+
+    # cases: PC-001.17, PC-001.18
+    def test_interrupted_install_ownership_records_declare_in_progress_state(self):
+        source = (Path(__file__).parent / "installer_case_steps.py").read_text()
+        self.assertEqual(
+            source.count('"initialInstallState": "in-progress"'),
+            2,
+            "PC-001 interrupted install retry and uninstall fixtures must write an in-progress ownership record",
+        )
+
+    # cases: PC-001.17, S-039.4
+    def test_commands_in_hint_parses_quoted_retry_and_layout_commands(self):
+        self.assertIn(
+            ["kb-create", "apply", "--index", "/tmp/index.json", "--input", "/tmp/req.json", "--json"],
+            installer_case_steps._commands_in_hint(
+                "Set `platformRoot` to a non-empty directory in the request JSON. "
+                "Retry: 'kb-create' 'apply' '--index' '/tmp/index.json' '--input' '/tmp/req.json' '--json'"
+            ),
+        )
+        self.assertIn(
+            ["kb-create", "install", "--platform-root", "NEW_ROOT"],
+            installer_case_steps._commands_in_hint(
+                "Choose a fresh writable path, then run `'kb-create' 'install' '--platform-root' 'NEW_ROOT'`."
+            ),
+        )
+
+
+    def test_build_compatibility_update_fixture_is_s375_compliant(self):
+        with tempfile.TemporaryDirectory(prefix="journey-compat-fixture-") as temp:
+            root = Path(temp)
+            stable_index = root / "stable.json"
+            update_index = root / "update.json"
+            existing_default = {
+                "id": "default-adapter",
+                "package": "@kb-labs/adapters-default",
+                "version": "2.121.0",
+                "platformVersion": "2.121.0",
+                "sha256": "a" * 64,
+                "integrity": "sha512-existing",
+                "source": {"kind": "npm", "url": "http://registry.test"},
+            }
+            existing_runtime_artifact = {
+                "package": "@kb-labs/platform",
+                "version": "2.121.0",
+                "tarball": "http://registry.test/@kb-labs/platform/-/platform-2.121.0.tgz",
+                "sha256": "b" * 64,
+                "integrity": "sha512-platform",
+            }
+            stable_doc = {
+                "schema": "kb.create.release-index/v2",
+                "channels": {"stable": "2.121.0"},
+                "platforms": [{
+                    "id": "platform",
+                    "version": "2.121.0",
+                    "package": "@kb-labs/platform",
+                    "sha256": "b" * 64,
+                    "tarball": "http://registry.test/@kb-labs/platform/-/platform-2.121.0.tgz",
+                    "adapterRefs": [],
+                    "runtimeArtifacts": [existing_runtime_artifact],
+                }],
+                "sdks": [],
+                "plugins": [],
+                "adapters": [],
+                "marketplaceDefaults": [existing_default],
+                "provenance": [],
+            }
+            stable_index.write_text(json.dumps(stable_doc), encoding="utf-8")
+            update_index.write_text(json.dumps({"channels": {"stable": "2.122.0"}}), encoding="utf-8")
+
+            calls = []
+
+            def fake_run(argv, **kwargs):
+                calls.append((argv, kwargs))
+                if len(argv) >= 2 and argv[1] == "provenance":
+                    rows = json.loads(kwargs["input"])
+                    self.assertEqual(rows, [
+                        {"name": "@kb-labs/fixture-compat-plugin", "version": "1.0.0", "tarball": "fixture-compat-plugin-1.0.0.tgz"},
+                        {"name": "@kb-labs/fixture-compat-adapter", "version": "1.0.0", "tarball": "fixture-compat-adapter-1.0.0.tgz"},
+                    ])
+                    packages_dir = Path(argv[2])
+                    for row in rows:
+                        self.assertTrue((packages_dir / row["tarball"]).is_file())
+                    sealed_rows = [
+                        {
+                            "package": row["name"],
+                            "version": row["version"],
+                            "sourceRevision": argv[3],
+                            "integrity": f"sha512-fixture-{index}",
+                            "distSha256": str(index + 1) * 64,
+                            "contentScope": "dist",
+                        }
+                        for index, row in enumerate(rows)
+                    ]
+                    return subprocess.CompletedProcess(argv, 0, json.dumps(sealed_rows), "")
+                input_path = Path(argv[argv.index("--input") + 1])
+                manifest_root = Path(argv[argv.index("--manifest-root") + 1])
+                output_path = Path(argv[argv.index("--output") + 1])
+                doc = json.loads(input_path.read_text(encoding="utf-8"))
+                self.assertTrue((manifest_root / "node_modules/@kb-labs/fixture-compat-plugin/kb-create.manifest.json").is_file())
+                output_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with patch("installer_case_steps.evidence_run_command", side_effect=fake_run):
+                derived_index, packages_dir, next_version, required_range = (
+                    installer_case_steps._build_compatibility_update_fixture(
+                        stable_index=stable_index,
+                        update_index=update_index,
+                        directory=root / "out",
+                        registry="http://registry.test/",
+                        sealer="/usr/local/bin/kb-create-release-index",
+                    )
+                )
+
+            self.assertEqual(next_version, "2.122.0")
+            self.assertEqual(required_range, "<2.122.0")
+            self.assertEqual(len(calls), 2)
+            derived = json.loads(derived_index.read_text(encoding="utf-8"))
+            self.assertEqual(derived["marketplaceDefaults"], [existing_default])
+            self.assertEqual(derived["platforms"][0]["runtimeArtifacts"], [existing_runtime_artifact])
+            self.assertEqual(len(derived["plugins"]), 1)
+            plugin = derived["plugins"][0]
+            self.assertEqual(plugin["id"], "fixture-compat-plugin")
+            self.assertEqual(plugin["package"], "@kb-labs/fixture-compat-plugin")
+            self.assertEqual(plugin["platformRange"], "<2.122.0")
+            self.assertEqual(plugin["tarball"], "http://registry.test/@kb-labs/fixture-compat-plugin/-/fixture-compat-plugin-1.0.0.tgz")
+            self.assertEqual(len(derived["adapters"]), 1)
+            adapter = derived["adapters"][0]
+            self.assertEqual(adapter["id"], "fixture-compat-adapter")
+            self.assertEqual(adapter["package"], "@kb-labs/fixture-compat-adapter")
+            self.assertEqual(adapter["platformRange"], "<2.122.0")
+            self.assertEqual(adapter["provides"], ["fixtureCompatibility"])
+            self.assertNotIn("defaultFor", adapter)
+            self.assertEqual(derived["platforms"][0]["adapterRefs"], [{
+                "id": "fixture-compat-adapter",
+                "package": "@kb-labs/fixture-compat-adapter",
+                "version": "1.0.0",
+                "sha256": adapter["sha256"],
+            }])
+            self.assertEqual(len(derived["provenance"]), 2)
+            self.assertTrue((packages_dir / "fixture-compat-plugin-1.0.0.tgz").is_file())
+            self.assertTrue((packages_dir / "fixture-compat-adapter-1.0.0.tgz").is_file())
+
+            # Empty platforms and missing stable version fail cleanly.
+            empty_stable = root / "empty-stable.json"
+            empty_stable.write_text(json.dumps({"platforms": []}), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "platform bundle"):
+                installer_case_steps._build_compatibility_update_fixture(
+                    stable_index=empty_stable, update_index=update_index,
+                    directory=root / "out-empty", registry="http://registry.test",
+                    sealer="/usr/local/bin/kb-create-release-index",
+                )
+            empty_update = root / "empty-update.json"
+            empty_update.write_text(json.dumps({"channels": {}}), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "stable platform version"):
+                installer_case_steps._build_compatibility_update_fixture(
+                    stable_index=stable_index, update_index=empty_update,
+                    directory=root / "out-no-next", registry="http://registry.test",
+                    sealer="/usr/local/bin/kb-create-release-index",
+                )
+
+    def test_installed_component_update_uses_sealed_fixture_for_plugin_and_adapter(self):
+        for kind, claim, component, flag in (
+            ("plugin", "S-053.3", "fixture-compat-plugin", "--plugins"),
+            ("adapter", "S-053.6", "fixture-compat-adapter", "--adapters"),
+        ):
+            with self.subTest(claim=claim), tempfile.TemporaryDirectory(prefix=f"journey-{claim}-") as temp:
+                root = Path(temp)
+                stable = root / "stable.json"
+                update = root / "update.json"
+                derived = root / "derived.json"
+                packages_dir = root / "packages"
+                packages_dir.mkdir()
+                stable.write_text(json.dumps({"platforms": [{"id": "platform", "version": "2.121.0"}]}))
+                update.write_text(json.dumps({"channels": {"stable": "2.122.0"}}))
+                derived.write_text("{}")
+
+                expected_hint = installer_case_steps.catalogued_error_hint(
+                    "KB_UPDATE_INCOMPATIBLE", kind=kind, id=component,
+                    selectedVersion="2.122.0", requiredRange="<2.122.0",
+                )
+                install_calls = []
+                proxy_urls = []
+
+                @contextlib.contextmanager
+                def fake_installed_fixture(fixture_root, **kwargs):
+                    install_calls.append((fixture_root, kwargs))
+                    receipt_path = fixture_root / "current/.kb/v2/receipt.json"
+                    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+                    receipt_path.write_text(json.dumps({
+                        "plan": {"artifacts": [{
+                            "kind": kind,
+                            "id": component,
+                            "version": "1.0.0",
+                            "platformRange": "<2.122.0",
+                        }]}
+                    }), encoding="utf-8")
+                    yield receipt_path
+
+                @contextlib.contextmanager
+                def fake_proxy(upstream, *, packages_dir=None):
+                    self.assertEqual(upstream, "http://registry.test")
+                    self.assertIsNotNone(packages_dir)
+                    proxy = SimpleNamespace(base_url="http://127.0.0.1:41234")
+                    proxy_urls.append(proxy.base_url)
+                    yield proxy
+
+                def run_cmd(args):
+                    if args[1] == "status":
+                        return subprocess.CompletedProcess(
+                            args, 0, json.dumps({"ok": True, "data": {"running": True, "host": {"pid": 4321}}}), ""
+                        )
+                    if args[1] == "update":
+                        return subprocess.CompletedProcess(
+                            args, 1, json.dumps({
+                                "ok": False,
+                                "error": {
+                                    "code": "KB_UPDATE_INCOMPATIBLE",
+                                    "message": "incompatible",
+                                    "hint": expected_hint,
+                                    "details": {
+                                        "kind": kind,
+                                        "id": component,
+                                        "selectedVersion": "2.122.0",
+                                        "requiredRange": "<2.122.0",
+                                    },
+                                },
+                            }), ""
+                        )
+                    return subprocess.CompletedProcess(args, 2, '{"ok":false,"error":{"code":"FAKE_FAILURE"}}', "")
+
+                with patch("installer_case_steps._build_compatibility_update_fixture",
+                           return_value=(derived, packages_dir, "2.122.0", "<2.122.0")) as build_fixture, \
+                        patch("installer_case_steps.NpmCandidateFaultProxy", side_effect=fake_proxy), \
+                        patch("installer_case_steps._installed_fixture", side_effect=fake_installed_fixture), \
+                        patch("installer_case_steps.inject_existing_fault") as inject_fault, \
+                        patch("installer_case_steps.unused_loopback_gateway_url", return_value="http://127.0.0.1:45678"), \
+                        patch("installer_case_steps.shutil.which", return_value="/usr/local/bin/kb-create-release-index"):
+                    journey = installer_case_steps.run_installer_fixture_steps(
+                        mode="local", launcher="kb-create", platform_root=root / "platform",
+                        stable_index=stable, update_index=update, registry="http://registry.test",
+                        run_command=run_cmd, env={},
+                    )
+
+                step = next(s for s in journey.steps if claim in s.cases)
+                self.assertEqual(step.status, "PASS", step.message)
+                build_fixture.assert_called_once()
+                claim_root_name = f"{claim.replace('.', '-')}-root"
+                self.assertFalse(
+                    any(Path(call.args[0]).name == claim_root_name for call in inject_fault.call_args_list),
+                    f"{claim} must not mutate its installed receipt via inject_existing_fault: {inject_fault.call_args_list}",
+                )
+                matched_calls = [call for call in install_calls if Path(call[0]).name == claim_root_name]
+                self.assertEqual(len(matched_calls), 1)
+                matched = matched_calls[0]
+                self.assertEqual(matched[1]["selection"], (flag, f"{component}@1.0.0"))
+                self.assertEqual(matched[1]["index"], derived)
+                self.assertEqual(matched[1]["registry"], proxy_urls[0])
 
 
 if __name__ == "__main__":

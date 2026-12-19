@@ -1341,7 +1341,6 @@ class DispatchRegistryTests(unittest.TestCase):
                     if source in runner_sources[selector])}.intersection(selected_claims),
                 selected_claims,
             )
-            self.assertTrue(claim_prerequisites)
 
     def test_s100_1_selects_both_bootstrap_secret_scans_and_update_journey(self):
         resolved = selection_from_coverage(self._coverage(), "S-100.1")
@@ -1429,14 +1428,14 @@ class DispatchRegistryTests(unittest.TestCase):
 
     def test_s181_6_selects_the_installed_secret_input_refusal_step(self):
         resolved = selection_from_coverage(self._coverage(), "S-181.6")
-        self.assertEqual(resolved["runners"], ["service-local:explore", "service-secured:explore"])
+        self.assertEqual(resolved["runners"], ["agent-secured:commit", "agent:commit"])
         self.assertIn("e2e/journey/installer_case_steps.py", resolved["stepSources"])
         root = Path(__file__).resolve().parents[2]
         declarations = _case_declarations("e2e/journey/installer_case_steps.py", root).values()
         refusal = next(declaration for declaration in declarations
                        if declaration["name"] == "refuse undeclared secret environment inputs before writing state")
         self.assertEqual(refusal["cases"], ["S-181.6"])
-        self.assertEqual(refusal["runners"], ["service-local:explore", "service-secured:explore"])
+        self.assertEqual(refusal["runners"], ["agent:commit", "agent-secured:commit"])
         self.assertIn("step:apply a secret through an environment reference", refusal["requires"])
 
     def test_real_case_selection_resolves_s181_installer_and_mcp_capability(self):

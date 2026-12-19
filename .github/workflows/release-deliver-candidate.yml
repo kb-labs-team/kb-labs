@@ -1,4 +1,5 @@
 name: Release — deliver immutable candidate
+run-name: release-delivery-${{ inputs.candidate_id }}-${{ inputs.channel }}
 
 # Delivery accepts only a bundle produced by release-build-candidate.yml. It
 # does not build, stage, version or resolve anything. The workflow engine
@@ -312,26 +313,41 @@ jobs:
           const indexDest = path.join(outputDir, 'release-index.json');
           fs.copyFileSync(indexSource, indexDest);
           const indexDigest = crypto.createHash('sha256').update(fs.readFileSync(indexDest)).digest('hex');
-          fs.appendFileSync(path.join(outputDir, 'checksums.txt'), `${indexDigest}  release-index.json\n`);
+          const checksumsPath = path.join(outputDir, 'checksums.txt');
+          const existingChecksums = fs.readFileSync(checksumsPath, 'utf8');
+          const newlinePrefix = existingChecksums.length > 0 && !existingChecksums.endsWith('\n') ? '\n' : '';
+          fs.appendFileSync(checksumsPath, `${newlinePrefix}${indexDigest}  release-index.json\n`);
           NODE
           mapfile -t assets < <(find .kb/release/upload-assets -maxdepth 1 -type f -print | sort)
           test "${#assets[@]}" -gt 0
-          if gh release view "$binary_tag" --repo "$REPOSITORY" >/dev/null 2>&1; then
+          rm -rf .kb/release/existing-assets .kb/release/existing-assets.names .kb/release/existing-assets.err
+          if gh release view "$binary_tag" --repo "$REPOSITORY" --json assets --jq '.assets[].name' > .kb/release/existing-assets.names 2> .kb/release/existing-assets.err; then
             # A candidate release asset is immutable. Re-runs are accepted
-            # only when every already-published byte is identical; never use
-            # --clobber here because it could turn a verified candidate into
-            # different release bytes under the same tag.
+            # only when every already-published byte is identical; upload only
+            # missing assets and never use --clobber here because it could turn
+            # a verified candidate into different release bytes under the same tag.
             mkdir -p .kb/release/existing-assets
+            missing_assets=()
             for asset in "${assets[@]}"; do
               filename="$(basename "$asset")"
-              gh release download "$binary_tag" --repo "$REPOSITORY" --pattern "$filename" --dir .kb/release/existing-assets
-              cmp --silent "$asset" ".kb/release/existing-assets/$filename" || {
-                echo "immutable binary asset differs: $filename" >&2
-                exit 1
-              }
+              if grep -Fxq -- "$filename" .kb/release/existing-assets.names; then
+                gh release download "$binary_tag" --repo "$REPOSITORY" --pattern "$filename" --dir .kb/release/existing-assets
+                cmp --silent "$asset" ".kb/release/existing-assets/$filename" || {
+                  echo "immutable binary asset differs: $filename" >&2
+                  exit 1
+                }
+              else
+                missing_assets+=("$asset")
+              fi
             done
-          else
+            if [ "${#missing_assets[@]}" -gt 0 ]; then
+              gh release upload "$binary_tag" "${missing_assets[@]}" --repo "$REPOSITORY"
+            fi
+          elif grep -qi 'release not found' .kb/release/existing-assets.err; then
             gh release create "$binary_tag" "${assets[@]}" --repo "$REPOSITORY" --title "KB Labs Binaries $binary_tag" --notes "Immutable release candidate $CANDIDATE_ID"
+          else
+            cat .kb/release/existing-assets.err >&2
+            exit 1
           fi
 
       - name: Trust this candidate for the smoke install

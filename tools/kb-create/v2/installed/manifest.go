@@ -36,13 +36,35 @@ type ProjectionIssue struct {
 // active receipt. Missing or mismatched metadata is a release integrity error,
 // not a reason to silently diagnose an incomplete system.
 func DoctorInput(platformRoot string, artifacts []contracts.Artifact, configured map[string]bool) (doctor.Input, error) {
+	return DoctorInputWithDefaults(platformRoot, artifacts, nil, configured)
+}
+
+// DoctorInputWithDefaults loads requirements from the active receipt's exact
+// packages and appends configuration requirements projected from release-pinned
+// Marketplace defaults before evaluating secret/env/config presence.
+func DoctorInputWithDefaults(platformRoot string, artifacts []contracts.Artifact, defaultConfig []contracts.ConfigRequirement, configured map[string]bool) (doctor.Input, error) {
 	result := doctor.Input{Configured: configured}
+	if result.Configured == nil {
+		result.Configured = map[string]bool{}
+	}
 	manifests, err := LoadAll(platformRoot, artifacts)
 	if err != nil {
 		return doctor.Input{}, err
 	}
 	for _, manifest := range manifests {
 		result.Manifests = append(result.Manifests, doctor.Manifest{ID: manifest.ID, Requirements: manifest.Requirements})
+	}
+	if len(defaultConfig) > 0 {
+		requirements := make([]doctor.Requirement, 0, len(defaultConfig))
+		for _, requirement := range defaultConfig {
+			requirements = append(requirements, doctor.Requirement{
+				ID: requirement.ID, Path: requirement.Path, Required: requirement.Required,
+				Secret: requirement.Secret, Generate: requirement.Generate, Optional: requirement.Optional,
+				Severity: requirement.Severity, Hint: requirement.Hint, Action: requirement.Action, Env: requirement.Env,
+				Services: append([]string(nil), requirement.Services...), Default: []byte(requirement.Default),
+			})
+		}
+		result.Manifests = append(result.Manifests, doctor.Manifest{ID: "marketplace-defaults", Requirements: requirements})
 	}
 	store := secrets.Store{PlatformRoot: platformRoot}
 	for _, manifest := range result.Manifests {
@@ -159,7 +181,7 @@ func EnsureProjections(platformRoot string, artifacts []contracts.Artifact) erro
 		}
 	}
 	for _, issue := range issues {
-		artifact, ok := findArtifact(artifacts, issue.ArtifactID)
+		artifact, ok := findArtifact(artifacts, issue.ArtifactID, issue.Package)
 		if !ok {
 			return fmt.Errorf("active receipt artifact %s disappeared during doctor repair", issue.ArtifactID)
 		}
@@ -170,9 +192,9 @@ func EnsureProjections(platformRoot string, artifacts []contracts.Artifact) erro
 	return nil
 }
 
-func findArtifact(artifacts []contracts.Artifact, id string) (contracts.Artifact, bool) {
+func findArtifact(artifacts []contracts.Artifact, id, pkg string) (contracts.Artifact, bool) {
 	for _, artifact := range artifacts {
-		if artifact.ID == id {
+		if artifact.ID == id && artifact.Package == pkg {
 			return artifact, true
 		}
 	}

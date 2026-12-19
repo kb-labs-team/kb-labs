@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { useParams } from 'react-router-dom';
+import { UIAlert, UIAuthShell, UIButton, UIInputPassword } from '@kb-labs/studio-ui-kit';
 import { normalizeStudioFailure } from '@kb-labs/studio-federation';
+import styles from './account-pages.module.css';
 
 export function ResetPasswordPage() {
   const { token } = useParams<{ token: string }>();
@@ -24,7 +26,8 @@ export function ResetPasswordPage() {
     setError(null);
     try {
       const response = await fetch('/api/auth/password/reset', {
-        method: 'POST', credentials: 'include',
+        method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, newPassword: password }),
       });
@@ -41,16 +44,55 @@ export function ResetPasswordPage() {
     }
   };
 
-  return <main style={{ maxWidth: 420, margin: '10vh auto', padding: '2rem', background: 'var(--bg-primary, #fff)', borderRadius: 12 }}>
-    <h1>Reset your password</h1>
-    <p>Choose a new password for your account.</p>
-    <form onSubmit={(event) => { void submit(event); }}>
-      <label htmlFor="reset-password">New password</label>
-      <input id="reset-password" type="password" autoComplete="new-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
-      <label htmlFor="reset-confirm">Confirm password</label>
-      <input id="reset-confirm" type="password" autoComplete="new-password" required value={confirm} onChange={(event) => setConfirm(event.target.value)} />
-      {error && <p role="alert">{error}</p>}
-      <button type="submit" disabled={loading}>{loading ? 'Saving…' : 'Set new password'}</button>
-    </form>
-  </main>;
+  return (
+    <UIAuthShell
+      title="Reset your password"
+      description="Choose a new password for your account."
+      maxWidth={400}
+    >
+      <form onSubmit={(event) => { void submit(event); }}>
+        <div className={styles.field}>
+          <label htmlFor="reset-password" className={styles.label}>
+            New password
+          </label>
+          <UIInputPassword
+            id="reset-password"
+            autoComplete="new-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </div>
+
+        <div className={styles.field}>
+          <label htmlFor="reset-confirm" className={styles.label}>
+            Confirm password
+          </label>
+          <UIInputPassword
+            id="reset-confirm"
+            autoComplete="new-password"
+            required
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+          />
+        </div>
+
+        {error && (
+          <div className={styles.formError}>
+            <UIAlert variant="error" message={error} showIcon />
+          </div>
+        )}
+
+        <UIButton
+          htmlType="submit"
+          variant="primary"
+          loading={loading}
+          disabled={loading}
+          className={styles.submit}
+        >
+          {loading ? 'Saving…' : 'Set new password'}
+        </UIButton>
+      </form>
+    </UIAuthShell>
+  );
 }

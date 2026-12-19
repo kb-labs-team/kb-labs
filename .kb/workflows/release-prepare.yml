@@ -56,15 +56,24 @@ inputs:
     type: string
     description: >-
       Version bump override — "auto" (default) infers patch/minor/major from
-      conventional commits since the last tag; force "major" for a deliberate
-      breaking release regardless of what commit messages say. This only
-      changes the version number: the compatibility matrix in each release's
-      release-index.json records exact platform/SDK/binary version relations in
-      kb.release-compatibility/2 (tools/kb-create/v2/catalog/catalog.go,
-      CheckCompatibility). The first release flow stamps one lockstep version;
-      the matrix remains the only compatibility gate.
+      conventional commits since the last tag (keeping a committed pre-bump
+      version unchanged); "none" keeps the current version without bumping;
+      force "major" for a deliberate breaking release regardless of what commit
+      messages say. This only changes the version number: the compatibility
+      matrix in each release's release-index.json records exact
+      platform/SDK/binary version relations in kb.release-compatibility/2
+      (tools/kb-create/v2/catalog/catalog.go, CheckCompatibility). The first
+      release flow stamps one lockstep version; the matrix remains the only
+      compatibility gate.
     required: false
     default: auto
+  version:
+    type: string
+    description: >-
+      Optional exact target semver version (e.g. "2.121.0") — mutually
+      exclusive with non-auto bump. Leave empty to let bump decide.
+    required: false
+    default: ''
 phases:
   preview:
     label: Preview
@@ -112,7 +121,27 @@ jobs:
         id: plan
         phase: preview
         timeoutMs: 1200000
-        run: pnpm kb release plan --flow ${{ inputs.flow }} --channel ${{ inputs.channel }} --bump ${{ inputs.bump }}
+        run: |
+          set -e
+          if [ -n "${{ inputs.version }}" ]; then
+            pnpm kb release plan --flow "${{ inputs.flow }}" --channel "${{ inputs.channel }}" --bump "${{ inputs.bump }}" --version "${{ inputs.version }}"
+          else
+            pnpm kb release plan --flow "${{ inputs.flow }}" --channel "${{ inputs.channel }}" --bump "${{ inputs.bump }}"
+          fi
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const planPath = path.resolve(".kb/release/plans/root/current/plan.json");
+            const plan = JSON.parse(fs.readFileSync(planPath, "utf8"));
+            const first = plan.packages && plan.packages[0];
+            const version = (first && first.nextVersion) || "";
+            const bump = (first && first.bump) || "";
+            if (!version) {
+              console.error("Release plan at " + planPath + " contains no packages/version");
+              process.exit(1);
+            }
+            console.log("::kb-output::" + JSON.stringify({ planPath, version, bump }));
+          '
 
       - name: Stage internal deps to Verdaccio
         id: stage
@@ -214,7 +243,13 @@ jobs:
         phase: prepare
         if: ${{ inputs.channel == 'stable' }}
         timeoutMs: 1200000
-        run: pnpm kb release version update --flow ${{ inputs.flow }} --bump ${{ inputs.bump }} --channel ${{ inputs.channel }} --json
+        run: |
+          set -e
+          if [ -n "${{ inputs.version }}" ]; then
+            pnpm kb release version update --flow "${{ inputs.flow }}" --bump "${{ inputs.bump }}" --version "${{ inputs.version }}" --channel "${{ inputs.channel }}" --json
+          else
+            pnpm kb release version update --flow "${{ inputs.flow }}" --bump "${{ inputs.bump }}" --channel "${{ inputs.channel }}" --json
+          fi
 
       - name: Verify release branch before git operations
         id: git-branch
@@ -233,7 +268,13 @@ jobs:
         phase: git
         if: ${{ inputs.channel == 'stable' }}
         timeoutMs: 1200000
-        run: pnpm kb release git commit --flow ${{ inputs.flow }} --bump ${{ inputs.bump }} --channel ${{ inputs.channel }} --json
+        run: |
+          set -e
+          if [ -n "${{ inputs.version }}" ]; then
+            pnpm kb release git commit --flow "${{ inputs.flow }}" --bump "${{ inputs.bump }}" --version "${{ inputs.version }}" --channel "${{ inputs.channel }}" --json
+          else
+            pnpm kb release git commit --flow "${{ inputs.flow }}" --bump "${{ inputs.bump }}" --channel "${{ inputs.channel }}" --json
+          fi
 
       - name: Build immutable candidate in controlled CI
         id: candidate

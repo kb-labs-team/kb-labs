@@ -59,6 +59,7 @@ function classifyFailure(error: unknown, gatewayUrl?: string, platformRoot?: str
       authenticated: false,
       error: createErrorEnvelope('KB_HOST_UNREACHABLE', {
         details: { address: new URL(gatewayUrl).origin, ...(platformRoot ? { platformRoot } : {}) },
+        ...(platformRoot ? { hint: `Run "kb-create start --platform-root ${platformRoot}" and retry the command.` } : {}),
         correlationId: randomUUID(),
       }),
     };

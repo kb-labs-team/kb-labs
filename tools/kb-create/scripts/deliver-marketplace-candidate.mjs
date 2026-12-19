@@ -375,10 +375,24 @@ function readJSON(path, label) {
   catch (error) { throw new Error(`cannot read ${label}: ${error.message}`); }
 }
 
-async function retryRegistryDigest({ registry, packageName, version, fetchImpl, retryDelayMs, maxAttempts }) {
+function isTransientRegistryError(error) {
+  if (error?.retryable === false) return false;
+  if (error?.retryable === true) return true;
+  if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return true;
+  if (error instanceof TypeError) return true;
+  const code = error?.code ?? error?.cause?.code ?? '';
+  if (['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENETUNREACH'].includes(code)) return true;
+  return false;
+}
+
+export async function retryRegistryDigest({ registry, packageName, version, fetchImpl, retryDelayMs, maxAttempts }) {
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const result = await registryDigest({ registry, packageName, version, fetchImpl });
-    if (result) return result;
+    try {
+      const result = await registryDigest({ registry, packageName, version, fetchImpl });
+      if (result) return result;
+    } catch (error) {
+      if (!isTransientRegistryError(error) || attempt + 1 >= maxAttempts) throw error;
+    }
     if (attempt + 1 < maxAttempts) await new Promise(resolve => setTimeout(resolve, retryDelayMs));
   }
   return undefined;
@@ -387,18 +401,24 @@ async function retryRegistryDigest({ registry, packageName, version, fetchImpl, 
 async function registryDigest({ registry, packageName, version, fetchImpl }) {
   const packagePath = packageName.startsWith('@') ? packageName.replace('/', '%2f') : packageName;
   const metadataURL = new URL(`${packagePath}/${encodeURIComponent(version)}`, ensureTrailingSlash(registry.href));
-  const metadataResponse = await fetchImpl(metadataURL);
+  const metadataResponse = await fetchImpl(metadataURL, { signal: AbortSignal.timeout(30_000) });
   if (metadataResponse.status === 404) return undefined;
-  if (!metadataResponse.ok) throw new Error(`Marketplace registry metadata request failed for ${packageName}@${version}: HTTP ${metadataResponse.status}`);
+  if (!metadataResponse.ok) {
+    const retryable = metadataResponse.status === 429 || (metadataResponse.status >= 500 && metadataResponse.status < 600);
+    throw Object.assign(new Error(`Marketplace registry metadata request failed for ${packageName}@${version}: HTTP ${metadataResponse.status}`), { retryable });
+  }
   const metadata = await metadataResponse.json();
   const tarball = metadata?.dist?.tarball;
-  if (typeof tarball !== 'string') throw new Error(`Marketplace registry metadata has no tarball for ${packageName}@${version}`);
+  if (typeof tarball !== 'string') throw Object.assign(new Error(`Marketplace registry metadata has no tarball for ${packageName}@${version}`), { retryable: false });
   const tarballURL = new URL(tarball);
   if (tarballURL.origin !== registry.origin || tarballURL.username || tarballURL.password) {
-    throw new Error(`Marketplace registry tarball URL is outside the configured source for ${packageName}@${version}`);
+    throw Object.assign(new Error(`Marketplace registry tarball URL is outside the configured source for ${packageName}@${version}`), { retryable: false });
   }
-  const bytesResponse = await fetchImpl(tarballURL);
-  if (!bytesResponse.ok) throw new Error(`Marketplace registry tarball fetch failed for ${packageName}@${version}: HTTP ${bytesResponse.status}`);
+  const bytesResponse = await fetchImpl(tarballURL, { signal: AbortSignal.timeout(30_000) });
+  if (!bytesResponse.ok) {
+    const retryable = bytesResponse.status === 429 || (bytesResponse.status >= 500 && bytesResponse.status < 600);
+    throw Object.assign(new Error(`Marketplace registry tarball fetch failed for ${packageName}@${version}: HTTP ${bytesResponse.status}`), { retryable });
+  }
   const bytes = Buffer.from(await bytesResponse.arrayBuffer());
   return {
     sha256: createHash('sha256').update(bytes).digest('hex'),
@@ -444,13 +464,27 @@ function normalizeRegistry(value) {
   return url.href.replace(/\/$/, '');
 }
 
-function publishWithNpm({ tarballPath, packageName, version, registry, tag }) {
-  const result = spawnSync('npm', ['publish', tarballPath, '--registry', registry, '--tag', tag, '--access', 'public'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  if (result.status !== 0) {
-    throw new Error(`npm publish failed for ${packageName}@${version} (exit ${result.status ?? 'unknown'})`);
+function isTransientNpmPublishResult(result) {
+  if (result?.error?.code === 'ETIMEDOUT' || result?.signal === 'SIGTERM' || result?.signal === 'SIGKILL') return true;
+  if (['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENETUNREACH'].includes(result?.error?.code)) return true;
+  const output = `${result?.stderr ?? ''}\n${result?.stdout ?? ''}`;
+  if (/\b(?:E401|E403|E404|E409|EPUBLISHCONFLICT|ENEEDAUTH)\b/i.test(output)) return false;
+  return /\b(?:E429|E500|E502|E503|E504|429|500|502|503|504|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN)\b|too many requests|bad gateway|service unavailable|gateway timeout|socket hang up/i.test(output);
+}
+
+export async function publishWithNpm({ tarballPath, packageName, version, registry, tag, spawnImpl = spawnSync, maxAttempts = 3, retryDelayMs = 2000 }) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const result = spawnImpl('npm', ['publish', tarballPath, '--registry', registry, '--tag', tag, '--access', 'public'], {
+      encoding: 'utf8',
+      timeout: 120_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (result.status === 0 && !result.error) return;
+    if (attempt >= maxAttempts || !isTransientNpmPublishResult(result)) {
+      throw new Error(`npm publish failed for ${packageName}@${version} (exit ${result.status ?? 'unknown'})`);
+    }
+    const delayMs = retryDelayMs * (2 ** (attempt - 1));
+    if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
   }
 }
 

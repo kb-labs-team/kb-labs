@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { execFileSync, spawnSync } from 'node:child_process';
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PassThrough, Readable } from 'node:stream';
+import { encodeEntryKey, STORE_ENTRY_SCHEMA } from '@kb-labs/core-extension-store';
+import { DiagnosticCollector, readMarketplaceLock } from '@kb-labs/core-discovery';
 import type { MarketplaceBootstrapRequest, MarketplaceBootstrapResult } from '@kb-labs/marketplace-contracts';
 import { MarketplaceBootstrapInstallError, MarketplaceInstallRollbackError } from '@kb-labs/marketplace-core';
 import { PackageInstallError } from '@kb-labs/marketplace-npm';
@@ -194,5 +202,116 @@ describe('marketplace-app bootstrap-adapters command', () => {
     expect(exitCode).toBe(1);
     expect(createService).not.toHaveBeenCalled();
     expect(JSON.parse(Buffer.concat(chunks).toString('utf8'))).toMatchObject({ ok: false });
+  });
+
+  // case: S-023.17
+  it('preserves an Extension Store Marketplace plugin through the CLI entrypoint without adding resolvedPath', async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-cli-bootstrap-'));
+    try {
+      const stageRootRaw = path.join(tempRoot, 'stage');
+      await fs.mkdir(stageRootRaw, { recursive: true });
+      const stageRoot = await fs.realpath(stageRootRaw);
+      const kbHome = path.join(tempRoot, 'kb-home');
+      const sourceUrl = 'https://packages.example.test/npm';
+      const pluginId = '@kb-labs/commit';
+      const version = '2.121.0';
+      const manifest = { schema: 'kb.plugin/3', id: pluginId, version };
+      const packageJson = { name: pluginId, version, kb: { manifest: './kb.plugin.json' } };
+
+      const packStage = path.join(tempRoot, 'pack');
+      const pkgDir = path.join(packStage, 'package');
+      await fs.mkdir(pkgDir, { recursive: true });
+      await fs.writeFile(path.join(pkgDir, 'package.json'), JSON.stringify(packageJson));
+      await fs.writeFile(path.join(pkgDir, 'kb.plugin.json'), JSON.stringify(manifest));
+      const archivePath = path.join(tempRoot, 'commit.tgz');
+      execFileSync('tar', ['-czf', archivePath, '-C', packStage, 'package']);
+      const archiveBytes = await fs.readFile(archivePath);
+      const sha256 = crypto.createHash('sha256').update(archiveBytes).digest('hex');
+      const integrity = `sha512-${crypto.createHash('sha512').update(archiveBytes).digest('base64')}`;
+
+      const cachedArtifact = path.join(kbHome, 'store', 'artifacts', 'sha256', `${sha256}.tgz`);
+      await fs.mkdir(path.dirname(cachedArtifact), { recursive: true });
+      await fs.writeFile(cachedArtifact, archiveBytes);
+
+      const entryDir = path.join(kbHome, 'store', 'entries', encodeEntryKey(pluginId, version));
+      const entryPkgDir = path.join(entryDir, 'node_modules', ...pluginId.split('/'));
+      await fs.mkdir(entryPkgDir, { recursive: true });
+      await fs.writeFile(path.join(entryPkgDir, 'package.json'), JSON.stringify(packageJson));
+      await fs.writeFile(path.join(entryPkgDir, 'kb.plugin.json'), JSON.stringify(manifest));
+      await fs.writeFile(path.join(entryDir, 'entry.json'), JSON.stringify({
+        schema: STORE_ENTRY_SCHEMA, name: pluginId, version, kind: 'plugin',
+        integrity, artifactSha256: sha256, manifest, installedAt: '2026-12-18T00:00:00.000Z',
+      }));
+
+      const mutationLockPath = path.join(stageRoot, '.kb', 'v2', 'marketplace.lock.guard');
+      const cacheRoot = path.join(stageRoot, '.kb', 'v2', 'cache');
+      await fs.mkdir(cacheRoot, { recursive: true });
+      const sealedBytes = Buffer.from('sealed-platform-core-fixture');
+      const sealedSha = crypto.createHash('sha256').update(sealedBytes).digest('hex');
+      const sealedArchivePath = path.join(cacheRoot, 'packages', `${sealedSha}.tgz`);
+      await fs.mkdir(path.dirname(sealedArchivePath), { recursive: true });
+      await fs.writeFile(sealedArchivePath, sealedBytes);
+      await fs.writeFile(path.join(stageRoot, 'package.json'), JSON.stringify({ name: 'kb-stage', private: true }));
+      await fs.writeFile(
+        path.join(stageRoot, 'pnpm-workspace.yaml'),
+        `overrides:\n  "@kb-labs/platform-core": file:${sealedArchivePath.split(path.sep).join('/')}\n`,
+      );
+      await fs.writeFile(path.join(stageRoot, '.kb', 'kb.config.json'), JSON.stringify({
+        marketplace: { sources: [{ kind: 'npm', url: sourceUrl }] },
+      }));
+      await fs.writeFile(mutationLockPath, JSON.stringify({
+        schema: 'kb.marketplace.mutation-lock/v1', token: 'cli-bootstrap-token', pid: process.pid,
+      }));
+
+      const cliRequest: MarketplaceBootstrapRequest = {
+        schema: 'kb.marketplace.bootstrap/v1',
+        adapters: [],
+        preservedEntries: [{
+          id: pluginId,
+          kind: 'plugin',
+          entry: {
+            source: 'marketplace',
+            package: pluginId,
+            version,
+            integrity,
+            primaryKind: 'plugin',
+            provides: ['plugin'],
+            enabled: true,
+            marketplaceSource: 'npm',
+            marketplaceSourceUrl: sourceUrl,
+            signatureStatus: 'unsigned',
+            artifactSha256: sha256,
+          },
+        }],
+        sealedArtifacts: [{ package: '@kb-labs/platform-core', version, sha256: sealedSha }],
+        platformRuntimeArtifacts: [],
+        platformRuntimeCacheRoot: cacheRoot,
+        pnpm: {
+          node: '/runtime/node', script: '/runtime/pnpm.cjs', corepackHome: '/runtime/corepack',
+          offline: true, cacheDir: path.join(tempRoot, 'pm-cache'), storeDir: path.join(tempRoot, 'pm-store'),
+        },
+        mutationLock: { path: mutationLockPath, token: 'cli-bootstrap-token' },
+      };
+
+      const binPath = fileURLToPath(new URL('../../dist/bin.js', import.meta.url));
+      const run = spawnSync(process.execPath, [binPath, 'bootstrap-adapters', '--json'], {
+        cwd: stageRoot,
+        input: JSON.stringify(cliRequest),
+        encoding: 'utf8',
+        env: { ...process.env, KB_HOME: kbHome },
+      });
+
+      expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+      const envelope = JSON.parse(run.stdout.trim()) as { ok: boolean; data?: MarketplaceBootstrapResult };
+      expect(envelope.ok).toBe(true);
+      expect(envelope.data?.installed[0]?.resolvedPath).toBeUndefined();
+      const lock = await readMarketplaceLock(stageRoot, new DiagnosticCollector(), 'platform');
+      expect(lock?.plugins[pluginId]).toMatchObject({
+        package: pluginId, version, enabled: true, primaryKind: 'plugin', provides: ['plugin'],
+      });
+      expect((lock?.plugins[pluginId] as { resolvedPath?: string } | undefined)?.resolvedPath).toBeUndefined();
+    } finally {
+      await fs.rm(tempRoot, { recursive: true, force: true });
+    }
   });
 });

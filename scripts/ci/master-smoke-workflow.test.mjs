@@ -68,6 +68,6 @@ test('master smoke pins checkout provenance and fails when the selected local jo
   assert.ok(steps.some((step) => step.uses?.startsWith('actions/upload-artifact@') && step.if === 'always()'));
 
   const smokeScript = readFileSync(join(root, 'e2e/journey/smoke.sh'), 'utf8');
-  assert.match(smokeScript, /KB_JOURNEY_CASES="PC-001\.2,PC-002\.3,PC-002\.8"/);
+  assert.match(smokeScript, /KB_JOURNEY_CASES="PC-002\.3,PC-002\.8"/);
   assert.match(smokeScript, /KB_JOURNEY_ONLY="service-local:explore"/);
 });

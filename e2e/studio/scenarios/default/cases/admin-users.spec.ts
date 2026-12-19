@@ -15,6 +15,21 @@ async function signIn(page: Page, email: string, password: string) {
   await expect(page).toHaveURL(`${GATEWAY}/`)
 }
 
+async function selectRole(page: Page, ariaLabel: string, optionLabel: 'Admin' | 'Member') {
+  await page.locator('.ant-select')
+    .filter({ has: page.getByRole('combobox', { name: ariaLabel }) })
+    .click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content', {
+    hasText: new RegExp(`^${optionLabel}$`),
+  }).click()
+}
+
+function selectedOption(page: Page, ariaLabel: string) {
+  return page.locator('.ant-select')
+    .filter({ has: page.getByRole('combobox', { name: ariaLabel }) })
+    .locator('.ant-select-selection-item')
+}
+
 test('tenant admin manages users, roles, and invites @S-106.1 @S-106.2 @S-106.3 @S-106.4 @S-106.5 @S-106.6 @S-107.1 @S-107.2 @S-107.3 @S-107.4', async ({ page, browser }) => {
   const adminEmail = process.env.KB_STUDIO_ADMIN_EMAIL
   const adminPassword = process.env.KB_STUDIO_ADMIN_PASSWORD
@@ -31,14 +46,16 @@ test('tenant admin manages users, roles, and invites @S-106.1 @S-106.2 @S-106.3 
   await page.getByRole('menuitem', { name: 'Users', exact: true }).click()
   await expect(page).toHaveURL(/\/admin\/users$/)
   await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible()
-  const memberRole = page.getByLabel(`Role for ${memberEmail}`)
-  await expect(memberRole).toHaveValue('member')
+  const memberRoleLabel = `Role for ${memberEmail}`
+  const memberRole = page.getByRole('combobox', { name: memberRoleLabel })
+  await expect(memberRole).toBeVisible()
+  await expect(selectedOption(page, memberRoleLabel)).toHaveText('Member')
 
   await test.step('[S-106.6] change a member role and verify member permissions', async () => {
-    await memberRole.selectOption('admin')
-    await expect(memberRole).toHaveValue('admin')
-    await memberRole.selectOption('member')
-    await expect(memberRole).toHaveValue('member')
+    await selectRole(page, memberRoleLabel, 'Admin')
+    await expect(selectedOption(page, memberRoleLabel)).toHaveText('Admin')
+    await selectRole(page, memberRoleLabel, 'Member')
+    await expect(selectedOption(page, memberRoleLabel)).toHaveText('Member')
 
     const memberContext = await browser.newContext()
     const memberPage = await memberContext.newPage()
@@ -73,7 +90,7 @@ test('tenant admin manages users, roles, and invites @S-106.1 @S-106.2 @S-106.3 
   const inviteEmail = `studio-case-${Date.now()}@example.test`
   await test.step('[S-106.2] invite a member and show pending invite expiry', async () => {
     await page.getByLabel('Invite email').fill(inviteEmail)
-    await page.getByLabel('Invite role').selectOption('member')
+    await selectRole(page, 'Invite role', 'Member')
     await page.getByRole('button', { name: 'Invite' }).click()
     await expect(page.getByText(inviteEmail, { exact: true })).toBeVisible()
     activationUrl = await page.evaluate(() => navigator.clipboard.readText())

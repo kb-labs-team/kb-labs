@@ -24,13 +24,31 @@ def call(cli: str, root: Path, args: list[str], env: dict[str, str], *, failure:
     if failure:
         if result.returncode == 0 or envelope.get("ok") is not False:
             raise ValueError(f"{args[0]} unexpectedly succeeded")
-        details = envelope.get("error", {}).get("details", {})
-        if (details.get("sourceErrorClass") != "ActivityError"
-                or details.get("sourceMessage") not in {
-                    "Activity resource is unavailable.", "Activity is unavailable.",
-                    "Activity operation is not permitted.", "Only the owner may report this operation.",
-                    "Invalid Activity scope.", "Incomplete Activity scope.",
-                }):
+        expected_messages = {
+            "Activity resource is unavailable.", "Activity is unavailable.",
+            "Activity operation is not permitted.", "Only the owner may report this operation.",
+            "Invalid Activity scope.", "Incomplete Activity scope.",
+        }
+        expected_codes = {
+            "NOT_FOUND", "FORBIDDEN", "INVALID_INPUT", "UNAVAILABLE",
+            "KB_ACTIVITY_NOT_FOUND", "KB_ACTIVITY_FORBIDDEN",
+            "KB_ACTIVITY_INVALID_INPUT", "KB_ACTIVITY_UNAVAILABLE",
+        }
+        error_payload = envelope.get("error", {})
+        if not isinstance(error_payload, dict):
+            error_payload = {}
+        details = error_payload.get("details", {})
+        if not isinstance(details, dict):
+            details = {}
+        direct_match = (
+            error_payload.get("code") in expected_codes
+            and error_payload.get("message") in expected_messages
+        )
+        legacy_match = (
+            details.get("sourceErrorClass") == "ActivityError"
+            and details.get("sourceMessage") in expected_messages
+        )
+        if not direct_match and not legacy_match:
             raise ValueError(f"{' '.join(args[:3])} failed for an unexpected reason: {envelope}")
         return envelope
     if result.returncode:
@@ -267,7 +285,13 @@ jobs:
         if detail["status"] != "success":
             return "Activity plugin workflow failed: " + json.dumps(detail)
         steps = [step for job in detail["jobs"] for step in job["steps"]]
-        step_id = next(step["activityId"] for step in steps if step["id"] == "publish")
+        publish_step = next(
+            (step for step in steps if step.get("id") == "publish" or step.get("name") == "Publish Activity"),
+            None,
+        )
+        step_id = publish_step.get("activityId") if isinstance(publish_step, dict) else None
+        if not step_id:
+            return "Activity workflow publish step missing activityId"
         records = call(cli, project, ["activity", "snapshot", "--input", json.dumps({
             "view": "live", "filters": {"source": "@kb-labs/e2e-activity-publisher"}, "pageSize": 200,
         })], env)["records"]

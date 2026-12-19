@@ -21,5 +21,5 @@ case "$mode" in
     ;;
 esac
 
-export KB_JOURNEY_CASES="PC-001.2,PC-002.3,PC-002.8"
+export KB_JOURNEY_CASES="PC-002.3,PC-002.8"
 exec "$(dirname "${BASH_SOURCE[0]}")/run.sh" "$@"

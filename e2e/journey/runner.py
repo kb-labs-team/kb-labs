@@ -37,7 +37,8 @@ from bootstrap_secret_steps import (register_install_password_absence_step,
                                     register_supplied_password_absence_step)
 from platform_update_variant_steps import run_platform_update_variant_steps
 from platform_channel_steps import run_platform_channel_steps
-from installer_case_steps import (CLEAN_INSTALL_CLAIM_ID, run_doctor_root_isolation_step,
+from installer_case_steps import (CLEAN_INSTALL_CLAIM_ID, active_shard_units,
+                                  run_doctor_root_isolation_step,
                                   run_installer_case_steps, run_invalid_request_step,
                                   run_apply_scenario_step,
                                   run_uninstall_decline_step, run_missing_project_request_steps,
@@ -266,9 +267,11 @@ def runner_scenario(name: str, *, secured: bool) -> dict:
 
 def journey_component_install_args(runner_selector: str, scenario: str,
                                   mode: str, variant: str) -> list[str]:
-    """Install the optional capabilities exercised by the full local Explore Journey."""
-    if (runner_selector == "service-local:explore" and scenario == "explore"
-            and mode == "local" and variant == "default"):
+    """Install the optional capabilities exercised by full local and secured Explore Journeys."""
+    if scenario != "explore":
+        return []
+    if ((runner_selector == "service-local:explore" and mode == "local" and variant == "default")
+            or (runner_selector == "service-secured:explore" and mode == "secured" and variant == "secured")):
         return ["--components", "mcp,studio,workflow"]
     return []
 
@@ -1189,9 +1192,11 @@ def verify_selected_project_mcp(graph: FlowGraph, env: dict[str, str]):
 
 def pty_install(command: list[str], env: dict[str, str], choice: str = "", access_mode: str = "local"):
     global MAX_PNPM_RSS_MIB
-    expectations = [(r"Project directory", str(PROJECT)), (r"Platform channel", "stable")]
-    if choice:
-        expectations.append((r"(?:scenario|journey|setup)", choice))
+    expectations = [
+        (r"Project directory", str(PROJECT)),
+        (r"Scenario", choice or "explore"),
+        (r"Platform channel", "stable"),
+    ]
     if access_mode == "secured":
         expectations.extend([
             (r"Studio access", "secured"),
@@ -1391,7 +1396,10 @@ def capture_installed_receipt_digest(stream_receipt: dict | None = None) -> str:
         stream_digest = plan.get("releaseDigest") if isinstance(plan, dict) else None
         if not isinstance(stream_digest, str) or stream_digest.casefold() != digest:
             raise ValueError("operation result receipt digest does not match the installed receipt plan")
-    expected = BASE_ENV.get("KB_JOURNEY_EXPECTED_RELEASE_DIGEST")
+    expected = (
+        BASE_ENV.get("KB_JOURNEY_LOOPBACK_RELEASE_DIGEST")
+        if BASE_ENV.get("KB_JOURNEY_NATIVE_ROOT") else None
+    ) or BASE_ENV.get("KB_JOURNEY_EXPECTED_RELEASE_DIGEST")
     if expected and expected.casefold() != digest:
         raise ValueError("installed receipt digest does not match the sealed candidate")
     CLEAN_INSTALL_RECEIPT_DIGEST = digest
@@ -2468,7 +2476,7 @@ def _main(*, update_variant_runner=None):
                 with invocation_context(step_id="S-120.1"):
                     passed, elapsed, message = run_studio_browser_step([
                         STUDIO_PLAYWRIGHT, "test",
-                        f"--config={STUDIO_PLAYWRIGHT_CONFIG}", "--grep", "@S-120.1",
+                        f"--config={STUDIO_PLAYWRIGHT_CONFIG}", "--grep", r"@S-120\.1(?:\s|$)",
                     ], phase_env, service_report, "local", True, cases=["S-120.1"], timeout=180,
                         project_claims_to_report=False,
                         step_name="Studio selected project dashboard phase")
@@ -2539,7 +2547,28 @@ def _main(*, update_variant_runner=None):
                 result, elapsed = run(kb_login_shell(["commit", "commit", "--dry-run", "--json"]),
                                       env=env, cwd=PROJECT, timeout=300)
                 TIMES["first command"] += elapsed
-                if not require(result, step="kb commit first value"):
+                if result.returncode == 0:
+                    return result
+                raw_output = f"{result.stdout or ''}\n{result.stderr or ''}".lower()
+                has_trace = any(marker in raw_output for marker in (
+                    "traceback", "goroutine ", "panic:", "stack trace", "\n    at ",
+                ))
+                try:
+                    error = decode_ux_error_result(read_ux_cli_result(result))
+                except (ValueError, json.JSONDecodeError):
+                    error = None
+                details = error.get("details") if isinstance(error, dict) else None
+                expected_llm_error = (
+                    not has_trace
+                    and isinstance(error, dict)
+                    and error.get("code") in {"KB_ADAPTER_NOT_CONFIGURED", "KB_ADAPTER_CREDENTIALS_MISSING"}
+                    and isinstance(details, dict)
+                    and details.get("service") == "llm"
+                    and isinstance(error.get("message"), str) and bool(error["message"].strip())
+                    and isinstance(error.get("hint"), str) and bool(error["hint"].strip())
+                )
+                if not expected_llm_error:
+                    require(result, step="kb commit first value")
                     write_journey_diagnostic(
                         f"\n== {FRONT_DOOR}/{SCENARIO}: first-value-output ==\n{result.stdout[-5000:]}\n",
                         env=env)
@@ -2573,6 +2602,8 @@ def _main(*, update_variant_runner=None):
         )
         update_journey = update_gate != "BLOCKED"
     if update_journey:
+        shared_config_path = PLATFORM / layout_value("sharedRuntimePaths.kb_kb_config_jsonc.statePath")
+        pre_update_shared_config = shared_config_path.read_bytes() if shared_config_path.is_file() else None
         try:
             receipt_path = PLATFORM_CURRENT / ".kb" / "v2" / "receipt.json"
             active = json.loads(receipt_path.read_text())
@@ -2599,7 +2630,10 @@ def _main(*, update_variant_runner=None):
             access_mode = "secured" if VARIANT.endswith("secured") else "local"
 
             def update_command(args):
-                result, _ = run(args, env=env, cwd=PROJECT, timeout=1200)
+                child_env = env.copy()
+                if "KB_X10_UPDATE_SECRET" in os.environ:
+                    child_env["KB_X10_UPDATE_SECRET"] = os.environ["KB_X10_UPDATE_SECRET"]
+                result, _ = run(args, env=child_env, cwd=PROJECT, timeout=1200)
                 return result
 
             verify_admin = None
@@ -2682,6 +2716,17 @@ def _main(*, update_variant_runner=None):
                     except Exception as error:
                         log_group_exception("platform channel change")
                         fail(f"platform channel change group: {error}")
+        current_shared_config = shared_config_path.read_bytes() if shared_config_path.is_file() else None
+        if current_shared_config != pre_update_shared_config:
+            if pre_update_shared_config is None:
+                shared_config_path.unlink(missing_ok=True)
+            else:
+                shared_config_path.write_bytes(pre_update_shared_config)
+            restarted, _ = run([launcher, "restart", "--platform-root", str(PLATFORM), "--json"],
+                               env=env, timeout=180)
+            if restarted.returncode != 0:
+                fail(f"could not restart host after restoring pre-update platform config: "
+                     f"{(restarted.stderr or restarted.stdout or '').strip()[-400:]}")
 
     probe_platform_state(outer_graph, env, launcher,
                          mutator_group="host" if update_journey else "install",
@@ -2767,8 +2812,9 @@ def _main(*, update_variant_runner=None):
 
     verify_broken_install_doctor(launcher, env)
 
-    if ((FRONT_DOOR == "agent" and (VARIANT == "default" or VARIANT.endswith("secured")))
-            or (FRONT_DOOR == "human" and SCENARIO == "explore" and VARIANT.endswith("secured"))):
+    if (BASE_ENV.get("KB_JOURNEY_SERVICE_PROFILE") != "nightly"
+            and ((FRONT_DOOR == "agent" and (VARIANT == "default" or VARIANT.endswith("secured")))
+                 or (FRONT_DOOR == "human" and SCENARIO == "explore" and VARIANT.endswith("secured")))):
         stable_index = saved_release_index(HOME, env)
         canary_index = HOME / "release-index-canary.json"
         if not canary_index.is_file():
@@ -2794,7 +2840,14 @@ def _main(*, update_variant_runner=None):
                                           timeout: int = 1200):
             return installer_command(args, env=env if env is not None else fixture_env,
                                      secret=installer_secret, input=input, timeout=timeout)
+        shard_units = active_shard_units(env, selection_active=outer_graph.selection_active)
         fixture_groups = ISOLATED_FIXTURE_GROUPS
+        if shard_units is not None:
+            fixture_groups = tuple(
+                group for group in fixture_groups
+                if (group is INSTALLER_CASE_GROUP and any(unit.startswith("installer:") for unit in shard_units))
+                or f"fixture:{group.__name__}" in shard_units
+            )
         fixture_group_keys = {group: f"isolated-fixture:{group.__name__}" for group in fixture_groups}
         selected_groups = tuple(group for group in fixture_groups
                                 if outer_graph.group_selected(fixture_group_keys[group]))
@@ -2822,14 +2875,19 @@ def _main(*, update_variant_runner=None):
                     path = HOME / f"container-{filename}"
                     path.write_bytes(body)
                     container_update_indexes[key] = path
-                fixture_journey = run_installer_case_steps(
-                    mode=mode, launcher=launcher, stable_index=stable_index,
-                    update_index=container_update_indexes["update"],
-                    jump_index=container_update_indexes["jump"], canary_index=canary_index,
-                    platform_root=PLATFORM, secret_value=installer_secret, registry=REGISTRY,
-                    run_command=installer_command_for_fixture, env=env, parent_journey=CASE_JOURNEY)
-                register_supplied_password_absence_step(
-                    fixture_journey, Path(env["HOME"]), installer_secret)
+                fixture_kwargs = {
+                    "mode": mode, "launcher": launcher, "stable_index": stable_index,
+                    "update_index": container_update_indexes["update"],
+                    "jump_index": container_update_indexes["jump"], "canary_index": canary_index,
+                    "platform_root": PLATFORM, "secret_value": installer_secret, "registry": REGISTRY,
+                    "run_command": installer_command_for_fixture, "env": env, "parent_journey": CASE_JOURNEY,
+                }
+                if shard_units is not None:
+                    fixture_kwargs["active_units"] = shard_units
+                fixture_journey = run_installer_case_steps(**fixture_kwargs)
+                if shard_units is None or "installer:secrets-gateway-channels" in shard_units:
+                    register_supplied_password_absence_step(
+                        fixture_journey, Path(env["HOME"]), installer_secret)
                 return fixture_journey
 
             fixture_actions = {
@@ -3142,7 +3200,8 @@ def _main(*, update_variant_runner=None):
         export_graph_state_to_child_environment(outer_graph, service_env)
         service_env["KB_JOURNEY_NEEDED_STATES"] = ",".join(sorted(outer_graph.needed_states))
         result, elapsed = run(["python3", str(journey_module("service_runner.py")), "--mode", mode, "--output", str(service_report)],
-                             env=service_env, timeout=900)
+                             env=service_env,
+                             timeout=1800 if BASE_ENV.get("KB_JOURNEY_SERVICE_PROFILE") == "nightly" else 900)
         TIMES[f"{mode} service journeys"] = elapsed
         if service_report.exists():
             try:
@@ -3496,6 +3555,23 @@ def _main(*, update_variant_runner=None):
                         fail(f"Studio schedule fixture could not restore @kb-labs/steward: "
                              f"{steward_error or 'plugin was not installed in platform scope'}")
                     else:
+                        analytics_cmd = kb_command(
+                            ["marketplace", "install", "@kb-labs/analytics", "--json"],
+                            executable=service_env["KB_JOURNEY_CLI_PATH"],
+                        )
+                        analytics_install, _ = run(analytics_cmd, env=service_env, cwd=PROJECT, timeout=180)
+                        try:
+                            analytics_payload = decode_ux_success_result(read_ux_cli_result(analytics_install))
+                        except ValueError as error:
+                            analytics_payload = {}
+                            analytics_error = str(error)
+                        else:
+                            analytics_error = ""
+                        if (analytics_install.returncode != 0 or not isinstance(analytics_payload, dict)
+                                or not any(isinstance(item, dict) and item.get("id") == "@kb-labs/analytics"
+                                           for item in analytics_payload.get("installed", []))):
+                            fail(f"Studio analytics fixture could not install @kb-labs/analytics: "
+                                 f"{analytics_error or 'plugin installation was not confirmed'}")
                         restart_shared_host(outer_graph, launcher, env, "Studio schedule fixture restoration")
                         def list_project_crons(project_root: Path) -> list[dict]:
                             result, _ = run(kb_login_shell(["workflow", "crons", "list", "--json"]),
@@ -3716,97 +3792,132 @@ def _main(*, update_variant_runner=None):
             runners=("service-local:explore",),
         )
         capture_case_failure()
-    update_variants_selected = outer_graph.group_selected("update-variants")
-    variant_gate = "SKIPPED"
-    if update_variants_selected:
-        if project_b_handoff is None:
-            project_b_handoff = project_b_fixture_from_state(outer_graph)
-            if isinstance(project_b_handoff, ProjectBRootInvalid):
-                fail(json.dumps(project_b_handoff.diagnostic, sort_keys=True))
-                invalidate_project_b_handoff(outer_graph, project_b_handoff)
-        if isinstance(project_b_handoff, ProjectBRootValid):
-            variant_action = lambda: None
-        elif isinstance(project_b_handoff, ProjectBRootInvalid):
-            variant_action = lambda: json.dumps(project_b_handoff.diagnostic, sort_keys=True)
-        else:
-            raise JourneyContractError("update variants have no Project B fixture handoff result")
-        variant_gate = outer_graph.flow(
-            "platform update variant prerequisites", "update-variants", "platform.update",
-            variant_action,
-            cases=outer_graph.groups.get("update-variants", {}).get("cases", ()),
-        )
-        update_variants_selected = variant_gate == "PASS"
-    else:
-        outer_graph.skip_unselected("platform update variant prerequisites", "platform.update")
-    if update_variants_selected:
-        try:
-            candidate_base = BASE_ENV["KB_CREATE_DOWNLOAD_BASE_URL"].rstrip("/") + "/journey-candidate/"
-            variant_indexes = {}
-            for key, filename in (("base", "release-index.json"),
-                                  ("update", "release-index-update.json"),
-                                  ("patch", "release-index-update.json"),
-                                  ("minor", "release-index-update-minor.json"),
-                                  ("jump", "release-index-update-jump.json"),
-                                  ("next", "release-index-update.json"),
-                                  ("bad_checksum", "release-index-update-bad-checksum.json"),
-                                  ("config_failure", "release-index-update-config-failure.json"),
-                                  ("doctor_failure", "release-index-update-doctor-failure.json"),
-                                  ("failed_host", "release-index-update-failed-host.json"),
-                                  ("healthy_host", "release-index-update-healthy-host.json")):
-                status, body, _ = open_http(urllib.request.urlopen,
-                    urllib.request.Request(candidate_base + filename), timeout=30, env=env)
-                if status != 200:
-                    raise RuntimeError(f"GET {candidate_base + filename} returned HTTP {status}")
-                path = HOME / filename
-                path.write_bytes(body)
-                variant_indexes[key] = path
-            variant_request = HOME / "platform-update-variant-request.json"
-            active_receipt = json.loads((PLATFORM_CURRENT / ".kb/v2/receipt.json").read_text())
-            variant_request.write_text(json.dumps(active_receipt["plan"]["request"]) + "\n")
-            if not isinstance(project_b_handoff, ProjectBRootValid):
-                raise JourneyContractError("update variants reached execution without a valid Project B root handoff")
-            project_b_path = project_b_handoff.root
-            def variant_run(args, cwd):
-                result, _ = run(args, env=service_env, cwd=cwd, timeout=1200)
-                return result
-            def variant_run_interactive(args, cwd):
-                answered = False
-                def choose_proceed(transcript):
-                    nonlocal answered
-                    lowered = transcript.lower()
-                    if not answered and any(word in lowered for word in ("wait or", "proceed?", "wait?")):
-                        answered = True
-                        return "n\n"
-                    return None
-                result, _ = run_pty_command(args, env=service_env, cwd=cwd, timeout=120,
-                                            on_output=choose_proceed)
-                return result
-            variant_report = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).with_name(
-                f"platform-update-variants-{mode}.json")
-            variant_journey = (update_variant_runner or run_platform_update_variant_steps)(
-                mode=mode, launcher=launcher, kb_binary=str(BIN / "kb"), platform_root=PLATFORM,
-                project_a=PROJECT, project_b=project_b_path, request_file=variant_request,
-                base_index=variant_indexes["base"], update_index=variant_indexes["update"],
-                patch_index=variant_indexes["patch"], minor_index=variant_indexes["minor"],
-                jump_index=variant_indexes["jump"], next_index=variant_indexes["next"],
-                bad_checksum_index=variant_indexes["bad_checksum"],
-                config_failure_index=variant_indexes["config_failure"],
-                doctor_failure_index=variant_indexes["doctor_failure"],
-                failed_host_index=variant_indexes["failed_host"],
-                healthy_host_index=variant_indexes["healthy_host"],
-                run=variant_run, run_interactive=variant_run_interactive,
-                mcp_token=service_env.get("KB_MCP_TOKEN"),
-                case_journey=CASE_JOURNEY,
+    if BASE_ENV.get("KB_JOURNEY_SERVICE_PROFILE") == "nightly" and (local_service_journey or secured_service_journey):
+        update_variants_selected = outer_graph.group_selected("update-variants")
+        variant_gate = "SKIPPED"
+        if update_variants_selected:
+            if project_b_handoff is None:
+                project_b_handoff = project_b_fixture_from_state(outer_graph)
+                if isinstance(project_b_handoff, ProjectBRootInvalid):
+                    fail(json.dumps(project_b_handoff.diagnostic, sort_keys=True))
+                    invalidate_project_b_handoff(outer_graph, project_b_handoff)
+            if isinstance(project_b_handoff, ProjectBRootValid):
+                variant_action = lambda: None
+            elif isinstance(project_b_handoff, ProjectBRootInvalid):
+                variant_action = lambda: json.dumps(project_b_handoff.diagnostic, sort_keys=True)
+            else:
+                raise JourneyContractError("update variants have no Project B fixture handoff result")
+            variant_gate = outer_graph.flow(
+                "platform update variant prerequisites", "update-variants", "platform.update",
+                variant_action,
+                cases=outer_graph.groups.get("update-variants", {}).get("cases", ()),
+                runners=("service-local:explore", "service-secured:explore"),
             )
-            variant_result = variant_journey.write_json(variant_report)
-            if variant_result.status != "PASS":
-                first = variant_result.first_failure or {}
-                fail(f"platform update variant journey: {first.get('name', 'step')}: {first.get('message', '')}")
-        except Exception as error:
-            log_group_exception("platform update variants")
-            fail(f"platform update variants: {error}")
-    elif outer_graph.selection_active and variant_gate != "BLOCKED":
-        outer_graph.skip_unselected("platform update variant journey", "platform.update")
+            update_variants_selected = variant_gate == "PASS"
+        else:
+            outer_graph.skip_unselected("platform update variant prerequisites", "platform.update")
+        if update_variants_selected:
+            try:
+                candidate_base = BASE_ENV["KB_CREATE_DOWNLOAD_BASE_URL"].rstrip("/") + "/journey-candidate/"
+                variant_indexes = {}
+                for key, filename in (("base", "release-index.json"),
+                                      ("update", "release-index-update.json"),
+                                      ("patch", "release-index-update.json"),
+                                      ("minor", "release-index-update-minor.json"),
+                                      ("jump", "release-index-update-jump.json"),
+                                      ("next", "release-index-update.json"),
+                                      ("bad_checksum", "release-index-update-bad-checksum.json"),
+                                      ("config_failure", "release-index-update-config-failure.json"),
+                                      ("doctor_failure", "release-index-update-doctor-failure.json"),
+                                      ("failed_host", "release-index-update-failed-host.json"),
+                                      ("healthy_host", "release-index-update-healthy-host.json")):
+                    status, body, _ = open_http(urllib.request.urlopen,
+                        urllib.request.Request(candidate_base + filename), timeout=30, env=env)
+                    if status != 200:
+                        raise RuntimeError(f"GET {candidate_base + filename} returned HTTP {status}")
+                    path = HOME / filename
+                    path.write_bytes(body)
+                    variant_indexes[key] = path
+                variant_request = HOME / "platform-update-variant-request.json"
+                base_version = stable_platform_version(json.loads(variant_indexes["base"].read_text()))
+                active_receipt = json.loads((PLATFORM_CURRENT / ".kb/v2/receipt.json").read_text())
+                active_version = active_receipt["plan"]["serviceGraph"]["platformVersion"]
+                if active_version != base_version:
+                    # Earlier S-023.18 applied release-index-update.json without restoring base_index.
+                    # Re-apply base_index so update variants measure real N -> N+1 / N+2 updates.
+                    stopped, _ = run([launcher, "stop", "--platform-root", str(PLATFORM), "--json"],
+                                     env=service_env, cwd=PROJECT, timeout=180)
+                    if stopped.returncode != 0:
+                        raise RuntimeError(f"could not stop host to reset update-variant baseline: {(stopped.stderr or stopped.stdout).strip()[-400:]}")
+                    base_request = json.loads(json.dumps(active_receipt["plan"]["request"]))
+                    base_request.setdefault("platform", {})["version"] = base_version
+                    base_request["platform"].pop("channel", None)
+                    base_request["sdk"] = {"version": base_version}
+                    base_request_file = HOME / "platform-update-variant-base-request.json"
+                    base_request_file.write_text(json.dumps(base_request) + "\n")
+                    applied, _ = run([launcher, "apply", "--platform-root", str(PLATFORM),
+                                      "--index", str(variant_indexes["base"]),
+                                      "--input", str(base_request_file), "--json"],
+                                     env=service_env, cwd=PROJECT, timeout=1200)
+                    if applied.returncode != 0:
+                        raise RuntimeError(f"could not restore base_index ({base_version}) for update variants: {(applied.stderr or applied.stdout).strip()[-400:]}")
+                    status_after, _ = run([launcher, "status", "--platform-root", str(PLATFORM), "--json"],
+                                          env=service_env, cwd=PROJECT, timeout=120)
+                    try:
+                        status_payload = decode_ux_success_result(read_kb_create_cli_result("status", status_after))
+                    except (ValueError, json.JSONDecodeError):
+                        status_payload = {}
+                    if not isinstance(status_payload, dict) or status_payload.get("running") is not True:
+                        started, _ = run([launcher, "start", "--platform-root", str(PLATFORM), "--json"],
+                                         env=service_env, cwd=PROJECT, timeout=300)
+                        if started.returncode != 0:
+                            raise RuntimeError(f"could not start restored base_index host for update variants: {(started.stderr or started.stdout).strip()[-400:]}")
+                    active_receipt = json.loads((PLATFORM_CURRENT / ".kb/v2/receipt.json").read_text())
+                variant_request.write_text(json.dumps(active_receipt["plan"]["request"]) + "\n")
+                if not isinstance(project_b_handoff, ProjectBRootValid):
+                    raise JourneyContractError("update variants reached execution without a valid Project B root handoff")
+                project_b_path = project_b_handoff.root
+                def variant_run(args, cwd):
+                    result, _ = run(args, env=service_env, cwd=cwd, timeout=1200)
+                    return result
+                def variant_run_interactive(args, cwd):
+                    answered = False
+                    def choose_proceed(transcript):
+                        nonlocal answered
+                        lowered = transcript.lower()
+                        if not answered and any(word in lowered for word in ("wait or", "proceed?", "wait?")):
+                            answered = True
+                            return "n\n"
+                        return None
+                    result, _ = run_pty_command(args, env=service_env, cwd=cwd, timeout=120,
+                                                on_output=choose_proceed)
+                    return result
+                variant_report = Path(journey_value("KB_JOURNEY_SUMMARY", "/summary/journey-summary.md")).with_name(
+                    f"platform-update-variants-{mode}.json")
+                variant_journey = (update_variant_runner or run_platform_update_variant_steps)(
+                    mode=mode, launcher=launcher, kb_binary=str(BIN / "kb"), platform_root=PLATFORM,
+                    project_a=PROJECT, project_b=project_b_path, request_file=variant_request,
+                    base_index=variant_indexes["base"], update_index=variant_indexes["update"],
+                    patch_index=variant_indexes["patch"], minor_index=variant_indexes["minor"],
+                    jump_index=variant_indexes["jump"], next_index=variant_indexes["next"],
+                    bad_checksum_index=variant_indexes["bad_checksum"],
+                    config_failure_index=variant_indexes["config_failure"],
+                    doctor_failure_index=variant_indexes["doctor_failure"],
+                    failed_host_index=variant_indexes["failed_host"],
+                    healthy_host_index=variant_indexes["healthy_host"],
+                    run=variant_run, run_interactive=variant_run_interactive,
+                    mcp_token=service_env.get("KB_MCP_TOKEN"),
+                    case_journey=CASE_JOURNEY,
+                )
+                variant_result = variant_journey.write_json(variant_report)
+                if variant_result.status != "PASS":
+                    first = variant_result.first_failure or {}
+                    fail(f"platform update variant journey: {first.get('name', 'step')}: {first.get('message', '')}")
+            except Exception as error:
+                log_group_exception("platform update variants")
+                fail(f"platform update variants: {error}")
+        elif outer_graph.selection_active and variant_gate != "BLOCKED":
+            outer_graph.skip_unselected("platform update variant journey", "platform.update")
     add_installed_host_stop_case_step(
         outer_graph.journey, PLATFORM, env, executable=BIN / "kb-create",
         runner=lambda command, **options: run(

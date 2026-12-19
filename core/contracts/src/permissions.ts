@@ -30,6 +30,7 @@ export const PERMISSIONS = Object.freeze({
   /** Register a new machine client (host). Replaces the old public `/auth/register`. */
   MACHINE_REGISTER: 'machine:register',
   ANALYTICS_READ: 'analytics:read',
+  ANALYTICS_PAYLOAD: 'analytics:payload',
   ACTIVITY_READ: 'activity:read',
   ACTIVITY_PUBLISH: 'activity:publish',
   ACTIVITY_UPDATE: 'activity:update',

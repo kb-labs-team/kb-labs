@@ -8,6 +8,7 @@ import type { InstalledPackage, ResolvedPackage } from '@kb-labs/marketplace-con
 import type { MarketplaceAdapterEntry, MarketplaceEntry } from '@kb-labs/plugin-contracts';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { toErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
+import { createExtensionStore, encodeEntryKey, STORE_ENTRY_SCHEMA } from '@kb-labs/core-extension-store';
 import { createInstallOwnedRelativePath, DiagnosticCollector, isUserOwnedLinkPath, readMarketplaceLock } from '@kb-labs/core-discovery';
 import { MarketplaceBootstrapInstallError, MarketplaceInstallRollbackError, MarketplaceService } from '../marketplace-service.js';
 
@@ -594,5 +595,86 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     expect(source.installed).toEqual([pin.package]);
     expect(source.rolledBack).toEqual([pin.package]);
     expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
+  });
+
+  // case: S-023.17
+  it('preserves an Extension Store Marketplace plugin without writing resolvedPath into the staged lock', async () => {
+    const plugin = { id: '@kb-labs/commit', package: '@vendor/commit-entry', version: '2.119.0', sha256, integrity, kind: 'plugin' as const };
+    const { source, root } = await createService([plugin]);
+    const kbHome = path.join(root, 'kb-home');
+    const entryDir = path.join(kbHome, 'store', 'entries', encodeEntryKey(plugin.package, plugin.version));
+    const entryPkgRoot = path.join(entryDir, 'node_modules', ...plugin.package.split('/'));
+    await fs.mkdir(entryPkgRoot, { recursive: true });
+    await fs.writeFile(path.join(entryPkgRoot, 'package.json'), JSON.stringify({
+      name: plugin.package, version: plugin.version, kb: { manifest: './kb.plugin.json' },
+    }));
+    await fs.writeFile(path.join(entryPkgRoot, 'kb.plugin.json'), JSON.stringify({
+      schema: 'kb.plugin/3', id: plugin.id, version: plugin.version,
+    }));
+    await fs.writeFile(path.join(entryDir, 'entry.json'), JSON.stringify({
+      schema: STORE_ENTRY_SCHEMA, name: plugin.package, version: plugin.version, kind: 'plugin',
+      integrity: plugin.integrity, artifactSha256: plugin.sha256,
+      manifest: { schema: 'kb.plugin/3', id: plugin.id, version: plugin.version },
+      installedAt: '2026-12-18T00:00:00.000Z',
+    }));
+
+    const installer = { install: vi.fn().mockRejectedValue(new Error('preserved Extension Store plugin must not invoke installer')) };
+    const service = new MarketplaceService({
+      platformRoot: root,
+      sources: [source],
+      extensionStore: createExtensionStore({ root: kbHome, installer }),
+      logger: new NoOpLogger(),
+      resolveSelectedAdapterSlot: async () => null,
+    });
+    const base = request([]);
+    const result = await service.bootstrapAdapters({
+      ...base,
+      pnpm: { ...base.pnpm, offline: true },
+      preservedEntries: [{
+        id: plugin.id,
+        kind: 'plugin',
+        entry: {
+          source: 'marketplace', package: plugin.package, version: plugin.version, integrity: plugin.integrity,
+          primaryKind: 'plugin', provides: ['plugin'], enabled: true,
+          marketplaceSource: 'npm', marketplaceSourceUrl: sourceUrl, signatureStatus: 'unsigned', artifactSha256: plugin.sha256,
+        } as MarketplaceEntry,
+      }],
+    });
+
+    expect(installer.install).not.toHaveBeenCalled();
+    expect(source.installed).toEqual([]);
+    expect(result.installed[0]).toMatchObject({ id: plugin.id, kind: 'plugin', package: plugin.package });
+    expect(result.installed[0]?.resolvedPath).toBeUndefined();
+    const lock = await readMarketplaceLock(root, new DiagnosticCollector(), 'platform');
+    expect(lock?.plugins[plugin.id]).toMatchObject({
+      package: plugin.package, version: plugin.version, enabled: true, primaryKind: 'plugin', provides: ['plugin'],
+    });
+    expect((lock?.plugins[plugin.id] as { resolvedPath?: string } | undefined)?.resolvedPath).toBeUndefined();
+  });
+
+  it('uses installBatch once when multiple adapters share a source implementing installBatch', async () => {
+    const pinA = { id: 'adapter-a', package: '@kb-labs/adapters-a', version: '2.120.1', sha256, integrity };
+    const pinB = { id: 'adapter-b', package: '@kb-labs/adapters-b', version: '2.120.1', sha256, integrity };
+    const { service, source, root } = await createService([pinA, pinB]);
+    const installBatch = vi.fn(async (items: Array<{ pkg: ResolvedPackage; sha256: string }>) => {
+      return items.map(item => ({
+        id: item.pkg.id,
+        version: item.pkg.version,
+        packageRoot: path.join(root, 'source-packages', item.pkg.id),
+        integrity: item.pkg.integrity,
+        artifactSha256: item.sha256,
+      }));
+    });
+    (source as MarketplaceSource).installBatch = installBatch;
+
+    const result = await service.bootstrapAdapters(request([pinA, pinB]));
+
+    expect(installBatch).toHaveBeenCalledTimes(1);
+    expect(installBatch.mock.calls[0]?.[0].map(item => item.pkg.id)).toEqual([pinA.package, pinB.package]);
+    expect(source.installed).toEqual([]);
+    expect(result.installed.map(item => item.id)).toEqual([pinA.id, pinB.id]);
+    expect(source.committed).toEqual([pinA.package, pinB.package]);
+    const lock = await readMarketplaceLock(root, new DiagnosticCollector(), 'platform');
+    expect(Object.keys(lock?.adapters ?? {}).sort()).toEqual([pinA.id, pinB.id]);
   });
 });

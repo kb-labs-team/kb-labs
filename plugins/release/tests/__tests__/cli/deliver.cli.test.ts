@@ -267,7 +267,17 @@ describe('release:deliver candidate bundle', () => {
   });
 
   // case: S-284.2
-  it('refuses an immutable version that the registry already contains', async () => {
+  it('refuses an immutable version that the registry already contains with different bytes', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith(`/${packageVersion}`)) {
+        return new Response(JSON.stringify({ dist: { tarball: `${registry}/tarballs/${tarball}` } }), { status: 200 });
+      }
+      if (url.endsWith(`/tarballs/${tarball}`)) {
+        return new Response('different bytes from candidate', { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    });
     publishPackagesProgrammatic.mockResolvedValueOnce({
       results: [{ name: packageName, version: packageVersion, success: true, alreadyPublished: true }],
       published: [],
@@ -279,19 +289,104 @@ describe('release:deliver candidate bundle', () => {
     const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui, cwd: root });
 
-    const result = await deliverCommand.execute(ctx as never, mockCLIInput({ flags: {
-      flow: 'platform',
-      'bundle-dir': 'bundle',
-      'expected-digest': trusted.expectedDigest,
-      'candidate-id': trusted.candidateId,
-      commit: trusted.commit,
-      version: trusted.version,
-      target: 'local',
-      json: true,
-    } }));
+    try {
+      const result = await deliverCommand.execute(ctx as never, mockCLIInput({ flags: {
+        flow: 'platform',
+        'bundle-dir': 'bundle',
+        'expected-digest': trusted.expectedDigest,
+        'candidate-id': trusted.candidateId,
+        commit: trusted.commit,
+        version: trusted.version,
+        target: 'local',
+        json: true,
+      } }));
 
-    expect(result).toMatchObject({ ok: false, error: { code: 'KB_RELEASE_VERSION_CONFLICT' } });
-    expect(verifyAgainstRegistry).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, error: { code: 'KB_RELEASE_VERSION_CONFLICT' } });
+      expect(verifyAgainstRegistry).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  // case: S-284.2
+  it('treats an already-published version with identical SHA-256 and SHA-512 bytes as idempotent success', async () => {
+    const candidateBytes = readFileSync(join(root, 'bundle', 'npm', tarball));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith(`/${packageVersion}`)) {
+        return new Response(JSON.stringify({ dist: { tarball: `${registry}/tarballs/${tarball}` } }), { status: 200 });
+      }
+      if (url.endsWith(`/tarballs/${tarball}`)) {
+        return new Response(candidateBytes, { status: 200 });
+      }
+      return new Response(JSON.stringify({ 'dist-tags': { latest: packageVersion } }), { status: 200 });
+    });
+    publishPackagesProgrammatic.mockResolvedValueOnce({
+      results: [{ name: packageName, version: packageVersion, success: true, alreadyPublished: true }],
+      published: [],
+      alreadyPublished: [`${packageName}@${packageVersion}`],
+      failed: [],
+      skipped: [],
+      errors: [],
+    });
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui, cwd: root });
+
+    try {
+      const result = await deliverCommand.execute(ctx as never, mockCLIInput({ flags: {
+        flow: 'platform',
+        'bundle-dir': 'bundle',
+        'expected-digest': trusted.expectedDigest,
+        'candidate-id': trusted.candidateId,
+        commit: trusted.commit,
+        version: trusted.version,
+        target: 'local',
+        json: true,
+      } }));
+
+      expect(result).toMatchObject({ success: true, registry });
+      expect(verifyAgainstRegistry).toHaveBeenCalledWith(
+        [expect.objectContaining({ name: packageName, version: packageVersion })],
+        expect.objectContaining({ registry }),
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  // case: S-284.2
+  it('refuses an already-published version whose registry tarball URL points to a different origin', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ dist: { tarball: `https://evil.example.com/${tarball}` } }), { status: 200 }),
+    );
+    publishPackagesProgrammatic.mockResolvedValueOnce({
+      results: [{ name: packageName, version: packageVersion, success: true, alreadyPublished: true }],
+      published: [],
+      alreadyPublished: [`${packageName}@${packageVersion}`],
+      failed: [],
+      skipped: [],
+      errors: [],
+    });
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui, cwd: root });
+
+    try {
+      const result = await deliverCommand.execute(ctx as never, mockCLIInput({ flags: {
+        flow: 'platform',
+        'bundle-dir': 'bundle',
+        'expected-digest': trusted.expectedDigest,
+        'candidate-id': trusted.candidateId,
+        commit: trusted.commit,
+        version: trusted.version,
+        target: 'local',
+        json: true,
+      } }));
+
+      expect(result).toMatchObject({ ok: false, error: { code: 'KB_RELEASE_VERSION_CONFLICT' } });
+      expect(verifyAgainstRegistry).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   // case: S-284.1

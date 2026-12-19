@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import select
 import socket
+import socketserver
 import time
 
 
@@ -212,6 +213,8 @@ class Handler(BaseHTTPRequestHandler):
                                 return
                         except OSError:
                             return
+            elif "s030-progress" in messages_text:
+                time.sleep(0.35)
             body = json.dumps(result).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -247,17 +250,31 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
+class _MockLLMServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        # Skip HTTPServer.server_bind()'s socket.getfqdn() lookup, which can
+        # stall past the readiness deadline on macOS CI runners.
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = int(port)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8317)
     parser.add_argument("--port-file")
     args = parser.parse_args(argv)
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    server = _MockLLMServer((args.host, args.port), Handler)
     if args.port_file:
         port_file = Path(args.port_file)
         port_file.parent.mkdir(parents=True, exist_ok=True)
-        port_file.write_text(f"{server.server_port}\n", encoding="ascii")
+        temp_file = port_file.with_suffix(port_file.suffix + ".tmp")
+        temp_file.write_text(f"{server.server_port}\n", encoding="ascii")
+        temp_file.replace(port_file)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

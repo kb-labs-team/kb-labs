@@ -8,7 +8,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { stageRcArtifacts } from './stage-rc-artifacts.mjs';
 import { collectRcArtifactIdentities } from './collect-rc-artifact-identities.mjs';
-import { githubReader, verifyRcEvidence } from './verify-rc-evidence.mjs';
+import { fetchAllGitHubListPages, githubReader, verifyRcEvidence } from './verify-rc-evidence.mjs';
 
 const args = process.argv.slice(2);
 const value = name => {
@@ -31,7 +31,20 @@ const repository = value('--repository') ?? process.env.GITHUB_REPOSITORY;
 const timeoutMs = Number(value('--timeout-ms') ?? 7_200_000);
 if (!repository) throw new Error('--repository or GITHUB_REPOSITORY is required');
 
-const run = (command, commandArgs) => execFileSync(command, commandArgs, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const run = (command, commandArgs, options = {}) => execFileSync(command, commandArgs, {
+  encoding: 'utf8',
+  maxBuffer: 16 * 1024 * 1024,
+  timeout: 30_000,
+  stdio: ['ignore', 'pipe', 'pipe'],
+  ...options,
+}).trim();
+const isTransientPollError = error => {
+  if (error?.killed === true) return true;
+  if (['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN'].includes(error?.code)) return true;
+  const text = `${error?.message ?? ''} ${error?.stderr?.toString?.() ?? ''}`;
+  return /\b(?:429|5\d{2})\b|HTTP\s+5\d{2}|bad gateway|service unavailable|gateway timeout|timed?\s*out|connection reset|unexpected eof/i.test(text);
+};
+const MAX_CONSECUTIVE_POLL_ERRORS = 5;
 const startedAt = Date.now();
 const rcTag = value('--rc-tag');
 if (rcTag && (flow !== 'platform' || channel !== 'stable' || rcTag !== `platform-v${version}-${candidateId.slice(`platform-${version}-`.length)}` || !/^platform-\d+\.\d+\.\d+-rc\.[1-9]\d*$/.test(candidateId))) throw new Error('Invalid RC dispatch identity');
@@ -49,21 +62,35 @@ if (resume.length) {
   const rcInputs = rcTag ? ['-f', `experimental_rc_tag=${rcTag}`, '-f', 'experimental_oci_sidecar=true'] : [];
   run('gh', ['workflow', 'run', workflow, '--repo', repository, '--ref', 'master', '-f', `candidate_id=${candidateId}`, '-f', `commit_sha=${commit}`, '-f', `flow=${flow}`, '-f', `version=${version}`, '-f', `channel=${channel}`, ...rcInputs]);
 }
+let pollErrors = 0;
 while (!runId && Date.now() - startedAt < timeoutMs) {
-  const runs = JSON.parse(run('gh', ['run', 'list', '--repo', repository, '--workflow', workflow, '--limit', '100', '--json', 'databaseId,displayTitle,status,createdAt,event']));
-  const matches = runs.filter(item => item.event === 'workflow_dispatch' && item.displayTitle === `release-candidate-${candidateId}` && Date.parse(item.createdAt) >= startedAt - 5_000);
-  if (matches.length > 1) throw new Error('Ambiguous candidate workflow dispatch');
-  const candidate = matches[0];
-  if (candidate) runId = String(candidate.databaseId);
+  try {
+    const runs = JSON.parse(run('gh', ['run', 'list', '--repo', repository, '--workflow', workflow, '--limit', '100', '--json', 'databaseId,displayTitle,status,createdAt,event']));
+    pollErrors = 0;
+    const matches = runs.filter(item => item.event === 'workflow_dispatch' && item.displayTitle === `release-candidate-${candidateId}` && Date.parse(item.createdAt) >= startedAt - 5_000);
+    if (matches.length > 1) throw new Error('Ambiguous candidate workflow dispatch');
+    const candidate = matches[0];
+    if (candidate) runId = String(candidate.databaseId);
+  } catch (error) {
+    if (!isTransientPollError(error) || ++pollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) throw error;
+    console.error(`warning: transient error polling candidate dispatch (${pollErrors}/${MAX_CONSECUTIVE_POLL_ERRORS}): ${error.message}`);
+  }
   if (!runId) execFileSync('sleep', ['5']);
 }
 if (!runId) throw new Error(`candidate workflow was not observed within ${timeoutMs}ms`);
 
 if (rcTag) console.error(`RC ${candidateId} selected GitHub run ${runId}. To recover an interrupted download set sourceRun to "${runId}".`);
 let result;
+pollErrors = 0;
 while (Date.now() - startedAt < timeoutMs) {
-  result = JSON.parse(run('gh', ['run', 'view', runId, '--repo', repository, '--json', 'status,conclusion']));
-  if (result.status === 'completed') break;
+  try {
+    result = JSON.parse(run('gh', ['run', 'view', runId, '--repo', repository, '--json', 'status,conclusion']));
+    pollErrors = 0;
+    if (result.status === 'completed') break;
+  } catch (error) {
+    if (!isTransientPollError(error) || ++pollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) throw error;
+    console.error(`warning: transient error polling candidate run ${runId} (${pollErrors}/${MAX_CONSECUTIVE_POLL_ERRORS}): ${error.message}`);
+  }
   execFileSync('sleep', ['10']);
 }
 if (!result || result.status !== 'completed' || result.conclusion !== 'success') {
@@ -72,13 +99,17 @@ if (!result || result.status !== 'completed' || result.conclusion !== 'success')
 
 if (rcTag) {
   const base = `repos/${repository}`;
-  const listing = JSON.parse(run('gh', ['api', `${base}/actions/runs/${runId}/artifacts?per_page=100`]));
+  const listing = await fetchAllGitHubListPages(
+    path => JSON.parse(run('gh', ['api', path])),
+    `${base}/actions/runs/${runId}/artifacts`,
+    'artifacts',
+  );
   const identities = collectRcArtifactIdentities(listing, candidateId, runId);
   const records = listing.artifacts.filter(item => item.name === `rc-build-record-${candidateId}`);
   if (records.length !== 1 || !/^[1-9]\d*$/.test(String(records[0].id)) ||
       [identities.artifactId, identities.ociArtifactId, identities.marketplaceArtifactId, identities.smokeArtifactId].includes(String(records[0].id)) ||
       records[0].expired !== false || String(records[0].workflow_run?.id) !== runId || !/^sha256:[a-f0-9]{64}$/.test(records[0].digest ?? '')) throw new Error('Invalid RC build record');
-  const zip = execFileSync('gh', ['api', `${base}/actions/artifacts/${records[0].id}/zip`], { maxBuffer: 1024 * 1024 });
+  const zip = execFileSync('gh', ['api', `${base}/actions/artifacts/${records[0].id}/zip`], { maxBuffer: 16 * 1024 * 1024, timeout: 30_000 });
   const { createHash } = await import('node:crypto');
   if (`sha256:${createHash('sha256').update(zip).digest('hex')}` !== records[0].digest) throw new Error('Build record ZIP digest mismatch');
   const record = JSON.parse(execFileSync('python3', ['-c',
@@ -97,6 +128,6 @@ if (rcTag) {
     (platform, oci, marketplace, smoke) => verifyRcOci(request, platform, oci, marketplace, githubReader(request), smoke));
 } else {
   mkdirSync(bundleDir, { recursive: true });
-  run('gh', ['run', 'download', runId, '--repo', repository, '--name', `release-candidate-${candidateId}`, '--dir', bundleDir]);
+  run('gh', ['run', 'download', runId, '--repo', repository, '--name', `release-candidate-${candidateId}`, '--dir', bundleDir], { timeout: 600_000 });
 }
 console.log(`::kb-output::${JSON.stringify({ candidateId, runId, bundleDir })}`);

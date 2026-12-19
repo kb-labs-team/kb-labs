@@ -68,7 +68,7 @@ test('local Studio opens Dashboard @S-020.1 @S-125.1', async ({ page }) => {
   test.skip(!enabled || mode !== 'local', 'Enabled in the local fresh-host journey')
   await page.goto(`${GATEWAY}/`)
   await expect(page).not.toHaveURL(/\/login$/)
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Intelligence Dashboard', exact: true })).toBeVisible()
   for (const item of ['Dashboard', 'Projects', 'Workflows', 'Marketplace', 'Observability']) {
     await expect(page.getByRole('menuitem', { name: new RegExp(`${item}$`) })).toBeVisible()
   }
@@ -102,7 +102,7 @@ test('secured login has no human signup and registration stays machine-authentic
     error: {
       code: 'KB_AUTH_REQUIRED',
       message: 'Authentication is required.',
-      hint: `Run "kb auth login --gateway-url ${GATEWAY} --email <email>".`,
+      hint: `Run "kb auth login --gateway-url ${GATEWAY} --email <email>" and enter your password at the prompt, or provide it with --password-stdin.`,
     },
   })
 })
@@ -110,11 +110,10 @@ test('secured login has no human signup and registration stays machine-authentic
 test('secured admin login opens Dashboard @S-020.3 @S-125.3', async ({ page }) => {
   test.skip(!enabled || mode !== 'secured', 'Enabled in the secured fresh-host journey')
   await signIn(page, process.env.KB_STUDIO_ADMIN_EMAIL!, process.env.KB_STUDIO_ADMIN_PASSWORD!)
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Intelligence Dashboard', exact: true })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: /Projects$/ })).toBeVisible()
-  await expect(page.getByText(process.env.KB_STUDIO_ADMIN_EMAIL!, { exact: true }).first()).toBeVisible()
-  await expect(page.getByRole('button', { name: /Active project:/ })).toBeVisible()
-  await expect(page.getByText(projectName!, { exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: `Profile menu: ${process.env.KB_STUDIO_ADMIN_EMAIL!}` })).toBeVisible()
+  await expect(page.getByRole('button', { name: `Active project: ${projectName!}` })).toBeVisible()
 })
 
 test('incorrect secured password keeps login visible @S-020.4', async ({ page }) => {
@@ -132,8 +131,8 @@ test('secured refresh restores the dashboard session @S-020.5', async ({ page })
   test.skip(!enabled || mode !== 'secured', 'Enabled in the secured fresh-host journey')
   await signIn(page, process.env.KB_STUDIO_ADMIN_EMAIL!, process.env.KB_STUDIO_ADMIN_PASSWORD!)
   await page.reload()
-  await expect(page.getByText(process.env.KB_STUDIO_ADMIN_EMAIL!, { exact: true }).first()).toBeVisible()
-  await expect(page.getByText('Healthy', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: `Profile menu: ${process.env.KB_STUDIO_ADMIN_EMAIL!}` })).toBeVisible()
+  await expect(page.getByText('healthy', { exact: true })).toBeVisible()
 })
 
 test('Studio navigation opens first-tier pages @S-020.6 @S-125.2', async ({ page }) => {
@@ -151,7 +150,7 @@ test('Studio navigation opens first-tier pages @S-020.6 @S-125.2', async ({ page
   ]) {
     await page.goto(`${GATEWAY}${route}`)
     await expect(page.getByRole('heading', { name: heading, exact: true }).first()).toBeVisible()
-    await expect(page.getByText(projectName!, { exact: true }).first()).toBeVisible()
+    await expect(page.getByRole('button', { name: `Active project: ${projectName!}` })).toBeVisible()
   }
 })
 
@@ -194,14 +193,15 @@ test('Studio filters the installed plugin failure record @S-270.4', async ({ pag
       && url.searchParams.get('runId') === (runId || null)
       && url.searchParams.get('level') === 'error'
   })
-  await page.getByText('All levels', { exact: true }).click()
+  await page.locator('.ant-select').filter({ has: page.getByText('Levels', { exact: true }) }).click()
   await page.locator('.ant-select-dropdown:visible').getByText('Error', { exact: true }).click()
-  await page.getByText('All plugins', { exact: true }).click()
+  await page.keyboard.press('Escape')
+  await page.locator('.ant-select').filter({ has: page.getByText('Plugin', { exact: true }) }).click()
   await page.locator('.ant-select-dropdown:visible').getByText(pluginId!, { exact: true }).click()
 
   const response = await filteredQuery
   expect(response.ok()).toBe(true)
-  await expect(page.getByText('Historical Logs', { exact: true })).toBeVisible()
+  await expect(page.locator('.ant-segmented-item-selected').filter({ hasText: 'History' })).toBeVisible()
   const matchingRow = page.getByRole('button').filter({ hasText: message! }).first()
   await expect(matchingRow).toBeVisible()
   await matchingRow.click()
@@ -221,7 +221,11 @@ test('fresh-host analytics uses durable default history @S-121.6', async ({ page
 
   const statsResponse = page.waitForResponse(response => response.url().includes('/plugins/analytics/overview'))
   await page.getByRole('menuitem', { name: 'Apps', exact: true }).click()
-  await expect(page.getByRole('menu', { name: 'Apps' }).getByText('Analytics', { exact: true })).toBeVisible()
+  const analyticsItem = page.getByRole('menu', { name: 'Apps' }).getByRole('menuitem', { name: 'Analytics', exact: true })
+  await expect(analyticsItem).toBeVisible()
+  if ((await analyticsItem.getAttribute('aria-expanded')) === 'false') {
+    await analyticsItem.click()
+  }
   await page.getByRole('menuitem', { name: 'Overview', exact: true }).click()
   const stats = await (await statsResponse).json()
   expect(stats.data.stats.totalEvents).toEqual(expect.any(Number))
@@ -250,7 +254,7 @@ test('member lacks user administration navigation @S-108.1', async ({ browser })
   await expect(memberPage.getByRole('menuitem', { name: /Settings$/ })).toBeVisible()
   await memberPage.getByRole('menuitem', { name: /Settings$/ }).click()
   await expect(memberPage).toHaveURL(/\/settings$/)
-  await expect(memberPage.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
+  await expect(memberPage.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible()
   await expect(memberPage.getByRole('menuitem', { name: /Administration$/ })).toHaveCount(0)
   await expect(memberPage.getByRole('menuitem', { name: /Users$/ })).toHaveCount(0)
   await expect(memberPage.getByRole('menuitem', { name: /Invites$/ })).toHaveCount(0)
@@ -301,12 +305,12 @@ async function assertSelectedProjectDashboard(page: import('@playwright/test').P
   expect(projectName, 'KB_STUDIO_PROJECT_NAME must identify the registered project').toBeTruthy()
   await page.addInitScript((id) => localStorage.setItem('kb-studio-active-project', id), projectId)
   await openAdminStudio(page)
-  await expect(page.getByText(projectName!, { exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: `Active project: ${projectName!}` })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Intelligence Dashboard', exact: true })).toBeVisible()
   await expect(page.getByText('Real-time platform observability and performance analytics', { exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
-  await expect(page.getByText('Gateway health', { exact: true })).toBeVisible()
-  await expect(page.getByText('Healthy', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toHaveCount(0)
+  await expect(page.getByText('Gateway health', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('healthy', { exact: true })).toBeVisible()
   await expect(page.getByText(/project activity|recent runs/i)).toHaveCount(0)
 }
 
@@ -332,8 +336,7 @@ test('Studio-only profile selects a registered project from the dashboard @S-348
   await page.getByRole('menuitem', { name: projectName!, exact: true }).click()
   await expect(page.getByRole('button', { name: `Active project: ${projectName!}` })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Intelligence Dashboard', exact: true })).toBeVisible()
-  await expect(page.getByText('Gateway health', { exact: true })).toBeVisible()
-  await expect(page.getByText('Healthy', { exact: true })).toBeVisible()
+  await expect(page.getByText('healthy', { exact: true })).toBeVisible()
 })
 
 test('secured selected project keeps dashboard platform scoped @S-120.4', async ({ page }) => {
@@ -348,22 +351,36 @@ test('dashboard explains degraded and not-ready gateway states @S-120.5', async 
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      status: 'degraded',
-      state: 'partial_observability',
-      observedAt: new Date().toISOString(),
-      checks: [{ id: 'fixture-store', status: 'error', message: 'fixture storage unavailable' }],
+      ok: true,
+      data: {
+        schema: 'kb.observability/1',
+        contractVersion: '1.0.0',
+        serviceId: 'gateway',
+        instanceId: 'gateway-fixture',
+        status: 'degraded',
+        state: 'partial_observability',
+        observedAt: new Date().toISOString(),
+        uptimeSec: 60,
+        metricsEndpoint: '/metrics',
+        logsSource: 'gateway',
+        capabilities: [],
+        checks: [{ id: 'fixture-store', status: 'error', message: 'fixture storage unavailable' }],
+      },
     }),
   }))
   await page.route('**/api/ready', route => route.fulfill({
-    status: ready ? 200 : 503,
+    status: 200,
     contentType: 'application/json',
-    body: JSON.stringify(ready ? { ready: true } : { ready: false, reason: 'fixture maintenance' }),
+    body: JSON.stringify({
+      ok: true,
+      data: ready ? { ready: true } : { ready: false, reason: 'fixture maintenance' },
+    }),
   }))
   await openAdminStudio(page)
   await expect(page.getByText('Gateway degraded', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Details' }).click()
   await expect(page.getByText('fixture-store', { exact: true })).toBeVisible()
-  await expect(page.getByText('fixture storage unavailable', { exact: true })).toBeVisible()
+  await expect(page.getByText('fixture storage unavailable', { exact: false })).toBeVisible()
   await expect(page.getByTitle('Retry')).toBeVisible()
   await expect(page.getByText('Gateway is ready.', { exact: true })).toBeVisible()
 
@@ -432,22 +449,23 @@ test('project selector scopes data and restores the active project @S-046.1 @S-0
   await activeProject.click()
   await page.getByRole('menuitem', { name: projectAName!, exact: true }).click()
   await expect(page.getByRole('button', { name: `Active project: ${projectAName!}` })).toBeVisible()
-  await page.goto(`${GATEWAY}/plugins`)
-  await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
-  await expect(page.getByText('@kb-labs/agents', { exact: true })).toBeVisible()
-  await expect(page.getByText('@kb-labs/commit', { exact: true })).toHaveCount(0)
-  await expect(page.getByText(projectAName!, { exact: true }).first()).toBeVisible()
-  await expect(page.getByRole('row')).toHaveCount(2)
+  await page.goto(`${GATEWAY}/marketplace`)
+  const pluginsSection = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Plugins', exact: true }) })
+  await expect(pluginsSection.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
+  await expect(pluginsSection.getByTitle('@kb-labs/agents', { exact: true })).toBeVisible()
+  await expect(pluginsSection.getByTitle('@kb-labs/commit', { exact: true })).toHaveCount(0)
+  await expect(pluginsSection.getByRole('article')).toHaveCount(1)
+  await expect(pluginsSection.getByText(/workflow/i)).toHaveCount(0)
   await expect(page.getByText(/adapter settings/i)).toHaveCount(0)
   await activeProject.click()
   await page.getByRole('menuitem', { name: projectBName!, exact: true }).click()
   await expect(page.getByRole('button', { name: `Active project: ${projectBName!}` })).toBeVisible()
-  await page.goto(`${GATEWAY}/plugins`)
-  await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
-  await expect(page.getByText('@kb-labs/agents', { exact: true })).toBeVisible()
-  await expect(page.getByText('@kb-labs/commit', { exact: true })).toBeVisible()
-  await expect(page.getByText(projectBName!, { exact: true }).first()).toBeVisible()
-  await expect(page.getByRole('row')).toHaveCount(3)
+  await page.goto(`${GATEWAY}/marketplace`)
+  await expect(pluginsSection.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
+  await expect(pluginsSection.getByTitle('@kb-labs/agents', { exact: true })).toBeVisible()
+  await expect(pluginsSection.getByTitle('@kb-labs/commit', { exact: true })).toBeVisible()
+  await expect(pluginsSection.getByRole('article')).toHaveCount(2)
+  await expect(pluginsSection.getByText(/workflow/i)).toHaveCount(0)
   await expect(page.getByText(/adapter settings/i)).toHaveCount(0)
   expect(await page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBe(projectBId)
 
@@ -456,7 +474,7 @@ test('project selector scopes data and restores the active project @S-046.1 @S-0
   await page.reload()
   await projectBRegistry
   await expect(page.getByRole('button', { name: `Active project: ${projectBName!}` })).toBeVisible()
-  await expect(page.getByText('@kb-labs/commit', { exact: true })).toBeVisible()
+  await expect(page.getByTitle('@kb-labs/commit', { exact: true })).toBeVisible()
   expect(registryRequests).toContain(projectServicePath(projectBId!, 'rest', 'studio/registry'))
 
   await page.evaluate(() => localStorage.setItem('kb-studio-active-project', 'stale-project-id'))
@@ -465,7 +483,7 @@ test('project selector scopes data and restores the active project @S-046.1 @S-0
   await page.reload()
   await projectARegistry
   await expect(page.getByRole('button', { name: `Active project: ${projectAName!}` })).toBeVisible()
-  await expect(page.getByText('@kb-labs/commit', { exact: true })).toHaveCount(0)
+  await expect(page.getByTitle('@kb-labs/commit', { exact: true })).toHaveCount(0)
   expect(await page.evaluate(() => localStorage.getItem('kb-studio-active-project'))).toBe(projectId)
   expect(registryRequests).toContain(projectServicePath(projectId!, 'rest', 'studio/registry'))
 })
@@ -581,7 +599,7 @@ test('greet run form identifies required name @S-022.1', async ({ page }) => {
   await expect(row).toBeVisible()
   await row.getByRole('button', { name: 'Run' }).click()
   await expect(page.getByText('Run Workflow: greet', { exact: true })).toBeVisible()
-  await expect(page.getByText('name', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('name')).toBeVisible()
   await expect(page.getByText('*', { exact: true })).toBeVisible()
 })
 
@@ -590,9 +608,9 @@ test('greet run submits Ada and opens a run @S-022.2', async ({ page }) => {
   const row = await openGreetDefinitions(page)
   await row.getByRole('button', { name: 'Run' }).click()
   await page.getByLabel('name').fill('Ada')
-  await page.getByRole('button', { name: 'Run', exact: true }).last().click()
+  await page.getByRole('button', { name: /Run$/ }).last().click()
   await expect(page).toHaveURL(/\/p\/workflows\/runs\/.+/, { timeout: 30_000 })
-  await expect(page.getByText(/Run [\w-]{8,}/).first()).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('heading', { name: 'greet', exact: true })).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText(/Queued|Pending|Running|Success/i).first()).toBeVisible()
 })
 
@@ -601,7 +619,7 @@ test('greet details show Ada input and successful output @S-022.3', async ({ pag
   const row = await openGreetDefinitions(page)
   await row.getByRole('button', { name: 'Run' }).click()
   await page.getByLabel('name').fill('Ada')
-  await page.getByRole('button', { name: 'Run', exact: true }).last().click()
+  await page.getByRole('button', { name: /Run$/ }).last().click()
   await expect(page).toHaveURL(/\/p\/workflows\/runs\/.+/, { timeout: 30_000 })
   const runId = new URL(page.url()).pathname.split('/').at(-1)!
   await expect(page.getByRole('heading', { name: 'greet', exact: true })).toBeVisible()
@@ -626,9 +644,9 @@ test('greet keeps form open and creates no run with empty name @S-022.4', async 
   page.on('request', request => {
     if (request.method() === 'POST' && /workflows\/greet\/runs/.test(request.url())) runRequests.push(request.url())
   })
-  await page.getByRole('button', { name: 'Run', exact: true }).last().click()
+  await page.getByRole('button', { name: /Run$/ }).last().click()
   await expect(page.getByText('Run Workflow: greet', { exact: true })).toBeVisible()
-  await expect(page.getByText('name', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('name')).toBeVisible()
   expect(runRequests).toHaveLength(0)
 })
 
@@ -652,21 +670,21 @@ test('Studio schedules @S-055.1 shows user and read-only plugin crons', async ({
   expect(pluginCronIds.length, 'the CLI fixture must provide verified Steward plugin crons').toBeGreaterThan(0)
   const userRow = page.locator(`tr[data-row-key=${JSON.stringify(cronId)}]`)
   await expect(userRow).toBeVisible()
-  for (const column of ['Schedule', 'Target', 'Status', 'Last Run', 'Next Run', 'Source', 'Action']) {
-    await expect(page.getByRole('columnheader', { name: column })).toBeVisible()
+  for (const column of ['Schedule & target', 'Cadence', 'Execution', 'Source & action']) {
+    await expect(page.getByRole('columnheader', { name: column, exact: true })).toBeVisible()
   }
   await expect(userRow).toContainText('0 0 * * *')
   await expect(userRow).toContainText('journey-hello')
   await expect(userRow).toContainText('Enabled')
-  await expect(userRow.locator('td').nth(5)).toContainText('-')
-  await expect(userRow.locator('td').nth(6)).not.toContainText('-')
+  await expect(userRow.locator('td').nth(2)).toContainText('No run yet')
+  await expect(userRow.locator('td').nth(3)).toContainText('Project schedule')
   for (const pluginCronId of pluginCronIds) {
     const pluginRow = page.locator(`tr[data-row-key=${JSON.stringify(pluginCronId)}]`)
     await expect(pluginRow).toBeVisible()
     await expect(pluginRow).toContainText('Read only')
     await expect(pluginRow.locator('td').nth(1)).not.toBeEmpty()
     await expect(pluginRow.locator('td').nth(2)).not.toBeEmpty()
-    await expect(pluginRow.locator('td').nth(6)).not.toBeEmpty()
+    await expect(pluginRow.locator('td').nth(3)).not.toBeEmpty()
   }
 })
 

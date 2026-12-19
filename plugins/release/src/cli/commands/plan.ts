@@ -18,7 +18,8 @@ import { findRepoRoot, scopeToDir } from '../../shared/utils';
 interface PlanFlags {
   scope?: string;
   flow?: string;
-  bump?: 'patch' | 'minor' | 'major' | 'auto';
+  bump?: VersionBump;
+  version?: string;
   strict?: boolean;
   channel?: ReleaseChannel;
   json?: boolean;
@@ -100,7 +101,8 @@ export default defineCommand({
         config,
         scope: flags.scope,
         flow: flags.flow,
-        bumpOverride: flags.bump as VersionBump | undefined,
+        bumpOverride: flags.bump,
+        targetVersion: flags.version,
         channel: config.channel,
       });
 
@@ -137,8 +139,6 @@ export default defineCommand({
         strategy: plan.strategy,
         registry: plan.registry,
       });
-
-      const firstPkg = plan.packages[0];
 
       if (flags.json) {
         return plan;

@@ -396,7 +396,7 @@ describe('installed platform adapter defaults', () => {
         timeout: 30_000,
       });
       expect(globalVersionJSON.status, globalVersionJSON.stderr || globalVersionJSON.stdout).toBe(0);
-      expect(JSON.stringify(JSON.parse(globalVersionJSON.stdout))).toContain(unifiedVersion);
+      expect(JSON.parse(globalVersionJSON.stdout)).toMatchObject({ ok: true, data: { version: unifiedVersion } });
     }
 
     const versionJSON = spawnSync(process.execPath, [path.join(workspaceRoot, 'cli/bin/dist/bin.js'), 'version', '--json'], {

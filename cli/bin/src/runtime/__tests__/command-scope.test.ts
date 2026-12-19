@@ -60,7 +60,10 @@ describe('bootstrap command scope resolution', () => {
     expect(resolveProjectScope({ type: 'command', command: marketplaceCommand, rest: [] }, {}, ['marketplace', 'install'], { scope: 'project' })).toBe('required');
     expect(resolveProjectScope({ type: 'command', command: marketplaceCommand, rest: [] }, {}, ['marketplace', 'install'], { region: 'platform' })).toBe('required');
     expect(resolveProjectScope({ type: 'not-found', input: [], suggestions: [] }, { help: true }, [])).toBe('platform');
+    expect(resolveProjectScope({ type: 'not-found', input: [], suggestions: [] }, { help: true }, [], {}, false)).toBe('platform');
+    expect(resolveProjectScope({ type: 'not-found', input: [], suggestions: [] }, { help: true }, [], {}, true)).toBe('required');
     expect(resolveProjectScope({ type: 'not-found', input: [], suggestions: [] }, { version: true }, [])).toBe('platform');
+    expect(resolveProjectScope({ type: 'not-found', input: [], suggestions: [] }, { version: true }, [], {}, true)).toBe('platform');
     expect(resolveProjectScope({ type: 'not-found', input: ['missing'], suggestions: [] }, {}, ['missing'])).toBe('platform');
     expect(resolveProjectScope(
       { type: 'not-found', input: ['commit'], suggestions: [] },

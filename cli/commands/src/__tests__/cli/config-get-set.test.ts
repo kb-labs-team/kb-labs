@@ -19,7 +19,7 @@ import { configSet } from '../../commands/system/config/set.js';
 import { configShow } from '../../commands/system/config/show.js';
 import { createProjectRegistry } from '@kb-labs/core-project-registry';
 import { openCatalog as openCatalogWithVersion } from '@kb-labs/core-registry';
-import { resolveConfigRoots, userConfigFileForScope } from '../../commands/system/config/shared.js';
+import { pluginSettingsSchemaFor, resolveConfigRoots, userConfigFileForScope } from '../../commands/system/config/shared.js';
 import { setResolvedCatalog } from '../../registry/discovery-state.js';
 
 // ── Harness ──────────────────────────────────────────────────────────────────
@@ -385,6 +385,61 @@ describe('config set', () => {
     });
   });
 
+  // case: S-204.5
+  it('layers manifest defaults underneath partial platform plugin settings when setting another key', async () => {
+    const pluginRoot = path.join(platformRoot, '.kb', 'plugins', 'commit');
+    await write(pluginRoot, 'kb.plugin.json', JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@kb-labs/commit',
+      version: '0.1.0',
+      configSection: 'commit',
+      settings: {
+        defaults: {
+          enabled: true,
+          label: 'Commit',
+          scope: { default: 'root', scopes: [] },
+          llm: { enabled: true, temperature: 0.3, maxTokens: 2000 },
+        },
+        schema: {
+          type: 'object',
+          required: ['enabled', 'label', 'scope', 'llm'],
+          properties: {
+            enabled: { type: 'boolean' },
+            label: { type: 'string' },
+            scope: {
+              type: 'object',
+              required: ['default', 'scopes'],
+              properties: { default: { type: 'string' }, scopes: { type: 'array', items: { type: 'object' } } },
+            },
+            llm: {
+              type: 'object',
+              required: ['enabled', 'temperature', 'maxTokens'],
+              properties: { enabled: { type: 'boolean' }, temperature: { type: 'number' }, maxTokens: { type: 'integer', minimum: 1 } },
+            },
+          },
+          additionalProperties: true,
+        },
+      },
+    }));
+    await write(platformRoot, '.kb/kb.config.jsonc', JSON.stringify({
+      plugins: { commit: { llm: { maxTokens: 4000 } } },
+    }, null, 2));
+
+    const platformResult = await run(
+      configSet,
+      ['plugins.commit.scope.scopes', '[{"name":"core","path":"core"}]'],
+      { scope: 'platform' },
+    );
+    expect(platformResult.code, JSON.stringify(platformResult.out.json)).toBe(0);
+
+    const projectResult = await run(
+      configSet,
+      ['plugins.commit.scope.scopes', '[{"name":"app","path":"app"}]'],
+      { scope: 'project' },
+    );
+    expect(projectResult.code, JSON.stringify(projectResult.out.json)).toBe(0);
+  });
+
   describe('errors use the unified envelope', () => {
     it('unknown key: KB_CONFIG_UNKNOWN_KEY with a "did you mean" hint', async () => {
       const { code, out } = await run(configSet, ['platform.adaptors.llm', 'x'], { scope: 'platform' });
@@ -693,5 +748,130 @@ describe('config show provenance', () => {
     const lines = out.success[0]?.items ?? [];
     expect(lines[0]).toMatch(/SOURCE\s+LAYER\s+FIELD\s+VALUE/);
     expect(lines.some((line) => /platform\s+platform\s+adapters\.llm/.test(line))).toBe(true);
+  });
+});
+
+// ── pluginSettingsSchemaFor ──────────────────────────────────────────────────
+
+describe('pluginSettingsSchemaFor platform fallback', () => {
+  // case: S-204.1
+  it('resolves a project-attached plugin settings schema when invoked outside the project', async () => {
+    const pluginRoot = path.join(projectRoot, '.kb', 'plugins', 'project-only');
+    const packageJson = JSON.stringify({ name: '@kb-labs/project-only', version: '0.1.0' });
+    const schema = {
+      type: 'object',
+      properties: { enabled: { type: 'boolean' } },
+      additionalProperties: false,
+    };
+    await write(pluginRoot, 'package.json', packageJson);
+    await write(pluginRoot, 'kb.plugin.json', JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@kb-labs/project-only',
+      version: '0.1.0',
+      configSection: 'projectOnly',
+      settings: { defaults: { enabled: true }, schema },
+    }));
+    await write(projectRoot, '.kb/marketplace.lock', JSON.stringify({
+      schema: 'kb.marketplace/3',
+      plugins: {
+        '@kb-labs/project-only': {
+          source: 'local',
+          link: pluginRoot,
+          enabled: true,
+        },
+      },
+    }));
+
+    const platformOnlyCatalog = await openCatalog({ platformRoot, projectRoot: platformRoot });
+    setResolvedCatalog(platformOnlyCatalog);
+    try {
+      await expect(pluginSettingsSchemaFor('projectOnly')).resolves.toBeUndefined();
+      const resolved = await pluginSettingsSchemaFor('projectOnly', {
+        platformRoot,
+        resolvePlatformVersion: async () => 'test',
+      });
+      expect(resolved).toMatchObject({ schema, packageRoot: pluginRoot, defaults: { enabled: true } });
+    } finally {
+      setResolvedCatalog(testCatalog);
+      await platformOnlyCatalog.dispose();
+    }
+  });
+
+  // case: S-204.1, S-204.2
+  it('seeds manifest defaults and reports KB_PLUGIN_SETTINGS_INVALID without throwing on empty before document', async () => {
+    const pluginRoot = path.join(projectRoot, '.kb', 'plugins', 'required-plugin');
+    const packageJson = JSON.stringify({ name: '@kb-labs/required-plugin', version: '0.1.0' });
+    const schema = {
+      type: 'object',
+      required: ['mode', 'limit'],
+      properties: {
+        mode: { type: 'string' },
+        limit: { type: 'integer', minimum: 1 },
+      },
+      additionalProperties: false,
+    };
+    await write(pluginRoot, 'package.json', packageJson);
+    await write(pluginRoot, 'kb.plugin.json', JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@kb-labs/required-plugin',
+      version: '0.1.0',
+      configSection: 'requiredPlugin',
+      settings: { defaults: { mode: 'auto', limit: 5 }, schema },
+    }));
+    await write(projectRoot, '.kb/marketplace.lock', JSON.stringify({
+      schema: 'kb.marketplace/3',
+      plugins: {
+        '@kb-labs/required-plugin': { source: 'local', link: pluginRoot, enabled: true },
+      },
+    }));
+
+    const before = await fsp.readFile(PLATFORM_FILE(), 'utf8');
+    const valid = await run(configSet, ['plugins.requiredPlugin.limit', '10'], { scope: 'platform' });
+    expect(valid.code).toBe(0);
+    expect(dataOf(valid.out.json[0])).toMatchObject({
+      key: 'plugins.requiredPlugin.limit',
+      scope: 'platform',
+      value: 10,
+      changed: true,
+    });
+
+    const invalid = await run(configSet, ['plugins.requiredPlugin.limit', '0'], { scope: 'platform' });
+    expect(invalid.code).toBe(1);
+    expect((invalid.out.json[0] as { error: { code: string } }).error.code).toBe('KB_PLUGIN_SETTINGS_INVALID');
+    expect(await fsp.readFile(PLATFORM_FILE(), 'utf8')).not.toBe(before);
+    expect(await fsp.readFile(PLATFORM_FILE(), 'utf8')).toContain('"limit": 10');
+  });
+
+  // case: S-017.2, S-017.4, S-017.5
+  it('emits install root without trailing /current in nextCommand', async () => {
+    const installRoot = path.join(tmp, 'installed-platform');
+    const currentRoot = path.join(installRoot, 'current');
+    await fsp.mkdir(path.join(currentRoot, 'node_modules', '@kb-labs', 'cli-bin'), { recursive: true });
+    await write(currentRoot, '.kb/kb.config.jsonc', PLATFORM_CONFIG);
+    const layoutSource = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../../../../tools/kb-create/v2/contracts/platform-layout.json');
+    await write(currentRoot, '.kb/v2/platform-layout.json', await fsp.readFile(layoutSource, 'utf8'));
+    const openaiRoot = path.join(currentRoot, 'node_modules', '@kb-labs', 'adapters-openai');
+    await write(openaiRoot, 'package.json', JSON.stringify({
+      name: '@kb-labs/adapters-openai', type: 'module', kb: { adapter: { manifest: './manifest.js' } },
+    }));
+    await write(openaiRoot, 'manifest.js', `export const manifest = ${JSON.stringify({
+      schema: 'kb.adapter/1', manifestVersion: '1.0.0', id: 'openai', name: 'OpenAI', version: '1.0.0', type: 'core', implements: 'ILLM', networkRequired: true,
+      configSchema: { baseURL: { type: 'string' }, defaultModel: { type: 'string' } },
+    })};\n`);
+    vi.stubEnv('KB_PLATFORM_ROOT', currentRoot);
+    const currentCatalog = await openCatalog({ platformRoot: currentRoot, projectRoot: currentRoot });
+    setResolvedCatalog(currentCatalog);
+    try {
+      const { code, out } = await runAt(projectRoot, configSet, [
+        'platform.adapterOptions.llm.baseURL', 'https://llm.current.test/v1',
+      ], { scope: 'platform' });
+      expect(code, JSON.stringify(out.json)).toBe(0);
+      expect(dataOf(out.json[0])).toMatchObject({
+        nextCommand: `kb-create restart --platform-root ${JSON.stringify(installRoot)}`,
+      });
+    } finally {
+      setResolvedCatalog(testCatalog);
+      await currentCatalog.dispose();
+    }
   });
 });

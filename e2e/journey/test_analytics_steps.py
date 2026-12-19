@@ -4,7 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from pathlib import Path
 from unittest.mock import patch
 
@@ -74,18 +74,23 @@ class AnalyticsStepTests(unittest.TestCase):
                     marker = next(arg.split("=", 1)[1] for arg in command if arg.startswith("--marker="))
                     payload = {"ok": True, "data": {"result": {"type": "case.analytics.persist", "marker": marker}}}
                     events.append({"id": f"event-{marker}", "type": "case.analytics.persist",
-                                   "payload": {"source": "case-fixture", "marker": marker},
+                                   "payload": {"source": "@kb-labs/e2e-analytics-emitter", "marker": marker},
                                    "projectId": "project-a" if marker.endswith("project-a") else "project-b"})
                     return subprocess.CompletedProcess(command, 0, json.dumps(payload), "")
                 return subprocess.CompletedProcess(command, 0, '{"ok":true,"data":{}}', "")
 
             def opener(request, **_kwargs):
                 nonlocal stats_calls
-                path = urlparse(request.full_url).path
+                parsed = urlparse(request.full_url)
+                path = parsed.path
                 paths.append(path)
                 if path == "/api/v1/projects/project-a/rest/analytics/events":
+                    self.assertEqual(parse_qs(parsed.query).get("source"), ["@kb-labs/e2e-analytics-emitter"])
+                    self.assertIn("source=%40kb-labs%2Fe2e-analytics-emitter", parsed.query)
                     payload = {"ok": True, "data": {"events": [event for event in events if event["projectId"] == "project-a"]}}
                 elif path == "/api/v1/projects/project-b/rest/analytics/events":
+                    self.assertEqual(parse_qs(parsed.query).get("source"), ["@kb-labs/e2e-analytics-emitter"])
+                    self.assertIn("source=%40kb-labs%2Fe2e-analytics-emitter", parsed.query)
                     payload = {"ok": True, "data": {"events": [event for event in events if event["projectId"] == "project-b"]}}
                 elif path == "/api/v1/projects/project-a/rest/analytics/stats":
                     total = (1, 2)[min(stats_calls, 1)]

@@ -14,8 +14,8 @@ import { resolveRoots } from '../../../../../core/workspace/src/workspace/root-r
 import { createProjectRegistry } from '../../../../../core/project-registry/src/index.js';
 import type { PackageSource, MarketplaceSource, InstalledPackage, ResolvedPackage, MarketplaceEntryWithId } from '@kb-labs/marketplace-contracts';
 import type { IExtensionStore, InstallPackageRequest, ResolvedStoreEntry } from '@kb-labs/core-extension-store';
-import { IntegrityMismatchError } from '@kb-labs/core-extension-store';
-import { readMarketplaceLock, DiagnosticCollector, createMarketplaceEntry } from '@kb-labs/core-discovery';
+import { createExtensionStore, IntegrityMismatchError } from '@kb-labs/core-extension-store';
+import { readMarketplaceLock, DiagnosticCollector, createMarketplaceEntry, createInstallOwnedRelativePath, writeMarketplaceLock } from '@kb-labs/core-discovery';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import { MarketplaceService, mergeScopedEntries, type MarketplaceServiceOptions } from '../marketplace-service.js';
@@ -1738,6 +1738,55 @@ describe('MarketplaceService', () => {
 
       const report = await service.doctor({ scope: "platform" });
       expect(report.ok).toBe(true);
+    });
+
+    // case: S-203.21
+    it('resolves install-owned platform adapters via resolvedPath even when extensionStore is enabled', async () => {
+      const adapterPkg = '@kb-labs/adapters-fs';
+      const adapterDir = path.join(tmpDir, 'node_modules', '@kb-labs', 'adapters-fs');
+      await fs.mkdir(path.join(adapterDir, 'dist'), { recursive: true });
+      await fs.writeFile(path.join(adapterDir, 'package.json'), JSON.stringify({
+        name: adapterPkg,
+        version: '2.121.0',
+        kb: { adapter: { manifest: './dist/manifest.js' } },
+      }));
+      await fs.writeFile(path.join(adapterDir, 'dist', 'manifest.js'), 'export const manifest = { schema: "kb.adapter/1", manifestVersion: "1.0.0", id: "filesystem-storage", name: "FS", version: "2.121.0", type: "core", implements: "IStorage", networkRequired: false };');
+
+      await writeMarketplaceLock(tmpDir, {
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: {
+          [adapterPkg]: {
+            version: '2.121.0',
+            integrity: 'sha512-adapter',
+            package: adapterPkg,
+            artifactSha256: 'a'.repeat(64),
+            resolvedPath: createInstallOwnedRelativePath('node_modules/@kb-labs/adapters-fs'),
+            enabled: true,
+            source: 'marketplace',
+            marketplaceSource: 'npm',
+            marketplaceSourceUrl: 'https://registry.example.test',
+            signatureStatus: 'unsigned',
+            primaryKind: 'adapter',
+            provides: ['adapter'],
+          },
+        },
+      }, 'platform');
+
+      const service = new MarketplaceService({
+        platformRoot: tmpDir,
+        sources: [createMockSource(new Map())],
+        extensionStore: createExtensionStore({ root: path.join(tmpDir, 'kb-home') }),
+        logger: new NoOpLogger(),
+        resolveSelectedAdapterSlot: async () => null,
+      });
+
+      const report = await service.doctor({ scope: 'platform' });
+      expect(report.ok).toBe(true);
+      expect(report.issues.filter(i => i.severity === 'error')).toEqual([]);
+
+      const listedAdapters = await service.list({ scope: 'platform' }, { kind: 'adapter' });
+      expect(listedAdapters).toMatchObject([{ id: adapterPkg }]);
     });
   });
 

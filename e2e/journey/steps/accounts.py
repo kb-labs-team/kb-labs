@@ -121,7 +121,20 @@ def run_cli_logout_steps(cli_path: str, env: dict[str, str]) -> None:
         status_payload = decode_ux_success_result(read_ux_cli_result(status))
     except ValueError as error:
         raise AssertionError(f"kb auth status --json did not return JSON: {status.stdout[-400:]}") from error
-    if status.returncode != 0 or status_payload.get("session", {}).get("authenticated") is not False:
+    session = (
+        status_payload.get("session")
+        if isinstance(status_payload.get("session"), dict)
+        else (
+            status_payload["sessions"][0]
+            if isinstance(status_payload.get("sessions"), list)
+            and status_payload["sessions"]
+            and isinstance(status_payload["sessions"][0], dict)
+            else {}
+        )
+    )
+    if (status.returncode != 0
+            or status_payload.get("authenticated", session.get("authenticated")) is not False
+            or session.get("authenticated") is not False):
         raise AssertionError(f"kb auth status after logout returned unexpected JSON: {status_payload!r}")
 
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Small named-step framework shared by installed service journeys."""
 from __future__ import annotations
+import copy
 import json
 import time
 import traceback
@@ -474,9 +475,18 @@ class Journey:
 def replay_steps(source: Journey, target: Journey) -> None:
     """Record every step collected by a fixture journey in the journey that owns the report."""
     for step in source.steps:
-        target.step(step.name, step.capability,
-                    lambda step=step: None if step.status == "PASS" else step.message,
-                    cases=step.cases)
+        if step.status in {"SKIPPED", "BLOCKED"}:
+            target.steps.append(StepResult(
+                step.name, step.capability, target.mode, step.status,
+                step.duration_seconds, step.message, list(step.cases),
+                copy.deepcopy(step.details) if step.details is not None else None,
+                step.step_id,
+            ))
+            continue
+        replayed = target.step(step.name, step.capability,
+                               lambda step=step: None if step.status == "PASS" else step.message,
+                               cases=step.cases)
+        replayed.duration_seconds = step.duration_seconds
 
 
 def record_runner_exception(journey: Journey, error: Exception,

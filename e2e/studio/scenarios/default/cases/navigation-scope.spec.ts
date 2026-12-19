@@ -32,9 +32,11 @@ test('administration diagnostics preserve the workspace @S-362.2', async ({ page
   await page.evaluate(id => localStorage.setItem('kb-studio-active-project', id), projectId!)
   await page.reload()
   await expect(page.getByRole('button', { name: `Active project: ${projectName}` })).toBeVisible()
-  for (const name of ['Dashboard', 'Activity', 'Projects', 'Marketplace', 'Workflows', 'Analytics', 'Observability']) {
+  for (const name of ['Dashboard', 'Activity', 'Projects', 'Marketplace', 'Workflows', 'Observability']) {
     await expect(page.getByRole('menuitem', { name: new RegExp(`${name}$`), exact: false }).first()).toBeVisible()
   }
+  await page.getByRole('menuitem', { name: 'Apps', exact: true }).click()
+  await expect(page.getByRole('menu', { name: 'Apps' }).getByRole('menuitem', { name: 'Analytics', exact: true })).toBeVisible()
   await page.getByRole('menuitem', { name: /Observability$/ }).click()
   for (const name of ['Logs', 'Metrics']) {
     await expect(page.getByRole('menuitem', { name: new RegExp(`${name}$`) }).first()).toBeVisible()

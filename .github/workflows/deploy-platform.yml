@@ -17,8 +17,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Platform package version to deploy (must exist in the build).
-        default: "2.94.0"
+        description: Platform package version to deploy (defaults to cli/bin/package.json version if empty).
+        default: ""
         type: string
       dry_run:
         description: Compute the plan but do not mutate the host.
@@ -48,6 +48,7 @@ jobs:
     environment: production
     env:
       MANIFEST: .kb/deploy/deploy.yaml
+      PATCHED_MANIFEST: .kb/deploy/.deploy.rendered.yaml
       PLATFORM_PATH: /home/deploy/kb-platform
       REGISTRY: http://127.0.0.1:4873
     steps:
@@ -275,6 +276,26 @@ jobs:
           REMOTE
 
 
+      # ── Render temporary deploy manifest with resolved version ─────────────
+      - name: Patch version in deploy manifest copy
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          VERSION="$INPUT_VERSION"
+          if [ -z "$VERSION" ]; then
+            VERSION="$(node -e "import('node:fs').then(fs => process.stdout.write(JSON.parse(fs.readFileSync('cli/bin/package.json', 'utf8')).version))")"
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid platform version: $VERSION"
+            exit 1
+          fi
+          sed -E \
+            -e "s|^([[:space:]]*version:[[:space:]]*).*$|\1\"$VERSION\"|" \
+            -e "/^_adapters:/,/^[^[:space:]#]/{ s|@[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?|@$VERSION|g; }" \
+            "$MANIFEST" > "$PATCHED_MANIFEST"
+          echo "version: $(grep 'version:' "$PATCHED_MANIFEST" | head -1)"
+          sed -n '/^_adapters:/,/^[^[:space:]#]/p' "$PATCHED_MANIFEST"
+
       # ── Apply ────────────────────────────────────────────────────────────────
       - name: kb-deploy apply
         env:
@@ -289,7 +310,7 @@ jobs:
           GATEWAY_JWT_SECRET: ${{ secrets.GATEWAY_JWT_SECRET }}
           GATEWAY_INTERNAL_SECRET: ${{ secrets.GATEWAY_INTERNAL_SECRET }}
         run: |
-          FLAGS="--config $MANIFEST --yes"
+          FLAGS="--config $PATCHED_MANIFEST --yes"
           if [ "${{ inputs.dry_run }}" = "true" ]; then FLAGS="$FLAGS --dry-run"; fi
           ./tools/kb-deploy/kb-deploy apply $FLAGS
 
@@ -341,4 +362,4 @@ jobs:
 
       - name: Cleanup SSH key
         if: always()
-        run: rm -f ~/.ssh/deploy.key
+        run: rm -f ~/.ssh/deploy.key "$PATCHED_MANIFEST"

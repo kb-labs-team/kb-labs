@@ -20,7 +20,6 @@ const { createServer } = process.getBuiltinModule('node:http')
 const runFile = promisify(execFile)
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../')
 const adapterPackage = '@kb-labs/adapters-vibeproxy'
-const adapterVersion = '2.120.1'
 const model = 'gpt-6-luna'
 
 test('VibeProxy install, projected config, and host adapter loading @S-292.1 @S-293.1 @S-293.2 @S-293.3 @S-293.5', async () => {
@@ -98,11 +97,11 @@ test('VibeProxy install, projected config, and host adapter loading @S-292.1 @S-
       resolveSelectedAdapterSlot: async () => null,
     })
     const installed = await service.install({ scope: 'platform' }, [adapterPackage])
-    expect(installed.installed[0]).toMatchObject({ id: adapterPackage, version: adapterVersion, source: 'npm' })
+    expect(installed.installed[0]).toMatchObject({ id: adapterPackage, version: packageJson.version, source: 'npm' })
 
     const lock = JSON.parse(await fs.readFile(path.join(platformRoot, '.kb/marketplace.lock'), 'utf8'))
     expect(lock.adapters[adapterPackage]).toMatchObject({
-      version: adapterVersion,
+      version: packageJson.version,
       integrity,
       source: 'marketplace',
       marketplaceSource: 'npm',

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
-import { appendFileSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -33,6 +33,14 @@ function parseArgs(argv) {
   return result;
 }
 
+function normalizeArtifactDigest(digest) {
+  if (typeof digest !== 'string') return null;
+  const value = digest.trim().toLowerCase();
+  if (/^sha256:[a-f0-9]{64}$/.test(value)) return value;
+  if (/^[a-f0-9]{64}$/.test(value)) return `sha256:${value}`;
+  return null;
+}
+
 export function verifyArtifactAPIRecords({ records, candidateId, runId,
                                            platformArtifactId, marketplaceArtifactId,
                                            platformDigest, marketplaceDigest }) {
@@ -42,7 +50,8 @@ export function verifyArtifactAPIRecords({ records, candidateId, runId,
   ];
   const verified = {};
   for (const item of expected) {
-    if (!item.id || item.id === 'undefined' || !/^sha256:[a-f0-9]{64}$/i.test(item.digest ?? '')) {
+    const expectedDigest = normalizeArtifactDigest(item.digest);
+    if (!item.id || item.id === 'undefined' || !expectedDigest) {
       throw new Error(`upload metadata is incomplete for ${item.name}`);
     }
     const matches = records.filter(record => record?.name === item.name);
@@ -50,7 +59,7 @@ export function verifyArtifactAPIRecords({ records, candidateId, runId,
     const [record] = matches;
     if (String(record.id) !== item.id || record.expired !== false
         || String(record.workflow_run?.id ?? '') !== String(runId)
-        || String(record.digest ?? '').toLowerCase() !== item.digest.toLowerCase()) {
+        || String(record.digest ?? '').toLowerCase() !== expectedDigest) {
       throw new Error(`artifact API identity or digest differs from this run's upload for ${item.name}`);
     }
     verified[item.name] = {
@@ -130,22 +139,34 @@ export function buildS3531Evidence({ candidate, artifactRecords, platformDigest,
   };
 }
 
-async function listRunArtifacts({ apiUrl, repository, runId, token }) {
+export async function listRunArtifacts({ apiUrl, repository, runId, token, fetchImpl = fetch }) {
   const artifacts = [];
+  let expectedTotal;
   for (let page = 1; ; page += 1) {
     const url = `${apiUrl.replace(/\/$/, '')}/repos/${repository}/actions/runs/${runId}/artifacts?per_page=100&page=${page}`;
-    const response = await fetch(url, {
+    const response = await fetchImpl(url, {
       headers: {
         Accept: 'application/vnd.github+json',
         Authorization: `Bearer ${token}`,
         'X-GitHub-Api-Version': '2022-11-28',
       },
+      signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) throw new Error(`artifact API read failed with HTTP ${response.status}`);
     const payload = await response.json();
-    if (!Array.isArray(payload.artifacts)) throw new Error('artifact API response omitted its artifacts array');
+    if (!Array.isArray(payload.artifacts) || !Number.isInteger(payload.total_count) || payload.total_count < 0) {
+      throw new Error('artifact API response omitted its artifacts array or total_count');
+    }
+    if (expectedTotal === undefined) {
+      expectedTotal = payload.total_count;
+    } else if (payload.total_count !== expectedTotal) {
+      throw new Error(`artifact API listing total_count changed from ${expectedTotal} to ${payload.total_count}`);
+    }
     artifacts.push(...payload.artifacts);
-    if (artifacts.length >= payload.total_count || payload.artifacts.length < 100) break;
+    if (artifacts.length >= expectedTotal || payload.artifacts.length === 0) break;
+  }
+  if (artifacts.length !== expectedTotal) {
+    throw new Error(`artifact API listing incomplete: got ${artifacts.length}, expected ${expectedTotal}`);
   }
   return artifacts;
 }

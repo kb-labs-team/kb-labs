@@ -621,7 +621,21 @@ func (i installation) runArgv(argv []string, extraEnv ...string) commandResult {
 	}
 	output := stdout.String() + stderr.String()
 	var payload map[string]any
-	_ = json.Unmarshal(stdout.Bytes(), &payload)
+	if json.Unmarshal(stdout.Bytes(), &payload) != nil {
+		lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+		for _, line := range lines {
+			var record map[string]any
+			if json.Unmarshal([]byte(line), &record) != nil {
+				continue
+			}
+			meta, _ := record["meta"].(map[string]any)
+			streamMeta, _ := meta["stream"].(map[string]any)
+			if streamMeta["result"] == true || record["ok"] == false {
+				payload = record
+				break
+			}
+		}
+	}
 	if data, ok := payload["data"].(map[string]any); ok {
 		payload = data
 	}
@@ -1536,6 +1550,33 @@ func TestStartReportsHostCrash(t *testing.T) {
 	payload, code, raw := inst.run("start", "--json")
 	if code != 1 || errorCode(payload) != "KB_HOST_START_FAILED" {
 		t.Fatalf("start: %d %s", code, raw)
+	}
+}
+
+// case: S-191.7
+func TestSupervisorFailurePreservesLocalDiagnosticMessageAndHint(t *testing.T) {
+	state := host.State{Dir: t.TempDir()}
+	const wantMsg = `Adapter option "platform.adapterOptions.analytics.retentionDays" is invalid: Must be a positive integer.`
+	const wantHint = "kb config set --scope platform platform.adapterOptions.analytics.retentionDays 90"
+	original := diag.New("KB_CONFIG_INVALID", wantMsg,
+		diag.WithHint(wantHint),
+		diag.WithCause("Must be a positive integer"),
+		diag.WithMeta(map[string]any{"path": "platform.adapterOptions.analytics.retentionDays"}))
+	envelope, err := diag.ToEnvelope(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(map[string]any{"ok": false, "error": envelope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state.SupervisorLog(), encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := supervisorFailure(state, errors.New("exit status 1"), "http://127.0.0.1:4100/health", time.Second, "/tmp/root")
+	var typed *diag.Diag
+	if !errors.As(got, &typed) || typed.Code != "KB_CONFIG_INVALID" || typed.Message != wantMsg || typed.Hint != wantHint {
+		t.Fatalf("supervisorFailure = %#v; want message=%q hint=%q", got, wantMsg, wantHint)
 	}
 }
 

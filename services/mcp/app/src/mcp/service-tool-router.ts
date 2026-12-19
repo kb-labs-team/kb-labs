@@ -1,7 +1,7 @@
 import type { ILogger, IServiceTransport } from '@kb-labs/core-platform';
 import { isErrorEnvelope } from '@kb-labs/core-platform';
 import type { RegisteredServiceCommandOperation } from '@kb-labs/plugin-contracts';
-import { unexpectedMcpResult, mcpToolErrorEnvelope, mcpToolSuccess, mcpToolSuccessValue } from './request-handler.js';
+import { unexpectedMcpResult, mcpToolErrorEnvelope, mcpToolSuccessValue } from './request-handler.js';
 import type { McpServiceTool } from './tool-builder.js';
 
 /** Invoke an enabled service command through the platform's topology-aware transport. */
@@ -10,6 +10,7 @@ export async function callServiceTool(
   args: Record<string, unknown>,
   transport: IServiceTransport,
   logger: ILogger,
+  forwardedHeaders?: Record<string, string>,
 ) {
   try {
     const pathParameters = new Set([...tool.route.path.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]!));
@@ -33,6 +34,7 @@ export async function callServiceTool(
     const response = await transport.call(tool.serviceId, {
       path,
       metadata: {
+        ...forwardedHeaders,
         ...(hasBody ? { 'content-type': 'application/json' } : {}),
         'http-method': tool.route.method,
       },
@@ -41,7 +43,7 @@ export async function callServiceTool(
     if (!response.ok) {
       return unexpectedMcpResult(new Error(`Service ${tool.serviceId} returned HTTP ${response.statusCode}.`), logger);
     }
-    return mcpToolSuccess(JSON.stringify(response.payload ?? null));
+    return mcpToolSuccessValue(response.payload ?? null);
   } catch (error) {
     return unexpectedMcpResult(error, logger);
   }
@@ -55,11 +57,12 @@ export async function callRegisteredServiceOperation(
   gatewayUrl: string | undefined,
   transport: IServiceTransport,
   logger: ILogger,
+  forwardedHeaders?: Record<string, string>,
 ) {
   try {
     const result = await operation.execute(input, async (request) => transport.call(operation.serviceId, {
       path: `${servicePathPrefix}${request.path}`,
-      metadata: { 'http-method': request.method, ...(request.payload === undefined ? {} : { 'content-type': 'application/json' }) },
+      metadata: { ...forwardedHeaders, 'http-method': request.method, ...(request.payload === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(request.payload === undefined ? {} : { payload: request.payload }),
     }).then((response) => ({ ...response, gatewayUrl })));
     return mcpToolSuccessValue(result);

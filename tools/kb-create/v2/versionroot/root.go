@@ -1484,24 +1484,92 @@ func (l Layout) validateSharedStateSymlinks(root string) error {
 	return validateContainerSymlinks(root, l.Root, contracts.PackageManagerStateDirectories(l.Root))
 }
 
+func withinCanonical(canonicalBase, canonicalCandidate string) bool {
+	relative, err := filepath.Rel(canonicalBase, canonicalCandidate)
+	return err == nil && filepath.IsLocal(relative)
+}
+
+func entryMode(path string, entry fs.DirEntry) (fs.FileMode, error) {
+	mode := entry.Type()
+	if mode != fs.ModeIrregular {
+		return mode, nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, err
+	}
+	return info.Mode().Type(), nil
+}
+
+func makeEvalDirCache(walkRoot, canonicalWalkRoot string) map[string]string {
+	cache := map[string]string{
+		filepath.Clean(walkRoot): canonicalWalkRoot,
+		canonicalWalkRoot:        canonicalWalkRoot,
+	}
+	return cache
+}
+
+func evalDirCached(cache map[string]string, dir string) (string, error) {
+	clean := filepath.Clean(dir)
+	if resolved, ok := cache[clean]; ok {
+		return resolved, nil
+	}
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		return "", err
+	}
+	cache[clean] = resolved
+	return resolved, nil
+}
+
 func validateContainerSymlinks(root, installRoot string, packageManagerStateRoots []string) error {
-	return filepath.WalkDir(root, func(path string, _ os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		info, err := os.Lstat(path)
+	canonicalWalkRoot, err := contracts.CanonicalPath(root)
+	if err != nil {
+		return err
+	}
+	var canonicalInstallRoot string
+	if installRoot != "" {
+		canonicalInstallRoot, err = contracts.CanonicalPath(installRoot)
 		if err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
+	}
+	canonicalPMRoots := make([]string, 0, len(packageManagerStateRoots))
+	for _, pmRoot := range packageManagerStateRoots {
+		canonicalPM, pmErr := contracts.CanonicalPath(pmRoot)
+		if pmErr != nil {
+			return pmErr
+		}
+		canonicalPMRoots = append(canonicalPMRoots, canonicalPM)
+	}
+	cleanRoot := filepath.Clean(root)
+	evalDirCache := makeEvalDirCache(cleanRoot, canonicalWalkRoot)
+	return filepath.WalkDir(cleanRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		mode, err := entryMode(path, entry)
+		if err != nil {
+			return err
+		}
+		if mode == 0 {
+			return nil
+		}
+		if mode == fs.ModeDir {
+			if rel, relErr := filepath.Rel(cleanRoot, path); relErr == nil {
+				evalDirCache[path] = filepath.Join(canonicalWalkRoot, rel)
+			}
+			return nil
+		}
+		if mode&os.ModeSymlink != 0 {
 			insidePackageManager := false
-			for _, packageManagerStateRoot := range packageManagerStateRoots {
-				insidePackageManager, err = contracts.PathWithin(packageManagerStateRoot, filepath.Dir(path))
-				if err != nil {
-					return err
-				}
-				if insidePackageManager {
-					break
+			canonicalDir, dirErr := evalDirCached(evalDirCache, filepath.Dir(path))
+			if dirErr == nil {
+				for _, canonicalPM := range canonicalPMRoots {
+					if withinCanonical(canonicalPM, canonicalDir) {
+						insidePackageManager = true
+						break
+					}
 				}
 			}
 			if insidePackageManager {
@@ -1515,25 +1583,30 @@ func validateContainerSymlinks(root, installRoot string, packageManagerStateRoot
 				// The package manager owns the contents of its state roots, including
 				// stale project registrations, which pnpm prunes itself. The container
 				// guarantee here is only that no link resolves outside the install root.
-				resolvedTarget, err := canonicalPath(filepath.Clean(linkTarget))
+				cleanedTarget := filepath.Clean(linkTarget)
+				resolvedParent, parentErr := evalDirCached(evalDirCache, filepath.Dir(cleanedTarget))
+				var resolvedTarget string
+				if parentErr == nil {
+					candidate := filepath.Join(resolvedParent, filepath.Base(cleanedTarget))
+					if info, statErr := os.Lstat(candidate); os.IsNotExist(statErr) || (statErr == nil && info.Mode()&os.ModeSymlink == 0) {
+						resolvedTarget = candidate
+					} else {
+						resolvedTarget, err = canonicalPath(cleanedTarget)
+					}
+				} else {
+					resolvedTarget, err = canonicalPath(cleanedTarget)
+				}
 				if err != nil {
 					return fmt.Errorf("install container package-manager symlink target cannot be resolved at %s: %w", path, err)
 				}
-				inside, err := contracts.PathWithin(installRoot, resolvedTarget)
-				if err != nil {
-					return err
-				}
-				if !inside {
+				if !withinCanonical(canonicalInstallRoot, resolvedTarget) {
 					return fmt.Errorf("install container package-manager symlink target escapes install root: %s -> %s", path, resolvedTarget)
 				}
 				return nil
 			}
 			return fmt.Errorf("install container cannot contain a symbolic link at %s", path)
 		}
-		if !info.IsDir() && !info.Mode().IsRegular() {
-			return fmt.Errorf("install container entry %s is not a regular file or directory", path)
-		}
-		return nil
+		return fmt.Errorf("install container entry %s is not a regular file or directory", path)
 	})
 }
 
@@ -1563,19 +1636,35 @@ func (l Layout) ValidateRetainedTree(root string) error {
 }
 
 func (l Layout) validateTreeSymlinks(root string) error {
-	return filepath.WalkDir(root, func(path string, _ os.DirEntry, walkErr error) error {
+	canonicalRoot, err := contracts.CanonicalPath(l.Root)
+	if err != nil {
+		return err
+	}
+	canonicalWalkRoot, err := contracts.CanonicalPath(root)
+	if err != nil {
+		return err
+	}
+	cleanRoot := filepath.Clean(root)
+	evalDirCache := makeEvalDirCache(cleanRoot, canonicalWalkRoot)
+	return filepath.WalkDir(cleanRoot, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		info, err := os.Lstat(path)
+		mode, err := entryMode(path, entry)
 		if err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			if !info.IsDir() && !info.Mode().IsRegular() {
-				return fmt.Errorf("version tree entry %s is not a regular file or directory", path)
+		if mode == 0 {
+			return nil
+		}
+		if mode == fs.ModeDir {
+			if rel, relErr := filepath.Rel(cleanRoot, path); relErr == nil {
+				evalDirCache[path] = filepath.Join(canonicalWalkRoot, rel)
 			}
 			return nil
+		}
+		if mode&os.ModeSymlink == 0 {
+			return fmt.Errorf("version tree entry %s is not a regular file or directory", path)
 		}
 		linkTarget, err := os.Readlink(path)
 		if err != nil {
@@ -1586,30 +1675,53 @@ func (l Layout) validateTreeSymlinks(root string) error {
 			target = filepath.Join(filepath.Dir(path), target)
 		}
 		target = filepath.Clean(target)
-		if inside, err := contracts.PathWithin(l.Root, target); err != nil {
-			return err
-		} else if !inside {
-			return fmt.Errorf("version tree symbolic link %s escapes the install root", path)
-		}
-		if resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(target)); err == nil {
-			if inside, err := contracts.PathWithin(l.Root, resolvedParent); err != nil {
-				return err
-			} else if !inside {
+		parentDir := filepath.Dir(target)
+		resolvedParent, parentErr := evalDirCached(evalDirCache, parentDir)
+		if parentErr == nil {
+			if !withinCanonical(canonicalRoot, resolvedParent) {
 				return fmt.Errorf("version tree symbolic link %s escapes the install root", path)
 			}
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("resolve version tree symbolic link parent %s: %w", path, err)
-		}
-		if resolved, err := filepath.EvalSymlinks(path); err == nil {
-			if inside, err := contracts.PathWithin(l.Root, resolved); err != nil {
-				return err
-			} else if !inside {
+			candidate := filepath.Join(resolvedParent, filepath.Base(target))
+			if !withinCanonical(canonicalRoot, candidate) {
 				return fmt.Errorf("version tree symbolic link %s escapes the install root", path)
 			}
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("resolve version tree symbolic link %s: %w", path, err)
+			info, statErr := os.Lstat(candidate)
+			if os.IsNotExist(statErr) {
+				return nil
+			}
+			if statErr == nil && info.Mode()&os.ModeSymlink == 0 {
+				return nil
+			}
+			resolved, resolveErr := filepath.EvalSymlinks(path)
+			if resolveErr == nil {
+				if !withinCanonical(canonicalRoot, resolved) {
+					return fmt.Errorf("version tree symbolic link %s escapes the install root", path)
+				}
+				return nil
+			}
+			if os.IsNotExist(resolveErr) {
+				canonicalTarget, cErr := contracts.CanonicalPath(target)
+				if cErr != nil {
+					return cErr
+				}
+				if !withinCanonical(canonicalRoot, canonicalTarget) {
+					return fmt.Errorf("version tree symbolic link %s escapes the install root", path)
+				}
+				return nil
+			}
+			return fmt.Errorf("resolve version tree symbolic link %s: %w", path, resolveErr)
 		}
-		return nil
+		if os.IsNotExist(parentErr) {
+			canonicalTarget, cErr := contracts.CanonicalPath(target)
+			if cErr != nil {
+				return cErr
+			}
+			if !withinCanonical(canonicalRoot, canonicalTarget) {
+				return fmt.Errorf("version tree symbolic link %s escapes the install root", path)
+			}
+			return nil
+		}
+		return fmt.Errorf("resolve version tree symbolic link parent %s: %w", path, parentErr)
 	})
 }
 

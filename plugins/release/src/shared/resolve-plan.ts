@@ -42,6 +42,7 @@ export interface ResolvePlanOptions {
   scope?: string;
   flow?: string;
   bumpOverride?: VersionBump;
+  targetVersion?: string;
   channel?: ReleaseChannel;
   stage: PlanStage;
 }
@@ -94,10 +95,10 @@ async function validateAgainstDisk(plan: ReleasePlan, stage: PlanStage): Promise
  * working tree; otherwise plan fresh.
  */
 export async function resolvePlan(options: ResolvePlanOptions): Promise<ResolvedPlan> {
-  const { repoRoot, config, scope, flow, bumpOverride, channel, stage } = options;
+  const { repoRoot, config, scope, flow, bumpOverride, targetVersion, channel, stage } = options;
 
   const computeFresh = async (reason?: string): Promise<ResolvedPlan> => ({
-    plan: await planRelease({ cwd: repoRoot, config, scope, flow, bumpOverride, channel }),
+    plan: await planRelease({ cwd: repoRoot, config, scope, flow, bumpOverride, targetVersion, channel }),
     source: 'computed',
     ...(reason ? { reason } : {}),
   });
@@ -123,6 +124,16 @@ export async function resolvePlan(options: ResolvePlanOptions): Promise<Resolved
   }
   if (channel !== undefined && persisted.channel !== channel) {
     return computeFresh(`persisted plan is for channel "${persisted.channel}", requested "${channel}"`);
+  }
+  if ((persisted.targetVersion ?? undefined) !== (targetVersion ?? undefined)) {
+    return computeFresh(
+      `persisted plan is for targetVersion "${persisted.targetVersion ?? '<none>'}", requested "${targetVersion ?? '<none>'}"`,
+    );
+  }
+  if (bumpOverride !== undefined && (persisted.requestedBump ?? undefined) !== bumpOverride) {
+    return computeFresh(
+      `persisted plan was requested with bump "${persisted.requestedBump ?? '<none>'}", requested "${bumpOverride}"`,
+    );
   }
 
   const mismatch = await validateAgainstDisk(persisted, stage);
