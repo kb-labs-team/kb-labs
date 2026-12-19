@@ -645,26 +645,30 @@ describe('Log Routes Integration Tests', () => {
         },
       ];
 
-      (mockLogService.query as any).mockResolvedValue({
+      vi.mocked(mockLogService.query!).mockResolvedValue({
         logs: records,
         total: records.length,
         hasMore: false,
         source: 'persistence',
       });
-      (mockLogService.getStats as any).mockResolvedValue({});
+      vi.mocked(mockLogService.getStats!).mockResolvedValue({});
 
       const multiLevel = await app.inject({ method: 'GET', url: '/api/v1/logs?level=warn,error&limit=10' });
       expect(multiLevel.statusCode).toBe(200);
-      expect(multiLevel.json().data.logs.map((l: any) => l.id)).toEqual(['l-1', 'l-2']);
+      expect(multiLevel.json().data.logs.map((l: { id: string }) => l.id)).toEqual(['l-1', 'l-2']);
       expect(multiLevel.json().data.total).toBe(2);
+
+      const multiLevelUpper = await app.inject({ method: 'GET', url: '/api/v1/logs?level=WARN,ERROR&limit=10' });
+      expect(multiLevelUpper.statusCode).toBe(200);
+      expect(multiLevelUpper.json().data.logs.map((l: { id: string }) => l.id)).toEqual(['l-1', 'l-2']);
 
       const byServiceAndTrace = await app.inject({ method: 'GET', url: '/api/v1/logs?service=rest&traceId=tr-2&level=error&limit=10' });
       expect(byServiceAndTrace.statusCode).toBe(200);
-      expect(byServiceAndTrace.json().data.logs.map((l: any) => l.id)).toEqual(['l-2']);
+      expect(byServiceAndTrace.json().data.logs.map((l: { id: string }) => l.id)).toEqual(['l-2']);
 
       const byReason = await app.inject({ method: 'GET', url: '/api/v1/logs?reasonCode=plugin_discovery_failed&limit=10' });
       expect(byReason.statusCode).toBe(200);
-      expect(byReason.json().data.logs.map((l: any) => l.id)).toEqual(['l-1']);
+      expect(byReason.json().data.logs.map((l: { id: string }) => l.id)).toEqual(['l-1']);
     });
   });
 });

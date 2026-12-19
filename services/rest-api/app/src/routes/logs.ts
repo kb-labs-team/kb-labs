@@ -35,7 +35,7 @@ interface TopError {
 }
 
 const logRecordSchema = { type: 'object', properties: { id: { type: 'string' }, time: { type: 'string', format: 'date-time' }, level: { type: 'string' }, msg: { type: 'string' }, plugin: { type: 'string' } }, required: ['id', 'time', 'level', 'msg'], additionalProperties: true } as const;
-const logQuerySchema = { type: 'object', properties: { level: { type: 'string', pattern: '^(trace|debug|info|warn|error|fatal)(,(trace|debug|info|warn|error|fatal))*$' }, plugin: { type: 'string' }, service: { type: 'string', minLength: 1 }, traceId: { type: 'string', minLength: 1 }, requestId: { type: 'string', minLength: 1 }, reasonCode: { type: 'string', minLength: 1 }, runId: { type: 'string', minLength: 1 }, executionId: { type: 'string', minLength: 1 }, from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' }, search: { type: 'string', minLength: 1 }, limit: { type: 'string', pattern: '^[1-9][0-9]*$' }, offset: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' } }, additionalProperties: false } as const;
+const logQuerySchema = { type: 'object', properties: { level: { type: 'string', pattern: '^(trace|debug|info|warn|error|fatal|TRACE|DEBUG|INFO|WARN|ERROR|FATAL)(,(trace|debug|info|warn|error|fatal|TRACE|DEBUG|INFO|WARN|ERROR|FATAL))*$' }, plugin: { type: 'string' }, service: { type: 'string', minLength: 1 }, traceId: { type: 'string', minLength: 1 }, requestId: { type: 'string', minLength: 1 }, reasonCode: { type: 'string', minLength: 1 }, runId: { type: 'string', minLength: 1 }, executionId: { type: 'string', minLength: 1 }, from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' }, search: { type: 'string', minLength: 1 }, limit: { type: 'string', pattern: '^[1-9][0-9]*$' }, offset: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' } }, additionalProperties: false } as const;
 
 /**
  * Map Pino numeric level to string level
@@ -370,7 +370,7 @@ export async function registerLogRoutes(
           ? parseInt(request.query.offset, 10)
           : 0;
         const requestedLevels = request.query.level
-          ? request.query.level.split(',').map((l) => l.trim()).filter(Boolean)
+          ? request.query.level.split(',').map((l) => l.trim().toLowerCase()).filter(Boolean)
           : [];
         const hasMultiLevel = requestedLevels.length > 1;
         const needsPostFilter = Boolean(
