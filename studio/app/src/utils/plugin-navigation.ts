@@ -1,3 +1,4 @@
+import { normalizeStudioNavigationSection, type StudioNavigationSection } from '@kb-labs/plugin-contracts/studio-navigation';
 import type { StudioRegistryV2 } from '@kb-labs/studio-federation';
 import { canAccessPluginMenu } from './plugin-access';
 
@@ -15,6 +16,7 @@ export type PluginNavModel = {
   pluginId: string;
   displayName: string;
   icon?: string;
+  section: StudioNavigationSection;
   routes: PluginNavRoute[];
 };
 
@@ -33,6 +35,7 @@ export function buildPluginNavModel(registry: StudioRegistryV2, permissions: Rea
         pluginId: plugin.pluginId,
         displayName: parentMenu?.label ?? plugin.displayName ?? plugin.pluginId,
         icon: parentMenu?.icon,
+        section: normalizeStudioNavigationSection(plugin.navigation?.section),
         routes: [],
       });
     }

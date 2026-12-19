@@ -7,6 +7,12 @@
 // Re-export manifest utilities from shared-command-kit
 export { defineManifest } from '@kb-labs/shared-command-kit';
 export { defineCommandFlags } from './flags.js';
+export {
+  STUDIO_NAVIGATION_SECTIONS,
+  normalizeStudioNavigationSection,
+  type StudioNavigationConfig,
+  type StudioNavigationSection,
+} from '@kb-labs/plugin-contracts/studio-navigation';
 // TODO: V3 migration - permissions helpers need to be rewritten for V3 PermissionSpec structure
 // export { permissions } from '@kb-labs/shared-command-kit';
 

@@ -93,5 +93,5 @@
   "kb": {
     "manifest": "./dist/manifest.js"
   },
-  "sideEffects": false
+  "sideEffects": ["**/*.css"]
 }

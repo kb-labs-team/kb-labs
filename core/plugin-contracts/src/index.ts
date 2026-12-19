@@ -323,8 +323,14 @@ export {
 } from "./manifest-loader.js";
 
 // Studio V2 (Module Federation pages)
+export {
+  STUDIO_NAVIGATION_SECTIONS,
+  normalizeStudioNavigationSection,
+} from "./studio.js";
 export type {
   StudioConfig,
+  StudioNavigationConfig,
+  StudioNavigationSection,
   StudioPageEntry,
   StudioMenuEntry,
   StudioPanelEntry,

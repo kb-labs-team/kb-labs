@@ -503,8 +503,16 @@ interface StudioConfig {
   remoteName: string;        // MF remote name, e.g. 'commitPlugin'
   pages: StudioPageEntry[];
   menus?: StudioMenuEntry[];
+  navigation?: StudioNavigationConfig;
+}
+
+interface StudioNavigationConfig {
+  /** Default Apps section ID from the closed STUDIO_NAVIGATION_SECTIONS list. */
+  section?: 'work' | 'delivery' | 'insights' | 'knowledge' | 'integrations' | 'other';
 }
 ```
+
+Use `STUDIO_NAVIGATION_SECTIONS` from `@kb-labs/sdk` (or `@kb-labs/sdk/studio` / `@kb-labs/sdk/manifest`) for the built-in section IDs (`work`, `delivery`, `insights`, `knowledge`, `integrations`, `other`). Unknown or omitted values fall back to `other`. Users can override a plugin's section, reorder sections, pin, or hide it locally inside Studio.
 
 <Callout type="warning">
 The `version` field is a literal `2`. There is no Studio v1 migration path in the v3 manifest — legacy widget configs are not supported.
@@ -545,6 +553,7 @@ interface StudioMenuEntry {
 studio: {
   version: 2 as const,
   remoteName: 'commitPlugin',
+  navigation: { section: 'delivery' as const },
   pages: [
     {
       id: 'commit.overview',

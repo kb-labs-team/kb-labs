@@ -35,7 +35,7 @@ interface TopError {
 }
 
 const logRecordSchema = { type: 'object', properties: { id: { type: 'string' }, time: { type: 'string', format: 'date-time' }, level: { type: 'string' }, msg: { type: 'string' }, plugin: { type: 'string' } }, required: ['id', 'time', 'level', 'msg'], additionalProperties: true } as const;
-const logQuerySchema = { type: 'object', properties: { level: { enum: ['trace', 'debug', 'info', 'warn', 'error', 'fatal'] }, plugin: { type: 'string' }, runId: { type: 'string', minLength: 1 }, executionId: { type: 'string', minLength: 1 }, from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' }, search: { type: 'string', minLength: 1 }, limit: { type: 'string', pattern: '^[1-9][0-9]*$' }, offset: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' } }, additionalProperties: false } as const;
+const logQuerySchema = { type: 'object', properties: { level: { type: 'string', pattern: '^(trace|debug|info|warn|error|fatal)(,(trace|debug|info|warn|error|fatal))*$' }, plugin: { type: 'string' }, service: { type: 'string', minLength: 1 }, traceId: { type: 'string', minLength: 1 }, requestId: { type: 'string', minLength: 1 }, reasonCode: { type: 'string', minLength: 1 }, runId: { type: 'string', minLength: 1 }, executionId: { type: 'string', minLength: 1 }, from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' }, search: { type: 'string', minLength: 1 }, limit: { type: 'string', pattern: '^[1-9][0-9]*$' }, offset: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' } }, additionalProperties: false } as const;
 
 /**
  * Map Pino numeric level to string level
@@ -346,6 +346,10 @@ export async function registerLogRoutes(
       to?: string;
       level?: string;
       plugin?: string;
+      service?: string;
+      traceId?: string;
+      requestId?: string;
+      reasonCode?: string;
       runId?: string;
       executionId?: string;
       tenantId?: string;
@@ -355,7 +359,7 @@ export async function registerLogRoutes(
     };
   }>(
     "/api/v1/logs",
-    { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "Query logs with filters", querystring: logQuerySchema, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { logs: { type: 'array', items: logRecordSchema }, total: { type: 'integer' }, hasMore: { type: 'boolean' }, filters: { type: 'object', properties: { level: { type: 'string' }, plugin: { type: 'string' }, runId: { type: 'string' }, executionId: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, search: { type: 'string' }, limit: { type: 'string' }, offset: { type: 'string' } }, additionalProperties: false }, source: { type: 'string' }, stats: { type: 'object', properties: { buffer: { type: 'object', properties: { size: { type: 'integer' }, maxSize: { type: 'integer' }, oldest: { type: 'string' }, newest: { type: 'string' } }, required: ['size', 'maxSize'], additionalProperties: false }, persistence: { type: 'object', properties: { totalLogs: { type: 'integer' }, oldestTimestamp: { type: 'string' }, newestTimestamp: { type: 'string' }, sizeBytes: { type: 'integer' } }, required: ['totalLogs', 'sizeBytes'], additionalProperties: false } }, additionalProperties: false } }, required: ['logs', 'total', 'hasMore', 'filters', 'stats'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
+    { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "Query logs with filters", querystring: logQuerySchema, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { logs: { type: 'array', items: logRecordSchema }, total: { type: 'integer' }, hasMore: { type: 'boolean' }, filters: { type: 'object', properties: { level: { type: 'string' }, plugin: { type: 'string' }, service: { type: 'string' }, traceId: { type: 'string' }, requestId: { type: 'string' }, reasonCode: { type: 'string' }, runId: { type: 'string' }, executionId: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, search: { type: 'string' }, limit: { type: 'string' }, offset: { type: 'string' } }, additionalProperties: false }, source: { type: 'string' }, stats: { type: 'object', properties: { buffer: { type: 'object', properties: { size: { type: 'integer' }, maxSize: { type: 'integer' }, oldest: { type: 'string' }, newest: { type: 'string' } }, required: ['size', 'maxSize'], additionalProperties: false }, persistence: { type: 'object', properties: { totalLogs: { type: 'integer' }, oldestTimestamp: { type: 'string' }, newestTimestamp: { type: 'string' }, sizeBytes: { type: 'integer' } }, required: ['totalLogs', 'sizeBytes'], additionalProperties: false } }, additionalProperties: false } }, required: ['logs', 'total', 'hasMore', 'filters', 'stats'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
     async (request, reply) => {
       try {
         // Parse numeric query params (Fastify doesn't parse them automatically)
@@ -365,10 +369,21 @@ export async function registerLogRoutes(
         const offset = request.query.offset
           ? parseInt(request.query.offset, 10)
           : 0;
+        const requestedLevels = request.query.level
+          ? request.query.level.split(',').map((l) => l.trim()).filter(Boolean)
+          : [];
+        const hasMultiLevel = requestedLevels.length > 1;
+        const needsPostFilter = Boolean(
+          hasMultiLevel ||
+          request.query.service ||
+          request.query.traceId ||
+          request.query.requestId ||
+          request.query.reasonCode,
+        );
 
         // Build query from request params
         const query: LogQuery = {
-          level: request.query.level as LogLevel,
+          level: requestedLevels.length === 1 ? (requestedLevels[0] as LogLevel) : undefined,
           pluginId: request.query.plugin,
           runId: request.query.runId,
           executionId: request.query.executionId,
@@ -380,25 +395,67 @@ export async function registerLogRoutes(
             : undefined,
         };
 
+        const queryLimit = needsPostFilter
+          ? Math.min(Math.max((offset + limit) * 4, 200), 1000)
+          : limit;
+        const queryOffset = needsPostFilter ? 0 : offset;
+
         // Query logs using unified service
         let result;
         if (request.query.search) {
           // Use full-text search if search query provided
           result = await platform.logs.search(request.query.search, {
-            limit,
-            offset,
+            limit: queryLimit,
+            offset: queryOffset,
             filters: query,
           });
         } else {
           // Regular query with filters
           result = await platform.logs.query(query, {
-            limit,
-            offset,
+            limit: queryLimit,
+            offset: queryOffset,
           });
         }
 
-        // Convert to frontend format
-        const frontendLogs = result.logs.map(toFrontendLogRecord);
+        let frontendLogs = result.logs.map(toFrontendLogRecord);
+        let total = result.total;
+        let hasMore = result.hasMore;
+
+        if (needsPostFilter) {
+          const levelSet = requestedLevels.length > 0 ? new Set(requestedLevels) : null;
+          const filtered = frontendLogs.filter((entry, idx) => {
+            const raw = result.logs[idx];
+            if (levelSet && !levelSet.has(entry.level)) {
+              return false;
+            }
+            if (request.query.service) {
+              const serviceValue = String(raw?.fields.serviceId ?? raw?.source ?? '');
+              if (serviceValue !== request.query.service) {
+                return false;
+              }
+            }
+            if (request.query.traceId) {
+              const traceValue = String(raw?.fields.traceId ?? raw?.fields.trace ?? '');
+              if (traceValue !== request.query.traceId) {
+                return false;
+              }
+            }
+            if (request.query.requestId) {
+              if (String(raw?.fields.requestId ?? '') !== request.query.requestId) {
+                return false;
+              }
+            }
+            if (request.query.reasonCode) {
+              if (String(raw?.fields.reasonCode ?? '') !== request.query.reasonCode) {
+                return false;
+              }
+            }
+            return true;
+          });
+          total = filtered.length;
+          frontendLogs = filtered.slice(offset, offset + limit);
+          hasMore = offset + limit < total;
+        }
 
         // Get stats for response metadata
         const stats = await platform.logs.getStats();
@@ -407,8 +464,8 @@ export async function registerLogRoutes(
           ok: true,
           data: {
             logs: frontendLogs,
-            total: result.total,
-            hasMore: result.hasMore,
+            total,
+            hasMore,
             filters: request.query,
             source: "source" in result ? result.source : undefined,
             stats: {

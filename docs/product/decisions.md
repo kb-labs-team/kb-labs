@@ -1745,8 +1745,43 @@ permission. A plugin can request bounded aggregates for declared event types.
 The project plugin owns the Analytics pages and replaces the former Studio routes once their cases are covered. S-121.1–10.
 
 Users can pin accessible manifest applications to the rail through Navigation
-settings. Unpinned applications retain their saved categories in Apps.
+settings. Unpinned applications retain their saved sections in Apps.
 A pin never grants access or creates a second destination. S-362.10.
+
+### 2026-12-19 · Observability console surfaces fleet telemetry and correlated logs
+
+Studio's `Observability → Metrics` page aggregates canonical `kb.observability/1`
+snapshots (Gateway + Project REST), Gateway `/health` adapter/upstream topology
+and warm project runtimes, interval traffic/error/latency history, accurate
+cumulative-histogram bounds, real per-plugin and merged operation metrics with
+drill-down links into filtered Logs, State Broker cache stats, and copyable
+scrape endpoints. `Per-Tenant` metrics appear only when more than one tenant is
+present.
+
+`Observability → Logs` opens in `History` mode by default without starting an
+idle Live SSE stream, syncs severity (including `fatal`), service, plugin,
+correlation ID, `reasonCode`, search, and range filters with URL query params
+and dismissible chips, and opens a structured right-hand Log Inspector drawer
+with correlated related logs and one-click filter actions while preserving
+keyboard row expansion (`S-270.7`). Cases: S-378.1–5, S-270.7.
+
+### 2026-12-19 · Apps sections
+
+Plugins declare one optional navigation section in `studio.navigation.section`
+from the closed SDK constant `STUDIO_NAVIGATION_SECTIONS` (`work`, `delivery`,
+`insights`, `knowledge`, `integrations`, `other`). Unknown or omitted values
+resolve to `other`; plugins cannot invent new sections. Studio owns uniform
+rendering inside Apps: fixed section order, alphabetical Apps inside each
+section, empty sections omitted, an icon or letter monogram on every App row,
+collapsible multi-page Apps with indented child pages, an automatic `Filter
+apps` field when more than 8 Apps are shown, and a `Manage apps` link to
+Marketplace.
+
+Personal navigation settings stay in local storage and store only differences
+from the default layout: `pinnedKeys`, `customSections`, `sectionOrder`,
+`placement`, `hidden`, and `expanded`. Legacy saved `categories` migrate to
+personal sections on load and import. This supersedes "Saved custom categories
+apply inside Apps" above. Cases: S-362.10–12.
 
 ### 2026-12-15 · Analytics belongs to the project plugin
 

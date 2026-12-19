@@ -1,9 +1,9 @@
 import * as React from 'react';
 import { Layout, type MenuProps } from 'antd';
-import { UIDropdown, UITooltip } from '@kb-labs/studio-ui-kit';
+import { UIDropdown, UIInput, UITooltip } from '@kb-labs/studio-ui-kit';
 import {
-  AudioLines, Blocks, CircleGauge, CircleHelp, LayoutGrid, PanelsTopLeft,
-  PanelLeftClose, PanelLeftOpen,
+  AudioLines, Blocks, ChevronDown, ChevronRight, CircleGauge, CircleHelp, LayoutGrid,
+  MoreHorizontal, PanelsTopLeft, PanelLeftClose, PanelLeftOpen,
   Search, Settings2, ShieldCheck, Workflow, type LucideIcon,
 } from 'lucide-react';
 import { KBNotificationBell, type KBNotificationBellProps } from './kb-notification-bell';
@@ -19,7 +19,18 @@ export interface NavigationItem {
   path?: string;
   children?: NavigationItem[];
   type?: 'group' | 'divider';
+  collapsible?: boolean;
+  actions?: MenuProps['items'];
   attentionLabel?: string;
+}
+
+export function PluginMonogram({ label }: { label: string }) {
+  const initial = label.trim().charAt(0).toUpperCase() || '?';
+  return (
+    <span className={styles.pluginMonogram} aria-hidden="true">
+      {initial}
+    </span>
+  );
 }
 
 export interface KBSidebarProps {
@@ -40,6 +51,10 @@ export interface KBSidebarProps {
   projectSelector?: (collapsed: boolean) => React.ReactNode;
   contextPanel?: React.ReactNode;
   contextKey?: string;
+  expandedKeys?: string[];
+  onExpandedChange?: (keys: string[]) => void;
+  panelFooter?: React.ReactNode;
+  filterThreshold?: number;
   notifications?: KBNotificationBellProps['notifications'];
   pendingRequests?: KBNotificationBellProps['pendingRequests'];
   unreadNotificationsCount?: number;
@@ -99,16 +114,64 @@ function findCurrent(items: NavigationItem[], path?: string): NavigationItem[] {
   return best;
 }
 
+function countApps(entries: NavigationItem[]): number {
+  let total = 0;
+  for (const item of entries) {
+    if (item.type === 'divider') { continue; }
+    if (item.type === 'group' && !item.collapsible) {
+      total += countApps(item.children ?? []);
+    } else {
+      total += 1;
+    }
+  }
+  return total;
+}
+
+function filterApps(entries: NavigationItem[], rawQuery: string): NavigationItem[] {
+  const query = rawQuery.trim().toLowerCase();
+  if (!query) { return entries; }
+
+  const result: NavigationItem[] = [];
+  for (const item of entries) {
+    if (item.type === 'divider') { continue; }
+    if (item.type === 'group' && !item.collapsible) {
+      const children = filterApps(item.children ?? [], query);
+      if (children.length > 0) {
+        result.push({ ...item, children });
+      }
+      continue;
+    }
+    const labelMatches = item.label.toLowerCase().includes(query);
+    if (labelMatches) {
+      result.push(item);
+      continue;
+    }
+    if (item.children?.length) {
+      const matchingChildren = item.children.filter((child) =>
+        child.label.toLowerCase().includes(query),
+      );
+      if (matchingChildren.length > 0) {
+        result.push({ ...item, children: matchingChildren });
+      }
+    }
+  }
+  return result;
+}
+
 export function KBSidebar({
   items, collapsed: controlledCollapsed, onCollapse, width = 261, collapsedWidth = 50,
   currentPath, currentUrl, scope, onNavigate, onLogout, profileMenuItems, userAvatar, userName = 'User',
-  onOpenSearch, projectSelector, contextPanel, contextKey, notifications = [], pendingRequests,
+  onOpenSearch, projectSelector, contextPanel, contextKey,
+  expandedKeys = [], onExpandedChange, panelFooter, filterThreshold = 8,
+  notifications = [], pendingRequests,
   unreadNotificationsCount = 0, onMarkNotificationAsRead, onMarkAllNotificationsAsRead,
   onClearAllNotifications, onClearNotification, onNotificationClick,
 }: KBSidebarProps) {
   const [internalCollapsed, setInternalCollapsed] = React.useState(false);
   const [profileOpen, setProfileOpen] = React.useState(false);
   const [sectionOverride, setSectionOverride] = React.useState<{ key: string; url?: string }>();
+  const [filterQuery, setFilterQuery] = React.useState('');
+  const [openActionsKey, setOpenActionsKey] = React.useState<string>();
   const collapsed = controlledCollapsed ?? internalCollapsed;
   const setCollapsed = (value: boolean) => {
     if (controlledCollapsed === undefined) { setInternalCollapsed(value); }
@@ -124,6 +187,35 @@ export function KBSidebar({
   const section = findItem(items, override ?? contextKey) ?? current[0] ?? items[0];
   const panelTitle = section?.label ?? '';
   const activeRailKey = section?.key;
+  const isAppsPanel = activeRailKey === 'apps';
+  const rawPanelEntries = React.useMemo(
+    () => section?.children ?? (section?.path ? [section] : []),
+    [section],
+  );
+  const totalApps = React.useMemo(
+    () => (isAppsPanel ? countApps(rawPanelEntries) : 0),
+    [isAppsPanel, rawPanelEntries],
+  );
+  const showFilter = isAppsPanel && totalApps > filterThreshold;
+  const normalizedFilter = showFilter ? filterQuery.trim() : '';
+  const panelEntries = React.useMemo(
+    () => (normalizedFilter ? filterApps(rawPanelEntries, normalizedFilter) : rawPanelEntries),
+    [normalizedFilter, rawPanelEntries],
+  );
+
+  React.useEffect(() => {
+    if (!isAppsPanel && filterQuery) {
+      setFilterQuery('');
+    }
+  }, [isAppsPanel, filterQuery]);
+
+  const expandedSet = React.useMemo(() => new Set(expandedKeys), [expandedKeys]);
+  const toggleExpanded = (key: string) => {
+    const next = expandedSet.has(key)
+      ? expandedKeys.filter(existing => existing !== key)
+      : [...expandedKeys, key];
+    onExpandedChange?.(next);
+  };
 
   // Remember only previously matched destinations, never a hidden or revoked entry.
   const history = React.useRef(new Map<string, { key: string; url: string }>());
@@ -162,23 +254,97 @@ export function KBSidebar({
     </UITooltip>
   );
 
+  const renderActionsButton = (item: NavigationItem) => {
+    if (!item.actions?.length) { return null; }
+    const isOpen = openActionsKey === item.key;
+    return (
+      <UIDropdown
+        menu={{ items: item.actions }}
+        placement="bottomRight"
+        trigger={['click']}
+        open={isOpen}
+        onOpenChange={(open) => setOpenActionsKey(open ? item.key : undefined)}
+      >
+        <button
+          type="button"
+          className={[styles.rowActionsButton, isOpen && styles.rowActionsButtonOpen].filter(Boolean).join(' ')}
+          aria-label={`More actions for ${item.label}`}
+          title={`More actions for ${item.label}`}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      </UIDropdown>
+    );
+  };
+
   const renderLinks = (entries: NavigationItem[], depth = 0): React.ReactNode => entries.map(item => {
     if (item.type === 'divider') { return <div key={item.key} className={styles.panelDivider} />; }
+
+    if (item.collapsible && item.children?.length) {
+      const hasCurrentChild = Boolean(currentLeaf && containsItem(item, currentLeaf.key));
+      const isExpanded = Boolean(normalizedFilter) || expandedSet.has(item.key) || hasCurrentChild;
+      return (
+        <div key={item.key}>
+          <div className={styles.linkRow}>
+            <button
+              type="button"
+              role="menuitem"
+              aria-label={item.label}
+              aria-expanded={isExpanded}
+              className={styles.panelLink}
+              onClick={() => toggleExpanded(item.key)}
+            >
+              <span className={styles.panelChevron} aria-hidden="true">
+                {isExpanded ? <ChevronDown size={13} strokeWidth={1.8} /> : <ChevronRight size={13} strokeWidth={1.8} />}
+              </span>
+              {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
+              <span className={styles.panelLinkLabel}>{item.label}</span>
+            </button>
+            {renderActionsButton(item)}
+          </div>
+          {isExpanded && (
+            <div className={styles.collapsibleChildren}>
+              {renderLinks(item.children, depth + 1)}
+            </div>
+          )}
+        </div>
+      );
+    }
+
     if (item.type === 'group' || item.children?.length) {
+      const groupClass = isAppsPanel && item.type === 'group' && !item.path
+        ? styles.sectionLabel
+        : styles.groupLabel;
       return <div key={item.key} className={styles.linkGroup}>
         {item.path
           ? <button type="button" role="menuitem" aria-label={item.label} className={styles.panelLink}
               aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
               onClick={() => { setSectionOverride(undefined); onNavigate?.(item.path!); }}>{item.label}</button>
-          : <div className={styles.groupLabel}>{item.label}</div>}
+          : <div className={groupClass}>{item.label}</div>}
         <div className={depth > 0 ? styles.nestedLinks : undefined}>{renderLinks(item.children ?? [], depth + 1)}</div>
       </div>;
     }
+
+    if (item.actions?.length) {
+      return (
+        <div key={item.key} className={styles.linkRow}>
+          <button type="button" role="menuitem" aria-label={item.label} className={styles.panelLink}
+            aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
+            onClick={() => { setSectionOverride(undefined); if (item.path) { onNavigate?.(item.path); } }}>
+            {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
+            <span className={styles.panelLinkLabel}>{item.label}</span>
+          </button>
+          {renderActionsButton(item)}
+        </div>
+      );
+    }
+
     return <button key={item.key} type="button" role="menuitem" aria-label={item.label} className={styles.panelLink}
       aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
       onClick={() => { setSectionOverride(undefined); if (item.path) { onNavigate?.(item.path); } }}>
       {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
-      <span>{item.label}</span>
+      <span className={styles.panelLinkLabel}>{item.label}</span>
     </button>;
   });
 
@@ -234,13 +400,35 @@ export function KBSidebar({
             <PanelLeftClose size={16} strokeWidth={1.6} />
           </button>
         </div>
+        {showFilter && (
+          <div className={styles.panelFilter}>
+            <UIInput
+              aria-label="Filter apps"
+              placeholder="Filter apps"
+              size="small"
+              allowClear
+              prefix={<Search size={13} strokeWidth={1.6} aria-hidden="true" />}
+              value={filterQuery}
+              onChange={(value) => setFilterQuery(value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && filterQuery) {
+                  event.stopPropagation();
+                  setFilterQuery('');
+                }
+              }}
+            />
+          </div>
+        )}
         <div className={styles.panelScroll} key={activeRailKey}>
           {(activeRailKey === contextKey ? contextPanel : undefined) ?? (
             <div role="menu" aria-label={panelTitle}>
-              {renderLinks(section?.children ?? (section?.path ? [section] : []))}
+              {normalizedFilter && panelEntries.length === 0
+                ? <div className={styles.emptyFilter}>No matching apps</div>
+                : renderLinks(panelEntries)}
             </div>
           )}
         </div>
+        {isAppsPanel && panelFooter && <div className={styles.panelFooter}>{panelFooter}</div>}
         <a className={styles.helpLink} href="https://github.com/kb-labs" target="_blank" rel="noreferrer">
           <CircleHelp size={16} strokeWidth={1.6} /> Help
         </a>

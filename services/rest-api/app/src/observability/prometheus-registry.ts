@@ -152,7 +152,7 @@ export const headersDryRunDecisions = new Counter({
 export const pluginRequestsTotal = new Counter({
   name: 'kb_plugin_request_total',
   help: 'Total HTTP requests per plugin',
-  labelNames: ['plugin'],
+  labelNames: ['plugin', 'status_code'],
   registers: [promRegistry],
 });
 

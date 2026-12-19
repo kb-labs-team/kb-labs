@@ -61,6 +61,25 @@ export function usePrometheusMetrics(source: ObservabilityDataSource) {
 }
 
 /**
+ * Hook to fetch project REST kb.observability/1 health snapshot
+ */
+export function useProjectRestHealth(source: ObservabilityDataSource) {
+  return useQuery({
+    queryKey: ['observability', source.projectId, 'project-rest-health'],
+    queryFn: () => {
+      if (!source.getProjectRestHealth) {
+        return Promise.resolve(null);
+      }
+      return source.getProjectRestHealth();
+    },
+    enabled: Boolean(source.projectId && source.getProjectRestHealth),
+    refetchInterval: 10000,
+    staleTime: 8000,
+    retry: 1,
+  });
+}
+
+/**
  * Hook to connect to system events SSE stream
  *
  * Uses ObservabilityDataSource to subscribe to real-time system events

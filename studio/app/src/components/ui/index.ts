@@ -3,7 +3,7 @@ export { KBConfigProvider, useKBTheme, type ThemeMode, type KBConfigProviderProp
 export { ThemeTransitionOverlay, type ThemeTransitionOverlayProps } from './theme-transition-overlay';
 
 // Layout Components
-export { KBSidebar, type KBSidebarProps, type NavigationItem } from './kb-sidebar';
+export { KBSidebar, PluginMonogram, type KBSidebarProps, type NavigationItem } from './kb-sidebar';
 export { KBPageLayout, type KBPageLayoutProps } from './kb-page-layout';
 
 // Status & Notification Components

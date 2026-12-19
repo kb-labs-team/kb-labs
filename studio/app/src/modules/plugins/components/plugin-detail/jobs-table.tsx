@@ -26,7 +26,7 @@ export function JobsTable({ jobs }: JobsTableProps) {
       key: 'schedule',
       render: (schedule) =>
         schedule ? (
-          <UITag color="orange">{schedule}</UITag>
+          <UITag variant="warning">{schedule}</UITag>
         ) : (
           <UIText color="secondary">Manual</UIText>
         ),
@@ -36,7 +36,7 @@ export function JobsTable({ jobs }: JobsTableProps) {
       dataIndex: 'enabled',
       key: 'enabled',
       render: (enabled) =>
-        enabled !== false ? <UITag color="green">Yes</UITag> : <UITag color="red">No</UITag>,
+        enabled !== false ? <UITag variant="success">Yes</UITag> : <UITag variant="error">No</UITag>,
     },
     {
       title: 'Priority',

@@ -86,7 +86,7 @@ export function PluginTable({ plugins, onPluginClick }: PluginTableProps) {
         const count = record.manifest.rest?.routes.length ?? 0;
         return count > 0 ? (
           <UITooltip title={`${count} route${count > 1 ? 's' : ''}`}>
-            <UITag icon={<UIIcon name="ApiOutlined" />} color="green">
+            <UITag icon={<UIIcon name="ApiOutlined" />} variant="success">
               {count}
             </UITag>
           </UITooltip>
@@ -122,7 +122,7 @@ export function PluginTable({ plugins, onPluginClick }: PluginTableProps) {
         const count = record.manifest.jobs?.handlers.length ?? 0;
         return count > 0 ? (
           <UITooltip title={`${count} job${count > 1 ? 's' : ''}`}>
-            <UITag icon={<UIIcon name="ClockCircleOutlined" />} color="orange">
+            <UITag icon={<UIIcon name="ClockCircleOutlined" />} variant="warning">
               {count}
             </UITag>
           </UITooltip>

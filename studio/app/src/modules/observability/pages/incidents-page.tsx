@@ -57,11 +57,11 @@ function formatDuration(from: number, to: number): string {
 function getSeverityConfig(severity: IncidentSeverity): { icon: React.ReactElement; color: string } {
   switch (severity) {
     case 'critical':
-      return { icon: <UIIcon name="FireOutlined" />, color: '#ff4d4f' };
+      return { icon: <UIIcon name="FireOutlined" />, color: 'var(--error)' };
     case 'warning':
-      return { icon: <UIIcon name="WarningOutlined" />, color: '#faad14' };
+      return { icon: <UIIcon name="WarningOutlined" />, color: 'var(--warning)' };
     case 'info':
-      return { icon: <UIIcon name="InfoCircleOutlined" />, color: '#1890ff' };
+      return { icon: <UIIcon name="InfoCircleOutlined" />, color: 'var(--info)' };
   }
 }
 
@@ -266,7 +266,7 @@ export function IncidentsPage() {
               <UIStatistic
                 title="Total Incidents"
                 value={summary.total}
-                valueStyle={{ color: '#1890ff' }}
+                valueStyle={{ color: 'var(--text-primary)' }}
               />
             </UICard>
           </UICol>
@@ -275,7 +275,7 @@ export function IncidentsPage() {
               <UIStatistic
                 title="Unresolved"
                 value={summary.unresolved}
-                valueStyle={{ color: summary.unresolved > 0 ? '#ff4d4f' : '#52c41a' }}
+                valueStyle={{ color: summary.unresolved > 0 ? 'var(--error-text)' : 'var(--text-primary)' }}
                 suffix={summary.unresolved > 0 ? <UIIcon name="FireOutlined" /> : <UIIcon name="CheckCircleOutlined" />}
               />
             </UICard>
@@ -285,7 +285,7 @@ export function IncidentsPage() {
               <UIStatistic
                 title="Critical"
                 value={summary.bySeverity.critical}
-                valueStyle={{ color: '#ff4d4f' }}
+                valueStyle={{ color: 'var(--error-text)' }}
               />
             </UICard>
           </UICol>
@@ -294,7 +294,7 @@ export function IncidentsPage() {
               <UIStatistic
                 title="Warning"
                 value={summary.bySeverity.warning}
-                valueStyle={{ color: '#faad14' }}
+                valueStyle={{ color: 'var(--warning-text)' }}
               />
             </UICard>
           </UICol>
@@ -303,7 +303,7 @@ export function IncidentsPage() {
               <UIStatistic
                 title="Info"
                 value={summary.bySeverity.info}
-                valueStyle={{ color: '#1890ff' }}
+                valueStyle={{ color: 'var(--text-primary)' }}
               />
             </UICard>
           </UICol>

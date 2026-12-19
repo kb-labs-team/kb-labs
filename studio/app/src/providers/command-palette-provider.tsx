@@ -208,3 +208,7 @@ export function useCommandPalette() {
   }
   return context;
 }
+
+export function useOptionalCommandPalette(): CommandPaletteContextValue | undefined {
+  return React.useContext(CommandPaletteContext);
+}
