@@ -1,0 +1,128 @@
+.rowWrap {
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.rowLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 10px;
+  transition: background-color 120ms ease;
+}
+
+.rowLine:hover {
+  background: var(--bg-hover);
+}
+
+.rowButton {
+  flex: 1;
+  min-width: 0;
+  height: auto !important;
+  justify-content: flex-start !important;
+  text-align: left;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  padding: 8px 12px !important;
+  gap: 8px;
+}
+
+.bar {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.time {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.level {
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+  min-width: 30px;
+}
+
+.serviceBadge {
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-primary);
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 18px;
+  flex-shrink: 0;
+}
+
+.pluginBadge {
+  color: var(--info-text, var(--info));
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.reasonBadge {
+  color: var(--warning-text, var(--warning));
+  border: 1px solid var(--border-primary);
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 18px;
+  flex-shrink: 0;
+}
+
+.message {
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.messageMuted {
+  color: var(--text-secondary);
+}
+
+.messageError {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.inspectBtn {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  opacity: 0.3;
+  transition: opacity 120ms ease;
+}
+
+.rowLine:hover .inspectBtn,
+.inspectBtn:focus-visible {
+  opacity: 1;
+}
+
+.expanded {
+  background: var(--bg-tertiary);
+  padding: 12px 14px;
+  border-top: 1px solid var(--border-primary);
+}
+
+.expandedActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.jsonPre {
+  margin-bottom: 0 !important;
+  font-size: 12px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  white-space: pre-wrap;
+  max-height: 360px;
+  overflow: auto;
+  color: var(--text-primary);
+}

@@ -2,17 +2,21 @@
  * @module @kb-labs/studio-app/pages/sessions-page
  *
  * Active sessions management page (ADR-0020, Phase 2.6).
- *
- * Shows the user's active sessions with device info, IP, and last-used time.
- * Allows revoking individual sessions or all other sessions at once.
- *
- * All mutations use the shared authClient which injects CSRF headers automatically.
  */
 
 import * as React from 'react';
 import { Link } from 'react-router-dom';
-import { UISkeleton } from '@kb-labs/studio-ui-kit';
+import {
+  UIAlert,
+  UIButton,
+  UIEmptyState,
+  UIPage,
+  UIPageHeader,
+  UISkeleton,
+  UIStatusMark,
+} from '@kb-labs/studio-ui-kit';
 import { authClient } from '../auth/shared-client.js';
+import styles from './account-pages.module.css';
 
 interface SessionFamily {
   familyId: string;
@@ -63,95 +67,65 @@ export function SessionsPage() {
   };
 
   return (
-    <div style={{ maxWidth: '640px', margin: '2rem auto', padding: '0 1rem' }}>
-      <h1 style={{ fontSize: '1.5rem', fontWeight: 600, marginBottom: '0.5rem' }}>
-        Active Sessions
-      </h1>
-      <p style={{ color: 'var(--text-secondary, #666)', marginBottom: '1.5rem' }}>
-        Manage your active sessions across devices.
+    <UIPage width="narrow">
+      <UIPageHeader
+        title="Active Sessions"
+        description="Manage your active sessions across devices."
+      />
+      <p className={styles.linkRow}>
+        <Link to="/account/tokens">Manage API tokens</Link>
       </p>
-      <p><Link to="/account/tokens">Manage API tokens</Link></p>
 
       {loading && <UISkeleton active avatar lines={4} />}
-      {error && <p role="alert" style={{ color: 'red' }}>{error}</p>}
+      {error && (
+        <div className={styles.formError}>
+          <UIAlert variant="error" showIcon message={error} />
+        </div>
+      )}
+
+      {!loading && sessions.length === 0 && !error && (
+        <UIEmptyState
+          title="No active sessions"
+          description="Signed-in devices will appear here."
+        />
+      )}
 
       {!loading && sessions.length > 0 && (
         <>
-          <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+          <ul className={styles.sessionList}>
             {sessions.map((session) => (
-              <li
-                key={session.familyId}
-                style={{
-                  border: '1px solid var(--border-primary, #e0e0e0)',
-                  borderRadius: '8px',
-                  padding: '1rem',
-                  marginBottom: '0.75rem',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 500 }}>
-                    {session.userAgent}
-                    {session.isCurrent && (
-                      <span
-                        style={{
-                          marginLeft: '0.5rem',
-                          fontSize: '0.75rem',
-                          background: '#e6f4ff',
-                          color: '#1677ff',
-                          padding: '0.125rem 0.5rem',
-                          borderRadius: '999px',
-                          fontWeight: 600,
-                        }}
-                      >
-                        Current
-                      </span>
-                    )}
+              <li key={session.familyId} className={styles.sessionRow}>
+                <div className={styles.sessionInfo}>
+                  <div className={styles.sessionTitle}>
+                    <span>{session.userAgent}</span>
+                    {session.isCurrent && <UIStatusMark tone="info" label="Current" />}
                   </div>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary, #888)', marginTop: '0.25rem' }}>
+                  <div className={styles.sessionMeta}>
                     {session.ipFirst} · Last used {new Date(session.lastUsedAt).toLocaleString()}
                   </div>
                 </div>
 
                 {!session.isCurrent && (
-                  <button
+                  <UIButton
+                    size="small"
+                    danger
                     onClick={() => void handleRevoke(session.familyId)}
-                    style={{
-                      padding: '0.375rem 0.75rem',
-                      borderRadius: '6px',
-                      border: '1px solid var(--color-error, #ff4d4f)',
-                      background: 'transparent',
-                      color: 'var(--color-error, #ff4d4f)',
-                      cursor: 'pointer',
-                      fontSize: '0.875rem',
-                    }}
                   >
                     Revoke
-                  </button>
+                  </UIButton>
                 )}
               </li>
             ))}
           </ul>
 
-          <button
+          <UIButton
+            danger
             onClick={() => void handleRevokeAll()}
-            style={{
-              marginTop: '1rem',
-              padding: '0.5rem 1rem',
-              borderRadius: '6px',
-              border: '1px solid var(--color-error, #ff4d4f)',
-              background: 'transparent',
-              color: 'var(--color-error, #ff4d4f)',
-              cursor: 'pointer',
-              fontSize: '0.875rem',
-            }}
           >
             Sign out all other devices
-          </button>
+          </UIButton>
         </>
       )}
-    </div>
+    </UIPage>
   );
 }

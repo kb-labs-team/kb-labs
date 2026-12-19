@@ -5,19 +5,15 @@
  *
  * Flow:
  *   /activate/:token → user sets a password → POST /api/auth/activate
- *   → success: history.replaceState (strip token from URL) → navigate /
+ *   → success: window.location.replace('/') (strips token & remounts auth)
  *   → error: show message
- *
- * Security:
- *   - <meta name="referrer" content="no-referrer"> prevents the token from
- *     leaking in Referer headers when the user clicks an external link.
- *   - After success, history.replaceState replaces the URL so the token is
- *     no longer in the browser history.
  */
 
 import * as React from 'react';
 import { useParams } from 'react-router-dom';
+import { UIAlert, UIAuthShell, UIButton, UIInputPassword } from '@kb-labs/studio-ui-kit';
 import { normalizeStudioFailure } from '@kb-labs/studio-federation';
+import styles from './account-pages.module.css';
 
 export function ActivatePage() {
   const { token } = useParams<{ token: string }>();
@@ -30,7 +26,7 @@ export function ActivatePage() {
   // Inject no-referrer meta tag to prevent token leaking via Referer headers.
   React.useEffect(() => {
     const existing = document.querySelector('meta[name="referrer"]');
-    if (existing) return;
+    if (existing) { return; }
 
     const meta = document.createElement('meta');
     meta.name = 'referrer';
@@ -70,12 +66,6 @@ export function ActivatePage() {
         return;
       }
 
-      // Navigate to / with a full page reload. This serves two purposes:
-      // 1. Strips the activation token from the URL and browser history.
-      // 2. Re-mounts the auth provider so it re-checks /api/auth/me with
-      //    the newly-issued session cookies (SPA navigation would keep the
-      //    auth provider in 'anonymous' state, causing RequireAuth to
-      //    redirect back to /login).
       window.location.replace('/');
     } catch {
       setError('Activation failed. Please try again.');
@@ -85,124 +75,58 @@ export function ActivatePage() {
   };
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: '100vh',
-        backgroundColor: 'var(--bg-tertiary, #f5f5f5)',
-        padding: '2rem',
-      }}
+    <UIAuthShell
+      title="Set your password"
+      description="Choose a password to activate your account."
+      maxWidth={400}
     >
-      <div
-        style={{
-          maxWidth: '400px',
-          width: '100%',
-          background: 'var(--bg-primary, #fff)',
-          borderRadius: '12px',
-          padding: '2.5rem',
-          boxShadow: '0 4px 24px rgba(0,0,0,0.12)',
-        }}
+      <form
+        aria-label="activate form"
+        onSubmit={(e) => { void handleSubmit(e); }}
+        noValidate
       >
-        <h1 style={{ marginBottom: '0.25rem', fontSize: '1.5rem', fontWeight: 600 }}>
-          Set your password
-        </h1>
-        <p style={{ marginBottom: '1.5rem', color: 'var(--text-secondary, #666)', fontSize: '0.9rem' }}>
-          Choose a password to activate your account.
-        </p>
+        <div className={styles.field}>
+          <label htmlFor="activate-password" className={styles.label}>
+            Password
+          </label>
+          <UIInputPassword
+            id="activate-password"
+            autoComplete="new-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </div>
 
-        <form
-          aria-label="activate form"
-          onSubmit={(e) => { void handleSubmit(e); }}
-          noValidate
+        <div className={styles.field}>
+          <label htmlFor="activate-confirm" className={styles.label}>
+            Confirm password
+          </label>
+          <UIInputPassword
+            id="activate-confirm"
+            autoComplete="new-password"
+            required
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+          />
+        </div>
+
+        {error && (
+          <div className={styles.formError}>
+            <UIAlert variant="error" message={error} showIcon />
+          </div>
+        )}
+
+        <UIButton
+          htmlType="submit"
+          variant="primary"
+          loading={loading}
+          disabled={loading}
+          className={styles.submit}
         >
-          {/* Password */}
-          <div style={{ marginBottom: '1rem' }}>
-            <label
-              htmlFor="activate-password"
-              style={{ display: 'block', marginBottom: '0.375rem', fontWeight: 500 }}
-            >
-              Password
-            </label>
-            <input
-              id="activate-password"
-              type="password"
-              autoComplete="new-password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '0.6rem 0.75rem',
-                borderRadius: '6px',
-                border: '1px solid var(--border-primary, #d9d9d9)',
-                fontSize: '0.9rem',
-                boxSizing: 'border-box',
-              }}
-            />
-          </div>
-
-          {/* Confirm password */}
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label
-              htmlFor="activate-confirm"
-              style={{ display: 'block', marginBottom: '0.375rem', fontWeight: 500 }}
-            >
-              Confirm password
-            </label>
-            <input
-              id="activate-confirm"
-              type="password"
-              autoComplete="new-password"
-              required
-              value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '0.6rem 0.75rem',
-                borderRadius: '6px',
-                border: '1px solid var(--border-primary, #d9d9d9)',
-                fontSize: '0.9rem',
-                boxSizing: 'border-box',
-              }}
-            />
-          </div>
-
-          {/* Error message */}
-          {error && (
-            <p
-              role="alert"
-              style={{
-                color: 'var(--color-error, #ff4d4f)',
-                marginBottom: '1rem',
-                fontSize: '0.875rem',
-              }}
-            >
-              {error}
-            </p>
-          )}
-
-          {/* Submit */}
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              width: '100%',
-              padding: '0.7rem',
-              borderRadius: '6px',
-              background: loading ? '#aaa' : 'var(--color-primary, #667eea)',
-              color: '#fff',
-              fontWeight: 600,
-              fontSize: '0.95rem',
-              border: 'none',
-              cursor: loading ? 'not-allowed' : 'pointer',
-            }}
-          >
-            {loading ? 'Activating…' : 'Activate account'}
-          </button>
-        </form>
-      </div>
-    </div>
+          {loading ? 'Activating…' : 'Activate account'}
+        </UIButton>
+      </form>
+    </UIAuthShell>
   );
 }

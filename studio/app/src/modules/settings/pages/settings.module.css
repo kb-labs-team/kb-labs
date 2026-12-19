@@ -197,6 +197,94 @@
   border-bottom: 1px solid var(--border-primary);
 }
 
+.sectionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.sectionRowLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.sectionRowLabel > input,
+.sectionRowLabel > :first-child {
+  min-width: 0;
+}
+
+.sectionRowControls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.appRow {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 190px 64px 72px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.appRowHeader {
+  padding: 12px 0 6px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.appRowInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.appRowTitle {
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.appRowControls {
+  display: contents;
+}
+
+.appRowSelect {
+  width: 100%;
+  min-width: 0;
+}
+
 .pinRow {
   display: flex;
   align-items: center;
@@ -224,6 +312,20 @@
 
 .actions {
   margin-top: 16px;
+}
+
+@media (max-width: 720px) {
+  .appRow {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .appRowControls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .appRowSelect { width: 100%; }
 }
 
 @media (max-width: 600px) {

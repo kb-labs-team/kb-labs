@@ -1,14 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { splitPinnedNavigation } from '../navigation-pins';
-import { applyNavigationCategories } from '../apply-navigation-categories';
+import { buildAppsNavigation, type AppNavigationEntry } from '../build-apps-navigation';
+import { EMPTY_NAVIGATION_PREFERENCES } from '../navigation-settings-migration';
 import type { NavigationItem } from '@/components/ui';
 
 const items: NavigationItem[] = [
   { key: 'plugin-alpha', label: 'Alpha', path: '/p/alpha' },
-  { key: 'plugin-beta', label: 'Beta', children: [
-    { key: 'beta-main', label: 'Main', path: '/p/beta' },
-    { key: 'beta-history', label: 'History', path: '/p/beta/history' },
-  ] },
+  {
+    key: 'plugin-beta',
+    label: 'Beta',
+    collapsible: true,
+    children: [
+      { key: 'beta-main', label: 'Main', path: '/p/beta' },
+      { key: 'beta-history', label: 'History', path: '/p/beta/history' },
+    ],
+  },
+];
+
+const entries: AppNavigationEntry[] = [
+  { item: items[0]!, section: 'delivery' },
+  { item: items[1]!, section: 'work' },
 ];
 
 describe('personal navigation pins', () => {
@@ -21,23 +32,29 @@ describe('personal navigation pins', () => {
   });
 
   // case: S-362.10
-  it('excludes pinned items from categories and restores them on unpin', () => {
-    const categories = [{ id: 'tools', label: 'Tools', order: 0, itemKeys: ['plugin-alpha', 'plugin-beta'] }];
+  it('excludes pinned items from sections and restores them on unpin', () => {
+    const prefs = {
+      ...EMPTY_NAVIGATION_PREFERENCES,
+      customSections: [{ id: 'tools', label: 'Tools' }],
+      placement: { 'plugin-alpha': 'tools', 'plugin-beta': 'tools' },
+    };
     const pinned = splitPinnedNavigation(items, ['plugin-alpha']);
-    const grouped = applyNavigationCategories(pinned.remaining, categories);
+    const remainingEntries = entries.filter(e => pinned.remaining.some(r => r.key === e.item.key));
+    const grouped = buildAppsNavigation(remainingEntries, prefs);
     expect(grouped[0]?.children?.map(item => item.key)).toEqual(['plugin-beta']);
+
     const unpinned = splitPinnedNavigation(items, []);
-    expect(applyNavigationCategories(unpinned.remaining, categories)[0]?.children?.map(item => item.key))
+    const unpinnedEntries = entries.filter(e => unpinned.remaining.some(r => r.key === e.item.key));
+    expect(buildAppsNavigation(unpinnedEntries, prefs)[0]?.children?.map(item => item.key))
       .toEqual(['plugin-alpha', 'plugin-beta']);
   });
 
   // case: S-362.10
-  it('lists an item once when imported categories contain duplicate assignments', () => {
-    const categories = [
-      { id: 'one', label: 'One', order: 0, itemKeys: ['plugin-alpha', 'plugin-alpha'] },
-      { id: 'two', label: 'Two', order: 1, itemKeys: ['plugin-alpha', 'plugin-beta'] },
-    ];
-    expect(applyNavigationCategories(items, categories).flatMap(item => item.children ?? []).map(item => item.key))
-      .toEqual(['plugin-alpha', 'plugin-beta']);
+  it('lists each item once even if duplicate entries are passed', () => {
+    expect(
+      buildAppsNavigation([...entries, entries[0]!], EMPTY_NAVIGATION_PREFERENCES)
+        .flatMap(section => section.children ?? [])
+        .map(item => item.key),
+    ).toEqual(['plugin-beta', 'plugin-alpha']);
   });
 });

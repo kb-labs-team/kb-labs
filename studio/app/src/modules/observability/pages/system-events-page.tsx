@@ -188,9 +188,9 @@ export function SystemEventsPage() {
                         <UITag color={healthEvent.status === 'healthy' ? 'green' : 'red'}>
                           {healthEvent.status}
                         </UITag>
-                        {healthEvent.ready && <UITag color="green">READY</UITag>}
+                        {healthEvent.ready && <UITag variant="success">READY</UITag>}
                         {!healthEvent.ready && healthEvent.reason && (
-                          <UITag color="orange">{healthEvent.reason}</UITag>
+                          <UITag variant="warning">{healthEvent.reason}</UITag>
                         )}
                         <span style={{ fontSize: 12, color: 'var(--text-tertiary)', marginLeft: 8 }}>
                           {formatTime(healthEvent.ts)}
@@ -220,8 +220,8 @@ export function SystemEventsPage() {
                       <div style={{ marginBottom: 4 }}>
                         <UITag color="purple">REGISTRY</UITag>
                         <UITag>{String(registryEvent.rev).substring(0, 8)}</UITag>
-                        {registryEvent.stale && <UITag color="orange">STALE</UITag>}
-                        {registryEvent.partial && <UITag color="orange">PARTIAL</UITag>}
+                        {registryEvent.stale && <UITag variant="warning">STALE</UITag>}
+                        {registryEvent.partial && <UITag variant="warning">PARTIAL</UITag>}
                         <span style={{ fontSize: 12, color: 'var(--text-tertiary)', marginLeft: 8 }}>
                           {formatTime(registryEvent.generatedAt)}
                         </span>

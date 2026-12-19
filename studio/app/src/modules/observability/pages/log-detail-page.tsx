@@ -1,431 +1,371 @@
+import * as React from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
 import {
-  UICard,
-  UIAlert,
-  UIBadge,
-  UITag,
-  UITypographyText,
-  UITitle,
-  UISpace,
   UIButton,
   UICopyButton,
-  UISkeleton,
-  UIIcon,
+  UIErrorState,
   UIInput,
-  UIList,
-  UIListItem,
-  UITypographyParagraph,
   UIPage,
-  UIPageHeader,
+  UISkeleton,
+  UITabs,
 } from '@kb-labs/studio-ui-kit';
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
-import { useDataSources } from '../../../providers/data-sources-provider';
 import type { LogRecord } from '@kb-labs/studio-data-client';
+import { useDataSources } from '../../../providers/data-sources-provider';
+import styles from './log-detail-page.module.css';
+
+const LEVEL_COLORS: Record<string, string> = {
+  fatal: 'var(--error)',
+  error: 'var(--error)',
+  warn: 'var(--warning)',
+  info: 'var(--info)',
+  debug: 'var(--text-tertiary)',
+  trace: 'var(--text-tertiary)',
+};
+
+const LEVEL_LABELS: Record<string, string> = {
+  fatal: 'FTL',
+  error: 'ERR',
+  warn: 'WRN',
+  info: 'INF',
+  debug: 'DBG',
+  trace: 'TRC',
+};
 
 function formatDateTime(timestamp: string | number): string {
-  const date = new Date(typeof timestamp === 'number' ? timestamp : timestamp);
-  return (
-    date.toLocaleString('en-US', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    }) +
-    '.' +
-    date.getMilliseconds().toString().padStart(3, '0')
-  );
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return String(timestamp);
+  const pad = (n: number, len = 2) => String(n).padStart(len, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+}
+
+function formatTimeOnly(timestamp: string | number): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return String(timestamp);
+  const pad = (n: number, len = 2) => String(n).padStart(len, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
 }
 
 function formatRelativeTime(timestamp: string | number): string {
   const ms = typeof timestamp === 'number' ? timestamp : new Date(timestamp).getTime();
-  const seconds = Math.floor((Date.now() - ms) / 1000);
-
+  const seconds = Math.max(0, Math.floor((Date.now() - ms) / 1000));
   if (seconds < 60) return `${seconds}s ago`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
   return `${Math.floor(seconds / 86400)}d ago`;
 }
 
-function getLevelColor(level: LogRecord['level'] | string): string {
-  switch (level) {
-    case 'trace':
-    case 'debug':
-      return 'default';
-    case 'info':
-      return 'blue';
-    case 'warn':
-      return 'orange';
-    case 'error':
-    case 'fatal':
-    default:
-      return 'red';
-  }
-}
-
-function getLevelBorderColor(level: LogRecord['level'] | string): string {
-  switch (level) {
-    case 'trace':
-    case 'debug':
-      return '#8c8c8c';
-    case 'info':
-      return '#1890ff';
-    case 'warn':
-      return '#faad14';
-    case 'error':
-    case 'fatal':
-    default:
-      return '#ff4d4f';
-  }
-}
-
-function StackTrace({ stack }: { stack: string }) {
-  const [expanded, setExpanded] = useState(true);
-
-  return (
-    <div>
-      <div style={{ marginBottom: 8 }}>
-        <UIButton
-          variant="text"
-          size="small"
-          onClick={() => setExpanded((e) => !e)}
-          icon={<UIIcon name={expanded ? 'DownOutlined' : 'RightOutlined'} />}
-          style={{ padding: 0, color: '#8c8c8c', fontSize: 12 }}
-        >
-          Stack Trace
-        </UIButton>
-      </div>
-      {expanded && (
-        <UITypographyParagraph
-          copyable
-          code
-          style={{ maxHeight: 320, overflow: 'auto', fontSize: 12, marginBottom: 0 }}
-        >
-          {stack}
-        </UITypographyParagraph>
-      )}
-    </div>
-  );
-}
-
-function AllFields({ log }: { log: LogRecord }) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState('');
-
-  const entries = Object.entries(log).filter(
-    ([k, v]) => !search || k.includes(search) || String(v).includes(search),
-  );
-
-  return (
-    <UICard
-      title={
-        <span onClick={() => setOpen((o) => !o)} style={{ cursor: 'pointer', userSelect: 'none' }}>
-          <UIIcon
-            name={open ? 'DownOutlined' : 'RightOutlined'}
-            style={{ fontSize: 10, marginRight: 6, color: '#8c8c8c' }}
-          />
-          All Fields ({Object.keys(log).length})
-        </span>
-      }
-    >
-      {open && (
-        <>
-          <UIInput
-            placeholder="Search fields..."
-            value={search}
-            onChange={(value) => setSearch(value)}
-            allowClear
-            prefix={<UIIcon name="SearchOutlined" style={{ color: '#bfbfbf' }} />}
-            style={{ marginBottom: 12 }}
-          />
-          <div>
-            {entries.map(([k, v]) => {
-              const strVal = typeof v === 'object' ? JSON.stringify(v) : String(v);
-              return (
-                <div
-                  key={k}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '4px 0',
-                    borderBottom: '1px solid #f5f5f5',
-                  }}
-                >
-                  <span
-                    style={{
-                      color: '#8c8c8c',
-                      fontSize: 12,
-                      minWidth: 140,
-                      flexShrink: 0,
-                      fontFamily: 'monospace',
-                    }}
-                  >
-                    {k}
-                  </span>
-                  <span
-                    style={{
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                      wordBreak: 'break-all',
-                      flex: 1,
-                      color: '#262626',
-                    }}
-                  >
-                    {strVal}
-                  </span>
-                  <UICopyButton value={strVal} size="small" style={{ flexShrink: 0 }} />
-                </div>
-              );
-            })}
-            {entries.length === 0 && (
-              <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-                No fields match "{search}"
-              </UITypographyText>
-            )}
-          </div>
-        </>
-      )}
-    </UICard>
-  );
-}
+const CORRELATION_DEFS: Array<{ param: string; label: string; read: (l: LogRecord) => unknown }> = [
+  { param: 'traceId', label: 'traceId', read: (l) => l.traceId ?? l.trace },
+  { param: 'requestId', label: 'requestId', read: (l) => l.requestId },
+  { param: 'executionId', label: 'executionId', read: (l) => l.executionId },
+  { param: 'runId', label: 'runId', read: (l) => l.runId },
+  { param: 'service', label: 'serviceId', read: (l) => l.serviceId },
+  { param: 'plugin', label: 'plugin', read: (l) => l.plugin },
+  { param: 'reasonCode', label: 'reasonCode', read: (l) => l.reasonCode },
+];
 
 export function LogDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const sources = useDataSources();
 
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<Error | null>(null);
-  const [log, setLog] = useState<LogRecord | null>(null);
-  const [relatedLogs, setRelatedLogs] = useState<LogRecord[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState<Error | null>(null);
+  const [log, setLog] = React.useState<LogRecord | null>(null);
+  const [relatedLogs, setRelatedLogs] = React.useState<LogRecord[]>([]);
+  const [fieldSearch, setFieldSearch] = React.useState('');
+  const [stackOpen, setStackOpen] = React.useState(true);
 
-  useEffect(() => {
+  React.useEffect(() => {
     if (!id) return;
-
-    const loadLog = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const response = await sources.observability.getLog(id, true);
-        setLog(response.log);
-        setRelatedLogs(response.related || []);
-      } catch (err: any) {
-        setError(err);
-      } finally {
-        setLoading(false);
-      }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    sources.observability
+      .getLog(id, true)
+      .then((response) => {
+        if (cancelled) return;
+        const payload = response as { log?: LogRecord; related?: LogRecord[]; data?: { log?: LogRecord; related?: LogRecord[] } };
+        setLog(payload.log ?? payload.data?.log ?? null);
+        setRelatedLogs(payload.related ?? payload.data?.related ?? []);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err : new Error(String(err)));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
     };
-
-    loadLog();
   }, [id, sources.observability]);
+
+  const jsonString = React.useMemo(() => {
+    if (!log) return '';
+    try {
+      return JSON.stringify(log, null, 2);
+    } catch {
+      return String(log.msg ?? '');
+    }
+  }, [log]);
 
   if (loading) {
     return (
-      <UIPage>
-        <UISkeleton active avatar lines={7} />
+      <UIPage style={{ maxWidth: 1120 }}>
+        <div className={styles.pageStack}>
+          <div className={styles.topBar}>
+            <Link to="/observability/logs" className={styles.backLink}>
+              <ArrowLeft size={14} />
+              <span>Logs</span>
+            </Link>
+          </div>
+          <section className={styles.surface}>
+            <UISkeleton active lines={6} />
+          </section>
+        </div>
       </UIPage>
     );
   }
 
   if (error || !log) {
     return (
-      <UIPage>
-        <UIPageHeader
-          title="Log Not Found"
-          description="The requested log could not be found"
-          onBack={() => navigate('/observability/logs')}
-        />
-        <UIAlert
-          message={error ? 'Error loading log' : 'Log not found'}
-          description={error ? error.message : `Log with ID '${id}' does not exist`}
-          variant="error"
-          showIcon
-        />
+      <UIPage style={{ maxWidth: 1120 }}>
+        <div className={styles.pageStack}>
+          <div className={styles.topBar}>
+            <Link to="/observability/logs" className={styles.backLink}>
+              <ArrowLeft size={14} />
+              <span>Logs</span>
+            </Link>
+          </div>
+          <UIErrorState
+            layout="panel"
+            title={error ? 'Could not load log' : 'Log not found'}
+            description={error ? error.message : `No stored log entry matches ID "${id ?? ''}".`}
+            onRetry={() => navigate('/observability/logs')}
+            retryLabel="Back to Logs"
+          />
+        </div>
       </UIPage>
     );
   }
 
-  const logTraceId = log.traceId as string | undefined;
-  const logRequestId = log.requestId as string | undefined;
-  const logSessionId = log.sessionId as string | undefined;
-  const errorDetails = (log.err || log.error) as
-    | { name?: string; message?: string; stack?: string }
+  const levelKey = String(log.level ?? 'info').toLowerCase();
+  const levelColor = LEVEL_COLORS[levelKey] ?? 'var(--text-tertiary)';
+  const levelLabel = LEVEL_LABELS[levelKey] ?? levelKey.toUpperCase().slice(0, 3);
+  const serviceId = typeof log.serviceId === 'string' && log.serviceId ? log.serviceId : undefined;
+  const pluginId = typeof log.plugin === 'string' && log.plugin ? log.plugin : undefined;
+  const reasonCode = typeof log.reasonCode === 'string' && log.reasonCode ? log.reasonCode : undefined;
+  const errorDetails = (log.err ?? log.error) as
+    | { name?: string; message?: string; stack?: string; code?: string }
     | undefined;
-  const hasError = !!errorDetails;
-  const borderColor = getLevelBorderColor(log.level);
 
-  const correlationIds: Array<[string, string]> = [
-    ['Trace', logTraceId],
-    ['Execution', log.executionId as string | undefined],
-    ['Request', logRequestId],
-    ['Session', logSessionId],
-  ].filter((entry): entry is [string, string] => !!entry[1]);
+  const correlationItems = CORRELATION_DEFS.map((def) => ({
+    ...def,
+    value: def.read(log),
+  })).filter((entry): entry is typeof entry & { value: string | number } =>
+    entry.value !== undefined && entry.value !== null && String(entry.value).length > 0,
+  );
+
+  const hasTraceCorrelation = Boolean(log.traceId || log.trace || log.requestId || log.executionId);
+
+  const fieldEntries = Object.entries(log).filter(([k, v]) => {
+    if (!fieldSearch.trim()) return true;
+    const q = fieldSearch.toLowerCase();
+    return (
+      k.toLowerCase().includes(q) ||
+      String(typeof v === 'object' ? JSON.stringify(v) : v).toLowerCase().includes(q)
+    );
+  });
+
+  const fieldsTab = (
+    <div>
+      <UIInput
+        placeholder="Search fields…"
+        value={fieldSearch}
+        onChange={(value: string) => setFieldSearch(value)}
+        allowClear
+      />
+      <div className={styles.fieldList}>
+        {fieldEntries.map(([k, v]) => {
+          const strVal = typeof v === 'object' ? JSON.stringify(v) : String(v);
+          return (
+            <div key={k} className={styles.fieldRow}>
+              <span className={styles.fieldKey}>{k}</span>
+              <span className={styles.fieldVal}>{strVal}</span>
+              <UICopyButton value={strVal} size="small" />
+            </div>
+          );
+        })}
+        {fieldEntries.length === 0 && (
+          <div className={styles.fieldRow}>
+            <span className={styles.surfaceSubtitle}>No fields match &ldquo;{fieldSearch}&rdquo;.</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const rawTab = (
+    <div className={styles.jsonWrap}>
+      <pre className={styles.jsonPre}>{jsonString}</pre>
+    </div>
+  );
 
   return (
-    <UIPage>
-      <UIPageHeader
-        title="Log Details"
-        description={`Viewing log from ${formatRelativeTime(log.time)}`}
-        onBack={() => navigate('/observability/logs')}
-        actions={[
-          <UICopyButton
-            key="copy-link"
-            value={window.location.href}
-            size="middle"
-            label="Copy Link"
-          />,
-          <UICopyButton
-            key="copy-json"
-            value={JSON.stringify(log, null, 2)}
-            size="middle"
-            label="Export JSON"
-          />,
-        ]}
-      />
+    <UIPage style={{ maxWidth: 1120 }}>
+      <div className={styles.pageStack}>
+        {/* Compact navigation bar */}
+        <header className={styles.topBar}>
+          <div className={styles.topLeft}>
+            <Link to="/observability/logs" className={styles.backLink}>
+              <ArrowLeft size={14} />
+              <span>Logs</span>
+            </Link>
+            <span className={styles.topSlash}>/</span>
+            <span className={styles.logId}>{log.id ?? id}</span>
+          </div>
+          <div className={styles.topActions}>
+            <UICopyButton value={window.location.href} size="small" label="Copy link" />
+            <UICopyButton value={jsonString} size="small" label="Copy JSON" />
+          </div>
+        </header>
 
-      {/* Hero card */}
-      <UICard
-        style={{
-          marginBottom: 16,
-          borderLeft: `4px solid ${borderColor}`,
-          borderRadius: 8,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-          <UITag color={getLevelColor(log.level)} style={{ margin: 0 }}>
-            {log.level.toUpperCase()}
-          </UITag>
-          <UITypographyText type="secondary" style={{ fontSize: 13 }}>
-            {String(log.plugin || log.source || 'unknown')}
-          </UITypographyText>
-          <UITypographyText type="secondary">·</UITypographyText>
-          <UITypographyText type="secondary" style={{ fontSize: 13, fontFamily: 'monospace' }}>
-            {formatDateTime(log.time)}
-          </UITypographyText>
-          <UITypographyText type="secondary" style={{ fontSize: 13 }}>
-            ({formatRelativeTime(log.time)})
-          </UITypographyText>
-        </div>
+        {/* Surface 1 — Log entry summary */}
+        <section className={styles.surface}>
+          <div className={styles.metaLine}>
+            <span className={styles.levelPill} style={{ color: levelColor }}>
+              <span className={styles.levelBar} style={{ background: levelColor }} />
+              {levelLabel}
+            </span>
+            <span className={styles.timestamp}>{formatDateTime(log.time)}</span>
+            <span className={styles.relative}>({formatRelativeTime(log.time)})</span>
+            {serviceId && serviceId !== pluginId && (
+              <span className={styles.serviceBadge}>{serviceId}</span>
+            )}
+            {pluginId && <span className={styles.pluginBadge}>[{pluginId}]</span>}
+            {reasonCode && <span className={styles.reasonBadge}>{reasonCode}</span>}
+          </div>
 
-        <UITitle level={4} style={{ margin: '8px 0 14px' }}>
-          {String(log.msg || '(no message)')}
-        </UITitle>
+          <h1 className={styles.message}>{String(log.msg ?? '(no message)')}</h1>
 
-        {correlationIds.length > 0 && (
-          <UISpace wrap size={4}>
-            {correlationIds.map(([label, value]) => (
-              <UISpace key={label} size={2} style={{ fontFamily: 'monospace', fontSize: 11 }}>
-                <UITypographyText type="secondary" style={{ fontSize: 11 }}>{label}:</UITypographyText>
-                <UITypographyText code style={{ fontSize: 11 }}>
-                  {value.length > 16 ? `${value.slice(0, 16)}…` : value}
-                </UITypographyText>
-                <UICopyButton value={value} size="small" />
-              </UISpace>
-            ))}
-          </UISpace>
-        )}
-      </UICard>
-
-      {/* Error Details */}
-      {hasError && (
-        <UICard
-          style={{ marginBottom: 16 }}
-          title={
-            <UISpace>
-              <UIIcon name="CloseCircleOutlined" style={{ color: '#ff4d4f' }} />
-              <span>{errorDetails.name || 'Error'}</span>
-            </UISpace>
-          }
-        >
-          {errorDetails.message && (
-            <UITypographyText strong style={{ fontSize: 15, display: 'block', marginBottom: 16 }}>
-              {errorDetails.message}
-            </UITypographyText>
+          {errorDetails && (
+            <div className={styles.errorBlock}>
+              <div className={styles.errorHead}>
+                <span className={styles.errorName}>
+                  {errorDetails.name || 'Error'}
+                  {errorDetails.code ? ` · ${errorDetails.code}` : ''}
+                </span>
+                {errorDetails.stack && (
+                  <div style={{ display: 'inline-flex', gap: 6 }}>
+                    <UIButton size="small" variant="text" onClick={() => setStackOpen((v) => !v)}>
+                      {stackOpen ? 'Hide stack' : 'Show stack'}
+                    </UIButton>
+                    <UICopyButton value={errorDetails.stack} size="small" />
+                  </div>
+                )}
+              </div>
+              {errorDetails.message && <div className={styles.errorMessage}>{errorDetails.message}</div>}
+              {errorDetails.stack && stackOpen && (
+                <pre className={styles.stackPre}>{errorDetails.stack}</pre>
+              )}
+            </div>
           )}
-          {errorDetails.stack && <StackTrace stack={errorDetails.stack} />}
-        </UICard>
-      )}
 
-      {/* Context / Related Logs */}
-      {relatedLogs.length > 0 && (
-        <UICard
-          style={{ marginBottom: 16 }}
-          title={
-            <UISpace>
-              <UIIcon name="ClockCircleOutlined" />
-              <span>Context</span>
-              <UIBadge count={relatedLogs.length} style={{ backgroundColor: '#52c41a' }} />
-            </UISpace>
-          }
-        >
-          <UIList
-            size="small"
-            dataSource={relatedLogs}
-            rowKey={(rl) => rl.id ?? rl.time}
-            renderItem={(rl) => {
-              const isCurrent = rl.id === id;
-              const timeStr = formatDateTime(rl.time);
-              const timePart = timeStr.includes(', ') ? timeStr.split(', ')[1] : timeStr;
+          {correlationItems.length > 0 && (
+            <div className={styles.correlationSection}>
+              <div className={styles.correlationGrid}>
+                {correlationItems.map((item) => {
+                  const strVal = String(item.value);
+                  const filterUrl = `/observability/logs?mode=history&${encodeURIComponent(item.param)}=${encodeURIComponent(strVal)}`;
+                  return (
+                    <div key={item.param} className={styles.corrItem}>
+                      <div className={styles.corrText}>
+                        <span className={styles.corrLabel}>{item.label}</span>
+                        <span className={styles.corrValue} title={strVal}>{strVal}</span>
+                      </div>
+                      <div className={styles.corrActions}>
+                        <Link to={filterUrl} className={styles.filterLink}>Filter</Link>
+                        <UICopyButton value={strVal} size="small" />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </section>
 
-              const rowContent = (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '150px 65px 110px 1fr',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '4px 0',
-                  }}
-                >
-                  <UITypographyText type="secondary" style={{ fontSize: 11, fontFamily: 'monospace' }}>
-                    {timePart}
-                  </UITypographyText>
-                  <UITag color={getLevelColor(rl.level)} style={{ margin: 0 }}>
-                    {rl.level.toUpperCase()}
-                  </UITag>
-                  <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-                    {String(rl.plugin || '—')}
-                  </UITypographyText>
-                  <UITypographyText
-                    style={{ fontSize: 12, fontWeight: isCurrent ? 600 : 400 }}
-                    ellipsis={{ tooltip: String(rl.msg || '(no message)') }}
+        {/* Surface 2 — Related logs */}
+        {relatedLogs.length > 0 && (
+          <section className={styles.surface}>
+            <div className={styles.surfaceHeader}>
+              <div className={styles.surfaceTitleGroup}>
+                <h2 className={styles.surfaceTitle}>Related logs</h2>
+                <span className={styles.surfaceCount}>{relatedLogs.length}</span>
+              </div>
+              <span className={styles.surfaceSubtitle}>
+                {hasTraceCorrelation ? 'Same correlation ID' : '±1 min around this entry'}
+              </span>
+            </div>
+
+            <div className={styles.relatedScroll}>
+              {relatedLogs.map((rl, idx) => {
+                const rlLevel = String(rl.level ?? 'info').toLowerCase();
+                const rlColor = LEVEL_COLORS[rlLevel] ?? 'var(--text-tertiary)';
+                const rlLabel = LEVEL_LABELS[rlLevel] ?? rlLevel.toUpperCase().slice(0, 3);
+                const rlQuiet = rlLevel === 'debug' || rlLevel === 'trace';
+                const rlService = typeof rl.serviceId === 'string' && rl.serviceId ? rl.serviceId : undefined;
+                const rlPlugin = typeof rl.plugin === 'string' && rl.plugin ? rl.plugin : undefined;
+                const isCurrent = rl.id === id;
+
+                const content = (
+                  <>
+                    <span className={styles.levelBar} style={{ background: rlColor }} />
+                    <span className={styles.relatedTime}>{formatTimeOnly(rl.time)}</span>
+                    <span className={styles.relatedLevel} style={{ color: rlColor }}>{rlLabel}</span>
+                    {rlService && rlService !== rlPlugin && (
+                      <span className={styles.serviceBadge}>{rlService}</span>
+                    )}
+                    {rlPlugin && <span className={styles.pluginBadge}>[{rlPlugin}]</span>}
+                    <span className={`${styles.relatedMsg} ${rlQuiet ? styles.relatedMsgMuted : ''}`}>
+                      {String(rl.msg ?? '(no message)')}
+                    </span>
+                  </>
+                );
+
+                return rl.id && !isCurrent ? (
+                  <Link
+                    key={rl.id}
+                    to={`/observability/logs/${rl.id}`}
+                    className={styles.relatedRow}
                   >
-                    {String(rl.msg || '(no message)')}
-                  </UITypographyText>
-                </div>
-              );
+                    {content}
+                  </Link>
+                ) : (
+                  <div
+                    key={rl.id ?? `${rl.time}-${idx}`}
+                    className={`${styles.relatedRow} ${isCurrent ? styles.relatedRowCurrent : ''}`}
+                  >
+                    {content}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
-              return (
-                <UIListItem
-                  style={{
-                    padding: '4px 8px',
-                    borderLeft: isCurrent ? '3px solid #fa8c16' : '3px solid transparent',
-                    background: isCurrent ? '#fffbe6' : undefined,
-                    borderRadius: 4,
-                  }}
-                >
-                  {rl.id && !isCurrent ? (
-                    <Link
-                      to={`/observability/logs/${rl.id}`}
-                      style={{ display: 'block', width: '100%', color: 'inherit', textDecoration: 'none' }}
-                    >
-                      {rowContent}
-                    </Link>
-                  ) : (
-                    rowContent
-                  )}
-                </UIListItem>
-              );
-            }}
+        {/* Surface 3 — Structured fields & raw JSON */}
+        <section className={styles.surface}>
+          <UITabs
+            items={[
+              { key: 'fields', label: `Fields (${Object.keys(log).length})`, children: fieldsTab },
+              { key: 'raw', label: 'Raw JSON', children: rawTab },
+            ]}
           />
-        </UICard>
-      )}
-
-      {/* All Fields */}
-      <AllFields log={log} />
+        </section>
+      </div>
     </UIPage>
   );
 }

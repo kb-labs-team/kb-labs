@@ -1,3 +1,4 @@
+import type { ServiceObservabilityHealth } from '@kb-labs/core-contracts';
 import type {
   StateBrokerStats,
   DevKitHealth,
@@ -39,6 +40,11 @@ export interface ObservabilityDataSource {
    * Get Prometheus metrics from REST API
    */
   getPrometheusMetrics(): Promise<PrometheusMetrics>;
+
+  /**
+   * Get project REST service observability health snapshot (kb.observability/1)
+   */
+  getProjectRestHealth?(): Promise<ServiceObservabilityHealth>;
 
   /**
    * Subscribe to system events SSE stream

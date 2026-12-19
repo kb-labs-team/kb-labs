@@ -10,6 +10,8 @@ import {
   httpRequestDuration,
   httpRequestsTotal,
   httpErrorsTotal,
+  pluginRequestsTotal,
+  pluginRequestDuration,
   serviceActiveOperations,
   serviceOperationDuration,
   serviceOperationTotal,
@@ -700,6 +702,7 @@ export function registerMetricsMiddleware(server: FastifyInstance): void {
     const normalizedRoute = normalizeRoute(routePath ?? request.url) ?? 'unknown';
     const statusCode = String(reply.statusCode);
     const operation = `http.${method} ${normalizedRoute}`;
+    const pluginId = request.kbPluginId ?? extractPluginIdFromRoute(normalizedRoute, request.url);
 
     // Record request duration histogram (automatically calculates p50/p95/p99)
     httpRequestDuration.observe(
@@ -708,7 +711,7 @@ export function registerMetricsMiddleware(server: FastifyInstance): void {
         route: normalizedRoute,
         status_code: statusCode,
         tenant: tenantId,
-        plugin: '', // Will be populated from route metadata if available
+        plugin: pluginId,
       },
       duration
     );
@@ -719,8 +722,13 @@ export function registerMetricsMiddleware(server: FastifyInstance): void {
       route: normalizedRoute,
       status_code: statusCode,
       tenant: tenantId,
-      plugin: '',
+      plugin: pluginId,
     });
+
+    if (pluginId) {
+      pluginRequestsTotal.inc({ plugin: pluginId, status_code: statusCode });
+      pluginRequestDuration.observe({ plugin: pluginId }, duration);
+    }
 
     // Record errors
     if (reply.statusCode >= 400) {
@@ -779,6 +787,20 @@ export function registerMetricsMiddleware(server: FastifyInstance): void {
     serviceActiveOperations.set(metricsCollector.decrementActiveRequests());
     done();
   });
+}
+
+function extractPluginIdFromRoute(normalizedRoute: string, rawUrl: string): string {
+  const cleanRawPath = rawUrl.split('?')[0] ?? '';
+  const pattern = /(?:^|\/)(?:api\/)?v1\/plugins\/(@[^/]+\/[^/]+|[^/]+)/;
+  const rawMatch = cleanRawPath.match(pattern)?.[1];
+  if (rawMatch && !rawMatch.includes(':')) {
+    return rawMatch;
+  }
+  const routeMatch = normalizedRoute.match(pattern)?.[1];
+  if (routeMatch && !routeMatch.includes(':')) {
+    return routeMatch;
+  }
+  return '';
 }
 
 function normalizeRoute(route: string): string | null {

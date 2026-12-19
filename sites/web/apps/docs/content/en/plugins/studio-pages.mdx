@@ -63,6 +63,7 @@ studio?: {
   remoteName: string;
   pages: StudioPageEntry[];
   menus?: StudioMenuEntry[];
+  navigation?: { section?: StudioNavigationSection };
 }
 ```
 
@@ -75,6 +76,7 @@ import type { StudioConfig } from '@kb-labs/sdk/studio';
 studio: {
   version: 2 as const,
   remoteName: 'commitPlugin',
+  navigation: { section: 'delivery' as const },
   pages: [
     {
       id: 'commit.overview',
@@ -99,12 +101,13 @@ studio: {
 
 - **`version: 2`** is mandatory — it's a literal type, not a number. There is no v1. Don't try to use `1`.
 - **`remoteName`** is the Module Federation remote name, used by Studio to `import()` the bundle. It must match the `name` passed to `createStudioRemoteConfig()` in step 2.
+- **`navigation.section`** is an optional hint from the closed `STUDIO_NAVIGATION_SECTIONS` list (`work`, `delivery`, `insights`, `knowledge`, `integrations`, `other`), exported by `@kb-labs/sdk`, `@kb-labs/sdk/manifest`, and `@kb-labs/sdk/studio`. Unknown or omitted values resolve to `other`; users can override the section locally in Studio.
 - **`pages[i].entry`** is the exposed module path — `./CommitOverview` matches the key in `exposes` in the rspack config.
 - **`pages[i].route`** is where the page mounts in the Studio URL space. By convention first-party plugins use `/p/<plugin-name>`, but any path works.
 - **`pages[i].icon`** is an Ant Design icon name (e.g. `GitlabOutlined`, `ThunderboltOutlined`). Icons resolve on the Studio host — your plugin doesn't render them.
 - **`menus`** registers entries in Studio's sidebar; `target` references a page `id`.
 
-The manifest types (`StudioConfig`, `StudioPageEntry`, `StudioMenuEntry`) are re-exported from `@kb-labs/sdk/studio` — don't import them from `@kb-labs/plugin-contracts` directly.
+The manifest types (`StudioConfig`, `StudioPageEntry`, `StudioMenuEntry`, `StudioNavigationConfig`, `StudioNavigationSection`) and `STUDIO_NAVIGATION_SECTIONS` are re-exported from `@kb-labs/sdk/studio` — don't import them from `@kb-labs/plugin-contracts` directly.
 
 See [Manifest Reference → studio](/plugins/manifest-reference#studio) for the full schema.
 

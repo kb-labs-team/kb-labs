@@ -614,4 +614,61 @@ describe('Log Routes Integration Tests', () => {
       expect(payload.error).toMatchObject({ code: 'KB_RUNTIME_UNEXPECTED', hint: expect.any(String) });
     });
   });
+
+  describe('GET /api/v1/logs extended filters', () => {
+    // case: S-378.4
+    it('supports comma-separated level, service, traceId, and reasonCode filters', async () => {
+      const records: LogRecord[] = [
+        {
+          id: 'l-1',
+          timestamp: 1000,
+          level: 'warn',
+          message: 'Shadowed plugin',
+          source: 'kb-project-runtime',
+          fields: { serviceId: 'kb-project-runtime', traceId: 'tr-1', reasonCode: 'plugin_discovery_failed' },
+        },
+        {
+          id: 'l-2',
+          timestamp: 2000,
+          level: 'error',
+          message: 'Route failed',
+          source: 'rest',
+          fields: { serviceId: 'rest', traceId: 'tr-2', reasonCode: 'route_mount_failed' },
+        },
+        {
+          id: 'l-3',
+          timestamp: 3000,
+          level: 'info',
+          message: 'OK',
+          source: 'rest',
+          fields: { serviceId: 'rest', traceId: 'tr-2' },
+        },
+      ];
+
+      vi.mocked(mockLogService.query!).mockResolvedValue({
+        logs: records,
+        total: records.length,
+        hasMore: false,
+        source: 'persistence',
+      });
+      vi.mocked(mockLogService.getStats!).mockResolvedValue({});
+
+      const multiLevel = await app.inject({ method: 'GET', url: '/api/v1/logs?level=warn,error&limit=10' });
+      expect(multiLevel.statusCode).toBe(200);
+      expect(multiLevel.json().data.logs.map((l: { id: string }) => l.id)).toEqual(['l-1', 'l-2']);
+      expect(multiLevel.json().data.total).toBe(2);
+
+      const multiLevelUpper = await app.inject({ method: 'GET', url: '/api/v1/logs?level=WARN,ERROR&limit=10' });
+      expect(multiLevelUpper.statusCode).toBe(200);
+      expect(multiLevelUpper.json().data.logs.map((l: { id: string }) => l.id)).toEqual(['l-1', 'l-2']);
+
+      const byServiceAndTrace = await app.inject({ method: 'GET', url: '/api/v1/logs?service=rest&traceId=tr-2&level=error&limit=10' });
+      expect(byServiceAndTrace.statusCode).toBe(200);
+      expect(byServiceAndTrace.json().data.logs.map((l: { id: string }) => l.id)).toEqual(['l-2']);
+
+      const byReason = await app.inject({ method: 'GET', url: '/api/v1/logs?reasonCode=plugin_discovery_failed&limit=10' });
+      expect(byReason.statusCode).toBe(200);
+      expect(byReason.json().data.logs.map((l: { id: string }) => l.id)).toEqual(['l-1']);
+    });
+  });
 });

@@ -80,8 +80,15 @@ export type { DevToolsChannel, DevToolsPlugin, MFEvent, EventBusEvent } from '@k
 
 // ─── Manifest types ─────────────────────────────────────────────────
 
+export {
+  STUDIO_NAVIGATION_SECTIONS,
+  normalizeStudioNavigationSection,
+} from '@kb-labs/plugin-contracts/studio-navigation';
+
 export type {
   StudioConfig,
+  StudioNavigationConfig,
+  StudioNavigationSection,
   StudioPageEntry,
   StudioMenuEntry,
   StudioPanelEntry,

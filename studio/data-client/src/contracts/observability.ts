@@ -36,11 +36,14 @@ export interface NamespaceStats {
   /** Number of entries */
   entries: number;
 
-  /** Cache hits */
-  hits: number;
+  /** Cache hits (optional — State Broker omits in some modes) */
+  hits?: number;
 
-  /** Cache misses */
-  misses: number;
+  /** Cache misses (optional — State Broker omits in some modes) */
+  misses?: number;
+
+  /** Age of oldest entry in ms (optional) */
+  oldestEntry?: number;
 
   /** Size in bytes */
   size: number;
@@ -73,6 +76,22 @@ export interface DevKitHealth {
   avgTypeCoverage?: number;
 }
 
+export interface OperationMetricSummary {
+  operation: string;
+  count: number;
+  errors: number;
+  avgDurationMs: number;
+}
+
+export interface ProcessMetricsSummary {
+  cpuPercent?: number;
+  rssBytes?: number;
+  heapUsedBytes?: number;
+  eventLoopLagMs?: number;
+  activeOperations?: number;
+  healthStatus?: number;
+}
+
 /**
  * Prometheus metrics from REST API
  */
@@ -100,6 +119,12 @@ export interface PrometheusMetrics {
 
   /** Per-tenant metrics */
   perTenant: Array<{ tenantId: string } & TenantMetrics>;
+
+  /** Domain and HTTP operation summaries */
+  operations?: OperationMetricSummary[];
+
+  /** Process-level runtime metrics */
+  process?: ProcessMetricsSummary;
 
   /** Error breakdown */
   errors: {
@@ -220,14 +245,22 @@ export interface HealthEvent {
 export interface LogRecord {
   id?: string; // ULID log identifier (present in database, may be missing in live stream)
   time: string; // ISO 8601 timestamp
-  level: 'trace' | 'debug' | 'info' | 'warn' | 'error';
+  level: 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
   msg?: string;
   plugin?: string;
+  serviceId?: string;
+  instanceId?: string;
+  operation?: string;
+  reasonCode?: string;
+  diagnosticDomain?: string;
+  event?: string;
   runId?: string;
   command?: string;
   executionId?: string;
   tenantId?: string;
-  trace?: string; // OpenTelemetry trace ID
+  traceId?: string;
+  requestId?: string;
+  trace?: string; // OpenTelemetry trace ID (legacy alias)
   span?: string; // OpenTelemetry span ID
   err?: {
     name: string;
@@ -245,8 +278,12 @@ export interface LogRecord {
 export interface LogQuery {
   from?: string; // ISO timestamp
   to?: string; // ISO timestamp
-  level?: string; // trace|debug|info|warn|error (comma-separated)
+  level?: string; // trace|debug|info|warn|error|fatal (comma-separated)
   plugin?: string;
+  service?: string;
+  traceId?: string;
+  requestId?: string;
+  reasonCode?: string;
   runId?: string;
   executionId?: string;
   tenantId?: string;

@@ -5,10 +5,12 @@
  */
 
 import * as React from 'react';
+import type { StudioNavigationSection } from '@kb-labs/plugin-contracts';
 
 export interface NavigationItemDescriptor {
   key: string;
   label: string;
+  section: StudioNavigationSection;
 }
 
 interface NavigationItemsContextValue {

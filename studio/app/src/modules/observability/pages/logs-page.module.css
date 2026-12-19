@@ -1,0 +1,98 @@
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 1120px) {
+  .toolbar {
+    flex-wrap: wrap;
+  }
+}
+
+.searchInput {
+  flex: 1 1 180px;
+  min-width: 140px;
+}
+
+.chipBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Compact single-line status summary replacing floating KPI box */
+.summaryBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  flex-wrap: wrap;
+}
+
+.summaryStats {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.summaryStrong {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.summaryError {
+  color: var(--error-text, var(--error));
+  font-weight: 500;
+}
+
+.summaryWarning {
+  color: var(--warning-text, var(--warning));
+  font-weight: 500;
+}
+
+.summaryRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.logPanel {
+  border-top: 1px solid var(--border-primary);
+  border-bottom: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+  border-radius: 6px;
+  border: 1px solid var(--border-primary);
+  overflow: hidden;
+}
+
+.logScroll {
+  min-height: 440px;
+  max-height: calc(100vh - 235px);
+  overflow: auto;
+}
+
+.centerSpin {
+  text-align: center;
+  padding: 48px 0;
+}

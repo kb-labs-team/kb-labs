@@ -28,10 +28,39 @@ export interface PlatformHealthComponent {
   lastError?: string;
 }
 
+export interface PlatformHealthAdapterStatus {
+  available: boolean;
+  latencyMs?: number;
+}
+
+export interface PlatformHealthUpstreamStatus {
+  status: string;
+  latencyMs?: number;
+}
+
+export interface PlatformHealthProjectRuntime {
+  projectId: string;
+  state: string;
+  lastUsedAt?: string;
+  inflight: number;
+  restarts: number;
+  keptRunningSchedules?: number;
+}
+
 export interface PlatformHealthSnapshot {
   status: 'healthy' | 'degraded';
-  uptimeSec: number;
-  registry: {
+  version?: string;
+  uptime?: number;
+  uptimeSec?: number;
+  timestamp?: string;
+  adapters?: Record<string, PlatformHealthAdapterStatus>;
+  upstreams?: Record<string, PlatformHealthUpstreamStatus>;
+  projectRuntimes?: {
+    limit: number;
+    active: number;
+    runtimes: PlatformHealthProjectRuntime[];
+  };
+  registry?: {
     total: number;
     withRest: number;
     withStudio: number;
@@ -39,7 +68,7 @@ export interface PlatformHealthSnapshot {
     partial: boolean;
     stale: boolean;
   };
-  components: PlatformHealthComponent[];
+  components?: PlatformHealthComponent[];
 }
 
 export interface SystemDataSource {

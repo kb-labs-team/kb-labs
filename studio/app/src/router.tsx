@@ -28,9 +28,10 @@ import { PluginPageV2 } from './routes/plugin-page-v2';
 import { PageTransition } from './components/page-transition';
 import { createStudioLogger } from './utils/logger';
 import { ErrorBoundary } from './components/error-boundary';
+import { STUDIO_NAVIGATION_SECTIONS } from '@kb-labs/plugin-contracts/studio-navigation';
 import { useSettings } from './providers/settings-provider';
 import { NavigationItemsProvider } from './providers/navigation-items-provider';
-import { applyNavigationCategories } from './utils/apply-navigation-categories';
+import { buildAppsNavigation, getOrderedSections, resolveAppSection, type AppNavigationEntry } from './utils/build-apps-navigation';
 import { splitPinnedNavigation } from './utils/navigation-pins';
 import { buildPluginNavModel, type PluginNavModel } from './utils/plugin-navigation';
 import { PluginContextPanel, usePluginAttention } from './components/plugin-context-panel';
@@ -39,7 +40,8 @@ import { MarketplacePanel } from './modules/plugins/components/marketplace-panel
 import { ProjectContextSelector } from './components/project-context-selector';
 import { ProjectBootstrapGate } from './providers/project-bootstrap-gate';
 import { useProjectContext } from './providers/project-context-provider';
-import { AVAILABLE_ICONS, KBPageLayout, type NavigationItem } from '@/components/ui';
+import { AVAILABLE_ICONS, KBPageLayout, PluginMonogram, type NavigationItem } from '@/components/ui';
+import sidebarStyles from '@/components/ui/kb-sidebar.module.css';
 
 // Module routes
 import { dashboardRoutes, dashboardNavigation } from './modules/dashboard/routes';
@@ -48,26 +50,27 @@ import { projectsRoutes, projectsNavigation } from './modules/projects/routes';
 import { pluginsRoutes, pluginsNavigation } from './modules/plugins/routes';
 import { observabilityRoutes, observabilityNavigation } from './modules/observability/routes';
 import { adminNavigation } from './modules/admin/admin-navigation';
-import { Palette, PanelsTopLeft, FlaskConical, Shield, ListTree, Folder, Activity } from 'lucide-react';
+import { Palette, PanelsTopLeft, FlaskConical, Shield, ListTree, Folder, Activity, Check, EyeOff, Plus } from 'lucide-react';
 import { settingsRoutes, settingsNavigation } from './modules/settings/routes';
 import { workflowRoutes, workflowNavigation } from './modules/workflow/routes';
 import { getStudioEnv } from './config/env';
 import { studioComponentEnabled } from './config/components';
 // authRoutes removed — the old fake role-select login was replaced by the real LoginPage above.
 
-// Helper function to render icon from available icons registry
-function renderPluginIcon(iconName?: string): React.ReactElement | undefined {
-  if (!iconName) {return undefined;}
-
-  const IconComponent = AVAILABLE_ICONS[iconName];
+// Helper function to render icon from available icons registry, falling back to a letter monogram
+function renderPluginIcon(iconName: string | undefined, label: string): React.ReactElement {
+  const IconComponent = iconName ? AVAILABLE_ICONS[iconName] : undefined;
 
   if (!IconComponent) {
-    console.warn(`Icon "${iconName}" not available in registry`);
-    return undefined;
+    return <PluginMonogram label={label} />;
   }
 
   return React.createElement(IconComponent, { style: { fontSize: 16 } });
 }
+
+const BUILTIN_SECTION_LABELS = new Map<string, string>(
+  STUDIO_NAVIGATION_SECTIONS.map((section) => [section.id, section.label]),
+);
 
 const settingsSection: NavigationItem = {
   ...settingsNavigation,
@@ -104,7 +107,7 @@ function LayoutContent() {
   const { registry, error } = useRegistryV2();
   const { projectId } = useProjectContext();
   const sources = useDataSources();
-  const { settings } = useSettings();
+  const { settings, updateSettings } = useSettings();
   const commandPalette = useCommandPalette();
 
   // Notifications hook
@@ -130,38 +133,121 @@ function LayoutContent() {
     return buildPluginNavModel(registry, auth.permissions);
   }, [registry, hasData, auth.permissions]);
 
-  // Only contributed pages can be grouped in personal Apps categories.
-  const appItems = React.useMemo<NavigationItem[]>(() => {
-    const items: NavigationItem[] = [];
+  const orderedSections = React.useMemo(
+    () => getOrderedSections(settings.navigation),
+    [settings.navigation],
+  );
 
-    // Add plugin navigation items
-    for (const model of pluginNavModel) {
-      if (model.routes.length === 1) {
-        // Single page plugin — flat nav item (no submenu)
-        const route = model.routes[0]!;
-        items.push({
-          key: `plugin-${model.pluginId}`,
-          label: model.displayName,
-          icon: renderPluginIcon(model.icon),
-          path: route.path,
-        });
-      } else if (model.routes.length > 1) {
-        // Multi-page plugin — group with children
-        items.push({
-          key: `plugin-${model.pluginId}`,
-          label: model.displayName,
-          icon: renderPluginIcon(model.icon),
-          children: model.routes.map(route => ({
-            key: route.key,
-            label: route.label,
-            path: route.path,
-          })),
-        });
-      }
-    }
+  // Build Apps navigation entries with uniform icons/monograms, collapsible multi-page rows, and per-row actions.
+  const appEntries = React.useMemo<AppNavigationEntry[]>(() => {
+    const { pinnedKeys, placement, hidden } = settings.navigation;
+    const pinnedSet = new Set(pinnedKeys);
+    const hiddenSet = new Set(hidden);
 
-    return items;
-  }, [pluginNavModel]);
+    return pluginNavModel.flatMap((model) => {
+      if (model.routes.length === 0) { return []; }
+      const itemKey = `plugin-${model.pluginId}`;
+      const isPinned = pinnedSet.has(itemKey);
+      const declaredLabel = BUILTIN_SECTION_LABELS.get(model.section) ?? 'Other';
+      const effectiveSection = resolveAppSection(itemKey, model.section, settings.navigation);
+      const hasOverride = itemKey in placement && placement[itemKey] !== undefined;
+
+      const setPlacement = (sectionId: string | undefined) => {
+        const nextPlacement = { ...placement };
+        if (sectionId === undefined) {
+          delete nextPlacement[itemKey];
+        } else {
+          nextPlacement[itemKey] = sectionId;
+        }
+        updateSettings({ navigation: { ...settings.navigation, placement: nextPlacement } });
+      };
+
+      const togglePin = () => {
+        const nextPinned = isPinned
+          ? pinnedKeys.filter((k) => k !== itemKey)
+          : [...pinnedKeys, itemKey];
+        updateSettings({ navigation: { ...settings.navigation, pinnedKeys: nextPinned } });
+      };
+
+      const hideApp = () => {
+        if (hiddenSet.has(itemKey)) { return; }
+        updateSettings({
+          navigation: {
+            ...settings.navigation,
+            hidden: [...hidden, itemKey],
+          },
+        });
+      };
+
+      const actions = [
+        {
+          key: 'pin',
+          label: isPinned ? 'Unpin from sidebar' : 'Pin to sidebar',
+          onClick: togglePin,
+        },
+        {
+          key: 'move',
+          label: 'Move to section',
+          children: [
+            ...orderedSections.map((sec) => ({
+              key: `move-${sec.id}`,
+              label: sec.label,
+              icon: sec.id === effectiveSection ? <Check size={14} strokeWidth={2} aria-hidden="true" /> : undefined,
+              onClick: () => setPlacement(sec.id),
+            })),
+            { type: 'divider' as const, key: 'move-divider' },
+            {
+              key: 'move-default',
+              label: `Default (${declaredLabel})`,
+              disabled: !hasOverride,
+              onClick: () => setPlacement(undefined),
+            },
+          ],
+        },
+        {
+          key: 'hide',
+          label: 'Hide',
+          onClick: hideApp,
+        },
+        { type: 'divider' as const, key: 'customize-divider' },
+        {
+          key: 'customize',
+          label: 'Customize sidebar…',
+          onClick: () => navigate('/settings/navigation'),
+        },
+      ];
+
+      const icon = renderPluginIcon(model.icon, model.displayName);
+      const item: NavigationItem = model.routes.length === 1
+        ? {
+            key: itemKey,
+            label: model.displayName,
+            icon,
+            path: model.routes[0]!.path,
+            actions,
+          }
+        : {
+            key: itemKey,
+            label: model.displayName,
+            icon,
+            collapsible: true,
+            actions,
+            children: model.routes.map((route) => ({
+              key: route.key,
+              label: route.label,
+              path: route.path,
+            })),
+          };
+
+      return [{ item, section: model.section }];
+    });
+  }, [pluginNavModel, settings.navigation, orderedSections, updateSettings, navigate]);
+
+  const appItems = React.useMemo(() => appEntries.map((entry) => entry.item), [appEntries]);
+  const appEntryByKey = React.useMemo(
+    () => new Map(appEntries.map((entry) => [entry.item.key, entry])),
+    [appEntries],
+  );
 
   const attentionPlugins = React.useMemo(() => registry.plugins.filter(plugin =>
     pluginNavModel.some(model => model.pluginId === plugin.pluginId)), [registry, pluginNavModel]);
@@ -187,30 +273,57 @@ function LayoutContent() {
   const activeContribution = registry.plugins.find(plugin => plugin.pluginId === activePlugin?.pluginId);
 
   const availableNavItems = React.useMemo(
-    () => appItems.map(({ key, label }) => ({ key, label })),
-    [appItems],
+    () => appEntries.map(({ item, section }) => ({ key: item.key, label: item.label, section })),
+    [appEntries],
   );
+
+  const hiddenAvailableCount = React.useMemo(() => {
+    const hiddenSet = new Set(settings.navigation.hidden);
+    return appEntries.filter((entry) => hiddenSet.has(entry.item.key)).length;
+  }, [appEntries, settings.navigation.hidden]);
 
   const allNavigationItems: NavigationItem[] = [...systemNavigation];
   const { pinned, remaining } = splitPinnedNavigation(appItems, settings.navigation.pinnedKeys);
   allNavigationItems.push(...pinned);
   if (remaining.length) {
+    const remainingEntries = remaining.flatMap((item) => {
+      const entry = appEntryByKey.get(item.key);
+      return entry ? [entry] : [];
+    });
     allNavigationItems.push({
       key: 'apps', label: 'Apps',
-      children: applyNavigationCategories(remaining, settings.navigation.categories),
+      children: buildAppsNavigation(remainingEntries, settings.navigation),
     });
   }
   if (access.canAdminister) allNavigationItems.push(adminNavigation(access));
   allNavigationItems.push(settingsSection);
+  const hiddenSet = new Set(settings.navigation.hidden);
   const annotateAttention = (items: NavigationItem[]): NavigationItem[] => items.map(item => ({
     ...item,
     attentionLabel: item.key === 'apps'
-      ? [...attention.entries()].filter(([id]) => !settings.navigation.pinnedKeys.includes(`plugin-${id}`))
-        .map(([, label]) => label).join(', ') || undefined
+      ? [...attention.entries()].filter(([id]) => {
+          const itemKey = `plugin-${id}`;
+          return !settings.navigation.pinnedKeys.includes(itemKey) && !hiddenSet.has(itemKey);
+        }).map(([, label]) => label).join(', ') || undefined
       : item.key.startsWith('plugin-') ? attention.get(item.key.slice('plugin-'.length)) : undefined,
     children: item.children ? annotateAttention(item.children) : undefined,
   }));
   const navigationItems = annotateAttention(allNavigationItems);
+
+  const appsPanelFooter = (
+    <>
+      <button type="button" className={sidebarStyles.panelLink} onClick={() => navigate('/marketplace')}>
+        <span className={sidebarStyles.panelLinkIcon}><Plus size={15} strokeWidth={1.7} aria-hidden="true" /></span>
+        <span className={sidebarStyles.panelLinkLabel}>Manage apps</span>
+      </button>
+      {hiddenAvailableCount > 0 && (
+        <button type="button" className={sidebarStyles.panelLink} onClick={() => navigate('/settings/navigation')}>
+          <span className={sidebarStyles.panelLinkIcon}><EyeOff size={15} strokeWidth={1.6} aria-hidden="true" /></span>
+          <span className={sidebarStyles.panelLinkLabel}>{`Hidden apps (${hiddenAvailableCount})`}</span>
+        </button>
+      )}
+    </>
+  );
 
 
   React.useEffect(() => {
@@ -235,6 +348,9 @@ function LayoutContent() {
               ? <PluginContextPanel key={JSON.stringify([projectId, identityScope, activeContribution])}
                   plugin={activeContribution} model={activePlugin} projectId={projectId} />
               : undefined,
+          expandedKeys: settings.navigation.expanded,
+          onExpandedChange: (expanded) => updateSettings({ navigation: { ...settings.navigation, expanded } }),
+          panelFooter: appsPanelFooter,
           currentPath: location.pathname,
           currentUrl: location.pathname + location.search + location.hash,
           scope: JSON.stringify([projectId, auth.status === 'authenticated' && auth.user.tenantId, auth.status === 'authenticated' && auth.user.userId]),

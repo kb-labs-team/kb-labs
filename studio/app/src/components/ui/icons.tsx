@@ -57,6 +57,7 @@ import {
   // Files & Folders
   FileOutlined,
   FileTextOutlined,
+  FileSearchOutlined,
   FileImageOutlined,
   FilePdfOutlined,
   FileWordOutlined,
@@ -210,6 +211,7 @@ export const AVAILABLE_ICONS: Record<string, React.ComponentType<any>> = {
   // Files & Folders
   FileOutlined,
   FileTextOutlined,
+  FileSearchOutlined,
   FileImageOutlined,
   FilePdfOutlined,
   FileWordOutlined,
@@ -416,6 +418,7 @@ export {
   // Files & Folders
   FileOutlined,
   FileTextOutlined,
+  FileSearchOutlined,
   FileImageOutlined,
   FilePdfOutlined,
   FileWordOutlined,

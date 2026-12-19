@@ -1,9 +1,10 @@
 /**
  * UIErrorState component - Error state display
  *
- * Displays error state with icon, title, description, and retry action.
- * NO hardcoded colors, uses Ant Design theme.
-  * @demoArgs {"title":"Could not load services","description":"The service endpoint did not respond.","details":"Request timed out after 10 seconds.","showRetry":true,"retryText":"Try again"}
+ * Supports both centered full-region errors and flat diagnostic panels
+ * carrying structured ADR-0049 error fields (`code`, `hint`, `correlationId`).
+ * NO hardcoded colors, uses Studio CSS tokens and Ant Design theme.
+ * @demoArgs {"title":"Could not load services","description":"The service endpoint did not respond.","details":"Request timed out after 10 seconds.","showRetry":true,"retryText":"Try again"}
  */
 
 import * as React from 'react';
@@ -13,16 +14,27 @@ import { UIText } from '../primitives/UIText';
 import { UIFlex } from '../primitives/UIFlex';
 import { UIButton } from '../core/UIButton';
 import { spacing } from '@kb-labs/studio-ui-core';
+import styles from './UIErrorState.module.css';
 
 const { useToken } = theme;
 
+export type UIErrorStateLayout = 'centered' | 'panel';
+
 export interface UIErrorStateProps {
+  /** Layout presentation: centered placeholder or left-aligned diagnostic panel */
+  layout?: UIErrorStateLayout;
   /** Error icon */
   icon?: React.ReactNode;
   /** Error title */
   title?: string;
   /** Error description */
   description?: string;
+  /** Actionable recovery hint */
+  hint?: string;
+  /** Typed ADR-0049 error code */
+  code?: string;
+  /** Correlation identifier for diagnostics */
+  correlationId?: string;
   /** Error details (technical message) */
   details?: string;
   /** Show retry button */
@@ -31,55 +43,70 @@ export interface UIErrorStateProps {
   retryText?: string;
   /** Retry handler */
   onRetry?: () => void;
-  /** Custom action (instead of retry) */
+  /** Custom primary action (instead of retry) */
   action?: React.ReactNode;
+  /** Optional secondary action rendered alongside retry/action in panel layout */
+  secondaryAction?: React.ReactNode;
   /** Additional CSS class */
   className?: string;
   /** Additional styles */
   style?: React.CSSProperties;
 }
 
-/**
- * UIErrorState - Error state display
- *
- * @example
- * ```tsx
- * <UIErrorState
- *   title="Failed to load data"
- *   description="Something went wrong"
- *   showRetry
- *   onRetry={() => refetch()}
- * />
- *
- * <UIErrorState
- *   icon={<ErrorIcon />}
- *   title="Connection error"
- *   description="Unable to connect to server"
- *   details="Error: ECONNREFUSED 127.0.0.1:5000"
- *   retryText="Reconnect"
- *   onRetry={handleReconnect}
- * />
- *
- * <UIErrorState
- *   title="Access denied"
- *   description="You don't have permission to view this resource"
- *   action={<UIButton>Go Back</UIButton>}
- * />
- * ```
- */
 export function UIErrorState({
+  layout = 'centered',
   icon,
   title = 'Something went wrong',
   description,
+  hint,
+  code,
+  correlationId,
   details,
   showRetry = false,
   retryText = 'Try again',
   onRetry,
   action,
+  secondaryAction,
   className,
   style: customStyle,
 }: UIErrorStateProps) {
   const { token } = useToken();
+
+  if (layout === 'panel') {
+    const primaryAction = action || (showRetry ? (
+      <UIButton variant="primary" onClick={onRetry}>
+        {retryText}
+      </UIButton>
+    ) : null);
+
+    return (
+      <section
+        className={[styles.panel, className].filter(Boolean).join(' ')}
+        style={customStyle}
+        role="alert"
+      >
+        <div className={styles.panelHead}>
+          {icon && <span className={styles.panelIcon} aria-hidden="true">{icon}</span>}
+          <span>{title}</span>
+        </div>
+        {description && <p className={styles.panelMessage}>{description}</p>}
+        {hint && <p className={styles.panelHint}>{hint}</p>}
+        {details && <pre className={styles.panelDetails}>{details}</pre>}
+        {(code || correlationId) && (
+          <div className={styles.panelMeta}>
+            {code && <span>{`Code: ${code}`}</span>}
+            {correlationId && <span>{`Correlation ID: ${correlationId}`}</span>}
+          </div>
+        )}
+        {(primaryAction || secondaryAction) && (
+          <div className={styles.panelActions}>
+            {primaryAction}
+            {secondaryAction}
+          </div>
+        )}
+      </section>
+    );
+  }
 
   const style: React.CSSProperties = {
     padding: spacing[8],
@@ -106,6 +133,12 @@ export function UIErrorState({
           </UIText>
         )}
 
+        {hint && (
+          <UIText size="sm" color="secondary">
+            {hint}
+          </UIText>
+        )}
+
         {details && (
           <UIBox
             p={3}
@@ -122,13 +155,23 @@ export function UIErrorState({
           </UIBox>
         )}
 
-        {(showRetry || action) && (
+        {(code || correlationId) && (
+          <div className={styles.panelMeta}>
+            {code && <span>{`Code: ${code}`}</span>}
+            {correlationId && <span>{`Correlation ID: ${correlationId}`}</span>}
+          </div>
+        )}
+
+        {(showRetry || action || secondaryAction) && (
           <UIBox mt={2}>
-            {action || (
-              <UIButton variant="primary" onClick={onRetry}>
-                {retryText}
-              </UIButton>
-            )}
+            <div className={styles.panelActions}>
+              {action || (showRetry && (
+                <UIButton variant="primary" onClick={onRetry}>
+                  {retryText}
+                </UIButton>
+              ))}
+              {secondaryAction}
+            </div>
           </UIBox>
         )}
       </UIFlex>

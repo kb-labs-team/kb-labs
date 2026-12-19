@@ -72,6 +72,7 @@ describe('plugin registry routes', () => {
           version: 2,
           remoteName: 'testPlugin',
           panel: { entry: './Panel', attentionEntry: './Attention' },
+          navigation: { section: 'delivery' },
           pages: [{ id: 'test.home', title: 'Test', route: '/p/test', entry: './Test', queryKeys: ['filter'] }],
           menus: [{ id: 'test', label: 'Test', target: 'test.home' }],
         },
@@ -94,10 +95,15 @@ describe('plugin registry routes', () => {
       displayName: 'Test Plugin',
       pluginVersion: '1.2.3',
       remoteName: 'testPlugin',
+      navigation: { section: 'delivery' },
       panel: { entry: './Panel', attentionEntry: './Attention' },
       pages: [{ id: 'test.home', route: '/p/test', queryKeys: ['filter'] }],
     });
     expect('widgetBundleDir' in studioRegistry.plugins[0]!).toBe(false);
+
+    const studioResponse = await app.inject({ method: 'GET', url: '/api/v1/studio/registry' });
+    expect(studioResponse.statusCode).toBe(200);
+    expect(studioResponse.json().plugins[0].navigation).toEqual({ section: 'delivery' });
 
     const widgetUrl = studioRegistry.plugins[0]!.remoteEntryUrl;
     const widget = await app.inject({ method: 'GET', url: widgetUrl });
