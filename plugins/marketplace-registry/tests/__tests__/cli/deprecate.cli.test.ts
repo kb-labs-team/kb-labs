@@ -28,6 +28,7 @@ describe('marketplace:deprecate', () => {
     expect(mockedPost).toHaveBeenCalledWith(
       '/packages/kirill/my-plugin/deprecate',
       expect.any(Object),
+      expect.objectContaining({ cwd: ctx.cwd }),
     );
     expect(captured.success[0]?.message).toContain('deprecated');
   });
@@ -43,6 +44,7 @@ describe('marketplace:deprecate', () => {
     expect(mockedPost).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({ message: 'use v2 instead' }),
+      expect.objectContaining({ cwd: ctx.cwd }),
     );
   });
 

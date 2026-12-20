@@ -28,6 +28,7 @@ describe('marketplace:share', () => {
     expect(mockedPost).toHaveBeenCalledWith(
       '/packages/kirill/my-plugin/share/allowlist',
       expect.objectContaining({ namespaceId: 'bob' }),
+      expect.objectContaining({ cwd: ctx.cwd }),
     );
     expect(captured.success[0]?.message).toContain('bob');
   });
@@ -54,6 +55,7 @@ describe('marketplace:share', () => {
     expect(mockedPost).toHaveBeenCalledWith(
       '/packages/kirill/my-plugin/share/token',
       expect.objectContaining({ ttlDays: 7 }),
+      expect.objectContaining({ cwd: ctx.cwd }),
     );
     expect(captured.success[0]?.message).toContain('Share link');
     expect(captured.success[0]?.opts?.summary?.['Token']).toBe('kbrt_abc123');
@@ -71,6 +73,7 @@ describe('marketplace:share', () => {
     expect(mockedPost).toHaveBeenCalledWith(
       expect.stringContaining('/packages/kirill/my-plugin/share/token'),
       expect.objectContaining({ ttlDays: 14 }),
+      expect.objectContaining({ cwd: ctx.cwd }),
     );
   });
 
