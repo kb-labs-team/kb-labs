@@ -1,14 +1,21 @@
 const gatewayPathRoots: ReadonlySet<string> = new Set([
-  "auth", "health", "ready", "metrics", "observability",
+  "auth", "health", "ready", "metrics",
   "hosts", "clients", "internal", "webhooks", "telemetry", "docs", "docs-all",
   "openapi.json", "openapi-merged.json", "echo",
 ]);
 
+const gatewayExactPaths: ReadonlySet<string> = new Set([
+  "/observability/describe",
+  "/observability/health",
+]);
+
 export function isGatewayPath(pathname: string): boolean {
-  if (pathname === "/api" || pathname.startsWith("/api/")
-    || pathname === "/platform" || pathname.startsWith("/platform/")) {
+  const normalized = pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
+  if (normalized === "/api" || normalized.startsWith("/api/")
+    || normalized === "/platform" || normalized.startsWith("/platform/")
+    || gatewayExactPaths.has(normalized)) {
     return true;
   }
-  const first = pathname.split("/").filter(Boolean)[0];
+  const first = normalized.split("/").filter(Boolean)[0];
   return first !== undefined && gatewayPathRoots.has(first);
 }

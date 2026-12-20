@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { connectToInstalledStudio } from '../../installed-studio'
 
 const studio = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:3020').replace(/\/+$/, '')
 const workflow = { id: 'launch-check', name: 'Launch Check', source: 'standalone', inputs: { message: { type: 'string', required: true } } }
@@ -30,6 +31,7 @@ async function setup(page: Page, launch: (attempt: number) => Promise<{ status: 
 }
 
 async function openForm(page: Page, origin: 'runs' | 'definitions' | 'detail') {
+  await connectToInstalledStudio(page.request)
   const path = origin === 'detail' ? '/p/workflows/definitions/launch-check' : `/p/workflows/${origin}`
   await page.goto(`${studio}${path}`)
   if (origin === 'runs') {

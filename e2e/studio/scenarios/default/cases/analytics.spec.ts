@@ -329,6 +329,7 @@ test('Logs project deep link yields to manual project selection @S-201.5', async
     })
   }
 
+  await connectToInstalledStudio(page.request)
   await page.goto(`${GATEWAY}/observability/logs?projectId=${projectA.id}&mode=history`)
   await expect(page.getByRole('button', { name: `Active project: ${projectA.name}` })).toBeVisible()
   await expect(page.getByText('a-only-log', { exact: true })).toBeVisible()
