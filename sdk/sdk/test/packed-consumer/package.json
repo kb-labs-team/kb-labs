@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@kb-labs/sdk": "2.120.1"
+    "@kb-labs/sdk": "workspace:*"
   },
   "devDependencies": {
     "@ant-design/charts": "^2.3.3",

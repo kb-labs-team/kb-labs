@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { packedConsumerManifest } from './packed-consumer-manifest.mjs';
 
 const sdkDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const workspaceRoot = resolve(sdkDir, '../..');
@@ -27,9 +28,8 @@ function includePackage(name) {
 }
 
 includePackage('@kb-labs/sdk');
-if (fixtureManifest.dependencies?.['@kb-labs/sdk'] !== packageByName.get('@kb-labs/sdk')?.version) {
-  throw new Error('Packed consumer must depend on the current @kb-labs/sdk version.');
-}
+const sdkVersion = packageByName.get('@kb-labs/sdk')?.version;
+const consumerManifest = packedConsumerManifest(fixtureManifest, sdkVersion);
 if (Object.keys(fixtureManifest.dependencies ?? {}).some((name) => name !== '@kb-labs/sdk')) {
   throw new Error('Packed consumer may declare only @kb-labs/sdk as a KB Labs dependency.');
 }
@@ -51,6 +51,7 @@ for (const name of ['KB_PLATFORM_ROOT', 'KB_HOME', 'KB_NET_OFFSET', 'GOFLAGS', '
 try {
   mkdirSync(tarballDir, { recursive: true });
   cpSync(fixtureDir, consumerDir, { recursive: true });
+  writeFileSync(join(consumerDir, 'package.json'), JSON.stringify(consumerManifest, null, 2) + '\n');
   const packPaths = [];
   for (const name of [...closure].sort()) {
     const workspacePackage = packageByName.get(name);

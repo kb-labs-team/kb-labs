@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { readPlatformReleaseConfig } from '../tools/kb-create/scripts/platform-release-config.mjs';
+import { writeMarketplaceReleaseFixture, testMarketplaceCandidate } from '../tools/kb-create/scripts/release-index-test-fixtures.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const binaryManifestTool = join(root, 'tools/kb-create/scripts/prepare-binary-manifest.mjs');
@@ -19,6 +21,7 @@ execFileSync('go', ['build', '-trimpath', '-o', digestTool, './v2/cmd/kb-create-
 after(() => rmSync(digestToolDirectory, { recursive: true, force: true }));
 
 // case: S-284.11
+// case: S-284.24
 test('candidate binary manifest from release tooling passes release-index preparation', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'kb-journey-release-manifest-'));
   try {
@@ -71,11 +74,14 @@ test('candidate binary manifest from release tooling passes release-index prepar
     });
     writeFileSync(provenanceManifest, provenance);
 
+    const config = readPlatformReleaseConfig(join(root, 'tools/kb-create/config/platform-release.jsonc'));
+    writeMarketplaceReleaseFixture(fixture, config, '1.0.0');
+    const marketplaceDir = join(fixture, 'marketplace-artifacts');
     const releaseIndex = join(fixture, 'release-index.json');
     const sealer = join(fixture, 'fixture-sealer.mjs');
     writeFileSync(sealer, '#!/usr/bin/env node\nimport { copyFileSync } from "node:fs";\nconst args = process.argv.slice(2);\ncopyFileSync(args[args.indexOf("--input") + 1], args[args.indexOf("--output") + 1]);\n');
     chmodSync(sealer, 0o755);
-    execFileSync(process.execPath, [releaseIndexTool,
+    const indexArgs = [releaseIndexTool,
       '--flow', 'platform',
       '--artifacts-dir', artifacts,
       '--binary-manifest', binaryManifest,
@@ -84,10 +90,22 @@ test('candidate binary manifest from release tooling passes release-index prepar
       '--sdk-package', '@kb-labs/sdk',
       '--host-package', '@kb-labs/host-app',
       '--platform-member-packages', '@kb-labs/core-runtime',
+      '--marketplace-artifacts-dir', marketplaceDir,
+      '--marketplace-candidate-id', testMarketplaceCandidate.id,
+      '--marketplace-commit-sha', testMarketplaceCandidate.commitSha,
+      '--marketplace-run-id', testMarketplaceCandidate.runId,
+      '--marketplace-platform-version', '1.0.0',
       '--registry', 'http://registry.fixture',
       '--output', releaseIndex,
       '--sealer-bin', sealer,
-    ]);
+    ];
+    const mismatchedArgs = [...indexArgs];
+    mismatchedArgs[mismatchedArgs.indexOf('--marketplace-candidate-id') + 1] = 'different-candidate';
+    const mismatch = spawnSync(process.execPath, mismatchedArgs, { encoding: 'utf8' });
+    assert.notEqual(mismatch.status, 0);
+    assert.match(mismatch.stderr, /candidate identity|candidate.*match|identity.*match/i);
+    assert.throws(() => readFileSync(releaseIndex));
+    execFileSync(process.execPath, indexArgs);
 
     const index = JSON.parse(readFileSync(releaseIndex, 'utf8'));
     assert.equal(index.platforms[0].version, '1.0.0');
