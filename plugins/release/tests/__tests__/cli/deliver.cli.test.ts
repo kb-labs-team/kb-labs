@@ -216,7 +216,7 @@ describe('release:deliver candidate bundle', () => {
       json: true,
     } }));
 
-    expect(stableDeliveryTarget.registry).toBe('https://npm.kblabs.ru');
+    expect(stableDeliveryTarget.registry).toBe('https://registry.npmjs.org');
     expect(result).toMatchObject({ success: true, registry: stableDeliveryTarget.registry });
     expect(publishPackagesProgrammatic).toHaveBeenCalledWith(expect.objectContaining({ registry: stableDeliveryTarget.registry }));
   });
