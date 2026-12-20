@@ -17,7 +17,8 @@ COPY --chown=kb:nodejs .kb/deploy/image-default/kb.config.json /app/.kb/kb.confi
 COPY --chown=kb:nodejs services/gateway/app/docker-entrypoint.sh /app/docker-entrypoint.sh
 
 RUN mkdir -p .kb/data && chown -R kb:nodejs .kb && \
-    chmod +x /app/docker-entrypoint.sh
+    chmod +x /app/docker-entrypoint.sh /app/dist/recover-bin.js && \
+    ln -sf /app/dist/recover-bin.js /usr/local/bin/kb-gateway-recover
 
 USER kb
 
