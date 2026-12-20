@@ -1367,12 +1367,50 @@ func taskOutputsMatch(pkgDir string, def TaskDef, manifests *cache.ManifestStore
 	return true
 }
 
+var nonBuildGlobalInputPrefixes = []string{
+	".github/",
+	"docs/",
+	".agents/",
+	".claude/",
+}
+
+// globalInputFiles removes non-build-affecting unowned paths from the global
+// CAS digest while keeping TrackedFileOwnership's tracked map and unowned list
+// intact for affected selection and other callers.
+func globalInputFiles(wsRoot string, unownedFiles []string) []string {
+	files := make([]string, 0, len(unownedFiles))
+	for _, absPath := range unownedFiles {
+		if isNonBuildGlobalInput(wsRoot, absPath) {
+			continue
+		}
+		files = append(files, absPath)
+	}
+	return files
+}
+
+func isNonBuildGlobalInput(wsRoot, absPath string) bool {
+	rel, err := filepath.Rel(wsRoot, absPath)
+	if err != nil {
+		return false
+	}
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		return false
+	}
+	for _, prefix := range nonBuildGlobalInputPrefixes {
+		if strings.HasPrefix(rel, prefix) {
+			return true
+		}
+	}
+	return !strings.Contains(rel, "/") && strings.HasSuffix(strings.ToLower(rel), ".md")
+}
+
 func workspaceInputDigests(ws *workspace.Workspace) (string, map[string]string, map[string]string, error) {
 	unownedFiles, ownedFiles, tracked, err := ws.TrackedFileOwnership()
 	if err != nil {
 		return "", nil, nil, err
 	}
-	globalDigest, err := cache.ContentDigest(ws.Root, unownedFiles, tracked)
+	globalDigest, err := cache.ContentDigest(ws.Root, globalInputFiles(ws.Root, unownedFiles), tracked)
 	if err != nil {
 		return "", nil, nil, err
 	}
