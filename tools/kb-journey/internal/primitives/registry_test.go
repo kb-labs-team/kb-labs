@@ -1,0 +1,265 @@
+package primitives
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kb-labs/kb-journey/internal/host"
+	"github.com/kb-labs/kb-journey/internal/playwright"
+	"github.com/kb-labs/kb-journey/internal/primitives/auth"
+	"github.com/kb-labs/kb-journey/internal/primitives/pty"
+)
+
+type rtFunc func(*http.Request) (*http.Response, error)
+
+func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCanonicalNamesAndUnknownPrimitive(t *testing.T) {
+	names := CanonicalNames()
+	want := []string{"cli", "http", "mcp", "pty", "auth", "host", "git", "fs", "logs", "playwright"}
+	if len(names) != len(want) {
+		t.Fatalf("got %d canonical names, want %d: %v", len(names), len(want), names)
+	}
+	for i := range want {
+		if names[i] != want[i] {
+			t.Errorf("names[%d]=%q, want %q", i, names[i], want[i])
+		}
+	}
+	if _, err := Dispatch(context.Background(), "shell", map[string]any{}, &State{}); !errors.Is(err, ErrUnknownPrimitive) {
+		t.Fatalf("expected ErrUnknownPrimitive, got %v", err)
+	}
+	if _, err := Dispatch(context.Background(), "fs", map[string]any{"action": "read", "path": "a", "bogus": true}, &State{WorkspaceRoot: t.TempDir()}); err == nil {
+		t.Fatalf("expected strict unknown field rejection")
+	}
+}
+
+func TestFSAndTraversalAndSymlinkProtection(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	state := &State{WorkspaceRoot: root}
+
+	if _, err := Dispatch(context.Background(), NameFS, FSParams{Action: "mkdir", Path: "sub/dir"}, state); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if _, err := Dispatch(context.Background(), NameFS, FSParams{Action: "write", Path: "sub/dir/hello.txt", Content: "kb-labs-journey"}, state); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	readOut, err := Dispatch(context.Background(), NameFS, FSParams{Action: "read", Path: "sub/dir/hello.txt"}, state)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if readOut.(*FSResult).Content != "kb-labs-journey" {
+		t.Fatalf("unexpected content: %+v", readOut)
+	}
+	if _, err := Dispatch(context.Background(), NameFS, FSParams{Action: "assert-contains", Path: "sub/dir/hello.txt", Text: "journey"}, state); err != nil {
+		t.Fatalf("assert-contains: %v", err)
+	}
+	if _, err := Dispatch(context.Background(), NameFS, FSParams{Action: "assert-absent", Path: "sub/dir/hello.txt", Text: "forbidden"}, state); err != nil {
+		t.Fatalf("assert-absent content: %v", err)
+	}
+	if _, err := Dispatch(context.Background(), NameFS, FSParams{Action: "assert-absent", Path: "missing.txt"}, state); err != nil {
+		t.Fatalf("assert-absent missing: %v", err)
+	}
+
+	// Reject traversal and absolute paths.
+	for _, bad := range []string{"../escape.txt", "/etc/passwd", "sub/../../escape.txt"} {
+		if _, err := Dispatch(context.Background(), NameFS, FSParams{Action: "read", Path: bad}, state); !errors.Is(err, ErrPathTraversal) {
+			t.Errorf("expected ErrPathTraversal for %q, got %v", bad, err)
+		}
+	}
+
+	// Reject symlink escape even when target file does not yet exist.
+	linkPath := filepath.Join(root, "escape-link")
+	if err := os.Symlink(outside, linkPath); err == nil {
+		if _, err := Dispatch(context.Background(), NameFS, FSParams{Action: "write", Path: "escape-link/new.txt", Content: "nope"}, state); !errors.Is(err, ErrPathTraversal) {
+			t.Errorf("expected ErrPathTraversal through symlink, got %v", err)
+		}
+	}
+}
+
+func TestHTTPAndMCPWithAuthAndErrorEnvelope(t *testing.T) {
+	secret := "bearer-dispatch-secret-12345"
+	mgr := auth.NewManager(auth.Config{
+		Login: func(_ context.Context, role auth.Role, mode auth.Mode) (*auth.Session, error) {
+			return &auth.Session{Role: role, Mode: mode, AccessToken: secret, ExpiresAt: time.Now().Add(time.Hour)}, nil
+		},
+	})
+	var seenAuth string
+	client := &http.Client{
+		Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+			seenAuth = r.Header.Get("Authorization")
+			switch r.URL.Path {
+			case "/api/err":
+				return &http.Response{
+					StatusCode: http.StatusUnauthorized,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"code":"AUTH_REQUIRED","message":"bad token ` + secret + `"}`)),
+				}, nil
+			case "/mcp":
+				raw, _ := io.ReadAll(r.Body)
+				var req map[string]any
+				_ = json.Unmarshal(raw, &req)
+				body := `{"jsonrpc":"2.0","id":1,"result":{"method":"` + req["method"].(string) + `","ok":true}}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+				}, nil
+			}
+		}),
+	}
+	state := &State{BaseURL: "http://host.local", Auth: mgr, HTTPClient: client}
+
+	// Authenticate via `auth` primitive first.
+	if _, err := Dispatch(context.Background(), NameAuth, AuthParams{Action: "session", Role: auth.RoleAdmin, Mode: auth.ModeBearer}, state); err != nil {
+		t.Fatalf("auth session: %v", err)
+	}
+
+	// HTTP error envelope decoded and secret redacted.
+	httpRes, err := Dispatch(context.Background(), NameHTTP, HTTPParams{Method: "GET", URL: "/api/err"}, state)
+	if err == nil {
+		t.Fatal("expected error for 401 without AllowErrorHTTP")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("http error leaked secret: %v", err)
+	}
+	if seenAuth != "Bearer "+secret {
+		t.Errorf("expected Authorization header injected, got %q", seenAuth)
+	}
+	env := httpRes.(*HTTPResult).ErrorEnvelope
+	if env == nil || env.Code != "AUTH_REQUIRED" {
+		t.Errorf("expected decoded AUTH_REQUIRED envelope, got %+v", env)
+	}
+
+	// MCP JSON-RPC 2.0 POST with auth injection.
+	mcpOut, err := Dispatch(context.Background(), NameMCP, MCPParams{URL: "/mcp", Method: "tools/list"}, state)
+	if err != nil {
+		t.Fatalf("mcp dispatch: %v", err)
+	}
+	res := mcpOut.(*MCPResult)
+	if res.JSONRPC != "2.0" || res.StatusCode != 200 {
+		t.Fatalf("unexpected MCPResult: %+v", res)
+	}
+}
+
+func TestGitIsolatedAndCLIAndHostAndLogsAndPTYAndPlaywright(t *testing.T) {
+	root := t.TempDir()
+	hostSess, err := host.NewSession(host.Config{InstallRoot: root})
+	if err != nil {
+		t.Fatalf("host.NewSession: %v", err)
+	}
+	secret := "log-secret-token-abcdef"
+	state := &State{
+		WorkspaceRoot: root,
+		LogDir:        root,
+		Host:          hostSess,
+		Env:           map[string]string{"API_TOKEN": secret},
+		PlaywrightRunner: func(_ context.Context, cfg playwright.RunConfig) (*playwright.ParsedReport, error) {
+			return &playwright.ParsedReport{}, nil
+		},
+	}
+	defer func() { _ = state.Close() }()
+
+	// Host status works even when stopped/never installed.
+	if _, err := Dispatch(context.Background(), NameHost, HostParams{Action: "status"}, state); err != nil {
+		t.Fatalf("host status: %v", err)
+	}
+
+	// CLI executes via host.Session using argv slice.
+	cliOut, err := Dispatch(context.Background(), NameCLI, CLIParams{Command: "echo", Args: []string{"hello-cli"}}, state)
+	if err != nil {
+		t.Fatalf("cli dispatch: %v", err)
+	}
+	if !strings.Contains(cliOut.(*CLIResult).Stdout, "hello-cli") {
+		t.Fatalf("unexpected cli stdout: %+v", cliOut)
+	}
+
+	// Git isolated repo lifecycle (init -> add -> commit -> status -> rev-parse).
+	if _, err := Dispatch(context.Background(), NameGit, GitParams{Action: "init"}, state); err != nil {
+		t.Fatalf("git init: %v", err)
+	}
+	if _, err := Dispatch(context.Background(), NameFS, FSParams{Action: "write", Path: "README.md", Content: "hello\n"}, state); err != nil {
+		t.Fatalf("write README: %v", err)
+	}
+	if _, err := Dispatch(context.Background(), NameGit, GitParams{Action: "add", Paths: []string{"README.md"}}, state); err != nil {
+		t.Fatalf("git add: %v", err)
+	}
+	if _, err := Dispatch(context.Background(), NameGit, GitParams{Action: "commit", Message: "init"}, state); err != nil {
+		t.Fatalf("git commit: %v", err)
+	}
+	revOut, err := Dispatch(context.Background(), NameGit, GitParams{Action: "rev-parse", Ref: "HEAD"}, state)
+	if err != nil || strings.TrimSpace(revOut.(*GitResult).Stdout) == "" {
+		t.Fatalf("git rev-parse: %+v err=%v", revOut, err)
+	}
+
+	// Logs read/window/assert with redaction.
+	logLines := strings.Join([]string{
+		`{"time":"2026-01-01T10:00:00Z","msg":"early"}`,
+		`{"time":"2026-01-01T10:05:00Z","msg":"in-window token=` + secret + `"}`,
+		`{"time":"2026-01-01T10:15:00Z","msg":"late"}`,
+	}, "\n") + "\n"
+	if _, err := Dispatch(context.Background(), NameFS, FSParams{Action: "write", Path: "host.jsonl", Content: logLines}, state); err != nil {
+		t.Fatalf("write log: %v", err)
+	}
+	winOut, err := Dispatch(context.Background(), NameLogs, LogsParams{
+		Action: "window",
+		Path:   "host.jsonl",
+		Since:  "2026-01-01T10:04:00Z",
+		Until:  "2026-01-01T10:06:00Z",
+	}, state)
+	if err != nil {
+		t.Fatalf("logs window: %v", err)
+	}
+	lr := winOut.(*LogsResult)
+	if len(lr.Lines) != 1 || strings.Contains(lr.Content, secret) {
+		t.Fatalf("unexpected logs window result: %+v", lr)
+	}
+	if _, err := Dispatch(context.Background(), NameLogs, LogsParams{Action: "assert-contains", Path: "host.jsonl", Text: "in-window"}, state); err != nil {
+		t.Fatalf("logs assert-contains: %v", err)
+	}
+	if _, err := Dispatch(context.Background(), NameLogs, LogsParams{Action: "assert-absent", Path: "host.jsonl", Text: "never-here"}, state); err != nil {
+		t.Fatalf("logs assert-absent: %v", err)
+	}
+
+	// PTY dispatch using pipe-backed session registered in State.
+	pr, pw := io.Pipe()
+	_, iw := io.Pipe()
+	pipeSess := pty.NewPipeSession(pr, iw, pty.Options{ExtraSecrets: []string{secret}})
+	state.SetPTYSession("p1", pipeSess)
+	go func() {
+		_, _ = io.WriteString(pw, "READY token="+secret+"\n")
+		_ = pw.Close()
+	}()
+	if _, err := Dispatch(context.Background(), NamePTY, PTYParams{SessionID: "p1", Action: "expect", Pattern: "READY", TimeoutMs: 2000}, state); err != nil {
+		t.Fatalf("pty expect dispatch: %v", err)
+	}
+	trOut, err := Dispatch(context.Background(), NamePTY, PTYParams{SessionID: "p1", Action: "transcript"}, state)
+	if err != nil {
+		t.Fatalf("pty transcript: %v", err)
+	}
+	if strings.Contains(trOut.(map[string]any)["transcript"].(string), secret) {
+		t.Errorf("pty transcript leaked secret: %v", trOut)
+	}
+	if _, err := Dispatch(context.Background(), NamePTY, PTYParams{SessionID: "p1", Action: "close"}, state); err != nil {
+		t.Fatalf("pty close: %v", err)
+	}
+
+	// Playwright dispatch via injected runner.
+	if _, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{Args: []string{"smoke.spec.ts"}}, state); err != nil {
+		t.Fatalf("playwright dispatch: %v", err)
+	}
+}
