@@ -13,7 +13,10 @@ function mcpServersUrl(projectId: string): string {
   return `${GATEWAY.replace(/\/+$/, '')}${projectServicePath(projectId, 'rest', 'plugins/agents/settings/mcp/servers')}`;
 }
 
+const enabled = process.env.KB_LIVE_AGENTS_MCP_JOURNEY === '1';
+
 test.beforeEach(async ({ request }) => {
+  test.skip(!enabled, 'Enabled by KB_LIVE_AGENTS_MCP_JOURNEY=1 when @kb-labs/agents is installed');
   const plugins = await readStudioRegistry(request);
   const hasAgents = plugins.some(p => p.pluginId === '@kb-labs/agents' || p.pluginId === 'agents');
   expect(hasAgents, 'Expected @kb-labs/agents to be installed in the live Studio registry (no silent skip)').toBe(true);

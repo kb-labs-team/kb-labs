@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { connectToInstalledStudio } from '../../installed-studio'
 
 const studio = (process.env.GATEWAY_URL ?? 'http://127.0.0.1:3020').replace(/\/+$/, '')
 const workflows = [
@@ -15,6 +16,7 @@ const crons = [
 ]
 
 async function openProjectStudio(page: import('@playwright/test').Page) {
+  await connectToInstalledStudio(page.request)
   await page.addInitScript(() => localStorage.setItem('kb-studio-active-project', 'project-a'))
   await page.route('**/api/**', async (route) => {
     if (new URL(route.request().url()).pathname === '/api/v1/projects') {
