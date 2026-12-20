@@ -39,6 +39,9 @@ const (
 
 	// FormatCoW uses a local filesystem copy-on-write clone.
 	FormatCoW = "cow"
+
+	// FormatCopy uses a regular directory copy with volatile files stripped.
+	FormatCopy = "copy"
 )
 
 // ErrCoWUnsupported indicates the local platform or filesystem cannot produce
@@ -461,6 +464,100 @@ func WriteManifest(path string, manifest Manifest) error {
 	return os.Rename(tmpName, path)
 }
 
+// CreateCopy copies srcRoot into dstDir, stripping volatile runtime files and
+// preserving symlinks and file modes, then writes a verified Manifest with
+// FormatCopy.
+func CreateCopy(_ context.Context, srcRoot, dstDir, manifestPath string, opts Options) (Manifest, error) {
+	validSrc, err := ValidateRoot(srcRoot, opts.RequireCanonicalRoot)
+	if err != nil {
+		return Manifest{}, err
+	}
+	info, err := os.Stat(validSrc)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("stat snapshot root: %w", err)
+	}
+	if !info.IsDir() {
+		return Manifest{}, fmt.Errorf("snapshot root %q is not a directory", validSrc)
+	}
+	if strings.TrimSpace(dstDir) == "" {
+		return Manifest{}, errors.New("destination snapshot directory is required")
+	}
+	absDst, err := filepath.Abs(dstDir)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := os.MkdirAll(filepath.Dir(absDst), 0o750); err != nil {
+		return Manifest{}, err
+	}
+	stageDir, err := os.MkdirTemp(filepath.Dir(absDst), ".kb-snapshot-copy-*")
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer os.RemoveAll(stageDir)
+
+	stripped, err := copyDirStrippingVolatile(validSrc, stageDir)
+	if err != nil {
+		return Manifest{}, err
+	}
+	files, fileCount, totalBytes, err := hashDir(stageDir)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := atomicSwapDir(stageDir, absDst); err != nil {
+		return Manifest{}, err
+	}
+
+	sort.Strings(stripped)
+	id := opts.ID
+	if id == "" {
+		id = digestMapID(files)
+	}
+	manifest := Manifest{
+		Schema:     ManifestSchema,
+		ID:         id,
+		Root:       validSrc,
+		Format:     FormatCopy,
+		CreatedAt:  time.Now().UTC(),
+		Platform:   runtime.GOOS + "/" + runtime.GOARCH,
+		FileCount:  fileCount,
+		TotalBytes: totalBytes,
+		Files:      files,
+		Stripped:   stripped,
+	}
+	if manifestPath == "" {
+		manifestPath = defaultManifestPath(absDst)
+	}
+	if err := WriteManifest(manifestPath, manifest); err != nil {
+		return Manifest{}, err
+	}
+	return manifest, nil
+}
+
+// ResolveManifestPath returns the explicit manifest path if provided,
+// otherwise checks <target>.manifest.json and then <target>/manifest.json.
+func ResolveManifestPath(target, explicit string) (string, error) {
+	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
+		abs, err := filepath.Abs(trimmed)
+		if err != nil {
+			return "", err
+		}
+		return abs, nil
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return "", err
+	}
+	sibling := defaultManifestPath(absTarget)
+	if fi, err := os.Stat(sibling); err == nil && !fi.IsDir() {
+		return sibling, nil
+	}
+	inside := filepath.Join(absTarget, ManifestFile)
+	if fi, err := os.Stat(inside); err == nil && !fi.IsDir() {
+		return inside, nil
+	}
+	return "", fmt.Errorf("snapshot manifest not found for %q (checked %s and %s)", absTarget, sibling, inside)
+}
+
 // ReadManifest loads and validates a snapshot manifest.
 func ReadManifest(path string) (Manifest, error) {
 	data, err := os.ReadFile(path)
@@ -474,7 +571,7 @@ func ReadManifest(path string) (Manifest, error) {
 	if m.Schema != ManifestSchema {
 		return Manifest{}, fmt.Errorf("unsupported snapshot manifest schema %q (expected %q)", m.Schema, ManifestSchema)
 	}
-	if m.ID == "" || m.Root == "" || (m.Format != FormatTarZst && m.Format != FormatCoW) {
+	if m.ID == "" || m.Root == "" || (m.Format != FormatTarZst && m.Format != FormatCoW && m.Format != FormatCopy) {
 		return Manifest{}, errors.New("snapshot manifest is missing required fields (id, root, format)")
 	}
 	return m, nil
@@ -651,6 +748,69 @@ func isContained(root, target string) bool {
 		return false
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func copyDirStrippingVolatile(srcDir, dstDir string) ([]string, error) {
+	var stripped []string
+	err := filepath.WalkDir(srcDir, func(path string, _ fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(srcDir, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(rel)
+		if ShouldStrip(relSlash, info.Mode()) {
+			stripped = append(stripped, relSlash)
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		target := filepath.Join(dstDir, rel)
+		switch {
+		case info.IsDir():
+			return os.MkdirAll(target, info.Mode().Perm()|0o700)
+		case info.Mode()&os.ModeSymlink != 0:
+			linkTarget, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+				return err
+			}
+			return os.Symlink(linkTarget, target)
+		case info.Mode().IsRegular():
+			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+				return err
+			}
+			in, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			defer in.Close()
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(out, in); err != nil {
+				_ = out.Close()
+				return err
+			}
+			return out.Close()
+		default:
+			return nil
+		}
+	})
+	return stripped, err
 }
 
 func stripVolatileInDir(root string) ([]string, error) {

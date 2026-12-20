@@ -21,7 +21,6 @@ import (
 	"github.com/kb-labs/kb-journey/internal/playwright"
 	"github.com/kb-labs/kb-journey/internal/registry"
 	"github.com/kb-labs/kb-journey/internal/shards"
-	"github.com/kb-labs/kb-journey/internal/snapshot"
 	"github.com/kb-labs/kb-journey/internal/spec"
 )
 
@@ -581,129 +580,6 @@ func newListShardsCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&shardsFile, "shards-file", "shards.yaml", "Path to the shards.yaml manifest")
 	cmd.Flags().StringVar(&suitesDir, "suites-dir", "", "Optional suites directory to verify full disjoint coverage")
-	return cmd
-}
-
-func newSnapshotCommand() *cobra.Command {
-	snap := &cobra.Command{
-		Use:   "snapshot",
-		Short: "Create or restore deterministic platform snapshots",
-	}
-	snap.AddCommand(newSnapshotCreateCommand(), newSnapshotRestoreCommand())
-	return snap
-}
-
-func newSnapshotCreateCommand() *cobra.Command {
-	var (
-		rootPath             string
-		outPath              string
-		manifestPath         string
-		id                   string
-		format               string
-		fallbackToTarZst     bool
-		requireCanonicalRoot bool
-	)
-	cmd := &cobra.Command{
-		Use:   "create",
-		Short: "Create a tar.zst archive or local CoW snapshot",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			opts := snapshot.Options{
-				RequireCanonicalRoot: requireCanonicalRoot,
-				ID:                   id,
-				Format:               format,
-				FallbackToTarZst:     fallbackToTarZst,
-			}
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			var (
-				m   snapshot.Manifest
-				err error
-			)
-			switch strings.ToLower(format) {
-			case snapshot.FormatTarZst, "":
-				m, err = snapshot.CreateArchive(ctx, rootPath, outPath, manifestPath, opts)
-			case snapshot.FormatCoW:
-				m, err = snapshot.CreateCoW(ctx, rootPath, outPath, manifestPath, opts)
-			default:
-				return diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Unsupported snapshot format %q.", format),
-					diag.WithHint("Use --format tar.zst or --format cow."))
-			}
-			if err != nil {
-				return err
-			}
-			return result.Return(m)
-		},
-	}
-	cmd.Flags().StringVar(&rootPath, "root", "", "Source platform root directory")
-	cmd.Flags().StringVar(&outPath, "out", "", "Destination archive path (.tar.zst) or CoW directory")
-	cmd.Flags().StringVar(&manifestPath, "manifest", "", "Optional explicit manifest.json output path")
-	cmd.Flags().StringVar(&id, "id", "", "Optional snapshot identifier")
-	cmd.Flags().StringVar(&format, "format", snapshot.FormatTarZst, "Snapshot format (tar.zst|cow)")
-	cmd.Flags().BoolVar(&fallbackToTarZst, "fallback-tar-zst", true, "Fall back to tar.zst when CoW is unsupported")
-	cmd.Flags().BoolVar(&requireCanonicalRoot, "require-canonical-root", false, "Enforce fixed container root "+snapshot.CanonicalContainerRoot)
-	_ = cmd.MarkFlagRequired("root")
-	_ = cmd.MarkFlagRequired("out")
-	return cmd
-}
-
-func newSnapshotRestoreCommand() *cobra.Command {
-	var (
-		srcPath              string
-		manifestPath         string
-		rootPath             string
-		format               string
-		expectedSHA          string
-		requireCanonicalRoot bool
-	)
-	cmd := &cobra.Command{
-		Use:   "restore",
-		Short: "Verify manifest/sha256 and atomically restore a snapshot",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			opts := snapshot.Options{
-				RequireCanonicalRoot:  requireCanonicalRoot,
-				ExpectedArchiveSHA256: expectedSHA,
-			}
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			resolvedFormat := strings.ToLower(format)
-			if resolvedFormat == "" {
-				if strings.HasSuffix(strings.ToLower(srcPath), ".tar.zst") {
-					resolvedFormat = snapshot.FormatTarZst
-				} else {
-					resolvedFormat = snapshot.FormatCoW
-				}
-			}
-			var (
-				m   snapshot.Manifest
-				err error
-			)
-			switch resolvedFormat {
-			case snapshot.FormatTarZst:
-				m, err = snapshot.RestoreArchive(ctx, srcPath, manifestPath, rootPath, opts)
-			case snapshot.FormatCoW:
-				m, err = snapshot.RestoreCoW(ctx, srcPath, manifestPath, rootPath, opts)
-			default:
-				return diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Unsupported snapshot format %q.", resolvedFormat),
-					diag.WithHint("Use --format tar.zst or --format cow."))
-			}
-			if err != nil {
-				return err
-			}
-			return result.Return(m)
-		},
-	}
-	cmd.Flags().StringVar(&srcPath, "src", "", "Source archive (.tar.zst) or CoW clone directory")
-	cmd.Flags().StringVar(&manifestPath, "manifest", "", "Optional explicit manifest.json path")
-	cmd.Flags().StringVar(&rootPath, "root", "", "Destination platform root directory")
-	cmd.Flags().StringVar(&format, "format", "", "Snapshot format override (tar.zst|cow)")
-	cmd.Flags().StringVar(&expectedSHA, "expected-sha256", "", "Optional expected tar.zst sha256 digest")
-	cmd.Flags().BoolVar(&requireCanonicalRoot, "require-canonical-root", false, "Enforce fixed container root "+snapshot.CanonicalContainerRoot)
-	_ = cmd.MarkFlagRequired("src")
-	_ = cmd.MarkFlagRequired("root")
 	return cmd
 }
 
