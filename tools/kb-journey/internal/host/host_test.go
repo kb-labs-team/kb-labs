@@ -92,3 +92,37 @@ func TestWaitHealthy(t *testing.T) {
 		t.Fatalf("WaitHealthy should fail on persistent 500")
 	}
 }
+
+func TestBuildIsolatedEnvPlatformRootAndPlaywright(t *testing.T) {
+	t.Setenv("PLAYWRIGHT_BROWSERS_PATH", "/tmp/pw-isolated")
+	t.Setenv("NODE_PATH", "/tmp/node-isolated")
+
+	toMap := func(entries []string) map[string]string {
+		m := make(map[string]string, len(entries))
+		for _, e := range entries {
+			if k, v, ok := strings.Cut(e, "="); ok {
+				m[k] = v
+			}
+		}
+		return m
+	}
+
+	env := toMap(BuildIsolatedEnv(Config{InstallRoot: "/srv/kb-platform"}))
+	if env["KB_PLATFORM_ROOT"] != "/srv/kb-platform" {
+		t.Errorf("expected KB_PLATFORM_ROOT=/srv/kb-platform, got %q", env["KB_PLATFORM_ROOT"])
+	}
+	if env["PLAYWRIGHT_BROWSERS_PATH"] != "/tmp/pw-isolated" {
+		t.Errorf("expected PLAYWRIGHT_BROWSERS_PATH preserved, got %q", env["PLAYWRIGHT_BROWSERS_PATH"])
+	}
+	if env["NODE_PATH"] != "/tmp/node-isolated" {
+		t.Errorf("expected NODE_PATH preserved, got %q", env["NODE_PATH"])
+	}
+
+	overridden := toMap(BuildIsolatedEnv(Config{
+		InstallRoot: "/srv/kb-platform",
+		Env:         map[string]string{"KB_PLATFORM_ROOT": "/override/root"},
+	}))
+	if overridden["KB_PLATFORM_ROOT"] != "/override/root" {
+		t.Errorf("expected cfg.Env override to win, got %q", overridden["KB_PLATFORM_ROOT"])
+	}
+}

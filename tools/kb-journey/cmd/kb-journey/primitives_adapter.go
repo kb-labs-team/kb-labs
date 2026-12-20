@@ -29,6 +29,7 @@ type primitivesAdapterConfig struct {
 	HTTPClient       *http.Client
 	Env              map[string]string
 	ExtraSecrets     []string
+	LoginDirect      func(ctx context.Context, origin, email, password string, role auth.Role, mode auth.Mode) (*auth.Session, error)
 	PlaywrightRunner primitives.PlaywrightRunner
 }
 
@@ -101,6 +102,7 @@ func newPrimitivesAdapter(cfg primitivesAdapterConfig) (*primitivesAdapter, erro
 		HTTPClient:       cfg.HTTPClient,
 		Env:              envCopy,
 		ExtraSecrets:     append([]string(nil), cfg.ExtraSecrets...),
+		LoginDirect:      cfg.LoginDirect,
 		PlaywrightRunner: cfg.PlaywrightRunner,
 	}
 	return &primitivesAdapter{
@@ -320,17 +322,20 @@ func (a *primitivesAdapter) execAuth(ctx context.Context, params map[string]any)
 	isLoginAlias := origAction == "login"
 	if isLoginAlias {
 		params["action"] = "session"
-		// Declarative auth-login composite step accepts email/passwordEnv for
-		// documentation/spec metadata; credential acquisition is handled by
-		// State.Auth's configured LoginFunc.
-		delete(params, "email")
-		delete(params, "passwordEnv")
 	}
 	if mode, ok := params["mode"].(string); ok {
 		if normMode, keep := normalizeAuthMode(mode); keep {
 			params["mode"] = normMode
 		} else {
 			delete(params, "mode")
+		}
+	}
+	if isLoginAlias {
+		if role, ok := params["role"].(string); !ok || strings.TrimSpace(role) == "" {
+			params["role"] = string(auth.RoleAdmin)
+		}
+		if mode, ok := params["mode"].(string); !ok || strings.TrimSpace(mode) == "" {
+			params["mode"] = string(auth.ModeBearer)
 		}
 	}
 
@@ -347,6 +352,10 @@ func (a *primitivesAdapter) execAuth(ctx context.Context, params map[string]any)
 	}
 	if isLoginAlias || origAction == "session" {
 		out["status"] = 200
+		out["token"] = ""
+		out["cookie"] = ""
+		out["tenantId"] = ""
+		out["storageStatePath"] = ""
 		if sess := a.state.ActiveAuth; sess != nil {
 			if tok := firstNonEmpty(sess.AccessToken, sess.Token); tok != "" {
 				out["token"] = tok

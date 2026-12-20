@@ -142,6 +142,14 @@ func BuildIsolatedEnv(cfg Config) []string {
 			env[key] = v
 		}
 	}
+	for _, key := range []string{"PLAYWRIGHT_BROWSERS_PATH", "NODE_PATH"} {
+		if v, ok := os.LookupEnv(key); ok && strings.TrimSpace(v) != "" {
+			env[key] = v
+		}
+	}
+	if cfg.InstallRoot != "" {
+		env["KB_PLATFORM_ROOT"] = cfg.InstallRoot
+	}
 	if cfg.KBHome != "" {
 		env[contracts.KBHomeEnv] = cfg.KBHome
 	}

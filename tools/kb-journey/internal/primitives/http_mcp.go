@@ -130,7 +130,26 @@ func DoHTTP(ctx context.Context, p HTTPParams, state *State) (*HTTPResult, error
 			return nil, sErr
 		}
 		if sess != nil {
-			sess.ApplyHTTP(req)
+			explicitAuth := hasHeaderFold(p.Headers, "authorization")
+			explicitCookie := hasHeaderFold(p.Headers, "cookie")
+			skipApply := (sess.Mode == auth.ModeCookie && explicitCookie) || (sess.Mode != auth.ModeCookie && explicitAuth)
+			if !skipApply {
+				savedAuth := req.Header.Values("Authorization")
+				savedCookie := req.Header.Values("Cookie")
+				sess.ApplyHTTP(req)
+				if explicitAuth {
+					req.Header.Del("Authorization")
+					for _, v := range savedAuth {
+						req.Header.Add("Authorization", v)
+					}
+				}
+				if explicitCookie {
+					req.Header.Del("Cookie")
+					for _, v := range savedCookie {
+						req.Header.Add("Cookie", v)
+					}
+				}
+			}
 			secrets = append(secrets, sess.Secrets()...)
 		}
 	}
@@ -193,6 +212,15 @@ func DoHTTP(ctx context.Context, p HTTPParams, state *State) (*HTTPResult, error
 		return res, formatUnexpectedStatus(method, res.URL, resp.StatusCode, 0, res.ErrorEnvelope)
 	}
 	return res, nil
+}
+
+func hasHeaderFold(headers map[string]string, name string) bool {
+	for k := range headers {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func decodeErrorEnvelope(raw []byte, envMap map[string]string, extraSecrets ...string) *ErrorEnvelope {

@@ -225,6 +225,7 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/auth/me"
+          useAuth: false
         expect:
           status: 401
           noSecret: true
