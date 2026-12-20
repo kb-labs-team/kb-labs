@@ -62,7 +62,7 @@
   },
   "marketplace": {
     "sources": [
-      { "kind": "npm", "url": "https://npm.kblabs.ru" }
+      { "kind": "npm", "url": "https://registry.npmjs.org" }
     ],
     "packages": [
       "@kb-labs/adapters-analytics-duckdb",
@@ -98,9 +98,7 @@
       "@kb-labs/agents",
       "@kb-labs/review",
       "@kb-labs/commit",
-      "@kb-labs/release",
-      "@kb-labs/quality",
-      "@kb-labs/steward"
+      "@kb-labs/release"
     ]
   },
   "profiles": [

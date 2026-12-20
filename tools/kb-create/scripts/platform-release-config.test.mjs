@@ -8,10 +8,10 @@ import { releaseFlowRoots } from './release-flow-roots.mjs';
 test('the platform release config binds every persistent built-in used by a fresh install', () => {
   const releaseConfigPath = fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url));
   const config = readPlatformReleaseConfig(releaseConfigPath);
-  assert.deepEqual(config.marketplaceSources, [{ kind: 'npm', url: 'https://npm.kblabs.ru' }]);
+  assert.deepEqual(config.marketplaceSources, [{ kind: 'npm', url: 'https://registry.npmjs.org' }]);
   assert.deepEqual(config.marketplacePlugins, [
     '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/review', '@kb-labs/commit',
-    '@kb-labs/release', '@kb-labs/quality', '@kb-labs/steward',
+    '@kb-labs/release',
   ]);
   assert.ok(!config.marketplacePlugins.some(name => /e2e|fixture/.test(name)),
     'test-only plugin packages are not Marketplace release roots');
@@ -91,10 +91,10 @@ test('Marketplace source override is validated and becomes the sealed registry s
   }
 });
 
-test('the workspace install defaults to the KB Labs Marketplace registry', () => {
+test('the workspace install defaults to the public npm registry', () => {
   const developerConfigPath = fileURLToPath(new URL('../../../.kb/kb.config.jsonc', import.meta.url));
   const developerConfig = readPlatformReleaseConfig(developerConfigPath);
-  assert.deepEqual(developerConfig.marketplaceSources, [{ kind: 'npm', url: 'https://npm.kblabs.ru' }]);
+  assert.deepEqual(developerConfig.marketplaceSources, [{ kind: 'npm', url: 'https://registry.npmjs.org' }]);
 });
 
 // case: S-375.6

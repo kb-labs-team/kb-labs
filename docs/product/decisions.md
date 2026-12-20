@@ -1,5 +1,52 @@
 # Product decisions log
 
+## 2026-12-20
+
+### Platform and adapters use npmjs.org; plugins use the KB Labs Marketplace Registry
+
+Release 1 splits package distribution by artifact role:
+
+- **Platform and adapters** install from `https://registry.npmjs.org` as the
+  default public npm registry. Internal canary, RC, and mirror workflows may
+  override this explicitly (for example, `https://npm.kblabs.ru` via
+  `--marketplace-npm-url`, `--registry`, or the named `kblabs` delivery target).
+  Ambient `.npmrc` and environment registry settings do not silently override
+  the configured Marketplace source.
+- **Official and third-party plugins** distribute through the **KB Labs
+  Marketplace Registry** (`kind: "registry"` with Ed25519 signature verification
+  and the Studio catalog), **not** directly from raw npm.
+- **Official Release 1 plugin pool** is exactly five plugins:
+  `@kb-labs/agents`, `@kb-labs/mind`, `@kb-labs/review`, `@kb-labs/commit`, and
+  `@kb-labs/release`. `@kb-labs/quality` and `@kb-labs/steward` are removed from
+  the public Release 1 list. Selectable official plugins remain separate
+  Marketplace artifacts and are never bundled into the sealed platform binary,
+  preserving the
+  [2026-12-13 separate-artifact boundary](#marketplace-defaults-are-separate-release-artifacts).
+
+> **Known Release 1 architectural gap (must not be masked with fake defaults):**
+> `tools/kb-create/config/platform-release.jsonc` does not yet have a live
+> public Marketplace Registry URL (e.g. `https://registry.kblabs.ru`) or a
+> production Ed25519 signing public key. Both
+> `tools/kb-create/v2/contracts/request.go` (`InstallRequest.Normalize`) and
+> `services/marketplace/npm/src/registry-source.ts` (`RegistryPackageSource`)
+> fail closed if a `registry` source URL is configured without its signing
+> public key. In addition, `services/marketplace/app/src/bootstrap.ts` only
+> constructs `RegistryPackageSource` when `marketplace.sources[0].kind === 'registry'`,
+> and `MarketplaceService` resolves adapters and plugins through one shared
+> ordered `sources` list rather than enforcing Registry-only routing for
+> plugins. Until the public Registry endpoint and signing key are provisioned
+> and per-kind routing is implemented, `platform-release.jsonc` keeps
+> `marketplace.sources` honest as
+> `[{ "kind": "npm", "url": "https://registry.npmjs.org" }]`; no placeholder
+> Registry URL or fake Ed25519 key is committed.
+
+This supersedes the `https://npm.kblabs.ru` fresh-install default in
+[Marketplace npm endpoints come from platform source configuration](#marketplace-npm-endpoints-come-from-platform-source-configuration)
+and the npm-only plugin default in
+[Release 1 Marketplace defaults use npm until the public Registry is deployed](#release-1-marketplace-defaults-use-npm-until-the-public-registry-is-deployed)
+while retaining explicit-source override rules and the separate-artifact
+boundary. Cases: S-010, S-011, S-012, S-047, S-268, S-342, S-348, S-350, S-375.
+
 ## 2026-12-17
 
 ### MCP activity shows the operation and server
