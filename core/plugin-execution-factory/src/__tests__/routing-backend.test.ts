@@ -29,4 +29,10 @@ describe('createExecutionBackend mode detection', () => {
       else {process.env.KUBERNETES_SERVICE_HOST = oldKubernetesHost;}
     }
   });
+
+  it('rejects retired subprocess execution mode with a clear migration error', () => {
+    expect(() => createExecutionBackend({ platform, mode: 'subprocess' })).toThrow(
+      /Execution mode 'subprocess' has been retired\. Use 'worker-pool' instead\./,
+    );
+  });
 });

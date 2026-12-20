@@ -45,7 +45,7 @@ const returnedStack = 'Error: serialized returned failure\n    at registeredHand
 const thrownMessage = 'FIXTURE_THROW_STACK';
 const productStack = 'PluginError: typed plugin failure\n    at registeredHandler (bundled-plugin.js:31:5)';
 const platformStack = 'AdapterUnavailableError: fixture adapter unavailable\n    at registeredHandler (adapter-plugin.js:19:7)';
-const backends = ['in-process', 'worker-pool', 'subprocess'] as const;
+const backends = ['in-process', 'worker-pool'] as const;
 interface FailureCase {
   label: string;
   handler: string;

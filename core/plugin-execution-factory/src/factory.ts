@@ -7,9 +7,7 @@
 
 import type { BackendOptions, ExecutionBackend, ExecutionRequest, ExecutionResult, NormalizedHealthStatus, RawExecutionBackend } from './types.js';
 import { InProcessBackend } from './backends/in-process.js';
-import { SubprocessBackend } from './backends/subprocess.js';
 import { WorkerPoolBackend } from './backends/worker-pool/backend.js';
-import { SubprocessRunnerAdapter } from './adapters/index.js';
 import { BrokeredProcessExecutor, createDefaultProcessExecutor } from '@kb-labs/plugin-runtime';
 import { AnalyticsReadHost, ActivityHost, LOG_PERSISTENCE_ERROR_FLUSH_TIMEOUT_MS, logDiagnosticEvent, type IPlatformAdapters } from '@kb-labs/core-platform';
 import { isUxResultCandidate } from '@kb-labs/core-platform/ux-result';
@@ -44,7 +42,6 @@ export function ensureHostProcessExecutor(platform: BackendOptions['platform']):
  * Mode detection:
  * - 'auto' (default): Detect based on environment
  * - 'in-process': Always use InProcessBackend (same process, no isolation)
- * - 'subprocess': Always use SubprocessBackend (single subprocess, process isolation)
  * - 'worker-pool': Always use WorkerPoolBackend (pool of workers, production-ready)
  *
  * @example
@@ -80,8 +77,8 @@ export function createExecutionBackend(options: BackendOptions): ExecutionBacken
     }
   }
   // Install the single host-owned executor before creating any backend. Worker
-  // and subprocess platforms already expose a proxy and therefore are left
-  // untouched; they forward execution to this host over IPC.
+  // platforms already expose a proxy and therefore are left untouched; they
+  // forward execution to this host over IPC.
   ensureHostProcessExecutor(options.platform);
   const mode = options.mode === 'auto' || !options.mode
     ? detectMode()
@@ -98,12 +95,9 @@ export function createExecutionBackend(options: BackendOptions): ExecutionBacken
       break;
 
     case 'subprocess':
-      backend = new SubprocessBackend({
-        platform: options.platform,
-        runner: new SubprocessRunnerAdapter(),
-        uiProvider: options.uiProvider,
-      });
-      break;
+      throw new Error(
+        "Execution mode 'subprocess' has been retired. Use 'worker-pool' instead."
+      );
 
 
     case 'worker-pool':

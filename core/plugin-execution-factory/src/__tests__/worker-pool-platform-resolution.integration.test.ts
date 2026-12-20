@@ -1,14 +1,17 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { SubprocessRunnerAdapter } from '../adapters/subprocess-runner-adapter.js';
-import { SubprocessBackend } from '../backends/subprocess.js';
+import { WorkerPoolBackend } from '../backends/worker-pool/backend.js';
 import type { ExecutionRequest } from '../types.js';
 
-describe('SubprocessBackend platform module resolution', () => {
+const workerScript = fileURLToPath(new URL('../../dist/backends/worker-pool/worker-script.js', import.meta.url));
+
+describe('WorkerPoolBackend platform module resolution', () => {
   let temporaryRoot: string | undefined;
   let previousPlatformRoot: string | undefined;
+  let backend: WorkerPoolBackend | undefined;
 
   beforeEach(() => {
     previousPlatformRoot = process.env.KB_PLATFORM_ROOT;
@@ -16,6 +19,8 @@ describe('SubprocessBackend platform module resolution', () => {
   });
 
   afterEach(async () => {
+    await backend?.shutdown();
+    backend = undefined;
     if (previousPlatformRoot === undefined) {
       delete process.env.KB_PLATFORM_ROOT;
     } else {
@@ -27,8 +32,8 @@ describe('SubprocessBackend platform module resolution', () => {
     }
   });
 
-  it('carries trusted platform root through the backend and adapter without exposing it as plugin env', async () => {
-    temporaryRoot = await mkdtemp(join(tmpdir(), 'kb-subprocess-platform-root-'));
+  it('carries trusted platform root through the worker pool without exposing it as plugin env', async () => {
+    temporaryRoot = await mkdtemp(join(tmpdir(), 'kb-worker-platform-root-'));
     const platformRoot = join(temporaryRoot, 'platform');
     const pluginRoot = join(temporaryRoot, 'store', 'entries', 'plugin', 'node_modules', 'plugin');
 
@@ -46,18 +51,21 @@ describe('SubprocessBackend platform module resolution', () => {
     await writeFile(join(pluginRoot, 'package.json'), JSON.stringify({ name: 'plugin', type: 'module' }));
     await writeFile(handlerPath, "import { ownerFromSdk } from '@kb-labs/sdk'; export default { execute: async () => `${ownerFromSdk}:${process.env.KB_PLATFORM_ROOT ?? 'hidden'}` };");
 
-    const platform = { logger: { info() {}, warn() {}, error() {}, debug() {}, trace() {}, fatal() {}, child() { return this; } } };
-    const backend = new SubprocessBackend({
-      platform: platform as never,
-      runner: new SubprocessRunnerAdapter(),
+    const logger = { info() {}, warn() {}, error() {}, debug() {}, trace() {}, fatal() {}, flush: async () => {}, child() { return this; } };
+    backend = new WorkerPoolBackend({
+      platform: { logger, getAdapter: () => undefined } as never,
+      workerScript,
+      min: 1,
+      max: 1,
+      healthCheckIntervalMs: 60_000,
     });
     const request: ExecutionRequest = {
-      executionId: 'subprocess-platform-root-chain',
+      executionId: 'worker-platform-root-chain',
       descriptor: {
         hostType: 'cli',
         pluginId: '@kb-labs/test',
         pluginVersion: '1.0.0',
-        requestId: 'subprocess-platform-root-chain',
+        requestId: 'worker-platform-root-chain',
         handlerId: 'test:command',
         permissions: {},
         hostContext: { host: 'cli', binaryName: 'kb', argv: [], flags: {} },
@@ -72,48 +80,7 @@ describe('SubprocessBackend platform module resolution', () => {
 
     const result = await backend.execute(request);
 
-    expect(result.ok).toBe(true);
+    expect(result.ok, JSON.stringify(result)).toBe(true);
     expect(result.data).toBe('platform:hidden');
-  });
-
-  it('executes a named handler export in the subprocess', async () => {
-    temporaryRoot = await mkdtemp(join(tmpdir(), 'kb-subprocess-named-handler-'));
-    const pluginRoot = join(temporaryRoot, 'plugin');
-    await mkdir(pluginRoot, { recursive: true });
-    await writeFile(join(pluginRoot, 'package.json'), JSON.stringify({ name: 'plugin', type: 'module' }));
-    await writeFile(
-      join(pluginRoot, 'handler.mjs'),
-      "export const createSessionHandler = { async execute() { return { sessionId: 'session-from-named-export' }; } };",
-    );
-
-    const platform = { logger: { info() {}, warn() {}, error() {}, debug() {}, trace() {}, fatal() {}, child() { return this; } } };
-    const backend = new SubprocessBackend({
-      platform: platform as never,
-      runner: new SubprocessRunnerAdapter(),
-    });
-    const request: ExecutionRequest = {
-      executionId: 'subprocess-named-handler',
-      descriptor: {
-        hostType: 'rest',
-        pluginId: '@kb-labs/test',
-        pluginVersion: '1.0.0',
-        requestId: 'subprocess-named-handler',
-        handlerId: 'test:create-session',
-        permissions: {},
-        hostContext: {
-          host: 'rest', method: 'POST', path: '/sessions', headers: {},
-          requestId: 'subprocess-named-handler', traceId: 'subprocess-named-handler',
-        },
-      },
-      pluginRoot,
-      handlerRef: 'handler.mjs#createSessionHandler',
-      input: {},
-      workspace: { cwd: temporaryRoot },
-    };
-
-    const result = await backend.execute(request);
-
-    expect(result.ok).toBe(true);
-    expect(result.data).toEqual({ sessionId: 'session-from-named-export' });
-  });
+  }, 15_000);
 });
