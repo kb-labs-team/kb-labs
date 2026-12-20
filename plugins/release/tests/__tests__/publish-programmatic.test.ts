@@ -263,7 +263,7 @@ describe('publishPackagesProgrammatic — tarballPath (release artifact publish)
       token: 'npm-token',
     });
 
-    expect(capturedArgs[0]).toEqual(['publish', '--no-update-notifier', '--no-git-checks', '--registry=https://npm.kblabs.ru']);
+    expect(capturedArgs[0]).toEqual(['publish', '--no-update-notifier', '--no-git-checks', '--registry=https://registry.npmjs.org']);
   });
 });
 
