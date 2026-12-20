@@ -522,6 +522,143 @@ function runSummarizeCli(flags, positionals) {
   throw new Error(`Unsupported format "${format}". Expected "markdown" or "json".`);
 }
 
+const SINGLE_LABEL_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
+function normalizeSourceUrl(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`Invalid pinned Marketplace source URL: "${String(value)}".`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`Unsupported pinned Marketplace source protocol "${url.protocol}" in "${String(value)}".`);
+  }
+  url.username = '';
+  url.password = '';
+  url.search = '';
+  url.hash = '';
+  url.pathname = url.pathname.replace(/\/+$/, '');
+  return url.toString().replace(/\/$/, '');
+}
+
+/**
+ * Extracts the pinned Marketplace npm source configuration from a sealed
+ * release-index.json object so `kb-create install` matches the pin bit-for-bit.
+ *
+ * Only single-label HTTP service aliases (e.g. `http://verdaccio:4873`) with an
+ * explicit unprivileged port (`1024..65535`) receive a `registryHostsAlias` for
+ * ephemeral loopback `/etc/hosts` mapping; public domains and HTTPS origins
+ * are never aliased.
+ */
+export function resolveCandidateInstallConfig(indexData) {
+  if (!indexData || typeof indexData !== 'object' || Array.isArray(indexData)) {
+    throw new Error('release-index.json must be a JSON object.');
+  }
+
+  const defaults = Array.isArray(indexData.marketplaceDefaults) ? indexData.marketplaceDefaults : [];
+  const npmUrls = new Set();
+  const nonNpmSourceKinds = new Set();
+
+  for (const pin of defaults) {
+    const source = pin && typeof pin === 'object' ? pin.source : undefined;
+    if (!source || typeof source !== 'object') {
+      continue;
+    }
+    if (source.kind === 'npm') {
+      if (typeof source.url === 'string' && source.url.trim().length > 0) {
+        npmUrls.add(normalizeSourceUrl(source.url.trim()));
+      }
+    } else if (typeof source.kind === 'string' && source.kind.trim().length > 0) {
+      nonNpmSourceKinds.add(source.kind.trim());
+    }
+  }
+
+  if (npmUrls.size > 1) {
+    throw new Error(
+      `Multiple distinct pinned Marketplace npm source URLs found in release-index.json: ${[...npmUrls].sort().join(', ')}.`,
+    );
+  }
+
+  const base = {
+    marketplaceNpmUrl: '',
+    registryBindHost: '127.0.0.1',
+    registryBindPort: 0,
+    registryHostsAlias: '',
+    registryPublicOrigin: '',
+    nonNpmSourceKinds: [...nonNpmSourceKinds].sort(),
+  };
+
+  if (npmUrls.size === 0) {
+    return base;
+  }
+
+  const [marketplaceNpmUrl] = [...npmUrls];
+  const parsed = new URL(marketplaceNpmUrl);
+  const hostname = parsed.hostname.toLowerCase();
+  const hasExplicitPort = parsed.port.length > 0;
+  const effectivePort = hasExplicitPort ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80);
+  const isLoopback = hostname === '127.0.0.1' || hostname === 'localhost';
+  const isPlainOrigin = parsed.pathname === '/' || parsed.pathname === '';
+
+  if (parsed.protocol === 'http:' && isPlainOrigin && isLoopback && Number.isInteger(effectivePort) && effectivePort >= 1024 && effectivePort <= 65535) {
+    return {
+      ...base,
+      marketplaceNpmUrl,
+      registryBindPort: effectivePort,
+      registryPublicOrigin: parsed.origin,
+    };
+  }
+
+  if (
+    parsed.protocol === 'http:'
+    && isPlainOrigin
+    && hasExplicitPort
+    && Number.isInteger(effectivePort)
+    && effectivePort >= 1024
+    && effectivePort <= 65535
+    && SINGLE_LABEL_HOST_RE.test(hostname)
+    && hostname !== 'localhost'
+  ) {
+    return {
+      ...base,
+      marketplaceNpmUrl,
+      registryBindPort: effectivePort,
+      registryHostsAlias: hostname,
+      registryPublicOrigin: parsed.origin,
+    };
+  }
+
+  return {
+    ...base,
+    marketplaceNpmUrl,
+  };
+}
+
+function runCandidateInstallConfigCli(flags) {
+  const indexPath = typeof flags.index === 'string' ? flags.index.trim() : '';
+  if (!indexPath) {
+    throw new Error('Missing required flag --index <path>');
+  }
+  const indexData = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
+  const config = resolveCandidateInstallConfig(indexData);
+  const format = typeof flags.format === 'string' ? flags.format.toLowerCase() : 'json';
+
+  if (format === 'github-output') {
+    process.stdout.write(`marketplace_npm_url=${config.marketplaceNpmUrl}\n`);
+    process.stdout.write(`registry_bind_host=${config.registryBindHost}\n`);
+    process.stdout.write(`registry_bind_port=${config.registryBindPort}\n`);
+    process.stdout.write(`registry_hosts_alias=${config.registryHostsAlias}\n`);
+    process.stdout.write(`registry_public_origin=${config.registryPublicOrigin}\n`);
+    return;
+  }
+
+  if (format !== 'json') {
+    throw new Error(`Unsupported format "${format}". Expected "json" or "github-output".`);
+  }
+  process.stdout.write(`${JSON.stringify(config, null, 2)}\n`);
+}
+
 export function main(argv = process.argv.slice(2)) {
   const [subcommand, ...rest] = argv;
   const { flags, positionals } = parseFlags(rest);
@@ -536,9 +673,12 @@ export function main(argv = process.argv.slice(2)) {
     case 'summarize':
       runSummarizeCli(flags, positionals);
       break;
+    case 'candidate-install-config':
+      runCandidateInstallConfigCli(flags);
+      break;
     default:
       throw new Error(
-        `Usage: kb-journey-prepare-snapshot.mjs <matrix|cross-compile-plan|summarize> [options]`,
+        `Usage: kb-journey-prepare-snapshot.mjs <matrix|cross-compile-plan|summarize|candidate-install-config> [options]`,
       );
   }
 }

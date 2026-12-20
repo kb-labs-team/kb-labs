@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${BIN_DIR:?BIN_DIR is required}"
+: "${CANDIDATE_DIR:?CANDIDATE_DIR is required}"
+: "${SNAP_WORK:?SNAP_WORK is required}"
+: "${SNAP_TAR:?SNAP_TAR is required}"
+
+chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
+rm -rf "$SNAP_WORK" "$SNAP_TAR"
+mkdir -p "$SNAP_WORK"
+
+if [[ ! -d "$CANDIDATE_DIR" ]] || [[ -z "$(ls -A "$CANDIDATE_DIR")" ]]; then
+  echo "::error::Downloaded candidate_artifact directory '${CANDIDATE_DIR}' is missing or empty." >&2
+  exit 1
+fi
+
+CANDIDATE_ROOT="$CANDIDATE_DIR"
+entry_count=$(find "$CANDIDATE_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+if [[ "$entry_count" -eq 1 ]]; then
+  single_entry=$(find "$CANDIDATE_DIR" -mindepth 1 -maxdepth 1)
+  case "$single_entry" in
+    *.tar.zst)
+      CANDIDATE_ROOT="$SNAP_WORK/extracted-candidate"
+      mkdir -p "$CANDIDATE_ROOT"
+      zstd -d -c "$single_entry" | tar -C "$CANDIDATE_ROOT" -xf -
+      ;;
+    *.tar.gz|*.tgz)
+      CANDIDATE_ROOT="$SNAP_WORK/extracted-candidate"
+      mkdir -p "$CANDIDATE_ROOT"
+      tar -C "$CANDIDATE_ROOT" -xzf "$single_entry"
+      ;;
+    *.tar)
+      CANDIDATE_ROOT="$SNAP_WORK/extracted-candidate"
+      mkdir -p "$CANDIDATE_ROOT"
+      tar -C "$CANDIDATE_ROOT" -xf "$single_entry"
+      ;;
+  esac
+fi
+
+SNAPSHOT_SRC="$CANDIDATE_ROOT"
+INDEX_PATH="$CANDIDATE_ROOT/.journey/release/journey-candidate/release-index.json"
+if [[ -f "$INDEX_PATH" ]]; then
+  INSTALLED_ROOT="$SNAP_WORK/installed"
+  mkdir -p "$INSTALLED_ROOT"
+  BIN_SERVER_PID=""
+  REG_SERVER_PID=""
+  HOSTS_ALIAS_ADDED=""
+  HOSTS_MARKER="# kb-journey-live-gate"
+  REG_URL_FILE="$SNAP_WORK/candidate-registry.url"
+
+  flush_dns_cache() {
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+      sudo dscacheutil -flushcache >/dev/null 2>&1 || true
+      sudo killall -HUP mDNSResponder >/dev/null 2>&1 || true
+    fi
+  }
+
+  cleanup_servers() {
+    if [[ -n "${REG_SERVER_PID:-}" ]] && kill -0 "$REG_SERVER_PID" 2>/dev/null; then
+      kill "$REG_SERVER_PID" 2>/dev/null || true
+      wait "$REG_SERVER_PID" 2>/dev/null || true
+    fi
+    if [[ -n "${BIN_SERVER_PID:-}" ]] && kill -0 "$BIN_SERVER_PID" 2>/dev/null; then
+      kill "$BIN_SERVER_PID" 2>/dev/null || true
+      wait "$BIN_SERVER_PID" 2>/dev/null || true
+    fi
+    if [[ -n "${HOSTS_ALIAS_ADDED:-}" ]]; then
+      local tmp_hosts
+      tmp_hosts="$(mktemp "${SNAP_WORK}/hosts.XXXXXX")"
+      if python3 - "$HOSTS_ALIAS_ADDED" "$HOSTS_MARKER" > "$tmp_hosts" <<'PY'
+import re, sys
+alias, marker = sys.argv[1], sys.argv[2]
+pattern = re.compile(rf'^\s*127\.0\.0\.1\s+{re.escape(alias)}\s+{re.escape(marker)}\s*$')
+with open('/etc/hosts', 'r', encoding='utf-8') as fh:
+    lines = [line for line in fh if not pattern.match(line)]
+sys.stdout.write(''.join(lines))
+PY
+      then
+        sudo tee /etc/hosts < "$tmp_hosts" >/dev/null
+        flush_dns_cache
+      fi
+      rm -f "$tmp_hosts"
+      HOSTS_ALIAS_ADDED=""
+    fi
+  }
+  trap cleanup_servers EXIT
+
+  INSTALL_CFG_JSON="$SNAP_WORK/candidate-install-config.json"
+  node scripts/ci/kb-journey-prepare-snapshot.mjs candidate-install-config \
+    --index "$INDEX_PATH" \
+    --format json > "$INSTALL_CFG_JSON"
+
+  read_cfg_field() {
+    node -e '
+      const fs = require("node:fs");
+      const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      const val = data[process.argv[2]];
+      process.stdout.write(val === undefined || val === null ? "" : String(val));
+    ' "$INSTALL_CFG_JSON" "$1"
+  }
+
+  PINNED_MARKETPLACE_URL="$(read_cfg_field marketplaceNpmUrl)"
+  REGISTRY_BIND_PORT="$(read_cfg_field registryBindPort)"
+  REGISTRY_HOSTS_ALIAS="$(read_cfg_field registryHostsAlias)"
+  REGISTRY_PUBLIC_ORIGIN="$(read_cfg_field registryPublicOrigin)"
+  REGISTRY_BIND_PORT="${REGISTRY_BIND_PORT:-0}"
+
+  if [[ -n "$PINNED_MARKETPLACE_URL" && -z "$REGISTRY_PUBLIC_ORIGIN" ]]; then
+    echo "::error::Candidate release-index.json pins Marketplace npm source '${PINNED_MARKETPLACE_URL}', which cannot be safely served via loopback candidate-package-registry.mjs." >&2
+    exit 1
+  fi
+
+  if [[ -n "$REGISTRY_HOSTS_ALIAS" ]]; then
+    if [[ ! "$REGISTRY_HOSTS_ALIAS" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || [[ "$REGISTRY_HOSTS_ALIAS" == "localhost" ]]; then
+      echo "::error::Refusing to modify /etc/hosts for unsafe alias '${REGISTRY_HOSTS_ALIAS}'." >&2
+      exit 1
+    fi
+    hosts_state=$(python3 - "$REGISTRY_HOSTS_ALIAS" <<'PY'
+import sys
+alias = sys.argv[1].lower()
+found_loopback = False
+found_other = []
+with open('/etc/hosts', 'r', encoding='utf-8') as fh:
+    for raw in fh:
+        line = raw.split('#', 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        ip, hosts = parts[0], [h.lower() for h in parts[1:]]
+        if alias in hosts:
+            if ip == '127.0.0.1':
+                found_loopback = True
+            else:
+                found_other.append(ip)
+if found_other:
+    print(f'conflict:{",".join(found_other)}')
+elif found_loopback:
+    print('present')
+else:
+    print('absent')
+PY
+)
+    case "$hosts_state" in
+      present)
+        echo "/etc/hosts already maps ${REGISTRY_HOSTS_ALIAS} to 127.0.0.1; leaving it unchanged."
+        ;;
+      absent)
+        echo "Mapping 127.0.0.1 ${REGISTRY_HOSTS_ALIAS} in /etc/hosts for sealed candidate pin matching."
+        printf '\n127.0.0.1 %s %s\n' "$REGISTRY_HOSTS_ALIAS" "$HOSTS_MARKER" | sudo tee -a /etc/hosts >/dev/null
+        HOSTS_ALIAS_ADDED="$REGISTRY_HOSTS_ALIAS"
+        flush_dns_cache
+        ;;
+      conflict:*)
+        echo "::error::/etc/hosts already maps '${REGISTRY_HOSTS_ALIAS}' to non-loopback address (${hosts_state#conflict:})." >&2
+        exit 1
+        ;;
+    esac
+  fi
+
+  BIN_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+  python3 -m http.server "$BIN_PORT" --bind 127.0.0.1 --directory "$CANDIDATE_ROOT/.journey/release" > "$SNAP_WORK/bin-server.log" 2>&1 &
+  BIN_SERVER_PID=$!
+
+  : > "$REG_URL_FILE"
+  if [[ -n "$REGISTRY_PUBLIC_ORIGIN" ]]; then
+    KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN="$REGISTRY_PUBLIC_ORIGIN" \
+      node e2e/journey/candidate-package-registry.mjs \
+        "$CANDIDATE_ROOT/e2e/packages" \
+        "$CANDIDATE_ROOT/.journey/release/journey-candidate" \
+        "$REGISTRY_BIND_PORT" \
+        "${UPSTREAM_NPM_REGISTRY:-https://registry.npmjs.org}" > "$REG_URL_FILE" 2> "$SNAP_WORK/reg-server.log" &
+  else
+    node e2e/journey/candidate-package-registry.mjs \
+      "$CANDIDATE_ROOT/e2e/packages" \
+      "$CANDIDATE_ROOT/.journey/release/journey-candidate" \
+      "$REGISTRY_BIND_PORT" \
+      "${UPSTREAM_NPM_REGISTRY:-https://registry.npmjs.org}" > "$REG_URL_FILE" 2> "$SNAP_WORK/reg-server.log" &
+  fi
+  REG_SERVER_PID=$!
+
+  CANDIDATE_REGISTRY_URL=""
+  for _ in $(seq 1 50); do
+    if [[ -s "$REG_URL_FILE" ]]; then
+      CANDIDATE_REGISTRY_URL=$(head -n1 "$REG_URL_FILE" | tr -d '[:space:]')
+      break
+    fi
+    if ! kill -0 "$REG_SERVER_PID" 2>/dev/null; then
+      echo "::error::candidate-package-registry.mjs exited prematurely." >&2
+      cat "$SNAP_WORK/reg-server.log" >&2 || true
+      exit 1
+    fi
+    sleep 0.2
+  done
+  if [[ -z "$CANDIDATE_REGISTRY_URL" ]]; then
+    echo "::error::Timed out waiting for candidate-package-registry.mjs URL." >&2
+    cat "$SNAP_WORK/reg-server.log" >&2 || true
+    exit 1
+  fi
+  if [[ -n "$REGISTRY_PUBLIC_ORIGIN" && "$CANDIDATE_REGISTRY_URL" != "$REGISTRY_PUBLIC_ORIGIN" ]]; then
+    echo "::error::candidate-package-registry.mjs announced '${CANDIDATE_REGISTRY_URL}', expected '${REGISTRY_PUBLIC_ORIGIN}'." >&2
+    exit 1
+  fi
+
+  install_args=(
+    install --json
+    --index "$INDEX_PATH"
+    --platform-root "$INSTALLED_ROOT"
+    --service-profile default
+    --scenario explore
+    --gateway-url "http://127.0.0.1:4000"
+    --registry "$CANDIDATE_REGISTRY_URL"
+    --binary-source "http://127.0.0.1:${BIN_PORT}"
+  )
+  if [[ -n "$PINNED_MARKETPLACE_URL" ]]; then
+    install_args+=(--marketplace-npm-url "$PINNED_MARKETPLACE_URL")
+  fi
+
+  echo "Installing candidate bundle via kb-create (registry=${CANDIDATE_REGISTRY_URL}, marketplace-npm-url=${PINNED_MARKETPLACE_URL:-<unset>}, binary-source=http://127.0.0.1:${BIN_PORT})"
+  "$BIN_DIR/kb-create" "${install_args[@]}"
+
+  test -f "$INSTALLED_ROOT/current/.kb/v2/receipt.json"
+  SNAPSHOT_SRC="$INSTALLED_ROOT"
+  cleanup_servers
+  trap - EXIT
+elif [[ -f "$CANDIDATE_ROOT/release-index.json" && -d "$CANDIDATE_ROOT/npm" ]]; then
+  echo "::error::Unsupported release-candidate-* bundle layout detected (found release-index.json and npm/). Release candidate bundles store Marketplace tarballs in a separate marketplace-candidate-* artifact and pin https://registry.npmjs.org; pass an installer-journey-candidate artifact or a pre-installed platform root containing current/.kb/v2/receipt.json." >&2
+  exit 1
+fi
+
+"$BIN_DIR/kb-journey" snapshot create \
+  --from "$SNAPSHOT_SRC" \
+  --out "$SNAP_WORK/root" \
+  --format cow \
+  --json
+
+"$BIN_DIR/kb-journey" snapshot inspect \
+  --dir "$SNAP_WORK/root" \
+  --json
+
+tar -C "$SNAP_WORK" -cf "$SNAP_TAR" root root.manifest.json
+ls -lh "$SNAP_TAR"
