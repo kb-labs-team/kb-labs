@@ -113,10 +113,10 @@ describe('@kb-labs/ops CLI, REST, and cron jobs', () => {
   // case: S-378.5
   it('runs cron jobs, serves status/diagnose CLI JSON, and populates REST overview & attention', async () => {
     const ctx = makeCtx(REMOTE_JSON);
-    const fastRes = await fastCollectJob({} as never, ctx);
+    const fastRes = await fastCollectJob.execute(ctx, {} as never);
     expect(fastRes).toMatchObject({ ok: true, hostsCollected: 1 });
 
-    const slowRes = await slowCollectJob({} as never, ctx);
+    const slowRes = await slowCollectJob.execute(ctx, {} as never);
     expect(slowRes).toMatchObject({ ok: true });
 
     const status = await statusCmd.execute(ctx as never, { flags: { json: true } }) as { exitCode: number; result: unknown };

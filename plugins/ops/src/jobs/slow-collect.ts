@@ -1,4 +1,4 @@
-import { defineJob, type JobInput, type PluginContextV3 } from '@kb-labs/sdk';
+import { defineHandler, defineJob, type JobInput, type PluginContextV3 } from '@kb-labs/sdk';
 import { collectAll } from '../core/service.js';
 
 const job = defineJob({
@@ -17,4 +17,15 @@ const job = defineJob({
 });
 
 export const cronDecl = job.toManifest('./jobs/slow-collect.js#default');
-export default job.handler;
+export default defineHandler({
+  async execute(ctx: PluginContextV3, input: Partial<JobInput> = {}) {
+    return job.handler(
+      {
+        jobId: input.jobId ?? 'ops-slow-collect',
+        executedAt: input.executedAt ? new Date(input.executedAt) : new Date(),
+        runCount: input.runCount ?? 1,
+      },
+      ctx,
+    );
+  },
+});
