@@ -1,0 +1,962 @@
+// Package mcp implements binary-backed Go Journey suites for project MCP auth
+// rejection, module-omitted runtime catalogs, and CLI/MCP cron parity with
+// netproxy 502 fault injection.
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/kb-labs/kb-journey/internal/cases"
+	"github.com/kb-labs/kb-journey/internal/diag"
+	"github.com/kb-labs/kb-journey/internal/primitives/netproxy"
+)
+
+const (
+	defaultHTTPTimeout    = 30 * time.Second
+	defaultCLITimeout     = 120 * time.Second
+	defaultRuntimeTimeout = 180 * time.Second
+	defaultCronWait       = 30 * time.Second
+	defaultCronPoll       = 1 * time.Second
+)
+
+// Config configures the project MCP Go Journey suite.
+type Config struct {
+	BaseURL      string
+	ProjectID    string
+	ProjectDir   string
+	PlatformRoot string
+	RepoRoot     string
+	CLIBin       string
+	AdminToken   string
+	HomeDir      string
+	Env          map[string]string
+	HTTPClient   *http.Client
+	CronWait     time.Duration
+	CronPoll     time.Duration
+	CLITimeout   time.Duration
+}
+
+type cliResult struct {
+	exitCode int
+	stdout   string
+	stderr   string
+}
+
+// NewProjectMCPSuite returns a Go Journey suite claiming S-045.7, S-045.11, and S-045.12.
+func NewProjectMCPSuite(cfg Config) *cases.Suite {
+	resolved := normalizeConfig(cfg)
+	suite := cases.NewSuite("project-mcp")
+
+	suite.Step("project MCP rejects inactive and revoked user sessions", []string{"S-045.7"}, func(ctx *cases.Context) error {
+		return runInactiveAndRevokedUserMCP(ctx, resolved)
+	})
+
+	suite.Step("project runtime MCP catalog omits disabled workflow", []string{"S-045.11"}, func(ctx *cases.Context) error {
+		return runProjectRuntimeMCPWithoutWorkflow(ctx, resolved)
+	})
+
+	suite.Step("workflow cron CLI and MCP parity with malformed 502 fault injection", []string{"S-045.12"}, func(ctx *cases.Context) error {
+		return runWorkflowCronParity(ctx, resolved)
+	})
+
+	return suite
+}
+
+func normalizeConfig(cfg Config) Config {
+	out := cfg
+	if strings.TrimSpace(out.BaseURL) == "" {
+		out.BaseURL = strings.TrimSpace(os.Getenv("KB_GATEWAY_URL"))
+	}
+	if strings.TrimSpace(out.ProjectID) == "" {
+		out.ProjectID = strings.TrimSpace(os.Getenv("KB_PROJECT_ID"))
+	}
+	if strings.TrimSpace(out.ProjectDir) == "" {
+		out.ProjectDir = strings.TrimSpace(os.Getenv("KB_JOURNEY_PROJECT_DIR"))
+	}
+	if strings.TrimSpace(out.ProjectDir) == "" {
+		out.ProjectDir = strings.TrimSpace(os.Getenv("KB_PROJECT_ROOT"))
+	}
+	if strings.TrimSpace(out.PlatformRoot) == "" {
+		out.PlatformRoot = strings.TrimSpace(os.Getenv("KB_JOURNEY_PLATFORM_ROOT"))
+	}
+	if strings.TrimSpace(out.PlatformRoot) == "" {
+		out.PlatformRoot = strings.TrimSpace(os.Getenv("KB_PLATFORM_ROOT"))
+	}
+	if strings.TrimSpace(out.RepoRoot) == "" {
+		out.RepoRoot = strings.TrimSpace(os.Getenv("KB_JOURNEY_REPO_ROOT"))
+	}
+	if strings.TrimSpace(out.CLIBin) == "" {
+		out.CLIBin = strings.TrimSpace(os.Getenv("KB_JOURNEY_CLI_PATH"))
+	}
+	if strings.TrimSpace(out.CLIBin) == "" {
+		out.CLIBin = "kb"
+	}
+	if strings.TrimSpace(out.AdminToken) == "" {
+		out.AdminToken = strings.TrimSpace(os.Getenv("KB_JOURNEY_ADMIN_TOKEN"))
+	}
+	if strings.TrimSpace(out.HomeDir) == "" {
+		out.HomeDir = strings.TrimSpace(os.Getenv("HOME"))
+	}
+	if out.HTTPClient == nil {
+		out.HTTPClient = &http.Client{Timeout: defaultHTTPTimeout}
+	}
+	if out.CronWait <= 0 {
+		out.CronWait = defaultCronWait
+	}
+	if out.CronPoll <= 0 {
+		out.CronPoll = defaultCronPoll
+	}
+	if out.CLITimeout <= 0 {
+		out.CLITimeout = defaultCLITimeout
+	}
+	return out
+}
+
+func isIsolatedJourneyAuthStore(cfg Config) bool {
+	if strings.TrimSpace(cfg.HomeDir) == "" || strings.TrimSpace(cfg.PlatformRoot) == "" || strings.TrimSpace(cfg.BaseURL) == "" {
+		return false
+	}
+	homeAbs, err := filepath.Abs(cfg.HomeDir)
+	if err != nil {
+		return false
+	}
+	platAbs, err := filepath.Abs(cfg.PlatformRoot)
+	if err != nil {
+		return false
+	}
+	u, err := url.Parse(cfg.BaseURL)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	isLoopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
+	return strings.HasPrefix(filepath.Base(homeAbs), "kb-journey-home-") &&
+		platAbs == filepath.Join(homeAbs, "kb-platform") &&
+		isLoopback
+}
+
+func runInactiveAndRevokedUserMCP(ctx *cases.Context, cfg Config) (stepErr error) {
+	if !isIsolatedJourneyAuthStore(cfg) {
+		return errors.New("disposable MCP member check requires an isolated local Journey auth store")
+	}
+	if strings.TrimSpace(cfg.ProjectID) == "" {
+		return errors.New("project ID is required for project MCP session checks")
+	}
+	if strings.TrimSpace(cfg.AdminToken) == "" {
+		return errors.New("admin bearer token is required for disposable MCP member checks")
+	}
+
+	nonceBytes := make([]byte, 16)
+	if _, err := rand.Read(nonceBytes); err != nil {
+		return fmt.Errorf("generate disposable credential nonce: %w", err)
+	}
+	nonce := hex.EncodeToString(nonceBytes)
+	memberEmail := fmt.Sprintf("journey-mcp-%s@example.test", nonce)
+	memberPassword := fmt.Sprintf("JourneyMcp-%s!", nonce)
+
+	var memberID string
+	activationAttempted := false
+
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), defaultHTTPTimeout)
+		defer cancel()
+		if activationAttempted && memberID == "" {
+			status, users, _ := gatewayJSON(cleanupCtx, cfg, http.MethodGet, "/auth/users", cfg.AdminToken, nil)
+			if status == http.StatusOK {
+				memberID = findUserIDByEmail(users, memberEmail)
+			}
+		}
+		if memberID != "" {
+			disablePath := "/auth/users/" + url.PathEscape(memberID) + "/disable"
+			status, _, err := gatewayJSON(cleanupCtx, cfg, http.MethodPost, disablePath, cfg.AdminToken, map[string]any{})
+			if (err != nil || status != http.StatusOK) && stepErr == nil {
+				stepErr = fmt.Errorf("could not disable disposable MCP member during cleanup (HTTP %d)", status)
+			}
+		}
+	}()
+
+	parent := baseContext(ctx.Ctx)
+	status, invite, err := gatewayJSON(parent, cfg, http.MethodPost, "/auth/invites", cfg.AdminToken, map[string]any{
+		"email": memberEmail,
+		"role":  "member",
+	})
+	if err != nil {
+		return fmt.Errorf("invite disposable MCP auth member: %w", err)
+	}
+	activationURL, _ := invite["activationUrl"].(string)
+	parsedAct, parseErr := url.Parse(activationURL)
+	if status != http.StatusCreated || parseErr != nil || !strings.Contains(parsedAct.Path, "/activate/") {
+		return fmt.Errorf("disposable MCP member invite returned HTTP %d without a valid activation link", status)
+	}
+	idx := strings.LastIndex(parsedAct.Path, "/activate/")
+	activationToken, err := url.PathUnescape(parsedAct.Path[idx+len("/activate/"):])
+	if err != nil || activationToken == "" {
+		return errors.New("disposable MCP member invite returned an empty activation token")
+	}
+
+	activationAttempted = true
+	status, activation, err := gatewayJSON(parent, cfg, http.MethodPost, "/auth/activate", "", map[string]any{
+		"token":    activationToken,
+		"password": memberPassword,
+	})
+	if err != nil || (status != http.StatusOK && status != http.StatusCreated) {
+		return fmt.Errorf("disposable MCP member activation returned HTTP %d", status)
+	}
+	if okVal, _ := activation["ok"].(bool); !okVal {
+		return errors.New("disposable MCP member activation did not report ok=true")
+	}
+
+	status, users, err := gatewayJSON(parent, cfg, http.MethodGet, "/auth/users", cfg.AdminToken, nil)
+	if err != nil || status != http.StatusOK {
+		return fmt.Errorf("list users returned HTTP %d", status)
+	}
+	memberID = findUserIDByEmail(users, memberEmail)
+	if memberID == "" {
+		return errors.New("secured Gateway did not list the newly invited disposable MCP member")
+	}
+
+	tokens := make([]string, 0, 2)
+	for i := 0; i < 2; i++ {
+		status, login, err := gatewayJSON(parent, cfg, http.MethodPost, "/auth/login/cli", "", map[string]any{
+			"email":    memberEmail,
+			"password": memberPassword,
+		})
+		if err != nil || (status != http.StatusOK && status != http.StatusCreated) {
+			return fmt.Errorf("disposable MCP member login #%d returned HTTP %d", i+1, status)
+		}
+		tok, _ := login["accessToken"].(string)
+		if tok == "" {
+			return fmt.Errorf("disposable MCP member login #%d returned no accessToken", i+1)
+		}
+		tokens = append(tokens, tok)
+	}
+
+	disablePath := "/auth/users/" + url.PathEscape(memberID) + "/disable"
+	status, _, err = gatewayJSON(parent, cfg, http.MethodPost, disablePath, cfg.AdminToken, map[string]any{})
+	if err != nil || status != http.StatusOK {
+		return fmt.Errorf("disposable MCP member disable returned HTTP %d", status)
+	}
+
+	status, inactiveBody, err := mcpRequest(parent, cfg, cfg.BaseURL, cfg.ProjectID, tokens[0], map[string]any{
+		"jsonrpc": "2.0",
+		"id":      4507,
+		"method":  "tools/list",
+		"params":  map[string]any{},
+	})
+	if err != nil {
+		return fmt.Errorf("MCP request with disabled user token failed: %w", err)
+	}
+	if err := assertHTTPErrorCode(status, inactiveBody, http.StatusUnauthorized, "KB_AUTH_USER_INACTIVE"); err != nil {
+		stepErr = fmt.Errorf("disabled user MCP check failed: %w", err)
+	}
+
+	enablePath := "/auth/users/" + url.PathEscape(memberID) + "/enable"
+	status, _, err = gatewayJSON(parent, cfg, http.MethodPost, enablePath, cfg.AdminToken, map[string]any{})
+	if err != nil || status != http.StatusOK {
+		return fmt.Errorf("disposable MCP member re-enable returned HTTP %d", status)
+	}
+
+	status, revokedBody, err := mcpRequest(parent, cfg, cfg.BaseURL, cfg.ProjectID, tokens[1], map[string]any{
+		"jsonrpc": "2.0",
+		"id":      4508,
+		"method":  "tools/list",
+		"params":  map[string]any{},
+	})
+	if err != nil {
+		return fmt.Errorf("MCP request with revoked user session failed: %w", err)
+	}
+	if err := assertHTTPErrorCode(status, revokedBody, http.StatusUnauthorized, "KB_AUTH_SESSION_REVOKED"); err != nil && stepErr == nil {
+		stepErr = fmt.Errorf("revoked session MCP check failed: %w", err)
+	}
+	return stepErr
+}
+
+func runProjectRuntimeMCPWithoutWorkflow(ctx *cases.Context, cfg Config) error {
+	if strings.TrimSpace(cfg.PlatformRoot) == "" {
+		return errors.New("platform root is required (configure PlatformRoot or KB_JOURNEY_PLATFORM_ROOT / KB_PLATFORM_ROOT)")
+	}
+	repoRoot := cfg.RepoRoot
+	if repoRoot == "" {
+		detected, err := findRepoRoot()
+		if err != nil {
+			return err
+		}
+		repoRoot = detected
+	}
+	scriptPath := filepath.Join(repoRoot, "e2e", "journey", "project_runtime_mcp_without_workflow.mjs")
+	if _, err := os.Stat(scriptPath); err != nil {
+		return fmt.Errorf("missing runtime probe script %q: %w", scriptPath, err)
+	}
+	activeRoot := resolveActivePlatformRoot(cfg.PlatformRoot)
+
+	cmdCtx, cancel := context.WithTimeout(baseContext(ctx.Ctx), defaultRuntimeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, "node", scriptPath, activeRoot)
+	cmd.Env = mergeEnv(os.Environ(), cfg.Env)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	started := time.Now().UTC()
+	err := cmd.Run()
+	finished := time.Now().UTC()
+	exitCode := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		} else {
+			return fmt.Errorf("launch project runtime probe: %w", err)
+		}
+	}
+	ctx.RecordInvocation(diag.InvocationRecord{
+		Command:    "node",
+		Argv:       []string{scriptPath, activeRoot},
+		StartedAt:  started,
+		FinishedAt: finished,
+		ExitCode:   exitCode,
+		Stdout:     truncateOutput(stdout.String()),
+		Stderr:     truncateOutput(stderr.String()),
+	})
+	if exitCode != 0 {
+		detail := truncateOutput(stderr.String())
+		if detail == "" {
+			detail = truncateOutput(stdout.String())
+		}
+		return fmt.Errorf("project runtime without workflow exited %d: %s", exitCode, detail)
+	}
+	return validateNoWorkflowProbeEvidence(stdout.Bytes())
+}
+
+func validateNoWorkflowProbeEvidence(raw []byte) error {
+	var evidence struct {
+		OK                   bool `json:"ok"`
+		ServiceTools         *int `json:"serviceTools"`
+		ExpectedServiceTools *int `json:"expectedServiceTools"`
+		OmittedWorkflowTools *int `json:"omittedWorkflowTools"`
+		WorkflowTools        *int `json:"workflowTools"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &evidence); err != nil {
+		return fmt.Errorf("project runtime without workflow returned invalid JSON: %w", err)
+	}
+	if !evidence.OK {
+		return errors.New("project runtime without workflow did not report ok=true")
+	}
+	if evidence.ServiceTools == nil || *evidence.ServiceTools < 0 {
+		return errors.New("project runtime without workflow omitted generated serviceTools count")
+	}
+	if evidence.ExpectedServiceTools == nil || *evidence.ServiceTools != *evidence.ExpectedServiceTools {
+		return fmt.Errorf("project runtime without workflow serviceTools=%v, expectedServiceTools=%v",
+			derefInt(evidence.ServiceTools), derefInt(evidence.ExpectedServiceTools))
+	}
+	if evidence.OmittedWorkflowTools == nil || *evidence.OmittedWorkflowTools <= 0 {
+		return errors.New("project runtime without workflow did not verify any omitted workflow tools")
+	}
+	if evidence.WorkflowTools == nil || *evidence.WorkflowTools != 0 {
+		return fmt.Errorf("project runtime exposed %d workflow service tools although workflow module was omitted", derefInt(evidence.WorkflowTools))
+	}
+	return nil
+}
+
+func runWorkflowCronParity(ctx *cases.Context, cfg Config) error {
+	if strings.TrimSpace(cfg.BaseURL) == "" {
+		return errors.New("gateway BaseURL is required for cron CLI/MCP parity")
+	}
+	if strings.TrimSpace(cfg.ProjectID) == "" {
+		return errors.New("project ID is required for cron CLI/MCP parity")
+	}
+	if strings.TrimSpace(cfg.ProjectDir) == "" {
+		return errors.New("project directory is required for cron CLI/MCP parity")
+	}
+	parent := baseContext(ctx.Ctx)
+
+	// 1. Wait for disabled user cron fixture `journey-cron`.
+	deadline := time.Now().Add(cfg.CronWait)
+	for {
+		res, err := runCLI(ctx, cfg, cfg.Env, "workflow", "crons", "list", "--json")
+		if err == nil && res.exitCode == 0 {
+			if data, ok := decodeSuccessData(res.stdout); ok && isDisabledJourneyCron(data) {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			return errors.New("prepared journey-cron fixture did not appear as a disabled user cron targeting journey-cron-target")
+		}
+		time.Sleep(cfg.CronPoll)
+	}
+
+	// 2. Verify MCP tools/list exposes workflow__workflow_crons_enable with required non-empty `id`.
+	status, catalog, err := mcpRequest(parent, cfg, cfg.BaseURL, cfg.ProjectID, cfg.AdminToken, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      4512,
+		"method":  "tools/list",
+		"params":  map[string]any{},
+	})
+	if err != nil {
+		return fmt.Errorf("MCP tools/list failed: %w", err)
+	}
+	if err := assertCronEnableToolSchema(status, catalog); err != nil {
+		return err
+	}
+
+	// 3. Invalid IDs rejected by CLI and MCP with KB_RUNTIME_INPUT_INVALID.
+	for _, argv := range [][]string{
+		{"workflow", "crons", "enable", "--json"},
+		{"workflow", "crons", "enable", "", "--json"},
+	} {
+		res, err := runCLI(ctx, cfg, cfg.Env, argv...)
+		if err != nil {
+			return err
+		}
+		if err := assertCLIErrorCode(res, "KB_RUNTIME_INPUT_INVALID"); err != nil {
+			return fmt.Errorf("CLI invalid cron ID %v: %w", argv, err)
+		}
+	}
+	for _, tc := range []struct {
+		id   int
+		args map[string]any
+	}{
+		{4515, map[string]any{}},
+		{4516, map[string]any{"id": ""}},
+	} {
+		status, body, err := mcpToolCall(parent, cfg, cfg.BaseURL, cfg.ProjectID, cfg.AdminToken, tc.id, "workflow__workflow_crons_enable", tc.args)
+		if err != nil {
+			return fmt.Errorf("MCP invalid cron ID call failed: %w", err)
+		}
+		if err := assertMCPToolErrorCode(status, body, "KB_RUNTIME_INPUT_INVALID"); err != nil {
+			return err
+		}
+	}
+
+	// Fixture must remain disabled after invalid ID checks.
+	if err := assertCronState(ctx, cfg, false, "after invalid-argument checks"); err != nil {
+		return err
+	}
+
+	// 4. Toggle parity: CLI enable -> MCP disable -> MCP enable -> CLI disable.
+	if err := toggleCronCLI(ctx, cfg, "enable", true); err != nil {
+		return err
+	}
+	if err := toggleCronMCP(parent, cfg, 4513, "disable", false); err != nil {
+		return err
+	}
+	if err := toggleCronMCP(parent, cfg, 4514, "enable", true); err != nil {
+		return err
+	}
+	if err := toggleCronCLI(ctx, cfg, "disable", false); err != nil {
+		return err
+	}
+	if err := assertCronState(ctx, cfg, false, "after shared CLI/MCP mutations"); err != nil {
+		return err
+	}
+
+	// 5. Real netproxy malformed HTTP 502 fault injection against BOTH CLI and MCP.
+	return assertMalformed502Parity(ctx, cfg)
+}
+
+func assertMalformed502Parity(ctx *cases.Context, cfg Config) error {
+	upstream, err := url.Parse(cfg.BaseURL)
+	if err != nil {
+		return fmt.Errorf("parse gateway BaseURL %q: %w", cfg.BaseURL, err)
+	}
+	proxy := netproxy.New(netproxy.Options{Upstream: upstream})
+	proxy.AddFault(netproxy.FaultRule{
+		Name:   "malformed-gateway-502",
+		Status: http.StatusBadGateway,
+		Headers: map[string]string{
+			"Content-Type": "text/plain; charset=utf-8",
+		},
+		Body: "<html>malformed gateway bad gateway</html>",
+	})
+	proxyURL, err := proxy.StartLocal()
+	if err != nil {
+		return fmt.Errorf("start netproxy for 502 parity: %w", err)
+	}
+	defer func() { _ = proxy.Close() }()
+
+	cliEnv := make(map[string]string, len(cfg.Env)+1)
+	for k, v := range cfg.Env {
+		cliEnv[k] = v
+	}
+	cliEnv["KB_GATEWAY_URL"] = proxyURL
+	cliRes, err := runCLI(ctx, cfg, cliEnv, "workflow", "crons", "enable", "journey-cron", "--json")
+	if err != nil {
+		return fmt.Errorf("CLI malformed 502 probe failed: %w", err)
+	}
+	cliErr, err := extractProtocolFailure(cliRes.stdout)
+	if err != nil {
+		return fmt.Errorf("CLI malformed 502 check: %w", err)
+	}
+
+	parent := baseContext(ctx.Ctx)
+	status, mcpBody, err := mcpToolCall(parent, cfg, proxyURL, cfg.ProjectID, cfg.AdminToken, 4517, "workflow__workflow_crons_enable", map[string]any{"id": "journey-cron"})
+	if err != nil {
+		return fmt.Errorf("MCP malformed 502 probe failed: %w", err)
+	}
+	mcpErr, err := extractMCPProtocolFailure(status, mcpBody)
+	if err != nil {
+		return fmt.Errorf("MCP malformed 502 check: %w", err)
+	}
+
+	return assertMatchingProtocolFailure(cliErr, mcpErr, proxyURL)
+}
+
+type protocolFailureDetails struct {
+	code         string
+	httpStatus   string
+	requestStage string
+	gatewayURL   string
+}
+
+func extractProtocolFailure(raw string) (protocolFailureDetails, error) {
+	var env map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &env); err != nil {
+		return protocolFailureDetails{}, fmt.Errorf("invalid JSON envelope: %w", err)
+	}
+	if okVal, _ := env["ok"].(bool); okVal {
+		return protocolFailureDetails{}, errors.New("expected ok=false error envelope")
+	}
+	errObj, ok := env["error"].(map[string]any)
+	if !ok {
+		return protocolFailureDetails{}, errors.New("missing error object")
+	}
+	return readProtocolDetails(errObj), nil
+}
+
+func extractMCPProtocolFailure(httpStatus int, body map[string]any) (protocolFailureDetails, error) {
+	if errObj, ok := body["error"].(map[string]any); ok {
+		return readProtocolDetails(errObj), nil
+	}
+	if result, ok := body["result"].(map[string]any); ok {
+		if sc, ok := result["structuredContent"].(map[string]any); ok {
+			if errObj, ok := sc["error"].(map[string]any); ok {
+				return readProtocolDetails(errObj), nil
+			}
+		}
+	}
+	return protocolFailureDetails{}, fmt.Errorf("HTTP %d MCP response did not expose a KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE error envelope", httpStatus)
+}
+
+func readProtocolDetails(errObj map[string]any) protocolFailureDetails {
+	details, _ := errObj["details"].(map[string]any)
+	return protocolFailureDetails{
+		code:         fmt.Sprint(errObj["code"]),
+		httpStatus:   strings.TrimSpace(fmt.Sprint(details["httpStatus"])),
+		requestStage: strings.TrimSpace(fmt.Sprint(details["requestStage"])),
+		gatewayURL:   strings.TrimSpace(fmt.Sprint(details["gatewayUrl"])),
+	}
+}
+
+func assertMatchingProtocolFailure(cliErr, mcpErr protocolFailureDetails, wantGatewayURL string) error {
+	const wantCode = "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE"
+	if cliErr.code != wantCode {
+		return fmt.Errorf("CLI returned code %q, want %q", cliErr.code, wantCode)
+	}
+	if mcpErr.code != wantCode {
+		return fmt.Errorf("MCP returned code %q, want %q", mcpErr.code, wantCode)
+	}
+	if cliErr.httpStatus != "502" || mcpErr.httpStatus != "502" {
+		return fmt.Errorf("expected httpStatus=502 from both interfaces, got cli=%q mcp=%q", cliErr.httpStatus, mcpErr.httpStatus)
+	}
+	if cliErr.requestStage == "" || cliErr.requestStage != mcpErr.requestStage {
+		return fmt.Errorf("mismatched requestStage: cli=%q mcp=%q", cliErr.requestStage, mcpErr.requestStage)
+	}
+	wantTrimmed := strings.TrimRight(wantGatewayURL, "/")
+	if strings.TrimRight(cliErr.gatewayURL, "/") != wantTrimmed || strings.TrimRight(mcpErr.gatewayURL, "/") != wantTrimmed {
+		return fmt.Errorf("gatewayUrl mismatch: want=%q cli=%q mcp=%q", wantTrimmed, cliErr.gatewayURL, mcpErr.gatewayURL)
+	}
+	return nil
+}
+
+func toggleCronCLI(ctx *cases.Context, cfg Config, action string, wantEnabled bool) error {
+	res, err := runCLI(ctx, cfg, cfg.Env, "workflow", "crons", action, "journey-cron", "--json")
+	if err != nil {
+		return err
+	}
+	if res.exitCode != 0 {
+		return fmt.Errorf("CLI cron %s exited %d", action, res.exitCode)
+	}
+	data, ok := decodeSuccessData(res.stdout)
+	if !ok {
+		return fmt.Errorf("CLI cron %s returned invalid UX JSON", action)
+	}
+	obj, ok := data.(map[string]any)
+	if !ok || obj["id"] != "journey-cron" || obj["enabled"] != wantEnabled {
+		return fmt.Errorf("CLI cron %s returned unexpected payload: %#v", action, data)
+	}
+	return nil
+}
+
+func toggleCronMCP(ctx context.Context, cfg Config, reqID int, action string, wantEnabled bool) error {
+	status, body, err := mcpToolCall(ctx, cfg, cfg.BaseURL, cfg.ProjectID, cfg.AdminToken, reqID, "workflow__workflow_crons_"+action, map[string]any{"id": "journey-cron"})
+	if err != nil {
+		return fmt.Errorf("MCP cron %s failed: %w", action, err)
+	}
+	result, ok := body["result"].(map[string]any)
+	if status != http.StatusOK || !ok || result["isError"] == true {
+		return fmt.Errorf("MCP cron %s did not succeed (HTTP %d)", action, status)
+	}
+	sc, _ := result["structuredContent"].(map[string]any)
+	data, ok := sc["data"].(map[string]any)
+	if !ok || data["id"] != "journey-cron" || data["enabled"] != wantEnabled {
+		return fmt.Errorf("MCP cron %s returned unexpected payload: %#v", action, sc["data"])
+	}
+	return nil
+}
+
+func assertCronState(ctx *cases.Context, cfg Config, wantEnabled bool, label string) error {
+	res, err := runCLI(ctx, cfg, cfg.Env, "workflow", "crons", "list", "--json")
+	if err != nil {
+		return err
+	}
+	data, ok := decodeSuccessData(res.stdout)
+	if !ok {
+		return fmt.Errorf("cron list %s returned invalid UX JSON", label)
+	}
+	cron := findCronByID(data, "journey-cron")
+	if cron == nil {
+		return fmt.Errorf("journey-cron missing %s", label)
+	}
+	if enabled, _ := cron["enabled"].(bool); enabled != wantEnabled {
+		return fmt.Errorf("journey-cron enabled=%v %s, want %v", enabled, label, wantEnabled)
+	}
+	return nil
+}
+
+func isDisabledJourneyCron(data any) bool {
+	cron := findCronByID(data, "journey-cron")
+	if cron == nil {
+		return false
+	}
+	target, _ := cron["target"].(map[string]any)
+	enabled, hasEnabled := cron["enabled"].(bool)
+	return cron["source"] == "user" && target["workflow"] == "journey-cron-target" && hasEnabled && !enabled
+}
+
+func findCronByID(data any, id string) map[string]any {
+	obj, _ := data.(map[string]any)
+	crons, _ := obj["crons"].([]any)
+	for _, raw := range crons {
+		if item, ok := raw.(map[string]any); ok && item["id"] == id {
+			return item
+		}
+	}
+	return nil
+}
+
+func assertCronEnableToolSchema(status int, catalog map[string]any) error {
+	if status != http.StatusOK {
+		return fmt.Errorf("MCP tools/list returned HTTP %d", status)
+	}
+	result, _ := catalog["result"].(map[string]any)
+	tools, _ := result["tools"].([]any)
+	var found map[string]any
+	for _, raw := range tools {
+		if t, ok := raw.(map[string]any); ok && t["name"] == "workflow__workflow_crons_enable" {
+			found = t
+			break
+		}
+	}
+	if found == nil {
+		return errors.New("MCP catalog omitted workflow__workflow_crons_enable")
+	}
+	schema, ok := found["inputSchema"].(map[string]any)
+	if !ok {
+		return errors.New("workflow cron MCP tool omitted inputSchema")
+	}
+	hasRequiredID := false
+	if req, ok := schema["required"].([]any); ok {
+		for _, r := range req {
+			if r == "id" {
+				hasRequiredID = true
+				break
+			}
+		}
+	}
+	props, _ := schema["properties"].(map[string]any)
+	idSchema, _ := props["id"].(map[string]any)
+	if !hasRequiredID || !jsonNumberEquals(idSchema["minLength"], 1) {
+		return errors.New("workflow cron MCP tool does not expose required non-empty id schema (minLength: 1)")
+	}
+	return nil
+}
+
+func assertCLIErrorCode(res cliResult, wantCode string) error {
+	var env map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(res.stdout)), &env); err != nil {
+		return fmt.Errorf("invalid UX JSON: %w", err)
+	}
+	errObj, _ := env["error"].(map[string]any)
+	if okVal, _ := env["ok"].(bool); okVal || errObj["code"] != wantCode {
+		return fmt.Errorf("expected ok=false and code=%q, got ok=%v code=%v", wantCode, env["ok"], errObj["code"])
+	}
+	return nil
+}
+
+func assertMCPToolErrorCode(status int, body map[string]any, wantCode string) error {
+	result, _ := body["result"].(map[string]any)
+	sc, _ := result["structuredContent"].(map[string]any)
+	errObj, _ := sc["error"].(map[string]any)
+	if status != http.StatusOK || result["isError"] != true || errObj["code"] != wantCode {
+		return fmt.Errorf("MCP tool expected HTTP 200 isError=true code=%q, got HTTP %d isError=%v code=%v",
+			wantCode, status, result["isError"], errObj["code"])
+	}
+	return nil
+}
+
+func assertHTTPErrorCode(status int, body map[string]any, wantStatus int, wantCode string) error {
+	errObj, _ := body["error"].(map[string]any)
+	if status != wantStatus || errObj["code"] != wantCode {
+		return fmt.Errorf("expected HTTP %d with error.code=%q, got HTTP %d with code=%v", wantStatus, wantCode, status, errObj["code"])
+	}
+	return nil
+}
+
+func findUserIDByEmail(usersBody map[string]any, email string) string {
+	rawUsers, _ := usersBody["users"].([]any)
+	for _, raw := range rawUsers {
+		u, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if u["email"] == email {
+			if id, ok := u["userId"].(string); ok && id != "" {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+func gatewayJSON(ctx context.Context, cfg Config, method, path, token string, payload any) (int, map[string]any, error) {
+	urlStr := strings.TrimRight(cfg.BaseURL, "/") + path
+	var bodyReader io.Reader
+	if payload != nil {
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			return 0, nil, err
+		}
+		bodyReader = bytes.NewReader(encoded)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, urlStr, bodyReader)
+	if err != nil {
+		return 0, nil, err
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Accept", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := cfg.HTTPClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	var parsed map[string]any
+	_ = json.Unmarshal(raw, &parsed)
+	return resp.StatusCode, parsed, nil
+}
+
+func mcpToolCall(ctx context.Context, cfg Config, baseURL, projectID, token string, reqID int, toolName string, args map[string]any) (int, map[string]any, error) {
+	return mcpRequest(ctx, cfg, baseURL, projectID, token, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      reqID,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      toolName,
+			"arguments": args,
+		},
+	})
+}
+
+func mcpRequest(ctx context.Context, cfg Config, baseURL, projectID, token string, payload map[string]any) (int, map[string]any, error) {
+	urlStr := strings.TrimRight(baseURL, "/") + "/api/v1/projects/" + url.PathEscape(projectID) + "/mcp"
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return 0, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, urlStr, bytes.NewReader(encoded))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := cfg.HTTPClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	return resp.StatusCode, decodeJSONOrSSE(raw), nil
+}
+
+func decodeJSONOrSSE(raw []byte) map[string]any {
+	trimmed := bytes.TrimSpace(raw)
+	var out map[string]any
+	if json.Unmarshal(trimmed, &out) == nil && out != nil {
+		return out
+	}
+	for _, line := range strings.Split(string(trimmed), "\n") {
+		if strings.HasPrefix(line, "data:") {
+			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if json.Unmarshal([]byte(data), &out) == nil && out != nil {
+				return out
+			}
+		}
+	}
+	return nil
+}
+
+func runCLI(ctx *cases.Context, cfg Config, envOverrides map[string]string, args ...string) (cliResult, error) {
+	cmdCtx, cancel := context.WithTimeout(baseContext(ctx.Ctx), cfg.CLITimeout)
+	defer cancel()
+	var cmd *exec.Cmd
+	if strings.HasSuffix(cfg.CLIBin, ".js") || strings.HasSuffix(cfg.CLIBin, ".mjs") || strings.HasSuffix(cfg.CLIBin, ".cjs") {
+		cmd = exec.CommandContext(cmdCtx, "node", append([]string{cfg.CLIBin}, args...)...)
+	} else {
+		cmd = exec.CommandContext(cmdCtx, cfg.CLIBin, args...)
+	}
+	cmd.Dir = cfg.ProjectDir
+	cmd.Env = mergeEnv(os.Environ(), envOverrides)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	started := time.Now().UTC()
+	err := cmd.Run()
+	finished := time.Now().UTC()
+	exitCode := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		} else {
+			return cliResult{}, fmt.Errorf("execute %s %v: %w", cfg.CLIBin, args, err)
+		}
+	}
+	ctx.RecordInvocation(diag.InvocationRecord{
+		Command:    cfg.CLIBin,
+		Argv:       append([]string(nil), args...),
+		Cwd:        cfg.ProjectDir,
+		StartedAt:  started,
+		FinishedAt: finished,
+		ExitCode:   exitCode,
+		Stdout:     truncateOutput(stdout.String()),
+		Stderr:     truncateOutput(stderr.String()),
+	})
+	return cliResult{exitCode: exitCode, stdout: stdout.String(), stderr: stderr.String()}, nil
+}
+
+func decodeSuccessData(raw string) (any, bool) {
+	var env map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &env); err != nil {
+		return nil, false
+	}
+	if ok, _ := env["ok"].(bool); !ok {
+		return nil, false
+	}
+	data, exists := env["data"]
+	return data, exists
+}
+
+func resolveActivePlatformRoot(platformRoot string) string {
+	current := filepath.Join(platformRoot, "current")
+	if info, err := os.Stat(current); err == nil && info.IsDir() {
+		return current
+	}
+	return platformRoot
+}
+
+func findRepoRoot() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "e2e", "journey", "project_runtime_mcp_without_workflow.mjs")); err == nil {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", errors.New("could not locate repository root containing e2e/journey/project_runtime_mcp_without_workflow.mjs")
+		}
+		dir = parent
+	}
+}
+
+func jsonNumberEquals(v any, want int) bool {
+	switch n := v.(type) {
+	case float64:
+		return n == float64(want)
+	case int:
+		return n == want
+	case int64:
+		return n == int64(want)
+	default:
+		return false
+	}
+}
+
+func derefInt(v *int) int {
+	if v == nil {
+		return -1
+	}
+	return *v
+}
+
+func mergeEnv(base []string, overrides map[string]string) []string {
+	m := make(map[string]string, len(base)+len(overrides))
+	for _, entry := range base {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			m[k] = v
+		}
+	}
+	for k, v := range overrides {
+		m[k] = v
+	}
+	out := make([]string, 0, len(m))
+	for k, v := range m {
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
+func truncateOutput(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if len(trimmed) > 500 {
+		return trimmed[len(trimmed)-500:]
+	}
+	return trimmed
+}
+
+func baseContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
