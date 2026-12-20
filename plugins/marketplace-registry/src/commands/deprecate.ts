@@ -3,6 +3,8 @@ import { registryPost } from '../registry-http.js';
 
 interface DeprecateFlags {
   message?: string;
+  registry?: string;
+  handle?: string;
   json?: boolean;
 }
 
@@ -33,7 +35,11 @@ export default defineCommand<unknown, CLIInput<DeprecateFlags>, unknown>({
       }
 
       try {
-        await registryPost(`/packages/${handle}/${encodeURIComponent(name)}/deprecate`, { message: flags.message });
+        await registryPost(
+          `/packages/${handle}/${encodeURIComponent(name)}/deprecate`,
+          { message: flags.message },
+          { registryUrl: flags.registry, handle: flags.handle, cwd: ctx.cwd },
+        );
 
         if (flags.json) {
           return { deprecated: true, pkg };

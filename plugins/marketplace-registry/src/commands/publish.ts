@@ -9,6 +9,8 @@ interface PublishFlags {
   private?: boolean;
   path?: string;
   metaOnly?: boolean;
+  registry?: string;
+  handle?: string;
   json?: boolean;
 }
 
@@ -89,10 +91,12 @@ export default defineCommand<unknown, CLIInput<PublishFlags>, PublishResultData 
         commands: manifestCommands,
       };
 
+      const registryOptions = { registryUrl: flags.registry, handle: flags.handle, cwd: ctx.cwd };
+
       if (flags.metaOnly) {
         try {
-          const handle = await resolveRegistryHandle();
-          await registryPatch(`/packages/${handle}/${meta.name}/meta`, meta);
+          const handle = await resolveRegistryHandle(registryOptions);
+          await registryPatch(`/packages/${handle}/${meta.name}/meta`, meta, registryOptions);
           ctx.ui?.success?.('Metadata updated', {
             sections: [{ header: 'Package', items: [`${meta.name} @ ${handle}`] }],
             timing: Date.now() - t0,
@@ -120,6 +124,8 @@ export default defineCommand<unknown, CLIInput<PublishFlags>, PublishResultData 
           '/packages/publish',
           tarball,
           { meta: JSON.stringify({ meta, visibility, primaryKind }) },
+          flags.handle,
+          registryOptions,
         );
 
         if (flags.json) {

@@ -3,17 +3,21 @@ export { gatewayApiFetch, GatewayApiError, type GatewayRequestTarget, type Gatew
 export { AuthSessionOwner, AuthSessionVerificationError } from './auth-session.js';
 export { CredentialsManager } from './credentials.js';
 export { SessionManager } from './session.js';
+export { TokensManager, tokensFilePath, saveToken, loadToken, deleteToken, listTokens } from './tokens.js';
 export { readGatewaySuccessData, decodeGatewayFailure, withGatewayUrl } from './result.js';
-export { credentialMatchesGatewayOrigin, authRequiredForGateway } from './auth-origin.js';
-export { SavedAuthFileError, savedAuthFileErrorEnvelope } from './saved-auth-file.js';
+export { normalizeGatewayOrigin, credentialMatchesGatewayOrigin, authRequiredForGateway } from './auth-origin.js';
+export { SavedAuthFileError, savedAuthFileErrorEnvelope, writeSavedAuthFile } from './saved-auth-file.js';
 export { isGatewayConnectionFailure } from './connection-errors.js';
 export type {
   GatewayCredentials,
   SessionCredentials,
+  ApiTokenEntry,
+  ApiTokenMetadata,
   GatewayClientConfig,
   GatewayExecuteRequest,
   GatewayProjectCommandRequest,
   IGatewayClient,
   ICredentialsManager,
   ISessionManager,
+  ITokensManager,
 } from './types.js';

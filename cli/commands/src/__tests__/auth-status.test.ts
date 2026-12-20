@@ -13,7 +13,8 @@ const mockCredLoad = vi.fn();
 const mockCredIsExpired = vi.fn();
 const mockSessionPath = vi.fn(() => '/tmp/test-home/.kb/session.json');
 const mockInspect = vi.fn();
-vi.mock('@kb-labs/sdk/gateway', () => ({
+vi.mock('@kb-labs/sdk/gateway', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@kb-labs/sdk/gateway')>()),
   AuthSessionOwner: class { inspect = mockInspect; },
 }));
 
@@ -159,5 +160,45 @@ describe('kb auth status', () => {
       expiresAt: expect.any(String),
       sessions: [{ authenticated: true, path: '/tmp/test-home/.kb/session.json', gatewayUrl: 'http://localhost:4000', tokenExpired: true, expiresAt: expect.any(String), email: 'admin@bootstrap.local' }],
     });
+  });
+
+  // case: S-216.6
+  it('filters sessions, machines, and API token metadata by --gateway-url without exposing raw tokens', async () => {
+    const now = Date.now();
+    mockInspect.mockResolvedValueOnce({
+      machine: null,
+      machines: [
+        { gatewayUrl: 'http://platform-a.test:4000', accessToken: 'secret-machine-a', refreshToken: 'r', expiresAt: now + 60_000 },
+        { gatewayUrl: 'https://registry-b.test', accessToken: 'secret-machine-b', refreshToken: 'r', expiresAt: now + 60_000 },
+      ],
+      sessions: [
+        { gatewayUrl: 'http://platform-a.test:4000', accessToken: 'secret-sess-a', expiresAt: now + 60_000, email: 'a@test' },
+        { gatewayUrl: 'https://registry-b.test', accessToken: 'secret-sess-b', expiresAt: now + 60_000, email: 'b@test' },
+      ],
+      tokens: [
+        { gatewayUrl: 'http://platform-a.test:4000', name: 'Token A', handle: 'alice', createdAt: now - 1000 },
+        { gatewayUrl: 'https://registry-b.test', name: 'Token B', handle: 'bob', createdAt: now - 1000, expiresAt: now + 120_000 },
+      ],
+      sessionPath: mockSessionPath(),
+      tokensPath: '/tmp/test-home/.kb/tokens.json',
+      machineExpired: false,
+      sessionExpired: false,
+    });
+    const captured = { errors: [], output: [], json: [] };
+
+    const exitCode = await authStatus.run(makeCtx(captured), [], {
+      'gateway-url': 'https://registry-b.test',
+      json: true,
+    });
+
+    expect(exitCode).toBe(0);
+    expectSuccessEnvelope(captured, {
+      authenticated: true,
+      gatewayUrl: 'https://registry-b.test',
+      sessions: [{ gatewayUrl: 'https://registry-b.test', email: 'b@test' }],
+      tokens: [{ gatewayUrl: 'https://registry-b.test', name: 'Token B', handle: 'bob', tokenExpired: false }],
+    });
+    expect(JSON.stringify(captured.json)).not.toContain('secret-');
+    expect(JSON.stringify(captured.json)).not.toContain('platform-a.test');
   });
 });
