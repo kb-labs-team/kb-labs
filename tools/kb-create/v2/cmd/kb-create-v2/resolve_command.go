@@ -294,8 +294,16 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 		}
 		input.Index = savedReleaseIndex(home)
 	}
-	if input.RequestFile == "" && input.Request == nil && input.Direct.PlatformRoot == "" {
-		return resolvedPlan{}, failure(contracts.CodeInputRequired, "--index and either --input or --platform-root are required", "pass immutable release index plus V2 request JSON or direct CI flags", nil)
+	var config installConfig
+	if input.ConfigFile != "" {
+		var configErr error
+		config, configErr = readInstallConfig(input.ConfigFile)
+		if configErr != nil {
+			return resolvedPlan{}, failure(contracts.CodeInputRequired, "install config could not be read", "supply a valid JSON or YAML config containing declared install fields and Marketplace source settings", configErr)
+		}
+	}
+	if input.RequestFile == "" && input.Request == nil && input.Direct.PlatformRoot == "" && config.PlatformRoot == "" {
+		return resolvedPlan{}, failure(contracts.CodeInputRequired, "--index and either --input, --config with platformRoot, or --platform-root are required", "pass immutable release index plus V2 request JSON, declarative config with platformRoot, or direct CI flags", nil)
 	}
 	source, err := catalog.LoadFile(input.Index)
 	if err != nil {
@@ -322,6 +330,12 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 			return resolvedPlan{}, failure(contracts.CodeIncompatibleComponents, "request could not be read", "supply a readable V2 request JSON file", decodeErr)
 		}
 		registryRoot = decoded.PlatformRoot
+	}
+	if strings.TrimSpace(config.PlatformRoot) != "" {
+		registryRoot = strings.TrimSpace(config.PlatformRoot)
+	}
+	if strings.TrimSpace(input.Direct.PlatformRoot) != "" {
+		registryRoot = strings.TrimSpace(input.Direct.PlatformRoot)
 	}
 	registrySource := input.Direct.Registry
 	marketplaceNpmFromPackageRegistry := input.Direct.Registry != ""
@@ -377,22 +391,18 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 	}
 	var response transport.PlanResponse
 	var pendingScenario *compiledScenarioState
-	var config installConfig
-	if input.ConfigFile != "" {
-		config, err = readInstallConfig(input.ConfigFile)
-		if err != nil {
-			return resolvedPlan{}, failure("KB_INSTALL_INPUT_REQUIRED", "install config could not be read", "supply a valid JSON config containing declared values and Marketplace source settings", err)
-		}
-	}
 	if input.Request != nil {
 		request := updateRequestDefaults(*input.Request)
 		if input.ConfigFile != "" {
 			request, err = mergeInstallConfig(request, config)
 			if err != nil {
-				return resolvedPlan{}, failure("KB_INSTALL_INPUT_REQUIRED", "install config is invalid", "correct the declared config values and retry", err)
+				return resolvedPlan{}, failure(contracts.CodeInputRequired, "install config is invalid", "correct the declared config values and retry", err)
 			}
-		}
-		if input.Operation == "update" {
+			request, err = mergeExplicitCLIRequest(request, input.Direct, input.Direct.marketplaceSources())
+			if err != nil {
+				return resolvedPlan{}, explicitCLIFailure(err, input)
+			}
+		} else if input.Operation == "update" {
 			request = mergeExplicitMarketplaceSources(request, input.Direct.marketplaceSources())
 		}
 		data, marshalErr := json.Marshal(request)
@@ -403,21 +413,30 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 	} else if input.RequestFile != "" {
 		request, decodeErr := transport.DecodeRequest(requestData)
 		if decodeErr != nil {
-			return resolvedPlan{}, failure("KB_INSTALL_INPUT_REQUIRED", "request could not be read", "supply a V2 request or saved kb-create plan JSON", decodeErr)
+			return resolvedPlan{}, failure(contracts.CodeInputRequired, "request could not be read", "supply a V2 request or saved kb-create plan JSON", decodeErr)
 		}
 		request = updateRequestDefaults(request)
 		if input.ConfigFile != "" {
 			request, err = mergeInstallConfig(request, config)
 			if err != nil {
-				return resolvedPlan{}, failure("KB_INSTALL_INPUT_REQUIRED", "install config is invalid", "correct the declared config values and retry", err)
+				return resolvedPlan{}, failure(contracts.CodeInputRequired, "install config is invalid", "correct the declared config values and retry", err)
 			}
-		}
-		if input.Operation == "update" {
+			request, err = mergeExplicitCLIRequest(request, input.Direct, input.Direct.marketplaceSources())
+			if err != nil {
+				return resolvedPlan{}, explicitCLIFailure(err, input)
+			}
+		} else if input.Operation == "update" {
 			request = mergeExplicitMarketplaceSources(request, input.Direct.marketplaceSources())
+		}
+		if input.Operation != "update" && (strings.TrimSpace(config.ProjectRoot) != "" || strings.TrimSpace(input.Direct.ProjectRoot) != "") && request.ProjectRoot != "" {
+			request.ProjectRoot, err = contracts.ValidateProjectSelection(request.ProjectRoot)
+			if err != nil {
+				return resolvedPlan{}, explicitCLIFailure(err, input)
+			}
 		}
 		data, marshalErr := json.Marshal(request)
 		if marshalErr != nil {
-			return resolvedPlan{}, failure("KB_INSTALL_INPUT_REQUIRED", "request could not be encoded", "correct the request JSON, then retry", marshalErr)
+			return resolvedPlan{}, failure(contracts.CodeInputRequired, "request could not be encoded", "correct the request JSON, then retry", marshalErr)
 		}
 		response = transport.PlanWith(data, source, planOptions)
 	} else {
@@ -430,34 +449,30 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 			direct.MarketplaceTokenEnv = ""
 			direct.MarketplaceNpmURL = ""
 		}
-		request, requestErr := direct.normalize()
-		if requestErr != nil {
-			var diagnostic *diag.Diag
-			if errors.As(requestErr, &diagnostic) {
-				return resolvedPlan{}, diagnostic
-			}
-			var validation *contracts.RequestValidationError
-			if errors.As(requestErr, &validation) {
-				diagnostic := validation.Diagnostic()
-				setRequestRetryHint(diagnostic, input, validation.Field)
-				return resolvedPlan{}, diagnostic
-			}
-			diagnostic = failure("KB_INSTALL_INPUT_REQUIRED", "direct request is invalid", "correct direct CI flags or provide --input", requestErr)
-			setRequestRetryHint(diagnostic, input, "request")
-			return resolvedPlan{}, diagnostic
+		if direct.PlatformRoot == "" && strings.TrimSpace(config.PlatformRoot) != "" {
+			direct.PlatformRoot = strings.TrimSpace(config.PlatformRoot)
 		}
-		request = updateRequestDefaults(request)
-		request = mergeExplicitMarketplaceSources(request, marketplaceSources)
-		if input.Operation != "update" && request.ProjectRoot != "" {
+		var request contracts.InstallRequest
+		var requestErr error
+		if input.ConfigFile != "" {
+			// Preserve precedence: active plan defaults < --config < explicit CLI flags < Normalize().
+			base := contracts.InstallRequest{Schema: contracts.RequestSchema, PlatformRoot: registryRoot}
+			request = updateRequestDefaults(base)
+			if input.Operation != "update" && strings.TrimSpace(config.ProjectRoot) != "" && strings.TrimSpace(input.Direct.ProjectRoot) == "" {
+				// Validated below after CLI overrides so an explicit --project-root wins.
+			}
+		} else {
+			request, requestErr = direct.normalize()
+			if requestErr != nil {
+				return resolvedPlan{}, explicitCLIFailure(requestErr, input)
+			}
+			request = updateRequestDefaults(request)
+			request = mergeExplicitMarketplaceSources(request, marketplaceSources)
+		}
+		if input.ConfigFile == "" && input.Operation != "update" && request.ProjectRoot != "" {
 			request.ProjectRoot, requestErr = contracts.ValidateProjectSelection(request.ProjectRoot)
 			if requestErr != nil {
-				var validation *contracts.RequestValidationError
-				if errors.As(requestErr, &validation) {
-					diagnostic := validation.Diagnostic()
-					setRequestRetryHint(diagnostic, input, validation.Field)
-					return resolvedPlan{}, diagnostic
-				}
-				return resolvedPlan{}, failure(contracts.CodeInputRequired, "project selection is invalid", "pass an existing project directory, then retry", requestErr)
+				return resolvedPlan{}, explicitCLIFailure(requestErr, input)
 			}
 		}
 		if input.ScenarioID != "" {
@@ -487,7 +502,21 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 		if input.ConfigFile != "" {
 			request, requestErr = mergeInstallConfig(request, config)
 			if requestErr != nil {
-				return resolvedPlan{}, failure("KB_INSTALL_INPUT_REQUIRED", "install config is invalid", "correct the declared config values and retry", requestErr)
+				return resolvedPlan{}, failure(contracts.CodeInputRequired, "install config is invalid", "correct the declared config values and retry", requestErr)
+			}
+			cliMarketplace := direct.marketplaceSources()
+			if input.Operation == "update" {
+				cliMarketplace = marketplaceSources
+			}
+			request, requestErr = mergeExplicitCLIRequest(request, direct, cliMarketplace)
+			if requestErr != nil {
+				return resolvedPlan{}, explicitCLIFailure(requestErr, input)
+			}
+			if input.Operation != "update" && request.ProjectRoot != "" {
+				request.ProjectRoot, requestErr = contracts.ValidateProjectSelection(request.ProjectRoot)
+				if requestErr != nil {
+					return resolvedPlan{}, explicitCLIFailure(requestErr, input)
+				}
 			}
 		}
 		data, marshalErr := json.Marshal(request)
@@ -807,6 +836,87 @@ func indexFailure(err error, hint string) *diag.Diag {
 }
 
 // selectBinarySource resolves command input once before building the immutable plan.
+func explicitCLIFailure(err error, input planInput) *diag.Diag {
+	var diagnostic *diag.Diag
+	if errors.As(err, &diagnostic) {
+		return diagnostic
+	}
+	var validation *contracts.RequestValidationError
+	if errors.As(err, &validation) {
+		diagnostic := validation.Diagnostic()
+		setRequestRetryHint(diagnostic, input, validation.Field)
+		return diagnostic
+	}
+	diagnostic = failure(contracts.CodeInputRequired, "direct request is invalid", "correct direct CI flags or provide --input", err)
+	setRequestRetryHint(diagnostic, input, "request")
+	return diagnostic
+}
+
+func mergeExplicitCLIRequest(request contracts.InstallRequest, direct directRequest, explicitMarketplace *contracts.MarketplaceSources) (contracts.InstallRequest, error) {
+	if root := strings.TrimSpace(direct.PlatformRoot); root != "" {
+		request.PlatformRoot = root
+	}
+	if project := strings.TrimSpace(direct.ProjectRoot); project != "" {
+		request.ProjectRoot = project
+	}
+	version := strings.TrimSpace(direct.PlatformVersion)
+	channel := strings.TrimSpace(direct.PlatformChannel)
+	if version != "" && channel != "" {
+		request.Platform = contracts.VersionSelector{Version: version, Channel: contracts.Channel(channel)}
+	} else if version != "" {
+		request.Platform = contracts.VersionSelector{Version: version}
+	} else if channel != "" {
+		request.Platform = contracts.VersionSelector{Channel: contracts.Channel(channel)}
+	}
+	if sdkVersion := strings.TrimSpace(direct.SDKVersion); sdkVersion != "" {
+		request.SDK = contracts.VersionSelector{Version: sdkVersion}
+	}
+	if profile := strings.TrimSpace(direct.ServiceProfile); profile != "" {
+		request.ServiceProfile = profile
+	}
+	if gatewayURL := strings.TrimSpace(direct.GatewayURL); gatewayURL != "" {
+		request.GatewayURL = gatewayURL
+	}
+	if direct.Plugins != "" {
+		plugins, err := parseComponents(direct.Plugins)
+		if err != nil {
+			return contracts.InstallRequest{}, err
+		}
+		request.Plugins = plugins
+	}
+	if direct.Components != nil {
+		components := append([]string(nil), (*direct.Components)...)
+		request.Components = &components
+	}
+	if direct.Adapters != "" {
+		adapters, err := parseComponents(direct.Adapters)
+		if err != nil {
+			return contracts.InstallRequest{}, err
+		}
+		request.Adapters = adapters
+	}
+	if len(direct.Providers) > 0 {
+		providers, err := parseProviders(direct.Providers)
+		if err != nil {
+			return contracts.InstallRequest{}, err
+		}
+		if request.ProviderPreferences == nil {
+			request.ProviderPreferences = map[string]string{}
+		}
+		for capability, adapter := range providers {
+			request.ProviderPreferences[capability] = adapter
+		}
+	}
+	if policy := strings.TrimSpace(direct.Policy); policy != "" {
+		request.Policy = contracts.CompatibilityPolicy(policy)
+	}
+	if direct.Offline {
+		request.Source = contracts.SourceOffline
+	}
+	request = mergeExplicitMarketplaceSources(request, explicitMarketplace)
+	return request.Normalize()
+}
+
 func selectBinarySource(flag string) (string, error) {
 	source := flag
 	if source == "" {

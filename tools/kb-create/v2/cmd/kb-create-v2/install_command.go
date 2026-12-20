@@ -26,12 +26,12 @@ import (
 )
 
 type installCommandInput struct {
-	Index, RequestFile, ScenarioID, Answers, SecretEnv, Executable string
-	TelemetryEndpoint                                              string
-	Direct                                                         directRequest
-	Resume, JSON, TelemetryConsent                                 bool
-	BootstrapRegistrationWindow                                    bool
-	Arguments                                                      []string
+	Index, RequestFile, ConfigFile, ScenarioID, Answers, SecretEnv, Executable string
+	TelemetryEndpoint                                                          string
+	Direct                                                                     directRequest
+	Resume, JSON, TelemetryConsent                                             bool
+	BootstrapRegistrationWindow                                                bool
+	Arguments                                                                  []string
 }
 
 func executeInstall(ctx context.Context, installInput installCommandInput, deps commandDependencies) (applyCommandResult, *diag.Diag) {
@@ -60,87 +60,129 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 	if index == "" {
 		index = savedReleaseIndex(home)
 	}
-	root := input.Direct.PlatformRoot
-	if root == "" {
-		root = filepath.Join(home, "kb-platform")
-	}
-	root, err = filepath.Abs(root)
-	if err != nil {
-		return applyCommandResult{}, contracts.NewDiag(contracts.CodeInputRequired, "The platform path is invalid.", "Pass a valid path with `"+contracts.ShellCommand("kb-create", "install", "--platform-root", "PATH")+"`.", err)
-	}
-	if failure := validateInstallTarget(root); failure != nil {
-		return applyCommandResult{}, failure
-	}
-	if err := preflight.CheckInstallResources(root); err != nil {
-		return applyCommandResult{}, asDiag(err)
-	}
-	source, err := catalog.LoadFile(index)
-	if err != nil {
-		return applyCommandResult{}, indexFailure(err, "supply a valid immutable V2 release index")
-	}
-	if _, err := fmt.Fprintln(out, "Set up KB Labs. Local access is enabled by default; it only accepts connections from this computer."); err != nil {
-		return applyCommandResult{}, progressWriteFailure(err, "install")
-	}
-	inputReader := deps.InstallInput
-	if inputReader == nil {
-		inputReader = clikitcommand.FromCommand(deps.Command).Input()
-	}
-	pendingSecrets := map[string]secrets.PendingSecret{}
-	bootstrapCompleted, err := (secrets.Store{PlatformRoot: root}).BootstrapCompleted()
-	if err != nil {
-		if errors.Is(err, secrets.ErrUnsupportedSecretStoreFormat) {
+	var resolved resolvedPlan
+	var root string
+	var bootstrapCompleted bool
+	var pendingSecrets map[string]secrets.PendingSecret
+	var started time.Time
+	effectiveSecretEnv := input.SecretEnv
+	if input.ConfigFile != "" || input.RequestFile != "" {
+		started = time.Now()
+		var failure *diag.Diag
+		resolved, failure = resolvePlan(planInput{
+			Operation: "install", Index: index, RequestFile: input.RequestFile, ConfigFile: input.ConfigFile,
+			Direct: input.Direct, ScenarioID: input.ScenarioID, Answers: input.Answers, Resume: input.Resume,
+			Executable: input.Executable, KnownGateways: knownGatewayRoots(input.Executable), Arguments: input.Arguments,
+		})
+		if failure != nil {
+			return applyCommandResult{}, failure
+		}
+		if input.ConfigFile != "" {
+			cfg, cfgErr := readInstallConfig(input.ConfigFile)
+			if cfgErr != nil {
+				return applyCommandResult{}, contracts.NewDiag(contracts.CodeInputRequired, "install config could not be read", "supply a valid JSON or YAML config containing declared install fields and Marketplace source settings", cfgErr)
+			}
+			effectiveSecretEnv = mergeSecretEnv(cfg.SecretEnv, input.SecretEnv)
+		}
+		root = resolved.Plan.Request.PlatformRoot
+		if failure := validateInstallTarget(root); failure != nil {
+			return applyCommandResult{}, failure
+		}
+		if err := preflight.CheckInstallResources(root); err != nil {
 			return applyCommandResult{}, asDiag(err)
 		}
-		return applyCommandResult{}, contracts.NewDiag(contracts.CodeApplyFailed, "the first-administrator bootstrap state could not be read", "check platform-root permissions, then rerun `"+contracts.ShellCommand("kb-create", "install", "--platform-root", root)+"`", err)
-	}
-	skipRequirements := []string(nil)
-	if bootstrapCompleted {
-		skipRequirements = []string{secrets.BootstrapPassword}
-	}
-	answers := map[string]json.RawMessage{}
-	if input.Answers != "" {
-		if err := json.Unmarshal([]byte(input.Answers), &answers); err != nil {
-			return applyCommandResult{}, contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "The install answers could not be compiled.", "Correct the answers and rerun `kb-create install`.", err)
+		bootstrapCompleted, err = (secrets.Store{PlatformRoot: root}).BootstrapCompleted()
+		if err != nil {
+			if errors.Is(err, secrets.ErrUnsupportedSecretStoreFormat) {
+				return applyCommandResult{}, asDiag(err)
+			}
+			return applyCommandResult{}, contracts.NewDiag(contracts.CodeApplyFailed, "the first-administrator bootstrap state could not be read", "check platform-root permissions, then rerun `"+contracts.ShellCommand("kb-create", "install", "--platform-root", root)+"`", err)
 		}
-	}
-	channel := input.Direct.PlatformChannel
-	if value, ok := answers["platformChannel"]; ok {
-		if channel == "" {
-			if err := json.Unmarshal(value, &channel); err != nil {
+		pendingSecrets = map[string]secrets.PendingSecret{}
+	} else {
+		root = input.Direct.PlatformRoot
+		if root == "" {
+			root = filepath.Join(home, "kb-platform")
+		}
+		root, err = filepath.Abs(root)
+		if err != nil {
+			return applyCommandResult{}, contracts.NewDiag(contracts.CodeInputRequired, "The platform path is invalid.", "Pass a valid path with `"+contracts.ShellCommand("kb-create", "install", "--platform-root", "PATH")+"`.", err)
+		}
+		if failure := validateInstallTarget(root); failure != nil {
+			return applyCommandResult{}, failure
+		}
+		if err := preflight.CheckInstallResources(root); err != nil {
+			return applyCommandResult{}, asDiag(err)
+		}
+		source, err := catalog.LoadFile(index)
+		if err != nil {
+			return applyCommandResult{}, indexFailure(err, "supply a valid immutable V2 release index")
+		}
+		if _, err := fmt.Fprintln(out, "Set up KB Labs. Local access is enabled by default; it only accepts connections from this computer."); err != nil {
+			return applyCommandResult{}, progressWriteFailure(err, "install")
+		}
+		inputReader := deps.InstallInput
+		if inputReader == nil {
+			inputReader = clikitcommand.FromCommand(deps.Command).Input()
+		}
+		pendingSecrets = map[string]secrets.PendingSecret{}
+		bootstrapCompleted, err = (secrets.Store{PlatformRoot: root}).BootstrapCompleted()
+		if err != nil {
+			if errors.Is(err, secrets.ErrUnsupportedSecretStoreFormat) {
+				return applyCommandResult{}, asDiag(err)
+			}
+			return applyCommandResult{}, contracts.NewDiag(contracts.CodeApplyFailed, "the first-administrator bootstrap state could not be read", "check platform-root permissions, then rerun `"+contracts.ShellCommand("kb-create", "install", "--platform-root", root)+"`", err)
+		}
+		skipRequirements := []string(nil)
+		if bootstrapCompleted {
+			skipRequirements = []string{secrets.BootstrapPassword}
+		}
+		answers := map[string]json.RawMessage{}
+		if input.Answers != "" {
+			if err := json.Unmarshal([]byte(input.Answers), &answers); err != nil {
 				return applyCommandResult{}, contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "The install answers could not be compiled.", "Correct the answers and rerun `kb-create install`.", err)
 			}
 		}
-		delete(answers, "platformChannel")
-	}
-	componentSelection := input.Direct.Components
-	if componentSelection == nil {
-		componentSelection, err = recordedOptionalComponents(root)
-	}
-	if err != nil {
-		return applyCommandResult{}, contracts.NewDiag(contracts.CodeReceiptUnavailable, "the installed component selection could not be read", "check the active install receipt, then rerun `kb-create install`", err)
-	}
-	terminal := wizard.IO{In: inputReader, Out: out, PendingSecrets: pendingSecrets, SkipRequirements: skipRequirements,
-		PlatformChannel: channel, ServiceProfile: input.Direct.ServiceProfile, Components: componentSelection, Answers: answers}
-	request, err := wizard.RequestScenario(source, root, input.ScenarioID, input.Direct.ProjectRoot, terminal)
-	if err != nil {
-		var validation *contracts.RequestValidationError
-		if errors.As(err, &validation) {
-			return applyCommandResult{}, validation.Diagnostic()
+		channel := input.Direct.PlatformChannel
+		if value, ok := answers["platformChannel"]; ok {
+			if channel == "" {
+				if err := json.Unmarshal(value, &channel); err != nil {
+					return applyCommandResult{}, contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "The install answers could not be compiled.", "Correct the answers and rerun `kb-create install`.", err)
+				}
+			}
+			delete(answers, "platformChannel")
 		}
-		return applyCommandResult{}, contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "The install answers could not be compiled.", "Correct the answers and rerun `kb-create install`.", err)
-	}
-	request, err = mergeDirectRequest(request, input.Direct)
-	if err != nil {
-		var validation *contracts.RequestValidationError
-		if errors.As(err, &validation) {
-			return applyCommandResult{}, validation.Diagnostic()
+		componentSelection := input.Direct.Components
+		if componentSelection == nil {
+			componentSelection, err = recordedOptionalComponents(root)
 		}
-		return applyCommandResult{}, contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "The install answers could not be compiled.", "Correct the direct install fields and rerun `kb-create install`.", err)
-	}
-	started := time.Now()
-	resolved, failure := resolvePlan(planInput{Operation: "install", Index: index, Request: &request, Direct: input.Direct, Executable: input.Executable, KnownGateways: knownGatewayRoots(input.Executable)})
-	if failure != nil {
-		return applyCommandResult{}, failure
+		if err != nil {
+			return applyCommandResult{}, contracts.NewDiag(contracts.CodeReceiptUnavailable, "the installed component selection could not be read", "check the active install receipt, then rerun `kb-create install`", err)
+		}
+		terminal := wizard.IO{In: inputReader, Out: out, PendingSecrets: pendingSecrets, SkipRequirements: skipRequirements,
+			PlatformChannel: channel, ServiceProfile: input.Direct.ServiceProfile, Components: componentSelection, Answers: answers}
+		request, err := wizard.RequestScenario(source, root, input.ScenarioID, input.Direct.ProjectRoot, terminal)
+		if err != nil {
+			var validation *contracts.RequestValidationError
+			if errors.As(err, &validation) {
+				return applyCommandResult{}, validation.Diagnostic()
+			}
+			return applyCommandResult{}, contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "The install answers could not be compiled.", "Correct the answers and rerun `kb-create install`.", err)
+		}
+		request, err = mergeDirectRequest(request, input.Direct)
+		if err != nil {
+			var validation *contracts.RequestValidationError
+			if errors.As(err, &validation) {
+				return applyCommandResult{}, validation.Diagnostic()
+			}
+			return applyCommandResult{}, contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "The install answers could not be compiled.", "Correct the direct install fields and rerun `kb-create install`.", err)
+		}
+		started = time.Now()
+		var failure *diag.Diag
+		resolved, failure = resolvePlan(planInput{Operation: "install", Index: index, Request: &request, Direct: input.Direct, Executable: input.Executable, KnownGateways: knownGatewayRoots(input.Executable)})
+		if failure != nil {
+			return applyCommandResult{}, failure
+		}
 	}
 	plan := resolved.Plan
 	existingSelection, selectionFailure := existingProjectSelection(root, plan.Request.ProjectRoot)
@@ -170,7 +212,7 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		return applyCommandResult{}, progressWriteFailure(err, "install")
 	}
 	deps.Runtime.Progress = &humanProgress{out: out, started: map[string]time.Time{}}
-	result, failure := executeApply(ctx, applyCommandInput{Resolved: &resolved, Arguments: input.Arguments, SecretEnv: input.SecretEnv,
+	result, failure := executeApply(ctx, applyCommandInput{Resolved: &resolved, Arguments: input.Arguments, SecretEnv: effectiveSecretEnv,
 		PendingSecrets: pendingSecrets,
 		Executable:     input.Executable, Progress: deps.Runtime.Progress, TelemetryEndpoint: input.TelemetryEndpoint, TelemetryConsent: input.TelemetryConsent,
 		AllowBootstrapRegistration: !bootstrapCompleted}, deps)
@@ -296,15 +338,22 @@ func mergeDirectRequest(request contracts.InstallRequest, direct directRequest) 
 
 func installJSON(ctx context.Context, input installCommandInput, deps commandDependencies) (streamCompletion, *diag.Diag) {
 	writer := stream.New(clikitcommand.StreamWriter(deps.Command))
-	if input.RequestFile == "" && input.Direct.PlatformRoot == "" {
-		failure := contracts.NewDiag(contracts.CodeInputRequired, "install needs an install request", "Supply either a readable request file with `--input` or a target directory with `--platform-root`, then rerun `kb-create install --json`.", nil)
+	if input.RequestFile == "" && input.ConfigFile == "" && input.Direct.PlatformRoot == "" {
+		failure := contracts.NewDiag(contracts.CodeInputRequired, "install needs an install request", "Supply a readable request file with `--input`, a declarative config with `--config`, or a target directory with `--platform-root`, then rerun `kb-create install --json`.", nil)
 		return finishInstallStreamFailure(writer, failure)
 	}
-	resolved, failure := resolvePlan(planInput{Operation: "install", Index: input.Index, RequestFile: input.RequestFile, Direct: input.Direct,
+	resolved, failure := resolvePlan(planInput{Operation: "install", Index: input.Index, RequestFile: input.RequestFile, ConfigFile: input.ConfigFile, Direct: input.Direct,
 		ScenarioID: input.ScenarioID, Answers: input.Answers, Resume: input.Resume, Executable: input.Executable,
 		KnownGateways: knownGatewayRoots(input.Executable), Arguments: input.Arguments})
 	if failure != nil {
 		return finishInstallStreamFailure(writer, failure)
+	}
+	if input.ConfigFile != "" {
+		cfg, cfgErr := readInstallConfig(input.ConfigFile)
+		if cfgErr != nil {
+			return finishInstallStreamFailure(writer, contracts.NewDiag(contracts.CodeInputRequired, "install config could not be read", "supply a valid JSON or YAML config containing declared install fields and Marketplace source settings", cfgErr))
+		}
+		input.SecretEnv = mergeSecretEnv(cfg.SecretEnv, input.SecretEnv)
 	}
 	existingSelection, selectionFailure := existingProjectSelection(resolved.Plan.Request.PlatformRoot, resolved.Plan.Request.ProjectRoot)
 	if selectionFailure != nil {
