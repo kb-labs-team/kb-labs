@@ -1,7 +1,27 @@
 name: Seed DevKit CAS from trusted master
 
 on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.claude/**'
+      - '.vscode/**'
+      - '.idea/**'
+      - '.editorconfig'
+      - 'LICENSE'
   workflow_dispatch:
+    inputs:
+      cold_remote_seed:
+        description: 'Skip restoring the GitHub Actions CAS archive so every default build task writes through to the remote CAS bucket'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: devkit-cas-seed-master
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -36,7 +56,7 @@ jobs:
         name: Restore trusted master CAS snapshot
         uses: ./.github/actions/devkit-cas
         with:
-          mode: read-write
+          mode: ${{ inputs.cold_remote_seed == true && 'off' || 'read-write' }}
           namespace: trusted-master-build-only-v1
       - name: Build kb-devkit
         working-directory: tools/kb-devkit
@@ -45,6 +65,12 @@ jobs:
         env:
           DEVKIT_CAS_STORE_PATH: ${{ steps.devkit-cas.outputs.store-path }}
           DEVKIT_CACHE_HIT: ${{ steps.devkit-cas.outputs.cache-hit }}
+          KB_DEVKIT_REMOTE_CACHE_ENDPOINT: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ENDPOINT }}
+          KB_DEVKIT_REMOTE_CACHE_BUCKET: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_BUCKET }}
+          KB_DEVKIT_REMOTE_CACHE_REGION: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_REGION }}
+          KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY }}
+          KB_DEVKIT_REMOTE_CACHE_SECRET_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_SECRET_KEY }}
+          KB_DEVKIT_REMOTE_CACHE_MODE: rw
         run: |
           "$RUNNER_TEMP/kb-devkit" run build --json > "$RUNNER_TEMP/devkit-cas-build.json"
           jq -e '.ok == true and (.data.summary.cached | type == "number") and (.data.summary.passed | type == "number") and (.data.summary.failed | type == "number") and (.data.summary.skippedManual | type == "number")' "$RUNNER_TEMP/devkit-cas-build.json" > /dev/null
@@ -59,11 +85,17 @@ jobs:
             '') cache_archive_status=miss ;;
             *) cache_archive_status=unavailable ;;
           esac
+          if [[ -n "${KB_DEVKIT_REMOTE_CACHE_ENDPOINT:-}" && -n "${KB_DEVKIT_REMOTE_CACHE_BUCKET:-}" ]]; then
+            remote_cas_status='configured (mode=rw)'
+          else
+            remote_cas_status='disabled'
+          fi
           {
             echo '### Trusted master DevKit CAS seed'
             echo ''
             echo "- Source SHA: $GITHUB_SHA"
             echo "- Cache archive restore: $cache_archive_status"
+            echo "- Remote CAS write-through: $remote_cas_status"
             echo "- DevKit tasks restored from cache: $cached"
             echo "- DevKit tasks executed: $executed"
             echo "- Manual-only tasks skipped: $skipped_manual"
