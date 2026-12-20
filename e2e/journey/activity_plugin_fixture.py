@@ -6,11 +6,16 @@ import os
 from pathlib import Path
 import shutil
 
-from installed_fixture import layout_value
+from journey_resources import layout_value
 from invocations import ProcessError, decode_ux_success_result, read_ux_cli_result, run_command
-from kb_invocation import kb_command
 
 FIXTURE = Path(__file__).parent / "fixtures" / "activity-publisher"
+
+
+def kb_command(arguments: list[str], *, executable: str | Path) -> list[str]:
+    if any(not isinstance(argument, str) for argument in arguments):
+        raise TypeError("kb command arguments must be strings")
+    return [str(executable), *arguments]
 
 
 def call(cli: str, root: Path, args: list[str], env: dict[str, str], *, failure: bool = False):

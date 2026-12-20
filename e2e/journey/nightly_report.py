@@ -2,7 +2,7 @@
 """Aggregate service journey JSON and sync nightly status/failure issues."""
 from __future__ import annotations
 
-from installed_fixture import layout_relative, layout_value
+from journey_resources import layout_relative, layout_value
 
 import argparse
 import hashlib
@@ -275,6 +275,25 @@ def render_failure(failure: dict, run_url: str) -> str:
     return "\n".join(lines)
 
 
+DECLARED_PROFILE_CAPABILITIES: dict[str, frozenset[str]] = {
+    "local": frozenset({
+        "auth.local", "gateway", "marketplace", "mcp",
+        "plugin-author", "projects", "studio", "workflow",
+    }),
+    "secured": frozenset({
+        "auth.invite-reset", "gateway", "marketplace", "mcp",
+        "plugin-author", "projects", "studio", "workflow",
+    }),
+}
+
+
+def declared_capabilities(mode: str) -> set[str]:
+    """Return every capability the selected service profile promises to check."""
+    if mode not in DECLARED_PROFILE_CAPABILITIES:
+        raise ValueError(f"unknown journey profile mode: {mode!r}")
+    return set(DECLARED_PROFILE_CAPABILITIES[mode])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--results", required=True)
@@ -287,7 +306,6 @@ def main() -> int:
     parser.add_argument("--summary", default="nightly-report.md")
     parser.add_argument("--sync-issues", action="store_true")
     args = parser.parse_args()
-    from service_runner import declared_capabilities
     exits = {}
     for value in args.journey_exit:
         mode, separator, code = value.partition("=")

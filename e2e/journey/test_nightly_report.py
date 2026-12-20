@@ -2,7 +2,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from nightly_report import aggregate, fingerprint, load_results, render_summary, secured_runner_results, sync_issues
+from nightly_report import (aggregate, declared_capabilities as nightly_declared_capabilities,
+                            fingerprint, load_results, render_summary, secured_runner_results, sync_issues)
 from service_runner import declared_capabilities, checks
 
 
@@ -176,9 +177,9 @@ class NightlyReportTests(unittest.TestCase):
 
     def test_declared_profile_capabilities_match_service_checks(self):
         for mode, auth_capability in (("local", "auth.local"), ("secured", "auth.invite-reset")):
-            self.assertEqual(declared_capabilities(mode),
-                             {capability for _, capability, _, _, _, _ in checks(mode)}
-                             | {auth_capability, "plugin-author"})
+            expected = {capability for _, capability, _, _, _, _ in checks(mode)} | {auth_capability, "plugin-author"}
+            self.assertEqual(declared_capabilities(mode), expected)
+            self.assertEqual(nightly_declared_capabilities(mode), expected)
 
     def test_issue_sync_is_idempotent_updates_existing_and_closes_fixed(self):
         client = FakeGitHub()
