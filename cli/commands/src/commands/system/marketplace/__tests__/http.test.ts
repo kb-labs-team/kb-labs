@@ -25,6 +25,7 @@ describe('marketplace shared gateway client', () => {
     expect(gatewayApiFetch).toHaveBeenCalledWith(
       new URL('http://gateway.test/api/v1/marketplace/packages'),
       expect.objectContaining({ method: 'GET' }),
+      { gatewayUrl: 'http://gateway.test' },
     );
   });
 

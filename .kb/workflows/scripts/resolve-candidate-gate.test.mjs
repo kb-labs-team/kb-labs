@@ -12,8 +12,8 @@ const scriptPath = resolve(root, '.kb/workflows/scripts/resolve-candidate-gate.m
 const workflowPath = resolve(root, '.github/workflows/release-build-candidate.yml');
 
 // case: S-375.6
-test('candidate gate resolver keeps canary local and targets KB Labs for stable', () => {
-  for (const [channel, expected, targetName] of [['stable', 'true', 'kblabs'], ['canary', 'false', 'local']]) {
+test('candidate gate resolver keeps canary local and targets npmjs for stable', () => {
+  for (const [channel, expected, targetName] of [['stable', 'true', 'npm'], ['canary', 'false', 'local']]) {
     const actual = execFileSync(process.execPath, [scriptPath, '--flow', 'platform', '--channel', channel], {
       cwd: root,
       encoding: 'utf8',
@@ -43,7 +43,7 @@ test('candidate workflow gates stable builds and lets canary builds proceed when
   assert.match(deliver.env.TARGET, /steps\.delivery-target\.outputs\.target/);
   assert.match(deliver.run, /--target "\$TARGET"/);
   const setupNode = deliveryWorkflow.jobs.deliver.steps.find(step => step.uses?.includes('actions/setup-node@'));
-  assert.equal(setupNode.with['registry-url'], 'https://npm.kblabs.ru');
+  assert.equal(setupNode.with['registry-url'], 'https://registry.npmjs.org');
   assert.equal(deliveryWorkflow.jobs.deliver.steps.find(step => step.name?.startsWith('Deliver Marketplace adapters')).env.TARGET_REGISTRY,
     '${{ steps.delivery-target.outputs.registry }}');
   const canaryRegistry = deliveryWorkflow.jobs.deliver.steps.find(step => step.name === 'Start clean canary registry at the policy target');

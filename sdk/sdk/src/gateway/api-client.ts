@@ -19,6 +19,15 @@ export class GatewayApiError extends ErrorEnvelopeError {
   }
 }
 
+function isAbsoluteUrl(input: string | URL): boolean {
+  try {
+    const url = input instanceof URL ? input : new URL(input);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 function authenticatedUrl(input: string, gatewayUrl: string): URL {
   const target = new URL(input);
   const configured = new URL(gatewayUrl);
@@ -34,25 +43,38 @@ export async function gatewayApiFetch(
   target?: GatewayRequestTarget,
   credentialKind: GatewayCredentialKind = 'either',
 ): Promise<Response> {
-  const requestGatewayUrl = target?.gatewayUrl ?? new URL(String(input)).origin;
-  const requestPlatformRoot = target?.platformRoot;
+  const effectiveTarget = target ?? (isAbsoluteUrl(input)
+    ? { gatewayUrl: new URL(String(input)).origin }
+    : undefined);
+  const requestGatewayUrl = effectiveTarget?.gatewayUrl ?? new URL(String(input)).origin;
+  const requestPlatformRoot = effectiveTarget?.platformRoot;
+  const callerHeaders = new Headers(init.headers);
+  const hasExplicitAuth = callerHeaders.has('Authorization');
   const owner = new AuthSessionOwner();
-  let auth: Awaited<ReturnType<AuthSessionOwner['load']>>;
-  try { auth = await owner.load(credentialKind, target); }
-  catch (error) {
-    if (error instanceof ErrorEnvelopeError && error.envelope.code === 'KB_AUTH_REQUIRED') { throw error; }
-    throw new GatewayApiError(error instanceof SavedAuthFileError
-      ? savedAuthFileErrorEnvelope(error)
-      : requiredAuthEnvelope(requestGatewayUrl));
+
+  let auth: Awaited<ReturnType<AuthSessionOwner['load']>> = null;
+  if (!hasExplicitAuth) {
+    try {
+      auth = await owner.load(credentialKind, effectiveTarget);
+    } catch (error) {
+      if (error instanceof ErrorEnvelopeError && error.envelope.code === 'KB_AUTH_REQUIRED') { throw error; }
+      throw new GatewayApiError(error instanceof SavedAuthFileError
+        ? savedAuthFileErrorEnvelope(error)
+        : requiredAuthEnvelope(requestGatewayUrl));
+    }
   }
+
   const send = (current: typeof auth): Promise<Response> => {
-    const destinationGatewayUrl = current?.gatewayUrl ?? target?.gatewayUrl;
-    const requestTarget = destinationGatewayUrl
-      ? authenticatedUrl(String(input), destinationGatewayUrl)
+    // Only retarget when the caller explicitly passed `target`; never rewrite
+    // the request origin from a loaded credential's gatewayUrl.
+    const requestTarget = target?.gatewayUrl
+      ? authenticatedUrl(String(input), target.gatewayUrl)
       : new URL(String(input));
     const headers = new Headers(init.headers);
-    headers.delete('Authorization');
-    if (current) { headers.set('Authorization', `Bearer ${current.accessToken}`); }
+    if (!hasExplicitAuth) {
+      headers.delete('Authorization');
+      if (current) { headers.set('Authorization', `Bearer ${current.accessToken}`); }
+    }
     return fetch(requestTarget, { ...init, headers }).catch((error: unknown) => {
       if (isGatewayConnectionFailure(error)) {
         throw new GatewayApiError(createErrorEnvelope('KB_HOST_UNREACHABLE', {
@@ -65,7 +87,7 @@ export async function gatewayApiFetch(
   };
 
   let response = await send(auth);
-  if (response.status === 401 && auth) {
+  if (response.status === 401 && auth && !hasExplicitAuth) {
     try {
       auth = await auth.refresh();
       response = await send(auth);

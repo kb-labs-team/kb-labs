@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import * as path from 'node:path';
 import { createErrorEnvelope, ErrorEnvelopeError, type ErrorEnvelope } from '@kb-labs/core-platform';
 
 export type SavedAuthFileFailure = 'invalid' | 'unreadable';
@@ -40,6 +42,21 @@ export async function readSavedAuthFile<T>(
   }
   if (!isValid(value)) {throw new SavedAuthFileError(displayPath, 'invalid');}
   return value;
+}
+
+/** Write JSON atomically with owner-only permissions (0o600). */
+export async function writeSavedAuthFile(absolutePath: string, data: unknown): Promise<void> {
+  const dir = path.dirname(absolutePath);
+  await fs.mkdir(dir, { recursive: true });
+  const tempPath = `${absolutePath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(tempPath, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    await fs.chmod(tempPath, 0o600);
+    await fs.rename(tempPath, absolutePath);
+  } catch (error) {
+    await fs.unlink(tempPath).catch(() => { /* ignore cleanup failure */ });
+    throw error;
+  }
 }
 
 function errorCode(error: unknown): string | undefined {

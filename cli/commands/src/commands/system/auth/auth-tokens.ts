@@ -13,11 +13,20 @@ function errorEnvelope(error: unknown): ErrorEnvelope | null {
 }
 
 type TokenFlags = {
+  'gateway-url': { type: 'string'; description: string };
   name: { type: 'string'; description: string };
   revoke: { type: 'string'; description: string };
   'expires-in-days': { type: 'string'; description: string };
   json: { type: 'boolean'; description: string };
 };
+
+function normalizeGatewayFlag(raw: string): string {
+  const url = new URL(raw);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`Invalid --gateway-url protocol: ${url.protocol}. Expected http: or https:.`);
+  }
+  return url.origin;
+}
 
 interface TokenRecord {
   tokenId: string;
@@ -34,8 +43,15 @@ export const authTokens = defineSystemCommand<TokenFlags, CommandResult & { toke
   description: 'List, create, or revoke your API tokens',
   longDescription: 'API tokens are personal credentials for agents and CI. Each token inherits your current account permissions. Set an optional expiry from 1 to 365 days.',
   category: 'auth',
-  examples: ['kb auth tokens', 'kb auth tokens --name "nightly CI"', 'kb auth tokens --name "nightly CI" --expires-in-days 90', 'kb auth tokens --revoke <token-id>'],
+  examples: [
+    'kb auth tokens',
+    'kb auth tokens --gateway-url https://hub.example.com',
+    'kb auth tokens --name "nightly CI"',
+    'kb auth tokens --gateway-url https://hub.example.com --name "nightly CI" --expires-in-days 90',
+    'kb auth tokens --revoke <token-id>',
+  ],
   flags: {
+    'gateway-url': { type: 'string', description: 'Target a specific Gateway or Registry origin instead of the active platform Gateway' },
     name: { type: 'string', description: 'Create a token with this name; its secret is shown once' },
     revoke: { type: 'string', description: 'Revoke one of your tokens by token ID' },
     'expires-in-days': { type: 'string', description: 'Expire this token after 1 to 365 days (default: never)' },
@@ -54,7 +70,9 @@ export const authTokens = defineSystemCommand<TokenFlags, CommandResult & { toke
       return fail(error instanceof Error ? error.message : String(error));
     };
     try {
-      const gateway = await resolveActiveGateway({ cwd: getContextCwd(ctx), env: process.env });
+      const gateway = flags['gateway-url']
+        ? { gatewayUrl: normalizeGatewayFlag(flags['gateway-url']) }
+        : await resolveActiveGateway({ cwd: getContextCwd(ctx), env: process.env });
       request = async (path, method = 'GET', body) => gatewayApiFetch(`${gateway.gatewayUrl}${path}`, {
         method,
         headers: body ? { 'Content-Type': 'application/json' } : {},

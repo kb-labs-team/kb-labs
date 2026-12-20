@@ -22,5 +22,8 @@
   },
   {
     "directory": "e2e/journey/fixtures/legacy-zod3-settings"
+  },
+  {
+    "directory": "e2e/journey/fixtures/cron-fixture"
   }
 ]

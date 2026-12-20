@@ -6,13 +6,13 @@
  * POST /api/auth/password/change with { currentPassword, newPassword }.
  * On success: shows confirmation message; user stays logged in
  * (other devices are signed out server-side by revoking their refresh families).
- *
- * All mutations use the shared authClient which injects CSRF headers automatically.
  */
 
 import * as React from 'react';
+import { UIAlert, UIButton, UIInputPassword, UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import { normalizeStudioFailure } from '@kb-labs/studio-federation';
 import { authClient } from '../auth/shared-client.js';
+import styles from './account-pages.module.css';
 
 export function ChangePasswordPage() {
   const [current, setCurrent] = React.useState('');
@@ -62,111 +62,88 @@ export function ChangePasswordPage() {
   };
 
   return (
-    <div style={{ maxWidth: '400px', margin: '2rem auto', padding: '0 1rem' }}>
-      <h1 style={{ fontSize: '1.5rem', fontWeight: 600, marginBottom: '1.5rem' }}>
-        Change Password
-      </h1>
+    <UIPage width="narrow">
+      <UIPageHeader
+        title="Change Password"
+        description="Update your password. Other active devices will be signed out."
+      />
 
-      {success && (
-        <p
-          role="status"
-          style={{
-            color: 'var(--color-success, #52c41a)',
-            marginBottom: '1rem',
-            fontSize: '0.9rem',
-          }}
-        >
-          Your password has been changed. Other devices have been signed out.
-        </p>
-      )}
-
-      <form
-        aria-label="change password form"
-        onSubmit={(e) => { void handleSubmit(e); }}
-        noValidate
-      >
-        {/* Current password */}
-        <div style={{ marginBottom: '1rem' }}>
-          <label htmlFor="pwd-current" style={{ display: 'block', marginBottom: '0.375rem', fontWeight: 500 }}>
-            Current password
-          </label>
-          <input
-            id="pwd-current"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={current}
-            onChange={(e) => setCurrent(e.target.value)}
-            style={inputStyle}
-          />
-        </div>
-
-        {/* New password */}
-        <div style={{ marginBottom: '1rem' }}>
-          <label htmlFor="pwd-new" style={{ display: 'block', marginBottom: '0.375rem', fontWeight: 500 }}>
-            New password
-          </label>
-          <input
-            id="pwd-new"
-            type="password"
-            autoComplete="new-password"
-            required
-            value={newPwd}
-            onChange={(e) => setNewPwd(e.target.value)}
-            style={inputStyle}
-          />
-        </div>
-
-        {/* Confirm new password */}
-        <div style={{ marginBottom: '1.25rem' }}>
-          <label htmlFor="pwd-confirm" style={{ display: 'block', marginBottom: '0.375rem', fontWeight: 500 }}>
-            Confirm new password
-          </label>
-          <input
-            id="pwd-confirm"
-            type="password"
-            autoComplete="new-password"
-            required
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            style={inputStyle}
-          />
-        </div>
-
-        {error && (
-          <p role="alert" style={{ color: 'var(--color-error, #ff4d4f)', marginBottom: '1rem', fontSize: '0.875rem' }}>
-            {error.message}
-            {error.hint && <><br />{error.hint}</>}
-          </p>
+      <div className={styles.accountForm}>
+        {success && (
+          <div role="status" className={styles.statusMessage}>
+            <UIAlert
+              variant="success"
+              showIcon
+              message="Your password has been changed. Other devices have been signed out."
+            />
+          </div>
         )}
 
-        <button
-          type="submit"
-          disabled={loading}
-          style={{
-            width: '100%',
-            padding: '0.7rem',
-            borderRadius: '6px',
-            background: loading ? '#aaa' : 'var(--color-primary, #667eea)',
-            color: '#fff',
-            fontWeight: 600,
-            fontSize: '0.95rem',
-            border: 'none',
-            cursor: loading ? 'not-allowed' : 'pointer',
-          }}
+        <form
+          aria-label="change password form"
+          onSubmit={(e) => { void handleSubmit(e); }}
+          noValidate
         >
-          {loading ? 'Changing…' : 'Change password'}
-        </button>
-      </form>
-    </div>
+          <div className={styles.field}>
+            <label htmlFor="pwd-current" className={styles.label}>
+              Current password
+            </label>
+            <UIInputPassword
+              id="pwd-current"
+              autoComplete="current-password"
+              required
+              value={current}
+              onChange={(e) => setCurrent(e.target.value)}
+            />
+          </div>
+
+          <div className={styles.field}>
+            <label htmlFor="pwd-new" className={styles.label}>
+              New password
+            </label>
+            <UIInputPassword
+              id="pwd-new"
+              autoComplete="new-password"
+              required
+              value={newPwd}
+              onChange={(e) => setNewPwd(e.target.value)}
+            />
+          </div>
+
+          <div className={styles.field}>
+            <label htmlFor="pwd-confirm" className={styles.label}>
+              Confirm new password
+            </label>
+            <UIInputPassword
+              id="pwd-confirm"
+              autoComplete="new-password"
+              required
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+            />
+          </div>
+
+          {error && (
+            <div className={styles.formError}>
+              <UIAlert
+                variant="error"
+                showIcon
+                message={error.message}
+                description={error.hint}
+              />
+            </div>
+          )}
+
+          <UIButton
+            htmlType="submit"
+            variant="primary"
+            loading={loading}
+            disabled={loading}
+          >
+            {loading ? 'Changing…' : 'Change password'}
+          </UIButton>
+        </form>
+      </div>
+    </UIPage>
   );
 }
-
-const inputStyle: React.CSSProperties = {
-  width: '100%',
-  padding: '0.6rem 0.75rem',
-  borderRadius: '6px',
-  border: '1px solid var(--border-primary, #d9d9d9)',
-  fontSize: '0.9rem',
-  boxSizing: 'border-box',
-};

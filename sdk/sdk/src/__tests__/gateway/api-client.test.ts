@@ -16,7 +16,12 @@ vi.mock('../../gateway/session.js', () => ({
 }));
 vi.mock('../../gateway/credentials.js', () => ({
   CredentialsManager: class {
-    async load() { return mocks.machine; }
+    async load(gatewayUrl?: string) {
+      if (!mocks.machine) { return null; }
+      if (!gatewayUrl) { return mocks.machine; }
+      return new URL(mocks.machine.gatewayUrl).origin === new URL(gatewayUrl).origin ? mocks.machine : null;
+    }
+    async list() { return mocks.machine ? [mocks.machine] : []; }
     async save() {}
     async clear() {}
   },
@@ -41,7 +46,7 @@ describe('gatewayApiFetch auth mapping', () => {
 
     await gatewayApiFetch('https://gateway.test/api');
 
-    expect(load).toHaveBeenCalledWith('either', undefined);
+    expect(load).toHaveBeenCalledWith('either', { gatewayUrl: 'https://gateway.test' });
   });
 
   it('maps a non-envelope 403 body to an honest Gateway protocol error', async () => {
@@ -201,6 +206,47 @@ describe('gatewayApiFetch auth mapping', () => {
     await gatewayApiFetch('https://old-gateway.test:4444/api', {}, { gatewayUrl: 'https://active-gateway.test:8443' });
 
     expect(fetch.mock.calls[0]?.[0]).toEqual(new URL('https://active-gateway.test:8443/api'));
+  });
+
+  // case: S-026.6, S-026.7
+  it('never rewrites request origin from a saved credential when target is omitted', async () => {
+    mocks.session = {
+      gatewayUrl: 'http://platform-a.test:4000',
+      accessToken: 'platform-a-token',
+      refreshToken: 'platform-a-refresh',
+      expiresAt: Date.now() + 600_000,
+    };
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(gatewayApiFetch('https://registry-b.test/api/v1/registry/packages/publish')).rejects.toMatchObject({
+      envelope: {
+        code: 'KB_AUTH_REQUIRED',
+        details: { gatewayUrl: 'https://registry-b.test' },
+      },
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  // case: S-216.6, S-026.6
+  it('preserves explicit caller Authorization header without loading or refreshing saved credentials', async () => {
+    mocks.session = {
+      gatewayUrl: 'http://platform-a.test:4000',
+      accessToken: 'platform-a-token',
+      refreshToken: 'platform-a-refresh',
+      expiresAt: 0,
+    };
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    vi.stubGlobal('fetch', fetch);
+
+    await gatewayApiFetch('https://registry-b.test/api/v1/registry/packages/publish', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer registry-b-api-token' },
+    });
+
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls[0]?.[0]).toEqual(new URL('https://registry-b.test/api/v1/registry/packages/publish'));
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer registry-b-api-token');
   });
 
   // case: S-041.9

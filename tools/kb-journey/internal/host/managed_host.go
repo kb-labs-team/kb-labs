@@ -1,0 +1,991 @@
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kb-labs/create/v2/contracts"
+	createhost "github.com/kb-labs/create/v2/host"
+	"github.com/kb-labs/create/v2/versionroot"
+
+	"github.com/kb-labs/kb-journey/internal/diag"
+	"github.com/kb-labs/kb-journey/internal/snapshot"
+)
+
+const (
+	// DefaultStopGrace bounds wait after SIGTERM before SIGKILL fallback.
+	DefaultStopGrace = 5 * time.Second
+
+	// DefaultManagedPortCount allocates distinct host and gateway ports by default.
+	DefaultManagedPortCount = 2
+
+	// hostLogResidueLimit bounds inline host.log excerpts included in boot errors.
+	hostLogResidueLimit = 4096
+
+	// killWaitTimeout bounds post-SIGKILL verification polling.
+	killWaitTimeout = 2 * time.Second
+)
+
+// Provision mode values recorded on ManagedHost.ProvisionMode.
+const (
+	ProvisionModeDirect       = "direct"
+	ProvisionModeCoW          = "cow"
+	ProvisionModeCoWRestore   = "cow-restore"
+	ProvisionModeCopyFallback = "copy-fallback"
+)
+
+// PortsRecord is written to ports.json inside a ManagedHost dossier.
+type PortsRecord struct {
+	Ports       []int  `json:"ports"`
+	HostPort    int    `json:"hostPort,omitempty"`
+	GatewayPort int    `json:"gatewayPort,omitempty"`
+	BaseURL     string `json:"baseUrl,omitempty"`
+	GatewayURL  string `json:"gatewayUrl,omitempty"`
+	HealthURL   string `json:"healthUrl,omitempty"`
+}
+
+// ManagedHostConfig configures an isolated, port-allocated, process-group
+// supervised host backed optionally by a CoW snapshot clone.
+type ManagedHostConfig struct {
+	// SnapshotDir optionally points to a base installed platform snapshot
+	// directory to clone into an isolated directory via internal/snapshot
+	// (CoW when supported, leaving SnapshotDir untouched).
+	SnapshotDir string
+
+	// PlatformRoot optionally sets the platform root directory.
+	// When SnapshotDir is set and PlatformRoot is empty, an isolated directory
+	// under WorkDir is created automatically.
+	PlatformRoot string
+
+	// WorkDir optionally specifies where host.log and managed temp state live.
+	// When empty, an isolated temp directory is created and removed by Cleanup.
+	WorkDir string
+
+	// DossierDir optionally specifies where host.log, ports.json, and
+	// env-redacted.json are written on failure or on Stop when
+	// WriteDossierOnStop is true.
+	DossierDir string
+
+	// WriteDossierOnStop writes the dossier even when teardown succeeds cleanly.
+	WriteDossierOnStop bool
+
+	// Command and Args specify the host executable to run. When Command is empty,
+	// Start attempts to load the HostSpec from PlatformRoot's active receipt.
+	Command string
+	Args    []string
+	CmdDir  string
+
+	// PortCount controls how many distinct loopback ports to allocate when Ports
+	// is empty. Defaults to DefaultManagedPortCount (2).
+	PortCount int
+
+	// Ports optionally provides pre-allocated distinct loopback TCP ports.
+	Ports []int
+
+	// Env overlays extra environment variables onto the isolated host env.
+	Env map[string]string
+
+	// ExtraPATH prepends directories to PATH in the isolated host env.
+	ExtraPATH []string
+
+	// HealthURL overrides the default readiness URL (BaseURL + "/health").
+	HealthURL string
+
+	// ReadyTimeout bounds health readiness polling. Defaults to DefaultReadyTimeout.
+	ReadyTimeout time.Duration
+
+	// PollInterval controls health probe cadence. Defaults to DefaultPollInterval.
+	PollInterval time.Duration
+
+	// StopGrace bounds wait after SIGTERM before falling back to SIGKILL.
+	StopGrace time.Duration
+
+	// HTTPClient optionally overrides the HTTP client used for health polling.
+	HTTPClient *http.Client
+
+	// KeepWorkDirOnFailure preserves an auto-created WorkDir when Start fails.
+	KeepWorkDirOnFailure bool
+}
+
+// ManagedHost owns an isolated platform root (optionally CoW-cloned from a
+// snapshot directory), ephemeral loopback ports, a supervised host process
+// group, streaming host.log capture, and redacted dossier output.
+type ManagedHost struct {
+	Ports         []int
+	BaseURL       string
+	GatewayURL    string
+	HealthURL     string
+	PlatformRoot  string
+	KBHome        string
+	XDGDataHome   string
+	KBBin         string
+	WorkDir       string
+	HostLogPath   string
+	ProvisionMode string
+
+	cfg        ManagedHostConfig
+	envMap     map[string]string
+	ownWorkDir bool
+
+	mu          sync.Mutex
+	cmd         *exec.Cmd
+	pid         int
+	pgid        int
+	logFile     *os.File
+	waitDone    chan error
+	exited      bool
+	exitErr     error
+	started     bool
+	stopped     bool
+	failed      bool
+	dossierPath string
+}
+
+// AllocatePorts allocates count distinct free loopback TCP ports on 127.0.0.1.
+// All probe listeners are kept open until the full set is reserved so the
+// kernel guarantees uniqueness, then closed cleanly before returning.
+func AllocatePorts(count int) ([]int, error) {
+	if count < 0 {
+		return nil, fmt.Errorf("port count must be non-negative, got %d", count)
+	}
+	if count == 0 {
+		return nil, nil
+	}
+	listeners := make([]net.Listener, 0, count)
+	ports := make([]int, 0, count)
+	defer func() {
+		for _, ln := range listeners {
+			_ = ln.Close()
+		}
+	}()
+	for i := 0; i < count; i++ {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, fmt.Errorf("allocate loopback port %d/%d: %w", i+1, count, err)
+		}
+		listeners = append(listeners, ln)
+		tcpAddr, ok := ln.Addr().(*net.TCPAddr)
+		if !ok || tcpAddr.Port <= 0 {
+			return nil, fmt.Errorf("unexpected listener address %v", ln.Addr())
+		}
+		ports = append(ports, tcpAddr.Port)
+	}
+	return ports, nil
+}
+
+// ProvisionManagedHost optionally clones cfg.SnapshotDir via internal/snapshot
+// (CoW when supported), allocates distinct loopback ports, resolves isolated
+// platform paths and env, and prepares host.log capture.
+func ProvisionManagedHost(ctx context.Context, cfg ManagedHostConfig) (*ManagedHost, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if cfg.ReadyTimeout <= 0 {
+		cfg.ReadyTimeout = DefaultReadyTimeout
+	}
+	if cfg.PollInterval <= 0 {
+		cfg.PollInterval = DefaultPollInterval
+	}
+	if cfg.StopGrace <= 0 {
+		cfg.StopGrace = DefaultStopGrace
+	}
+
+	var ports []int
+	if len(cfg.Ports) > 0 {
+		seen := make(map[int]bool, len(cfg.Ports))
+		ports = make([]int, len(cfg.Ports))
+		for i, p := range cfg.Ports {
+			if p <= 0 || p > 65535 {
+				return nil, fmt.Errorf("invalid port %d", p)
+			}
+			if seen[p] {
+				return nil, fmt.Errorf("duplicate port %d", p)
+			}
+			seen[p] = true
+			ports[i] = p
+		}
+	} else {
+		count := cfg.PortCount
+		if count <= 0 {
+			count = DefaultManagedPortCount
+		}
+		var err error
+		ports, err = AllocatePorts(count)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	workDir := strings.TrimSpace(cfg.WorkDir)
+	ownWorkDir := false
+	if workDir == "" {
+		tmp, err := os.MkdirTemp("", "kb-journey-host-*")
+		if err != nil {
+			return nil, fmt.Errorf("create managed host work dir: %w", err)
+		}
+		workDir = tmp
+		ownWorkDir = true
+	} else {
+		absWork, err := filepath.Abs(workDir)
+		if err != nil {
+			return nil, fmt.Errorf("resolve work dir: %w", err)
+		}
+		if err := os.MkdirAll(absWork, 0o750); err != nil {
+			return nil, fmt.Errorf("create work dir: %w", err)
+		}
+		workDir = absWork
+	}
+
+	cleanupOnErr := func() {
+		if ownWorkDir {
+			_ = os.RemoveAll(workDir)
+		}
+	}
+
+	provisionMode := ProvisionModeDirect
+	platformRoot := strings.TrimSpace(cfg.PlatformRoot)
+	snapDir := strings.TrimSpace(cfg.SnapshotDir)
+	if snapDir != "" {
+		absSnap, err := filepath.Abs(snapDir)
+		if err != nil {
+			cleanupOnErr()
+			return nil, fmt.Errorf("resolve snapshot dir: %w", err)
+		}
+		info, err := os.Stat(absSnap)
+		if err != nil {
+			cleanupOnErr()
+			return nil, fmt.Errorf("stat snapshot dir: %w", err)
+		}
+		if !info.IsDir() {
+			cleanupOnErr()
+			return nil, fmt.Errorf("snapshot path %q is not a directory", absSnap)
+		}
+		if platformRoot == "" {
+			platformRoot = filepath.Join(workDir, "platform")
+		} else {
+			absPlat, absErr := filepath.Abs(platformRoot)
+			if absErr != nil {
+				cleanupOnErr()
+				return nil, fmt.Errorf("resolve platform root: %w", absErr)
+			}
+			platformRoot = absPlat
+		}
+		manifestPath := filepath.Join(workDir, "snapshot-manifest.json")
+		mode, err := cloneSnapshotDir(ctx, absSnap, platformRoot, manifestPath)
+		if err != nil {
+			cleanupOnErr()
+			return nil, fmt.Errorf("clone snapshot %q: %w", absSnap, err)
+		}
+		provisionMode = mode
+	} else if platformRoot != "" {
+		absPlat, err := filepath.Abs(platformRoot)
+		if err != nil {
+			cleanupOnErr()
+			return nil, fmt.Errorf("resolve platform root: %w", err)
+		}
+		platformRoot = absPlat
+	} else {
+		platformRoot = filepath.Join(workDir, "platform")
+		if err := os.MkdirAll(platformRoot, 0o750); err != nil {
+			cleanupOnErr()
+			return nil, fmt.Errorf("create platform root: %w", err)
+		}
+	}
+
+	installRoot, kbHome, xdgDataHome, kbBin := resolvePlatformPaths(platformRoot)
+
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", ports[0])
+	gatewayURL := baseURL
+	if len(ports) >= 2 {
+		gatewayURL = fmt.Sprintf("http://127.0.0.1:%d", ports[1])
+	}
+	healthURL := strings.TrimSpace(cfg.HealthURL)
+	if healthURL == "" {
+		healthURL = baseURL + "/health"
+	}
+
+	envMap := buildManagedEnvMap(installRoot, platformRoot, kbHome, xdgDataHome, ports, baseURL, gatewayURL, cfg.ExtraPATH, cfg.Env)
+
+	return &ManagedHost{
+		Ports:         ports,
+		BaseURL:       baseURL,
+		GatewayURL:    gatewayURL,
+		HealthURL:     healthURL,
+		PlatformRoot:  platformRoot,
+		KBHome:        kbHome,
+		XDGDataHome:   xdgDataHome,
+		KBBin:         kbBin,
+		WorkDir:       workDir,
+		HostLogPath:   filepath.Join(workDir, "host.log"),
+		ProvisionMode: provisionMode,
+		cfg:           cfg,
+		envMap:        envMap,
+		ownWorkDir:    ownWorkDir,
+	}, nil
+}
+
+// EnvMap returns a copy of the isolated environment map for this host.
+func (h *ManagedHost) EnvMap() map[string]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]string, len(h.envMap))
+	for k, v := range h.envMap {
+		out[k] = v
+	}
+	return out
+}
+
+// IsolatedEnv returns sorted KEY=VALUE entries for launching subprocesses
+// against this managed host.
+func (h *ManagedHost) IsolatedEnv() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	keys := make([]string, 0, len(h.envMap))
+	for k := range h.envMap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+h.envMap[k])
+	}
+	return out
+}
+
+// PID returns the host leader PID once started (0 if not started).
+func (h *ManagedHost) PID() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.pid
+}
+
+// PGID returns the host process-group ID once started (0 if not started).
+func (h *ManagedHost) PGID() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.pgid
+}
+
+// DossierPath returns the path written by the most recent WriteDossier call.
+func (h *ManagedHost) DossierPath() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.dossierPath
+}
+
+// CanStart reports whether ManagedHost has an explicit command or an active
+// kb-create/v2 receipt declaring a HostSpec.
+func (h *ManagedHost) CanStart() bool {
+	if strings.TrimSpace(h.cfg.Command) != "" {
+		return true
+	}
+	layout, err := versionroot.ForPlatformPath(h.PlatformRoot)
+	if err != nil {
+		return false
+	}
+	_, err = createhost.LoadSpec(layout.PlatformRoot())
+	return err == nil
+}
+
+// Start launches the host command in its own process group, streams stdout and
+// stderr into HostLogPath, and polls HealthURL until HTTP 2xx or deadline.
+// On boot failure or early exit, the process group is torn down and a redacted
+// dossier (host.log, ports.json, env-redacted.json) is written automatically.
+func (h *ManagedHost) Start(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	h.mu.Lock()
+	if h.started {
+		h.mu.Unlock()
+		return errors.New("managed host has already been started")
+	}
+
+	command := strings.TrimSpace(h.cfg.Command)
+	args := append([]string(nil), h.cfg.Args...)
+	cmdDir := strings.TrimSpace(h.cfg.CmdDir)
+	healthURL := h.HealthURL
+	readyTimeout := h.cfg.ReadyTimeout
+
+	if command == "" {
+		layout, layoutErr := versionroot.ForPlatformPath(h.PlatformRoot)
+		if layoutErr != nil {
+			h.failed = true
+			h.mu.Unlock()
+			_, _ = h.WriteDossier("")
+			return fmt.Errorf("resolve platform layout for host start: %w", layoutErr)
+		}
+		spec, specErr := createhost.LoadSpec(layout.PlatformRoot())
+		if specErr != nil {
+			h.failed = true
+			h.mu.Unlock()
+			_, _ = h.WriteDossier("")
+			return fmt.Errorf("managed host has no command and no active host receipt in %q: %w", h.PlatformRoot, specErr)
+		}
+		command = spec.Command
+		args = append([]string(nil), spec.Args...)
+		if cmdDir == "" {
+			cmdDir = spec.WorkingDir
+		}
+		if h.cfg.HealthURL == "" && spec.HealthURL != "" {
+			healthURL = spec.HealthURL
+			h.HealthURL = healthURL
+		}
+		if h.cfg.ReadyTimeout == DefaultReadyTimeout && spec.ReadyTimeout > 0 {
+			readyTimeout = spec.ReadyTimeout
+		}
+		for k, v := range spec.Env {
+			if _, exists := h.envMap[k]; !exists {
+				h.envMap[k] = v
+			}
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Dir(h.HostLogPath), 0o750); err != nil {
+		h.failed = true
+		h.mu.Unlock()
+		_, _ = h.WriteDossier("")
+		return fmt.Errorf("create host log directory: %w", err)
+	}
+	logFile, err := os.OpenFile(h.HostLogPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		h.failed = true
+		h.mu.Unlock()
+		_, _ = h.WriteDossier("")
+		return fmt.Errorf("open host log: %w", err)
+	}
+
+	cmd := exec.Command(command, args...)
+	if cmdDir != "" {
+		cmd.Dir = cmdDir
+	} else {
+		cmd.Dir = h.PlatformRoot
+	}
+	cmd.Env = h.isolatedEnvLocked()
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	if err := setProcessGroup(cmd); err != nil {
+		_ = logFile.Close()
+		h.failed = true
+		h.mu.Unlock()
+		_, _ = h.WriteDossier("")
+		return fmt.Errorf("configure managed host process group %q: %w", command, err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		_ = logFile.Close()
+		h.failed = true
+		h.mu.Unlock()
+		_, _ = h.WriteDossier("")
+		return fmt.Errorf("start managed host %q: %w", command, err)
+	}
+
+	waitDone := make(chan error, 1)
+	pid := cmd.Process.Pid
+	pgid := getProcessGroupID(pid)
+	h.cmd = cmd
+	h.pid = pid
+	h.pgid = pgid
+	h.logFile = logFile
+	h.waitDone = waitDone
+	h.started = true
+	h.stopped = false
+	h.mu.Unlock()
+
+	go func() {
+		err := cmd.Wait()
+		h.mu.Lock()
+		h.exited = true
+		h.exitErr = err
+		h.mu.Unlock()
+		waitDone <- err
+		close(waitDone)
+	}()
+
+	healthCtx, cancelHealth := context.WithTimeout(ctx, readyTimeout)
+	defer cancelHealth()
+	healthDone := make(chan error, 1)
+	go func() {
+		healthDone <- WaitHealthy(healthCtx, healthURL, readyTimeout, h.cfg.PollInterval, h.cfg.HTTPClient)
+	}()
+
+	select {
+	case err := <-healthDone:
+		if err == nil {
+			return nil
+		}
+		h.markFailed()
+		stopCtx, cancelStop := context.WithTimeout(context.Background(), h.cfg.StopGrace+killWaitTimeout+time.Second)
+		defer cancelStop()
+		stopErr := h.Stop(stopCtx)
+		dossierDir := h.DossierPath()
+		if dossierDir == "" {
+			dossierDir, _ = h.WriteDossier("")
+		}
+		tail := readLogTail(h.HostLogPath, hostLogResidueLimit)
+		if tail != "" {
+			tail = diag.RedactText(tail, h.EnvMap())
+			return errors.Join(fmt.Errorf("managed host failed readiness at %s (dossier=%s): %w\n%s", healthURL, dossierDir, err, tail), stopErr)
+		}
+		return errors.Join(fmt.Errorf("managed host failed readiness at %s (dossier=%s): %w", healthURL, dossierDir, err), stopErr)
+
+	case waitErr := <-waitDone:
+		cancelHealth()
+		<-healthDone
+		h.markFailed()
+		stopCtx, cancelStop := context.WithTimeout(context.Background(), h.cfg.StopGrace+killWaitTimeout+time.Second)
+		defer cancelStop()
+		stopErr := h.Stop(stopCtx)
+		dossierDir := h.DossierPath()
+		if dossierDir == "" {
+			dossierDir, _ = h.WriteDossier("")
+		}
+		tail := readLogTail(h.HostLogPath, hostLogResidueLimit)
+		if tail != "" {
+			tail = diag.RedactText(tail, h.EnvMap())
+			return errors.Join(fmt.Errorf("managed host exited before becoming healthy at %s (exit=%v, dossier=%s)\n%s", healthURL, waitErr, dossierDir, tail), stopErr)
+		}
+		return errors.Join(fmt.Errorf("managed host exited before becoming healthy at %s (exit=%v, dossier=%s)", healthURL, waitErr, dossierDir), stopErr)
+	}
+}
+
+// Stop terminates the entire host process group (SIGTERM -> StopGrace -> SIGKILL
+// fallback) and verifies no processes remain in the group. Safe to call
+// multiple times or when the host was never started.
+func (h *ManagedHost) Stop(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	h.mu.Lock()
+	if !h.started || h.stopped {
+		writeDossier := h.cfg.WriteDossierOnStop || h.failed
+		dossierExists := h.dossierPath != ""
+		h.mu.Unlock()
+		if writeDossier && !dossierExists && h.cfg.DossierDir != "" {
+			_, err := h.WriteDossier("")
+			return err
+		}
+		return nil
+	}
+	cmd := h.cmd
+	pgid := h.pgid
+	logFile := h.logFile
+	grace := h.cfg.StopGrace
+	alreadyExited := h.exited
+	h.stopped = true
+	h.logFile = nil
+	h.mu.Unlock()
+
+	var errs []error
+	if err := terminateProcessGroup(cmd, pgid); err != nil {
+		errs = append(errs, fmt.Errorf("send SIGTERM to process group %d: %w", pgid, err))
+	}
+
+	deadline := time.Now().Add(grace)
+	leaderGone := alreadyExited
+	groupGone := !processGroupAlive(pgid)
+	for !leaderGone || !groupGone {
+		if !leaderGone {
+			h.mu.Lock()
+			leaderGone = h.exited
+			h.mu.Unlock()
+		}
+		if !groupGone {
+			groupGone = !processGroupAlive(pgid)
+		}
+		if leaderGone && groupGone {
+			break
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	if !leaderGone || !groupGone {
+		if err := killProcessGroup(cmd, pgid); err != nil {
+			errs = append(errs, fmt.Errorf("send SIGKILL to process group %d: %w", pgid, err))
+		}
+		killDeadline := time.Now().Add(killWaitTimeout)
+		for (!leaderGone || !groupGone) && time.Now().Before(killDeadline) {
+			if !leaderGone {
+				h.mu.Lock()
+				leaderGone = h.exited
+				h.mu.Unlock()
+			}
+			if !groupGone {
+				groupGone = !processGroupAlive(pgid)
+			}
+			if leaderGone && groupGone {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if !groupGone {
+			errs = append(errs, fmt.Errorf("process group %d still has live processes after SIGKILL", pgid))
+		}
+	}
+
+	if logFile != nil {
+		_ = logFile.Sync()
+		_ = logFile.Close()
+	}
+
+	h.mu.Lock()
+	shouldWriteDossier := h.cfg.WriteDossierOnStop || h.failed
+	h.mu.Unlock()
+	if shouldWriteDossier {
+		if _, err := h.WriteDossier(""); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// WriteDossier writes host.log (redacted copy when destination differs),
+// ports.json, and env-redacted.json into dir (defaulting to cfg.DossierDir or
+// WorkDir).
+func (h *ManagedHost) WriteDossier(dir string) (string, error) {
+	target := strings.TrimSpace(dir)
+	if target == "" {
+		target = strings.TrimSpace(h.cfg.DossierDir)
+	}
+	if target == "" {
+		target = h.WorkDir
+	}
+	if target == "" {
+		return "", errors.New("dossier directory is empty")
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(absTarget, 0o750); err != nil {
+		return "", fmt.Errorf("create dossier dir: %w", err)
+	}
+
+	envMap := h.EnvMap()
+	if h.HostLogPath != "" {
+		dstLog := filepath.Join(absTarget, "host.log")
+		if raw, readErr := os.ReadFile(h.HostLogPath); readErr == nil {
+			redacted := diag.RedactText(string(raw), envMap)
+			if err := writeHostFileAtomic(dstLog, []byte(redacted), 0o600); err != nil {
+				return "", fmt.Errorf("write dossier host.log: %w", err)
+			}
+		} else if filepath.Clean(h.HostLogPath) != filepath.Clean(dstLog) && os.IsNotExist(readErr) {
+			if err := writeHostFileAtomic(dstLog, nil, 0o600); err != nil {
+				return "", fmt.Errorf("write empty dossier host.log: %w", err)
+			}
+		}
+	}
+
+	portsRec := PortsRecord{
+		Ports:      append([]int(nil), h.Ports...),
+		BaseURL:    h.BaseURL,
+		GatewayURL: h.GatewayURL,
+		HealthURL:  h.HealthURL,
+	}
+	if len(h.Ports) >= 1 {
+		portsRec.HostPort = h.Ports[0]
+	}
+	if len(h.Ports) >= 2 {
+		portsRec.GatewayPort = h.Ports[1]
+	}
+	portsBytes, err := json.MarshalIndent(portsRec, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("marshal ports.json: %w", err)
+	}
+	if err := writeHostFileAtomic(filepath.Join(absTarget, "ports.json"), append(portsBytes, '\n'), 0o600); err != nil {
+		return "", fmt.Errorf("write dossier ports.json: %w", err)
+	}
+
+	redactedEnv := RedactEnv(envMap)
+	envBytes, err := json.MarshalIndent(redactedEnv, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("marshal env-redacted.json: %w", err)
+	}
+	if err := writeHostFileAtomic(filepath.Join(absTarget, "env-redacted.json"), append(envBytes, '\n'), 0o600); err != nil {
+		return "", fmt.Errorf("write dossier env-redacted.json: %w", err)
+	}
+
+	h.mu.Lock()
+	h.dossierPath = absTarget
+	h.mu.Unlock()
+	return absTarget, nil
+}
+
+// Cleanup removes the auto-created temporary WorkDir (and cloned platform dir
+// inside it), unless Start failed and KeepWorkDirOnFailure is enabled.
+func (h *ManagedHost) Cleanup() error {
+	h.mu.Lock()
+	keep := h.failed && h.cfg.KeepWorkDirOnFailure
+	own := h.ownWorkDir
+	workDir := h.WorkDir
+	h.mu.Unlock()
+	if keep || !own || workDir == "" {
+		return nil
+	}
+	return os.RemoveAll(workDir)
+}
+
+// Close stops the host process group and removes any owned temporary directory.
+func (h *ManagedHost) Close(ctx context.Context) error {
+	return errors.Join(h.Stop(ctx), h.Cleanup())
+}
+
+func (h *ManagedHost) markFailed() {
+	h.mu.Lock()
+	h.failed = true
+	h.mu.Unlock()
+}
+
+func (h *ManagedHost) isolatedEnvLocked() []string {
+	keys := make([]string, 0, len(h.envMap))
+	for k := range h.envMap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+h.envMap[k])
+	}
+	return out
+}
+
+// RedactEnv returns a copy of env with secret-like keys replaced by
+// diag.Redacted and remaining values passed through diag.RedactText.
+func RedactEnv(env map[string]string) map[string]string {
+	out := make(map[string]string, len(env))
+	for k, v := range env {
+		if isSecretEnvKey(k) {
+			out[k] = diag.Redacted
+			continue
+		}
+		out[k] = diag.RedactText(v, env)
+	}
+	return out
+}
+
+func isSecretEnvKey(key string) bool {
+	if diag.IsSecretKey(key) {
+		return true
+	}
+	upper := strings.ToUpper(key)
+	for _, part := range []string{"PASSWD", "APIKEY", "PRIVATEKEY", "ACCESS_KEY", "CREDENTIAL", "AUTHORIZATION", "COOKIE"} {
+		if strings.Contains(upper, part) {
+			return true
+		}
+	}
+	return false
+}
+
+func resolvePlatformPaths(platformRoot string) (installRoot, kbHome, xdgDataHome, kbBin string) {
+	installRoot = platformRoot
+	if layout, err := versionroot.ForPlatformPath(platformRoot); err == nil {
+		installRoot = layout.InstallRoot()
+		kbHome = contracts.KBHomeDirectory(installRoot)
+		xdgDataHome = filepath.Join(layout.SharedStateDir(), "xdg-data")
+	} else {
+		kbHome = filepath.Join(platformRoot, "state", "kb-home")
+		xdgDataHome = filepath.Join(platformRoot, "state", "xdg-data")
+	}
+	primaryBin := filepath.Join(installRoot, "current", ".kb", "v2", "bin", "kb")
+	altBin := filepath.Join(platformRoot, "bin", "kb")
+	if _, err := os.Stat(primaryBin); err == nil {
+		kbBin = primaryBin
+	} else if _, err := os.Stat(altBin); err == nil {
+		kbBin = altBin
+	} else {
+		kbBin = primaryBin
+	}
+	return installRoot, kbHome, xdgDataHome, kbBin
+}
+
+func buildManagedEnvMap(
+	installRoot, platformRoot, kbHome, xdgDataHome string,
+	ports []int,
+	baseURL, gatewayURL string,
+	extraPATH []string,
+	overlay map[string]string,
+) map[string]string {
+	env := make(map[string]string)
+	for _, key := range []string{"HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "TERM", "SYSTEMROOT"} {
+		if v, ok := os.LookupEnv(key); ok {
+			env[key] = v
+		}
+	}
+	env[contracts.KBHomeEnv] = kbHome
+	env["XDG_DATA_HOME"] = xdgDataHome
+	env["KB_PLATFORM_ROOT"] = platformRoot
+	env["KB_BASE_URL"] = baseURL
+	env["KB_GATEWAY_URL"] = gatewayURL
+	if len(ports) >= 1 {
+		hostPort := strconv.Itoa(ports[0])
+		env["KB_HOST_PORT"] = hostPort
+		env["PORT"] = hostPort
+	}
+	if len(ports) >= 2 {
+		env["KB_GATEWAY_PORT"] = strconv.Itoa(ports[1])
+	}
+
+	pathParts := make([]string, 0, len(extraPATH)+2)
+	for _, p := range extraPATH {
+		if strings.TrimSpace(p) != "" {
+			pathParts = append(pathParts, p)
+		}
+	}
+	pathParts = append(pathParts, filepath.Join(installRoot, "current", ".kb", "v2", "bin"))
+	if sysPath := os.Getenv("PATH"); sysPath != "" {
+		pathParts = append(pathParts, sysPath)
+	}
+	env["PATH"] = strings.Join(pathParts, string(os.PathListSeparator))
+
+	for k, v := range overlay {
+		env[k] = v
+	}
+	return env
+}
+
+func cloneSnapshotDir(ctx context.Context, srcDir, dstDir, manifestPath string) (string, error) {
+	siblingManifest := srcDir + ".manifest.json"
+	if m, err := snapshot.ReadManifest(siblingManifest); err == nil && m.Format == snapshot.FormatCoW {
+		if _, err := snapshot.RestoreCoW(ctx, srcDir, siblingManifest, dstDir, snapshot.Options{}); err == nil {
+			return ProvisionModeCoWRestore, nil
+		} else if !errors.Is(err, snapshot.ErrCoWUnsupported) {
+			return "", err
+		}
+	} else {
+		if _, err := snapshot.CreateCoW(ctx, srcDir, dstDir, manifestPath, snapshot.Options{FallbackToTarZst: false}); err == nil {
+			return ProvisionModeCoW, nil
+		} else if !errors.Is(err, snapshot.ErrCoWUnsupported) {
+			return "", err
+		}
+	}
+	if err := copyDirStrippingVolatile(srcDir, dstDir); err != nil {
+		return "", err
+	}
+	return ProvisionModeCopyFallback, nil
+}
+
+func copyDirStrippingVolatile(srcDir, dstDir string) error {
+	if err := os.MkdirAll(dstDir, 0o750); err != nil {
+		return err
+	}
+	return filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(srcDir, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(rel)
+		if snapshot.ShouldStrip(relSlash, info.Mode()) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		target := filepath.Join(dstDir, rel)
+		switch {
+		case info.IsDir():
+			return os.MkdirAll(target, info.Mode().Perm()|0o700)
+		case info.Mode()&os.ModeSymlink != 0:
+			linkTarget, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+				return err
+			}
+			return os.Symlink(linkTarget, target)
+		case info.Mode().IsRegular():
+			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+				return err
+			}
+			in, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			defer in.Close()
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(out, in); err != nil {
+				_ = out.Close()
+				return err
+			}
+			return out.Close()
+		default:
+			return nil
+		}
+	})
+}
+
+func readLogTail(path string, maxBytes int64) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return ""
+	}
+	if info.Size() > maxBytes {
+		if _, err := f.Seek(info.Size()-maxBytes, io.SeekStart); err != nil {
+			return ""
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func writeHostFileAtomic(path string, data []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}

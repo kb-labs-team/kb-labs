@@ -63,7 +63,10 @@ type recoveryRuntimeInput struct {
 }
 
 func executeUninstall(ctx context.Context, input uninstallCommandInput) (recoveryCommandResult, *diag.Diag) {
-	root := input.PlatformRoot
+	root, resolveDiag := resolvePlatformRoot(input.PlatformRoot, input.Executable)
+	if resolveDiag != nil {
+		return recoveryCommandResult{}, resolveDiag
+	}
 	if root == "" {
 		return recoveryCommandResult{}, contracts.NewDiag(contracts.CodeInputRequired, "--platform-root is required", "pass the V2 platform root that owns the active receipt", nil)
 	}
@@ -161,7 +164,10 @@ func executeUninstall(ctx context.Context, input uninstallCommandInput) (recover
 }
 
 func executeRollback(ctx context.Context, input rollbackCommandInput) (recoveryCommandResult, *diag.Diag) {
-	root := input.PlatformRoot
+	root, resolveDiag := resolvePlatformRoot(input.PlatformRoot, input.Executable)
+	if resolveDiag != nil {
+		return recoveryCommandResult{}, resolveDiag
+	}
 	if root == "" {
 		return recoveryCommandResult{}, contracts.NewDiag(contracts.CodeInputRequired, "--platform-root is required", "pass the V2 platform root that owns the active receipt", nil)
 	}

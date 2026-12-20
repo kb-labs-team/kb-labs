@@ -1,0 +1,302 @@
+import { createServer, type Server } from 'node:http';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { deriveProjectId, resolveRuntimeStatePath, type PluginContextV3 } from '@kb-labs/sdk';
+import { ProjectMcpService } from '../../src/mcp/project-service.js';
+import { resolveBuiltinMcpEndpoint } from '../../src/mcp/builtin-endpoint.js';
+import { createToolRegistry } from '../../src/tools/index.js';
+import { ToolManager } from '../../src/core/tools/tool-manager.js';
+import { ToolCatalog } from '../../src/core/tools/tool-catalog.js';
+import { authorizeTool } from '../../src/core/tools/tool-authority.js';
+import {
+  approveMcpProposalHandler,
+  declineMcpProposalHandler,
+  mcpProposalsHandler,
+  mcpServersHandler,
+  removeMcpServerHandler,
+  saveMcpServerHandler,
+  testMcpServerHandler,
+} from '../../src/rest/handlers/project-settings-handler.js';
+
+const roots: string[] = [];
+const servers: Server[] = [];
+const previousHome = process.env.KB_HOME;
+
+afterEach(async () => {
+  if (previousHome === undefined) { delete process.env.KB_HOME; }
+  else { process.env.KB_HOME = previousHome; }
+  while (servers.length > 0) {
+    const srv = servers.pop()!;
+    srv.closeAllConnections();
+    await new Promise<void>(resolve => srv.close(() => resolve()));
+  }
+  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
+});
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), 'agent-mcp-http-'));
+  roots.push(root);
+  process.env.KB_HOME = join(root, 'home');
+  const projectRoot = join(root, 'project');
+  await mkdir(projectRoot);
+  return {
+    root,
+    projectRoot,
+    ctx: { cwd: projectRoot } as PluginContextV3,
+    service: new ProjectMcpService(projectRoot),
+  };
+}
+
+async function startHttpMcpServer(toolNames: string[]) {
+  const calls: Array<{ name: string; args: unknown }> = [];
+  const server = createServer(async (req, res) => {
+    if (req.method !== 'POST') {
+      res.writeHead(405).end();
+      return;
+    }
+    let body = '';
+    for await (const chunk of req) { body += String(chunk); }
+    const request = JSON.parse(body) as {
+      id?: number;
+      method: string;
+      params?: { protocolVersion?: string; name?: string; arguments?: Record<string, unknown> };
+    };
+    if (request.id === undefined) {
+      res.writeHead(202).end();
+      return;
+    }
+    let result: unknown;
+    if (request.method === 'initialize') {
+      result = {
+        protocolVersion: request.params?.protocolVersion ?? '2024-11-05',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'http-fixture', version: '1.0.0' },
+      };
+    } else if (request.method === 'tools/list') {
+      result = {
+        tools: toolNames.map(name => ({
+          name,
+          description: `Catalog description for ${name}`,
+          inputSchema: {
+            type: 'object',
+            properties: { target: { type: 'string' } },
+            additionalProperties: false,
+          },
+        })),
+      };
+    } else if (request.method === 'tools/call') {
+      const name = request.params?.name ?? '';
+      calls.push({ name, args: request.params?.arguments });
+      result = { content: [{ type: 'text', text: `called:${name}:${String(request.params?.arguments?.target ?? '')}` }] };
+    } else {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' }).end(
+      JSON.stringify({ jsonrpc: '2.0', id: request.id, result }),
+    );
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  servers.push(server);
+  const address = server.address();
+  if (!address || typeof address === 'string') { throw new Error('Failed to bind HTTP MCP fixture'); }
+  return {
+    port: address.port,
+    url: `http://127.0.0.1:${address.port}/mcp`,
+    calls,
+  };
+}
+
+describe('MCP settings REST handlers & HTTP large catalog (S-374.6, S-374.9)', () => {
+  // case: S-374.6
+  it('handles >32-tool HTTP catalogs with bounded search, no execution on search, allowlist enforcement, and small direct catalogs', async () => {
+    const { projectRoot, ctx, service } = await fixture();
+    const largeNames = Array.from({ length: 40 }, (_, i) => `workflow__runs_op_${i}`);
+    const smallNames = ['alpha_read', 'beta_list'];
+    const large = await startHttpMcpServer(largeNames);
+    const small = await startHttpMcpServer(smallNames);
+
+    const largeConfig = {
+      id: 'large-http',
+      name: 'Large HTTP MCP',
+      transport: 'http' as const,
+      url: large.url,
+      enabled: true,
+      allowedTools: largeNames.slice(0, 39),
+    };
+    const smallConfig = {
+      id: 'small-http',
+      name: 'Small HTTP MCP',
+      transport: 'http' as const,
+      url: small.url,
+      enabled: true,
+      allowedTools: smallNames,
+    };
+
+    // Save via real REST handlers and inspect via real test handler.
+    await saveMcpServerHandler.execute(ctx, { body: { config: largeConfig } });
+    await saveMcpServerHandler.execute(ctx, { body: { config: smallConfig } });
+    const tested = await testMcpServerHandler.execute(ctx, { body: { id: largeConfig.id } });
+    expect(tested.discovery.tools).toHaveLength(40);
+
+    // Management tools show counts without dumping all 40 tool names.
+    const registry = createToolRegistry({ workingDir: projectRoot, sessionId: 'http-session', mcp: service });
+    for (const [tool, input] of [
+      ['mcp_list', {}],
+      ['mcp_test', { id: largeConfig.id }],
+      ['mcp_tools', { id: largeConfig.id }],
+    ] as const) {
+      const res = await registry.execute(tool, input);
+      expect(res.success).toBe(true);
+      expect(res.output).not.toContain('workflow__runs_op_15');
+      expect(res.output).toContain('39');
+    }
+
+    const packs = await service.activePacks();
+    try {
+      const manager = new ToolManager();
+      packs.forEach(pack => manager.register(pack));
+      await manager.initializeAll();
+
+      // Large catalog exposes search+call only; small catalog remains directly available.
+      const largeSearchTool = manager.getTools().find(t => t.mcpServerId === largeConfig.id && t.mcpOperation === 'search')?.definition.function.name;
+      const largeCallTool = manager.getTools().find(t => t.mcpServerId === largeConfig.id && t.mcpOperation === 'call')?.definition.function.name;
+      expect(largeSearchTool).toBeTruthy();
+      expect(largeCallTool).toBeTruthy();
+      const names = manager.getToolNames();
+      expect(names).toEqual(expect.arrayContaining([
+        largeSearchTool!,
+        largeCallTool!,
+        'alpha_read',
+        'beta_list',
+      ]));
+      expect(names).not.toContain(largeNames[0]);
+
+      // Search by name and by description returns schema without invoking the remote tool.
+      const catalog = new ToolCatalog(manager.getTools());
+      expect(catalog.search(largeNames[12]!).tools).toMatchObject([
+        { name: largeNames[12], via: largeSearchTool },
+      ]);
+      expect(catalog.search(largeNames[39]!).totalMatches).toBe(0);
+
+      const searchRes = await manager.execute(largeSearchTool!, { query: 'Catalog description for workflow__runs_op_7' });
+      expect(searchRes.success).toBe(true);
+      expect(JSON.parse(searchRes.output ?? '')).toMatchObject({
+        tools: [{
+          name: 'workflow__runs_op_7',
+          inputSchema: { properties: { target: { type: 'string' } }, additionalProperties: false },
+        }],
+      });
+      expect(large.calls).toHaveLength(0);
+
+      // Approved tool executes; unapproved and unknown fail; policy still applies.
+      const okCall = await manager.execute(largeCallTool!, { name: largeNames[7], arguments: { target: 'r1' } });
+      expect(okCall).toMatchObject({ success: true, output: 'called:workflow__runs_op_7:r1' });
+      expect(await manager.execute(largeCallTool!, { name: largeNames[39], arguments: {} })).toMatchObject({ success: false });
+      expect(await manager.execute(largeCallTool!, { name: 'does_not_exist', arguments: {} })).toMatchObject({ success: false });
+      expect(large.calls).toHaveLength(1);
+
+      expect((await authorizeTool({ name: largeNames[7]!, readOnly: false, capability: 'mcp', withinGrantedScope: true, input: {} }, 'ask')).allowed).toBe(false);
+      expect((await authorizeTool({ name: largeNames[7]!, readOnly: false, capability: 'mcp', withinGrantedScope: true, input: {} }, 'full')).allowed).toBe(true);
+    } finally {
+      await Promise.all(packs.map(pack => pack.dispose()));
+    }
+  });
+
+  // case: S-374.9
+  it('never auto-creates kb-labs on read, requires explicit proposal approval, rejects inline secrets, and recovers stale loopback ports', async () => {
+    const { projectRoot, ctx, service } = await fixture();
+    const projectId = deriveProjectId(await realpath(projectRoot));
+
+    // Listing settings never writes state or silently enables kb-labs.
+    const initial = await mcpServersHandler.execute(ctx, {});
+    expect(initial.servers).toEqual([]);
+    expect(existsSync(resolveRuntimeStatePath(projectRoot, ['agents', 'mcp-servers.json']))).toBe(false);
+
+    // Inline secrets and embedded URL credentials are rejected before persisting.
+    await expect(saveMcpServerHandler.execute(ctx, {
+      body: {
+        config: {
+          id: 'kb-labs',
+          name: 'KB Labs',
+          transport: 'http',
+          url: `http://127.0.0.1:4025/api/v1/projects/${projectId}/mcp`,
+          headerRefs: { Authorization: 'Bearer raw-secret-token' },
+          enabled: true,
+          allowedTools: [],
+        },
+      },
+    })).rejects.toThrow();
+    await expect(saveMcpServerHandler.execute(ctx, {
+      body: {
+        config: {
+          id: 'kb-labs',
+          name: 'KB Labs',
+          transport: 'http',
+          url: `http://user:pass@127.0.0.1:4025/api/v1/projects/${projectId}/mcp`,
+          enabled: true,
+          allowedTools: [],
+        },
+      },
+    })).rejects.toThrow();
+    expect((await mcpServersHandler.execute(ctx, {})).servers).toEqual([]);
+
+    // Built-in endpoint recovery rewrites only credential-free canonical loopback kb-labs endpoints.
+    const staleBuiltin = {
+      id: 'kb-labs',
+      url: `http://127.0.0.1:4099/api/v1/projects/${projectId}/mcp`,
+    };
+    expect(resolveBuiltinMcpEndpoint(staleBuiltin, projectId, 'http://127.0.0.1:4025')).toBe(
+      `http://127.0.0.1:4025/api/v1/projects/${projectId}/mcp`,
+    );
+    expect(resolveBuiltinMcpEndpoint({ ...staleBuiltin, id: 'custom-server' }, projectId, 'http://127.0.0.1:4025')).toBe(
+      staleBuiltin.url,
+    );
+    expect(resolveBuiltinMcpEndpoint({ ...staleBuiltin, headerRefs: { Authorization: '${KB_MCP_TOKEN}' } }, projectId, 'http://127.0.0.1:4025')).toBe(
+      staleBuiltin.url,
+    );
+
+    // Explicit proposal flow: decline leaves nothing saved; approve persists without secrets.
+    const declined = await service.propose('add', 'kb-labs', {
+      id: 'kb-labs',
+      name: 'KB Labs',
+      transport: 'http',
+      url: `http://127.0.0.1:4025/api/v1/projects/${projectId}/mcp`,
+      enabled: true,
+      allowedTools: [],
+    }, 'session-1');
+    await declineMcpProposalHandler.execute(ctx, { params: { id: declined.id } });
+    expect((await mcpServersHandler.execute(ctx, {})).servers).toEqual([]);
+
+    const approved = await service.propose('add', 'kb-labs', {
+      id: 'kb-labs',
+      name: 'KB Labs',
+      transport: 'http',
+      url: `http://127.0.0.1:4025/api/v1/projects/${projectId}/mcp`,
+      enabled: true,
+      allowedTools: [],
+    }, 'session-1');
+    await approveMcpProposalHandler.execute(ctx, { params: { id: approved.id } });
+    const listed = await mcpServersHandler.execute(ctx, {});
+    expect(listed.servers).toEqual([{
+      id: 'kb-labs',
+      name: 'KB Labs',
+      transport: 'http',
+      url: `http://127.0.0.1:4025/api/v1/projects/${projectId}/mcp`,
+      enabled: true,
+      allowedTools: [],
+    }]);
+    expect(JSON.stringify(listed)).not.toMatch(/raw-secret-token|Authorization|Bearer|password/i);
+
+    const proposals = await mcpProposalsHandler.execute(ctx, {});
+    expect(proposals.proposals.map(p => p.status)).toEqual(['declined', 'approved']);
+
+    await removeMcpServerHandler.execute(ctx, { params: { id: 'kb-labs' } });
+    expect((await mcpServersHandler.execute(ctx, {})).servers).toEqual([]);
+  });
+});

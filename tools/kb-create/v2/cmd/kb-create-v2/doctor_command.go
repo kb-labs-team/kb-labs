@@ -47,15 +47,16 @@ type doctorCommandInput struct {
 
 func executeDoctor(_ context.Context, input doctorCommandInput) (doctorOperationResult, *diag.Diag) {
 	in := input
-	root := in.PlatformRoot
-	if root == "" {
-		root = defaultPlatformRoot()
+	root, resolveDiag := resolvePlatformRoot(in.PlatformRoot, in.Executable)
+	if resolveDiag != nil {
+		return nil, resolveDiag
 	}
+	in.PlatformRoot = root
 	if _, err := (secrets.Store{PlatformRoot: root}).BootstrapCompleted(); err != nil {
 		return nil, asDiag(err)
 	}
 	if in.Recover.Enabled {
-		return executeRecover(input)
+		return executeRecover(in)
 	}
 	layout, layoutErr := versionroot.ForPlatformPath(root)
 	if layoutErr != nil {

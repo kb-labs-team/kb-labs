@@ -25,6 +25,16 @@ type doctorRecoveryResult struct {
 func (doctorRecoveryResult) doctorOperationResult() {}
 
 func executeRecover(inv doctorCommandInput) (doctorRecoveryResult, *diag.Diag) {
+	root, resolveDiag := resolvePlatformRoot(inv.PlatformRoot, inv.Executable)
+	if resolveDiag != nil {
+		return doctorRecoveryResult{}, resolveDiag
+	}
+	inv.PlatformRoot = root
+	if strings.TrimSpace(inv.Recover.Email) == "" {
+		if email := resolveBootstrapAdminEmail(inv.PlatformRoot); email != "" {
+			inv.Recover.Email = email
+		}
+	}
 	command := hostCommand{PlatformRoot: inv.PlatformRoot, Foreground: inv.Foreground, Executable: inv.Executable, Version: buildVersion}
 	runner, state, failure := command.setup("recover")
 	if failure != nil {

@@ -28,6 +28,7 @@ describe('marketplace:yank', () => {
     expect(mockedPost).toHaveBeenCalledWith(
       '/packages/kirill/my-plugin/1.0.0/yank',
       expect.any(Object),
+      expect.objectContaining({ cwd: ctx.cwd }),
     );
     expect(captured.success[0]?.message).toContain('1.0.0');
     expect(captured.success[0]?.message).toContain('yanked');
@@ -44,6 +45,7 @@ describe('marketplace:yank', () => {
     expect(mockedPost).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({ reason: 'security fix' }),
+      expect.objectContaining({ cwd: ctx.cwd }),
     );
   });
 

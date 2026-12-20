@@ -4,7 +4,8 @@
   "type": "module",
   "main": "./dist/index.js",
   "bin": {
-    "gateway-app": "./dist/bin.js"
+    "gateway-app": "./dist/bin.js",
+    "kb-gateway-recover": "./dist/recover-bin.js"
   },
   "files": [
     "dist",

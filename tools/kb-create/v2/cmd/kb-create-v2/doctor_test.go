@@ -190,6 +190,9 @@ func TestDoctorNamesAnotherValidatedShimOwnerAndRequiresExplicitSwitch(t *testin
 }
 
 func TestDoctorHandlerReturnsTypedFindingsAndNextAction(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv(platformRootEnv, "")
 	inputPath := filepath.Join(t.TempDir(), "doctor-input.json")
 	input := map[string]any{
 		"manifests": []any{map[string]any{"id": "@kb/plugin", "requirements": []any{map[string]any{

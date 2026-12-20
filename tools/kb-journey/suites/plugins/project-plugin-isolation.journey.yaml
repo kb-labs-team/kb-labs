@@ -1,0 +1,612 @@
+schema: kb.journey-spec/v1
+name: project-plugin-isolation
+description: Declarative cross-project Commit and Review plugin isolation (S-197.1..5) and Commit plugin first-use install/preview/remove/reinstall lifecycle (S-350.1..6).
+cases:
+  - S-197.1
+  - S-197.2
+  - S-197.3
+  - S-197.4
+  - S-197.5
+  - S-350.1
+  - S-350.2
+  - S-350.3
+  - S-350.4
+  - S-350.5
+  - S-350.6
+vars:
+  kbBin: kb
+  gitBin: git
+  baseUrl: "http://127.0.0.1:5050"
+  workRoot: plugin-isolation-fixture
+  projectAPath: plugin-isolation-fixture/project-a
+  projectBPath: plugin-isolation-fixture/project-b
+  firstUseProjectPath: plugin-isolation-fixture/commit-first-use
+  candidateCommitVersion: "${{ env.KB_CANDIDATE_COMMIT_VERSION }}"
+  candidateCommitIntegrity: "${{ env.KB_CANDIDATE_COMMIT_INTEGRITY }}"
+scenarios:
+  - id: commit-and-review-cross-project-isolation
+    name: Commit in Project A and review in Project B without crossing repository, config, history, analytics, or plugin availability boundaries
+    cases:
+      - S-197.1
+      - S-197.2
+      - S-197.3
+      - S-197.4
+      - S-197.5
+    steps:
+      - id: init-project-a
+        name: Initialize Git repository for Project A
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.projectAPath }}"
+          branch: main
+          readmeContent: "# Project A Commit Fixture\n"
+          commitMessage: "chore: init project A"
+      - id: init-project-b
+        name: Initialize Git repository for Project B
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.projectBPath }}"
+          branch: main
+          readmeContent: "# Project B Review Fixture\n"
+          commitMessage: "chore: init project B"
+      - id: register-project-a
+        name: Register Project A
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "${{ vars.projectAPath }}"
+            - --json
+          cwd: "${{ vars.workRoot }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: register-project-b
+        name: Register Project B
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "${{ vars.projectBPath }}"
+            - --json
+          cwd: "${{ vars.workRoot }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: install-commit-a
+        name: Install @kb-labs/commit only in Project A
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/commit"
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/commit"
+          noSecret: true
+      - id: install-review-b
+        name: Install @kb-labs/review only in Project B
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/review"
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/review"
+          noSecret: true
+      - id: write-staged-a
+        name: Write Project A change fixture for Commit dry-run and apply
+        fs:
+          action: write
+          path: "${{ vars.projectAPath }}/src/alpha-feature.ts"
+          content: "export const alphaFeature = 'project-a-commit-only';\n"
+      - id: stage-a
+        name: Stage Project A change fixture
+        cli:
+          command: "${{ vars.gitBin }}"
+          args:
+            - add
+            - src/alpha-feature.ts
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+      - id: write-staged-b
+        name: Write Project B change fixture for heuristic Review
+        fs:
+          action: write
+          path: "${{ vars.projectBPath }}/src/beta-review.ts"
+          content: "export const betaReview = 'project-b-review-only';\n"
+      - id: stage-b
+        name: Stage Project B change fixture
+        cli:
+          command: "${{ vars.gitBin }}"
+          args:
+            - add
+            - src/beta-review.ts
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+      - id: commit-dry-run-a
+        name: Preview Commit plan in Project A without creating a commit
+        cases:
+          - S-197.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - commit
+            - --dry-run
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - project-a
+          notContains:
+            - project-b
+          jsonPath:
+            applied: false
+          noSecret: true
+      - id: git-log-a-before-commit
+        name: Confirm dry-run created no commit in Project A
+        cases:
+          - S-197.1
+        cli:
+          command: "${{ vars.gitBin }}"
+          args:
+            - log
+            - "-1"
+            - --oneline
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "chore: init project A"
+      - id: commit-apply-a
+        name: Apply Commit plan in Project A
+        cases:
+          - S-197.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - commit
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: git-log-a-after-commit
+        name: Confirm new commit exists in Project A
+        cases:
+          - S-197.2
+        cli:
+          command: "${{ vars.gitBin }}"
+          args:
+            - log
+            - "-1"
+            - --oneline
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          notContains:
+            - "chore: init project A"
+      - id: git-log-b-unchanged
+        name: Confirm Project B received no commit from Project A
+        cases:
+          - S-197.2
+        cli:
+          command: "${{ vars.gitBin }}"
+          args:
+            - log
+            - "-1"
+            - --oneline
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "chore: init project B"
+      - id: review-heuristic-b
+        name: Run heuristic Review from Project B covering only Project B files
+        cases:
+          - S-197.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - review
+            - run
+            - --mode=heuristic
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - heuristic
+          notContains:
+            - project-a
+            - alpha-feature
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: analytics-b-has-review
+        name: Confirm Project B analytics records Review activity and excludes Project A Commit
+        cases:
+          - S-197.4
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-b.out.projectId }}/rest/analytics/events"
+        expect:
+          status: 200
+          contains:
+            - review
+          notContains:
+            - alpha-feature
+          noSecret: true
+      - id: analytics-a-has-commit-only
+        name: Confirm Project A analytics retains Commit activity and has no record of Project B Review
+        cases:
+          - S-197.4
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-a.out.projectId }}/rest/analytics/events"
+        expect:
+          status: 200
+          contains:
+            - commit
+          notContains:
+            - beta-review
+          noSecret: true
+      - id: assert-a-no-review-history
+        name: Confirm Project A has no Review history artifacts
+        cases:
+          - S-197.4
+        fs:
+          action: assert-absent
+          path: "${{ vars.projectAPath }}/.kb/review"
+      - id: reject-review-in-a
+        name: Reject Review command from Project A with install guidance for @kb-labs/review
+        cases:
+          - S-197.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - review
+            - run
+            - --mode=heuristic
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          contains:
+            - "@kb-labs/review"
+            - marketplace install
+          noSecret: true
+      - id: reject-commit-in-b
+        name: Reject Commit command from Project B with install guidance for @kb-labs/commit
+        cases:
+          - S-197.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - commit
+            - --dry-run
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          contains:
+            - "@kb-labs/commit"
+            - marketplace install
+          noSecret: true
+
+  - id: commit-plugin-first-use-lifecycle
+    name: Install Commit locally, discover empty plan, preview deterministically, uninstall cleanly, and reinstall exact candidate package
+    cases:
+      - S-350.1
+      - S-350.2
+      - S-350.3
+      - S-350.4
+      - S-350.5
+      - S-350.6
+    steps:
+      - id: init-first-use-repo
+        name: Initialize clean Git repository for Commit first-use flow
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.firstUseProjectPath }}"
+          branch: main
+          readmeContent: "Isolated Commit first-use fixture.\n"
+          commitMessage: "chore: initialize S-350 fixture"
+      - id: register-first-use-project
+        name: Register isolated Commit first-use project
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "${{ vars.firstUseProjectPath }}"
+            - --json
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: install-commit
+        name: Install @kb-labs/commit into project scope
+        cases:
+          - S-350.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/commit"
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/commit"
+            - project
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: assert-commit-lock
+        name: Verify project marketplace lock records @kb-labs/commit identity
+        cases:
+          - S-350.1
+        fs:
+          action: assert-contains
+          path: "${{ vars.firstUseProjectPath }}/.kb/marketplace.lock"
+          content: "@kb-labs/commit"
+      - id: list-commit-plugin
+        name: Confirm @kb-labs/commit appears as enabled in project plugin list
+        cases:
+          - S-350.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/commit"
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: plan-show-human
+        name: Run human-readable kb commit plan show and verify next-step guidance
+        cases:
+          - S-350.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - plan
+            - show
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "No commit plan found."
+            - "kb commit plan create"
+          noSecret: true
+      - id: plan-show-json
+        name: Run kb commit plan show --json and verify empty-plan response
+        cases:
+          - S-350.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - plan
+            - show
+            - --json
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - hasPlan
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: write-staged-fixture
+        name: Write staged TypeScript fixture for deterministic Commit preview
+        cases:
+          - S-350.4
+        fs:
+          action: write
+          path: "${{ vars.firstUseProjectPath }}/journey-s350/change.ts"
+          content: "export const firstUse = true;\n"
+      - id: stage-fixture
+        name: Stage fixture file in Git index
+        cases:
+          - S-350.4
+        cli:
+          command: "${{ vars.gitBin }}"
+          args:
+            - add
+            - journey-s350/change.ts
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+      - id: commit-preview-dry-run
+        name: Preview deterministic Commit plan without applying it
+        cases:
+          - S-350.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - commit
+            - --dry-run
+            - --json
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - chore
+            - e2e
+            - use deterministic journey plan
+          jsonPath:
+            applied: false
+          noSecret: true
+      - id: verify-no-commit-created
+        name: Confirm dry-run left HEAD unchanged with no new commit
+        cases:
+          - S-350.4
+        cli:
+          command: "${{ vars.gitBin }}"
+          args:
+            - log
+            - "-1"
+            - --oneline
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "chore: initialize S-350 fixture"
+      - id: uninstall-commit
+        name: Uninstall @kb-labs/commit from project scope
+        cases:
+          - S-350.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - uninstall
+            - "@kb-labs/commit"
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: list-after-uninstall
+        name: Confirm @kb-labs/commit is absent from project plugin list after uninstall
+        cases:
+          - S-350.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+          notContains:
+            - "@kb-labs/commit"
+          noSecret: true
+      - id: reject-removed-commit-command
+        name: Confirm removed Commit command exits 2 with KB_RUNTIME_UNKNOWN_COMMAND
+        cases:
+          - S-350.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - plan
+            - show
+            - --json
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 2
+          contains:
+            - KB_RUNTIME_UNKNOWN_COMMAND
+            - commit plan show
+          noSecret: true
+      - id: assert-source-preserved
+        name: Verify project fixture file remains intact after install, preview, and uninstall
+        cases:
+          - S-350.5
+        fs:
+          action: assert-contains
+          path: "${{ vars.firstUseProjectPath }}/journey-s350/change.ts"
+          content: "export const firstUse = true;"
+      - id: reinstall-candidate-commit
+        name: Reinstall exact candidate @kb-labs/commit package version into project scope
+        cases:
+          - S-350.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/commit@${{ vars.candidateCommitVersion }}"
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/commit"
+            - "${{ vars.candidateCommitVersion }}"
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: assert-candidate-integrity
+        name: Verify project marketplace lock records exact candidate tarball integrity
+        cases:
+          - S-350.6
+        fs:
+          action: assert-contains
+          path: "${{ vars.firstUseProjectPath }}/.kb/marketplace.lock"
+          content: "${{ vars.candidateCommitIntegrity }}"
+      - id: candidate-commit-dry-run
+        name: Invoke reinstalled candidate Commit handler and confirm deterministic preview plan
+        cases:
+          - S-350.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - commit
+            - --dry-run
+            - --json
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - chore
+            - e2e
+            - use deterministic journey plan
+          jsonPath:
+            applied: false
+          noSecret: true
+      - id: assert-source-preserved-after-candidate
+        name: Verify fixture source file remains intact after candidate reinstall and dry-run
+        cases:
+          - S-350.6
+        fs:
+          action: assert-contains
+          path: "${{ vars.firstUseProjectPath }}/journey-s350/change.ts"
+          content: "export const firstUse = true;"

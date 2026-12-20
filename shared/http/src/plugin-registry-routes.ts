@@ -2,11 +2,12 @@ import { createReadStream, statSync } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import type {
-  ManifestV3,
-  RegistrySnapshot,
-  StudioPluginEntryV2,
-  StudioRegistryV2,
+import {
+  normalizeStudioNavigationSection,
+  type ManifestV3,
+  type RegistrySnapshot,
+  type StudioPluginEntryV2,
+  type StudioRegistryV2,
 } from '@kb-labs/plugin-contracts';
 
 export interface PluginRegistryManifestEntry {
@@ -102,6 +103,9 @@ export function manifestToStudioRegistryEntry(
     remoteEntryUrl: `${widgetsBasePath.replace(/\/$/, '')}/${manifest.id}/widgets/remoteEntry.js?v=${widgetVersion}`,
     pages: studio.pages ?? [],
     menus: studio.menus ?? [],
+    ...(studio.navigation?.section
+      ? { navigation: { section: normalizeStudioNavigationSection(studio.navigation.section) } }
+      : {}),
     ...(studio.panel ? { panel: studio.panel } : {}),
   };
 }
@@ -246,6 +250,12 @@ const studioRegistrySchema = {
           remoteEntryUrl: { type: 'string' },
           pages: { type: 'array', items: { type: 'object', additionalProperties: true } },
           menus: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          navigation: {
+            type: 'object',
+            properties: { section: { type: 'string' } },
+            required: ['section'],
+            additionalProperties: false,
+          },
           panel: {
             type: 'object',
             properties: { entry: { type: 'string' }, attentionEntry: { type: 'string' } },

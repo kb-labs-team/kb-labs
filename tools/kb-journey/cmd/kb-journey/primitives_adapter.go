@@ -1,0 +1,545 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/kb-labs/kb-journey/internal/host"
+	"github.com/kb-labs/kb-journey/internal/primitives"
+	"github.com/kb-labs/kb-journey/internal/primitives/auth"
+	"github.com/kb-labs/kb-journey/internal/spec"
+)
+
+// primitivesAdapterConfig configures the runtime bridge from spec.Executor to
+// internal/primitives.Dispatch.
+type primitivesAdapterConfig struct {
+	WorkspaceRoot    string
+	LogDir           string
+	BaseURL          string
+	InstallRoot      string
+	Host             *host.Session
+	Auth             *auth.Manager
+	HTTPClient       *http.Client
+	Env              map[string]string
+	ExtraSecrets     []string
+	PlaywrightRunner primitives.PlaywrightRunner
+}
+
+// primitivesAdapter implements spec.PrimitiveExecutor by delegating every
+// canonical primitive action to internal/primitives.Dispatch while managing the
+// lifecycle of primitives.State and any auto-created temporary workspace root.
+type primitivesAdapter struct {
+	state            *primitives.State
+	ownWorkspaceRoot bool
+}
+
+func newPrimitivesAdapter(cfg primitivesAdapterConfig) (*primitivesAdapter, error) {
+	wsRoot := strings.TrimSpace(cfg.WorkspaceRoot)
+	ownWS := false
+	if wsRoot == "" {
+		tmp, err := os.MkdirTemp("", "kb-journey-ws-*")
+		if err != nil {
+			return nil, fmt.Errorf("create temp workspace root: %w", err)
+		}
+		wsRoot = tmp
+		ownWS = true
+	} else {
+		absWS, err := filepath.Abs(wsRoot)
+		if err != nil {
+			if ownWS {
+				_ = os.RemoveAll(wsRoot)
+			}
+			return nil, fmt.Errorf("resolve workspace root: %w", err)
+		}
+		wsRoot = absWS
+	}
+
+	hostSess := cfg.Host
+	if hostSess == nil && strings.TrimSpace(cfg.InstallRoot) != "" {
+		var err error
+		hostSess, err = host.NewSession(host.Config{
+			InstallRoot: cfg.InstallRoot,
+			Env:         cfg.Env,
+			HTTPClient:  cfg.HTTPClient,
+		})
+		if err != nil {
+			if ownWS {
+				_ = os.RemoveAll(wsRoot)
+			}
+			return nil, err
+		}
+	}
+
+	envCopy := make(map[string]string, len(cfg.Env))
+	for k, v := range cfg.Env {
+		envCopy[k] = v
+	}
+
+	st := &primitives.State{
+		WorkspaceRoot:    wsRoot,
+		LogDir:           strings.TrimSpace(cfg.LogDir),
+		BaseURL:          strings.TrimSpace(cfg.BaseURL),
+		Host:             hostSess,
+		Auth:             cfg.Auth,
+		HTTPClient:       cfg.HTTPClient,
+		Env:              envCopy,
+		ExtraSecrets:     append([]string(nil), cfg.ExtraSecrets...),
+		PlaywrightRunner: cfg.PlaywrightRunner,
+	}
+	return &primitivesAdapter{
+		state:            st,
+		ownWorkspaceRoot: ownWS,
+	}, nil
+}
+
+// State exposes the underlying primitives.State (read-only wiring helper).
+func (a *primitivesAdapter) State() *primitives.State {
+	if a == nil {
+		return nil
+	}
+	return a.state
+}
+
+// Close closes tracked PTY sessions and deletes any auto-created temp workspace.
+func (a *primitivesAdapter) Close() error {
+	if a == nil {
+		return nil
+	}
+	var firstErr error
+	if a.state != nil {
+		if err := a.state.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		if a.ownWorkspaceRoot && a.state.WorkspaceRoot != "" {
+			if err := os.RemoveAll(a.state.WorkspaceRoot); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
+}
+
+// Execute adapts a declarative YAML step action to internal/primitives.Dispatch.
+func (a *primitivesAdapter) Execute(ctx context.Context, primitive string, input map[string]any, authCfg *spec.AuthSpec) (map[string]any, error) {
+	if a == nil || a.state == nil {
+		return nil, errors.New("primitives adapter is not initialized")
+	}
+	name := strings.ToLower(strings.TrimSpace(primitive))
+	params := cloneMap(input)
+
+	switch name {
+	case primitives.NameFS:
+		return a.execFS(ctx, params)
+	case primitives.NameGit:
+		return a.execGit(ctx, params)
+	case primitives.NameAuth:
+		return a.execAuth(ctx, params)
+	case primitives.NameCLI:
+		return a.execCLI(ctx, params)
+	case primitives.NameHTTP, primitives.NameMCP:
+		return a.execHTTPOrMCP(ctx, name, params, authCfg)
+	default:
+		res, err := primitives.Dispatch(ctx, name, params, a.state)
+		out, convErr := toOutputMap(res)
+		if err != nil {
+			return out, err
+		}
+		return out, convErr
+	}
+}
+
+func (a *primitivesAdapter) execFS(ctx context.Context, params map[string]any) (map[string]any, error) {
+	if act, ok := params["action"].(string); ok {
+		if strings.EqualFold(strings.TrimSpace(act), "writeFile") {
+			params["action"] = "write"
+		}
+	}
+	if p, ok := params["path"].(string); ok && p != "" {
+		params["path"] = relativizeIfWithinRoot(a.state.WorkspaceRoot, p)
+	}
+	res, err := primitives.Dispatch(ctx, primitives.NameFS, params, a.state)
+	out, convErr := toOutputMap(res)
+	if err != nil {
+		return out, err
+	}
+	return out, convErr
+}
+
+func (a *primitivesAdapter) execGit(ctx context.Context, params map[string]any) (map[string]any, error) {
+	origPath := ""
+	if p, ok := params["path"].(string); ok && p != "" {
+		origPath = p
+		if _, hasDir := params["dir"]; !hasDir {
+			params["dir"] = relativizeIfWithinRoot(a.state.WorkspaceRoot, p)
+		}
+		delete(params, "path")
+	} else if d, ok := params["dir"].(string); ok && d != "" {
+		origPath = d
+		params["dir"] = relativizeIfWithinRoot(a.state.WorkspaceRoot, d)
+	}
+
+	action := ""
+	if act, ok := params["action"].(string); ok {
+		action = strings.ToLower(strings.TrimSpace(act))
+	}
+
+	switch action {
+	case "init":
+		if branch, ok := params["branch"].(string); ok {
+			trimmed := strings.TrimSpace(branch)
+			if trimmed != "" {
+				args := toStringSlice(params["args"])
+				args = append(args, "-b", trimmed)
+				params["args"] = args
+			}
+			delete(params, "branch")
+		}
+		res, err := primitives.Dispatch(ctx, primitives.NameGit, params, a.state)
+		out, convErr := toOutputMap(res)
+		if out == nil {
+			out = make(map[string]any)
+		}
+		if origPath != "" {
+			out["path"] = origPath
+		}
+		if err != nil {
+			return out, err
+		}
+		return out, convErr
+
+	case "commitall":
+		dir, _ := params["dir"].(string)
+		msg, _ := params["message"].(string)
+
+		addParams := map[string]any{"action": "add"}
+		if dir != "" {
+			addParams["dir"] = dir
+		}
+		if _, err := primitives.Dispatch(ctx, primitives.NameGit, addParams, a.state); err != nil {
+			return nil, err
+		}
+
+		commitParams := map[string]any{"action": "commit"}
+		if dir != "" {
+			commitParams["dir"] = dir
+		}
+		if msg != "" {
+			commitParams["message"] = msg
+		}
+		commitRes, err := primitives.Dispatch(ctx, primitives.NameGit, commitParams, a.state)
+		out, convErr := toOutputMap(commitRes)
+		if out == nil {
+			out = make(map[string]any)
+		}
+		out["action"] = "commitAll"
+		if origPath != "" {
+			out["path"] = origPath
+		}
+		if err != nil {
+			return out, err
+		}
+		if convErr != nil {
+			return out, convErr
+		}
+		if sha, revErr := a.gitRevParseHEAD(ctx, dir); revErr == nil && sha != "" {
+			out["commit"] = sha
+		}
+		return out, nil
+
+	case "commit":
+		dir, _ := params["dir"].(string)
+		res, err := primitives.Dispatch(ctx, primitives.NameGit, params, a.state)
+		out, convErr := toOutputMap(res)
+		if out == nil {
+			out = make(map[string]any)
+		}
+		if origPath != "" {
+			out["path"] = origPath
+		}
+		if err != nil {
+			return out, err
+		}
+		if convErr != nil {
+			return out, convErr
+		}
+		if sha, revErr := a.gitRevParseHEAD(ctx, dir); revErr == nil && sha != "" {
+			out["commit"] = sha
+		}
+		return out, nil
+
+	default:
+		res, err := primitives.Dispatch(ctx, primitives.NameGit, params, a.state)
+		out, convErr := toOutputMap(res)
+		if origPath != "" && out != nil {
+			out["path"] = origPath
+		}
+		if err != nil {
+			return out, err
+		}
+		return out, convErr
+	}
+}
+
+func (a *primitivesAdapter) gitRevParseHEAD(ctx context.Context, dir string) (string, error) {
+	revParams := map[string]any{"action": "rev-parse", "ref": "HEAD"}
+	if dir != "" {
+		revParams["dir"] = dir
+	}
+	res, err := primitives.Dispatch(ctx, primitives.NameGit, revParams, a.state)
+	if err != nil {
+		return "", err
+	}
+	if gr, ok := res.(*primitives.GitResult); ok && gr != nil {
+		return strings.TrimSpace(gr.Stdout), nil
+	}
+	return "", nil
+}
+
+func (a *primitivesAdapter) execAuth(ctx context.Context, params map[string]any) (map[string]any, error) {
+	origAction := ""
+	if act, ok := params["action"].(string); ok {
+		origAction = strings.ToLower(strings.TrimSpace(act))
+	}
+	isLoginAlias := origAction == "login"
+	if isLoginAlias {
+		params["action"] = "session"
+		// Declarative auth-login composite step accepts email/passwordEnv for
+		// documentation/spec metadata; credential acquisition is handled by
+		// State.Auth's configured LoginFunc.
+		delete(params, "email")
+		delete(params, "passwordEnv")
+	}
+	if mode, ok := params["mode"].(string); ok {
+		if normMode, keep := normalizeAuthMode(mode); keep {
+			params["mode"] = normMode
+		} else {
+			delete(params, "mode")
+		}
+	}
+
+	res, err := primitives.Dispatch(ctx, primitives.NameAuth, params, a.state)
+	out, convErr := toOutputMap(res)
+	if err != nil {
+		return out, err
+	}
+	if convErr != nil {
+		return out, convErr
+	}
+	if out == nil {
+		out = make(map[string]any)
+	}
+	if isLoginAlias || origAction == "session" {
+		out["status"] = 200
+		if sess := a.state.ActiveAuth; sess != nil {
+			if tok := firstNonEmpty(sess.AccessToken, sess.Token); tok != "" {
+				out["token"] = tok
+			}
+			if sess.CookieValue != "" {
+				cookieName := sess.CookieName
+				if cookieName == "" {
+					cookieName = auth.DefaultCookieName
+				}
+				out["cookie"] = cookieName + "=" + sess.CookieValue
+			}
+			if sess.Metadata != nil {
+				if tenantID := sess.Metadata["tenantId"]; tenantID != "" {
+					out["tenantId"] = tenantID
+				}
+				if storagePath := sess.Metadata["storageStatePath"]; storagePath != "" {
+					out["storageStatePath"] = storagePath
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+func (a *primitivesAdapter) execCLI(ctx context.Context, params map[string]any) (map[string]any, error) {
+	if _, hasCmd := params["command"]; !hasCmd {
+		if rawArgv, hasArgv := params["argv"]; hasArgv {
+			argv := toStringSlice(rawArgv)
+			if len(argv) > 0 {
+				params["command"] = argv[0]
+				if len(argv) > 1 {
+					params["args"] = argv[1:]
+				}
+			}
+			delete(params, "argv")
+		}
+	}
+	if cwd, ok := params["cwd"].(string); ok && cwd != "" {
+		params["cwd"] = relativizeIfWithinRoot(a.state.WorkspaceRoot, cwd)
+	}
+	res, err := primitives.Dispatch(ctx, primitives.NameCLI, params, a.state)
+	out, convErr := toOutputMap(res)
+	if out != nil {
+		if stdout, ok := out["stdout"].(string); ok {
+			if projectID := extractProjectIDFromJSON(stdout); projectID != "" {
+				out["projectId"] = projectID
+			}
+		}
+	}
+	if err != nil {
+		return out, err
+	}
+	return out, convErr
+}
+
+// extractProjectIDFromJSON pulls `project.id` or `data.project.id` from a CLI
+// JSON stdout payload so composite steps like `steps/register-project` expose
+// the dynamic registered project ID cleanly.
+func extractProjectIDFromJSON(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") {
+		return ""
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &doc); err != nil {
+		return ""
+	}
+	if proj, ok := doc["project"].(map[string]any); ok {
+		if id, ok := proj["id"].(string); ok && strings.TrimSpace(id) != "" {
+			return strings.TrimSpace(id)
+		}
+	}
+	if data, ok := doc["data"].(map[string]any); ok {
+		if proj, ok := data["project"].(map[string]any); ok {
+			if id, ok := proj["id"].(string); ok && strings.TrimSpace(id) != "" {
+				return strings.TrimSpace(id)
+			}
+		}
+	}
+	return ""
+}
+
+func (a *primitivesAdapter) execHTTPOrMCP(ctx context.Context, name string, params map[string]any, authCfg *spec.AuthSpec) (map[string]any, error) {
+	if authCfg != nil {
+		if _, hasRole := params["role"]; !hasRole && strings.TrimSpace(authCfg.Role) != "" {
+			params["role"] = strings.TrimSpace(authCfg.Role)
+		}
+		if _, hasMode := params["mode"]; !hasMode {
+			if normMode, keep := normalizeAuthMode(authCfg.Mode); keep {
+				params["mode"] = normMode
+			}
+		}
+	}
+	if mode, ok := params["mode"].(string); ok {
+		if normMode, keep := normalizeAuthMode(mode); keep {
+			params["mode"] = normMode
+		} else {
+			delete(params, "mode")
+		}
+	}
+	res, err := primitives.Dispatch(ctx, name, params, a.state)
+	out, convErr := toOutputMap(res)
+	if out != nil {
+		if _, hasStatus := out["status"]; !hasStatus {
+			if code, hasCode := out["statusCode"]; hasCode {
+				out["status"] = code
+			}
+		}
+	}
+	if err != nil {
+		return out, err
+	}
+	return out, convErr
+}
+
+// normalizeAuthMode maps runtime mode labels to primitives/auth.Mode values.
+// "secured" maps to "bearer"; "local" and "" omit the mode override.
+func normalizeAuthMode(mode string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "local":
+		return "", false
+	case "secured":
+		return string(auth.ModeBearer), true
+	default:
+		return strings.TrimSpace(mode), true
+	}
+}
+
+// relativizeIfWithinRoot converts an absolute path inside root into a relative
+// path so primitives.ResolveSafePath can still perform full symlink validation.
+// Paths outside root are left untouched so ResolveSafePath rejects them.
+func relativizeIfWithinRoot(root, p string) string {
+	if strings.TrimSpace(root) == "" || !filepath.IsAbs(p) {
+		return p
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return p
+	}
+	absPath, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	rel, err := filepath.Rel(absRoot, absPath)
+	if err != nil {
+		return p
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return p
+	}
+	return rel
+}
+
+func cloneMap(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func toStringSlice(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return append([]string(nil), v...)
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			out = append(out, fmt.Sprint(item))
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func toOutputMap(v any) (map[string]any, error) {
+	if v == nil {
+		return make(map[string]any), nil
+	}
+	if m, ok := v.(map[string]any); ok {
+		return cloneMap(m), nil
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("encode primitive result: %w", err)
+	}
+	var out map[string]any
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&out); err != nil {
+		return map[string]any{"value": v}, nil
+	}
+	if out == nil {
+		out = make(map[string]any)
+	}
+	return out, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}

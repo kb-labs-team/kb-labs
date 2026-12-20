@@ -1,0 +1,964 @@
+// Command kb-journey is the unified Go E2E/Journey runner for KB Labs.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	clikitcommand "github.com/kb-labs/clikit/command"
+	"github.com/kb-labs/clikit/diag"
+	"github.com/kb-labs/clikit/result"
+	"github.com/spf13/cobra"
+
+	"github.com/kb-labs/kb-journey/internal/cases"
+	"github.com/kb-labs/kb-journey/internal/host"
+	"github.com/kb-labs/kb-journey/internal/playwright"
+	"github.com/kb-labs/kb-journey/internal/registry"
+	"github.com/kb-labs/kb-journey/internal/shards"
+	"github.com/kb-labs/kb-journey/internal/snapshot"
+	"github.com/kb-labs/kb-journey/internal/spec"
+)
+
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
+
+func main() {
+	clikitcommand.Exit(clikitcommand.Execute(newRootCommand(), os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func executeForTest(args []string, stdout, stderr io.Writer) diag.ExitStatus {
+	return clikitcommand.Execute(newRootCommand(), args, stdout, stderr)
+}
+
+func newRootCommand() *cobra.Command {
+	root := &cobra.Command{
+		Use:     "kb-journey",
+		Short:   "Unified Go E2E and Journey runner for KB Labs",
+		Version: fmt.Sprintf("%s (%s %s)", version, commit, date),
+	}
+	root.PersistentFlags().Bool("json", false, "emit machine-readable output")
+	root.PersistentFlags().Bool("agent", false, "emit compact agent-readable output")
+	root.AddCommand(
+		newRunCommand(),
+		newSnapshotCommand(),
+		newListCommand(),
+		newListShardsCommand(),
+		newValidateCommand(),
+		newAuditCommand(),
+	)
+	return root
+}
+
+// builtinSuites returns the registered Journey suites available to PR 1 CLI commands.
+// Subsequent PRs plug domain suites directly into this registry.
+func builtinSuites(installRoot string) map[string]*cases.Suite {
+	smoke := cases.NewSuite("smoke")
+	smoke.Flow("verify isolated host layout", []string{"PC-001.1"}).
+		Capability("host").
+		Provide("installRoot").
+		Run(func(ctx *cases.Context) error {
+			root := installRoot
+			if root == "" {
+				root = os.Getenv("KB_PLATFORM_ROOT")
+			}
+			if root == "" {
+				return fmt.Errorf("install root is not set (pass --install-root or set KB_PLATFORM_ROOT)")
+			}
+			sess, err := host.NewSession(host.Config{InstallRoot: root})
+			if err != nil {
+				return err
+			}
+			ctx.Provide("installRoot", sess.Layout().InstallRoot())
+			return nil
+		})
+	return map[string]*cases.Suite{
+		smoke.Name: smoke,
+	}
+}
+
+// PhaseTiming records structured wall-clock durations for each lifecycle phase
+// of a kb-journey run command.
+type PhaseTiming struct {
+	ProvisionMs   int64  `json:"provisionMs"`
+	BootMs        int64  `json:"bootMs"`
+	ExecuteMs     int64  `json:"executeMs"`
+	TeardownMs    int64  `json:"teardownMs"`
+	TotalMs       int64  `json:"totalMs"`
+	Mode          string `json:"mode,omitempty"`
+	PlatformRoot  string `json:"platformRoot,omitempty"`
+	ProvisionMode string `json:"provisionMode,omitempty"`
+	Ports         []int  `json:"ports,omitempty"`
+}
+
+func writeTimingJSON(path string, timing PhaseTiming) error {
+	data, err := json.MarshalIndent(timing, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal timing JSON: %w", err)
+	}
+	data = append(data, '\n')
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return fmt.Errorf("create timing output dir: %w", err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("create temp timing file: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+func newRunCommand() *cobra.Command {
+	var (
+		suiteName          string
+		specPath           string
+		shardsFile         string
+		shardName          string
+		stepsDir           string
+		specVars           []string
+		workspaceRoot      string
+		baseURL            string
+		mode               string
+		runID              string
+		reportDir          string
+		installRoot        string
+		platformRoot       string
+		provisionFrom      string
+		timingOut          string
+		candidateID        string
+		configPath         string
+		playwrightJSONPath string
+		selectIDs          []string
+		stopOnFailure      bool
+	)
+	cmd := &cobra.Command{
+		Use:   "run",
+		Short: "Execute a Journey suite, declarative YAML spec, vertical shard, or convert a Playwright JSON report into kb.qa-case-run/v3",
+		RunE: func(cmd *cobra.Command, _ []string) (retErr error) {
+			totalStart := time.Now()
+			timing := PhaseTiming{Mode: mode}
+			var managed *host.ManagedHost
+			defer func() {
+				if managed != nil {
+					teardownStart := time.Now()
+					teardownCtx, cancel := context.WithTimeout(context.Background(), host.DefaultStopGrace+5*time.Second)
+					_ = managed.Close(teardownCtx)
+					cancel()
+					timing.TeardownMs = time.Since(teardownStart).Milliseconds()
+				}
+				timing.TotalMs = time.Since(totalStart).Milliseconds()
+				if strings.TrimSpace(timingOut) != "" {
+					if err := writeTimingJSON(timingOut, timing); err != nil && retErr == nil {
+						retErr = err
+					}
+				}
+			}()
+
+			if mode != "local" && mode != "secured" {
+				return diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Unsupported mode %q.", mode),
+					diag.WithHint("Pass --mode local or --mode secured."))
+			}
+			if shardName != "" {
+				if specPath != "" || playwrightJSONPath != "" {
+					return diag.New("KB_RUNTIME_INPUT_INVALID", "Cannot combine --shard with --spec or --playwright-json.",
+						diag.WithHint("Pass only one of --shard, --spec, or --playwright-json."))
+				}
+				if strings.TrimSpace(shardsFile) == "" {
+					return diag.New("KB_RUNTIME_INPUT_INVALID", "Specify --shards-file when using --shard.",
+						diag.WithHint("Pass --shards-file <path> pointing to shards.yaml."))
+				}
+			}
+
+			effectiveInstallRoot := strings.TrimSpace(installRoot)
+			trimmedPlatformRoot := strings.TrimSpace(platformRoot)
+			if effectiveInstallRoot != "" && trimmedPlatformRoot != "" && filepath.Clean(effectiveInstallRoot) != filepath.Clean(trimmedPlatformRoot) {
+				return diag.New("KB_RUNTIME_INPUT_INVALID",
+					fmt.Sprintf("Conflicting --install-root %q and --platform-root %q.", installRoot, platformRoot),
+					diag.WithHint("Specify only one of --platform-root or --install-root, or pass the same path to both."))
+			}
+			if effectiveInstallRoot == "" {
+				effectiveInstallRoot = trimmedPlatformRoot
+			}
+			timing.PlatformRoot = effectiveInstallRoot
+
+			var hostEnv map[string]string
+			effectiveBaseURL := strings.TrimSpace(baseURL)
+			if strings.TrimSpace(provisionFrom) != "" {
+				provisionStart := time.Now()
+				dossierDir := ""
+				if reportDir != "" {
+					dossierDir = filepath.Join(reportDir, "host-dossier")
+				}
+				ctx := cmd.Context()
+				if ctx == nil {
+					ctx = context.Background()
+				}
+				var err error
+				managed, err = host.ProvisionManagedHost(ctx, host.ManagedHostConfig{
+					SnapshotDir:  provisionFrom,
+					PlatformRoot: effectiveInstallRoot,
+					DossierDir:   dossierDir,
+				})
+				timing.ProvisionMs = time.Since(provisionStart).Milliseconds()
+				if err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to provision managed host from snapshot.")
+				}
+				effectiveInstallRoot = managed.PlatformRoot
+				hostEnv = managed.EnvMap()
+				timing.PlatformRoot = managed.PlatformRoot
+				timing.ProvisionMode = managed.ProvisionMode
+				timing.Ports = append([]int(nil), managed.Ports...)
+
+				if effectiveBaseURL == "" && managed.CanStart() {
+					bootStart := time.Now()
+					err = managed.Start(ctx)
+					timing.BootMs = time.Since(bootStart).Milliseconds()
+					if err != nil {
+						return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to boot managed host.")
+					}
+					effectiveBaseURL = managed.BaseURL
+				}
+			}
+
+			execStart := time.Now()
+			defer func() {
+				timing.ExecuteMs = time.Since(execStart).Milliseconds()
+			}()
+
+			if shardName != "" {
+				vars, err := parseSpecVars(specVars)
+				if err != nil {
+					return err
+				}
+				manifest, err := shards.Load(shardsFile)
+				if err != nil {
+					return diag.New("KB_RUNTIME_INPUT_INVALID", err.Error(),
+						diag.WithHint("Check --shards-file syntax and spec assignments."))
+				}
+				specPaths, err := manifest.ResolveSpecs(shardName)
+				if err != nil {
+					return diag.New("KB_RUNTIME_INPUT_INVALID", err.Error(),
+						diag.WithHint("Run `kb-journey list-shards` to see available shards."))
+				}
+				// Validate every spec in the shard before executing any.
+				type loadedEntry struct {
+					path  string
+					spec  *spec.JourneySpec
+					steps map[string]*spec.CompositeStepSpec
+				}
+				loaded := make([]loadedEntry, 0, len(specPaths))
+				for _, p := range specPaths {
+					sp, st, err := spec.LoadAndValidateSpec(p, stepsDir)
+					if err != nil {
+						return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Journey spec validation failed for shard %q.", shardName))
+					}
+					loaded = append(loaded, loadedEntry{path: p, spec: sp, steps: st})
+				}
+
+				type shardSpecResult struct {
+					Spec   string `json:"spec"`
+					Name   string `json:"name"`
+					Passed bool   `json:"passed"`
+					Error  string `json:"error,omitempty"`
+				}
+				results := make([]shardSpecResult, 0, len(loaded))
+				passedCount := 0
+				failedCount := 0
+				for i, entry := range loaded {
+					specReportDir := reportDir
+					if reportDir != "" {
+						specReportDir = filepath.Join(reportDir, fmt.Sprintf("%02d-%s", i+1, sanitizeShardSlug(entry.spec.Name)))
+					}
+					specRunID := runID
+					if runID != "" && len(loaded) > 1 {
+						specRunID = fmt.Sprintf("%s-%s", runID, sanitizeShardSlug(entry.spec.Name))
+					}
+					res, runErr := executeLoadedSpec(cmd.Context(), entry.spec, entry.steps, stepsDir, vars, specExecOptions{
+						WorkspaceRoot: workspaceRoot,
+						BaseURL:       effectiveBaseURL,
+						InstallRoot:   effectiveInstallRoot,
+						Env:           hostEnv,
+						RunID:         specRunID,
+						Mode:          mode,
+						CandidateID:   candidateID,
+						Selection:     selectIDs,
+						ReportDir:     specReportDir,
+						ConfigPath:    configPath,
+						StopOnFailure: stopOnFailure,
+					})
+					sr := shardSpecResult{Spec: entry.path, Name: entry.spec.Name}
+					switch {
+					case runErr != nil:
+						sr.Error = runErr.Error()
+						failedCount++
+					case !res.Passed:
+						sr.Error = fmt.Sprintf("Journey spec %q failed.", entry.spec.Name)
+						failedCount++
+					default:
+						sr.Passed = true
+						passedCount++
+					}
+					results = append(results, sr)
+					if !sr.Passed && stopOnFailure {
+						break
+					}
+				}
+				if failedCount > 0 {
+					return diag.New("KB_RUNTIME_UNEXPECTED",
+						fmt.Sprintf("Journey shard %q failed (%d/%d specs passed, %d failed).", shardName, passedCount, len(results), failedCount),
+						diag.WithHint("Inspect the diagnostic bundles under <report-dir>/*/diag/."))
+				}
+				return result.Return(map[string]any{
+					"shard":   shardName,
+					"total":   len(results),
+					"passed":  passedCount,
+					"failed":  failedCount,
+					"results": results,
+				})
+			}
+
+			if specPath != "" {
+				loadedSpec, loadedSteps, err := spec.LoadAndValidateSpec(specPath, stepsDir)
+				if err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Journey spec validation failed.")
+				}
+				vars, err := parseSpecVars(specVars)
+				if err != nil {
+					return err
+				}
+				res, err := executeLoadedSpec(cmd.Context(), loadedSpec, loadedSteps, stepsDir, vars, specExecOptions{
+					WorkspaceRoot: workspaceRoot,
+					BaseURL:       effectiveBaseURL,
+					InstallRoot:   effectiveInstallRoot,
+					Env:           hostEnv,
+					RunID:         runID,
+					Mode:          mode,
+					CandidateID:   candidateID,
+					Selection:     selectIDs,
+					ReportDir:     reportDir,
+					ConfigPath:    configPath,
+					StopOnFailure: stopOnFailure,
+				})
+				if err != nil {
+					return err
+				}
+				if !res.Passed {
+					return diag.New("KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Journey spec %q failed.", loadedSpec.Name),
+						diag.WithHint("Inspect the diagnostic bundle under <report-dir>/diag/."))
+				}
+				return result.Return(res.Report)
+			}
+			if playwrightJSONPath != "" {
+				raw, err := os.ReadFile(playwrightJSONPath)
+				if err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Could not read Playwright JSON report.")
+				}
+				parsed, err := playwright.ParseReport(raw, playwright.ParseOptions{
+					RunID:       runID,
+					Mode:        mode,
+					ReportDir:   reportDir,
+					CandidateID: candidateID,
+				})
+				if err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Could not parse Playwright JSON report.")
+				}
+				if reportDir != "" {
+					outPath := filepath.Join(reportDir, "case-run.json")
+					if err := cases.WriteCaseRunJSON(outPath, parsed.CaseRun, reportDir); err != nil {
+						return err
+					}
+				}
+				return result.Return(parsed.CaseRun)
+			}
+
+			suites := builtinSuites(effectiveInstallRoot)
+			suite, ok := suites[suiteName]
+			if !ok {
+				return diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Unknown suite %q.", suiteName),
+					diag.WithHint("Run `kb-journey list` to see available suites."))
+			}
+			var hostStateDir string
+			if effectiveInstallRoot != "" {
+				if sess, err := host.NewSession(host.Config{InstallRoot: effectiveInstallRoot}); err == nil {
+					hostStateDir = sess.State().Dir
+				}
+			}
+			res, err := suite.Run(cmd.Context(), cases.RunConfig{
+				RunID:         runID,
+				Mode:          mode,
+				CandidateID:   candidateID,
+				Selection:     selectIDs,
+				ReportDir:     reportDir,
+				HostStateDir:  hostStateDir,
+				ConfigPath:    configPath,
+				StopOnFailure: stopOnFailure,
+				Env:           hostEnv,
+			})
+			if err != nil {
+				return err
+			}
+			if reportDir != "" {
+				if err := cases.WriteCaseRunJSON(filepath.Join(reportDir, "case-run.json"), res.CaseRun, reportDir); err != nil {
+					return err
+				}
+				if err := cases.WriteServiceJourneyJSON(filepath.Join(reportDir, "service-journey.json"), res.Report, reportDir); err != nil {
+					return err
+				}
+			}
+			if !res.Passed {
+				return diag.New("KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Journey suite %q failed.", suiteName),
+					diag.WithHint("Inspect the diagnostic bundle under <report-dir>/diag/."))
+			}
+			return result.Return(res.Report)
+		},
+	}
+	cmd.Flags().StringVar(&suiteName, "suite", "smoke", "Suite name to execute")
+	cmd.Flags().StringVar(&specPath, "spec", "", "Path to a declarative *.journey.yaml spec file to execute")
+	cmd.Flags().StringVar(&shardsFile, "shards-file", "", "Path to a shards.yaml manifest for selecting a vertical shard")
+	cmd.Flags().StringVar(&shardName, "shard", "", "Shard name from --shards-file to execute sequentially")
+	cmd.Flags().StringVar(&stepsDir, "steps-dir", "", "Directory containing reusable composite *.step.yaml files")
+	cmd.Flags().StringSliceVar(&specVars, "var", nil, "Runtime variable override for --spec (key=value)")
+	cmd.Flags().StringVar(&workspaceRoot, "workspace-root", "", "Workspace root directory for fs/git/logs primitives (defaults to a temporary directory cleaned up on exit)")
+	cmd.Flags().StringVar(&baseURL, "base-url", "", "Optional base URL for relative http/mcp primitive requests")
+	cmd.Flags().StringVar(&mode, "mode", "local", "Execution mode (local|secured)")
+	cmd.Flags().StringVar(&runID, "run-id", "", "Explicit run identifier")
+	cmd.Flags().StringVar(&reportDir, "report-dir", "", "Output directory for reports, evidence, and diag bundles")
+	cmd.Flags().StringVar(&installRoot, "install-root", "", "Isolated platform installation root")
+	cmd.Flags().StringVar(&platformRoot, "platform-root", "", "Platform installation root (alias for --install-root, or destination root for --provision-from)")
+	cmd.Flags().StringVar(&provisionFrom, "provision-from", "", "Base installed platform snapshot directory to CoW-clone into an isolated temp root before running")
+	cmd.Flags().StringVar(&timingOut, "timing-out", "", "Optional path to write structured phase timing JSON (provisionMs, bootMs, executeMs, teardownMs, totalMs)")
+	cmd.Flags().StringVar(&candidateID, "candidate-id", "", "Verified candidate identifier")
+	cmd.Flags().StringVar(&configPath, "config", "", "Path to platform config to redact into evidence")
+	cmd.Flags().StringVar(&playwrightJSONPath, "playwright-json", "", "Convert an existing Playwright JSON report instead of running a Go suite")
+	cmd.Flags().StringSliceVar(&selectIDs, "select", nil, "Optional case/step IDs to run")
+	cmd.Flags().BoolVar(&stopOnFailure, "stop-on-failure", false, "Stop executing remaining steps after the first failure")
+	return cmd
+}
+
+type specExecOptions struct {
+	WorkspaceRoot string
+	BaseURL       string
+	InstallRoot   string
+	Env           map[string]string
+	RunID         string
+	Mode          string
+	CandidateID   string
+	Selection     []string
+	ReportDir     string
+	ConfigPath    string
+	StopOnFailure bool
+}
+
+func parseSpecVars(entries []string) (map[string]any, error) {
+	vars := make(map[string]any, len(entries))
+	for _, entry := range entries {
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok || strings.TrimSpace(k) == "" {
+			return nil, diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Invalid --var entry %q.", entry),
+				diag.WithHint("Pass --var key=value."))
+		}
+		vars[k] = v
+	}
+	return vars, nil
+}
+
+func executeLoadedSpec(ctx context.Context, loadedSpec *spec.JourneySpec, loadedSteps map[string]*spec.CompositeStepSpec, stepsDir string, vars map[string]any, opts specExecOptions) (*cases.RunResult, error) {
+	var hostStateDir string
+	adapter, err := newPrimitivesAdapter(primitivesAdapterConfig{
+		WorkspaceRoot: opts.WorkspaceRoot,
+		BaseURL:       opts.BaseURL,
+		InstallRoot:   opts.InstallRoot,
+		Env:           opts.Env,
+	})
+	if err != nil {
+		return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to initialize primitive runtime adapter.")
+	}
+	defer func() { _ = adapter.Close() }()
+	if adapter.State() != nil && adapter.State().Host != nil {
+		hostStateDir = adapter.State().Host.State().Dir
+	}
+	exec := &spec.Executor{
+		Primitives: adapter,
+		StepsDir:   stepsDir,
+		Steps:      loadedSteps,
+		RunConfig: cases.RunConfig{
+			RunID:         opts.RunID,
+			Mode:          opts.Mode,
+			CandidateID:   opts.CandidateID,
+			Selection:     opts.Selection,
+			ReportDir:     opts.ReportDir,
+			HostStateDir:  hostStateDir,
+			ConfigPath:    opts.ConfigPath,
+			StopOnFailure: opts.StopOnFailure,
+			Env:           opts.Env,
+		},
+	}
+	res, err := exec.RunSpec(ctx, loadedSpec, vars)
+	if err != nil {
+		return nil, err
+	}
+	if opts.ReportDir != "" {
+		if err := cases.WriteCaseRunJSON(filepath.Join(opts.ReportDir, "case-run.json"), res.CaseRun, opts.ReportDir); err != nil {
+			return nil, err
+		}
+		if err := cases.WriteServiceJourneyJSON(filepath.Join(opts.ReportDir, "service-journey.json"), res.Report, opts.ReportDir); err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+func sanitizeShardSlug(name string) string {
+	var b strings.Builder
+	lastDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			lastDash = false
+		} else if !lastDash && b.Len() > 0 {
+			b.WriteByte('-')
+			lastDash = true
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if slug == "" {
+		return "spec"
+	}
+	return slug
+}
+
+func newListShardsCommand() *cobra.Command {
+	var (
+		shardsFile string
+		suitesDir  string
+	)
+	cmd := &cobra.Command{
+		Use:   "list-shards",
+		Short: "List vertical Journey shards defined in shards.yaml",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			m, err := shards.Load(shardsFile)
+			if err != nil {
+				return diag.New("KB_RUNTIME_INPUT_INVALID", err.Error(),
+					diag.WithHint("Check --shards-file syntax and spec assignments."))
+			}
+			if strings.TrimSpace(suitesDir) != "" {
+				if err := m.ValidateCoverage(suitesDir); err != nil {
+					return diag.New("KB_RUNTIME_INPUT_INVALID", err.Error(),
+						diag.WithHint("Assign every *.journey.yaml under suites/ to exactly one shard."))
+				}
+			}
+			return result.Return(map[string]any{
+				"schema": m.Schema,
+				"count":  len(m.Shards),
+				"names":  m.Names(),
+				"shards": m.Shards,
+			})
+		},
+	}
+	cmd.Flags().StringVar(&shardsFile, "shards-file", "shards.yaml", "Path to the shards.yaml manifest")
+	cmd.Flags().StringVar(&suitesDir, "suites-dir", "", "Optional suites directory to verify full disjoint coverage")
+	return cmd
+}
+
+func newSnapshotCommand() *cobra.Command {
+	snap := &cobra.Command{
+		Use:   "snapshot",
+		Short: "Create or restore deterministic platform snapshots",
+	}
+	snap.AddCommand(newSnapshotCreateCommand(), newSnapshotRestoreCommand())
+	return snap
+}
+
+func newSnapshotCreateCommand() *cobra.Command {
+	var (
+		rootPath             string
+		outPath              string
+		manifestPath         string
+		id                   string
+		format               string
+		fallbackToTarZst     bool
+		requireCanonicalRoot bool
+	)
+	cmd := &cobra.Command{
+		Use:   "create",
+		Short: "Create a tar.zst archive or local CoW snapshot",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			opts := snapshot.Options{
+				RequireCanonicalRoot: requireCanonicalRoot,
+				ID:                   id,
+				Format:               format,
+				FallbackToTarZst:     fallbackToTarZst,
+			}
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			var (
+				m   snapshot.Manifest
+				err error
+			)
+			switch strings.ToLower(format) {
+			case snapshot.FormatTarZst, "":
+				m, err = snapshot.CreateArchive(ctx, rootPath, outPath, manifestPath, opts)
+			case snapshot.FormatCoW:
+				m, err = snapshot.CreateCoW(ctx, rootPath, outPath, manifestPath, opts)
+			default:
+				return diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Unsupported snapshot format %q.", format),
+					diag.WithHint("Use --format tar.zst or --format cow."))
+			}
+			if err != nil {
+				return err
+			}
+			return result.Return(m)
+		},
+	}
+	cmd.Flags().StringVar(&rootPath, "root", "", "Source platform root directory")
+	cmd.Flags().StringVar(&outPath, "out", "", "Destination archive path (.tar.zst) or CoW directory")
+	cmd.Flags().StringVar(&manifestPath, "manifest", "", "Optional explicit manifest.json output path")
+	cmd.Flags().StringVar(&id, "id", "", "Optional snapshot identifier")
+	cmd.Flags().StringVar(&format, "format", snapshot.FormatTarZst, "Snapshot format (tar.zst|cow)")
+	cmd.Flags().BoolVar(&fallbackToTarZst, "fallback-tar-zst", true, "Fall back to tar.zst when CoW is unsupported")
+	cmd.Flags().BoolVar(&requireCanonicalRoot, "require-canonical-root", false, "Enforce fixed container root "+snapshot.CanonicalContainerRoot)
+	_ = cmd.MarkFlagRequired("root")
+	_ = cmd.MarkFlagRequired("out")
+	return cmd
+}
+
+func newSnapshotRestoreCommand() *cobra.Command {
+	var (
+		srcPath              string
+		manifestPath         string
+		rootPath             string
+		format               string
+		expectedSHA          string
+		requireCanonicalRoot bool
+	)
+	cmd := &cobra.Command{
+		Use:   "restore",
+		Short: "Verify manifest/sha256 and atomically restore a snapshot",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			opts := snapshot.Options{
+				RequireCanonicalRoot:  requireCanonicalRoot,
+				ExpectedArchiveSHA256: expectedSHA,
+			}
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			resolvedFormat := strings.ToLower(format)
+			if resolvedFormat == "" {
+				if strings.HasSuffix(strings.ToLower(srcPath), ".tar.zst") {
+					resolvedFormat = snapshot.FormatTarZst
+				} else {
+					resolvedFormat = snapshot.FormatCoW
+				}
+			}
+			var (
+				m   snapshot.Manifest
+				err error
+			)
+			switch resolvedFormat {
+			case snapshot.FormatTarZst:
+				m, err = snapshot.RestoreArchive(ctx, srcPath, manifestPath, rootPath, opts)
+			case snapshot.FormatCoW:
+				m, err = snapshot.RestoreCoW(ctx, srcPath, manifestPath, rootPath, opts)
+			default:
+				return diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Unsupported snapshot format %q.", resolvedFormat),
+					diag.WithHint("Use --format tar.zst or --format cow."))
+			}
+			if err != nil {
+				return err
+			}
+			return result.Return(m)
+		},
+	}
+	cmd.Flags().StringVar(&srcPath, "src", "", "Source archive (.tar.zst) or CoW clone directory")
+	cmd.Flags().StringVar(&manifestPath, "manifest", "", "Optional explicit manifest.json path")
+	cmd.Flags().StringVar(&rootPath, "root", "", "Destination platform root directory")
+	cmd.Flags().StringVar(&format, "format", "", "Snapshot format override (tar.zst|cow)")
+	cmd.Flags().StringVar(&expectedSHA, "expected-sha256", "", "Optional expected tar.zst sha256 digest")
+	cmd.Flags().BoolVar(&requireCanonicalRoot, "require-canonical-root", false, "Enforce fixed container root "+snapshot.CanonicalContainerRoot)
+	_ = cmd.MarkFlagRequired("src")
+	_ = cmd.MarkFlagRequired("root")
+	return cmd
+}
+
+func newListCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "list",
+		Short: "List registered Journey suites and claimed step IDs",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			type stepSummary struct {
+				Name     string   `json:"name"`
+				ClaimIDs []string `json:"claimIds"`
+				Requires []string `json:"requires,omitempty"`
+				Provides []string `json:"provides,omitempty"`
+			}
+			type suiteSummary struct {
+				Name  string        `json:"name"`
+				Steps []stepSummary `json:"steps"`
+			}
+			var out []suiteSummary
+			for _, suite := range builtinSuites("") {
+				ss := suiteSummary{Name: suite.Name}
+				for _, st := range suite.Steps() {
+					ss.Steps = append(ss.Steps, stepSummary{
+						Name:     st.Name,
+						ClaimIDs: st.ClaimIDs,
+						Requires: st.Requires,
+						Provides: st.Provides,
+					})
+				}
+				out = append(out, ss)
+			}
+			return result.Return(out)
+		},
+	}
+}
+
+func newValidateCommand() *cobra.Command {
+	var (
+		specPath         string
+		shardsFile       string
+		shardName        string
+		stepsDir         string
+		caseRunPath      string
+		reportDir        string
+		provenanceRoot   string
+		expectedCommit   string
+		expectedTree     string
+		expectedIndexSHA string
+		expectedDigest   string
+		expectedInvSHA   string
+		requireLoopback  bool
+		expectedOrigin   string
+	)
+	cmd := &cobra.Command{
+		Use:   "validate",
+		Short: "Validate a declarative Journey spec, shard manifest, kb.qa-case-run/v3 report, or candidate provenance manifest",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			if specPath == "" && shardsFile == "" && shardName == "" && caseRunPath == "" && provenanceRoot == "" {
+				return diag.New("KB_RUNTIME_INPUT_INVALID", "Specify --spec, --shards-file, --case-run, or --provenance-root.",
+					diag.WithHint("Pass --spec <file|dir>, --shards-file <shards.yaml>, --case-run <file.json>, or --provenance-root <workspace>."))
+			}
+			if shardName != "" && strings.TrimSpace(shardsFile) == "" {
+				return diag.New("KB_RUNTIME_INPUT_INVALID", "Specify --shards-file when using --shard.",
+					diag.WithHint("Pass --shards-file <path> pointing to shards.yaml."))
+			}
+			if shardsFile != "" {
+				m, err := shards.Load(shardsFile)
+				if err != nil {
+					return diag.New("KB_RUNTIME_INPUT_INVALID", err.Error(),
+						diag.WithHint("Check --shards-file syntax and spec assignments."))
+				}
+				if specPath != "" {
+					if fi, err := os.Stat(specPath); err == nil && fi.IsDir() {
+						if err := m.ValidateCoverage(specPath); err != nil {
+							return diag.New("KB_RUNTIME_INPUT_INVALID", err.Error(),
+								diag.WithHint("Assign every *.journey.yaml under suites/ to exactly one shard."))
+						}
+					}
+				}
+				if shardName != "" {
+					resolved, err := m.ResolveSpecs(shardName)
+					if err != nil {
+						return diag.New("KB_RUNTIME_INPUT_INVALID", err.Error(),
+							diag.WithHint("Run `kb-journey list-shards` to see available shards."))
+					}
+					var summaries []spec.ValidationSummary
+					for _, p := range resolved {
+						s, err := spec.ValidatePath(p, stepsDir)
+						if err != nil {
+							return diag.New("KB_RUNTIME_INPUT_INVALID", err.Error(),
+								diag.WithHint(fmt.Sprintf("Fix validation errors in shard %q.", shardName)))
+						}
+						summaries = append(summaries, s...)
+					}
+					return result.Return(map[string]any{
+						"shard": shardName,
+						"count": len(summaries),
+						"specs": summaries,
+					})
+				}
+				var summaries []spec.ValidationSummary
+				if specPath != "" {
+					s, err := spec.ValidatePath(specPath, stepsDir)
+					if err != nil {
+						return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Journey spec validation failed.")
+					}
+					summaries = s
+				} else {
+					for _, name := range m.Names() {
+						resolved, err := m.ResolveSpecs(name)
+						if err != nil {
+							return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Failed to resolve shard.")
+						}
+						for _, p := range resolved {
+							s, err := spec.ValidatePath(p, stepsDir)
+							if err != nil {
+								return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Journey spec validation failed for shard %q.", name))
+							}
+							summaries = append(summaries, s...)
+						}
+					}
+				}
+				return result.Return(map[string]any{
+					"schema":     m.Schema,
+					"shardCount": len(m.Shards),
+					"shards":     m.Names(),
+					"count":      len(summaries),
+					"specs":      summaries,
+				})
+			}
+			if specPath != "" {
+				summaries, err := spec.ValidatePath(specPath, stepsDir)
+				if err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Journey spec validation failed.")
+				}
+				return result.Return(map[string]any{
+					"count": len(summaries),
+					"specs": summaries,
+				})
+			}
+			if caseRunPath != "" {
+				raw, err := os.ReadFile(caseRunPath)
+				if err != nil {
+					return err
+				}
+				dir := reportDir
+				if dir == "" {
+					dir = filepath.Dir(caseRunPath)
+				}
+				validated, err := cases.ValidateCaseRunRawJSON(raw, dir)
+				if err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Case run validation failed.")
+				}
+				return result.Return(validated)
+			}
+			manifest, err := registry.VerifyManifest(provenanceRoot, registry.VerifyOptions{
+				ExpectedCommit:             expectedCommit,
+				ExpectedTree:               expectedTree,
+				ExpectedReleaseIndexSHA256: expectedIndexSHA,
+				ExpectedReleaseDigest:      expectedDigest,
+				ExpectedInventorySHA256:    expectedInvSHA,
+				RequireLoopbackDerivation:  requireLoopback,
+				ExpectedLoopbackOrigin:     expectedOrigin,
+			})
+			if err != nil {
+				return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Candidate provenance validation failed.")
+			}
+			return result.Return(manifest)
+		},
+	}
+	cmd.Flags().StringVar(&specPath, "spec", "", "Path to a *.journey.yaml file, *.step.yaml file, or directory to validate")
+	cmd.Flags().StringVar(&shardsFile, "shards-file", "", "Path to a shards.yaml manifest to validate (and optionally check coverage against --spec dir)")
+	cmd.Flags().StringVar(&shardName, "shard", "", "Optional shard name from --shards-file to validate only that shard's specs")
+	cmd.Flags().StringVar(&stepsDir, "steps-dir", "", "Directory containing reusable composite *.step.yaml files")
+	cmd.Flags().StringVar(&caseRunPath, "case-run", "", "Path to a kb.qa-case-run/v3 JSON file")
+	cmd.Flags().StringVar(&reportDir, "report-dir", "", "Base directory for resolving evidence refs (defaults to case-run parent)")
+	cmd.Flags().StringVar(&provenanceRoot, "provenance-root", "", "Workspace root containing candidate-provenance.json")
+	cmd.Flags().StringVar(&expectedCommit, "expected-commit", "", "Expected lowercase 40-hex source commit")
+	cmd.Flags().StringVar(&expectedTree, "expected-tree", "", "Expected lowercase 40-hex source tree")
+	cmd.Flags().StringVar(&expectedIndexSHA, "expected-index-sha256", "", "Expected releaseIndexSha256")
+	cmd.Flags().StringVar(&expectedDigest, "expected-release-digest", "", "Expected releaseDigest")
+	cmd.Flags().StringVar(&expectedInvSHA, "expected-inventory-sha256", "", "Expected inventorySha256")
+	cmd.Flags().BoolVar(&requireLoopback, "require-loopback-derivation", false, "Require valid macOS loopbackDerivation")
+	cmd.Flags().StringVar(&expectedOrigin, "expected-loopback-origin", "", "Expected loopback origin URL")
+	return cmd
+}
+
+func newAuditCommand() *cobra.Command {
+	var (
+		specPath         string
+		stepsDir         string
+		scenariosDir     string
+		legacyJourneyDir string
+		failOnStale      bool
+		failOnUnused     bool
+	)
+	cmd := &cobra.Command{
+		Use:   "audit",
+		Short: "Audit bidirectional coverage between product cases, declarative YAML Journey specs, composite steps, and legacy Python tests",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			if strings.TrimSpace(specPath) == "" {
+				return diag.New("KB_RUNTIME_INPUT_INVALID", "Specify --spec.",
+					diag.WithHint("Pass --spec <file|dir> pointing to *.journey.yaml specs."))
+			}
+			if strings.TrimSpace(scenariosDir) == "" {
+				return diag.New("KB_RUNTIME_INPUT_INVALID", "Specify --scenarios-dir.",
+					diag.WithHint("Pass --scenarios-dir <dir> pointing to docs/qa/scenarios."))
+			}
+			report, err := spec.Audit(spec.AuditOptions{
+				SpecPath:         specPath,
+				StepsDir:         stepsDir,
+				ScenariosDir:     scenariosDir,
+				LegacyJourneyDir: legacyJourneyDir,
+			})
+			if err != nil {
+				return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Journey audit failed.")
+			}
+
+			if failOnStale && len(report.Reverse.StaleClaims) > 0 {
+				var samples []string
+				for i, c := range report.Reverse.StaleClaims {
+					if i >= 5 {
+						break
+					}
+					samples = append(samples, fmt.Sprintf("%s (%s in %s)", c.ClaimID, c.Reason, c.File))
+				}
+				return diag.New(
+					"KB_RUNTIME_INPUT_INVALID",
+					fmt.Sprintf("Audit found %d stale claim(s): %s.", len(report.Reverse.StaleClaims), strings.Join(samples, ", ")),
+					diag.WithHint("Update or remove YAML claims referencing unknown, deprecated, or retired case/step IDs."),
+				)
+			}
+			if failOnUnused && len(report.Reverse.UnusedSteps) > 0 {
+				var samples []string
+				for i, u := range report.Reverse.UnusedSteps {
+					if i >= 5 {
+						break
+					}
+					samples = append(samples, u.File)
+				}
+				return diag.New(
+					"KB_RUNTIME_INPUT_INVALID",
+					fmt.Sprintf("Audit found %d unused composite step(s): %s.", len(report.Reverse.UnusedSteps), strings.Join(samples, ", ")),
+					diag.WithHint("Reference each composite step with `uses: steps/<name>` or remove dead *.step.yaml files."),
+				)
+			}
+
+			return result.Return(report)
+		},
+	}
+	cmd.Flags().StringVar(&specPath, "spec", "", "Path to a *.journey.yaml file or directory of specs")
+	cmd.Flags().StringVar(&stepsDir, "steps-dir", "", "Directory containing reusable composite *.step.yaml files")
+	cmd.Flags().StringVar(&scenariosDir, "scenarios-dir", "", "Directory containing product-case markdown files (e.g. docs/qa/scenarios)")
+	cmd.Flags().StringVar(&legacyJourneyDir, "legacy-journey-dir", "", "Optional legacy Python journey directory to track Python -> YAML migration")
+	cmd.Flags().BoolVar(&failOnStale, "fail-on-stale", false, "Exit non-zero if any YAML claim references an unknown, deprecated, or retired case/step")
+	cmd.Flags().BoolVar(&failOnUnused, "fail-on-unused-steps", false, "Exit non-zero if any composite *.step.yaml file is not referenced by any `uses:`")
+	return cmd
+}

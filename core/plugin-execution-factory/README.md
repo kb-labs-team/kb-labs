@@ -21,7 +21,6 @@ plugin-runtime → plugin-execution-factory → core-runtime ✅
 ### Execution Backends
 
 - **InProcessBackend** - Executes plugins in the same process (fast, no isolation)
-- **SubprocessBackend** - Executes plugins in subprocess via IPC (isolated, secure)
 - **WorkerPoolBackend** - Pool of worker processes for parallel execution
 
 In-process execution trusts plugin code with the host process and its open descriptors; isolated modes provide the process boundary.

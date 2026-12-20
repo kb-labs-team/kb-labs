@@ -1,0 +1,57 @@
+schema: kb.journey-step/v1
+name: bind-adapter
+description: Bind an installed adapter package to a platform slot via `kb adapter bind` and verify it appears in `kb adapter list --json`.
+inputs:
+  kbBin:
+    type: string
+    required: false
+    default: kb
+    description: Path or executable name of the workspace KB CLI binary.
+  slot:
+    type: string
+    required: true
+    description: Target platform adapter slot name (e.g., llm, storage, embeddings).
+  package:
+    type: string
+    required: true
+    description: Installed adapter package identifier to bind to the slot.
+  cwd:
+    type: string
+    required: true
+    description: Target workspace or installation directory.
+outputs:
+  bindStdout:
+    value: "${{ steps.bind.out.stdout }}"
+    description: Captured JSON stdout from `kb adapter bind --json`.
+  listStdout:
+    value: "${{ steps.list.out.stdout }}"
+    description: Captured JSON stdout from `kb adapter list --json`.
+steps:
+  - id: bind
+    name: Bind adapter package to platform slot
+    cli:
+      command: "${{ inputs.kbBin }}"
+      args:
+        - adapter
+        - bind
+        - "${{ inputs.slot }}"
+        - "${{ inputs.package }}"
+        - --json
+      cwd: "${{ inputs.cwd }}"
+    expect:
+      exitCode: 0
+      noSecret: true
+  - id: list
+    name: Verify bound adapter appears in adapter list
+    cli:
+      command: "${{ inputs.kbBin }}"
+      args:
+        - adapter
+        - list
+        - --json
+      cwd: "${{ inputs.cwd }}"
+    expect:
+      exitCode: 0
+      contains:
+        - "${{ inputs.package }}"
+      noSecret: true

@@ -55,7 +55,7 @@ async function request<T>(method: string, path: string, body?: Record<string, un
         headers,
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,
-      });
+      }, { gatewayUrl: url.origin });
       if (!response.ok) {
         throw new MarketplaceHttpError(response.status, await readMarketplaceError(response));
       }

@@ -4,7 +4,7 @@
  * Worker subprocess entry point.
  * This script runs in a forked process and handles IPC messages.
  *
- * stdio: ['pipe', 'inherit', 'inherit', 'ipc'] — stdout/stderr are inherited from
+ * stdio: ['pipe', 'inherit', 'inherit', 'ignore', 'ipc'] — stdout/stderr are inherited from
  * the parent process, so any console.log / process.stdout.write goes directly to
  * the terminal. UI output does NOT need IPC proxying.
  */

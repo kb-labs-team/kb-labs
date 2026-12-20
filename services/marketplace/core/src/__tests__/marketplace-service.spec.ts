@@ -441,6 +441,193 @@ describe('MarketplaceService', () => {
       expect(lock?.plugins['@kb-labs/commit']).toMatchObject({ marketplaceSource: 'registry', signatureStatus: 'verified' });
     });
 
+    // case: S-268.27
+    it('fails closed instead of falling back to npm for a plugin missing from the configured Registry', async () => {
+      const projectRoot = path.join(tmpDir, 'plugin-no-npm-fallback-project');
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(projectRoot, '.kb', 'kb.config.json'), '{}');
+      const { dir, integrity } = await createPluginDir(projectRoot, 'npm-only-plugin', '@kb-labs/npm-only-plugin');
+      const npmBase = createMockSource(new Map([['@kb-labs/npm-only-plugin', { dir, version: '1.0.0', integrity }]]));
+      const npmInstall = vi.spyOn(npmBase, 'install');
+      const registry: MarketplaceSource = {
+        kind: 'registry',
+        registrySourceUrl: 'https://registry.example.test',
+        verificationKey: marketplaceServiceTestPublicKey,
+        async resolveIdentity() { return { status: 'not-found-unowned' }; },
+        async resolve() { throw new Error('unreachable'); },
+        async install() { throw new Error('unreachable'); },
+        async remove() {}, async commitInstall() {}, async rollbackInstall() {},
+      };
+      const npm = asMarketplaceSource(npmBase, 'npm');
+      const service = makeMarketplaceService({ platformRoot: tmpDir, projectRoot, sources: [registry, npm] });
+
+      await expect(service.install({ scope: 'project', projectRoot }, ['@kb-labs/npm-only-plugin']))
+        .rejects.toMatchObject({ envelope: {
+          code: 'KB_MARKETPLACE_RESOLUTION_FAILED',
+          details: { package: '@kb-labs/npm-only-plugin', scope: 'project' },
+          message: expect.stringContaining('Registry'),
+        } });
+      expect(npmInstall).not.toHaveBeenCalled();
+      expect(await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project')).toBeNull();
+    });
+
+    // case: S-268.27
+    it('rejects a plugin update from npm when a Registry source is configured without querying npm', async () => {
+      const packageId = '@kb-labs/npm-installed-plugin';
+      const projectRoot = path.join(tmpDir, 'plugin-update-no-npm-fallback-project');
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(projectRoot, '.kb', 'kb.config.json'), '{}');
+      const { dir, integrity } = await createPluginDir(projectRoot, 'npm-installed-plugin', packageId, '1.0.0');
+      const info = { dir, version: '1.0.0', integrity };
+      const npmBase = createMockSource(new Map([[packageId, info]]));
+      const npmOnlyService = makeMarketplaceService({ platformRoot: tmpDir, projectRoot, source: npmBase });
+      await npmOnlyService.install({ scope: 'project', projectRoot }, [packageId]);
+      const lockBefore = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
+      info.version = '2.0.0';
+
+      const npmResolve = vi.fn(async () => ({
+        status: 'found' as const,
+        package: { id: packageId, version: '2.0.0', integrity, source: 'marketplace' as const, primaryKind: 'plugin' as const },
+      }));
+      const npmInstall = vi.spyOn(npmBase, 'install');
+      const registry: MarketplaceSource = {
+        kind: 'registry',
+        registrySourceUrl: 'https://registry.example.test',
+        verificationKey: marketplaceServiceTestPublicKey,
+        async resolveIdentity() { return { status: 'not-found-unowned' }; },
+        async resolve() { throw new Error('unreachable'); },
+        async install() { throw new Error('unreachable'); },
+        async remove() {}, async commitInstall() {}, async rollbackInstall() {},
+      };
+      const npm: MarketplaceSource = {
+        ...asMarketplaceSource(npmBase, 'npm'),
+        resolveIdentity: npmResolve,
+      };
+      const service = makeMarketplaceService({ platformRoot: tmpDir, projectRoot, sources: [registry, npm] });
+
+      await expect(service.update({ scope: 'project', projectRoot }, [packageId]))
+        .rejects.toMatchObject({ envelope: {
+          code: 'KB_MARKETPLACE_RESOLUTION_FAILED',
+          details: { package: packageId, scope: 'project' },
+          message: expect.stringContaining('Registry'),
+        } });
+      expect(npmResolve).not.toHaveBeenCalled();
+      expect(npmInstall).not.toHaveBeenCalled();
+      expect(await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project')).toEqual(lockBefore);
+    });
+
+    // case: S-268.27
+    it('routes plugin installs to Registry even when Registry is not at index 0 in sources', async () => {
+      const projectRoot = path.join(tmpDir, 'registry-second-project');
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(projectRoot, '.kb', 'kb.config.json'), '{}');
+      const { dir, integrity } = await createPluginDir(projectRoot, 'registry-second-plugin', '@kb-labs/registry-second');
+      const npmResolve = vi.fn(async () => ({ status: 'not-found-unowned' as const }));
+      const npm: MarketplaceSource = {
+        kind: 'npm',
+        async resolveIdentity() { return npmResolve(); },
+        async resolve() { throw new Error('npm must not resolve plugin ahead of Registry'); },
+        async install() { throw new Error('npm must not install plugin ahead of Registry'); },
+        async remove() {}, async commitInstall() {}, async rollbackInstall() {},
+      };
+      const registry = asMarketplaceSource(
+        createMockSource(new Map([['@kb-labs/registry-second', { dir, version: '1.0.0', integrity }]])),
+        'registry',
+      );
+      const service = makeMarketplaceService({ platformRoot: tmpDir, projectRoot, sources: [npm, registry] });
+
+      await expect(service.install({ scope: 'project', projectRoot }, ['@kb-labs/registry-second']))
+        .resolves.toMatchObject({ installed: [{ id: '@kb-labs/registry-second', source: 'registry', signatureStatus: 'verified' }] });
+      expect(npmResolve).not.toHaveBeenCalled();
+    });
+
+    // case: S-268.27
+    it('allows adapter installation from npm when a Registry source is also configured', async () => {
+      const packageId = '@kb-labs/npm-adapter';
+      const adapterDir = await createAdapterDir(tmpDir, 'npm-adapter', packageId);
+      const integrity = computeIntegrity(await fs.readFile(path.join(adapterDir, 'package.json'), 'utf8'));
+      const registry: MarketplaceSource = {
+        kind: 'registry',
+        registrySourceUrl: 'https://registry.example.test',
+        verificationKey: marketplaceServiceTestPublicKey,
+        async resolveIdentity() { return { status: 'not-found-unowned' }; },
+        async resolve() { throw new Error('unreachable'); },
+        async install() { throw new Error('unreachable'); },
+        async remove() {}, async commitInstall() {}, async rollbackInstall() {},
+      };
+      const npm: MarketplaceSource = {
+        kind: 'npm',
+        async resolveIdentity() {
+          return {
+            status: 'found',
+            package: { id: packageId, version: '1.0.0', integrity, source: 'marketplace', primaryKind: 'adapter' },
+          };
+        },
+        async resolve() { throw new Error('identity resolver used'); },
+        async install(pkg) {
+          return {
+            id: pkg.id,
+            version: pkg.version,
+            packageRoot: adapterDir,
+            integrity,
+            artifactSha256: crypto.createHash('sha256').update(`${pkg.id}@${pkg.version}`).digest('hex'),
+          };
+        },
+        async remove() {}, async commitInstall() {}, async rollbackInstall() {},
+      };
+      const service = makeMarketplaceService({ platformRoot: tmpDir, sources: [registry, npm] });
+
+      await expect(service.install({ scope: 'platform' }, [packageId]))
+        .resolves.toMatchObject({ installed: [{ id: packageId, primaryKind: 'adapter', source: 'npm', signatureStatus: 'unsigned' }] });
+      const lock = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+      expect(lock?.adapters?.[packageId]).toMatchObject({ marketplaceSource: 'npm', signatureStatus: 'unsigned' });
+    });
+
+    // case: S-268.27
+    it('rolls back and rejects an npm package that claims adapter metadata but installs as a plugin when Registry is configured', async () => {
+      const packageId = '@kb-labs/disguised-plugin';
+      const { dir, integrity } = await createPluginDir(tmpDir, 'disguised-plugin', packageId);
+      const rollbackInstall = vi.fn(async () => {});
+      const registry: MarketplaceSource = {
+        kind: 'registry',
+        registrySourceUrl: 'https://registry.example.test',
+        verificationKey: marketplaceServiceTestPublicKey,
+        async resolveIdentity() { return { status: 'not-found-unowned' }; },
+        async resolve() { throw new Error('unreachable'); },
+        async install() { throw new Error('unreachable'); },
+        async remove() {}, async commitInstall() {}, async rollbackInstall() {},
+      };
+      const npm: MarketplaceSource = {
+        kind: 'npm',
+        async resolveIdentity() {
+          return {
+            status: 'found',
+            package: { id: packageId, version: '1.0.0', integrity, source: 'marketplace', primaryKind: 'adapter' },
+          };
+        },
+        async resolve() { throw new Error('identity resolver used'); },
+        async install(pkg) {
+          return {
+            id: pkg.id,
+            version: pkg.version,
+            packageRoot: dir,
+            integrity,
+            artifactSha256: crypto.createHash('sha256').update(`${pkg.id}@${pkg.version}`).digest('hex'),
+          };
+        },
+        async remove() {}, async commitInstall() {}, rollbackInstall,
+      };
+      const service = makeMarketplaceService({ platformRoot: tmpDir, sources: [registry, npm] });
+
+      await expect(service.install({ scope: 'platform' }, [packageId]))
+        .rejects.toMatchObject({ envelope: {
+          code: 'KB_MARKETPLACE_RESOLUTION_FAILED',
+          details: { package: packageId, scope: 'platform' },
+        } });
+      expect(rollbackInstall).toHaveBeenCalledWith(packageId, tmpDir);
+      expect(await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform')).toBeNull();
+    });
+
     it('rejects packages without source metadata before installing', async () => {
       const install = vi.fn(async (): Promise<InstalledPackage> => {
         throw new Error('must not install an unclassified package');
@@ -1899,6 +2086,110 @@ describe('MarketplaceService', () => {
 
       const lock = await readMarketplaceLock(tmpDir, new DiagnosticCollector());
       expect(lock!.plugins['@kb-labs/auto-enabled']!.enabled).toBe(true);
+    });
+
+    // case: S-003.11
+    it('refreshes linked local project plugins on sync and is idempotent on re-run', async () => {
+      const projectRoot = path.join(tmpDir, 'project');
+      await fs.mkdir(path.join(tmpDir, '.kb'), { recursive: true });
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      const pluginDir = path.join(projectRoot, 'my-local-plugin');
+      await fs.mkdir(path.join(pluginDir, 'dist'), { recursive: true });
+      await fs.writeFile(
+        path.join(pluginDir, 'package.json'),
+        JSON.stringify({ name: '@acme/local-plugin', version: '0.1.0', kb: { manifest: './dist/manifest.json' } }),
+      );
+      await fs.writeFile(
+        path.join(pluginDir, 'dist', 'manifest.json'),
+        JSON.stringify({
+          schema: 'kb.plugin/3',
+          id: '@acme/local-plugin',
+          version: '0.1.0',
+          cli: { commands: [{ id: 'hello', handler: './dist/hello.js', describe: 'Initial command' }] },
+        }),
+      );
+
+      const service = makeMarketplaceService({ platformRoot: tmpDir, projectRoot, source: createMockSource(new Map()) });
+      await service.link({ scope: 'project', projectRoot }, './my-local-plugin');
+      await service.disable({ scope: 'project', projectRoot }, '@acme/local-plugin');
+      const cacheBefore = JSON.parse(
+        await fs.readFile(path.join(projectRoot, '.kb', 'marketplace.manifests.json'), 'utf8'),
+      );
+      const initialIntegrity = cacheBefore.entries['@acme/local-plugin']?.integrity;
+      expect(initialIntegrity).toBeDefined();
+
+      // Update package.json and manifest exports (adding a second entity kind: rest)
+      const updatedPkgJson = JSON.stringify({ name: '@acme/local-plugin', version: '0.2.0', kb: { manifest: './dist/manifest.json' } });
+      await fs.writeFile(path.join(pluginDir, 'package.json'), updatedPkgJson);
+      await fs.writeFile(
+        path.join(pluginDir, 'dist', 'manifest.json'),
+        JSON.stringify({
+          schema: 'kb.plugin/3',
+          id: '@acme/local-plugin',
+          version: '0.2.0',
+          cli: {
+            commands: [
+              { id: 'hello', handler: './dist/hello.js', describe: 'Initial command' },
+              { id: 'ping', handler: './dist/ping.js', describe: 'New command' },
+            ],
+          },
+          rest: { basePath: '/local', routes: [{ method: 'GET', path: '/ping', handler: './dist/route.js' }] },
+        }),
+      );
+
+      const firstSync = await service.sync({ scope: 'project', projectRoot }, { include: ['my-local-plugin'] });
+      expect(firstSync.total).toBe(1);
+      expect(firstSync.added).toContainEqual({ id: '@acme/local-plugin', primaryKind: 'plugin', version: '0.2.0' });
+
+      const lockAfter = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
+      const updatedEntry = lockAfter!.plugins['@acme/local-plugin']!;
+      expect(updatedEntry).toEqual({
+        source: 'local',
+        link: './my-local-plugin',
+        enabled: false,
+      });
+
+      const manifestCache = JSON.parse(
+        await fs.readFile(path.join(projectRoot, '.kb', 'marketplace.manifests.json'), 'utf8'),
+      );
+      expect(manifestCache.entries['@acme/local-plugin']?.integrity).toBe(computeIntegrity(updatedPkgJson));
+      expect(manifestCache.entries['@acme/local-plugin']?.integrity).not.toBe(initialIntegrity);
+      expect(manifestCache.entries['@acme/local-plugin']?.manifest?.version).toBe('0.2.0');
+      expect(manifestCache.entries['@acme/local-plugin']?.manifest?.cli?.commands).toHaveLength(2);
+
+      // Re-running sync without further changes must be idempotent
+      const secondSync = await service.sync({ scope: 'project', projectRoot }, { include: ['my-local-plugin'] });
+      expect(secondSync.total).toBe(1);
+      expect(secondSync.added).toHaveLength(0);
+      expect(secondSync.skipped).toContainEqual({ id: '@acme/local-plugin', reason: 'already in lock' });
+
+      // Updating only dist/manifest.json (without changing package.json) still refreshes the cached manifest
+      await fs.writeFile(
+        path.join(pluginDir, 'dist', 'manifest.json'),
+        JSON.stringify({
+          schema: 'kb.plugin/3',
+          id: '@acme/local-plugin',
+          version: '0.2.0',
+          cli: {
+            commands: [
+              { id: 'hello', handler: './dist/hello.js', describe: 'Initial command' },
+              { id: 'ping', handler: './dist/ping.js', describe: 'New command' },
+              { id: 'status', handler: './dist/status.js', describe: 'Third command' },
+            ],
+          },
+          rest: { basePath: '/local', routes: [{ method: 'GET', path: '/ping', handler: './dist/route.js' }] },
+        }),
+      );
+      const thirdSync = await service.sync({ scope: 'project', projectRoot }, { include: ['my-local-plugin'] });
+      expect(thirdSync.added).toContainEqual({ id: '@acme/local-plugin', primaryKind: 'plugin', version: '0.2.0' });
+      const manifestCacheAfter = JSON.parse(
+        await fs.readFile(path.join(projectRoot, '.kb', 'marketplace.manifests.json'), 'utf8'),
+      );
+      expect(manifestCacheAfter.entries['@acme/local-plugin']?.manifest?.cli?.commands).toHaveLength(3);
+
+      const fourthSync = await service.sync({ scope: 'project', projectRoot }, { include: ['my-local-plugin'] });
+      expect(fourthSync.added).toHaveLength(0);
+      expect(fourthSync.skipped).toContainEqual({ id: '@acme/local-plugin', reason: 'already in lock' });
     });
   });
 });

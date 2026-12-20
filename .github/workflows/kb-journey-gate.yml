@@ -1,0 +1,327 @@
+name: kb-journey gate
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: kb-journey / Prepare, validate, and audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      shards: ${{ steps.discover_shards.outputs.matrix }}
+      build_s: ${{ steps.build.outputs.elapsed }}
+      validate_steps_s: ${{ steps.validate_steps.outputs.elapsed }}
+      validate_suites_s: ${{ steps.validate_suites.outputs.elapsed }}
+      audit_s: ${{ steps.audit.outputs.elapsed }}
+      unit_test_s: ${{ steps.unit_tests.outputs.elapsed }}
+      prepare_total_s: ${{ steps.prepare_total.outputs.elapsed }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: tools/kb-journey
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: tools/kb-journey/go.sum
+
+      - name: Record prepare start time
+        id: timer_start
+        run: echo "start_epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: Build kb-journey binary
+        id: build
+        run: |
+          t0=$(date +%s)
+          mkdir -p "$RUNNER_TEMP/kb-journey-bin"
+          go build -o "$RUNNER_TEMP/kb-journey-bin/kb-journey" ./cmd/kb-journey
+          t1=$(date +%s)
+          echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
+          echo "Built kb-journey in $((t1 - t0))s"
+
+      - name: Upload kb-journey binary
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: kb-journey-bin
+          path: ${{ runner.temp }}/kb-journey-bin/kb-journey
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Validate composite steps
+        id: validate_steps
+        run: |
+          t0=$(date +%s)
+          "$RUNNER_TEMP/kb-journey-bin/kb-journey" validate --spec ./steps --json
+          t1=$(date +%s)
+          echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
+
+      - name: Validate journey suites and shards manifest
+        id: validate_suites
+        run: |
+          t0=$(date +%s)
+          "$RUNNER_TEMP/kb-journey-bin/kb-journey" validate \
+            --shards-file ./shards.yaml \
+            --spec ./suites \
+            --steps-dir ./steps \
+            --json
+          t1=$(date +%s)
+          echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
+
+      - name: Audit bidirectional coverage
+        id: audit
+        run: |
+          t0=$(date +%s)
+          "$RUNNER_TEMP/kb-journey-bin/kb-journey" audit \
+            --spec ./suites \
+            --steps-dir ./steps \
+            --scenarios-dir ../../docs/qa/scenarios \
+            --fail-on-stale \
+            --fail-on-unused-steps \
+            --json
+          t1=$(date +%s)
+          echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
+
+      - name: Run core kb-journey Go tests
+        id: unit_tests
+        run: |
+          t0=$(date +%s)
+          go test -race -v ./cmd/... ./internal/...
+          t1=$(date +%s)
+          echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
+
+      - name: Compute shard matrix
+        id: discover_shards
+        run: |
+          matrix=$("$RUNNER_TEMP/kb-journey-bin/kb-journey" list-shards \
+            --shards-file ./shards.yaml \
+            --suites-dir ./suites \
+            --json | jq -c '.data.names')
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+          echo "Shard matrix: ${matrix}"
+
+      - name: Record prepare total duration
+        id: prepare_total
+        if: always()
+        env:
+          START_EPOCH: ${{ steps.timer_start.outputs.start_epoch }}
+        run: |
+          now_epoch=$(date +%s)
+          echo "elapsed=$((now_epoch - START_EPOCH))" >> "$GITHUB_OUTPUT"
+
+  shard:
+    name: kb-journey / Shard (${{ matrix.shard }})
+    needs: [prepare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.prepare.outputs.shards) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: tools/kb-journey
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: tools/kb-journey/go.sum
+
+      - name: Download kb-journey binary
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kb-journey-bin
+          path: ${{ runner.temp }}/kb-journey-bin
+
+      - name: Record shard start time
+        id: timer_start
+        run: |
+          chmod +x "$RUNNER_TEMP/kb-journey-bin/kb-journey"
+          echo "start_epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: Validate shard specs
+        id: validate_shard
+        env:
+          SHARD_NAME: ${{ matrix.shard }}
+        run: |
+          t0=$(date +%s)
+          "$RUNNER_TEMP/kb-journey-bin/kb-journey" validate \
+            --shards-file ./shards.yaml \
+            --shard "$SHARD_NAME" \
+            --steps-dir ./steps \
+            --json
+          t1=$(date +%s)
+          echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
+
+      - name: Run shard Go suite tests
+        id: shard_tests
+        env:
+          SHARD_NAME: ${{ matrix.shard }}
+        run: |
+          t0=$(date +%s)
+          mapfile -t test_pkgs < <(
+            "$RUNNER_TEMP/kb-journey-bin/kb-journey" list-shards --shards-file ./shards.yaml --json \
+              | jq -r --arg shard "$SHARD_NAME" '.data.shards[] | select(.name == $shard) | .specs[]' \
+              | xargs -r -n1 dirname \
+              | sort -u \
+              | while IFS= read -r dir; do
+                  if compgen -G "${dir}/*_test.go" > /dev/null; then
+                    printf './%s\n' "$dir"
+                  fi
+                done
+          )
+          if [ "${#test_pkgs[@]}" -gt 0 ]; then
+            echo "Running go test -race -v ${test_pkgs[*]}"
+            go test -race -v "${test_pkgs[@]}"
+            pkgs_json=$(printf '%s\n' "${test_pkgs[@]}" | jq -R . | jq -s -c .)
+          else
+            echo "No Go test packages assigned to shard ${SHARD_NAME}."
+            pkgs_json='[]'
+          fi
+          t1=$(date +%s)
+          echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
+          echo "packages=${pkgs_json}" >> "$GITHUB_OUTPUT"
+
+      - name: Write shard timing JSON
+        if: always()
+        env:
+          SHARD_NAME: ${{ matrix.shard }}
+          START_EPOCH: ${{ steps.timer_start.outputs.start_epoch }}
+          VALIDATE_S: ${{ steps.validate_shard.outputs.elapsed || '0' }}
+          GO_TEST_S: ${{ steps.shard_tests.outputs.elapsed || '0' }}
+          PACKAGES_JSON: ${{ steps.shard_tests.outputs.packages || '[]' }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          now_epoch=$(date +%s)
+          total_s=$((now_epoch - START_EPOCH))
+          mkdir -p "$RUNNER_TEMP/kb-journey-timings"
+          jq -n \
+            --arg shard "$SHARD_NAME" \
+            --arg status "$JOB_STATUS" \
+            --argjson validate_s "$VALIDATE_S" \
+            --argjson go_test_s "$GO_TEST_S" \
+            --argjson total_s "$total_s" \
+            --argjson go_packages "$PACKAGES_JSON" \
+            '{shard: $shard, status: $status, validate_s: $validate_s, go_test_s: $go_test_s, total_s: $total_s, go_packages: $go_packages}' \
+            > "$RUNNER_TEMP/kb-journey-timings/${SHARD_NAME}.json"
+          cat "$RUNNER_TEMP/kb-journey-timings/${SHARD_NAME}.json"
+
+      - name: Upload shard timing artifact
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: kb-journey-timing-${{ matrix.shard }}
+          path: ${{ runner.temp }}/kb-journey-timings/${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  summary:
+    name: kb-journey / Gate summary
+    if: always()
+    needs: [prepare, shard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download shard timing artifacts
+        if: needs.shard.result != 'skipped'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: kb-journey-timing-*
+          path: ${{ runner.temp }}/kb-journey-timings
+          merge-multiple: true
+
+      - name: Aggregate phase timings and enforce gate result
+        env:
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          SHARD_RESULT: ${{ needs.shard.result }}
+          BUILD_S: ${{ needs.prepare.outputs.build_s || '0' }}
+          VALIDATE_STEPS_S: ${{ needs.prepare.outputs.validate_steps_s || '0' }}
+          VALIDATE_SUITES_S: ${{ needs.prepare.outputs.validate_suites_s || '0' }}
+          AUDIT_S: ${{ needs.prepare.outputs.audit_s || '0' }}
+          UNIT_TEST_S: ${{ needs.prepare.outputs.unit_test_s || '0' }}
+          PREPARE_TOTAL_S: ${{ needs.prepare.outputs.prepare_total_s || '0' }}
+          TIMINGS_DIR: ${{ runner.temp }}/kb-journey-timings
+        run: |
+          python3 - <<'PY'
+          import glob
+          import json
+          import os
+
+          timings_dir = os.environ["TIMINGS_DIR"]
+          records = []
+          for path in sorted(glob.glob(os.path.join(timings_dir, "*.json"))):
+              with open(path, "r", encoding="utf-8") as fh:
+                  records.append(json.load(fh))
+
+          prepare_total = int(os.environ.get("PREPARE_TOTAL_S") or 0)
+          max_shard_s = max((int(r.get("total_s", 0)) for r in records), default=0)
+          sum_shard_s = sum(int(r.get("total_s", 0)) for r in records)
+          critical_path_s = prepare_total + max_shard_s
+          baseline_s = 5400
+          ratio = f"{baseline_s / critical_path_s:.1f}x" if critical_path_s > 0 else "n/a"
+
+          lines = [
+              "## kb-journey sharded gate timing breakdown",
+              "",
+              "### Prepare phase",
+              "",
+              "| Phase | Duration (s) |",
+              "| --- | ---: |",
+              f"| Build `kb-journey` | {os.environ.get('BUILD_S', '0')} |",
+              f"| Validate `./steps` | {os.environ.get('VALIDATE_STEPS_S', '0')} |",
+              f"| Validate `./suites` + `shards.yaml` | {os.environ.get('VALIDATE_SUITES_S', '0')} |",
+              f"| Audit coverage (`--fail-on-stale --fail-on-unused-steps`) | {os.environ.get('AUDIT_S', '0')} |",
+              f"| Core Go tests (`./cmd/... ./internal/...`) | {os.environ.get('UNIT_TEST_S', '0')} |",
+              f"| **Prepare total** | **{prepare_total}** |",
+              "",
+              "### Parallel shard matrix",
+              "",
+              "| Shard | Status | Validate (s) | Go suite tests (s) | Total (s) | Go packages |",
+              "| --- | --- | ---: | ---: | ---: | --- |",
+          ]
+          for r in records:
+              pkgs = ", ".join(f"`{p}`" for p in r.get("go_packages", [])) or "—"
+              lines.append(
+                  f"| `{r.get('shard', 'unknown')}` | `{r.get('status', 'unknown')}` | "
+                  f"{r.get('validate_s', 0)} | {r.get('go_test_s', 0)} | {r.get('total_s', 0)} | {pkgs} |"
+              )
+          if not records:
+              lines.append("| _(no shard timing artifacts found)_ | — | 0 | 0 | 0 | — |")
+
+          lines.extend([
+              "",
+              "### Aggregate summary",
+              "",
+              f"- Prepare result: `{os.environ['PREPARE_RESULT']}`",
+              f"- Shard matrix result: `{os.environ['SHARD_RESULT']}`",
+              f"- Sum of shard durations: **{sum_shard_s}s** across **{len(records)}** shard(s)",
+              f"- Max shard duration: **{max_shard_s}s**",
+              f"- Critical path (`prepare + max shard`): **{critical_path_s}s** vs ~90m ({baseline_s}s) legacy Python gate (**{ratio}** faster)",
+          ])
+
+          summary_path = os.environ["GITHUB_STEP_SUMMARY"]
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+
+          if [ "$PREPARE_RESULT" != "success" ] || [ "$SHARD_RESULT" != "success" ]; then
+            echo "kb-journey gate failed (prepare=${PREPARE_RESULT}, shard=${SHARD_RESULT})." >&2
+            exit 1
+          fi

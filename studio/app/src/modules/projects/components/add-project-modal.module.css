@@ -1,0 +1,44 @@
+.form {
+  display: grid;
+  gap: 16px;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.pathRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.help {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+}
+
+.errorText {
+  color: var(--error-text);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+}
+
+.onboardingSubmit {
+  width: 100%;
+  margin-top: 4px;
+}
+
+@media (max-width: 520px) {
+  .pathRow {
+    grid-template-columns: 1fr;
+  }
+}

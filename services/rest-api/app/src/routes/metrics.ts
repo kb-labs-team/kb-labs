@@ -74,7 +74,7 @@ export function registerMetricsRoutes(
     customLines.push(`kb_redis_status_transitions_total{state="healthy"} ${metrics.redis.healthyTransitions}`);
     customLines.push(`kb_redis_status_transitions_total{state="unhealthy"} ${metrics.redis.unhealthyTransitions}`);
 
-    if (metrics.redis.lastStatus) {
+    if (metrics.redis.lastStatus?.enabled) {
       const healthyValue = metrics.redis.lastStatus.healthy ? 1 : 0;
       customLines.push(`# HELP kb_redis_healthy Redis healthy flag (1 = healthy)`);
       customLines.push(`# TYPE kb_redis_healthy gauge`);

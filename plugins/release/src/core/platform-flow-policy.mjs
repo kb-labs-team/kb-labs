@@ -25,7 +25,7 @@ export const platformFlowPolicies = {
     },
     channelDeliveryTargets: {
       canary: 'local',
-      stable: 'kblabs',
+      stable: 'npm',
     },
   },
 };

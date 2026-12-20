@@ -1,0 +1,442 @@
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/kb-labs/kb-journey/internal/diag"
+)
+
+// TestManagedHostHelperProcess acts as a real lightweight HTTP host subprocess
+// for ManagedHost integration tests (invoked via os.Args[0] re-exec).
+func TestManagedHostHelperProcess(t *testing.T) {
+	mode := os.Getenv("KB_JOURNEY_HOST_HELPER")
+	if mode == "" {
+		return
+	}
+
+	switch mode {
+	case "child":
+		signal.Ignore(syscall.SIGTERM)
+		for {
+			time.Sleep(100 * time.Millisecond)
+		}
+
+	case "healthy", "stubborn-child", "never-healthy":
+		port := os.Getenv("KB_HOST_PORT")
+		if port == "" {
+			fmt.Fprintln(os.Stderr, "missing KB_HOST_PORT")
+			os.Exit(2)
+		}
+		if mode == "stubborn-child" {
+			child := exec.Command(os.Args[0], "-test.run=TestManagedHostHelperProcess")
+			child.Env = append(os.Environ(), "KB_JOURNEY_HOST_HELPER=child")
+			if err := child.Start(); err != nil {
+				fmt.Fprintf(os.Stderr, "start grandchild failed: %v\n", err)
+				os.Exit(3)
+			}
+			if pidFile := os.Getenv("CHILD_PID_FILE"); pidFile != "" {
+				_ = os.WriteFile(pidFile, []byte(strconv.Itoa(child.Process.Pid)), 0o600)
+			}
+		}
+
+		var hits atomic.Int32
+		mux := http.NewServeMux()
+		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+			if mode == "never-healthy" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte("not ready"))
+				return
+			}
+			if mode == "healthy" && hits.Add(1) < 3 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte("warming up"))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+		})
+
+		srv := &http.Server{
+			Addr:    "127.0.0.1:" + port,
+			Handler: mux,
+		}
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+		go func() {
+			<-sigCh
+			fmt.Println("helper received SIGTERM")
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			_ = srv.Shutdown(ctx)
+			os.Exit(0)
+		}()
+
+		fmt.Printf("helper listening on 127.0.0.1:%s mode=%s\n", port, mode)
+		if tok := os.Getenv("KB_API_TOKEN"); tok != "" {
+			fmt.Printf("boot auth token=%s\n", tok)
+		}
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			fmt.Fprintf(os.Stderr, "listen failed: %v\n", err)
+			os.Exit(4)
+		}
+		os.Exit(0)
+
+	case "boot-fail":
+		fmt.Println("helper starting boot-fail")
+		if tok := os.Getenv("KB_API_TOKEN"); tok != "" {
+			fmt.Fprintf(os.Stderr, "fatal startup error --token %s\n", tok)
+		} else {
+			fmt.Fprintln(os.Stderr, "fatal startup error")
+		}
+		os.Exit(17)
+
+	default:
+		fmt.Fprintf(os.Stderr, "unknown helper mode %q\n", mode)
+		os.Exit(5)
+	}
+}
+
+func TestAllocatePortsDistinctAndValid(t *testing.T) {
+	if _, err := AllocatePorts(-1); err == nil {
+		t.Fatalf("expected error for negative port count")
+	}
+	empty, err := AllocatePorts(0)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("expected empty slice for 0 ports, got %v err=%v", empty, err)
+	}
+	ports, err := AllocatePorts(6)
+	if err != nil {
+		t.Fatalf("AllocatePorts(6): %v", err)
+	}
+	if len(ports) != 6 {
+		t.Fatalf("expected 6 ports, got %d", len(ports))
+	}
+	seen := make(map[int]bool, len(ports))
+	for _, p := range ports {
+		if p <= 0 || p > 65535 {
+			t.Fatalf("invalid port %d", p)
+		}
+		if seen[p] {
+			t.Fatalf("duplicate port allocated: %d in %v", p, ports)
+		}
+		seen[p] = true
+	}
+}
+
+func TestManagedHostCoWCloneIsolation(t *testing.T) {
+	src := t.TempDir()
+	mustWrite := func(rel, content string) {
+		p := filepath.Join(src, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("state/config.json", `{"origin":"snapshot"}`)
+	mustWrite("installer/host/host.pid", "99999\n")
+	mustWrite("installer/host/old.log", "stale log\n")
+
+	mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+		SnapshotDir: src,
+	})
+	if err != nil {
+		t.Fatalf("ProvisionManagedHost: %v", err)
+	}
+	defer func() {
+		_ = mh.Close(context.Background())
+	}()
+
+	if runtime.GOOS == "darwin" && mh.ProvisionMode != ProvisionModeCoW {
+		t.Errorf("expected APFS CoW mode on darwin, got %q", mh.ProvisionMode)
+	}
+	if len(mh.Ports) != 2 || mh.Ports[0] == mh.Ports[1] {
+		t.Fatalf("expected 2 distinct ports, got %v", mh.Ports)
+	}
+	if mh.BaseURL != fmt.Sprintf("http://127.0.0.1:%d", mh.Ports[0]) {
+		t.Errorf("unexpected BaseURL: %q", mh.BaseURL)
+	}
+	if mh.GatewayURL != fmt.Sprintf("http://127.0.0.1:%d", mh.Ports[1]) {
+		t.Errorf("unexpected GatewayURL: %q", mh.GatewayURL)
+	}
+	if mh.KBHome == "" || mh.KBBin == "" {
+		t.Errorf("expected KBHome and KBBin populated, got KBHome=%q KBBin=%q", mh.KBHome, mh.KBBin)
+	}
+
+	// Volatile files must be stripped from clone while remaining in source.
+	if _, err := os.Stat(filepath.Join(mh.PlatformRoot, "installer/host/host.pid")); !os.IsNotExist(err) {
+		t.Errorf("expected host.pid stripped from clone")
+	}
+	if _, err := os.Stat(filepath.Join(src, "installer/host/host.pid")); err != nil {
+		t.Errorf("expected host.pid untouched in source snapshot: %v", err)
+	}
+
+	// Mutating the clone must never mutate the source snapshot.
+	clonedCfg := filepath.Join(mh.PlatformRoot, "state/config.json")
+	if err := os.WriteFile(clonedCfg, []byte(`{"origin":"mutated"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origData, err := os.ReadFile(filepath.Join(src, "state/config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(origData) != `{"origin":"snapshot"}` {
+		t.Fatalf("source snapshot mutated: %s", string(origData))
+	}
+
+	workDir := mh.WorkDir
+	if err := mh.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if _, err := os.Stat(workDir); !os.IsNotExist(err) {
+		t.Errorf("expected auto-created WorkDir %q cleaned up after Close", workDir)
+	}
+}
+
+func TestManagedHostLifecycleHealthAndRedactedDossier(t *testing.T) {
+	dossierDir := filepath.Join(t.TempDir(), "dossier")
+	secretToken := "super-secret-token-value-123456"
+	secretPass := "my-secret-password-987654"
+	secretURL := "https://admin:url-secret-pw@example.internal/api"
+
+	mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+		Command:            os.Args[0],
+		Args:               []string{"-test.run=TestManagedHostHelperProcess"},
+		DossierDir:         dossierDir,
+		WriteDossierOnStop: true,
+		PollInterval:       20 * time.Millisecond,
+		ReadyTimeout:       5 * time.Second,
+		StopGrace:          500 * time.Millisecond,
+		Env: map[string]string{
+			"KB_JOURNEY_HOST_HELPER": "healthy",
+			"KB_API_TOKEN":           secretToken,
+			"DB_PASSWORD":            secretPass,
+			"SERVICE_URL":            secretURL,
+			"SAFE_LABEL":             "journey-host-test",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ProvisionManagedHost: %v", err)
+	}
+	defer func() { _ = mh.Close(context.Background()) }()
+
+	if err := mh.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if mh.PID() <= 0 || mh.PGID() <= 0 {
+		t.Fatalf("expected valid PID/PGID, got pid=%d pgid=%d", mh.PID(), mh.PGID())
+	}
+
+	resp, err := http.Get(mh.HealthURL)
+	if err != nil {
+		t.Fatalf("GET %s: %v", mh.HealthURL, err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected HTTP 200 from health endpoint, got %d", resp.StatusCode)
+	}
+
+	pgid := mh.PGID()
+	if err := mh.Stop(context.Background()); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if processGroupAlive(pgid) {
+		t.Fatalf("expected process group %d terminated cleanly", pgid)
+	}
+
+	// Verify dossier contents and secret redaction.
+	logBytes, err := os.ReadFile(filepath.Join(dossierDir, "host.log"))
+	if err != nil {
+		t.Fatalf("read dossier host.log: %v", err)
+	}
+	if !strings.Contains(string(logBytes), "helper listening") {
+		t.Errorf("expected startup output in host.log, got: %s", string(logBytes))
+	}
+	if strings.Contains(string(logBytes), secretToken) {
+		t.Errorf("host.log leaked secret token: %s", string(logBytes))
+	}
+
+	portsBytes, err := os.ReadFile(filepath.Join(dossierDir, "ports.json"))
+	if err != nil {
+		t.Fatalf("read dossier ports.json: %v", err)
+	}
+	var pr PortsRecord
+	if err := json.Unmarshal(portsBytes, &pr); err != nil {
+		t.Fatalf("decode ports.json: %v", err)
+	}
+	if pr.HostPort != mh.Ports[0] || pr.GatewayPort != mh.Ports[1] || pr.BaseURL != mh.BaseURL {
+		t.Fatalf("unexpected ports.json: %+v", pr)
+	}
+
+	envBytes, err := os.ReadFile(filepath.Join(dossierDir, "env-redacted.json"))
+	if err != nil {
+		t.Fatalf("read dossier env-redacted.json: %v", err)
+	}
+	var redacted map[string]string
+	if err := json.Unmarshal(envBytes, &redacted); err != nil {
+		t.Fatalf("decode env-redacted.json: %v", err)
+	}
+	if redacted["KB_API_TOKEN"] != diag.Redacted {
+		t.Errorf("expected KB_API_TOKEN redacted, got %q", redacted["KB_API_TOKEN"])
+	}
+	if redacted["DB_PASSWORD"] != diag.Redacted {
+		t.Errorf("expected DB_PASSWORD redacted, got %q", redacted["DB_PASSWORD"])
+	}
+	if strings.Contains(redacted["SERVICE_URL"], "url-secret-pw") {
+		t.Errorf("SERVICE_URL leaked credentials: %q", redacted["SERVICE_URL"])
+	}
+	if redacted["SAFE_LABEL"] != "journey-host-test" {
+		t.Errorf("expected SAFE_LABEL preserved, got %q", redacted["SAFE_LABEL"])
+	}
+}
+
+func TestManagedHostTeardownKillsStubbornGrandchild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix PGID signal escalation test")
+	}
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+		Command:      os.Args[0],
+		Args:         []string{"-test.run=TestManagedHostHelperProcess"},
+		PollInterval: 20 * time.Millisecond,
+		ReadyTimeout: 5 * time.Second,
+		StopGrace:    200 * time.Millisecond,
+		Env: map[string]string{
+			"KB_JOURNEY_HOST_HELPER": "stubborn-child",
+			"CHILD_PID_FILE":         pidFile,
+		},
+	})
+	if err != nil {
+		t.Fatalf("ProvisionManagedHost: %v", err)
+	}
+	defer func() { _ = mh.Close(context.Background()) }()
+
+	if err := mh.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	var childPID int
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		raw, readErr := os.ReadFile(pidFile)
+		if readErr == nil {
+			if p, convErr := strconv.Atoi(strings.TrimSpace(string(raw))); convErr == nil && p > 0 {
+				childPID = p
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if childPID <= 0 {
+		t.Fatalf("grandchild PID file was not populated")
+	}
+	if err := syscall.Kill(childPID, 0); err != nil {
+		t.Fatalf("expected grandchild pid=%d alive before Stop: %v", childPID, err)
+	}
+
+	pgid := mh.PGID()
+	if err := mh.Stop(context.Background()); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if processGroupAlive(pgid) {
+		t.Fatalf("process group %d still alive after Stop (SIGTERM->SIGKILL escalation failed)", pgid)
+	}
+
+	reapDeadline := time.Now().Add(1 * time.Second)
+	for time.Now().Before(reapDeadline) {
+		if err := syscall.Kill(childPID, 0); errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("stubborn grandchild pid=%d leaked after PGID teardown", childPID)
+}
+
+func TestManagedHostBootFailureCapturesDossier(t *testing.T) {
+	t.Run("early exit", func(t *testing.T) {
+		dossierDir := filepath.Join(t.TempDir(), "boot-fail-dossier")
+		secretToken := "boot-fail-secret-token-999999"
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+			Command:      os.Args[0],
+			Args:         []string{"-test.run=TestManagedHostHelperProcess"},
+			DossierDir:   dossierDir,
+			PollInterval: 20 * time.Millisecond,
+			ReadyTimeout: 5 * time.Second,
+			Env: map[string]string{
+				"KB_JOURNEY_HOST_HELPER": "boot-fail",
+				"KB_API_TOKEN":           secretToken,
+			},
+		})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		startErr := mh.Start(context.Background())
+		if startErr == nil {
+			t.Fatalf("expected Start to fail on early exit")
+		}
+		if strings.Contains(startErr.Error(), secretToken) {
+			t.Errorf("Start error leaked secret token: %v", startErr)
+		}
+		for _, name := range []string{"host.log", "ports.json", "env-redacted.json"} {
+			if _, statErr := os.Stat(filepath.Join(dossierDir, name)); statErr != nil {
+				t.Errorf("expected dossier file %s: %v", name, statErr)
+			}
+		}
+		logRaw, _ := os.ReadFile(filepath.Join(dossierDir, "host.log"))
+		if strings.Contains(string(logRaw), secretToken) {
+			t.Errorf("dossier host.log leaked secret token: %s", string(logRaw))
+		}
+		if !strings.Contains(string(logRaw), "fatal startup error") {
+			t.Errorf("dossier host.log missing startup error: %s", string(logRaw))
+		}
+	})
+
+	t.Run("readiness timeout", func(t *testing.T) {
+		dossierDir := filepath.Join(t.TempDir(), "timeout-dossier")
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+			Command:      os.Args[0],
+			Args:         []string{"-test.run=TestManagedHostHelperProcess"},
+			DossierDir:   dossierDir,
+			PollInterval: 15 * time.Millisecond,
+			ReadyTimeout: 120 * time.Millisecond,
+			StopGrace:    200 * time.Millisecond,
+			Env: map[string]string{
+				"KB_JOURNEY_HOST_HELPER": "never-healthy",
+			},
+		})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		if err := mh.Start(context.Background()); err == nil {
+			t.Fatalf("expected Start to fail on readiness timeout")
+		}
+		if processGroupAlive(mh.PGID()) {
+			t.Fatalf("expected process group %d torn down after readiness timeout", mh.PGID())
+		}
+		for _, name := range []string{"host.log", "ports.json", "env-redacted.json"} {
+			if _, statErr := os.Stat(filepath.Join(dossierDir, name)); statErr != nil {
+				t.Errorf("expected dossier file %s: %v", name, statErr)
+			}
+		}
+	})
+}

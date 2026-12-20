@@ -121,17 +121,17 @@ Field rules use Ant Design Form validation rules. `visibleWhen`, `disabledWhen`,
 
 ## 📊 Component Stats
 
-- **Total Components:** 54
-- **With Tests:** 20/54 (37%)
+- **Total Components:** 56
+- **With Tests:** 23/56 (41%)
 
 **By Category:**
 
 - Primitives: 4
-- Core: 9
+- Core: 10
 - Layout: 1
 - Form: 13
 - Navigation: 7
-- Composite: 4
+- Composite: 5
 - Feedback: 6
 - Overlay: 6
 - Content: 4
@@ -162,6 +162,7 @@ Essential UI components
 | **UICopyButton** | UICopyButton — one-click copy with built-in visual feedback. | ❌ |
 | **UIIcon** | UIIcon component - Icon wrapper with proper theming | ✅ |
 | **UIShimmerText** | UIShimmerText - Animated gradient shimmer on text | ✅ |
+| **UIStatusMark** | UIStatusMark component - Quiet semantic status indicator (small dot + subdued text). | ✅ |
 | **UITag** | UITag component - Label/category tag with semantic colors | ✅ |
 | **UITitle** | UITitle component - Page/section titles with hierarchy | ❌ |
 
@@ -213,6 +214,7 @@ Complex composed components
 
 | Component | Description | Tests |
 |-----------|-------------|-------|
+| **UIAuthShell** | UIAuthShell component - Standalone centered surface for auth, onboarding, and status screens. | ✅ |
 | **UIHeader** | UIHeader component - Page header with title, subtitle, and breadcrumbs | ✅ |
 | **UIPage** | UIPage component - Page container with padding and max-width | ✅ |
 | **UIPageHeader** | UIPageHeader component - Standard page header | ❌ |
@@ -226,7 +228,7 @@ Feedback and notification components
 |-----------|-------------|-------|
 | **UIAlert** | UIAlert component - Alert messages and notifications | ❌ |
 | **UIEmptyState** | UIEmptyState component - Empty state placeholder | ❌ |
-| **UIErrorState** | UIErrorState component - Error state display | ❌ |
+| **UIErrorState** | UIErrorState component - Error state display | ✅ |
 | **UIResult** | UIResult component - Result page | ❌ |
 | **UISkeleton** | UISkeleton component - Loading skeleton | ✅ |
 | **UISpin** | UISpin | ❌ |

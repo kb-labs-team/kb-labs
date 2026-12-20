@@ -60,6 +60,7 @@ export const manifest = {
   studio: {
     version: 2 as const,
     remoteName: 'analyticsPlugin',
+    navigation: { section: 'insights' as const },
     pages: [
       { id: 'analytics.overview', title: 'Overview', icon: 'DashboardOutlined', route: '/p/analytics/overview', entry: './OverviewPage', order: 1 },
       { id: 'analytics.events', title: 'Events', icon: 'UnorderedListOutlined', route: '/p/analytics/events', entry: './EventsPage', order: 2 },

@@ -1,0 +1,56 @@
+schema: kb.journey-step/v1
+name: create-foreign-repo
+description: Initialize a clean foreign Git repository with a starter README and initial commit using fs and git primitives.
+inputs:
+  repoPath:
+    type: string
+    required: true
+    description: Filesystem path where the foreign repository will be initialized.
+  branch:
+    type: string
+    required: false
+    default: main
+    description: Default branch name for the new repository.
+  readmeContent:
+    type: string
+    required: false
+    default: "# Foreign Test Repository\n"
+    description: Initial README.md contents written before the first commit.
+  commitMessage:
+    type: string
+    required: false
+    default: "chore: initial foreign repo commit"
+    description: Commit message for the initial commit.
+outputs:
+  repoPath:
+    value: "${{ steps.init-git.out.path }}"
+    description: Absolute path of the initialized foreign repository.
+  headCommit:
+    value: "${{ steps.commit.out.commit }}"
+    description: SHA of the initial commit.
+steps:
+  - id: mkdir
+    name: Create repository directory
+    fs:
+      action: mkdir
+      path: "${{ inputs.repoPath }}"
+  - id: init-git
+    name: Initialize Git repository
+    git:
+      action: init
+      path: "${{ inputs.repoPath }}"
+      branch: "${{ inputs.branch }}"
+  - id: write-readme
+    name: Write starter README.md
+    fs:
+      action: writeFile
+      path: "${{ inputs.repoPath }}/README.md"
+      content: "${{ inputs.readmeContent }}"
+  - id: commit
+    name: Stage and commit initial files
+    git:
+      action: commitAll
+      path: "${{ inputs.repoPath }}"
+      message: "${{ inputs.commitMessage }}"
+    expect:
+      exitCode: 0

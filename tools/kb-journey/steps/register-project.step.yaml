@@ -1,0 +1,49 @@
+schema: kb.journey-step/v1
+name: register-project
+description: Register a project directory via `kb project add --json` and verify it via `kb project show --json`.
+inputs:
+  kbBin:
+    type: string
+    required: false
+    default: kb
+    description: Path or executable name of the workspace KB CLI binary.
+  projectDir:
+    type: string
+    required: true
+    description: Path to the project directory to register and verify.
+outputs:
+  projectId:
+    value: "${{ steps.add.out.projectId }}"
+    description: Registered project ID extracted from `kb project add --json` stdout (`project.id`).
+  showStdout:
+    value: "${{ steps.show.out.stdout }}"
+    description: Captured JSON stdout from `kb project show --json`.
+steps:
+  - id: add
+    name: Register project directory via CLI
+    cli:
+      command: "${{ inputs.kbBin }}"
+      args:
+        - project
+        - add
+        - "${{ inputs.projectDir }}"
+        - --json
+    expect:
+      exitCode: 0
+      jsonPath:
+        ok: true
+      noSecret: true
+  - id: show
+    name: Verify registered project details via CLI
+    cli:
+      command: "${{ inputs.kbBin }}"
+      args:
+        - project
+        - show
+        - "${{ inputs.projectDir }}"
+        - --json
+    expect:
+      exitCode: 0
+      jsonPath:
+        ok: true
+      noSecret: true

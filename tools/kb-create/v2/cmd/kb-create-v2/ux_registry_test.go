@@ -469,6 +469,9 @@ func TestPlanRejectsExplicitEmptyProviderValuesAtExecuteBoundary(t *testing.T) {
 
 // case: S-203.7, S-203.13
 func TestJSONInstallFailureEndsWithTerminalRecord(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv(platformRootEnv, "")
 	var stdout bytes.Buffer
 	cmd := &cobra.Command{Use: "kb-create install"}
 	cmd.SetOut(&stdout)

@@ -1,0 +1,677 @@
+schema: kb.journey-spec/v1
+name: worktree-scope
+description: Declarative multi-project workflow, cron, and git worktree scope isolation journey covering S-198.1..3 and S-198.5..7.
+cases:
+  - S-198.1
+  - S-198.2
+  - S-198.3
+  - S-198.5
+  - S-198.6
+  - S-198.7
+vars:
+  kbBin: kb
+  gitBin: git
+  baseUrl: "http://127.0.0.1:5050"
+  workRoot: worktree-scope-fixture
+  projectAPath: worktree-scope-fixture/project-a
+  projectBPath: worktree-scope-fixture/project-b
+  externalWorktreeDir: worktree-scope-fixture/external-worktrees
+  worktreeAPath: worktree-scope-fixture/external-worktrees/project-a-wt
+  unregisteredRepoPath: worktree-scope-fixture/unregistered-repo
+  unregisteredWorktreePath: worktree-scope-fixture/external-worktrees/unregistered-wt
+  nestedOuterRepoPath: worktree-scope-fixture/nested-repo
+  nestedProjectPath: worktree-scope-fixture/nested-repo/registered
+  nestedWorktreePath: worktree-scope-fixture/external-worktrees/nested-wt
+  bareRepoPath: worktree-scope-fixture/bare.git
+scenarios:
+  - id: workflow-and-cron-project-isolation
+    name: Run workflows and inspect runs, logs, and crons across two registered projects without cross-project leakage
+    cases:
+      - S-198.1
+      - S-198.2
+      - S-198.3
+    steps:
+      - id: init-project-a
+        name: Initialize Git repository for workflow project A
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.projectAPath }}"
+          branch: main
+          readmeContent: "# Workflow Project A\n"
+          commitMessage: "chore: init workflow project A"
+      - id: init-project-b
+        name: Initialize Git repository for workflow project B
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.projectBPath }}"
+          branch: main
+          readmeContent: "# Workflow Project B\n"
+          commitMessage: "chore: init workflow project B"
+      - id: write-workflow-a
+        name: Write project A workflow fixture with unique marker
+        fs:
+          action: write
+          path: "${{ vars.projectAPath }}/.kb/workflows/wf-alpha.yml"
+          content: "name: wf-alpha\nversion: 1.0.0\non:\n  manual: true\njobs:\n  probe:\n    runsOn: local\n    steps:\n      - name: Emit alpha marker\n        id: emit\n        uses: builtin:shell\n        with:\n          command: echo alpha-workflow-marker\n"
+      - id: write-workflow-b
+        name: Write project B workflow fixture with unique marker
+        fs:
+          action: write
+          path: "${{ vars.projectBPath }}/.kb/workflows/wf-beta.yml"
+          content: "name: wf-beta\nversion: 1.0.0\non:\n  manual: true\njobs:\n  probe:\n    runsOn: local\n    steps:\n      - name: Emit beta marker\n        id: emit\n        uses: builtin:shell\n        with:\n          command: echo beta-workflow-marker\n"
+      - id: write-cron-a
+        name: Write enabled cron schedule targeting project A workflow
+        cases:
+          - S-198.3
+        fs:
+          action: write
+          path: "${{ vars.projectAPath }}/.kb/crons/alpha-cron.yml"
+          content: "schedule: '* * * * *'\nworkflow: wf-alpha\ninput:\n  message: alpha-cron-fired\nenabled: true\n"
+      - id: register-project-a
+        name: Register workflow project A
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "${{ vars.projectAPath }}"
+            - --json
+          cwd: "${{ vars.workRoot }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: register-project-b
+        name: Register workflow project B
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "${{ vars.projectBPath }}"
+            - --json
+          cwd: "${{ vars.workRoot }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: run-workflow-a
+        name: Trigger workflow wf-alpha from project A
+        cases:
+          - S-198.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - run
+            - --workflow-id=wf-alpha
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: run-workflow-b
+        name: Trigger workflow wf-beta from project B
+        cases:
+          - S-198.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - run
+            - --workflow-id=wf-beta
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: watch-run-a
+        name: Wait for project A workflow run to complete
+        cases:
+          - S-198.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - runs
+            - watch
+            - "${{ steps.run-workflow-a.out.runId }}"
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - Run SUCCESS.
+          noSecret: true
+      - id: watch-run-b
+        name: Wait for project B workflow run to complete
+        cases:
+          - S-198.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - runs
+            - watch
+            - "${{ steps.run-workflow-b.out.runId }}"
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - Run SUCCESS.
+          noSecret: true
+      - id: list-runs-a
+        name: Confirm project A run list contains wf-alpha and excludes wf-beta
+        cases:
+          - S-198.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - runs
+            - list
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - wf-alpha
+          notContains:
+            - wf-beta
+          noSecret: true
+      - id: list-runs-b
+        name: Confirm project B run list contains wf-beta and excludes wf-alpha
+        cases:
+          - S-198.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - runs
+            - list
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - wf-beta
+          notContains:
+            - wf-alpha
+          noSecret: true
+      - id: view-run-a
+        name: Inspect project A run detail and logs contain only alpha fixture data
+        cases:
+          - S-198.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - runs
+            - view
+            - "${{ steps.run-workflow-a.out.runId }}"
+            - --json=all
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - alpha-workflow-marker
+          notContains:
+            - beta-workflow-marker
+          noSecret: true
+      - id: view-run-b
+        name: Inspect project B run detail and logs contain only beta fixture data
+        cases:
+          - S-198.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - runs
+            - view
+            - "${{ steps.run-workflow-b.out.runId }}"
+            - --json=all
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - beta-workflow-marker
+          notContains:
+            - alpha-workflow-marker
+          noSecret: true
+      - id: list-crons-a
+        name: Verify project A lists its enabled cron targeting wf-alpha
+        cases:
+          - S-198.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - crons
+            - list
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - wf-alpha
+          noSecret: true
+      - id: list-crons-b
+        name: Verify project B does not list project A's cron
+        cases:
+          - S-198.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - crons
+            - list
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          notContains:
+            - wf-alpha
+            - alpha-cron
+          noSecret: true
+
+  - id: worktree-owner-identity-and-host-boundary
+    name: Keep owning project ID and platform roots intact inside an isolated git worktree despite conflicting KB_PROJECT_ID and reject foreign cwd on Host
+    cases:
+      - S-198.5
+      - S-198.6
+    steps:
+      - id: lookup-a
+        name: Read registered project A ID
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - show
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: lookup-b
+        name: Read registered project B ID for conflicting KB_PROJECT_ID test
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - show
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: write-worktree-probe
+        name: Write workflow probe verifying KB_PLATFORM_ROOT, KB_WORKSPACE_ROOT, and owning project ID
+        cases:
+          - S-198.6
+        fs:
+          action: write
+          path: "${{ vars.projectAPath }}/.kb/workflows/worktree-probe.yml"
+          content: "name: worktree-probe\nversion: 1.0.0\non:\n  manual: true\njobs:\n  probe:\n    runsOn: local\n    steps:\n      - name: Verify roots and owning project\n        id: roots\n        uses: builtin:shell\n        with:\n          command: test -n \"$KB_PLATFORM_ROOT\" && test \"$KB_WORKSPACE_ROOT\" = \"$PWD\" && kb project show --json && kb config get --scope platform platform.adapters.storage --json\n"
+      - id: commit-worktree-probe
+        name: Commit worktree probe workflow to project A
+        git:
+          action: commitAll
+          path: "${{ vars.projectAPath }}"
+          message: "chore: add worktree-probe workflow"
+        expect:
+          exitCode: 0
+      - id: mkdir-external-worktrees
+        name: Create parent directory for external git worktrees
+        fs:
+          action: mkdir
+          path: "${{ vars.externalWorktreeDir }}"
+      - id: add-worktree-a
+        name: Create external detached git worktree owned by project A
+        cli:
+          command: "${{ vars.gitBin }}"
+          args:
+            - worktree
+            - add
+            - --detach
+            - "${{ vars.worktreeAPath }}"
+            - main
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+      - id: install-commit-a
+        name: Install @kb-labs/commit in project A for worktree plugin invocation
+        cases:
+          - S-198.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/commit"
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: run-commit-in-worktree-with-conflict
+        name: Run Commit dry-run from project A worktree with conflicting KB_PROJECT_ID set to project B
+        cases:
+          - S-198.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - commit
+            - --dry-run
+            - --json
+          cwd: "${{ vars.worktreeAPath }}"
+          env:
+            KB_PROJECT_ID: "${{ steps.lookup-b.out.projectId }}"
+        expect:
+          exitCode: 0
+          contains:
+            - project-a-wt
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: lint-workflow-in-worktree
+        name: Run built-in workflow lint from project A worktree with conflicting KB_PROJECT_ID
+        cases:
+          - S-198.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - lint
+            - --json
+          cwd: "${{ vars.worktreeAPath }}"
+          env:
+            KB_PROJECT_ID: "${{ steps.lookup-b.out.projectId }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: run-worktree-probe
+        name: Trigger worktree-probe workflow from project A worktree with conflicting KB_PROJECT_ID
+        cases:
+          - S-198.5
+          - S-198.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - run
+            - --workflow-id=worktree-probe
+            - --json
+          cwd: "${{ vars.worktreeAPath }}"
+          env:
+            KB_PROJECT_ID: "${{ steps.lookup-b.out.projectId }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: watch-worktree-probe
+        name: Confirm worktree-probe workflow succeeded with owning project ID and platform roots
+        cases:
+          - S-198.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - runs
+            - watch
+            - "${{ steps.run-worktree-probe.out.runId }}"
+          cwd: "${{ vars.worktreeAPath }}"
+          env:
+            KB_PROJECT_ID: "${{ steps.lookup-b.out.projectId }}"
+        expect:
+          exitCode: 0
+          contains:
+            - Run SUCCESS.
+          noSecret: true
+      - id: host-accepts-owner-worktree
+        name: Confirm Host command execution accepts project A's owning worktree
+        cases:
+          - S-198.5
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.lookup-a.out.projectId }}/rest/commands/execute"
+          headers:
+            Content-Type: "application/json"
+            Accept: "application/x-ndjson, application/json"
+          body:
+            requestId: worktree-owner-control
+            pluginId: "@kb-labs/commit"
+            commandPath: "commit commit"
+            cwd: "${{ vars.worktreeAPath }}"
+            input:
+              argv: []
+              flags:
+                json: true
+                dry-run: true
+        expect:
+          status: 200
+          contains:
+            - project-runtime
+            - "${{ steps.lookup-a.out.projectId }}"
+          noSecret: true
+      - id: host-rejects-foreign-cwd
+        name: Confirm Host command execution rejects project B's directory as foreign cwd with 403 KB_AUTH_FORBIDDEN
+        cases:
+          - S-198.5
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.lookup-a.out.projectId }}/rest/commands/execute"
+          headers:
+            Content-Type: "application/json"
+          body:
+            requestId: worktree-foreign-reject
+            pluginId: "@kb-labs/commit"
+            commandPath: "commit commit"
+            cwd: "${{ vars.projectBPath }}"
+            input:
+              argv: []
+              flags:
+                json: true
+                dry-run: true
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+
+  - id: nested-unregistered-and-bare-worktrees
+    name: Resolve nested registered subdirectory worktrees and reject outside, unregistered, and bare repository paths with KB_PROJECT_UNKNOWN
+    cases:
+      - S-198.7
+    steps:
+      - id: init-unregistered-repo
+        name: Initialize unregistered Git repository
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.unregisteredRepoPath }}"
+          branch: main
+          readmeContent: "# Unregistered Repository\n"
+          commitMessage: "chore: init unregistered repo"
+      - id: add-unregistered-worktree
+        name: Create detached worktree for unregistered repository
+        cli:
+          command: "${{ vars.gitBin }}"
+          args:
+            - worktree
+            - add
+            - --detach
+            - "${{ vars.unregisteredWorktreePath }}"
+            - main
+          cwd: "${{ vars.unregisteredRepoPath }}"
+        expect:
+          exitCode: 0
+      - id: reject-unregistered-worktree
+        name: Confirm unregistered worktree returns KB_PROJECT_UNKNOWN with kb project add hint
+        cases:
+          - S-198.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - show
+            - --json
+          cwd: "${{ vars.unregisteredWorktreePath }}"
+        expect:
+          contains:
+            - KB_PROJECT_UNKNOWN
+            - kb project add
+          jsonPath:
+            ok: false
+          noSecret: true
+      - id: init-nested-outer-repo
+        name: Initialize outer Git repository containing a nested project directory
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.nestedOuterRepoPath }}"
+          branch: main
+          readmeContent: "# Nested Outer Repository\n"
+          commitMessage: "chore: init nested outer repo"
+      - id: write-nested-project-readme
+        name: Create nested project subdirectory inside outer repository
+        fs:
+          action: write
+          path: "${{ vars.nestedProjectPath }}/README.md"
+          content: "# Nested Registered Project\n"
+      - id: commit-nested-project
+        name: Commit nested project directory into outer repository
+        git:
+          action: commitAll
+          path: "${{ vars.nestedOuterRepoPath }}"
+          message: "chore: add nested registered directory"
+        expect:
+          exitCode: 0
+      - id: add-nested-worktree
+        name: Create detached worktree of outer repository
+        cli:
+          command: "${{ vars.gitBin }}"
+          args:
+            - worktree
+            - add
+            - --detach
+            - "${{ vars.nestedWorktreePath }}"
+            - main
+          cwd: "${{ vars.nestedOuterRepoPath }}"
+        expect:
+          exitCode: 0
+      - id: register-nested-project
+        name: Register only the nested subdirectory inside the outer repository
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "${{ vars.nestedProjectPath }}"
+            - --json
+          cwd: "${{ vars.nestedProjectPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: install-commit-nested
+        name: Install @kb-labs/commit in the registered nested project
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/commit"
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.nestedProjectPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: show-inside-nested-worktree
+        name: Confirm nested subdirectory path inside worktree resolves to the registered nested project
+        cases:
+          - S-198.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - show
+            - --json
+          cwd: "${{ vars.nestedWorktreePath }}/registered"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ steps.register-nested-project.out.projectId }}"
+          noSecret: true
+      - id: run-plugin-inside-nested-worktree
+        name: Confirm plugin command runs inside the registered nested worktree subdirectory
+        cases:
+          - S-198.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - commit
+            - --dry-run
+            - --json
+          cwd: "${{ vars.nestedWorktreePath }}/registered"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: reject-outside-nested-subdir
+        name: Confirm worktree path outside the registered subdirectory returns KB_PROJECT_UNKNOWN
+        cases:
+          - S-198.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - commit
+            - --dry-run
+            - --json
+          cwd: "${{ vars.nestedWorktreePath }}"
+        expect:
+          contains:
+            - KB_PROJECT_UNKNOWN
+            - kb project add
+          jsonPath:
+            ok: false
+          noSecret: true
+      - id: init-bare-repo
+        name: Initialize bare Git repository fixture
+        cli:
+          command: "${{ vars.gitBin }}"
+          args:
+            - init
+            - --bare
+            - "${{ vars.bareRepoPath }}"
+        expect:
+          exitCode: 0
+      - id: reject-bare-repo
+        name: Confirm bare Git repository returns KB_PROJECT_UNKNOWN with kb project add hint
+        cases:
+          - S-198.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - commit
+            - --dry-run
+            - --json
+          cwd: "${{ vars.bareRepoPath }}"
+        expect:
+          contains:
+            - KB_PROJECT_UNKNOWN
+            - kb project add
+          jsonPath:
+            ok: false
+          noSecret: true

@@ -1,0 +1,458 @@
+schema: kb.journey-spec/v1
+name: local-plugin-loop
+description: Declarative S-003 plugin author local loop covering scaffold, build, link, edit/rebuild, unlink, absolute path rejection, and linking/updating/syncing a user-created local plugin without manually editing .kb/marketplace.lock.
+cases:
+  - S-003.1
+  - S-003.2
+  - S-003.3
+  - S-003.4
+  - S-003.5
+  - S-003.6
+  - S-003.8
+  - S-003.10
+  - S-003.11
+vars:
+  kbBin: kb
+  pnpmBin: pnpm
+  repoPath: plugin-author-repo
+  scaffoldPluginDir: plugin-author-repo/.kb/plugins/demo
+  scaffoldPluginId: "@kb-labs/demo"
+  localPluginDir: plugin-author-repo/my-local-plugin
+  localPluginRelPath: "./my-local-plugin"
+  localPluginId: "@acme/my-local-plugin"
+scenarios:
+  - id: scaffold-link-edit-remove-loop
+    name: Scaffold a standalone plugin, build it, link it, invoke and edit it, reject absolute link, and remove it
+    cases:
+      - S-003.1
+      - S-003.2
+      - S-003.3
+      - S-003.4
+      - S-003.5
+      - S-003.6
+      - S-003.8
+    steps:
+      - id: init-repo
+        name: Initialize clean foreign repository for plugin authoring
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# Plugin Author Loop Repository\n"
+          commitMessage: "chore: initialize plugin author fixture repo"
+      - id: scaffold-demo
+        name: Scaffold standalone demo plugin
+        cases:
+          - S-003.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - scaffold
+            - run
+            - plugin
+            - demo
+            - --mode
+            - standalone
+            - --yes
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: assert-scaffold-package
+        name: Verify generated standalone plugin package.json exists
+        cases:
+          - S-003.1
+        fs:
+          action: assert-contains
+          path: "${{ vars.scaffoldPluginDir }}/package.json"
+          content: "${{ vars.scaffoldPluginId }}"
+      - id: build-demo
+        name: Build scaffolded demo plugin
+        cases:
+          - S-003.2
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - build
+          cwd: "${{ vars.scaffoldPluginDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: assert-demo-manifest
+        name: Verify built demo manifest points CLI handlers to dist/cli/commands
+        cases:
+          - S-003.2
+        fs:
+          action: assert-contains
+          path: "${{ vars.scaffoldPluginDir }}/dist/manifest.json"
+          content: "dist/cli/commands"
+      - id: reject-absolute-link
+        name: Reject absolute path passed to --link before calling marketplace
+        cases:
+          - S-003.8
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - add
+            - --link
+            - /path/to/plugin
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          contains:
+            - relative to the selected scope directory
+          noSecret: true
+      - id: link-demo
+        name: Link built demo plugin into project scope
+        cases:
+          - S-003.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - add
+            - --link
+            - .kb/plugins/demo
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: list-demo
+        name: Verify demo plugin appears as local project plugin
+        cases:
+          - S-003.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.scaffoldPluginId }}"
+            - local
+          noSecret: true
+      - id: assert-demo-lock
+        name: Verify .kb/marketplace.lock records demo plugin ID and relative path
+        cases:
+          - S-003.3
+        fs:
+          action: assert-contains
+          path: "${{ vars.repoPath }}/.kb/marketplace.lock"
+          content: ".kb/plugins/demo"
+      - id: help-lists-demo
+        name: Confirm kb --help lists the demo command group
+        cases:
+          - S-003.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - --help
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - demo
+          noSecret: true
+      - id: run-demo-hello
+        name: Run generated demo hello command
+        cases:
+          - S-003.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - demo
+            - hello
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - Hello, World from demo!
+          noSecret: true
+      - id: edit-demo-source
+        name: Edit greeting message under src/core in generated plugin
+        cases:
+          - S-003.5
+        fs:
+          action: write
+          path: "${{ vars.scaffoldPluginDir }}/src/core/greeting.ts"
+          content: "export function formatGreeting(): string { return 'Hello, Updated demo loop!'; }\n"
+      - id: rebuild-demo
+        name: Rebuild edited demo plugin
+        cases:
+          - S-003.5
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - build
+          cwd: "${{ vars.scaffoldPluginDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: run-demo-hello-updated
+        name: Run demo hello after rebuild and verify updated greeting
+        cases:
+          - S-003.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - demo
+            - hello
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - Hello, Updated demo loop!
+          noSecret: true
+      - id: remove-demo
+        name: Remove linked demo plugin from project scope
+        cases:
+          - S-003.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - remove
+            - "${{ vars.scaffoldPluginId }}"
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: list-demo-removed
+        name: Confirm demo plugin is absent from project plugin list
+        cases:
+          - S-003.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          notContains:
+            - "${{ vars.scaffoldPluginId }}"
+          noSecret: true
+
+  - id: user-created-local-plugin-link-and-sync
+    name: Create, link, update, and sync a user-created local plugin without manually editing .kb/marketplace.lock
+    cases:
+      - S-003.10
+      - S-003.11
+    steps:
+      - id: write-local-plugin-config
+        name: Configure marketplace.sync.include in project kb.config.jsonc
+        cases:
+          - S-003.11
+        fs:
+          action: write
+          path: "${{ vars.repoPath }}/.kb/kb.config.jsonc"
+          content: '{"marketplace":{"sync":{"include":["my-local-plugin"]}}}'
+      - id: write-local-plugin-pkg
+        name: Write package.json for user-created local plugin
+        cases:
+          - S-003.10
+        fs:
+          action: write
+          path: "${{ vars.localPluginDir }}/package.json"
+          content: '{"name":"@acme/my-local-plugin","version":"0.1.0","type":"module","kb":{"manifest":"./dist/manifest.js"}}'
+      - id: write-local-plugin-hello-handler
+        name: Write initial CLI command handler for user-created local plugin
+        cases:
+          - S-003.10
+        fs:
+          action: write
+          path: "${{ vars.localPluginDir }}/dist/hello.js"
+          content: "export default { async execute() { return { exitCode: 0, message: 'Hello from my-local-plugin v1' }; } };\n"
+      - id: write-local-plugin-manifest-js
+        name: Write built manifest.js for user-created local plugin
+        cases:
+          - S-003.10
+        fs:
+          action: write
+          path: "${{ vars.localPluginDir }}/dist/manifest.js"
+          content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/my-local-plugin', version: '0.1.0', cli: { commands: [{ id: 'my-local hello', describe: 'Initial local command', handler: './dist/hello.js' }] } };\nexport default manifest;\n"
+      - id: write-local-plugin-manifest-json
+        name: Write sibling static dist/manifest.json required by static manifest loader
+        cases:
+          - S-003.10
+        fs:
+          action: write
+          path: "${{ vars.localPluginDir }}/dist/manifest.json"
+          content: '{"schema":"kb.plugin/3","id":"@acme/my-local-plugin","version":"0.1.0","cli":{"commands":[{"id":"my-local hello","describe":"Initial local command","handler":"./dist/hello.js"}]}}'
+      - id: link-local-plugin
+        name: Link user-created local plugin through CLI without manually editing marketplace.lock
+        cases:
+          - S-003.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - add
+            - --link
+            - "${{ vars.localPluginRelPath }}"
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: list-local-plugin
+        name: Confirm user-created local plugin is listed as local project plugin
+        cases:
+          - S-003.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.localPluginId }}"
+            - local
+          noSecret: true
+      - id: assert-local-plugin-lock
+        name: Verify .kb/marketplace.lock records user-created local plugin cleanly
+        cases:
+          - S-003.10
+        fs:
+          action: assert-contains
+          path: "${{ vars.repoPath }}/.kb/marketplace.lock"
+          content: "${{ vars.localPluginRelPath }}"
+      - id: run-local-plugin-hello
+        name: Execute initial command from user-created local plugin
+        cases:
+          - S-003.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - my-local
+            - hello
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - Hello from my-local-plugin v1
+          noSecret: true
+      - id: write-local-plugin-ping-handler
+        name: Add second CLI command handler to user-created local plugin
+        cases:
+          - S-003.11
+        fs:
+          action: write
+          path: "${{ vars.localPluginDir }}/dist/ping.js"
+          content: "export default { async execute() { return { exitCode: 0, message: 'Pong from my-local-plugin v2' }; } };\n"
+      - id: update-local-plugin-pkg
+        name: Update package.json version for user-created local plugin
+        cases:
+          - S-003.11
+        fs:
+          action: write
+          path: "${{ vars.localPluginDir }}/package.json"
+          content: '{"name":"@acme/my-local-plugin","version":"0.2.0","type":"module","kb":{"manifest":"./dist/manifest.js"}}'
+      - id: update-local-plugin-manifest-js
+        name: Update built manifest.js with new CLI command
+        cases:
+          - S-003.11
+        fs:
+          action: write
+          path: "${{ vars.localPluginDir }}/dist/manifest.js"
+          content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/my-local-plugin', version: '0.2.0', cli: { commands: [{ id: 'my-local hello', describe: 'Initial local command', handler: './dist/hello.js' }, { id: 'my-local ping', describe: 'Added local command', handler: './dist/ping.js' }] } };\nexport default manifest;\n"
+      - id: update-local-plugin-manifest-json
+        name: Update sibling static dist/manifest.json with new CLI command
+        cases:
+          - S-003.11
+        fs:
+          action: write
+          path: "${{ vars.localPluginDir }}/dist/manifest.json"
+          content: '{"schema":"kb.plugin/3","id":"@acme/my-local-plugin","version":"0.2.0","cli":{"commands":[{"id":"my-local hello","describe":"Initial local command","handler":"./dist/hello.js"},{"id":"my-local ping","describe":"Added local command","handler":"./dist/ping.js"}]}}'
+      - id: sync-local-plugin
+        name: Run kb marketplace sync --scope project without manually editing marketplace.lock
+        cases:
+          - S-003.11
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - sync
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.localPluginId }}"
+          noSecret: true
+      - id: assert-local-plugin-manifest-cache
+        name: Verify .kb/marketplace.manifests.json reflects updated plugin manifest
+        cases:
+          - S-003.11
+        fs:
+          action: assert-contains
+          path: "${{ vars.repoPath }}/.kb/marketplace.manifests.json"
+          content: "my-local ping"
+      - id: help-lists-new-command
+        name: Confirm kb --help lists the new local plugin command group
+        cases:
+          - S-003.11
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - --help
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - my-local
+          noSecret: true
+      - id: run-local-plugin-ping
+        name: Execute newly added CLI command from user-created local plugin
+        cases:
+          - S-003.11
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - my-local
+            - ping
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - Pong from my-local-plugin v2
+          noSecret: true
+      - id: sync-local-plugin-idempotent
+        name: Re-run kb marketplace sync --scope project and verify idempotency
+        cases:
+          - S-003.11
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - sync
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - already in lock
+          noSecret: true

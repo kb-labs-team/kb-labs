@@ -1,12 +1,13 @@
 import * as React from 'react';
 import type { FeatureId } from '@/config/feature-flags';
+import {
+  EMPTY_NAVIGATION_PREFERENCES,
+  migrateNavigationSettings,
+  type CustomNavigationSection,
+  type NavigationPreferences,
+} from '@/utils/navigation-settings-migration';
 
-export interface NavigationCategory {
-  id: string;
-  label: string;
-  order: number;
-  itemKeys: string[];
-}
+export type { CustomNavigationSection, NavigationPreferences };
 
 export interface UserSettings {
   appearance: {
@@ -19,10 +20,7 @@ export interface UserSettings {
     /** Explicit per-feature overrides of the flag's defaultEnabled value */
     featurePreferences: Partial<Record<FeatureId, boolean>>;
   };
-  navigation: {
-    categories: NavigationCategory[];
-    pinnedKeys: string[];
-  };
+  navigation: NavigationPreferences;
 }
 
 const DEFAULT_SETTINGS: UserSettings = {
@@ -35,10 +33,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   experimental: {
     featurePreferences: {},
   },
-  navigation: {
-    categories: [],
-    pinnedKeys: [],
-  },
+  navigation: EMPTY_NAVIGATION_PREFERENCES,
 };
 
 interface SettingsContextValue {
@@ -63,7 +58,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         return {
           appearance: { ...DEFAULT_SETTINGS.appearance, ...(parsed.appearance || {}) },
           experimental: { ...DEFAULT_SETTINGS.experimental, ...(parsed.experimental || {}) },
-          navigation: { ...DEFAULT_SETTINGS.navigation, ...(parsed.navigation || {}) },
+          navigation: migrateNavigationSettings(parsed.navigation),
         };
       }
     } catch (error) {
@@ -138,8 +133,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     try {
       const parsed = JSON.parse(jsonString);
       setSettings({
-        ...DEFAULT_SETTINGS, ...parsed,
-        navigation: { ...DEFAULT_SETTINGS.navigation, ...(parsed.navigation || {}) },
+        ...DEFAULT_SETTINGS,
+        ...parsed,
+        appearance: { ...DEFAULT_SETTINGS.appearance, ...(parsed.appearance || {}) },
+        experimental: { ...DEFAULT_SETTINGS.experimental, ...(parsed.experimental || {}) },
+        navigation: migrateNavigationSettings(parsed.navigation),
       });
     } catch {
       throw new Error('Invalid settings file');

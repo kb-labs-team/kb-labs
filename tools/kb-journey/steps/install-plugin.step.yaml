@@ -1,0 +1,57 @@
+schema: kb.journey-step/v1
+name: install-plugin
+description: Install a KB Labs plugin via direct CLI argv invocation and verify it appears in the installed plugin list.
+inputs:
+  kbBin:
+    type: string
+    required: false
+    default: kb
+    description: Path or executable name of the workspace KB CLI binary.
+  pluginRef:
+    type: string
+    required: true
+    description: Plugin package name or local directory reference to install.
+  expectedPluginId:
+    type: string
+    required: true
+    description: Canonical plugin identifier expected in the plugin list output.
+  cwd:
+    type: string
+    required: true
+    description: Target workspace or installation directory.
+outputs:
+  installStdout:
+    value: "${{ steps.install.out.stdout }}"
+    description: Captured stdout from plugin installation.
+  listStdout:
+    value: "${{ steps.verify.out.stdout }}"
+    description: Captured stdout from plugin list verification.
+steps:
+  - id: install
+    name: Install plugin via CLI
+    cli:
+      command: "${{ inputs.kbBin }}"
+      args:
+        - marketplace
+        - install
+        - "${{ inputs.pluginRef }}"
+        - --json
+      cwd: "${{ inputs.cwd }}"
+    expect:
+      exitCode: 0
+      noSecret: true
+  - id: verify
+    name: Verify plugin is listed
+    cli:
+      command: "${{ inputs.kbBin }}"
+      args:
+        - marketplace
+        - plugins
+        - list
+        - --json
+      cwd: "${{ inputs.cwd }}"
+    expect:
+      exitCode: 0
+      contains:
+        - "${{ inputs.expectedPluginId }}"
+      noSecret: true

@@ -941,6 +941,7 @@ export const manifest = {
   studio: {
     version: 2 as const,
     remoteName: 'releasePlugin',
+    navigation: { section: 'delivery' as const },
     pages: [
       {
         id: 'release.overview',

@@ -1,0 +1,97 @@
+name: Release — public registry canary
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform_version:
+        description: Platform version to install (e.g. latest or 2.0.0)
+        type: string
+        required: false
+        default: 'latest'
+      registry_url:
+        description: Public npm registry URL
+        type: string
+        required: false
+        default: 'https://registry.npmjs.org'
+      run_live_llm:
+        description: Run live-LLM S-014 and S-016 checks using OPENAI_API_KEY
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    name: Public canary (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24'
+      - name: Enable Corepack and pin pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@11.4.0 --activate
+      - name: Run public-registry canary smoke test
+        id: canary
+        env:
+          PLATFORM_VERSION: ${{ inputs.platform_version || 'latest' }}
+          REGISTRY_URL: ${{ inputs.registry_url || 'https://registry.npmjs.org' }}
+          RUN_LIVE_LLM: ${{ inputs.run_live_llm }}
+          OPENAI_API_KEY: ${{ inputs.run_live_llm && secrets.OPENAI_API_KEY || '' }}
+          SUMMARY_PATH: ${{ runner.temp }}/public-canary-summary-${{ matrix.os }}.json
+        run: |
+          args=(
+            --platform-version "$PLATFORM_VERSION"
+            --registry-url "$REGISTRY_URL"
+            --summary-out "$SUMMARY_PATH"
+          )
+          if [ "$RUN_LIVE_LLM" = "true" ]; then
+            args+=(--run-live-llm)
+          fi
+          node scripts/ci/public-canary-smoke.mjs "${args[@]}"
+      - name: Write canary step summary
+        if: always()
+        env:
+          SUMMARY_PATH: ${{ runner.temp }}/public-canary-summary-${{ matrix.os }}.json
+          MATRIX_OS: ${{ matrix.os }}
+        run: |
+          node - "$SUMMARY_PATH" "$MATRIX_OS" >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          const fs = require('node:fs');
+          const [summaryPath, osName] = process.argv.slice(2);
+          console.log(`## Public registry canary (${osName})`);
+          console.log('');
+          if (!fs.existsSync(summaryPath)) {
+            console.log('Summary JSON not produced.');
+            process.exit(0);
+          }
+          const summary = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
+          console.log(`- Status: \`${summary.ok ? 'PASS' : 'FAIL'}\``);
+          console.log(`- Registry: \`${summary.registryUrl}\``);
+          console.log(`- Platform version: \`${summary.platformVersion}\``);
+          console.log(`- Live LLM: requested=\`${summary.liveLlm?.requested}\`, executed=\`${summary.liveLlm?.executed}\` (${summary.liveLlm?.reason ?? 'n/a'})`);
+          console.log(`- Duration: ${summary.durationMs}ms`);
+          console.log('');
+          console.log('| Check | Status | Duration (ms) | Notes |');
+          console.log('| --- | --- | ---: | --- |');
+          for (const check of summary.checks ?? []) {
+            const status = check.skipped ? 'SKIP' : check.ok ? 'PASS' : 'FAIL';
+            const note = String(check.error ?? check.reason ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+            console.log(`| \`${check.name}\` | ${status} | ${check.durationMs ?? 0} | ${note} |`);
+          }
+          EOF
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: public-canary-summary-${{ matrix.os }}
+          path: ${{ runner.temp }}/public-canary-summary-${{ matrix.os }}.json
+          if-no-files-found: warn
+          retention-days: 30

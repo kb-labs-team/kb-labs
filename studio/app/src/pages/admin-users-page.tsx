@@ -8,10 +8,21 @@
  */
 
 import * as React from 'react';
-import { UIAlert, UIButton, UIPage, UIPageHeader, UISelect, UISkeleton, UISpace, UITable } from '@kb-labs/studio-ui-kit';
+import {
+  UIAlert,
+  UIButton,
+  UIPage,
+  UIPageHeader,
+  UISelect,
+  UISkeleton,
+  UISpace,
+  UIStatusMark,
+  UITable,
+} from '@kb-labs/studio-ui-kit';
 import { RequirePermission } from '@/auth/guards';
 import { authClient } from '../auth/shared-client.js';
 import { AdminInvitesPage } from './admin-invites-page.js';
+import styles from './account-pages.module.css';
 
 interface UserRecord {
   userId: string;
@@ -84,8 +95,12 @@ function UsersList() {
       <UIPageHeader title="Users" />
 
       {loading && <UISkeleton active lines={4} />}
-      {error && <UIAlert variant="error" message={error} showIcon />}
-      {resetMessage && <p role="status">{resetMessage}</p>}
+      {error && <div className={styles.formError}><UIAlert variant="error" message={error} showIcon /></div>}
+      {resetMessage && (
+        <div role="status" className={styles.statusMessage}>
+          <UIAlert variant="success" message={resetMessage} showIcon />
+        </div>
+      )}
 
       {!loading && (
         <UITable<UserRecord>
@@ -110,7 +125,18 @@ function UsersList() {
                 />
               ),
             },
-            { key: 'status', title: 'Status', dataIndex: 'status' },
+            {
+              key: 'status',
+              title: 'Status',
+              dataIndex: 'status',
+              render: (_value, user) => (
+                <UIStatusMark
+                  tone={user.status === 'active' ? 'success' : user.status === 'pending' ? 'warning' : 'default'}
+                  label={user.status}
+                  muted={user.status === 'disabled'}
+                />
+              ),
+            },
             {
               key: 'actions',
               title: 'Actions',
@@ -126,7 +152,9 @@ function UsersList() {
           ]}
         />
       )}
-      <AdminInvitesPage embedded />
+      <div className={styles.embeddedSection}>
+        <AdminInvitesPage embedded />
+      </div>
     </UIPage>
   );
 }

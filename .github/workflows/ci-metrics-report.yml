@@ -1,0 +1,71 @@
+name: CI Metrics Report
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: Completed runs per workflow to analyze
+        required: false
+        default: '15'
+        type: string
+      threshold_pct:
+        description: Regression threshold percentage
+        required: false
+        default: '20'
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  ci-metrics:
+    name: Collect CI job & step telemetry
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24'
+
+      - name: Collect workflow job and step telemetry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LIMIT: ${{ inputs.limit || '15' }}
+        run: |
+          node scripts/ci/ci-job-metrics.mjs collect \
+            --repo "${{ github.repository }}" \
+            --workflows "ci-pr.yml,installer-journey.yml,kb-journey-gate.yml,kb-journey-live-gate.yml" \
+            --limit "$LIMIT" \
+            --out ci-job-metrics.json
+
+      - name: Compare against baseline and write dashboard summary
+        env:
+          THRESHOLD_PCT: ${{ inputs.threshold_pct || '20' }}
+        run: |
+          node scripts/ci/ci-job-metrics.mjs report \
+            --input ci-job-metrics.json \
+            --baseline scripts/ci/ci-job-metrics.baseline.json \
+            --threshold-pct "$THRESHOLD_PCT" \
+            --summary-out ci-job-metrics.md
+          cat ci-job-metrics.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload CI telemetry JSON artifact
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ci-job-metrics-${{ github.run_id }}
+          path: |
+            ci-job-metrics.json
+            ci-job-metrics.md
+          retention-days: 30
+          if-no-files-found: warn

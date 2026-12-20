@@ -1,0 +1,575 @@
+// Package primitives provides the shared, typed, reusable Journey testing
+// primitives and central dispatcher across cli, http, mcp, pty, auth, host,
+// git, fs, logs, and playwright.
+package primitives
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kb-labs/kb-journey/internal/diag"
+	"github.com/kb-labs/kb-journey/internal/host"
+	"github.com/kb-labs/kb-journey/internal/playwright"
+	"github.com/kb-labs/kb-journey/internal/primitives/auth"
+	"github.com/kb-labs/kb-journey/internal/primitives/pty"
+)
+
+// Canonical primitive names exposed by the central dispatcher.
+const (
+	NameCLI        = "cli"
+	NameHTTP       = "http"
+	NameMCP        = "mcp"
+	NamePTY        = "pty"
+	NameAuth       = "auth"
+	NameHost       = "host"
+	NameGit        = "git"
+	NameFS         = "fs"
+	NameLogs       = "logs"
+	NamePlaywright = "playwright"
+)
+
+// CanonicalNames returns all supported canonical primitive names in stable order.
+func CanonicalNames() []string {
+	return []string{
+		NameCLI,
+		NameHTTP,
+		NameMCP,
+		NamePTY,
+		NameAuth,
+		NameHost,
+		NameGit,
+		NameFS,
+		NameLogs,
+		NamePlaywright,
+	}
+}
+
+// ErrUnknownPrimitive indicates Dispatch was called with an unregistered name.
+var ErrUnknownPrimitive = errors.New("unknown primitive")
+
+// PlaywrightRunner executes Playwright specs and returns a parsed report.
+type PlaywrightRunner func(ctx context.Context, cfg playwright.RunConfig) (*playwright.ParsedReport, error)
+
+// State holds shared runtime handles and isolation boundaries for primitive calls.
+type State struct {
+	WorkspaceRoot    string
+	LogDir           string
+	BaseURL          string
+	Host             *host.Session
+	Auth             *auth.Manager
+	ActiveAuth       *auth.Session
+	HTTPClient       *http.Client
+	Env              map[string]string
+	ExtraSecrets     []string
+	PlaywrightRunner PlaywrightRunner
+
+	mu          sync.Mutex
+	ptySessions map[string]*pty.Session
+}
+
+// Close terminates and cleans up any active PTY sessions tracked by State.
+func (s *State) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	sessions := make([]*pty.Session, 0, len(s.ptySessions))
+	for id, sess := range s.ptySessions {
+		sessions = append(sessions, sess)
+		delete(s.ptySessions, id)
+	}
+	s.mu.Unlock()
+
+	var firstErr error
+	for _, sess := range sessions {
+		if err := sess.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// SetPTYSession registers a PTY session under id (closing any previous session with that id).
+func (s *State) SetPTYSession(id string, sess *pty.Session) {
+	if id == "" {
+		id = "default"
+	}
+	s.mu.Lock()
+	if s.ptySessions == nil {
+		s.ptySessions = make(map[string]*pty.Session)
+	}
+	prev := s.ptySessions[id]
+	if sess == nil {
+		delete(s.ptySessions, id)
+	} else {
+		s.ptySessions[id] = sess
+	}
+	s.mu.Unlock()
+	if prev != nil && prev != sess {
+		_ = prev.Close()
+	}
+}
+
+// PTYSession retrieves the registered PTY session for id.
+func (s *State) PTYSession(id string) *pty.Session {
+	if s == nil {
+		return nil
+	}
+	if id == "" {
+		id = "default"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ptySessions[id]
+}
+
+func (s *State) env() map[string]string {
+	if s == nil {
+		return nil
+	}
+	return s.Env
+}
+
+func (s *State) httpClient() *http.Client {
+	if s != nil && s.HTTPClient != nil {
+		return s.HTTPClient
+	}
+	return http.DefaultClient
+}
+
+func (s *State) allSecrets() []string {
+	if s == nil {
+		return nil
+	}
+	out := append([]string(nil), s.ExtraSecrets...)
+	if s.ActiveAuth != nil {
+		out = append(out, s.ActiveAuth.Secrets()...)
+	}
+	if s.Auth != nil {
+		out = append(out, s.Auth.Secrets()...)
+	}
+	return out
+}
+
+func (s *State) resolveAuthSession(ctx context.Context, role auth.Role, mode auth.Mode) (*auth.Session, error) {
+	if s == nil {
+		return nil, nil
+	}
+	if role != "" || mode != "" {
+		if s.Auth == nil {
+			return nil, errors.New("auth role/mode requested but State.Auth is nil")
+		}
+		if mode == "" {
+			mode = auth.ModeBearer
+		}
+		if role == "" {
+			role = auth.RoleAdmin
+		}
+		return s.Auth.Session(ctx, role, mode)
+	}
+	return s.ActiveAuth, nil
+}
+
+// CLIParams defines an argv-based CLI invocation routed through internal/host.
+// Shell strings are never supported.
+type CLIParams struct {
+	ClaimID string   `json:"claimId,omitempty"`
+	Cwd     string   `json:"cwd,omitempty"`
+	Command string   `json:"command"`
+	Args    []string `json:"args,omitempty"`
+}
+
+// CLIResult holds the redacted outcome of a CLI invocation.
+type CLIResult struct {
+	ExitCode int                   `json:"exitCode"`
+	Stdout   string                `json:"stdout"`
+	Stderr   string                `json:"stderr"`
+	Record   diag.InvocationRecord `json:"record"`
+}
+
+// RunCLI executes an argv-based command via State.Host.
+func RunCLI(ctx context.Context, p CLIParams, state *State) (*CLIResult, error) {
+	if state == nil || state.Host == nil {
+		return nil, errors.New("cli primitive requires State.Host")
+	}
+	if strings.TrimSpace(p.Command) == "" {
+		return nil, errors.New("cli primitive requires non-empty command")
+	}
+	cwd := p.Cwd
+	if cwd != "" && state.WorkspaceRoot != "" {
+		resolved, err := ResolveSafePath(state.WorkspaceRoot, cwd)
+		if err != nil {
+			return nil, err
+		}
+		cwd = resolved
+	}
+	res, err := state.Host.Exec(ctx, p.ClaimID, cwd, p.Command, p.Args...)
+	secrets := state.allSecrets()
+	out := &CLIResult{
+		ExitCode: res.ExitCode,
+		Stdout:   diag.RedactText(res.Stdout, state.env(), secrets...),
+		Stderr:   diag.RedactText(res.Stderr, state.env(), secrets...),
+		Record:   res.Record,
+	}
+	if err != nil {
+		return out, fmt.Errorf("cli %q failed (exit %d): %s", p.Command, res.ExitCode, diag.RedactText(err.Error(), state.env(), secrets...))
+	}
+	return out, nil
+}
+
+// HostParams defines lifecycle operations delegated to internal/host.
+type HostParams struct {
+	Action    string `json:"action"` // start | stop | status | wait-healthy
+	HealthURL string `json:"healthUrl,omitempty"`
+	TimeoutMs int    `json:"timeoutMs,omitempty"`
+}
+
+// RunHost delegates host lifecycle management to State.Host.
+func RunHost(ctx context.Context, p HostParams, state *State) (any, error) {
+	if state == nil || state.Host == nil {
+		return nil, errors.New("host primitive requires State.Host")
+	}
+	switch strings.ToLower(strings.TrimSpace(p.Action)) {
+	case "start":
+		return state.Host.Start(ctx)
+	case "stop":
+		return state.Host.Stop(ctx)
+	case "status":
+		return state.Host.Status(ctx)
+	case "wait-healthy":
+		timeout := time.Duration(p.TimeoutMs) * time.Millisecond
+		return map[string]any{"healthy": true}, state.Host.WaitHealthy(ctx, p.HealthURL, timeout)
+	default:
+		return nil, fmt.Errorf("unsupported host action %q", p.Action)
+	}
+}
+
+// AuthParams defines declarative operations over State.Auth.
+type AuthParams struct {
+	Action string    `json:"action"` // session | invalidate | clear | storage-state
+	Role   auth.Role `json:"role,omitempty"`
+	Mode   auth.Mode `json:"mode,omitempty"`
+	Origin string    `json:"origin,omitempty"`
+}
+
+// RunAuth performs session lookup, cache invalidation, or storageState export.
+func RunAuth(ctx context.Context, p AuthParams, state *State) (any, error) {
+	if state == nil || state.Auth == nil {
+		return nil, errors.New("auth primitive requires State.Auth")
+	}
+	action := strings.ToLower(strings.TrimSpace(p.Action))
+	switch action {
+	case "session":
+		sess, err := state.Auth.Session(ctx, p.Role, p.Mode)
+		if err != nil {
+			return nil, err
+		}
+		state.ActiveAuth = sess
+		return map[string]any{
+			"role":      sess.Role,
+			"mode":      sess.Mode,
+			"expiresAt": sess.EffectiveExpiryString(),
+			"summary":   sess.String(),
+		}, nil
+	case "invalidate":
+		state.Auth.Invalidate(p.Role, p.Mode)
+		return map[string]any{"invalidated": true, "role": p.Role, "mode": p.Mode}, nil
+	case "clear":
+		state.Auth.Clear()
+		state.ActiveAuth = nil
+		return map[string]any{"cleared": true}, nil
+	case "storage-state":
+		sess, err := state.resolveAuthSession(ctx, p.Role, p.Mode)
+		if err != nil {
+			return nil, err
+		}
+		if sess == nil {
+			return nil, errors.New("no active auth session for storage-state export")
+		}
+		data, err := sess.ExportPlaywrightStorageState(p.Origin)
+		if err != nil {
+			return nil, err
+		}
+		var parsed any
+		if err := json.Unmarshal(data, &parsed); err != nil {
+			return nil, err
+		}
+		return parsed, nil
+	default:
+		return nil, fmt.Errorf("unsupported auth action %q", p.Action)
+	}
+}
+
+// PTYParams defines interactive pseudo-terminal operations managed in State.
+type PTYParams struct {
+	SessionID string   `json:"sessionId,omitempty"`
+	Action    string   `json:"action"` // start | expect | send | send-line | wait | close | transcript | assert-no-secret
+	Command   string   `json:"command,omitempty"`
+	Args      []string `json:"args,omitempty"`
+	Dir       string   `json:"dir,omitempty"`
+	Rows      uint16   `json:"rows,omitempty"`
+	Cols      uint16   `json:"cols,omitempty"`
+	Pattern   string   `json:"pattern,omitempty"`
+	Regex     bool     `json:"regex,omitempty"`
+	Text      string   `json:"text,omitempty"`
+	Secrets   []string `json:"secrets,omitempty"`
+	TimeoutMs int      `json:"timeoutMs,omitempty"`
+}
+
+// RunPTY dispatches interactive PTY actions against sessions stored in State.
+func RunPTY(ctx context.Context, p PTYParams, state *State) (any, error) {
+	if state == nil {
+		return nil, errors.New("pty primitive requires State")
+	}
+	action := strings.ToLower(strings.TrimSpace(p.Action))
+	id := p.SessionID
+	if id == "" {
+		id = "default"
+	}
+
+	if action == "start" {
+		if strings.TrimSpace(p.Command) == "" {
+			return nil, errors.New("pty start requires command")
+		}
+		dir := p.Dir
+		if dir != "" && state.WorkspaceRoot != "" {
+			resolved, err := ResolveSafePath(state.WorkspaceRoot, dir)
+			if err != nil {
+				return nil, err
+			}
+			dir = resolved
+		}
+		sess, err := pty.Start(ctx, p.Command, p.Args, pty.Options{
+			Dir:          dir,
+			Env:          state.Env,
+			ExtraSecrets: state.allSecrets(),
+			Rows:         p.Rows,
+			Cols:         p.Cols,
+		})
+		if err != nil {
+			return nil, err
+		}
+		state.SetPTYSession(id, sess)
+		return map[string]any{"sessionId": id, "started": true}, nil
+	}
+
+	sess := state.PTYSession(id)
+	if sess == nil {
+		return nil, fmt.Errorf("pty session %q not found", id)
+	}
+
+	switch action {
+	case "expect":
+		expectCtx := ctx
+		var cancel context.CancelFunc
+		if p.TimeoutMs > 0 {
+			expectCtx, cancel = context.WithTimeout(ctx, time.Duration(p.TimeoutMs)*time.Millisecond)
+			defer cancel()
+		}
+		var matcher any = p.Pattern
+		if p.Regex {
+			re, err := regexp.Compile(p.Pattern)
+			if err != nil {
+				return nil, fmt.Errorf("compile pty regex: %w", err)
+			}
+			matcher = re
+		}
+		match, err := sess.Expect(expectCtx, matcher)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"match": diag.RedactText(match, state.env(), state.allSecrets()...)}, nil
+	case "send":
+		return map[string]any{"sent": true}, sess.Send(p.Text)
+	case "send-line":
+		return map[string]any{"sent": true}, sess.SendLine(p.Text)
+	case "wait":
+		err := sess.Wait()
+		if err != nil {
+			return map[string]any{"exited": true}, err
+		}
+		return map[string]any{"exited": true}, nil
+	case "close":
+		state.SetPTYSession(id, nil)
+		return map[string]any{"closed": true}, nil
+	case "transcript":
+		return map[string]any{"transcript": sess.Transcript()}, nil
+	case "assert-no-secret":
+		if err := sess.AssertNoSecret(p.Secrets...); err != nil {
+			return nil, err
+		}
+		return map[string]any{"clean": true}, nil
+	default:
+		return nil, fmt.Errorf("unsupported pty action %q", p.Action)
+	}
+}
+
+// PlaywrightParams wraps playwright.RunConfig for dispatch through the registry.
+type PlaywrightParams struct {
+	Command     string            `json:"command,omitempty"`
+	Args        []string          `json:"args,omitempty"`
+	Cwd         string            `json:"cwd,omitempty"`
+	RunID       string            `json:"runId,omitempty"`
+	Mode        string            `json:"mode,omitempty"`
+	ReportDir   string            `json:"reportDir,omitempty"`
+	AllowFlaky  bool              `json:"allowFlaky,omitempty"`
+	CandidateID string            `json:"candidateId,omitempty"`
+	Profile     map[string]string `json:"profile,omitempty"`
+}
+
+// RunPlaywright runs Playwright via State.PlaywrightRunner (defaulting to internal/playwright.Run).
+func RunPlaywright(ctx context.Context, p PlaywrightParams, state *State) (*playwright.ParsedReport, error) {
+	cwd := p.Cwd
+	if cwd != "" && state != nil && state.WorkspaceRoot != "" {
+		resolved, err := ResolveSafePath(state.WorkspaceRoot, cwd)
+		if err != nil {
+			return nil, err
+		}
+		cwd = resolved
+	}
+	var envSlice []string
+	var envMap map[string]string
+	var secrets []string
+	runner := playwright.Run
+	if state != nil {
+		envMap = state.Env
+		secrets = state.allSecrets()
+		if state.PlaywrightRunner != nil {
+			runner = state.PlaywrightRunner
+		}
+		if state.Host != nil {
+			envSlice = state.Host.IsolatedEnv()
+		}
+		if state.ActiveAuth != nil {
+			envSlice = append(envSlice, state.ActiveAuth.EnvForCLI()...)
+		}
+	}
+	return runner(ctx, playwright.RunConfig{
+		Command: p.Command,
+		Args:    p.Args,
+		Cwd:     cwd,
+		Env:     envSlice,
+		ParseOptions: playwright.ParseOptions{
+			RunID:        p.RunID,
+			Mode:         p.Mode,
+			ReportDir:    p.ReportDir,
+			AllowFlaky:   p.AllowFlaky,
+			CandidateID:  p.CandidateID,
+			Profile:      p.Profile,
+			Env:          envMap,
+			ExtraSecrets: secrets,
+		},
+	})
+}
+
+// Dispatch invokes a canonical primitive by name with strictly typed parameter decoding.
+func Dispatch(ctx context.Context, name string, params any, state *State) (any, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case NameCLI:
+		p, err := decodeParams[CLIParams](params)
+		if err != nil {
+			return nil, fmt.Errorf("primitive %q invalid params: %w", NameCLI, err)
+		}
+		return RunCLI(ctx, p, state)
+	case NameHTTP:
+		p, err := decodeParams[HTTPParams](params)
+		if err != nil {
+			return nil, fmt.Errorf("primitive %q invalid params: %w", NameHTTP, err)
+		}
+		return DoHTTP(ctx, p, state)
+	case NameMCP:
+		p, err := decodeParams[MCPParams](params)
+		if err != nil {
+			return nil, fmt.Errorf("primitive %q invalid params: %w", NameMCP, err)
+		}
+		return DoMCP(ctx, p, state)
+	case NamePTY:
+		p, err := decodeParams[PTYParams](params)
+		if err != nil {
+			return nil, fmt.Errorf("primitive %q invalid params: %w", NamePTY, err)
+		}
+		return RunPTY(ctx, p, state)
+	case NameAuth:
+		p, err := decodeParams[AuthParams](params)
+		if err != nil {
+			return nil, fmt.Errorf("primitive %q invalid params: %w", NameAuth, err)
+		}
+		return RunAuth(ctx, p, state)
+	case NameHost:
+		p, err := decodeParams[HostParams](params)
+		if err != nil {
+			return nil, fmt.Errorf("primitive %q invalid params: %w", NameHost, err)
+		}
+		return RunHost(ctx, p, state)
+	case NameGit:
+		p, err := decodeParams[GitParams](params)
+		if err != nil {
+			return nil, fmt.Errorf("primitive %q invalid params: %w", NameGit, err)
+		}
+		return RunGit(ctx, p, state)
+	case NameFS:
+		p, err := decodeParams[FSParams](params)
+		if err != nil {
+			return nil, fmt.Errorf("primitive %q invalid params: %w", NameFS, err)
+		}
+		return RunFS(p, state)
+	case NameLogs:
+		p, err := decodeParams[LogsParams](params)
+		if err != nil {
+			return nil, fmt.Errorf("primitive %q invalid params: %w", NameLogs, err)
+		}
+		return RunLogs(p, state)
+	case NamePlaywright:
+		p, err := decodeParams[PlaywrightParams](params)
+		if err != nil {
+			return nil, fmt.Errorf("primitive %q invalid params: %w", NamePlaywright, err)
+		}
+		return RunPlaywright(ctx, p, state)
+	default:
+		return nil, fmt.Errorf("%w: %q", ErrUnknownPrimitive, name)
+	}
+}
+
+func decodeParams[T any](raw any) (T, error) {
+	var zero T
+	if raw == nil {
+		return zero, errors.New("params must not be nil")
+	}
+	if typed, ok := raw.(T); ok {
+		return typed, nil
+	}
+	if ptr, ok := raw.(*T); ok {
+		if ptr == nil {
+			return zero, errors.New("params pointer must not be nil")
+		}
+		return *ptr, nil
+	}
+	var data []byte
+	switch v := raw.(type) {
+	case json.RawMessage:
+		data = v
+	case []byte:
+		data = v
+	default:
+		var err error
+		data, err = json.Marshal(raw)
+		if err != nil {
+			return zero, err
+		}
+	}
+	var out T
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&out); err != nil {
+		return zero, err
+	}
+	return out, nil
+}

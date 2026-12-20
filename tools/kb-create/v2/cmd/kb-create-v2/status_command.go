@@ -25,9 +25,9 @@ func unhealthyHostDiagnostic() (*diag.Diag, error) {
 }
 
 func executeStatus(ctx context.Context, inv statusCommandInput) (map[string]any, *diag.Diag) {
-	root := inv.PlatformRoot
-	if root == "" {
-		root = defaultPlatformRoot()
+	root, resolveDiag := resolvePlatformRoot(inv.PlatformRoot, inv.Executable)
+	if resolveDiag != nil {
+		return nil, resolveDiag
 	}
 	layout, err := versionroot.ForPlatformPath(root)
 	if err != nil {

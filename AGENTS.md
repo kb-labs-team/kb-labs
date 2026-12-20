@@ -8,14 +8,14 @@
 - Treat every directory in `plugins/` as a plugin. Plugin pages use only `@kb-labs/sdk` and contracts, not Studio internals.
 - Use `ILogger`/`ICache` from `@kb-labs/core-platform`; use `platform.logger` for a no-op logger. Do not use `as any`, `@ts-ignore`, duplicate types, or stub files to hide a problem.
 - Do not alter `devservices.yaml` port assignments, `devkit.yaml` categories/presets, or `pnpm-workspace.yaml` globs without a task-specific reason.
-- Do not push or amend commits unless the user explicitly asks.
+- Do not push directly to protected branches (`main`, `master`, `develop`, `rc/*`, `release/*`) or amend published commits without explicit user permission.
 
 ## Work safely
 
-- Use `codex/<short-task-name>` for ordinary development and PR branches. A push to this namespace requires explicit user permission.
+- Use `codex/<short-task-name>` for ordinary development and PR branches. Agents may push `codex/*` branches and open PRs without asking; pushing directly to `main`, `master`, `develop`, `rc/*`, or `release/*` still requires explicit user permission.
 - Reserve `verify/<short-task-name>` for hosted verification that intentionally runs remote verification on push. Follow the generated ref names when using the remote verification tool. `verify-candidate/*` is a separate namespace and needs explicit push permission.
 - Reserve `batch/<tag>` for an intentional full Journey batch. Use `batch/<tag>/cases/<base64url-case-ids>` or `batch/<tag>/areas/<area>` only when deliberately requesting that partial Journey selection. Never use `batch/*` for ordinary PRs: every push triggers the Journey batch workflow.
-- Creating a branch or naming a verification ref does not grant permission to push it. Never push directly to `master` or `develop`; follow the user's explicit and standing permissions.
+- Never push directly to `main`, `master`, `develop`, `rc/*`, or `release/*` without explicit user permission; follow standing permissions for `verify/*` and `batch/*`.
 - Search before changing unfamiliar code. Prefer `rg`; use `pnpm kb mind ask --text "…" --agent` when semantic discovery is useful, but do not make it a mandatory gate for a small, well-scoped edit.
 - Build in dependency order: `kb-devkit run build` (or `pnpm build`). For incremental verification use `kb-devkit run build --affected`. Never use `pnpm -r run build`.
 - Start the workspace development stand with `scripts/dev-stand.sh setup` (first run) or `scripts/dev-stand.sh start` (later runs); use `status` and `stop` to inspect/manage it. The stand uses `.kb/devservices.stand.yaml` and an isolated local state directory. Optional local release registry service uses `.kb/devservices.verdaccio.yaml`. Do not start the retired multiprocess dev configs. For other local service configurations, use `kb-dev`; its repository hook requires `--config <path>` and `--net-offset <N>` for `start`, `restart`, and `ensure`.

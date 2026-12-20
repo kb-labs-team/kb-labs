@@ -204,9 +204,11 @@ export class Worker extends EventEmitter<WorkerEvents> {
           if (extraEnv) {Object.assign(childEnv, extraEnv);}
         }
 
-        // Fork the worker process
+        // Fork the worker process with IPC on fd 4 instead of fd 3: the CLI
+        // launcher reserves fd 3 for command results, so putting IPC on fd 3
+        // lets a plugin writing to fd 3 corrupt the worker IPC channel.
         this.process = fork(this.options.workerScript, [], {
-          stdio: ['pipe', 'inherit', 'inherit', 'ipc'],
+          stdio: ['pipe', 'inherit', 'inherit', 'ignore', 'ipc'],
           env: childEnv,
         });
 

@@ -241,6 +241,7 @@ export const manifest = {
   studio: {
     version: 2 as const,
     remoteName: 'qaPlugin',
+    navigation: { section: 'delivery' as const },
     pages: [
       {
         id: 'qa.overview',
