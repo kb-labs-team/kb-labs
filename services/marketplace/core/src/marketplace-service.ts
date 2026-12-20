@@ -64,7 +64,7 @@ import type {
   DoctorReport,
   DoctorIssue,
 } from '@kb-labs/marketplace-contracts';
-import { setCacheEntry, removeCacheEntry } from './manifest-cache.js';
+import { readManifestCache, setCacheEntry, removeCacheEntry } from './manifest-cache.js';
 import { PluginStrategy } from './strategies/plugin-strategy.js';
 import { AdapterStrategy } from './strategies/adapter-strategy.js';
 import { resolveScopeRoot, resolveQueryRoots, type ServiceRoots } from './scope.js';
@@ -1216,7 +1216,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
   /**
    * Scan workspace for plugins and adapters using glob patterns.
-   * Existing entries are preserved (not overwritten).
+   * Immutable marketplace/platform entries are preserved; matching local plugin
+   * entries are refreshed when metadata, integrity, provides, or path change.
    * Patterns come from kb.config.json marketplace.sync.include.
    *
    * Sync is scope-bound: globs resolve against the scope root and results go
@@ -1285,7 +1286,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
     for (const relPkgJson of packageJsonPaths) {
       const pkgDir = path.resolve(scopeRoot, path.dirname(relPkgJson));
-      await this._syncPackage(ctx.scope, scopeRoot, pkgDir, relPkgJson, existingIds, autoEnable, lock, added, skipped);
+      await this._syncPackage(ctx.scope, scopeRoot, lockPath, pkgDir, relPkgJson, existingIds, autoEnable, lock, added, skipped);
     }
 
     await writeMarketplaceLockAtPath(lockPath, lock, ctx.scope);
@@ -1296,6 +1297,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   private async _syncPackage(
     scope: MarketplaceScope,
     scopeRoot: string,
+    lockPath: string,
     pkgDir: string,
     _relPkgJson: string,
     existingIds: Set<string>,
@@ -1316,8 +1318,11 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     }
 
     if (existingIds.has(pkgName)) {
-      skipped.push({ id: pkgName, reason: 'already in lock' });
-      return;
+      const existingPlugin = lock.plugins[pkgName];
+      if (pkgName in (lock.adapters ?? {}) || existingPlugin?.source !== 'local') {
+        skipped.push({ id: pkgName, reason: 'already in lock' });
+        return;
+      }
     }
 
     const primaryKind = scope === 'project'
@@ -1341,13 +1346,51 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     // This keeps discovery working even when package.json name differs from manifest.id
     // (e.g. after folder renames like cli/ → entry/).
     const resolvedId = (strategy?.resolveId ? await strategy.resolveId(pkgDir) : null) ?? pkgName;
+    const resolvedPath = relativeToRoot(scopeRoot, pkgDir);
 
-    if (existingIds.has(resolvedId) && resolvedId !== pkgName) {
-      skipped.push({ id: resolvedId, reason: 'already in lock' });
+    if (existingIds.has(resolvedId)) {
+      const existingPlugin = lock.plugins[resolvedId];
+      if (primaryKind === 'adapter' || !existingPlugin || existingPlugin.source !== 'local') {
+        skipped.push({ id: resolvedId, reason: 'already in lock' });
+        return;
+      }
+      const refreshed = createMarketplaceEntry({
+        version: pkgVersion,
+        integrity,
+        resolvedPath,
+        source: 'local',
+        primaryKind,
+        provides,
+        enabled: existingPlugin.enabled,
+        trust: existingPlugin.trust,
+      });
+      const linkChanged = existingPlugin.link !== refreshed.link;
+      let loadedManifest: ManifestV3 | undefined;
+      let cacheChanged = false;
+      if (primaryKind === 'plugin') {
+        const loaded = await loadManifestFile(pkgDir, new DiagnosticCollector());
+        loadedManifest = loaded.kind === 'manifest' ? loaded.loaded.manifest : undefined;
+        const cached = (await readManifestCache(scopeRoot, scope, lockPath))?.entries[resolvedId];
+        cacheChanged = loadedManifest !== undefined && (
+          !cached
+          || cached.integrity !== integrity
+          || JSON.stringify(cached.manifest) !== JSON.stringify(loadedManifest)
+        );
+      }
+      if (!linkChanged && !cacheChanged) {
+        skipped.push({ id: resolvedId, reason: 'already in lock' });
+        return;
+      }
+      if (linkChanged) {
+        lock.plugins[resolvedId] = refreshed;
+      }
+      if (cacheChanged && loadedManifest) {
+        await this.cacheManifest(scopeRoot, resolvedId, pkgDir, primaryKind, integrity, loadedManifest, scope, lockPath);
+      }
+      added.push({ id: resolvedId, primaryKind, version: pkgVersion });
       return;
     }
 
-    const resolvedPath = relativeToRoot(scopeRoot, pkgDir);
     if (primaryKind === 'adapter') {
       const adapters = (lock.adapters ??= {});
       adapters[resolvedId] = {
@@ -1368,6 +1411,9 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       });
       if (!autoEnable) { entry.enabled = false; }
       lock.plugins[resolvedId] = entry;
+      if (primaryKind === 'plugin') {
+        await this.cacheManifest(scopeRoot, resolvedId, pkgDir, primaryKind, integrity, undefined, scope, lockPath);
+      }
     }
     existingIds.add(resolvedId);
     added.push({ id: resolvedId, primaryKind, version: pkgVersion });
