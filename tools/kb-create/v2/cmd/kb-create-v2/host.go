@@ -62,6 +62,11 @@ func executeHostSupervise(ctx context.Context, command hostCommand) (hostCommand
 
 // setup resolves the installation state and the runner of the installation.
 func (c hostCommand) setup(runnerOperation string) (*host.ProcessRunner, host.State, *diag.Diag) {
+	root, resolveDiag := resolvePlatformRoot(c.PlatformRoot, c.Executable)
+	if resolveDiag != nil {
+		return nil, host.State{}, resolveDiag
+	}
+	c.PlatformRoot = root
 	if c.PlatformRoot == "" {
 		return nil, host.State{}, contracts.NewDiag(contracts.CodeInputRequired, "--platform-root is required", "pass the V2 platform root that owns the active receipt", nil)
 	}
@@ -113,6 +118,11 @@ func (c hostCommand) run(ctx context.Context, runnerOperation string, action fun
 
 // runPublic holds the installation lease before loading a runner from current.
 func (c hostCommand) runPublic(ctx context.Context, operation string, action func(hostCommand, context.Context, *host.ProcessRunner, host.State) (hostCommandResult, *diag.Diag)) (hostCommandResult, *diag.Diag) {
+	root, resolveDiag := resolvePlatformRoot(c.PlatformRoot, c.Executable)
+	if resolveDiag != nil {
+		return nil, resolveDiag
+	}
+	c.PlatformRoot = root
 	if c.PlatformRoot == "" {
 		return c.run(ctx, operation, func(ctx context.Context, runner *host.ProcessRunner, state host.State) (hostCommandResult, *diag.Diag) {
 			return action(c, ctx, runner, state)

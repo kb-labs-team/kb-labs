@@ -302,8 +302,15 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 			return resolvedPlan{}, failure(contracts.CodeInputRequired, "install config could not be read", "supply a valid JSON or YAML config containing declared install fields and Marketplace source settings", configErr)
 		}
 	}
-	if input.RequestFile == "" && input.Request == nil && input.Direct.PlatformRoot == "" && config.PlatformRoot == "" {
-		return resolvedPlan{}, failure(contracts.CodeInputRequired, "--index and either --input, --config with platformRoot, or --platform-root are required", "pass immutable release index plus V2 request JSON, declarative config with platformRoot, or direct CI flags", nil)
+	if input.RequestFile == "" && input.Request == nil && strings.TrimSpace(input.Direct.PlatformRoot) == "" && strings.TrimSpace(config.PlatformRoot) == "" {
+		resolvedRoot, resolveDiag := resolvePlatformRoot("", input.Executable)
+		if resolveDiag != nil {
+			return resolvedPlan{}, resolveDiag
+		}
+		if resolvedRoot == "" {
+			return resolvedPlan{}, failure(contracts.CodeInputRequired, "--index and either --input, --config with platformRoot, or --platform-root are required", "pass immutable release index plus V2 request JSON, declarative config with platformRoot, or direct CI flags", nil)
+		}
+		input.Direct.PlatformRoot = resolvedRoot
 	}
 	source, err := catalog.LoadFile(input.Index)
 	if err != nil {
