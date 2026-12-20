@@ -322,7 +322,7 @@ export class SandboxRunner implements Runner {
 
     const executionWorkspace = request.spec.uses?.startsWith('command:')
       ? context.env['KB_WORKSPACE_ROOT'] ?? request.workspace
-      : request.workspace;
+      : resolution.workspace ?? request.workspace;
 
     return {
       executionId,
@@ -513,7 +513,76 @@ export class SandboxRunner implements Runner {
       throw new Error(`${uses} is handled by the workflow worker, not the sandbox runner`)
     }
 
-    throw new Error(`Unsupported uses format: ${uses}. Expected "plugin:...", "command:...", or "builtin:shell"`)
+    const jobResolution = await this.resolveJobHandler(uses, input, request)
+    if (jobResolution) {
+      return jobResolution
+    }
+
+    throw new Error(`Unsupported uses format: ${uses}. Expected "plugin:...", "command:...", "job:...", or "builtin:shell"`)
+  }
+
+  /**
+   * Resolve plugin job handler reference.
+   * Supports `job:<pluginId>:<jobId>` and `<pluginId>:<jobId>` (emitted by CronDiscovery/JobBroker).
+   */
+  private async resolveJobHandler(
+    uses: string,
+    input: unknown,
+    request: StepExecutionRequest,
+  ): Promise<PluginCommandResolution | null> {
+    const explicitJobPrefix = uses.startsWith('job:')
+    if (!explicitJobPrefix && (uses.startsWith('builtin:') || uses.startsWith('workflow:'))) {
+      return null
+    }
+    const ref = explicitJobPrefix ? uses.slice('job:'.length) : uses
+    const sep = ref.lastIndexOf(':')
+    if (sep <= 0 || sep >= ref.length - 1) {
+      if (explicitJobPrefix) {
+        throw new Error(`Invalid job reference: ${uses}. Expected "job:pluginId:jobId"`)
+      }
+      return null
+    }
+
+    const pluginId = ref.slice(0, sep)
+    const jobId = ref.slice(sep + 1)
+    const snapshot = this.cliApi.snapshot()
+    const entry = snapshot.manifests?.find((m) =>
+      m.pluginId === pluginId || m.pluginId.endsWith(`/${pluginId}`)
+    )
+
+    if (!entry) {
+      if (explicitJobPrefix) {
+        throw new Error(`Plugin not found: ${pluginId}`)
+      }
+      return null
+    }
+
+    const jobHandlers = entry.manifest.jobs?.handlers ?? []
+    const handler = jobHandlers.find((h) => h.id === jobId)
+    if (!handler) {
+      throw new Error(`Job handler not found: ${jobId} in plugin ${entry.pluginId}`)
+    }
+
+    const cronSchedule = (entry.manifest.cron?.schedules ?? []).find(
+      (s) => s.id === jobId || s.job?.type === jobId,
+    )
+    const permissions: PermissionSpec = {
+      ...entry.manifest.permissions,
+      ...cronSchedule?.permissions,
+      ...handler.permissions,
+    }
+    const workspace = request.context.env['KB_WORKSPACE_ROOT'] || request.workspace
+
+    return {
+      pluginId: entry.pluginId,
+      pluginVersion: entry.manifest.version,
+      pluginRoot: entry.pluginRoot,
+      handler: handler.handler,
+      input,
+      permissions,
+      configSection: entry.manifest.configSection,
+      workspace,
+    }
   }
 
   /**
@@ -570,6 +639,7 @@ export class SandboxRunner implements Runner {
       handler: handler.handler, // File path from manifest
       input,
       permissions: getHandlerPermissions(entry.manifest, 'workflow', handlerName),
+      configSection: entry.manifest.configSection,
     }
   }
 

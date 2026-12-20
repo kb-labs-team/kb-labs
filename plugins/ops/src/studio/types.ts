@@ -1,0 +1,227 @@
+export interface ContainerRow {
+  hostId: string;
+  hostLabel?: string;
+  collectedAt: string;
+  name: string;
+  runtime: 'root' | 'rootless';
+  ownerUser?: string;
+  state: string;
+  status: string;
+  health: 'healthy' | 'unhealthy' | 'starting' | 'none';
+  restartCount: number;
+  oomKilled: boolean;
+  exitCode: number;
+  image: string;
+  imageDigest?: string;
+  cpuPct?: number;
+  memUsageBytes?: number;
+  memLimitBytes?: number;
+  memPct?: number;
+}
+
+export interface SystemdUnitRow {
+  unit: string;
+  activeState: string;
+  subState: string;
+  result?: string;
+}
+
+export interface HostCertItem {
+  name: string;
+  notAfter: string;
+  daysRemaining: number;
+}
+
+export interface HostCertRow extends HostCertItem {
+  hostId: string;
+  hostLabel: string;
+}
+
+export interface DockerDfSummary {
+  imagesBytes: number;
+  containersBytes: number;
+  volumesBytes: number;
+  buildCacheBytes: number;
+  reclaimableBytes: number;
+}
+
+export interface HostSummary {
+  id: string;
+  hostId: string;
+  label?: string;
+  hostname?: string;
+  uptimeSec?: number;
+  collectedAt: string;
+  sourceStatus: { source: string; targetId: string; status: 'ok' | 'error'; error?: string };
+  cpu: { cores: number; load1: number; load5: number; load15: number; iowaitPct?: number; stealPct?: number };
+  memory: { totalBytes: number; availableBytes: number; usedBytes: number; usedPct: number };
+  disk: { mount: string; totalBytes: number; usedBytes: number; usedPct: number; inodesPct?: number };
+  containers: ContainerRow[];
+  systemd?: SystemdUnitRow[];
+  certs?: HostCertItem[];
+  backup?: BackupsPayload['hosts'][number]['backup'];
+  dockerDf?: DockerDfSummary;
+  rebootRequired?: boolean;
+}
+
+export interface BucketSummary {
+  id: string;
+  bucketId: string;
+  label?: string;
+  collectedAt: string;
+  usedBytes: number;
+  objectCount: number;
+  multipartUploads: number;
+  multipartBytes: number;
+  versioning: string;
+  quotaBytes?: number;
+  quotaPct?: number;
+  thresholdState: 'ok' | 'warn' | 'critical';
+  forecast: {
+    bytesPerDay: number;
+    mbPerDay: number;
+    daysToQuota: number | null;
+  } | null;
+}
+
+export interface EndpointSummary {
+  id: string;
+  endpointId: string;
+  label?: string;
+  url: string;
+  checkedAt: string;
+  ok: boolean;
+  statusCode?: number;
+  expectedStatus: number[];
+  latencyMs?: number;
+  tlsNotAfter?: string;
+  tlsDaysRemaining?: number;
+  tlsError?: string;
+  error?: string;
+}
+
+export interface IncidentRow {
+  id: string;
+  entityId: string;
+  severity: 'info' | 'warn' | 'critical';
+  kind: string;
+  summary: string;
+  status: 'open' | 'resolved';
+  openedAt: string;
+  lastSeenAt: string;
+  resolvedAt?: string;
+}
+
+export interface OverviewPayload {
+  overall: 'ok' | 'degraded' | 'critical';
+  checkedAt: string;
+  freshnessSec: number | null;
+  hosts: HostSummary[];
+  hostHistory: HostSummary[];
+  buckets: BucketSummary[];
+  bucketHistory: BucketSummary[];
+  endpoints: EndpointSummary[];
+  containers: {
+    total: number;
+    running: number;
+    healthy: number;
+    unhealthy: number;
+    missing: number;
+    restartsTotal: number;
+  };
+  incidents: IncidentRow[];
+}
+
+export interface BackupsPayload {
+  hosts: Array<{
+    hostId: string;
+    label?: string;
+    collectedAt: string | null;
+    backup: {
+      service: string;
+      activeState: string;
+      subState: string;
+      result?: string;
+      lastStartAt?: string;
+      lastExitAt?: string;
+      exitCode?: number;
+      journalTail: string[];
+      resticSnapshots: Array<{ shortId: string; time: string; tags?: string[]; hostname?: string }>;
+    } | null;
+  }>;
+  buckets: BucketSummary[];
+}
+
+export function formatBytes(bytes: number | undefined): string {
+  if (bytes === undefined || !Number.isFinite(bytes)) { return '—'; }
+  if (bytes >= 1_000_000_000) { return `${(bytes / 1_000_000_000).toFixed(2)} GB`; }
+  if (bytes >= 1_000_000) { return `${(bytes / 1_000_000).toFixed(1)} MB`; }
+  if (bytes >= 1_000) { return `${(bytes / 1_000).toFixed(0)} KB`; }
+  return `${bytes} B`;
+}
+
+export function formatRelativeTime(iso: string | null | undefined): string {
+  if (!iso) { return '—'; }
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) { return '—'; }
+  const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (diffSec < 60) { return 'just now'; }
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) { return `${diffMin}m ago`; }
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) { return `${diffHours}h ago`; }
+  const diffDays = Math.floor(diffHours / 24);
+  return `${diffDays}d ago`;
+}
+
+const SHORT_DATE_TIME_FORMAT = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+const SHORT_DATE_FORMAT = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+});
+
+export function formatShortDateTime(iso: string | null | undefined): string {
+  if (!iso) { return '—'; }
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) { return '—'; }
+  return SHORT_DATE_TIME_FORMAT.format(new Date(ts));
+}
+
+export function formatShortDate(iso: string | null | undefined): string {
+  if (!iso) { return '—'; }
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) { return '—'; }
+  return SHORT_DATE_FORMAT.format(new Date(ts));
+}
+
+export function formatUptime(seconds: number | undefined): string {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) { return '—'; }
+  const days = Math.floor(seconds / 86_400);
+  const hours = Math.floor((seconds % 86_400) / 3_600);
+  const minutes = Math.floor((seconds % 3_600) / 60);
+  if (days > 0) { return `${days}d ${hours}h`; }
+  if (hours > 0) { return `${hours}h ${minutes}m`; }
+  return `${minutes}m`;
+}
+
+export function formatEntityLabel(entityId: string): { scope: string; name: string } {
+  const parts = entityId.split(':');
+  if (parts.length >= 3 && parts[0] === 'source') {
+    return { scope: parts[1] ?? '', name: parts.slice(2).join(':') };
+  }
+  if (parts.length >= 3) {
+    return { scope: parts[0] ?? '', name: `${parts[1]} / ${parts.slice(2).join(':')}` };
+  }
+  if (parts.length === 2) {
+    return { scope: parts[0] ?? '', name: parts[1] ?? entityId };
+  }
+  return { scope: '', name: entityId };
+}

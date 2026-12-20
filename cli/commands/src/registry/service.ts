@@ -224,9 +224,21 @@ export class TrieBackedRegistry {
     }
     if (tokens.length > 0) {
       const sysResult = this.systemRouter.resolve(tokens);
-      if (sysResult.type !== 'not-found') {
+      if (sysResult.type !== 'not-found' && sysResult.type !== 'ambiguous') {
         return sysResult;
       }
+      const pluginResult = this.pluginRouter.resolve(tokens);
+      if (pluginResult.type === 'command' || pluginResult.type === 'group') {
+        return pluginResult;
+      }
+      if (sysResult.type === 'ambiguous') {
+        const topPlugin = this.pluginRouter.resolve([tokens[0]!]);
+        if (topPlugin.type === 'group' || topPlugin.type === 'command') {
+          return pluginResult;
+        }
+        return sysResult;
+      }
+      return pluginResult;
     }
     return this.pluginRouter.resolve(tokens);
   }
