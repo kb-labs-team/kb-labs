@@ -3,6 +3,8 @@ import { registryPost } from '../registry-http.js';
 
 interface YankFlags {
   reason?: string;
+  registry?: string;
+  handle?: string;
   json?: boolean;
 }
 
@@ -33,7 +35,11 @@ export default defineCommand<unknown, CLIInput<YankFlags>, unknown>({
       }
 
       try {
-        await registryPost(`/packages/${handle}/${encodeURIComponent(name)}/${version}/yank`, { reason: flags.reason });
+        await registryPost(
+          `/packages/${handle}/${encodeURIComponent(name)}/${version}/yank`,
+          { reason: flags.reason },
+          { registryUrl: flags.registry, handle: flags.handle, cwd: ctx.cwd },
+        );
 
         if (flags.json) {
           return { yanked: true, pkg, version };

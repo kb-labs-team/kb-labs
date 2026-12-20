@@ -18,7 +18,7 @@ export const authLogout = defineSystemCommand<LogoutFlags, CommandResult>({
   authProtection: 'public',
   jsonTest: { noSafeValidPath: "This command revokes an authentication session." },
   description: 'Remove stored Gateway credentials',
-  longDescription: 'Revokes saved Gateway refresh tokens. Use --gateway-url to sign out from one Gateway; without it, all saved identities are removed.',
+  longDescription: 'Revokes saved Gateway refresh tokens and removes stored API tokens. Use --gateway-url to sign out from one Gateway or Registry origin only; without it, all saved identities are removed.',
   category: 'auth',
   examples: [
     'kb auth logout',

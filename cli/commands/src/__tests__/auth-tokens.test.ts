@@ -40,4 +40,27 @@ describe('kb auth tokens', () => {
     expect(output.join('')).toContain('tok-1');
   });
 
+  // case: S-216.6
+  it('targets --gateway-url directly without calling resolveActiveGateway', async () => {
+    const output: string[] = [];
+    gatewayApiFetch.mockResolvedValue(new Response(JSON.stringify({
+      ok: true,
+      data: { token: 'kb_tok_secret', tokenRecord: { tokenId: 'tok-2', name: 'Hub CI', issuedAt: 10 } },
+    }), { status: 200 }));
+
+    const code = await authTokens.run(makeContext(output, [], []), [], {
+      'gateway-url': 'https://registry-b.example.test/api/v1/registry',
+      name: 'Hub CI',
+    });
+
+    expect(code).toBe(0);
+    expect(resolveActiveGateway).not.toHaveBeenCalled();
+    expect(gatewayApiFetch).toHaveBeenCalledWith(
+      'https://registry-b.example.test/auth/tokens',
+      expect.objectContaining({ method: 'POST' }),
+      { gatewayUrl: 'https://registry-b.example.test' },
+    );
+    expect(output.join('')).toContain('kb_tok_secret');
+  });
+
 });

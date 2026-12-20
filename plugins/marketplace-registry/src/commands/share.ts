@@ -5,6 +5,8 @@ interface ShareFlags {
   with?: string;
   link?: boolean;
   ttl?: string;
+  registry?: string;
+  handle?: string;
   json?: boolean;
 }
 
@@ -45,9 +47,11 @@ export default defineCommand<unknown, CLIInput<ShareFlags>, ShareTokenResult | u
         return validationError('Invalid kb: spec — expected kb:handle/name');
       }
 
+      const registryOptions = { registryUrl: flags.registry, handle: flags.handle, cwd: ctx.cwd };
+
       try {
         if (flags.with) {
-          await registryPost(`/packages/${handle}/${encodeURIComponent(name)}/share/allowlist`, { namespaceId: flags.with });
+          await registryPost(`/packages/${handle}/${encodeURIComponent(name)}/share/allowlist`, { namespaceId: flags.with }, registryOptions);
 
           if (flags.json) {
             return { added: flags.with, pkg };
@@ -67,7 +71,7 @@ export default defineCommand<unknown, CLIInput<ShareFlags>, ShareTokenResult | u
         }
 
         const ttlDays = flags.ttl ? parseInt(flags.ttl, 10) : 7;
-        const result = await registryPost<ShareTokenResult>(`/packages/${handle}/${encodeURIComponent(name)}/share/token`, { ttlDays });
+        const result = await registryPost<ShareTokenResult>(`/packages/${handle}/${encodeURIComponent(name)}/share/token`, { ttlDays }, registryOptions);
 
         if (flags.json) {
           return result;

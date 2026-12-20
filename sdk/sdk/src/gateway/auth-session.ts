@@ -1,9 +1,10 @@
 import { CredentialsManager } from './credentials.js';
 import { SessionManager } from './session.js';
+import { TokensManager } from './tokens.js';
 import { credentialMatchesGatewayOrigin, authRequiredForGateway } from './auth-origin.js';
 import { decodeGatewayFailure, readGatewaySuccessData } from './result.js';
 import { ErrorEnvelopeError } from '@kb-labs/core-platform';
-import type { GatewayCredentials, SessionCredentials } from './types.js';
+import type { ApiTokenMetadata, GatewayCredentials, SessionCredentials } from './types.js';
 import type { GatewayRequestTarget, GatewayCredentialKind } from './api-client.js';
 import { isGatewayConnectionFailure } from './connection-errors.js';
 
@@ -25,9 +26,12 @@ export interface AuthSession {
 export interface AuthSnapshot {
   sessions: SessionCredentials[];
   machine: GatewayCredentials | null;
+  machines: GatewayCredentials[];
   sessionPath: string;
   sessionExpired: boolean;
   machineExpired: boolean;
+  tokens: ApiTokenMetadata[];
+  tokensPath: string;
 }
 
 const EXPIRY_BUFFER_MS = 60_000;
@@ -39,16 +43,21 @@ function authCredentialExpired(credential: AuthCredential): boolean {
 export class AuthSessionOwner {
   private readonly sessions = new SessionManager();
   private readonly machines = new CredentialsManager();
+  private readonly tokens = new TokensManager();
 
   async load(kind: GatewayCredentialKind = 'either', target?: GatewayRequestTarget, policy: { refreshExpired?: boolean } = {}): Promise<AuthSession | null> {
     // Human identity is preferred because interactive CLI actions are performed
     // for the signed-in user. Machine identity remains available to machine-only callers.
     const session = kind === 'machine' ? null : await this.sessions.load(target?.gatewayUrl);
-    const machine = session || kind === 'session' ? null : await this.machines.load();
+    const machine = session || kind === 'session' ? null : await this.machines.load(target?.gatewayUrl);
     const selected = session ?? machine;
     if (!selected) {
-      if (target?.gatewayUrl && kind !== 'machine' && (await this.sessions.list()).length > 0) {
-        throw authRequiredForGateway(target.gatewayUrl);
+      if (target?.gatewayUrl) {
+        const hasOtherSessions = kind !== 'machine' && (await this.sessions.list()).length > 0;
+        const hasOtherMachines = kind !== 'session' && (await this.machines.list()).length > 0;
+        if (hasOtherSessions || hasOtherMachines) {
+          throw authRequiredForGateway(target.gatewayUrl);
+        }
       }
       return null;
     }
@@ -102,15 +111,20 @@ export class AuthSessionOwner {
   }
 
   async clear(gatewayUrl?: string): Promise<void> {
-    await Promise.all([this.sessions.clear(gatewayUrl), ...(gatewayUrl ? [] : [this.machines.clear()])]);
+    await Promise.all([
+      this.sessions.clear(gatewayUrl),
+      this.machines.clear(gatewayUrl),
+      gatewayUrl ? this.tokens.delete(gatewayUrl) : this.tokens.clearAll(),
+    ]);
   }
 
   async logout(gatewayUrl?: string): Promise<boolean> {
-    const { sessions, machine } = await this.inspect();
+    const { sessions, machines, tokens } = await this.inspect();
     const selectedSessions = gatewayUrl ? sessions.filter((item) => credentialMatchesGatewayOrigin(item.gatewayUrl, gatewayUrl)) : sessions;
-    const selectedMachine = machine && (!gatewayUrl || credentialMatchesGatewayOrigin(machine.gatewayUrl, gatewayUrl)) ? machine : null;
-    const credentials = [...selectedSessions, selectedMachine].filter((value): value is AuthCredential => value !== null);
-    if (credentials.length === 0) { return false; }
+    const selectedMachines = gatewayUrl ? machines.filter((item) => credentialMatchesGatewayOrigin(item.gatewayUrl, gatewayUrl)) : machines;
+    const selectedTokens = gatewayUrl ? tokens.filter((item) => credentialMatchesGatewayOrigin(item.gatewayUrl, gatewayUrl)) : tokens;
+    const credentials: AuthCredential[] = [...selectedSessions, ...selectedMachines];
+    if (credentials.length === 0 && selectedTokens.length === 0) { return false; }
     for (const credential of credentials) {
       const response = await fetch(`${credential.gatewayUrl}/auth/logout/cli`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -119,8 +133,11 @@ export class AuthSessionOwner {
       if (!response.ok) { throw await this.decodeFailure('Token revocation', response, credential.gatewayUrl); }
     }
     if (gatewayUrl) {
-      await this.sessions.clear(gatewayUrl);
-      if (selectedMachine) { await this.machines.clear(); }
+      await Promise.all([
+        this.sessions.clear(gatewayUrl),
+        ...(selectedMachines.length > 0 ? [this.machines.clear(gatewayUrl)] : []),
+        ...(selectedTokens.length > 0 ? [this.tokens.delete(gatewayUrl)] : []),
+      ]);
     } else {
       await this.clear();
     }
@@ -128,11 +145,21 @@ export class AuthSessionOwner {
   }
 
   async inspect(): Promise<AuthSnapshot> {
-    const [sessions, machine] = await Promise.all([this.sessions.list(), this.machines.load()]);
+    const [sessions, machines, tokens] = await Promise.all([
+      this.sessions.list(),
+      this.machines.list(),
+      this.tokens.list(),
+    ]);
+    const machine = machines.length === 1 ? machines[0] ?? null : null;
     return {
-      sessions, machine, sessionPath: this.sessions.getFilePath(),
+      sessions,
+      machine,
+      machines,
+      sessionPath: this.sessions.getFilePath(),
       sessionExpired: sessions.some(authCredentialExpired),
-      machineExpired: machine ? authCredentialExpired(machine) : false,
+      machineExpired: machines.some(authCredentialExpired),
+      tokens,
+      tokensPath: this.tokens.getFilePath(),
     };
   }
 

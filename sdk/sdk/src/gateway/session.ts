@@ -8,10 +8,9 @@
  */
 
 import { promises as fs } from 'node:fs';
-import * as path from 'node:path';
 import { sessionFilePath } from '@kb-labs/core-platform';
 import type { SessionCredentials, ISessionManager } from './types.js';
-import { isSavedCredentialBase, readSavedAuthFile } from './saved-auth-file.js';
+import { isSavedCredentialBase, readSavedAuthFile, writeSavedAuthFile } from './saved-auth-file.js';
 import { credentialMatchesGatewayOrigin } from './auth-origin.js';
 
 type SessionStore = { version: 1; sessions: SessionCredentials[] };
@@ -38,14 +37,10 @@ export class SessionManager implements ISessionManager {
   }
 
   async save(session: SessionCredentials): Promise<void> {
-    const dir = path.dirname(this.filePath);
-    await fs.mkdir(dir, { recursive: true });
     const store = await this.readStore();
     const sessions = store.sessions.filter((saved) => !credentialMatchesGatewayOrigin(saved.gatewayUrl, session.gatewayUrl));
     sessions.push(session);
-    await fs.writeFile(this.filePath, JSON.stringify({ version: 1, sessions }, null, 2), 'utf-8');
-    // chmod 600 — owner read/write only
-    await fs.chmod(this.filePath, 0o600);
+    await writeSavedAuthFile(this.filePath, { version: 1, sessions } satisfies SessionStore);
   }
 
   async clear(gatewayUrl?: string): Promise<void> {
@@ -54,8 +49,7 @@ export class SessionManager implements ISessionManager {
       const sessions = store.sessions.filter((saved) => !credentialMatchesGatewayOrigin(saved.gatewayUrl, gatewayUrl));
       if (sessions.length === store.sessions.length) { return; }
       if (sessions.length === 0) { return this.removeFile(); }
-      await fs.writeFile(this.filePath, JSON.stringify({ version: 1, sessions }, null, 2), 'utf-8');
-      await fs.chmod(this.filePath, 0o600);
+      await writeSavedAuthFile(this.filePath, { version: 1, sessions } satisfies SessionStore);
       return;
     }
     await this.removeFile();

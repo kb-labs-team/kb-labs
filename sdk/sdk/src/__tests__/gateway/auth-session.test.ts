@@ -5,9 +5,11 @@ const stores = vi.hoisted(() => ({
   session: null as null | { gatewayUrl: string; accessToken: string; refreshToken: string; expiresAt: number; email?: string },
   extraSessions: [] as Array<{ gatewayUrl: string; accessToken: string; refreshToken: string; expiresAt: number; email?: string }>,
   machine: null as null | { gatewayUrl: string; accessToken: string; refreshToken: string; expiresAt: number },
+  extraMachines: [] as Array<{ gatewayUrl: string; accessToken: string; refreshToken: string; expiresAt: number }>,
+  tokens: [] as Array<{ gatewayUrl: string; name?: string; handle?: string; createdAt: number; expiresAt?: number }>,
   sessionError: null as unknown,
   machineError: null as unknown,
-  saveSession: vi.fn(), saveMachine: vi.fn(),
+  saveSession: vi.fn(), saveMachine: vi.fn(), deleteToken: vi.fn(), clearAllTokens: vi.fn(),
 }));
 
 vi.mock('../../gateway/session.js', () => ({ SessionManager: class {
@@ -23,9 +25,39 @@ vi.mock('../../gateway/session.js', () => ({ SessionManager: class {
   getFilePath() { return '/tmp/home/.kb/session.json'; }
 } }));
 vi.mock('../../gateway/credentials.js', () => ({ CredentialsManager: class {
-  async load() { if (stores.machineError) { throw stores.machineError; } return stores.machine; }
+  async load(gatewayUrl?: string) {
+    if (stores.machineError) { throw stores.machineError; }
+    const entries = [...(stores.machine ? [stores.machine] : []), ...stores.extraMachines];
+    const matching = entries.filter((entry) => !gatewayUrl || new URL(entry.gatewayUrl).origin === new URL(gatewayUrl).origin);
+    return matching.length === 1 ? matching[0] : null;
+  }
+  async list() {
+    if (stores.machineError) { throw stores.machineError; }
+    return [...(stores.machine ? [stores.machine] : []), ...stores.extraMachines];
+  }
   async save(value: typeof stores.machine) { stores.saveMachine(value); stores.machine = value; }
-  async clear() { stores.machine = null; }
+  async clear(gatewayUrl?: string) {
+    if (!gatewayUrl) { stores.machine = null; stores.extraMachines = []; return; }
+    if (stores.machine && new URL(stores.machine.gatewayUrl).origin === new URL(gatewayUrl).origin) { stores.machine = null; }
+    stores.extraMachines = stores.extraMachines.filter((entry) => new URL(entry.gatewayUrl).origin !== new URL(gatewayUrl).origin);
+  }
+  getFilePath() { return '/tmp/home/.kb/credentials.json'; }
+} }));
+vi.mock('../../gateway/tokens.js', () => ({ TokensManager: class {
+  async list() { return stores.tokens; }
+  async delete(gatewayUrl: string) {
+    stores.deleteToken(gatewayUrl);
+    const before = stores.tokens.length;
+    stores.tokens = stores.tokens.filter((entry) => new URL(entry.gatewayUrl).origin !== new URL(gatewayUrl).origin);
+    return stores.tokens.length < before;
+  }
+  async clearAll() {
+    stores.clearAllTokens();
+    const had = stores.tokens.length > 0;
+    stores.tokens = [];
+    return had;
+  }
+  getFilePath() { return '/tmp/home/.kb/tokens.json'; }
 } }));
 
 import { AuthSessionOwner } from '../../gateway/auth-session.js';
@@ -33,8 +65,9 @@ import { SavedAuthFileError } from '../../gateway/saved-auth-file.js';
 
 describe('AuthSessionOwner', () => {
   beforeEach(() => {
-    stores.session = null; stores.extraSessions = []; stores.machine = null; stores.sessionError = null; stores.machineError = null;
-    stores.saveSession.mockReset(); stores.saveMachine.mockReset();
+    stores.session = null; stores.extraSessions = []; stores.machine = null; stores.extraMachines = []; stores.tokens = [];
+    stores.sessionError = null; stores.machineError = null;
+    stores.saveSession.mockReset(); stores.saveMachine.mockReset(); stores.deleteToken.mockReset(); stores.clearAllTokens.mockReset();
   });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -91,6 +124,31 @@ describe('AuthSessionOwner', () => {
     }));
     expect(stores.session?.gatewayUrl).toBe('http://localhost:4000');
     expect(stores.extraSessions).toEqual([]);
+  });
+
+  // case: S-216.6, S-216.7
+  it('isolates machine credentials per origin and deletes only the targeted API token on logout', async () => {
+    stores.machine = { gatewayUrl: 'http://platform-a.test:4000', accessToken: 'm-a', refreshToken: 'mr-a', expiresAt: Date.now() + 600_000 };
+    stores.extraMachines = [{ gatewayUrl: 'https://registry-b.test', accessToken: 'm-b', refreshToken: 'mr-b', expiresAt: Date.now() + 600_000 }];
+    stores.tokens = [
+      { gatewayUrl: 'http://platform-a.test:4000', name: 'A token', createdAt: 1 },
+      { gatewayUrl: 'https://registry-b.test', name: 'B token', createdAt: 2 },
+    ];
+    const fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetch);
+
+    const owner = new AuthSessionOwner();
+    const authB = await owner.load('machine', { gatewayUrl: 'https://registry-b.test' });
+    expect(authB?.accessToken).toBe('m-b');
+
+    expect(await owner.logout('https://registry-b.test')).toBe(true);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith('https://registry-b.test/auth/logout/cli', expect.objectContaining({
+      body: JSON.stringify({ refreshToken: 'mr-b' }),
+    }));
+    expect(stores.machine?.gatewayUrl).toBe('http://platform-a.test:4000');
+    expect(stores.extraMachines).toEqual([]);
+    expect(stores.tokens).toEqual([{ gatewayUrl: 'http://platform-a.test:4000', name: 'A token', createdAt: 1 }]);
   });
 
   it('refreshes and saves expired sessions at the CLI session endpoint', async () => {

@@ -129,15 +129,53 @@ export interface IGatewayClient {
 
 /**
  * Credentials manager interface.
- * Manages Gateway credentials stored in ~/.kb/credentials.json.
+ * Manages Gateway machine credentials stored in ~/.kb/credentials.json.
  */
 export interface ICredentialsManager {
-  /** Load credentials from disk */
-  load(): Promise<GatewayCredentials | null>;
-  /** Save credentials to disk (chmod 600) */
+  /** Load the only credential or the credential for the requested Gateway origin. */
+  load(gatewayUrl?: string): Promise<GatewayCredentials | null>;
+  /** List every saved machine credential. */
+  list(): Promise<GatewayCredentials[]>;
+  /** Save credentials to disk (chmod 600, atomic, origin-keyed). */
   save(credentials: GatewayCredentials): Promise<void>;
-  /** Clear credentials (logout) */
-  clear(): Promise<void>;
+  /** Clear all credentials or only the one for the requested Gateway origin. */
+  clear(gatewayUrl?: string): Promise<void>;
+}
+
+/**
+ * Personal or CI API token stored per normalized origin in ~/.kb/tokens.json.
+ */
+export interface ApiTokenEntry {
+  /** Normalized Gateway/Registry origin (scheme + host + optional port) */
+  gatewayUrl: string;
+  /** Raw API token secret (never printed by list/status APIs) */
+  token: string;
+  /** Optional human-readable label */
+  name?: string;
+  /** Optional author handle associated with this origin */
+  handle?: string;
+  /** Unix timestamp (ms) when saved */
+  createdAt: number;
+  /** Optional Unix timestamp (ms) when the token expires */
+  expiresAt?: number;
+}
+
+/** Metadata view of a stored API token — never contains the raw token secret. */
+export type ApiTokenMetadata = Omit<ApiTokenEntry, 'token'>;
+
+/**
+ * API token manager interface.
+ * Manages personal/CI API tokens stored per origin in ~/.kb/tokens.json.
+ */
+export interface ITokensManager {
+  /** Load the token for the exact normalized Gateway/Registry origin. */
+  load(gatewayUrl: string): Promise<ApiTokenEntry | null>;
+  /** List metadata for all saved tokens (never includes raw token values). */
+  list(): Promise<ApiTokenMetadata[]>;
+  /** Save or replace the token for its normalized origin (chmod 600, atomic). */
+  save(entry: ApiTokenEntry): Promise<void>;
+  /** Delete the token for the exact normalized origin. */
+  delete(gatewayUrl: string): Promise<boolean>;
 }
 
 /**
