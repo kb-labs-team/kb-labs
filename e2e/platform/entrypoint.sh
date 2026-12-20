@@ -40,11 +40,12 @@ GATEWAY_BOOTSTRAP_ADMIN_PASSWORD="${GATEWAY_BOOTSTRAP_ADMIN_PASSWORD:-E2eBootstr
 GATEWAY_BOOTSTRAP_TENANT_ID="${GATEWAY_BOOTSTRAP_TENANT_ID:-kblabs-cloud}"
 export GATEWAY_BOOTSTRAP_ADMIN_EMAIL GATEWAY_BOOTSTRAP_ADMIN_PASSWORD GATEWAY_BOOTSTRAP_TENANT_ID
 
-# The secured scenario exposes Gateway to the runner and selects sqlite-stores
-# for auth. Request the remaining catalog adapters without duplicating it.
+# The secured scenario exposes Gateway to the runner, selects sqlite-stores for
+# auth, and relies on kb-create apply to install the release-pinned default
+# Marketplace adapters automatically without passing non-default catalog
+# adapters into sealed platform provenance.
 SCENARIO_ANSWERS=$(jq -cn --arg email "$GATEWAY_BOOTSTRAP_ADMIN_EMAIL" --arg tenant "$GATEWAY_BOOTSTRAP_TENANT_ID" \
   '{"access.mode": "secured", "admin.email": $email, "admin.tenant": $tenant}')
-ADAPTERS=$(jq -r '[.adapters[].id | select(. != "sqlite-stores")] | join(",")' /release-index.json)
 
 # Apply installs and starts the supervised host. The host starts the
 # per-project REST and workflow runtimes on demand.
@@ -54,9 +55,8 @@ set -- \
   --project-root "$PLATFORM_ROOT" \
   --platform-channel stable \
   --service-profile default \
+  --components mcp,studio,workflow \
   --scenario custom --scenario-answers "$SCENARIO_ANSWERS" \
-  --plugins "$(jq -r '[.plugins[] | select(.default == true) | .id] | join(",")' /e2e-registry-manifest.json)" \
-  --adapters "$ADAPTERS" \
   --registry http://verdaccio:4873
 if [ -n "${KB_E2E_REGISTRY_UPSTREAM:-}" ]; then
   KB_E2E_REGISTRY_PUBLIC_KEY=$(node -e 'process.stdout.write(Buffer.from(process.env.KB_E2E_REGISTRY_PUBLIC_KEY_B64 || "", "base64").toString("utf8"))')

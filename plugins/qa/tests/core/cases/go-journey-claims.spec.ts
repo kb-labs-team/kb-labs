@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -247,6 +247,35 @@ describe('Go journey case claim scanning', () => {
       [expect.stringContaining('marketplace/install.journey.yaml'), 'S-016.1', 'journey', 19],
       [expect.stringContaining('marketplace/install.journey.yaml'), 'S-016.1', 'journey', 23],
       [expect.stringContaining('marketplace/install.journey.yaml'), 'PC-001.1', 'journey', 24],
+    ]);
+  });
+
+  it('discovers Go and YAML journey claims through symlinked directories without looping on cycles', () => {
+    const targetRoot = fixture();
+    const stagedRoot = fixture();
+    const s016 = makeCase('S-016');
+    const suitesRoot = join(targetRoot, 'tools', 'kb-journey', 'suites', 'mind');
+    mkdirSync(suitesRoot, { recursive: true });
+    writeFileSync(join(suitesRoot, 'rag.go'), [
+      'package mind',
+      'func Register(s *Suite) {',
+      '\ts.Step("rag-go", []string{"S-016.1"}, nil)',
+      '}',
+    ].join('\n'));
+    writeFileSync(join(suitesRoot, 'rag.journey.yaml'), [
+      'steps:',
+      '  - name: rag-yaml',
+      '    cases: [S-016.2]',
+    ].join('\n'));
+
+    symlinkSync(join(targetRoot, 'tools'), join(stagedRoot, 'tools'), 'dir');
+    symlinkSync(stagedRoot, join(stagedRoot, 'loop'), 'dir');
+
+    const scanned = scanQACaseClaims(stagedRoot, [s016]);
+    expect(scanned.diagnostics).toEqual([]);
+    expect(scanned.claims.map(claim => [claim.stepId, claim.kind, claim.source.replace(`${stagedRoot}/`, '')])).toEqual([
+      ['S-016.1', 'journey', expect.stringContaining('tools/kb-journey/suites/mind/rag.go')],
+      ['S-016.2', 'journey', expect.stringContaining('tools/kb-journey/suites/mind/rag.journey.yaml')],
     ]);
   });
 });

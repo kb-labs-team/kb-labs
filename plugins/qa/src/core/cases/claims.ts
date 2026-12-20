@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { QACase, QACaseClaim, QACaseClaimKind } from '../../contracts/index.js';
 import type { QACatalogDiagnostic } from './catalog.js';
@@ -439,8 +439,13 @@ function pythonCallNameBefore(source: string, position: number): string | undefi
   return undefined;
 }
 
+function isClaimSourceFile(name: string): boolean {
+  return SOURCE_EXTENSIONS.has(name.slice(name.lastIndexOf('.'))) || name.endsWith('.journey.yaml');
+}
+
 function filesUnder(root: string, diagnostics: QACatalogDiagnostic[]): string[] {
   const result: string[] = [];
+  const visitedDirectories = new Set<string>();
   const visit = (directory: string) => {
     let entries;
     try {
@@ -454,9 +459,30 @@ function filesUnder(root: string, diagnostics: QACatalogDiagnostic[]): string[] 
       });
       return;
     }
+    let canonicalDirectory = directory;
+    try {
+      canonicalDirectory = realpathSync(directory);
+    } catch {
+      canonicalDirectory = directory;
+    }
+    if (visitedDirectories.has(canonicalDirectory)) {return;}
+    visitedDirectories.add(canonicalDirectory);
     for (const entry of entries) {
-      if (entry.isDirectory() && !SKIP.has(entry.name)) {visit(join(directory, entry.name));}
-      else if (entry.isFile() && (SOURCE_EXTENSIONS.has(entry.name.slice(entry.name.lastIndexOf('.'))) || entry.name.endsWith('.journey.yaml'))) {result.push(join(directory, entry.name));}
+      if (SKIP.has(entry.name)) {continue;}
+      const fullPath = join(directory, entry.name);
+      if (entry.isDirectory()) {visit(fullPath);}
+      else if (entry.isFile()) {
+        if (isClaimSourceFile(entry.name)) {result.push(fullPath);}
+      } else if (entry.isSymbolicLink()) {
+        let stats;
+        try {
+          stats = statSync(fullPath);
+        } catch {
+          continue;
+        }
+        if (stats.isDirectory()) {visit(fullPath);}
+        else if (stats.isFile() && isClaimSourceFile(entry.name)) {result.push(fullPath);}
+      }
     }
   };
   visit(root);
