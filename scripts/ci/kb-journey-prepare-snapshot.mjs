@@ -99,6 +99,114 @@ export function buildCrossCompileCommands(outDir) {
 }
 
 /**
+ * Parses a `--shard-filter` value into a deduplicated list of shard IDs.
+ * Returns null when omitted, empty/whitespace, or "all" (case-insensitive).
+ */
+export function parseShardFilter(shardFilter) {
+  if (shardFilter === undefined || shardFilter === null) {
+    return null;
+  }
+  if (typeof shardFilter !== 'string') {
+    throw new Error('--shard-filter requires a string value (<csv|all>).');
+  }
+
+  const trimmed = shardFilter.trim();
+  if (trimmed.length === 0 || trimmed.toLowerCase() === 'all') {
+    return null;
+  }
+
+  const seen = new Set();
+  const shards = [];
+  for (const raw of trimmed.split(',')) {
+    const id = raw.trim();
+    if (id.length === 0 || seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+    shards.push(id);
+  }
+
+  return shards.length === 0 ? null : shards;
+}
+
+/**
+ * Normalizes and validates `--os-filter` ("linux", "macos", or "all").
+ * Defaults to "all" when omitted.
+ */
+export function normalizeOsFilter(osFilter) {
+  if (osFilter === undefined || osFilter === null) {
+    return 'all';
+  }
+  if (typeof osFilter !== 'string') {
+    throw new Error('--os-filter requires a string value (<linux|macos|all>).');
+  }
+
+  const normalized = osFilter.trim().toLowerCase();
+  if (normalized === 'all' || normalized === 'linux' || normalized === 'macos') {
+    return normalized;
+  }
+
+  throw new Error(
+    `Unsupported --os-filter "${osFilter}". Expected "linux", "macos", or "all".`,
+  );
+}
+
+function applyShardFilter(candidatesByOs, requestedShards, scopeLabel) {
+  if (requestedShards === null) {
+    return candidatesByOs;
+  }
+
+  const available = new Set();
+  for (const list of Object.values(candidatesByOs)) {
+    for (const shard of list) {
+      available.add(shard);
+    }
+  }
+
+  const unknown = requestedShards.filter((shard) => !available.has(shard));
+  if (unknown.length > 0) {
+    const validList = [...available].sort().join(', ');
+    throw new Error(
+      `Unknown shard ID(s) for ${scopeLabel}: ${unknown.join(', ')}. Valid shards: ${validList || 'none'}.`,
+    );
+  }
+
+  const requestedSet = new Set(requestedShards);
+  const filtered = {};
+  for (const [osName, list] of Object.entries(candidatesByOs)) {
+    filtered[osName] = list.filter((shard) => requestedSet.has(shard));
+  }
+  return filtered;
+}
+
+/**
+ * Computes the { linux, macos } shard matrix applying optional OS and shard filters.
+ * Fails closed when osFilter is invalid or any requested shard ID is absent from the
+ * active OS shard list(s).
+ */
+export function selectMatrix({ osFilter = 'all', shardFilter, allShards = ALL_SHARDS } = {}) {
+  const normalizedOs = normalizeOsFilter(osFilter);
+  const requested = parseShardFilter(shardFilter);
+
+  const active = {};
+  if (normalizedOs === 'all' || normalizedOs === 'linux') {
+    active.linux = selectShardsForOS('linux', allShards);
+  }
+  if (normalizedOs === 'all' || normalizedOs === 'macos') {
+    active.macos = selectShardsForOS('macos', allShards);
+  }
+
+  const scopeLabel =
+    normalizedOs === 'all' ? 'manifest (linux, macos)' : `OS "${normalizedOs}"`;
+  const filtered = applyShardFilter(active, requested, scopeLabel);
+
+  return {
+    linux: filtered.linux ?? [],
+    macos: filtered.macos ?? [],
+  };
+}
+
+/**
  * Selects the journey shards to run for the given OS.
  * - linux: all shards (8 by default)
  * - macos: Release 1 fast subset (foundation, foreign-repo-smoke, studio-live)
@@ -318,22 +426,41 @@ function loadTimingReportsFromPaths(paths) {
 }
 
 function runMatrixCli(flags) {
+  if (flags['shard-filter'] === true) {
+    throw new Error('--shard-filter requires a value (<csv|all>).');
+  }
+  if (flags['os-filter'] === true) {
+    throw new Error('--os-filter requires a value (<linux|macos|all>).');
+  }
+
   if (flags.os !== undefined) {
-    const shards = selectShardsForOS(String(flags.os));
-    process.stdout.write(`${JSON.stringify(shards)}\n`);
+    const osName = String(flags.os).trim().toLowerCase();
+    // Validate --os before comparing against --os-filter.
+    const osShards = selectShardsForOS(String(flags.os));
+    if (flags['os-filter'] !== undefined) {
+      const osFilter = normalizeOsFilter(flags['os-filter']);
+      if (osFilter !== 'all' && osFilter !== osName) {
+        throw new Error(`Conflicting --os "${osName}" and --os-filter "${osFilter}".`);
+      }
+    }
+    const requested = parseShardFilter(flags['shard-filter']);
+    const filtered = applyShardFilter({ [osName]: osShards }, requested, `OS "${osName}"`);
+    process.stdout.write(`${JSON.stringify(filtered[osName])}\n`);
     return;
   }
 
-  const linux = selectShardsForOS('linux');
-  const macos = selectShardsForOS('macos');
+  const matrix = selectMatrix({
+    osFilter: flags['os-filter'],
+    shardFilter: flags['shard-filter'],
+  });
 
   if (flags['github-output']) {
-    process.stdout.write(`linux_shards=${JSON.stringify(linux)}\n`);
-    process.stdout.write(`macos_shards=${JSON.stringify(macos)}\n`);
+    process.stdout.write(`linux_shards=${JSON.stringify(matrix.linux)}\n`);
+    process.stdout.write(`macos_shards=${JSON.stringify(matrix.macos)}\n`);
     return;
   }
 
-  process.stdout.write(`${JSON.stringify({ linux, macos }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify(matrix, null, 2)}\n`);
 }
 
 function runCrossCompilePlanCli(flags) {

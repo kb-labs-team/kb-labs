@@ -13,6 +13,9 @@ import {
   aggregateTimingReports,
   buildCrossCompileCommands,
   formatMarkdownSummary,
+  normalizeOsFilter,
+  parseShardFilter,
+  selectMatrix,
   selectShardsForOS,
 } from './kb-journey-prepare-snapshot.mjs';
 
@@ -249,4 +252,145 @@ test('CLI matrix and summarize subcommands work end-to-end on tmp JSON files', (
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('parseShardFilter and normalizeOsFilter handle defaults, CSV whitespace, dedupe, and invalid inputs', () => {
+  assert.equal(parseShardFilter(undefined), null);
+  assert.equal(parseShardFilter(null), null);
+  assert.equal(parseShardFilter(''), null);
+  assert.equal(parseShardFilter('   '), null);
+  assert.equal(parseShardFilter(' , , '), null);
+  assert.equal(parseShardFilter('all'), null);
+  assert.equal(parseShardFilter('  ALL  '), null);
+
+  assert.deepEqual(parseShardFilter('foundation'), ['foundation']);
+  assert.deepEqual(parseShardFilter('  foundation , studio-live , foundation '), [
+    'foundation',
+    'studio-live',
+  ]);
+  assert.throws(() => parseShardFilter(true), /requires a string value/);
+
+  assert.equal(normalizeOsFilter(undefined), 'all');
+  assert.equal(normalizeOsFilter(null), 'all');
+  assert.equal(normalizeOsFilter('all'), 'all');
+  assert.equal(normalizeOsFilter('  LINUX '), 'linux');
+  assert.equal(normalizeOsFilter('MacOS'), 'macos');
+  assert.throws(() => normalizeOsFilter('windows'), /Unsupported --os-filter/);
+  assert.throws(() => normalizeOsFilter(''), /Unsupported --os-filter/);
+  assert.throws(() => normalizeOsFilter(true), /requires a string value/);
+});
+
+test('selectMatrix supports --os-filter and --shard-filter combinations and fails closed', () => {
+  assert.deepEqual(selectMatrix(), {
+    linux: [...ALL_SHARDS],
+    macos: [...MACOS_RELEASE1_SHARDS],
+  });
+
+  assert.deepEqual(selectMatrix({ osFilter: 'all', shardFilter: 'all' }), {
+    linux: [...ALL_SHARDS],
+    macos: [...MACOS_RELEASE1_SHARDS],
+  });
+
+  assert.deepEqual(selectMatrix({ osFilter: 'linux' }), {
+    linux: [...ALL_SHARDS],
+    macos: [],
+  });
+
+  assert.deepEqual(selectMatrix({ osFilter: 'macos' }), {
+    linux: [],
+    macos: [...MACOS_RELEASE1_SHARDS],
+  });
+
+  assert.deepEqual(selectMatrix({ osFilter: 'all', shardFilter: '  studio-live, marketplace ' }), {
+    linux: ['marketplace', 'studio-live'],
+    macos: ['studio-live'],
+  });
+
+  // Valid linux-only shard across --os-filter all selects it on linux and leaves macos empty.
+  assert.deepEqual(selectMatrix({ osFilter: 'all', shardFilter: 'marketplace' }), {
+    linux: ['marketplace'],
+    macos: [],
+  });
+
+  // Valid shard ID that does not exist on the filtered OS fails closed.
+  assert.throws(
+    () => selectMatrix({ osFilter: 'macos', shardFilter: 'marketplace' }),
+    /Unknown shard ID\(s\) for OS "macos": marketplace/,
+  );
+
+  // Unknown shard IDs fail closed listing all unknown values.
+  assert.throws(
+    () => selectMatrix({ osFilter: 'all', shardFilter: 'foundation, nope-1, nope-2' }),
+    /Unknown shard ID\(s\) for manifest \(linux, macos\): nope-1, nope-2/,
+  );
+
+  assert.throws(
+    () => selectMatrix({ osFilter: 'linux', shardFilter: 'all,foundation' }),
+    /Unknown shard ID\(s\) for OS "linux": all/,
+  );
+
+  assert.throws(
+    () => selectMatrix({ osFilter: 'bsd', shardFilter: 'foundation' }),
+    /Unsupported --os-filter "bsd"/,
+  );
+});
+
+test('CLI matrix enforces --os-filter and --shard-filter end-to-end', () => {
+  const runMatrix = (args) =>
+    execFileSync(process.execPath, [SCRIPT_PATH, 'matrix', ...args], { encoding: 'utf8' });
+
+  const omitted = JSON.parse(runMatrix([]));
+  assert.deepEqual(omitted.linux, [...ALL_SHARDS]);
+  assert.deepEqual(omitted.macos, [...MACOS_RELEASE1_SHARDS]);
+
+  const allFlag = JSON.parse(runMatrix(['--os-filter', 'all', '--shard-filter', 'all']));
+  assert.deepEqual(allFlag, omitted);
+
+  const emptyFilter = JSON.parse(runMatrix(['--shard-filter=']));
+  assert.deepEqual(emptyFilter, omitted);
+
+  const singleShard = JSON.parse(runMatrix(['--shard-filter', 'foundation']));
+  assert.deepEqual(singleShard, { linux: ['foundation'], macos: ['foundation'] });
+
+  const multiCsv = JSON.parse(runMatrix(['--shard-filter', ' studio-live , auth-secured ']));
+  assert.deepEqual(multiCsv, {
+    linux: ['auth-secured', 'studio-live'],
+    macos: ['studio-live'],
+  });
+
+  const linuxOnly = JSON.parse(runMatrix(['--os-filter', 'linux']));
+  assert.deepEqual(linuxOnly, { linux: [...ALL_SHARDS], macos: [] });
+
+  const macosOnly = JSON.parse(runMatrix(['--os-filter', 'macos']));
+  assert.deepEqual(macosOnly, { linux: [], macos: [...MACOS_RELEASE1_SHARDS] });
+
+  const ghFiltered = runMatrix(['--os-filter', 'macos', '--shard-filter', 'foundation', '--github-output']);
+  assert.equal(ghFiltered, 'linux_shards=[]\nmacos_shards=["foundation"]\n');
+
+  const osPlusShard = JSON.parse(runMatrix(['--os', 'macos', '--shard-filter', 'studio-live, foundation']));
+  assert.deepEqual(osPlusShard, ['foundation', 'studio-live']);
+
+  const osMatchingFilter = JSON.parse(
+    runMatrix(['--os', 'linux', '--os-filter', 'linux', '--shard-filter', 'marketplace']),
+  );
+  assert.deepEqual(osMatchingFilter, ['marketplace']);
+
+  const expectFail = (args, pattern) => {
+    assert.throws(
+      () => runMatrix(args),
+      (err) => {
+        assert.ok(err.status !== 0, `expected non-zero exit for args ${args.join(' ')}`);
+        assert.match(String(err.stderr || err.message), pattern);
+        return true;
+      },
+    );
+  };
+
+  expectFail(['--shard-filter', 'does-not-exist'], /Unknown shard ID\(s\).*does-not-exist/);
+  expectFail(['--os-filter', 'macos', '--shard-filter', 'marketplace'], /Unknown shard ID\(s\) for OS "macos": marketplace/);
+  expectFail(['--os', 'macos', '--shard-filter', 'marketplace'], /Unknown shard ID\(s\) for OS "macos": marketplace/);
+  expectFail(['--os-filter', 'solaris'], /Unsupported --os-filter "solaris"/);
+  expectFail(['--os', 'macos', '--os-filter', 'linux'], /Conflicting --os "macos" and --os-filter "linux"/);
+  expectFail(['--shard-filter'], /--shard-filter requires a value/);
+  expectFail(['--os-filter'], /--os-filter requires a value/);
 });
