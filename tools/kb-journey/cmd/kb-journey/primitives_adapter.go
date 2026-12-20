@@ -479,6 +479,13 @@ func exportMapScalars(out map[string]any, doc map[string]any) {
 		for k, v := range data {
 			setIfAllowed(k, v)
 		}
+		if logs, ok := data["logs"].([]any); ok && len(logs) > 0 {
+			if firstLog, ok := logs[0].(map[string]any); ok {
+				if execID, ok := firstLog["executionId"].(string); ok && strings.TrimSpace(execID) != "" {
+					setIfAllowed("executionId", strings.TrimSpace(execID))
+				}
+			}
+		}
 	}
 	if projectID := extractProjectIDFromDoc(doc); projectID != "" {
 		setIfAllowed("projectId", projectID)
@@ -541,6 +548,16 @@ func (a *primitivesAdapter) execHTTPOrMCP(ctx context.Context, name string, para
 		delete(params, "mode")
 		delete(params, "role")
 	}
+	if name == primitives.NameHTTP {
+		if rawBody, hasBody := params["body"]; hasBody && rawBody != nil {
+			if _, isStr := rawBody.(string); !isStr {
+				if _, hasJSON := params["json"]; !hasJSON {
+					params["json"] = rawBody
+					delete(params, "body")
+				}
+			}
+		}
+	}
 	res, err := primitives.Dispatch(ctx, name, params, a.state)
 	out, convErr := toOutputMap(res)
 	if out != nil {
@@ -549,6 +566,10 @@ func (a *primitivesAdapter) execHTTPOrMCP(ctx context.Context, name string, para
 				out["status"] = code
 			}
 		}
+		// Promote non-persisted extracted secret scalars before reading the
+		// redacted body/result so steps.<id>.out.* receives the real in-memory
+		// value while HTTPResult.Body/JSON and logs stay redacted.
+		exportExtractedSecrets(out, res)
 		if body, ok := out["body"].(string); ok {
 			exportJSONScalars(out, body)
 		} else if resultMap, ok := out["result"].(map[string]any); ok {
@@ -559,6 +580,32 @@ func (a *primitivesAdapter) execHTTPOrMCP(ctx context.Context, name string, para
 		return out, err
 	}
 	return out, convErr
+}
+
+func exportExtractedSecrets(out map[string]any, res any) {
+	if out == nil {
+		return
+	}
+	var extracted map[string]string
+	switch r := res.(type) {
+	case *primitives.HTTPResult:
+		if r != nil {
+			extracted = r.ExtractedSecrets
+		}
+	case *primitives.MCPResult:
+		if r != nil {
+			extracted = r.ExtractedSecrets
+		}
+	}
+	for k, v := range extracted {
+		if k == "" || v == "" || reservedOutputKeys[k] {
+			continue
+		}
+		if _, exists := out[k]; exists {
+			continue
+		}
+		out[k] = v
+	}
 }
 
 // normalizeAuthMode maps runtime mode labels to primitives/auth.Mode values.

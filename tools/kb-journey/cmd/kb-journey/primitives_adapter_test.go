@@ -796,18 +796,25 @@ printf '{"ok":false,"stdout":"fake","stderr":"fake","exitCode":99,"status":500,"
 	for k, want := range map[string]any{
 		"clientId":      "cid_1",
 		"userId":        "usr_3",
+		"clientSecret":  "csec_2",
+		"machineToken":  "mt_4",
+		"accessToken":   "at_5",
+		"refreshToken":  "rt_6",
 		"activationUrl": "https://example.test/verify/abc",
 	} {
 		if httpOut[k] != want {
 			t.Errorf("httpOut[%q] = %#v, want %#v", k, httpOut[k], want)
 		}
 	}
-	// DoHTTP redacts secret-named JSON fields in HTTPResult.Body before the adapter sees it;
-	// verify those keys are still promoted from the redacted body without leaking raw values.
-	for _, redactedKey := range []string{"clientSecret", "machineToken", "accessToken", "refreshToken"} {
-		if httpOut[redactedKey] != "[REDACTED]" {
-			t.Errorf("httpOut[%q] = %#v, want \"[REDACTED]\" (DoHTTP redaction boundary)", redactedKey, httpOut[redactedKey])
+	// DoHTTP keeps HTTPResult.Body/JSON redacted while ExtractedSecrets exposes scalar outputs in memory.
+	bodyStr, _ := httpOut["body"].(string)
+	for _, rawSecret := range []string{"csec_2", "mt_4", "at_5", "rt_6", "https://example.test/verify/abc"} {
+		if strings.Contains(bodyStr, rawSecret) {
+			t.Errorf("httpOut[body] leaked raw secret %q: %s", rawSecret, bodyStr)
 		}
+	}
+	if !strings.Contains(bodyStr, "[REDACTED]") {
+		t.Errorf("expected [REDACTED] in httpOut[body], got: %s", bodyStr)
 	}
 	if gotStatus := httpOut["status"]; gotStatus != float64(201) && gotStatus != 201 {
 		t.Errorf("reserved HTTP status overwritten: %#v", gotStatus)
@@ -838,5 +845,224 @@ printf '{"ok":false,"stdout":"fake","stderr":"fake","exitCode":99,"status":500,"
 	}
 	if gotStatus := mcpOut["status"]; gotStatus != float64(200) && gotStatus != 200 {
 		t.Errorf("reserved MCP status overwritten: %#v", gotStatus)
+	}
+}
+
+func TestPrimitivesAdapterExtractsLogExecutionID(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want any
+		ok   bool
+	}{
+		{
+			name: "extracts data.logs[0].executionId",
+			raw:  `{"ok":true,"data":{"logs":[{"executionId":"exec_from_logs_1"},{"executionId":"exec_second"}]}}`,
+			want: "exec_from_logs_1",
+			ok:   true,
+		},
+		{
+			name: "does not overwrite explicit data.executionId",
+			raw:  `{"ok":true,"data":{"executionId":"exec_direct","logs":[{"executionId":"exec_from_logs"}]}}`,
+			want: "exec_direct",
+			ok:   true,
+		},
+		{
+			name: "empty logs array ignored",
+			raw:  `{"ok":true,"data":{"logs":[]}}`,
+			ok:   false,
+		},
+		{
+			name: "blank executionId ignored",
+			raw:  `{"ok":true,"data":{"logs":[{"executionId":"   "}]}}`,
+			ok:   false,
+		},
+		{
+			name: "non-object logs[0] ignored",
+			raw:  `{"ok":true,"data":{"logs":["not-an-object"]}}`,
+			ok:   false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			out := map[string]any{"exitCode": 0, "stdout": tc.raw}
+			exportJSONScalars(out, tc.raw)
+			got, exists := out["executionId"]
+			if exists != tc.ok {
+				t.Fatalf("executionId exists=%v, want %v (out=%#v)", exists, tc.ok, out)
+			}
+			if tc.ok && got != tc.want {
+				t.Fatalf("executionId = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestExecuteLoadedSpecRedactsExtractedHTTPSecrets(t *testing.T) {
+	const (
+		clientSecret = "csec_e2e_secret_123456"
+		accessToken  = "at_e2e_token_234567"
+		refreshToken = "rt_e2e_refresh_345678"
+		machineToken = "mt_e2e_machine_456789"
+	)
+
+	var (
+		sawClientSecret bool
+		sawAccessToken  bool
+		sawRefreshToken bool
+		sawMachineToken bool
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/auth/register":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"clientId":     "cid_e2e_1",
+				"clientSecret": clientSecret,
+			})
+		case "/auth/token":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["clientId"] == "cid_e2e_1" && body["clientSecret"] == clientSecret {
+				sawClientSecret = true
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"accessToken":  accessToken,
+				"refreshToken": refreshToken,
+			})
+		case "/auth/logout/cli":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["refreshToken"] == refreshToken {
+				sawRefreshToken = true
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		case "/hosts/register":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"machineToken": machineToken,
+			})
+		case "/mcp":
+			switch r.Header.Get("Authorization") {
+			case "Bearer " + accessToken:
+				sawAccessToken = true
+				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"tools": []any{}}})
+			case "Bearer " + machineToken:
+				sawMachineToken = true
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": map[string]any{"code": "KB_AUTH_MCP_CREDENTIAL_REQUIRED"}})
+			default:
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false})
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	specYAML := `schema: kb.journey-spec/v1
+name: http-secret-outputs-e2e
+vars:
+  baseUrl: "` + srv.URL + `"
+scenarios:
+  - id: machine-secrets
+    name: Use extracted HTTP secrets end to end with zero leaks in case-run.json
+    cases:
+      - S-045.8
+      - S-045.10
+    steps:
+      - id: reg
+        name: Register machine identity
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/register"
+        expect:
+          status: 201
+          noSecret: true
+      - id: tok
+        name: Exchange client credentials
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/token"
+          body:
+            clientId: "${{ steps.reg.out.clientId }}"
+            clientSecret: "${{ steps.reg.out.clientSecret }}"
+        expect:
+          status: 200
+          noSecret: true
+      - id: mcp-ok
+        name: Call MCP with accessToken
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/mcp"
+          headers:
+            Authorization: "Bearer ${{ steps.tok.out.accessToken }}"
+        expect:
+          status: 200
+          noSecret: true
+      - id: revoke
+        name: Revoke refreshToken
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/logout/cli"
+          body:
+            refreshToken: "${{ steps.tok.out.refreshToken }}"
+        expect:
+          status: 200
+          noSecret: true
+      - id: host-reg
+        name: Register opaque host
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/hosts/register"
+        expect:
+          status: 201
+          noSecret: true
+      - id: mcp-opaque
+        name: Confirm MCP rejects opaque machineToken
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/mcp"
+          headers:
+            Authorization: "Bearer ${{ steps.host-reg.out.machineToken }}"
+        expect:
+          status: 401
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_MCP_CREDENTIAL_REQUIRED
+          noSecret: true
+`
+	sp, loaded, err := spec.ParseAndValidateSpec("http-secrets-e2e.journey.yaml", []byte(specYAML), "", nil)
+	if err != nil {
+		t.Fatalf("ParseAndValidateSpec: %v", err)
+	}
+	reportDir := t.TempDir()
+	res, err := executeLoadedSpec(context.Background(), sp, loaded, "", nil, specExecOptions{
+		BaseURL:   srv.URL,
+		RunID:     "http-secrets-e2e-1",
+		ReportDir: reportDir,
+	})
+	if err != nil {
+		t.Fatalf("executeLoadedSpec: %v", err)
+	}
+	if !res.Passed {
+		t.Fatalf("expected spec pass, got report=%+v", res.Report)
+	}
+	if !sawClientSecret || !sawAccessToken || !sawRefreshToken || !sawMachineToken {
+		t.Fatalf("not all extracted secrets reached server: clientSecret=%v accessToken=%v refreshToken=%v machineToken=%v",
+			sawClientSecret, sawAccessToken, sawRefreshToken, sawMachineToken)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(reportDir, "case-run.json"))
+	if err != nil {
+		t.Fatalf("read case-run.json: %v", err)
+	}
+	for _, secret := range []string{clientSecret, accessToken, refreshToken, machineToken} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("raw secret %q leaked into case-run.json", secret)
+		}
 	}
 }
