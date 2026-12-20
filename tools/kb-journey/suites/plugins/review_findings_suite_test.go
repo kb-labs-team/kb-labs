@@ -44,3 +44,17 @@ echo '{"ok":true,"data":{"findings":[{"file":"src/index.ts","line":12,"message":
 		t.Fatal("expected missing findings array to be rejected")
 	}
 }
+
+func TestReviewFindingsNormalizeConfigPrefersInjectedEnv(t *testing.T) {
+	t.Setenv("KB_JOURNEY_CLI_PATH", "/proc/kb")
+	t.Setenv("KB_JOURNEY_PROJECT_DIR", "/proc/proj")
+	cfg := normalizeConfig(Config{
+		Env: map[string]string{
+			"KB_JOURNEY_CLI_PATH":    "/injected/kb",
+			"KB_JOURNEY_PROJECT_DIR": "/injected/proj",
+		},
+	})
+	if cfg.CLIBin != "/injected/kb" || cfg.ProjectDir != "/injected/proj" {
+		t.Fatalf("expected injected env to take precedence, got CLIBin=%q ProjectDir=%q", cfg.CLIBin, cfg.ProjectDir)
+	}
+}

@@ -95,3 +95,71 @@ func TestCLIListValidateAndSnapshot(t *testing.T) {
 		t.Fatalf("expected validate --spec to reject forbidden `if` key, got ok: %s", stdout.String())
 	}
 }
+
+func TestBuiltinSuitesWiringAndEnvPrecedence(t *testing.T) {
+	work := t.TempDir()
+	installRoot := filepath.Join(work, "platform")
+	workspaceRoot := filepath.Join(work, "workspace")
+	customCLI := filepath.Join(work, "custom-kb")
+	customProj := filepath.Join(work, "custom-proj")
+	for _, d := range []string{installRoot, workspaceRoot, customProj} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(customCLI, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Process env fallback should be overridden by hostEnv.
+	t.Setenv("KB_JOURNEY_CLI_PATH", "/should/be/overridden")
+	t.Setenv("KB_JOURNEY_PROJECT_DIR", "/should/be/overridden-proj")
+
+	hostEnv := map[string]string{
+		"KB_JOURNEY_CLI_PATH":    customCLI,
+		"KB_JOURNEY_PROJECT_DIR": customProj,
+		"KB_GATEWAY_URL":         "http://127.0.0.1:4555",
+	}
+	cfg := resolveBuiltinSuiteConfig(installRoot, workspaceRoot, "", "http://127.0.0.1:4554", nil, hostEnv)
+	if cfg.InstallRoot != installRoot {
+		t.Errorf("InstallRoot = %q, want %q", cfg.InstallRoot, installRoot)
+	}
+	if cfg.WorkspaceRoot != workspaceRoot {
+		t.Errorf("WorkspaceRoot = %q, want %q", cfg.WorkspaceRoot, workspaceRoot)
+	}
+	if cfg.BaseURL != "http://127.0.0.1:4554" {
+		t.Errorf("BaseURL = %q, want managedBaseURL %q", cfg.BaseURL, "http://127.0.0.1:4554")
+	}
+	if cfg.CLIBin != customCLI {
+		t.Errorf("CLIBin = %q, want %q", cfg.CLIBin, customCLI)
+	}
+	if cfg.ProjectDir != customProj {
+		t.Errorf("ProjectDir = %q, want %q", cfg.ProjectDir, customProj)
+	}
+
+	suites := builtinSuites(cfg)
+	wantSuites := []string{
+		"smoke",
+		"workflows-cli",
+		"project-mcp",
+		"projects-identity-scope",
+		"plugins-review-findings",
+		"installer-explore-corepack",
+	}
+	for _, name := range wantSuites {
+		if suites[name] == nil {
+			t.Errorf("missing registered builtin suite %q", name)
+		}
+	}
+
+	// When hostEnv and process env omit project dir, workspaceRoot is used.
+	t.Setenv("KB_JOURNEY_PROJECT_DIR", "")
+	t.Setenv("KB_PROJECT_ROOT", "")
+	fallbackCfg := resolveBuiltinSuiteConfig(installRoot, workspaceRoot, "http://127.0.0.1:4999", "http://127.0.0.1:4554", nil, nil)
+	if fallbackCfg.ProjectDir != workspaceRoot {
+		t.Errorf("fallback ProjectDir = %q, want %q", fallbackCfg.ProjectDir, workspaceRoot)
+	}
+	if fallbackCfg.BaseURL != "http://127.0.0.1:4999" {
+		t.Errorf("explicit BaseURL = %q, want %q", fallbackCfg.BaseURL, "http://127.0.0.1:4999")
+	}
+}

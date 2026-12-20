@@ -172,8 +172,8 @@ func TestManagedHostCoWCloneIsolation(t *testing.T) {
 	if mh.BaseURL != fmt.Sprintf("http://127.0.0.1:%d", mh.Ports[0]) {
 		t.Errorf("unexpected BaseURL: %q", mh.BaseURL)
 	}
-	if mh.GatewayURL != fmt.Sprintf("http://127.0.0.1:%d", mh.Ports[1]) {
-		t.Errorf("unexpected GatewayURL: %q", mh.GatewayURL)
+	if mh.GatewayURL != mh.BaseURL {
+		t.Errorf("expected GatewayURL %q to match BaseURL %q", mh.GatewayURL, mh.BaseURL)
 	}
 	if mh.KBHome == "" || mh.KBBin == "" {
 		t.Errorf("expected KBHome and KBBin populated, got KBHome=%q KBBin=%q", mh.KBHome, mh.KBBin)
@@ -486,8 +486,171 @@ func TestBuildManagedEnvMapSetsGatewayHostAndPort(t *testing.T) {
 	if env["KB_HOST_PORT"] != "4101" || env["PORT"] != "4101" {
 		t.Errorf("expected KB_HOST_PORT=PORT=4101, got KB_HOST_PORT=%q PORT=%q", env["KB_HOST_PORT"], env["PORT"])
 	}
-	if env["KB_GATEWAY_PORT"] != "4102" {
-		t.Errorf("expected KB_GATEWAY_PORT=4102, got %q", env["KB_GATEWAY_PORT"])
+	if env["KB_GATEWAY_PORT"] != "4101" {
+		t.Errorf("expected KB_GATEWAY_PORT=4101, got %q", env["KB_GATEWAY_PORT"])
+	}
+	if env["GATEWAY_URL"] != env["KB_GATEWAY_URL"] || env["GATEWAY_URL"] != "http://127.0.0.1:4101" {
+		t.Errorf("expected GATEWAY_URL=KB_GATEWAY_URL=http://127.0.0.1:4101, got GATEWAY_URL=%q KB_GATEWAY_URL=%q", env["GATEWAY_URL"], env["KB_GATEWAY_URL"])
+	}
+	if _, ok := env["STUDIO_URL"]; ok {
+		t.Errorf("expected STUDIO_URL omitted when Studio is not configured, got %q", env["STUDIO_URL"])
+	}
+}
+
+func TestBuildManagedEnvMapExportsGatewayAndStudioURLs(t *testing.T) {
+	t.Run("third port exports STUDIO_URL and KB_STUDIO_PORT", func(t *testing.T) {
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+			Ports: []int{4201, 4202, 4203},
+		})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		env := mh.EnvMap()
+		if env["GATEWAY_URL"] != "http://127.0.0.1:4201" || env["KB_GATEWAY_URL"] != "http://127.0.0.1:4201" {
+			t.Errorf("unexpected gateway URLs: GATEWAY_URL=%q KB_GATEWAY_URL=%q", env["GATEWAY_URL"], env["KB_GATEWAY_URL"])
+		}
+		if env["STUDIO_URL"] != "http://127.0.0.1:4203" || env["KB_STUDIO_PORT"] != "4203" {
+			t.Errorf("unexpected studio env: STUDIO_URL=%q KB_STUDIO_PORT=%q", env["STUDIO_URL"], env["KB_STUDIO_PORT"])
+		}
+	})
+
+	t.Run("overlay STUDIO_PORT and KB_GATEWAY_URL derive URLs", func(t *testing.T) {
+		env := buildManagedEnvMap(
+			"/install", "/platform", "/kb-home", "/xdg",
+			[]int{4301, 4302}, "http://127.0.0.1:4301", "http://127.0.0.1:4302",
+			nil,
+			map[string]string{
+				"KB_GATEWAY_URL": "http://127.0.0.1:4999",
+				"STUDIO_PORT":    "3099",
+			},
+		)
+		if env["GATEWAY_URL"] != "http://127.0.0.1:4999" {
+			t.Errorf("expected GATEWAY_URL synced from overlay KB_GATEWAY_URL, got %q", env["GATEWAY_URL"])
+		}
+		if env["STUDIO_URL"] != "http://127.0.0.1:3099" {
+			t.Errorf("expected STUDIO_URL derived from STUDIO_PORT, got %q", env["STUDIO_URL"])
+		}
+	})
+
+	t.Run("process KB_STUDIO_URL preserved into STUDIO_URL", func(t *testing.T) {
+		t.Setenv("STUDIO_URL", "")
+		t.Setenv("KB_STUDIO_URL", "http://127.0.0.1:3105")
+		t.Setenv("STUDIO_PORT", "")
+		t.Setenv("KB_STUDIO_PORT", "")
+		env := buildManagedEnvMap(
+			"/install", "/platform", "/kb-home", "/xdg",
+			[]int{4401, 4402}, "http://127.0.0.1:4401", "http://127.0.0.1:4402",
+			nil, nil,
+		)
+		if env["STUDIO_URL"] != "http://127.0.0.1:3105" {
+			t.Errorf("expected STUDIO_URL derived from KB_STUDIO_URL, got %q", env["STUDIO_URL"])
+		}
+	})
+}
+
+func TestManagedHostVersionedLayoutPlatformRootAndGatewayRebind(t *testing.T) {
+	src := t.TempDir()
+	versionDir := filepath.Join(src, "versions", "1.0.0")
+	stateDir := filepath.Join(src, "state")
+	if err := os.MkdirAll(filepath.Join(versionDir, ".kb"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(stateDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	origCfg := `{
+  "platform": {
+    "deployment": { "topology": "local" },
+    "adapterOptions": {
+      "serviceTransport": {
+        "services": {
+          "gateway": { "url": "http://127.0.0.1:4000" }
+        }
+      }
+    }
+  },
+  "gateway": { "port": 4000, "access": { "mode": "local" } }
+}
+`
+	srcCfgPath := filepath.Join(stateDir, "kb.config.json")
+	if err := os.WriteFile(srcCfgPath, []byte(origCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "..", "state", "kb.config.json"), filepath.Join(versionDir, ".kb", "kb.config.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("versions", "1.0.0"), filepath.Join(src, "current")); err != nil {
+		t.Fatal(err)
+	}
+
+	mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+		SnapshotDir: src,
+	})
+	if err != nil {
+		t.Fatalf("ProvisionManagedHost: %v", err)
+	}
+	defer func() { _ = mh.Close(context.Background()) }()
+
+	env := mh.EnvMap()
+	wantActiveRoot := filepath.Join(mh.PlatformRoot, "current")
+	if resolved, err := filepath.EvalSymlinks(filepath.Dir(wantActiveRoot)); err == nil {
+		wantActiveRoot = filepath.Join(resolved, "current")
+	}
+	if env["KB_PLATFORM_ROOT"] != wantActiveRoot {
+		t.Errorf("KB_PLATFORM_ROOT = %q, want %q", env["KB_PLATFORM_ROOT"], wantActiveRoot)
+	}
+	if env["KB_GATEWAY_URL"] != mh.BaseURL {
+		t.Errorf("KB_GATEWAY_URL = %q, want %q", env["KB_GATEWAY_URL"], mh.BaseURL)
+	}
+	if env["GATEWAY_URL"] != mh.BaseURL {
+		t.Errorf("GATEWAY_URL = %q, want %q", env["GATEWAY_URL"], mh.BaseURL)
+	}
+
+	clonedRaw, err := os.ReadFile(filepath.Join(mh.PlatformRoot, "state", "kb.config.json"))
+	if err != nil {
+		t.Fatalf("read cloned config: %v", err)
+	}
+	var cloned struct {
+		Platform struct {
+			Deployment struct {
+				Topology string `json:"topology"`
+			} `json:"deployment"`
+			AdapterOptions struct {
+				ServiceTransport struct {
+					Services struct {
+						Gateway struct {
+							URL string `json:"url"`
+						} `json:"gateway"`
+					} `json:"services"`
+				} `json:"serviceTransport"`
+			} `json:"adapterOptions"`
+		} `json:"platform"`
+		Gateway struct {
+			Port int `json:"port"`
+		} `json:"gateway"`
+	}
+	if err := json.Unmarshal(clonedRaw, &cloned); err != nil {
+		t.Fatalf("decode cloned config: %v", err)
+	}
+	if cloned.Platform.Deployment.Topology != "local" {
+		t.Errorf("cloned topology = %q, want local", cloned.Platform.Deployment.Topology)
+	}
+	if cloned.Platform.AdapterOptions.ServiceTransport.Services.Gateway.URL != mh.BaseURL {
+		t.Errorf("cloned gateway url = %q, want %q", cloned.Platform.AdapterOptions.ServiceTransport.Services.Gateway.URL, mh.BaseURL)
+	}
+	if cloned.Gateway.Port != mh.Ports[0] {
+		t.Errorf("cloned gateway port = %d, want %d", cloned.Gateway.Port, mh.Ports[0])
+	}
+
+	// Source snapshot must remain unchanged.
+	srcAfter, err := os.ReadFile(srcCfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(srcAfter), `"http://127.0.0.1:4000"`) {
+		t.Fatalf("source snapshot config was mutated: %s", string(srcAfter))
 	}
 }
 

@@ -76,40 +76,49 @@ func NewProjectMCPSuite(cfg Config) *cases.Suite {
 	return suite
 }
 
+func lookupEnv(env map[string]string, key string) string {
+	if env != nil {
+		if v := strings.TrimSpace(env[key]); v != "" {
+			return v
+		}
+	}
+	return strings.TrimSpace(os.Getenv(key))
+}
+
 func normalizeConfig(cfg Config) Config {
 	out := cfg
 	if strings.TrimSpace(out.BaseURL) == "" {
-		out.BaseURL = strings.TrimSpace(os.Getenv("KB_GATEWAY_URL"))
+		out.BaseURL = lookupEnv(out.Env, "KB_GATEWAY_URL")
 	}
 	if strings.TrimSpace(out.ProjectID) == "" {
-		out.ProjectID = strings.TrimSpace(os.Getenv("KB_PROJECT_ID"))
+		out.ProjectID = lookupEnv(out.Env, "KB_PROJECT_ID")
 	}
 	if strings.TrimSpace(out.ProjectDir) == "" {
-		out.ProjectDir = strings.TrimSpace(os.Getenv("KB_JOURNEY_PROJECT_DIR"))
+		out.ProjectDir = lookupEnv(out.Env, "KB_JOURNEY_PROJECT_DIR")
 	}
 	if strings.TrimSpace(out.ProjectDir) == "" {
-		out.ProjectDir = strings.TrimSpace(os.Getenv("KB_PROJECT_ROOT"))
+		out.ProjectDir = lookupEnv(out.Env, "KB_PROJECT_ROOT")
 	}
 	if strings.TrimSpace(out.PlatformRoot) == "" {
-		out.PlatformRoot = strings.TrimSpace(os.Getenv("KB_JOURNEY_PLATFORM_ROOT"))
+		out.PlatformRoot = lookupEnv(out.Env, "KB_JOURNEY_PLATFORM_ROOT")
 	}
 	if strings.TrimSpace(out.PlatformRoot) == "" {
-		out.PlatformRoot = strings.TrimSpace(os.Getenv("KB_PLATFORM_ROOT"))
+		out.PlatformRoot = lookupEnv(out.Env, "KB_PLATFORM_ROOT")
 	}
 	if strings.TrimSpace(out.RepoRoot) == "" {
-		out.RepoRoot = strings.TrimSpace(os.Getenv("KB_JOURNEY_REPO_ROOT"))
+		out.RepoRoot = lookupEnv(out.Env, "KB_JOURNEY_REPO_ROOT")
 	}
 	if strings.TrimSpace(out.CLIBin) == "" {
-		out.CLIBin = strings.TrimSpace(os.Getenv("KB_JOURNEY_CLI_PATH"))
+		out.CLIBin = lookupEnv(out.Env, "KB_JOURNEY_CLI_PATH")
 	}
 	if strings.TrimSpace(out.CLIBin) == "" {
 		out.CLIBin = "kb"
 	}
 	if strings.TrimSpace(out.AdminToken) == "" {
-		out.AdminToken = strings.TrimSpace(os.Getenv("KB_JOURNEY_ADMIN_TOKEN"))
+		out.AdminToken = lookupEnv(out.Env, "KB_JOURNEY_ADMIN_TOKEN")
 	}
 	if strings.TrimSpace(out.HomeDir) == "" {
-		out.HomeDir = strings.TrimSpace(os.Getenv("HOME"))
+		out.HomeDir = lookupEnv(out.Env, "HOME")
 	}
 	if out.HTTPClient == nil {
 		out.HTTPClient = &http.Client{Timeout: defaultHTTPTimeout}

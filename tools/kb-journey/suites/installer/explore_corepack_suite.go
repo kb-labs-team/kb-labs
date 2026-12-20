@@ -45,19 +45,28 @@ func NewExploreCorepackSuite(cfg ExploreCorepackConfig) *cases.Suite {
 	return suite
 }
 
+func lookupEnv(env map[string]string, key string) string {
+	if env != nil {
+		if v := strings.TrimSpace(env[key]); v != "" {
+			return v
+		}
+	}
+	return strings.TrimSpace(os.Getenv(key))
+}
+
 func normalizeExploreCorepackConfig(cfg ExploreCorepackConfig) ExploreCorepackConfig {
 	out := cfg
 	if strings.TrimSpace(out.PlatformRoot) == "" {
-		out.PlatformRoot = strings.TrimSpace(os.Getenv("KB_JOURNEY_PLATFORM_ROOT"))
+		out.PlatformRoot = lookupEnv(out.Env, "KB_JOURNEY_PLATFORM_ROOT")
 	}
 	if strings.TrimSpace(out.PlatformRoot) == "" {
-		out.PlatformRoot = strings.TrimSpace(os.Getenv("KB_PLATFORM_ROOT"))
+		out.PlatformRoot = lookupEnv(out.Env, "KB_PLATFORM_ROOT")
 	}
 	if strings.TrimSpace(out.HomeDir) == "" {
-		out.HomeDir = strings.TrimSpace(os.Getenv("HOME"))
+		out.HomeDir = lookupEnv(out.Env, "HOME")
 	}
 	if strings.TrimSpace(out.RepoRoot) == "" {
-		out.RepoRoot = strings.TrimSpace(os.Getenv("KB_JOURNEY_REPO_ROOT"))
+		out.RepoRoot = lookupEnv(out.Env, "KB_JOURNEY_REPO_ROOT")
 	}
 	if strings.TrimSpace(out.LauncherBin) == "" && strings.TrimSpace(out.PlatformRoot) != "" {
 		out.LauncherBin = filepath.Join(out.PlatformRoot, "bin", "kb")

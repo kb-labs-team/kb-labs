@@ -66,9 +66,55 @@ func newRootCommand() *cobra.Command {
 	return root
 }
 
-// builtinSuites returns the registered Journey suites available to PR 1 CLI commands.
-// Subsequent PRs plug domain suites directly into this registry.
-func builtinSuites(installRoot string) map[string]*cases.Suite {
+type builtinSuiteConfig struct {
+	InstallRoot   string
+	WorkspaceRoot string
+	ProjectDir    string
+	BaseURL       string
+	CLIBin        string
+	Env           map[string]string
+}
+
+func resolveBuiltinSuiteConfig(installRoot, workspaceRoot, baseURL, managedBaseURL string, managed *host.ManagedHost, hostEnv map[string]string) builtinSuiteConfig {
+	effectiveBase := strings.TrimSpace(baseURL)
+	if effectiveBase == "" {
+		effectiveBase = strings.TrimSpace(managedBaseURL)
+	}
+	cliBin := lookupSuiteEnv(hostEnv, "KB_JOURNEY_CLI_PATH")
+	if cliBin == "" && managed != nil && strings.TrimSpace(managed.KBBin) != "" {
+		if _, err := os.Stat(managed.KBBin); err == nil {
+			cliBin = managed.KBBin
+		}
+	}
+	projectDir := lookupSuiteEnv(hostEnv, "KB_JOURNEY_PROJECT_DIR")
+	if projectDir == "" {
+		projectDir = lookupSuiteEnv(hostEnv, "KB_PROJECT_ROOT")
+	}
+	if projectDir == "" {
+		projectDir = strings.TrimSpace(workspaceRoot)
+	}
+	return builtinSuiteConfig{
+		InstallRoot:   strings.TrimSpace(installRoot),
+		WorkspaceRoot: strings.TrimSpace(workspaceRoot),
+		ProjectDir:    projectDir,
+		BaseURL:       effectiveBase,
+		CLIBin:        cliBin,
+		Env:           hostEnv,
+	}
+}
+
+func lookupSuiteEnv(env map[string]string, key string) string {
+	if env != nil {
+		if v := strings.TrimSpace(env[key]); v != "" {
+			return v
+		}
+	}
+	return strings.TrimSpace(os.Getenv(key))
+}
+
+// builtinSuites returns the registered Journey suites available to CLI commands.
+func builtinSuites(cfg builtinSuiteConfig) map[string]*cases.Suite {
+	installRoot := cfg.InstallRoot
 	smoke := cases.NewSuite("smoke")
 	smoke.Flow("verify isolated host layout", []string{"PC-001.1"}).
 		Capability("host").
@@ -76,7 +122,7 @@ func builtinSuites(installRoot string) map[string]*cases.Suite {
 		Run(func(ctx *cases.Context) error {
 			root := installRoot
 			if root == "" {
-				root = os.Getenv("KB_PLATFORM_ROOT")
+				root = lookupSuiteEnv(cfg.Env, "KB_PLATFORM_ROOT")
 			}
 			if root == "" {
 				return fmt.Errorf("install root is not set (pass --install-root or set KB_PLATFORM_ROOT)")
@@ -88,11 +134,37 @@ func builtinSuites(installRoot string) map[string]*cases.Suite {
 			ctx.Provide("installRoot", sess.Layout().InstallRoot())
 			return nil
 		})
-	workflowsSuite := workflows.NewWorkflowCLISuite(workflows.Config{})
-	mcpSuite := mcp.NewProjectMCPSuite(mcp.Config{PlatformRoot: installRoot})
-	projectsSuite := projects.NewIdentityAndScopeSuite(projects.Config{PlatformRoot: installRoot})
-	pluginsSuite := plugins.NewReviewFindingsSuite(plugins.Config{})
-	installerCorepackSuite := installer.NewExploreCorepackSuite(installer.ExploreCorepackConfig{PlatformRoot: installRoot})
+	workflowsSuite := workflows.NewWorkflowCLISuite(workflows.Config{
+		CLIBin:     cfg.CLIBin,
+		ProjectDir: cfg.ProjectDir,
+		Env:        cfg.Env,
+	})
+	mcpSuite := mcp.NewProjectMCPSuite(mcp.Config{
+		BaseURL:      cfg.BaseURL,
+		ProjectDir:   cfg.ProjectDir,
+		PlatformRoot: installRoot,
+		RepoRoot:     cfg.WorkspaceRoot,
+		CLIBin:       cfg.CLIBin,
+		Env:          cfg.Env,
+	})
+	projectsSuite := projects.NewIdentityAndScopeSuite(projects.Config{
+		CLIBin:       cfg.CLIBin,
+		PlatformRoot: installRoot,
+		ProjectDir:   cfg.ProjectDir,
+		BaseURL:      cfg.BaseURL,
+		RepoRoot:     cfg.WorkspaceRoot,
+		Env:          cfg.Env,
+	})
+	pluginsSuite := plugins.NewReviewFindingsSuite(plugins.Config{
+		CLIBin:     cfg.CLIBin,
+		ProjectDir: cfg.ProjectDir,
+		Env:        cfg.Env,
+	})
+	installerCorepackSuite := installer.NewExploreCorepackSuite(installer.ExploreCorepackConfig{
+		PlatformRoot: installRoot,
+		RepoRoot:     cfg.WorkspaceRoot,
+		Env:          cfg.Env,
+	})
 
 	return map[string]*cases.Suite{
 		smoke.Name:                  smoke,
@@ -478,7 +550,7 @@ func newRunCommand() *cobra.Command {
 				return result.Return(parsed.CaseRun)
 			}
 
-			suites := builtinSuites(effectiveInstallRoot)
+			suites := builtinSuites(resolveBuiltinSuiteConfig(effectiveInstallRoot, workspaceRoot, effectiveBaseURL, managedBaseURL, managed, hostEnv))
 			suite, ok := suites[suiteName]
 			if !ok {
 				return diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Unknown suite %q.", suiteName),
@@ -835,7 +907,7 @@ func newListCommand() *cobra.Command {
 				Steps []stepSummary `json:"steps"`
 			}
 			var out []suiteSummary
-			for _, suite := range builtinSuites("") {
+			for _, suite := range builtinSuites(builtinSuiteConfig{}) {
 				ss := suiteSummary{Name: suite.Name}
 				for _, st := range suite.Steps() {
 					ss.Steps = append(ss.Steps, stepSummary{

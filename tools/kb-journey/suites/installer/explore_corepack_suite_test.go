@@ -80,3 +80,17 @@ func TestExploreCorepackSuiteAndHelpers(t *testing.T) {
 		t.Fatal("expected PLUGIN_STORE_MISSING diagnostic to fail")
 	}
 }
+
+func TestExploreCorepackNormalizeConfigPrefersInjectedEnv(t *testing.T) {
+	t.Setenv("KB_PLATFORM_ROOT", "/proc/platform")
+	t.Setenv("KB_JOURNEY_REPO_ROOT", "/proc/repo")
+	cfg := normalizeExploreCorepackConfig(ExploreCorepackConfig{
+		Env: map[string]string{
+			"KB_PLATFORM_ROOT":     "/injected/platform",
+			"KB_JOURNEY_REPO_ROOT": "/injected/repo",
+		},
+	})
+	if cfg.PlatformRoot != "/injected/platform" || cfg.RepoRoot != "/injected/repo" {
+		t.Fatalf("expected injected env to take precedence, got PlatformRoot=%q RepoRoot=%q", cfg.PlatformRoot, cfg.RepoRoot)
+	}
+}
