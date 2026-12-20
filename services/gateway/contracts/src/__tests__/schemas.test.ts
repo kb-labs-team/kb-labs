@@ -201,6 +201,16 @@ describe('AuthContextSchema', () => {
       ).not.toThrow();
     }
   });
+
+  // case: S-103.6
+  it('accepts browser-session, local-studio, and api-token sources and preserves undefined', () => {
+    const base = { type: 'user' as const, userId: 'u', namespaceId: 'ns', tier: 'free' as const, permissions: [] };
+    expect(AuthContextSchema.parse(base).source).toBeUndefined();
+    for (const source of ['browser-session', 'local-studio', 'api-token'] as const) {
+      expect(AuthContextSchema.parse({ ...base, source }).source).toBe(source);
+    }
+    expect(() => AuthContextSchema.parse({ ...base, source: 'unknown' })).toThrow();
+  });
 });
 
 describe('JwtPayloadSchema token kinds', () => {

@@ -1088,6 +1088,51 @@ describe('personal API tokens', () => {
     expect(response.statusCode).toBe(404);
     expect(await ctx.apiTokens.findActive(other.token)).not.toBeNull();
   });
+
+  // case: S-103.6
+  it('blocks API tokens from managing tokens, sessions, and passwords while keeping profile reads working', async () => {
+    const { cookieHeader, csrfToken } = await loginAndGetCookies(ctx.app, { email: 'admin@test.com', password: 'Password123!' });
+    const created = await ctx.app.inject({
+      method: 'POST', url: '/auth/tokens', headers: { host: HOST, cookie: cookieHeader, 'x-csrf-token': csrfToken },
+      payload: { name: 'agent self-mgmt check' },
+    });
+    expect(created.statusCode).toBe(201);
+    const { token, tokenRecord } = created.json() as { token: string; tokenRecord: { tokenId: string } };
+    const authHeaders = { host: HOST, authorization: `Bearer ${token}` };
+
+    expect((await ctx.app.inject({ method: 'GET', url: '/auth/me', headers: authHeaders })).statusCode).toBe(200);
+    expect((await ctx.app.inject({ method: 'GET', url: '/auth/permissions', headers: authHeaders })).statusCode).toBe(200);
+
+    const blockedRequests: Array<{ method: 'GET' | 'POST'; url: string; payload?: Record<string, unknown> }> = [
+      { method: 'GET', url: '/auth/tokens' },
+      { method: 'POST', url: '/auth/tokens', payload: { name: 'nested-token' } },
+      { method: 'POST', url: `/auth/tokens/${tokenRecord.tokenId}/revoke` },
+      { method: 'GET', url: '/auth/sessions' },
+      { method: 'POST', url: '/auth/sessions/revoke-all' },
+      { method: 'POST', url: '/auth/sessions/fam-1/revoke' },
+      { method: 'POST', url: '/auth/password/change', payload: { currentPassword: 'Password123!', newPassword: 'NewPassword123!' } },
+    ];
+
+    for (const req of blockedRequests) {
+      const res = await ctx.app.inject({
+        method: req.method,
+        url: req.url,
+        headers: authHeaders,
+        ...(req.payload ? { payload: req.payload } : {}),
+      });
+      expect(res.statusCode, `${req.method} ${req.url}`).toBe(403);
+      expect(res.json(), `${req.method} ${req.url}`).toMatchObject({
+        ok: false,
+        error: {
+          code: 'KB_AUTH_FORBIDDEN',
+          hint: expect.stringMatching(/human user session/i),
+        },
+      });
+    }
+
+    // The API token itself must still be active after the blocked revoke attempt.
+    expect(await ctx.apiTokens.findActive(token)).not.toBeNull();
+  });
 });
 
 describe('POST /auth/sessions/:fam/revoke', () => {
