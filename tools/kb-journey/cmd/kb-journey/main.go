@@ -156,6 +156,7 @@ func newRunCommand() *cobra.Command {
 		configPath         string
 		playwrightJSONPath string
 		selectIDs          []string
+		scenarioIDs        []string
 		stopOnFailure      bool
 	)
 	cmd := &cobra.Command{
@@ -195,6 +196,20 @@ func newRunCommand() *cobra.Command {
 						diag.WithHint("Pass --shards-file <path> pointing to shards.yaml."))
 				}
 			}
+			if hasNonEmptyString(scenarioIDs) {
+				if shardName != "" {
+					return diag.New("KB_RUNTIME_INPUT_INVALID", "Cannot combine --scenario with --shard.",
+						diag.WithHint("Pass --scenario only with --spec."))
+				}
+				if playwrightJSONPath != "" {
+					return diag.New("KB_RUNTIME_INPUT_INVALID", "Cannot combine --scenario with --playwright-json.",
+						diag.WithHint("Pass --scenario only with --spec."))
+				}
+				if specPath == "" {
+					return diag.New("KB_RUNTIME_INPUT_INVALID", "Specify --spec when using --scenario.",
+						diag.WithHint("Pass --spec <file> alongside --scenario <id>."))
+				}
+			}
 
 			effectiveInstallRoot := strings.TrimSpace(installRoot)
 			trimmedPlatformRoot := strings.TrimSpace(platformRoot)
@@ -219,6 +234,10 @@ func newRunCommand() *cobra.Command {
 				preloadedSpec, preloadedSteps, err = spec.LoadAndValidateSpec(specPath, stepsDir)
 				if err != nil {
 					return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Journey spec validation failed.")
+				}
+				if _, err := spec.SelectScenarios(preloadedSpec.Scenarios, scenarioIDs); err != nil {
+					return diag.New("KB_RUNTIME_INPUT_INVALID", err.Error(),
+						diag.WithHint("Pass one or more scenario IDs declared in the spec's scenarios list."))
 				}
 			}
 			if strings.TrimSpace(provisionFrom) != "" && !perSpecProvision {
@@ -401,14 +420,15 @@ func newRunCommand() *cobra.Command {
 					BaseURL:        effectiveBaseURL,
 					ManagedBaseURL: managedBaseURL,
 					InstallRoot:    effectiveInstallRoot,
-					Env:           hostEnv,
-					RunID:         runID,
-					Mode:          mode,
-					CandidateID:   candidateID,
-					Selection:     selectIDs,
-					ReportDir:     reportDir,
-					ConfigPath:    configPath,
-					StopOnFailure: stopOnFailure,
+					Env:            hostEnv,
+					RunID:          runID,
+					Mode:           mode,
+					CandidateID:    candidateID,
+					Selection:      selectIDs,
+					ScenarioIDs:    scenarioIDs,
+					ReportDir:      reportDir,
+					ConfigPath:     configPath,
+					StopOnFailure:  stopOnFailure,
 				})
 				if err != nil {
 					return err
@@ -502,6 +522,7 @@ func newRunCommand() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to platform config to redact into evidence")
 	cmd.Flags().StringVar(&playwrightJSONPath, "playwright-json", "", "Convert an existing Playwright JSON report instead of running a Go suite")
 	cmd.Flags().StringSliceVar(&selectIDs, "select", nil, "Optional case/step IDs to run")
+	cmd.Flags().StringSliceVar(&scenarioIDs, "scenario", nil, "Optional scenario IDs to execute when running --spec (comma-separated or repeated)")
 	cmd.Flags().BoolVar(&stopOnFailure, "stop-on-failure", false, "Stop executing remaining steps after the first failure")
 	return cmd
 }
@@ -516,9 +537,19 @@ type specExecOptions struct {
 	Mode           string
 	CandidateID    string
 	Selection      []string
+	ScenarioIDs    []string
 	ReportDir      string
 	ConfigPath     string
 	StopOnFailure  bool
+}
+
+func hasNonEmptyString(values []string) bool {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func parseSpecVars(entries []string) (map[string]any, error) {
@@ -647,6 +678,10 @@ func runShardSpecIsolated(
 }
 
 func executeLoadedSpec(ctx context.Context, loadedSpec *spec.JourneySpec, loadedSteps map[string]*spec.CompositeStepSpec, stepsDir string, vars map[string]any, opts specExecOptions) (*cases.RunResult, error) {
+	if _, err := spec.SelectScenarios(loadedSpec.Scenarios, opts.ScenarioIDs); err != nil {
+		return nil, diag.New("KB_RUNTIME_INPUT_INVALID", err.Error(),
+			diag.WithHint("Pass one or more scenario IDs declared in the spec's scenarios list."))
+	}
 	var hostStateDir string
 	gwClient := auth.NewGatewayClient(auth.GatewayConfig{
 		BaseURL: opts.BaseURL,
@@ -674,9 +709,10 @@ func executeLoadedSpec(ctx context.Context, loadedSpec *spec.JourneySpec, loaded
 		hostStateDir = adapter.State().Host.State().Dir
 	}
 	exec := &spec.Executor{
-		Primitives: adapter,
-		StepsDir:   stepsDir,
-		Steps:      loadedSteps,
+		Primitives:  adapter,
+		StepsDir:    stepsDir,
+		Steps:       loadedSteps,
+		ScenarioIDs: opts.ScenarioIDs,
 		RunConfig: cases.RunConfig{
 			RunID:         opts.RunID,
 			Mode:          opts.Mode,
