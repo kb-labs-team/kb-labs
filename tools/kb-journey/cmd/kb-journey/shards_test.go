@@ -1,0 +1,151 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestCLIShardsCommands(t *testing.T) {
+	shardsPath := filepath.Join("..", "..", "shards.yaml")
+	suitesDir := filepath.Join("..", "..", "suites")
+	stepsDir := filepath.Join("..", "..", "steps")
+
+	// 1. list-shards --json validates coverage against suites/
+	var stdout, stderr bytes.Buffer
+	status := executeForTest([]string{
+		"list-shards",
+		"--shards-file", shardsPath,
+		"--suites-dir", suitesDir,
+		"--json",
+	}, &stdout, &stderr)
+	if status.Code() != 0 {
+		t.Fatalf("list-shards failed: status=%v stderr=%s stdout=%s", status, stderr.String(), stdout.String())
+	}
+	var listEnv struct {
+		Ok   bool `json:"ok"`
+		Data struct {
+			Schema string   `json:"schema"`
+			Count  int      `json:"count"`
+			Names  []string `json:"names"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &listEnv); err != nil || !listEnv.Ok {
+		t.Fatalf("invalid list-shards JSON envelope: %s (err=%v)", stdout.String(), err)
+	}
+	wantNames := []string{
+		"foundation",
+		"platform",
+		"auth-secured",
+		"marketplace",
+		"runtime-mcp-mind",
+		"runtime-workflows",
+		"studio-live",
+		"foreign-repo-smoke",
+	}
+	if listEnv.Data.Schema != "kb.journey-shards/v1" || listEnv.Data.Count != len(wantNames) || !reflect.DeepEqual(listEnv.Data.Names, wantNames) {
+		t.Fatalf("unexpected list-shards payload: %+v", listEnv.Data)
+	}
+
+	// 2. validate with --shards-file and full suites coverage
+	stdout.Reset()
+	stderr.Reset()
+	status = executeForTest([]string{
+		"validate",
+		"--shards-file", shardsPath,
+		"--spec", suitesDir,
+		"--steps-dir", stepsDir,
+		"--json",
+	}, &stdout, &stderr)
+	if status.Code() != 0 {
+		t.Fatalf("validate all shards failed: status=%v stderr=%s stdout=%s", status, stderr.String(), stdout.String())
+	}
+	var valAllEnv struct {
+		Ok   bool `json:"ok"`
+		Data struct {
+			ShardCount int `json:"shardCount"`
+			Count      int `json:"count"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &valAllEnv); err != nil || !valAllEnv.Ok || valAllEnv.Data.ShardCount != 8 || valAllEnv.Data.Count != 16 {
+		t.Fatalf("unexpected validate-all payload: %s (err=%v)", stdout.String(), err)
+	}
+
+	// 3. validate filtered to a single shard
+	stdout.Reset()
+	stderr.Reset()
+	status = executeForTest([]string{
+		"validate",
+		"--shards-file", shardsPath,
+		"--spec", suitesDir,
+		"--steps-dir", stepsDir,
+		"--shard", "platform",
+		"--json",
+	}, &stdout, &stderr)
+	if status.Code() != 0 {
+		t.Fatalf("validate --shard platform failed: status=%v stderr=%s stdout=%s", status, stderr.String(), stdout.String())
+	}
+	var valShardEnv struct {
+		Ok   bool `json:"ok"`
+		Data struct {
+			Shard string `json:"shard"`
+			Count int    `json:"count"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &valShardEnv); err != nil || !valShardEnv.Ok || valShardEnv.Data.Shard != "platform" || valShardEnv.Data.Count != 5 {
+		t.Fatalf("unexpected validate --shard platform payload: %s (err=%v)", stdout.String(), err)
+	}
+
+	// 4. Unknown shard fails loudly for both validate and run
+	for _, sub := range []string{"validate", "run"} {
+		stdout.Reset()
+		stderr.Reset()
+		status = executeForTest([]string{sub, "--shards-file", shardsPath, "--shard", "does-not-exist", "--json"}, &stdout, &stderr)
+		if status.Code() == 0 {
+			t.Fatalf("expected %s --shard does-not-exist to fail, got ok: %s", sub, stdout.String())
+		}
+		combined := stdout.String() + stderr.String()
+		if !strings.Contains(combined, "does-not-exist") {
+			t.Fatalf("expected %s error to mention unknown shard name, got: %s", sub, combined)
+		}
+	}
+
+	// 5. Missing --shards-file with --shard fails loudly
+	stdout.Reset()
+	stderr.Reset()
+	status = executeForTest([]string{"validate", "--shard", "platform", "--json"}, &stdout, &stderr)
+	if status.Code() == 0 {
+		t.Fatalf("expected validate --shard without --shards-file to fail")
+	}
+
+	// 6. Conflicting --spec and --shard fails loudly for run
+	stdout.Reset()
+	stderr.Reset()
+	status = executeForTest([]string{"run", "--shards-file", shardsPath, "--spec", "foo.journey.yaml", "--shard", "platform", "--json"}, &stdout, &stderr)
+	if status.Code() == 0 {
+		t.Fatalf("expected run with both --spec and --shard to fail")
+	}
+
+	// 7. Coverage failure detected by validate --shards-file --spec <dir>
+	tmp := t.TempDir()
+	tmpSuites := filepath.Join(tmp, "suites", "a")
+	if err := os.MkdirAll(tmpSuites, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	specContent := "schema: kb.journey-spec/v1\nname: one\nscenarios:\n  - id: s1\n    name: s1\n    cases: [S-001.1]\n    steps:\n      - name: write\n        fs: {op: write, path: ok.txt, content: hi}\n"
+	_ = os.WriteFile(filepath.Join(tmpSuites, "one.journey.yaml"), []byte(specContent), 0o600)
+	_ = os.WriteFile(filepath.Join(tmpSuites, "orphan.journey.yaml"), []byte(specContent), 0o600)
+	tmpManifest := filepath.Join(tmp, "shards.yaml")
+	_ = os.WriteFile(tmpManifest, []byte("schema: kb.journey-shards/v1\nshards:\n  - name: only\n    specs: [suites/a/one.journey.yaml]\n"), 0o600)
+
+	stdout.Reset()
+	stderr.Reset()
+	status = executeForTest([]string{"validate", "--shards-file", tmpManifest, "--spec", filepath.Join(tmp, "suites"), "--json"}, &stdout, &stderr)
+	if status.Code() == 0 {
+		t.Fatalf("expected validate with orphan spec to fail")
+	}
+}

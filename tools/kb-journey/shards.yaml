@@ -1,0 +1,42 @@
+schema: kb.journey-shards/v1
+shards:
+  - name: foundation
+    description: Installer lifecycle and boundary checks
+    specs:
+      - suites/installer/lifecycle-and-boundaries.journey.yaml
+  - name: platform
+    description: Projects, adapter bindings, and CLI diagnostics/developer flows
+    specs:
+      - suites/adapters/adapter-binding.journey.yaml
+      - suites/cli/diagnostics-and-observability.journey.yaml
+      - suites/cli/help-and-developer-flows.journey.yaml
+      - suites/projects/multi-project-isolation.journey.yaml
+      - suites/projects/worktree-scope.journey.yaml
+  - name: auth-secured
+    description: Authentication, access control, and invites
+    specs:
+      - suites/auth/access-and-invites.journey.yaml
+  - name: marketplace
+    description: Local plugin loop and project plugin isolation
+    specs:
+      - suites/plugins/local-plugin-loop.journey.yaml
+      - suites/plugins/project-plugin-isolation.journey.yaml
+  - name: runtime-mcp-mind
+    description: Project MCP, analytics, and Mind RAG
+    specs:
+      - suites/mcp/project-mcp-and-analytics.journey.yaml
+      - suites/mind/rag.journey.yaml
+  - name: runtime-workflows
+    description: Workflow controls and lifecycle
+    specs:
+      - suites/workflows/workflow-controls.journey.yaml
+      - suites/workflows/workflow-lifecycle.journey.yaml
+  - name: studio-live
+    description: Studio agent chat experience, visuals, and navigation
+    specs:
+      - suites/studio/agent-chat-experience.journey.yaml
+      - suites/studio/visual-and-navigation.journey.yaml
+  - name: foreign-repo-smoke
+    description: Release foreign repository smoke test
+    specs:
+      - suites/release/foreign-repo-smoke.journey.yaml
