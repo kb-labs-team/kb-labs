@@ -245,3 +245,103 @@ func TestDirtyPackagesDetectsChangedAndMissingOutputs(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceInputDigestsExcludesNonBuildGlobalInputs(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceRoot(t, root, []string{"packages/*"})
+	pkgDir := filepath.Join(root, "packages", "app")
+	writeFile(t, filepath.Join(pkgDir, "package.json"), `{"name":"@kb/app"}`)
+	writeFile(t, filepath.Join(pkgDir, "README.md"), "# app\n")
+
+	ignoredPaths := []struct {
+		rel      string
+		original string
+		updated  string
+	}{
+		{".github/workflows/foo.yml", "name: ci\n", "name: ci-updated\n"},
+		{"docs/foo.md", "# doc\n", "# doc updated\n"},
+		{".agents/skills/x/SKILL.md", "# skill\n", "# skill updated\n"},
+		{".claude/settings.json", `{"a":1}`, `{"a":2}`},
+		{"README.md", "# root\n", "# root updated\n"},
+		{"AGENTS.md", "# agents\n", "# agents updated\n"},
+		{"CLAUDE.md", "@AGENTS.md\n", "@AGENTS.md\n# edit\n"},
+		{"GEMINI.md", "@AGENTS.md\n", "@AGENTS.md\n# edit\n"},
+		{"CHANGELOG.md", "# changes\n", "# changes updated\n"},
+	}
+	includedPaths := []struct {
+		rel      string
+		original string
+		updated  string
+	}{
+		{"pnpm-lock.yaml", "lockfileVersion: 9\n", "lockfileVersion: 9\n# edit\n"},
+		{"devkit.yaml", "schemaVersion: 2\n", "schemaVersion: 2\n# edit\n"},
+		{"tsconfig.base.json", `{"compilerOptions":{"strict":true}}`, `{"compilerOptions":{"strict":false}}`},
+		{"package.json", `{"workspaces":["packages/*"]}`, `{"workspaces":["packages/*"],"private":true}`},
+		{"scripts/build-helper.mjs", "export const v = 1\n", "export const v = 2\n"},
+		{".github-extra/config.yml", "a: 1\n", "a: 2\n"},
+		{"docs-site/config.ts", "export const a = 1\n", "export const a = 2\n"},
+	}
+	for _, entry := range append(append([]struct{ rel, original, updated string }{}, ignoredPaths...), includedPaths...) {
+		writeFile(t, filepath.Join(root, filepath.FromSlash(entry.rel)), entry.original)
+	}
+	initTrackedFixture(t, root)
+
+	cfg := &config.DevkitConfig{
+		Workspace: config.WorkspaceConfig{
+			Categories: []config.NamedCategory{
+				{Name: "app", Category: config.CategoryConfig{Match: []string{"packages/app"}, Preset: "node-lib"}},
+			},
+		},
+	}
+	ws := mustWorkspace(t, root, cfg)
+
+	// TrackedFileOwnership must still report non-build paths intact.
+	unowned, _, tracked, err := ws.TrackedFileOwnership()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unownedSet := make(map[string]bool, len(unowned))
+	for _, p := range unowned {
+		unownedSet[filepath.Clean(p)] = true
+	}
+	for _, entry := range ignoredPaths {
+		abs := filepath.Clean(filepath.Join(root, filepath.FromSlash(entry.rel)))
+		if !unownedSet[abs] {
+			t.Errorf("TrackedFileOwnership missing unowned path %s", entry.rel)
+		}
+		if _, ok := tracked[abs]; !ok {
+			t.Errorf("TrackedFileOwnership missing tracked metadata for %s", entry.rel)
+		}
+	}
+
+	baselineGlobal, _, _, err := workspaceInputDigests(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, entry := range ignoredPaths {
+		abs := filepath.Join(root, filepath.FromSlash(entry.rel))
+		writeFile(t, abs, entry.updated)
+		gotGlobal, _, _, err := workspaceInputDigests(ws)
+		if err != nil {
+			t.Fatalf("workspaceInputDigests after editing %s: %v", entry.rel, err)
+		}
+		if gotGlobal != baselineGlobal {
+			t.Errorf("editing non-build path %s changed globalDigest (%s -> %s)", entry.rel, baselineGlobal, gotGlobal)
+		}
+		writeFile(t, abs, entry.original)
+	}
+
+	for _, entry := range includedPaths {
+		abs := filepath.Join(root, filepath.FromSlash(entry.rel))
+		writeFile(t, abs, entry.updated)
+		gotGlobal, _, _, err := workspaceInputDigests(ws)
+		if err != nil {
+			t.Fatalf("workspaceInputDigests after editing %s: %v", entry.rel, err)
+		}
+		if gotGlobal == baselineGlobal {
+			t.Errorf("editing build-affecting path %s left globalDigest unchanged (%s)", entry.rel, baselineGlobal)
+		}
+		writeFile(t, abs, entry.original)
+	}
+}
