@@ -27,6 +27,7 @@ var (
 	secretJSONValueRe    = regexp.MustCompile(`(?i)(["']?(?:password|token|secret|apiKey|key)["']?\s*:\s*)("(?:\\.|[^"\\])*"|'[^']*'|[^,}\]\s]+)`)
 	secretJSONKeyRe      = regexp.MustCompile(`(?i)(password|token|secret|apiKey|key)`)
 	oneTimeAuthPathRe    = regexp.MustCompile(`(?i)(/(?:activate|reset-password)/)[^/?#\s"'<>]+`)
+	bearerTokenRe        = regexp.MustCompile(`(?i)(\bBearer\s+)[^\s"',;]+`)
 )
 
 // IsSecretKey reports whether an environment key carries a secret value.
@@ -85,6 +86,7 @@ func RedactText(value string, env map[string]string, extraSecrets ...string) str
 	out = secretAssignRe.ReplaceAllString(out, "${1}"+Redacted)
 	out = secretJSONValueRe.ReplaceAllString(out, `${1}"`+Redacted+`"`)
 	out = secretArgTextRe.ReplaceAllString(out, "${1}"+Redacted)
+	out = bearerTokenRe.ReplaceAllString(out, "${1}"+Redacted)
 	out = oneTimeAuthPathRe.ReplaceAllString(out, "${1}"+Redacted)
 	out = redactURLUserinfo(out)
 	return out
