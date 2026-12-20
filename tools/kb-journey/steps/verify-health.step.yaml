@@ -1,0 +1,24 @@
+schema: kb.journey-step/v1
+name: verify-health
+description: Perform an HTTP GET request against `<baseUrl>/health` and assert HTTP 200.
+inputs:
+  baseUrl:
+    type: string
+    required: true
+    description: Base HTTP origin URL of the target service or platform (without trailing slash).
+outputs:
+  status:
+    value: "${{ steps.health.out.status }}"
+    description: HTTP status code returned by the health endpoint.
+  body:
+    value: "${{ steps.health.out.body }}"
+    description: Redacted response body returned by the health endpoint.
+steps:
+  - id: health
+    name: Check service health endpoint
+    http:
+      method: GET
+      url: "${{ inputs.baseUrl }}/health"
+    expect:
+      status: 200
+      noSecret: true

@@ -1,0 +1,632 @@
+schema: kb.journey-spec/v1
+name: adapter-binding
+description: Declarative adapter configuration, shared error envelope, and local adapter authoring journey covering S-017, S-018.1, S-018.2, S-051.2..4, and S-346.
+cases:
+  - S-017.1
+  - S-017.2
+  - S-017.3
+  - S-017.4
+  - S-017.5
+  - S-018.1
+  - S-018.2
+  - S-051.2
+  - S-051.3
+  - S-051.4
+  - S-346.1
+  - S-346.2
+  - S-346.3
+  - S-346.4
+  - S-346.5
+  - S-346.6
+vars:
+  kbBin: kb
+  kbCreateBin: kb-create
+  pnpmBin: pnpm
+  platformRoot: "${{ env.KB_PLATFORM_ROOT }}"
+  mockLlmBaseUrl: "http://mock-llm:8317"
+  projectAPath: adapter-project-a
+  projectBPath: adapter-project-b
+  adapterDir: "adapters/demo-adapter"
+  adapterPackage: "@acme/demo-adapter"
+  commitProjectPath: adapter-s346-commit-project
+scenarios:
+  - id: platform-llm-config-and-provider-resolution
+    name: Configure platform OpenAI LLM adapter with env secret reference and resolve across two projects
+    cases:
+      - S-017.1
+      - S-017.2
+      - S-017.3
+      - S-017.4
+      - S-017.5
+      - S-018.1
+      - S-018.2
+    steps:
+      - id: init-project-a
+        name: Initialize registered project A repository
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.projectAPath }}"
+          branch: main
+          readmeContent: "# Adapter Config Project A\n"
+          commitMessage: "chore: init adapter config project A"
+      - id: register-project-a
+        name: Register project A
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.projectAPath }}"
+      - id: init-project-b
+        name: Initialize registered project B repository
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.projectBPath }}"
+          branch: main
+          readmeContent: "# Adapter Config Project B\n"
+          commitMessage: "chore: init adapter config project B"
+      - id: register-project-b
+        name: Register project B
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.projectBPath }}"
+      - id: set-llm-adapter
+        name: Configure platform LLM adapter to @kb-labs/adapters-openai
+        cases:
+          - S-017.1
+          - S-018.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - platform.adapters.llm
+            - "@kb-labs/adapters-openai"
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: set-llm-api-key-ref
+        name: Store literal OPENAI_API_KEY env reference at platform scope
+        cases:
+          - S-017.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - platform.adapterOptions.llm.apiKey
+            - '${OPENAI_API_KEY}'
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: set-llm-base-url-from-project
+        name: Set platform baseURL from inside registered project A and verify platform config scope
+        cases:
+          - S-017.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - platform.adapterOptions.llm.baseURL
+            - "https://llm.example.test/v1"
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - kb.config.jsonc
+            - "kb-create restart --platform-root"
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: assert-project-a-unchanged
+        name: Confirm project A config was not modified by platform-scoped write
+        cases:
+          - S-017.5
+        fs:
+          action: assert-absent
+          path: "${{ vars.projectAPath }}/.kb/kb.config.jsonc"
+          content: "https://llm.example.test/v1"
+      - id: set-llm-mock-base-url
+        name: Configure platform baseURL to local mock LLM endpoint for verification calls
+        cases:
+          - S-017.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - platform.adapterOptions.llm.baseURL
+            - "${{ vars.mockLlmBaseUrl }}/v1"
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: set-llm-model
+        name: Configure platform LLM model for mock provider verification
+        cases:
+          - S-017.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - platform.adapterOptions.llm.model
+            - journey-mock-model
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: inspect-api-key-ref
+        name: Confirm config get returns literal env reference without resolved secret
+        cases:
+          - S-017.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - get
+            - platform.adapterOptions.llm.apiKey
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '${OPENAI_API_KEY}'
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: restart-for-openai
+        name: Restart platform host to activate platform OpenAI adapter settings
+        cases:
+          - S-017.5
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - restart
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: invoke-openai-project-a
+        name: Run LLM-backed command in project A using configured OpenAI adapter
+        cases:
+          - S-017.3
+          - S-018.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - journey
+            - llm
+            - complete
+            - --json
+            - --marker=provider-openai-project-a
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - OPENAI_MOCK_RESPONSE
+            - journey-mock-model
+          noSecret: true
+      - id: invoke-openai-project-b
+        name: Run LLM-backed command in project B confirming platform-wide OpenAI resolution
+        cases:
+          - S-018.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - journey
+            - llm
+            - complete
+            - --json
+            - --marker=provider-openai-project-b
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - OPENAI_MOCK_RESPONSE
+          noSecret: true
+
+  - id: unified-adapter-and-marketplace-error-envelope
+    name: Verify catalogued human and JSON error envelopes for missing plugin and uninstalled adapter
+    cases:
+      - S-051.2
+      - S-051.3
+      - S-051.4
+    steps:
+      - id: marketplace-not-found-human
+        name: Verify human renderer prints KB_PLUGIN_NOT_FOUND without stack trace
+        cases:
+          - S-051.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - journey-not-published
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          contains:
+            - KB_PLUGIN_NOT_FOUND
+          notContains:
+            - Traceback
+            - " at "
+          noSecret: true
+      - id: adapter-not-installed-human
+        name: Verify human renderer prints KB_ADAPTER_NOT_INSTALLED and install hint
+        cases:
+          - S-051.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - adapter
+            - bind
+            - storage
+            - "@kb-labs/not-installed"
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          contains:
+            - "Adapter package @kb-labs/not-installed is not installed on this platform. [KB_ADAPTER_NOT_INSTALLED]"
+            - "Hint: kb marketplace install @kb-labs/not-installed --scope platform"
+          notContains:
+            - Traceback
+            - " at "
+          noSecret: true
+      - id: marketplace-not-found-json
+        name: Verify JSON error envelope for unknown marketplace package
+        cases:
+          - S-051.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - journey-not-published
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          jsonPath:
+            ok: false
+            error.code: KB_PLUGIN_NOT_FOUND
+          noSecret: true
+      - id: adapter-not-installed-json
+        name: Verify JSON error envelope for uninstalled adapter bind
+        cases:
+          - S-051.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - adapter
+            - bind
+            - storage
+            - "@kb-labs/not-installed"
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          jsonPath:
+            ok: false
+            error.code: KB_ADAPTER_NOT_INSTALLED
+          noSecret: true
+
+  - id: local-adapter-author-loop
+    name: Scaffold, build, implement, link, bind, restart, and verify a local standalone LLM adapter
+    cases:
+      - S-346.1
+      - S-346.2
+      - S-346.3
+      - S-346.4
+      - S-346.5
+      - S-346.6
+    steps:
+      - id: scaffold-adapter
+        name: Scaffold standalone demo-adapter declaring ILLM capability
+        cases:
+          - S-346.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - scaffold
+            - run
+            - adapter
+            - demo-adapter
+            - --scope
+            - "@acme"
+            - --mode
+            - standalone
+            - --yes
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: assert-adapter-pkg
+        name: Verify generated adapter package.json identity
+        cases:
+          - S-346.1
+        fs:
+          action: assert-contains
+          path: "${{ vars.adapterDir }}/package.json"
+          content: "${{ vars.adapterPackage }}"
+      - id: assert-adapter-manifest
+        name: Verify generated adapter manifest declares ILLM capability
+        cases:
+          - S-346.1
+        fs:
+          action: assert-contains
+          path: "${{ vars.adapterDir }}/src/manifest.ts"
+          content: ILLM
+      - id: install-adapter-deps
+        name: Install dependencies for scaffolded adapter
+        cases:
+          - S-346.2
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - install
+          cwd: "${{ vars.adapterDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: build-adapter-initial
+        name: Build scaffolded adapter before modifying src/llm.ts
+        cases:
+          - S-346.2
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - build
+          cwd: "${{ vars.adapterDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: assert-adapter-dist-index
+        name: Verify initial adapter build emitted dist/index.js
+        cases:
+          - S-346.2
+        fs:
+          action: exists
+          path: "${{ vars.adapterDir }}/dist/index.js"
+        expect:
+          equals:
+            exists: true
+      - id: assert-adapter-dist-manifest
+        name: Verify initial adapter build emitted dist/manifest.js
+        cases:
+          - S-346.2
+        fs:
+          action: exists
+          path: "${{ vars.adapterDir }}/dist/manifest.js"
+        expect:
+          equals:
+            exists: true
+      - id: implement-deterministic-llm
+        name: Replace src/llm.ts with deterministic Commit plan ILLM implementation
+        cases:
+          - S-346.3
+        fs:
+          action: write
+          path: "${{ vars.adapterDir }}/src/llm.ts"
+          content: |
+            import type { ILLM, LLMOptions, LLMResponse, IDisposable } from '@kb-labs/sdk/adapters';
+
+            export class DemoAdapterLLM implements ILLM, IDisposable {
+              async complete(_prompt: string, _options?: LLMOptions): Promise<LLMResponse> {
+                const payload = JSON.stringify({
+                  needsMoreContext: false,
+                  requestedFiles: [],
+                  commits: [{
+                    id: 'adapter-fixture',
+                    type: 'test',
+                    scope: 'adapter',
+                    message: 'verify local adapter execution',
+                    body: 'Generated by the installed local adapter fixture.',
+                    files: ['journey-s346/change.ts'],
+                    releaseHint: 'none',
+                    breaking: false,
+                    reasoning: {
+                      newBehavior: false,
+                      fixesBug: false,
+                      internalOnly: true,
+                      explanation: 'Deterministic adapter journey response.',
+                      confidence: 0.95,
+                    },
+                  }],
+                });
+                return {
+                  content: payload,
+                  model: 'journey-adapter-fixture',
+                  usage: { promptTokens: 1, completionTokens: 1 },
+                };
+              }
+
+              async *stream(prompt: string, options?: LLMOptions): AsyncIterable<string> {
+                const response = await this.complete(prompt, options);
+                yield response.content;
+              }
+
+              async dispose(): Promise<void> {}
+            }
+
+            export interface DemoAdapterConfig {}
+
+            export function createAdapter(_config: DemoAdapterConfig = {}): ILLM {
+              return new DemoAdapterLLM();
+            }
+      - id: rebuild-adapter
+        name: Rebuild adapter after implementing deterministic ILLM response
+        cases:
+          - S-346.4
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - build
+          cwd: "${{ vars.adapterDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: link-adapter-platform
+        name: Link local adapter into platform Marketplace scope
+        cases:
+          - S-346.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - add
+            - --scope
+            - platform
+            - --link
+            - "${{ vars.adapterDir }}"
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.adapterPackage }}"
+            - platform
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: bind-llm-adapter
+        name: Bind llm slot to @acme/demo-adapter via reusable bind-adapter step
+        cases:
+          - S-346.4
+        uses: steps/bind-adapter
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          slot: llm
+          package: "${{ vars.adapterPackage }}"
+          cwd: "${{ vars.platformRoot }}"
+      - id: restart-platform-for-adapter
+        name: Restart platform host to resolve linked local llm adapter
+        cases:
+          - S-346.4
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - restart
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: verify-adapter-host-resolution
+        name: Confirm restarted host resolves llm slot to @acme/demo-adapter in real mode
+        cases:
+          - S-346.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - adapter
+            - list
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.adapterPackage }}"
+            - real
+          noSecret: true
+      - id: init-commit-project
+        name: Initialize clean fixture repository for Commit dry-run verification
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.commitProjectPath }}"
+          branch: main
+          readmeContent: "# Isolated S-346 Adapter Fixture\n"
+          commitMessage: "chore: initialize S-346 fixture"
+      - id: register-commit-project
+        name: Register isolated S-346 project
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.commitProjectPath }}"
+      - id: write-staged-change
+        name: Write harmless staged TypeScript change fixture
+        cases:
+          - S-346.5
+        fs:
+          action: write
+          path: "${{ vars.commitProjectPath }}/journey-s346/change.ts"
+          content: "export const localAdapterLoop = true;\n"
+      - id: stage-change
+        name: Stage fixture change in Git index
+        cases:
+          - S-346.5
+        git:
+          action: add
+          dir: "${{ vars.commitProjectPath }}"
+          paths:
+            - journey-s346/change.ts
+        expect:
+          exitCode: 0
+      - id: commit-dry-run
+        name: Execute Commit dry-run through generated local ILLM adapter
+        cases:
+          - S-346.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - commit
+            - --dry-run
+            - --json
+          cwd: "${{ vars.commitProjectPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - verify local adapter execution
+            - llmUsed
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: verify-adapter-list-from-project
+        name: Confirm llm slot reports @acme/demo-adapter in real mode from project root
+        cases:
+          - S-346.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - adapter
+            - list
+            - --json
+          cwd: "${{ vars.commitProjectPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - llm
+            - "${{ vars.adapterPackage }}"
+            - real
+          noSecret: true

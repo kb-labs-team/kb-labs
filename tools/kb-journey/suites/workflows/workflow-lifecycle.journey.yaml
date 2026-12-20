@@ -1,0 +1,244 @@
+schema: kb.journey-spec/v1
+name: workflow-lifecycle
+description: Declarative linear workflow lifecycle journey covering S-002 (create, lint, start, unknown run error), S-009.1 (runs list after multiple runs), S-029.1 (start failing workflow), and S-351.1 (start workflow with JSON input).
+cases:
+  - S-002.1
+  - S-002.2
+  - S-002.3
+  - S-002.6
+  - S-009.1
+  - S-029.1
+  - S-351.1
+vars:
+  kbBin: kb
+  repoPath: workflow-lifecycle-repo
+scenarios:
+  - id: solo-first-workflow
+    name: Create, lint, start hello workflow, verify unknown run error, start failing workflow, and list runs
+    cases:
+      - S-002.1
+      - S-002.2
+      - S-002.3
+      - S-002.6
+      - S-009.1
+      - S-029.1
+    steps:
+      - id: init-repo
+        name: Initialize clean repository for workflow lifecycle checks
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# Workflow Lifecycle Fixture Repository\n"
+          commitMessage: "chore: initialize workflow lifecycle fixture repo"
+      - id: register-repo
+        name: Register fixture project for project-scoped workflow execution
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
+      - id: create-hello
+        name: Create the documented local hello workflow
+        cases:
+          - S-002.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - create
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - Created .kb/workflows/hello.yml
+            - "Next: kb workflow lint && kb workflow run --workflow-id=hello"
+          noSecret: true
+      - id: assert-hello-trigger
+        name: Verify hello workflow defines manual trigger
+        cases:
+          - S-002.1
+        fs:
+          action: assert-contains
+          path: "${{ vars.repoPath }}/.kb/workflows/hello.yml"
+          content: "manual: true"
+      - id: assert-hello-command
+        name: Verify hello workflow echoes hello-workflow
+        cases:
+          - S-002.1
+        fs:
+          action: assert-contains
+          path: "${{ vars.repoPath }}/.kb/workflows/hello.yml"
+          content: "echo hello-workflow"
+      - id: lint-hello
+        name: Lint generated hello workflow definition
+        cases:
+          - S-002.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - lint
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - .kb/workflows/hello.yml
+            - valid
+          noSecret: true
+      - id: run-hello
+        name: Start hello workflow using reusable run-workflow step
+        cases:
+          - S-002.3
+        uses: steps/run-workflow
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          workflowId: hello
+          cwd: "${{ vars.repoPath }}"
+      - id: unknown-run-error
+        name: Verify unknown workflow run ID returns typed not-found JSON error
+        cases:
+          - S-002.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - runs
+            - view
+            - journey-run-does-not-exist
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          contains:
+            - KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND
+            - journey-run-does-not-exist
+            - "Run \"kb workflow runs list\" to inspect available runs."
+          jsonPath:
+            ok: false
+            error.code: KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND
+          noSecret: true
+      - id: write-failing-workflow
+        name: Write deliberate failing shell workflow fixture
+        cases:
+          - S-029.1
+        fs:
+          action: write
+          path: "${{ vars.repoPath }}/.kb/workflows/journey-fails.yml"
+          content: |
+            name: journey-fails
+            version: 1.0.0
+            on:
+              manual: true
+            jobs:
+              fail:
+                runsOn: local
+                steps:
+                  - name: Deliberate failure
+                    id: deliberate-failure
+                    uses: builtin:shell
+                    with:
+                      command: "echo journey-failure-diagnostic >&2; exit 23"
+      - id: run-failing
+        name: Start deliberate failing workflow via reusable run-workflow step
+        cases:
+          - S-029.1
+        uses: steps/run-workflow
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          workflowId: journey-fails
+          cwd: "${{ vars.repoPath }}"
+      - id: list-runs-human
+        name: List recent workflow runs in human-readable mode
+        cases:
+          - S-009.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - runs
+            - list
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - hello
+            - journey-fails
+          noSecret: true
+      - id: list-runs-json
+        name: List recent workflow runs in JSON mode
+        cases:
+          - S-009.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - runs
+            - list
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - hello
+            - journey-fails
+          jsonPath:
+            ok: true
+          noSecret: true
+
+  - id: workflow-run-with-inputs
+    name: Start a local workflow with a JSON input payload
+    cases:
+      - S-351.1
+    steps:
+      - id: verify-input-workflow-fixture
+        name: Confirm installed journey-hello workflow fixture is discovered
+        cases:
+          - S-351.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - defs
+            - list
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - journey-hello
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: lint-input-workflow
+        name: Lint journey-hello workflow fixture
+        cases:
+          - S-351.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - lint
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: run-input-workflow
+        name: Start journey-hello workflow with JSON message input
+        cases:
+          - S-351.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - run
+            - --workflow-id=journey-hello
+            - '--input={"message":"hello"}'
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - runId
+          jsonPath:
+            ok: true
+          noSecret: true
