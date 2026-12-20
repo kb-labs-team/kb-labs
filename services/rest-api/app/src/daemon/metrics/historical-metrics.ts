@@ -70,11 +70,13 @@ export interface HistoricalMetricsConfig {
     /** Last 1 hour (default: 720 points) */
     '1h'?: number;
   };
+  /** Scope key isolating history buckets per runtime/project in shared caches */
+  scopeKey?: string;
   /** Enable debug logging */
   debug?: boolean;
 }
 
-const DEFAULT_CONFIG: Required<HistoricalMetricsConfig> = {
+const DEFAULT_CONFIG: Required<Omit<HistoricalMetricsConfig, 'scopeKey'>> = {
   intervalMs: 5000,
   maxPoints: {
     '1m': 12,
@@ -94,14 +96,17 @@ const DEFAULT_CONFIG: Required<HistoricalMetricsConfig> = {
  */
 export class HistoricalMetricsCollector {
   private cache: CacheAdapter;
-  private config: Required<HistoricalMetricsConfig>;
+  private config: Required<Omit<HistoricalMetricsConfig, 'scopeKey'>>;
+  private readonly scopeKey: string;
   private intervalHandle: NodeJS.Timeout | null = null;
   private logger: Console | any;
   private startTimeMs: number = Date.now();
 
   constructor(cache: CacheAdapter, config: HistoricalMetricsConfig = {}, logger: Console | any = console) {
     this.cache = cache;
-    this.config = { ...DEFAULT_CONFIG, ...config, maxPoints: { ...DEFAULT_CONFIG.maxPoints, ...config.maxPoints } };
+    const { scopeKey, ...restConfig } = config;
+    this.scopeKey = (scopeKey ?? (process.env.KB_PROJECT_ID || `pid-${process.pid}`)).replace(/[^a-zA-Z0-9._-]/g, '_');
+    this.config = { ...DEFAULT_CONFIG, ...restConfig, maxPoints: { ...DEFAULT_CONFIG.maxPoints, ...restConfig.maxPoints } };
     this.logger = logger;
   }
 
@@ -200,7 +205,7 @@ export class HistoricalMetricsCollector {
    * Append snapshot to time series bucket
    */
   private async appendToTimeSeries(range: keyof typeof DEFAULT_CONFIG.maxPoints, snapshot: MetricsSnapshot, ttlMs: number): Promise<void> {
-    const key = `metrics:history:${range}`;
+    const key = `metrics:history:${this.scopeKey}:${range}`;
     const maxPoints = this.config.maxPoints[range] ?? 120;
 
     // Get existing time series
@@ -225,7 +230,7 @@ export class HistoricalMetricsCollector {
    * Update heatmap aggregation for weekly patterns
    */
   private async updateHeatmapAggregation(snapshot: MetricsSnapshot): Promise<void> {
-    const key = 'metrics:heatmap:7d';
+    const key = `metrics:heatmap:${this.scopeKey}:7d`;
     const ttlMs = 24 * 60 * 60 * 1000; // 24 hours
 
     // Get existing heatmap data
@@ -283,7 +288,7 @@ export class HistoricalMetricsCollector {
     range: '1m' | '5m' | '10m' | '30m' | '1h';
     interval?: '5s' | '1m' | '5m';
   }): Promise<HistoricalDataPoint[]> {
-    const key = `metrics:history:${params.range}`;
+    const key = `metrics:history:${this.scopeKey}:${params.range}`;
 
     // Get time series from cache
     const timeSeries = await this.cache.get<MetricsSnapshot[]>(key);
@@ -331,7 +336,7 @@ export class HistoricalMetricsCollector {
     metric: 'latency' | 'errors' | 'requests';
     days?: 7 | 14 | 30;
   }): Promise<HeatmapCell[]> {
-    const key = 'metrics:heatmap:7d';
+    const key = `metrics:heatmap:${this.scopeKey}:7d`;
 
     // Get heatmap data from cache
     const heatmapData = await this.cache.get<Record<string, HeatmapCell[]>>(key);
@@ -464,7 +469,7 @@ export class HistoricalMetricsCollector {
 
     // Check each time range
     for (const range of ['1m', '5m', '10m', '30m', '1h'] as const) {
-      const key = `metrics:history:${range}`;
+      const key = `metrics:history:${this.scopeKey}:${range}`;
       const timeSeries = await this.cache.get<MetricsSnapshot[]>(key);
 
       if (timeSeries && Array.isArray(timeSeries)) {
@@ -479,7 +484,7 @@ export class HistoricalMetricsCollector {
     }
 
     // Check heatmap
-    const heatmapData = await this.cache.get<Record<string, HeatmapCell[]>>('metrics:heatmap:7d');
+    const heatmapData = await this.cache.get<Record<string, HeatmapCell[]>>(`metrics:heatmap:${this.scopeKey}:7d`);
     if (heatmapData && typeof heatmapData === 'object') {
       const metrics = Object.keys(heatmapData);
       const totalCells = metrics.reduce((sum, m) => sum + (heatmapData[m]?.length ?? 0), 0);

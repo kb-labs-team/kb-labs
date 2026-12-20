@@ -39,15 +39,15 @@ function getGradeColor(grade: string): string {
 function getGradeIcon(grade: string) {
   switch (grade) {
     case 'A':
-      return <UIIcon name="CheckCircleOutlined" style={{ color: '#52c41a' }} />;
+      return <UIIcon name="CheckCircleOutlined" style={{ color: 'var(--success)' }} />;
     case 'B':
-      return <UIIcon name="CheckCircleOutlined" style={{ color: '#1890ff' }} />;
+      return <UIIcon name="CheckCircleOutlined" style={{ color: 'var(--info)' }} />;
     case 'C':
-      return <UIIcon name="WarningOutlined" style={{ color: '#faad14' }} />;
+      return <UIIcon name="WarningOutlined" style={{ color: 'var(--warning)' }} />;
     case 'D':
       return <UIIcon name="ExclamationCircleOutlined" style={{ color: '#ff7a45' }} />;
     case 'F':
-      return <UIIcon name="CloseCircleOutlined" style={{ color: '#ff4d4f' }} />;
+      return <UIIcon name="CloseCircleOutlined" style={{ color: 'var(--error)' }} />;
     default:
       return <UIIcon name="ExclamationCircleOutlined" />;
   }
@@ -133,9 +133,9 @@ export function DevKitPage() {
               suffix="/ 100"
               prefix={getGradeIcon(data.grade)}
               valueStyle={{
-                color: data.healthScore >= 80 ? '#52c41a' :
-                       data.healthScore >= 60 ? '#1890ff' :
-                       '#ff4d4f'
+                color: data.healthScore >= 80 ? 'var(--success-text)' :
+                       data.healthScore >= 60 ? 'var(--info-text)' :
+                       'var(--error-text)'
               }}
             />
             <div style={{ marginTop: 8 }}>
@@ -160,7 +160,7 @@ export function DevKitPage() {
               title="Total Issues"
               value={totalIssues}
               prefix={<UIIcon name="WarningOutlined" />}
-              valueStyle={{ color: totalIssues > 100 ? '#ff4d4f' : '#faad14' }}
+              valueStyle={{ color: totalIssues > 100 ? 'var(--error-text)' : 'var(--warning-text)' }}
             />
           </UICard>
         </UICol>
@@ -172,9 +172,9 @@ export function DevKitPage() {
           percent={data.healthScore}
           status={getScoreStatus(data.healthScore)}
           strokeColor={
-            data.healthScore >= 80 ? '#52c41a' :
-            data.healthScore >= 60 ? '#1890ff' :
-            '#ff4d4f'
+            data.healthScore >= 80 ? 'var(--success)' :
+            data.healthScore >= 60 ? 'var(--info)' :
+            'var(--error)'
           }
         />
         <div style={{ marginTop: 16, fontSize: 12, color: '#8c8c8c' }}>
@@ -194,7 +194,7 @@ export function DevKitPage() {
               <UIProgress
                 percent={Math.round(data.avgTypeCoverage)}
                 status={data.avgTypeCoverage >= 90 ? 'success' : data.avgTypeCoverage >= 70 ? 'normal' : 'exception'}
-                strokeColor={data.avgTypeCoverage >= 90 ? '#52c41a' : data.avgTypeCoverage >= 70 ? '#1890ff' : '#faad14'}
+                strokeColor={data.avgTypeCoverage >= 90 ? 'var(--success)' : data.avgTypeCoverage >= 70 ? 'var(--info)' : 'var(--warning)'}
               />
               <div style={{ marginTop: 8, fontSize: 12, color: '#8c8c8c' }}>
                 Average type coverage across all packages
@@ -229,9 +229,9 @@ export function DevKitPage() {
               align: 'right' as const,
               render: (count: number) => (
                 <span style={{
-                  color: count > 100 ? '#ff4d4f' :
-                         count > 10 ? '#faad14' :
-                         '#52c41a'
+                  color: count > 100 ? 'var(--error-text)' :
+                         count > 10 ? 'var(--warning-text)' :
+                         'var(--success-text)'
                 }}>
                   {count.toLocaleString()}
                 </span>

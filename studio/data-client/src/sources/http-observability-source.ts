@@ -5,6 +5,7 @@
 
 import type { AxiosRequestConfig } from 'axios';
 import type { HttpClient } from '../client/http-client';
+import type { ServiceObservabilityHealth } from '@kb-labs/core-contracts';
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path';
 import { KBError } from '../errors/kb-error';
 import type { ObservabilityDataSource } from './observability-source';
@@ -94,6 +95,21 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
     }
   }
 
+  async getProjectRestHealth(): Promise<ServiceObservabilityHealth> {
+    try {
+      return await this.fetch<ServiceObservabilityHealth>(
+        this.path('/observability/health')
+      );
+    } catch (error) {
+      throw new KBError(
+        'PROJECT_REST_HEALTH_FETCH_FAILED',
+        'Failed to fetch project REST observability health',
+        500,
+        error
+      );
+    }
+  }
+
   subscribeToSystemEvents(
     onEvent: (event: SystemEvent) => void,
     onError: (error: Error) => void
@@ -142,6 +158,10 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
       if (filters.to) {params.append('to', filters.to);}
       if (filters.level) {params.append('level', filters.level);}
       if (filters.plugin) {params.append('plugin', filters.plugin);}
+      if (filters.service) {params.append('service', filters.service);}
+      if (filters.traceId) {params.append('traceId', filters.traceId);}
+      if (filters.requestId) {params.append('requestId', filters.requestId);}
+      if (filters.reasonCode) {params.append('reasonCode', filters.reasonCode);}
       if (filters.runId) {params.append('runId', filters.runId);}
       if (filters.executionId) {params.append('executionId', filters.executionId);}
       if (filters.tenantId) {params.append('tenantId', filters.tenantId);}

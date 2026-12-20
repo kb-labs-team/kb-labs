@@ -84,7 +84,7 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
           )}
           {restCount > 0 && (
             <UITooltip title={`${restCount} REST route${restCount > 1 ? 's' : ''}`}>
-              <UITag icon={<UIIcon name="ApiOutlined" />} color="green">
+              <UITag icon={<UIIcon name="ApiOutlined" />} variant="success">
                 {restCount}
               </UITag>
             </UITooltip>
@@ -98,7 +98,7 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
           )}
           {jobCount > 0 && (
             <UITooltip title={`${jobCount} scheduled job${jobCount > 1 ? 's' : ''}`}>
-              <UITag icon={<UIIcon name="ClockCircleOutlined" />} color="orange">
+              <UITag icon={<UIIcon name="ClockCircleOutlined" />} variant="warning">
                 {jobCount}
               </UITag>
             </UITooltip>
@@ -109,7 +109,7 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
         <UISpace wrap size={4} style={{ marginTop: 'auto' }}>
           {hasValidationErrors && (
             <UITooltip title={`${plugin.validation!.errors.length} validation error${plugin.validation!.errors.length > 1 ? 's' : ''}`}>
-              <UITag icon={<UIIcon name="CloseCircleOutlined" />} color="red">Invalid</UITag>
+              <UITag icon={<UIIcon name="CloseCircleOutlined" />} variant="error">Invalid</UITag>
             </UITooltip>
           )}
           {hasPermissions && (

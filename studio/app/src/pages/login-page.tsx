@@ -27,6 +27,8 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { Building2, Lock } from 'lucide-react';
 import { decodeUxSuccessResult } from '@kb-labs/core-platform/ux-result';
 import {
+  UIAlert,
+  UIAuthShell,
   UIButton,
   UIForm,
   UIFormItem,
@@ -128,114 +130,100 @@ export function LoginPage() {
   const redirectProviders = providers.filter((p) => p.kind === 'redirect');
 
   return (
-    <div className={styles.screen}>
-      <div className={styles.card}>
-        {/* Brand */}
-        <div className={styles.brand}>
-          <div className={styles.mark} aria-hidden="true">
-            KB
-          </div>
-          <div>
-            <p className={styles.title}>KB Labs Studio</p>
-            <p className={styles.subtitle}>AI/infra control plane</p>
-          </div>
-        </div>
-
-        <h1 className={styles.heading}>Welcome back</h1>
-        <p className={styles.lede}>
-          Access is invite-only — ask your workspace admin for credentials.
-        </p>
-
-        {/* Password form */}
-        {showPasswordForm && (
-          <UIForm
-            aria-label="login form"
-            form={form}
-            layout="vertical"
-            requiredMark={false}
-            onFinish={(values) => { void handleSubmit(values); }}
-          >
-            <div className={styles.fieldWrap}>
-              <UIFormItem
-                className={styles.field}
-                label="Email"
-                name="email"
-                rules={[
-                  { required: true, message: 'Email is required' },
-                  { type: 'email', message: 'Enter a valid email address' },
-                ]}
-              >
-                <UIInput id="email" type="email" autoComplete="email" size="large" />
-              </UIFormItem>
-            </div>
-
-            <div className={styles.fieldWrap}>
-              <UIFormItem
-                className={styles.field}
-                label="Password"
-                name="password"
-                rules={[{ required: true, message: 'Password is required' }]}
-              >
-                <UIInputPassword id="password" autoComplete="current-password" size="large" />
-              </UIFormItem>
-            </div>
-
-            {/* Error message */}
-            {error && (
-              <p role="alert" className={styles.error}>
-                {error}
-              </p>
-            )}
-
-            {/* Submit */}
-            <UIButton
-              htmlType="submit"
-              variant="primary"
-              size="large"
-              loading={loading}
-              disabled={loading}
-              className={styles.submit}
+    <UIAuthShell
+      title="Welcome back"
+      description="Access is invite-only — ask your workspace admin for credentials."
+      maxWidth={392}
+    >
+      {/* Password form */}
+      {showPasswordForm && (
+        <UIForm
+          aria-label="login form"
+          form={form}
+          layout="vertical"
+          requiredMark={false}
+          onFinish={(values) => { void handleSubmit(values); }}
+        >
+          <div className={styles.fieldWrap}>
+            <UIFormItem
+              className={styles.field}
+              label="Email"
+              name="email"
+              rules={[
+                { required: true, message: 'Email is required' },
+                { type: 'email', message: 'Enter a valid email address' },
+              ]}
             >
-              {loading ? 'Signing in…' : 'Sign in'}
-            </UIButton>
-          </UIForm>
-        )}
-
-        {/* Divider between password form and redirect providers */}
-        {showPasswordForm && (
-          <div aria-hidden="true" className={styles.divider}>
-            or
+              <UIInput id="email" type="email" autoComplete="email" size="middle" />
+            </UIFormItem>
           </div>
-        )}
 
-        {/* Redirect (OAuth/OIDC) providers */}
-        {redirectProviders.map((p) => (
-          <a
-            key={p.id}
-            href={`/api/auth/oauth/${p.id}/start`}
-            className={styles.providerLink}
+          <div className={styles.fieldWrap}>
+            <UIFormItem
+              className={styles.field}
+              label="Password"
+              name="password"
+              rules={[{ required: true, message: 'Password is required' }]}
+            >
+              <UIInputPassword id="password" autoComplete="current-password" size="middle" />
+            </UIFormItem>
+          </div>
+
+          {/* Error message */}
+          {error && (
+            <div className={styles.error}>
+              <UIAlert variant="error" message={error} showIcon />
+            </div>
+          )}
+
+          {/* Submit */}
+          <UIButton
+            htmlType="submit"
+            variant="primary"
+            size="middle"
+            loading={loading}
+            disabled={loading}
+            className={styles.submit}
           >
-            <Building2 size={16} aria-hidden="true" />
-            Continue with {p.id}
-          </a>
-        ))}
+            {loading ? 'Signing in…' : 'Sign in'}
+          </UIButton>
+        </UIForm>
+      )}
 
-        {/* SSO — planned, not wired up yet: shown disabled to signal the
-            upcoming corporate-identity login path (Okta/Azure AD/etc). */}
-        <button
-          type="button"
-          disabled
-          className={styles.providerLinkDisabled}
-          title="Coming soon"
+      {/* Divider between password form and redirect providers */}
+      {showPasswordForm && (
+        <div aria-hidden="true" className={styles.divider}>
+          or
+        </div>
+      )}
+
+      {/* Redirect (OAuth/OIDC) providers */}
+      {redirectProviders.map((p) => (
+        <a
+          key={p.id}
+          href={`/api/auth/oauth/${p.id}/start`}
+          className={styles.providerLink}
         >
           <Building2 size={16} aria-hidden="true" />
-          Continue with corporate SSO
-          <span className={styles.soonBadge}>
-            <Lock size={10} aria-hidden="true" />
-            Soon
-          </span>
-        </button>
-      </div>
-    </div>
+          Continue with {p.id}
+        </a>
+      ))}
+
+      {/* SSO — planned, not wired up yet: shown disabled to signal the
+          upcoming corporate-identity login path (Okta/Azure AD/etc). */}
+      <button
+        type="button"
+        disabled
+        className={styles.providerLinkDisabled}
+        title="Coming soon"
+      >
+        <Building2 size={16} aria-hidden="true" />
+        Continue with corporate SSO
+        <span className={styles.soonBadge}>
+          <Lock size={10} aria-hidden="true" />
+          Soon
+        </span>
+      </button>
+    </UIAuthShell>
   );
 }

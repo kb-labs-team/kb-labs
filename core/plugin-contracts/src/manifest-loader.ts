@@ -3,7 +3,7 @@
  */
 
 import type { ManifestV3 } from "./manifest.js";
-import { isManifestV3 } from "./manifest.js";
+import { STUDIO_NAVIGATION_SECTIONS, isManifestV3 } from "./manifest.js";
 
 /**
  * Parse and validate JSON manifest
@@ -131,6 +131,17 @@ export function validateManifest(manifest: ManifestV3): {
       if (!schedule.job?.type) {
         errors.push(`Cron schedule "${schedule.id}" missing job type`);
       }
+    }
+  }
+
+  // Validate Studio navigation section hint
+  if (manifest.studio?.navigation?.section !== undefined) {
+    const section = manifest.studio.navigation.section;
+    const validSections = new Set<string>(STUDIO_NAVIGATION_SECTIONS.map((s) => s.id));
+    if (!validSections.has(section)) {
+      errors.push(
+        `Invalid studio.navigation.section "${section}" (expected one of: ${STUDIO_NAVIGATION_SECTIONS.map((s) => s.id).join(", ")})`,
+      );
     }
   }
 

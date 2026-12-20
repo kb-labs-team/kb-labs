@@ -67,12 +67,16 @@ function latestMetric(samples: Sample[], metricName: string): number | null {
 }
 
 function buildHistogram(samples: Sample[], bucketMetric: string): HistogramPoint[] {
-  return samples
-    .filter((sample) => sample.name === bucketMetric && sample.labels.le)
-    .map((sample) => ({
-      le: sample.labels.le === '+Inf' ? Number.POSITIVE_INFINITY : Number(sample.labels.le),
-      count: sample.value,
-    }))
+  const byLe = new Map<number, number>();
+  for (const sample of samples) {
+    if (sample.name !== bucketMetric || !sample.labels.le) {
+      continue;
+    }
+    const le = sample.labels.le === '+Inf' ? Number.POSITIVE_INFINITY : Number(sample.labels.le);
+    byLe.set(le, (byLe.get(le) ?? 0) + sample.value);
+  }
+  return Array.from(byLe.entries())
+    .map(([le, count]) => ({ le, count }))
     .sort((a, b) => a.le - b.le);
 }
 
@@ -118,12 +122,24 @@ function buildLatency(samples: Sample[]) {
   const count = sumMetric(samples, 'http_request_duration_ms_count');
   const total = sumMetric(samples, 'http_request_duration_ms_sum');
   const histogram = buildHistogram(samples, 'http_request_duration_ms_bucket');
-  const finiteBuckets = histogram.filter((point) => Number.isFinite(point.le) && point.count > 0);
+  const finiteBuckets = histogram.filter((point) => Number.isFinite(point.le));
+  const minBucket = finiteBuckets.find((point) => point.count > 0);
+  let prevCount = 0;
+  let maxBucketLe = 0;
+  for (const point of finiteBuckets) {
+    if (point.count > prevCount) {
+      maxBucketLe = point.le;
+      prevCount = point.count;
+    }
+  }
+  if (maxBucketLe === 0 && finiteBuckets.length > 0 && count > 0) {
+    maxBucketLe = finiteBuckets[finiteBuckets.length - 1]!.le;
+  }
 
   return {
     average: count > 0 ? total / count : 0,
-    min: finiteBuckets[0]?.le ?? 0,
-    max: finiteBuckets[finiteBuckets.length - 1]?.le ?? 0,
+    min: minBucket?.le ?? 0,
+    max: maxBucketLe,
     p50: interpolateQuantile(0.5, histogram),
     p95: interpolateQuantile(0.95, histogram),
     p99: interpolateQuantile(0.99, histogram),
@@ -151,12 +167,13 @@ function buildPluginMetrics(samples: Sample[]): PrometheusMetrics['perPlugin'] {
   const groupedCounts = groupByLabel(samples, 'kb_plugin_request_total', 'plugin');
   const durationSums = groupByLabel(samples, 'kb_plugin_request_duration_ms_sum', 'plugin');
   const durationCounts = groupByLabel(samples, 'kb_plugin_request_duration_ms_count', 'plugin');
-
-  return Array.from(new Set([
+  const dedicatedPlugins = new Set([
     ...groupedCounts.keys(),
     ...durationSums.keys(),
     ...durationCounts.keys(),
-  ])).map((pluginId) => {
+  ]);
+
+  const result: PrometheusMetrics['perPlugin'] = Array.from(dedicatedPlugins).map((pluginId) => {
     const requests = (groupedCounts.get(pluginId) ?? []).reduce((sum, sample) => sum + sample.value, 0);
     const errors = (groupedCounts.get(pluginId) ?? [])
       .filter((sample) => Number(sample.labels.status_code ?? 0) >= 400)
@@ -175,6 +192,83 @@ function buildPluginMetrics(samples: Sample[]): PrometheusMetrics['perPlugin'] {
       },
     };
   });
+
+  // Fallback to http_requests_total / http_request_duration_ms labels for plugins not in kb_plugin_request_total
+  const httpCounts = groupByLabel(samples, 'http_requests_total', 'plugin');
+  const httpDurationSums = groupByLabel(samples, 'http_request_duration_ms_sum', 'plugin');
+  const httpDurationCounts = groupByLabel(samples, 'http_request_duration_ms_count', 'plugin');
+  for (const pluginId of new Set([
+    ...httpCounts.keys(),
+    ...httpDurationSums.keys(),
+    ...httpDurationCounts.keys(),
+  ])) {
+    if (!pluginId || dedicatedPlugins.has(pluginId)) {
+      continue;
+    }
+    const requests = (httpCounts.get(pluginId) ?? []).reduce((sum, sample) => sum + sample.value, 0);
+    const errors = (httpCounts.get(pluginId) ?? [])
+      .filter((sample) => Number(sample.labels.status_code ?? 0) >= 400)
+      .reduce((sum, sample) => sum + sample.value, 0);
+    const totalDuration = (httpDurationSums.get(pluginId) ?? []).reduce((sum, sample) => sum + sample.value, 0);
+    const durationCount = (httpDurationCounts.get(pluginId) ?? []).reduce((sum, sample) => sum + sample.value, 0);
+    result.push({
+      pluginId,
+      requests,
+      errors,
+      latency: {
+        average: durationCount > 0 ? totalDuration / durationCount : 0,
+        min: 0,
+        max: 0,
+      },
+    });
+  }
+
+  return result.sort((a, b) => b.requests - a.requests || b.errors - a.errors);
+}
+
+function buildOperationMetrics(samples: Sample[]): NonNullable<PrometheusMetrics['operations']> {
+  const counts = groupByLabel(samples, 'service_operation_total', 'operation');
+  const durationSums = groupByLabel(samples, 'service_operation_duration_ms_sum', 'operation');
+  const durationCounts = groupByLabel(samples, 'service_operation_duration_ms_count', 'operation');
+  const summaryDurations = groupByLabel(samples, 'service_operation_duration_ms', 'operation');
+
+  return Array.from(counts.keys())
+    .map((operation) => {
+      const opCounts = counts.get(operation) ?? [];
+      const count = opCounts.reduce((sum, sample) => sum + sample.value, 0);
+      const errors = opCounts
+        .filter((sample) => sample.labels.status === 'error')
+        .reduce((sum, sample) => sum + sample.value, 0);
+      const histSum = (durationSums.get(operation) ?? []).reduce((sum, sample) => sum + sample.value, 0);
+      const histCount = (durationCounts.get(operation) ?? []).reduce((sum, sample) => sum + sample.value, 0);
+      const summarySum = (summaryDurations.get(operation) ?? []).reduce((sum, sample) => sum + sample.value, 0);
+      const avgDurationMs = histCount > 0
+        ? histSum / histCount
+        : count > 0
+          ? summarySum / count
+          : 0;
+
+      return { operation, count, errors, avgDurationMs };
+    })
+    .sort((a, b) => b.count - a.count || b.avgDurationMs - a.avgDurationMs);
+}
+
+function buildProcessMetrics(samples: Sample[]): NonNullable<PrometheusMetrics['process']> {
+  const cpuPercent = latestMetric(samples, 'process_cpu_percent');
+  const rssBytes = latestMetric(samples, 'process_rss_bytes');
+  const heapUsedBytes = latestMetric(samples, 'process_heap_used_bytes');
+  const eventLoopLagMs = latestMetric(samples, 'process_event_loop_lag_ms');
+  const activeOperations = latestMetric(samples, 'service_active_operations');
+  const healthStatus = latestMetric(samples, 'service_health_status');
+
+  return {
+    ...(cpuPercent !== null ? { cpuPercent } : {}),
+    ...(rssBytes !== null ? { rssBytes } : {}),
+    ...(heapUsedBytes !== null ? { heapUsedBytes } : {}),
+    ...(eventLoopLagMs !== null ? { eventLoopLagMs } : {}),
+    ...(activeOperations !== null ? { activeOperations } : {}),
+    ...(healthStatus !== null ? { healthStatus } : {}),
+  };
 }
 
 function buildTenantMetrics(samples: Sample[]): PrometheusMetrics['perTenant'] {
@@ -244,6 +338,10 @@ export function parsePrometheusMetrics(text: string): PrometheusMetrics {
   const uptimeSeconds = latestMetric(samples, 'process_uptime_seconds') ?? 0;
   const redisHealthy = latestMetric(samples, 'kb_redis_healthy');
   const redisTransitions = groupByLabel(samples, 'kb_redis_status_transitions_total', 'state');
+  const redisUpdates = sumMetric(samples, 'kb_redis_status_updates_total');
+  const redisHealthyTransitions = (redisTransitions.get('healthy') ?? []).reduce((sum, sample) => sum + sample.value, 0);
+  const redisUnhealthyTransitions = (redisTransitions.get('unhealthy') ?? []).reduce((sum, sample) => sum + sample.value, 0);
+  const redisActive = redisUpdates > 0 || redisHealthyTransitions > 0 || redisUnhealthyTransitions > 0;
 
   return {
     requests: {
@@ -255,16 +353,18 @@ export function parsePrometheusMetrics(text: string): PrometheusMetrics {
     latency: buildLatency(samples),
     perPlugin: buildPluginMetrics(samples),
     perTenant: buildTenantMetrics(samples),
+    operations: buildOperationMetrics(samples),
+    process: buildProcessMetrics(samples),
     errors,
     timestamps: {
       startTime: Date.now() - uptimeSeconds * 1000,
       lastRequest: null,
     },
     redis: {
-      updates: sumMetric(samples, 'kb_redis_status_updates_total'),
-      healthyTransitions: (redisTransitions.get('healthy') ?? []).reduce((sum, sample) => sum + sample.value, 0),
-      unhealthyTransitions: (redisTransitions.get('unhealthy') ?? []).reduce((sum, sample) => sum + sample.value, 0),
-      lastStatus: redisHealthy === null
+      updates: redisUpdates,
+      healthyTransitions: redisHealthyTransitions,
+      unhealthyTransitions: redisUnhealthyTransitions,
+      lastStatus: redisHealthy === null || !redisActive
         ? null
         : {
             healthy: redisHealthy >= 1,

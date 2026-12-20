@@ -37,7 +37,7 @@
   background: rgba(24, 144, 255, 0.1) !important;
   opacity: 0.8 !important;
   transition: all 0.2s ease !important;
-  border: 2px dashed #1890ff !important;
+  border: 2px dashed var(--link) !important;
   border-radius: 8px !important;
 }
 
@@ -55,7 +55,7 @@
 
 .dashboard-widget:hover .drag-handle {
   opacity: 1;
-  color: #1890ff !important;
+  color: var(--link) !important;
 }
 
 /* Card content fade-in */

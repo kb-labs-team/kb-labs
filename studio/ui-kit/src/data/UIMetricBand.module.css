@@ -1,0 +1,85 @@
+.container {
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+}
+
+.band {
+  display: grid;
+  grid-template-columns: repeat(var(--ui-metric-band-cols, 6), minmax(0, 1fr));
+  gap: 16px 24px;
+  margin: 0;
+  padding: 0;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.label {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.valueRow {
+  margin: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  font-family: var(--font-body);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.unit {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.toneWarning {
+  color: var(--warning-text);
+}
+
+.toneError {
+  color: var(--error-text);
+}
+
+.toneMuted {
+  font-size: 14px;
+  line-height: 28px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+
+/* Container-width breakpoints matching kb-labs-studio-visual screens.md */
+@container (max-width: 959px) {
+  .band {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 539px) {
+  .band {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 319px) {
+  .band {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

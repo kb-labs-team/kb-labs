@@ -19,6 +19,177 @@ export interface UIComponentManifest {
 }
 export const uiKitCatalog: UIComponentManifest[] = [
   {
+    "name": "UIAuthShell",
+    "category": "composite",
+    "description": "UIAuthShell component - Standalone centered surface for auth, onboarding, and status screens.",
+    "source": "composite/UIAuthShell.tsx",
+    "props": [
+      {
+        "name": "title",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Page heading (rendered as h1)",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "description",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Short secondary description below the title",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "brand",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Custom brand element; defaults to the quiet KB Labs Studio mark",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "showBrand",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Toggle brand header visibility",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "maxWidth",
+        "type": "number | undefined",
+        "required": false,
+        "description": "Maximum card width in pixels",
+        "kind": "number",
+        "options": []
+      },
+      {
+        "name": "grid",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Show faint dot grid background",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "footer",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Optional footer below the main content",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "testId",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Optional test ID applied to the outer landmark",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "role",
+        "type": "AriaRole | undefined",
+        "required": false,
+        "description": "Optional accessible role applied to the outer landmark",
+        "kind": "enum",
+        "options": [
+          "article",
+          "main",
+          "row",
+          "button",
+          "dialog",
+          "figure",
+          "form",
+          "img",
+          "link",
+          "menu",
+          "menuitem",
+          "option",
+          "search",
+          "table",
+          "switch",
+          "status",
+          "none",
+          "alert",
+          "alertdialog",
+          "application",
+          "banner",
+          "cell",
+          "checkbox",
+          "columnheader",
+          "combobox",
+          "complementary",
+          "contentinfo",
+          "definition",
+          "directory",
+          "document",
+          "feed",
+          "grid",
+          "gridcell",
+          "group",
+          "heading",
+          "list",
+          "listbox",
+          "listitem",
+          "log",
+          "marquee",
+          "math",
+          "menubar",
+          "menuitemcheckbox",
+          "menuitemradio",
+          "navigation",
+          "note",
+          "presentation",
+          "progressbar",
+          "radio",
+          "radiogroup",
+          "region",
+          "rowgroup",
+          "rowheader",
+          "scrollbar",
+          "searchbox",
+          "separator",
+          "slider",
+          "spinbutton",
+          "tab",
+          "tablist",
+          "tabpanel",
+          "term",
+          "textbox",
+          "timer",
+          "toolbar",
+          "tooltip",
+          "tree",
+          "treegrid",
+          "treeitem"
+        ]
+      },
+      {
+        "name": "className",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Additional CSS class on the surface",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "children",
+        "type": "ReactNode",
+        "required": true,
+        "description": "",
+        "kind": "node",
+        "options": []
+      }
+    ],
+    "examples": [],
+    "args": {
+      "title": "Welcome back",
+      "description": "Sign in to continue to KB Labs Studio."
+    }
+  },
+  {
     "name": "UIHeader",
     "category": "composite",
     "description": "UIHeader component - Page header with title, subtitle, and breadcrumbs",
@@ -937,6 +1108,73 @@ export const uiKitCatalog: UIComponentManifest[] = [
     }
   },
   {
+    "name": "UIStatusMark",
+    "category": "core",
+    "description": "UIStatusMark component - Quiet semantic status indicator (small dot + subdued text).",
+    "source": "core/UIStatusMark.tsx",
+    "props": [
+      {
+        "name": "tone",
+        "type": "UIStatusMarkTone | undefined",
+        "required": false,
+        "description": "Semantic tone driving the indicator dot and alert text emphasis",
+        "kind": "enum",
+        "options": [
+          "success",
+          "warning",
+          "error",
+          "info",
+          "default"
+        ]
+      },
+      {
+        "name": "label",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Optional visible text label; omit for a dot-only indicator (provide ariaLabel)",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "muted",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Render text in muted tertiary tone",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "title",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Accessible title tooltip",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "ariaLabel",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Accessible label for dot-only marks",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "className",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Additional CSS class",
+        "kind": "string",
+        "options": []
+      }
+    ],
+    "examples": [],
+    "args": {
+      "tone": "success",
+      "label": "healthy"
+    }
+  },
+  {
     "name": "UITag",
     "category": "core",
     "description": "UITag component - Label/category tag with semantic colors",
@@ -1275,6 +1513,17 @@ export const uiKitCatalog: UIComponentManifest[] = [
     "source": "feedback/UIErrorState.tsx",
     "props": [
       {
+        "name": "layout",
+        "type": "UIErrorStateLayout | undefined",
+        "required": false,
+        "description": "Layout presentation: centered placeholder or left-aligned diagnostic panel",
+        "kind": "enum",
+        "options": [
+          "centered",
+          "panel"
+        ]
+      },
+      {
         "name": "icon",
         "type": "ReactNode",
         "required": false,
@@ -1295,6 +1544,30 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "type": "string | undefined",
         "required": false,
         "description": "Error description",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "hint",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Actionable recovery hint",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "code",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Typed ADR-0049 error code",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "correlationId",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Correlation identifier for diagnostics",
         "kind": "string",
         "options": []
       },
@@ -1334,7 +1607,15 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "action",
         "type": "ReactNode",
         "required": false,
-        "description": "Custom action (instead of retry)",
+        "description": "Custom primary action (instead of retry)",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "secondaryAction",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Optional secondary action rendered alongside retry/action in panel layout",
         "kind": "node",
         "options": []
       },
@@ -1355,9 +1636,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "options": []
       }
     ],
-    "examples": [
-      "<UIErrorState\n  title=\"Failed to load data\"\n  description=\"Something went wrong\"\n  showRetry\n  onRetry={() => refetch()}\n/>\n\n<UIErrorState\n  icon={<ErrorIcon />}\n  title=\"Connection error\"\n  description=\"Unable to connect to server\"\n  details=\"Error: ECONNREFUSED 127.0.0.1:5000\"\n  retryText=\"Reconnect\"\n  onRetry={handleReconnect}\n/>\n\n<UIErrorState\n  title=\"Access denied\"\n  description=\"You don't have permission to view this resource\"\n  action={<UIButton>Go Back</UIButton>}\n/>"
-    ],
+    "examples": [],
     "args": {
       "title": "Could not load services",
       "description": "The service endpoint did not respond.",

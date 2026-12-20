@@ -15,3 +15,4 @@ export * from './useUiTheme';
 export * from './UIShimmerText';
 export * from './UICopyButton';
 export * from './UISize';
+export * from './UIStatusMark';

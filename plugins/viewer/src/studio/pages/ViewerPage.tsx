@@ -1,39 +1,112 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { MouseEvent, ReactNode } from 'react';
+import type { MouseEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
-import { Alert, Button, Card, Empty, Flex, Input, Select, Typography, message } from 'antd';
-import { UIPage, UIPageHeader, UIMarkdownViewer, UITree, UISkeleton } from '@kb-labs/sdk/studio';
-import type { ArchitectureIndex, ArchitectureNode, ViewerFileEntry } from '../../contracts/index.js';
-
-interface ViewerResponse { architecture: ArchitectureIndex; files: ViewerFileEntry[] }
-interface FileResponse { path: string; kind: string; content?: string; data?: string }
-interface ConvertedFile { path: string; pdfName: string; data: string }
-interface ViewerSource { id: string; title: string }
-const API = '/v1/plugins/viewer';
+import {
+  UIAlert,
+  UIButton,
+  UIEmptyState,
+  UIErrorState,
+  UIIcon,
+  UIMarkdownViewer,
+  UIPage,
+  UIPageHeader,
+  UISelect,
+  UISkeleton,
+  UITag,
+  useNotification,
+  useProjectScope,
+  useTheme,
+} from '@kb-labs/sdk/studio';
+import type { ArchitectureNode, ViewerFileEntry } from '../../contracts/index.js';
+import {
+  API,
+  buildViewerQuery,
+  errorText,
+  iconForEntry,
+  kindFromPath,
+  postJson,
+  requestJson,
+  useViewerRequest,
+  type ConvertedFile,
+  type FileResponse,
+  type ViewerResponse,
+  type ViewerSource,
+} from '../api.js';
+import './ViewerPage.css';
 
 export default function ViewerPage() {
-  const [folder, setFolder] = useState('');
-  const [source, setSource] = useState('workspace');
-  const [selectedNodeId, setSelectedNodeId] = useState<string>();
-  const [treeSearch, setTreeSearch] = useState('');
-  const [selectedFile, setSelectedFile] = useState<string>();
-  const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
+  const projectId = useProjectScope();
+  const { mode } = useTheme();
+  const notify = useNotification();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const source = searchParams.get('source') ?? 'workspace';
+  const folder = searchParams.get('folder') ?? '';
+  const selectedNodeParam = searchParams.get('node') ?? undefined;
+  const selectedFileParam = searchParams.get('file') ?? undefined;
+
   const [converted, setConverted] = useState<ConvertedFile>();
   const [diagramHtml, setDiagramHtml] = useState('');
   const [error, setError] = useState<string>();
   const importInput = useRef<HTMLInputElement>(null);
-  const { data: sources, refetch: refetchSources } = useViewerRequest<ViewerSource[]>(`${API}/sources`);
+
+  const updateParams = (next: { source?: string; folder?: string; node?: string; file?: string }) => {
+    setSearchParams(buildViewerQuery(next), { replace: false });
+  };
+
+  useEffect(() => {
+    setConverted(undefined);
+    setDiagramHtml('');
+    setError(undefined);
+  }, [projectId, source, selectedFileParam]);
+
+  const { data: sources, refetch: refetchSources } = useViewerRequest<ViewerSource[]>(
+    `${API}/sources`,
+    projectId,
+  );
   const indexUrl = `${API}/index?${new URLSearchParams({ path: folder, source })}`;
-  const { data, isLoading, error: dataError, refetch } = useViewerRequest<ViewerResponse>(indexUrl);
-  const filePath = selectedFile;
-  const fileUrl = `${API}/file?${new URLSearchParams({ path: filePath ?? '', source })}`;
-  const { data: file, isLoading: fileLoading, error: fileError } = useViewerRequest<FileResponse>(
-    fileUrl, Boolean(filePath && !['pdf', 'office'].includes(kindFromPath(filePath))),
+  const { data, isLoading, error: dataError, refetch } = useViewerRequest<ViewerResponse>(
+    indexUrl,
+    projectId,
   );
 
+  const selectedNodeId = selectedNodeParam ?? data?.architecture.root;
   const node = data?.architecture.nodes.find((item) => item.id === selectedNodeId);
+  const selectedFile = selectedFileParam ?? node?.diagram ?? node?.documents[0];
+
+  const fileUrl = `${API}/file?${new URLSearchParams({ path: selectedFile ?? '', source })}`;
+  const { data: file, isLoading: fileLoading, error: fileError } = useViewerRequest<FileResponse>(
+    fileUrl,
+    projectId,
+    Boolean(selectedFile && !['pdf', 'office'].includes(kindFromPath(selectedFile))),
+  );
+
+  // Auto-load PDF bytes when selectedFile is a PDF (e.g. chosen from the contextual sidebar).
+  useEffect(() => {
+    if (!selectedFile || kindFromPath(selectedFile) !== 'pdf') {
+      setConverted(undefined);
+      return;
+    }
+    let active = true;
+    setError(undefined);
+    void requestJson<FileResponse>(
+      `${API}/file?path=${encodeURIComponent(selectedFile)}&source=${encodeURIComponent(source)}`,
+      projectId,
+    )
+      .then((result) => {
+        if (active) {
+          setConverted({ path: selectedFile, pdfName: selectedFile.split('/').pop() ?? selectedFile, data: result.data ?? '' });
+        }
+      })
+      .catch((reason: unknown) => {
+        if (active) { setError(errorText(reason)); }
+      });
+    return () => { active = false; };
+  }, [projectId, selectedFile, source]);
+
   const breadcrumbs = useMemo(() => {
-    if (!node || !data) {return [];}
+    if (!node || !data) { return []; }
     const ancestors: ArchitectureNode[] = [];
     let current: ArchitectureNode | undefined = node;
     while (current) {
@@ -44,67 +117,50 @@ export default function ViewerPage() {
   }, [data, node]);
 
   useEffect(() => {
-    if (!selectedNodeId && data?.architecture.root) {setSelectedNodeId(data.architecture.root);}
-  }, [data, selectedNodeId]);
-
-  useEffect(() => {
-    if (!data) {return;}
-    const nodes = new Map(data.architecture.nodes.map((item) => [item.id, item]));
-    const expanded = new Set<string>();
-    const query = treeSearch.trim().toLocaleLowerCase();
-    const targets = query
-      ? data.architecture.nodes.filter((item) => item.title.toLocaleLowerCase().includes(query))
-      : [nodes.get(selectedNodeId ?? data.architecture.root)].filter((item): item is ArchitectureNode => Boolean(item));
-    for (const target of targets) {
-      let current: ArchitectureNode | undefined = target;
-      while (current) {
-        if (current.children.length > 0) {expanded.add(current.id);}
-        current = current.parent ? nodes.get(current.parent) : undefined;
-      }
-    }
-    setExpandedKeys([...expanded]);
-  }, [data, selectedNodeId, treeSearch]);
-
-  useEffect(() => {
     let active = true;
     setDiagramHtml('');
-    if (!file?.content || !filePath || kindFromPath(filePath) !== 'diagram' || !filePath.match(/\.(mmd|mermaid)$/i)) {return;}
-    const diagramContent = file.content;
-    void import('mermaid').then(({ default: mermaid }) => {
-      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default' });
-      return mermaid.render(`viewer-${Date.now()}`, diagramContent);
-    }).then(({ svg }) => {
-      if (active) {setDiagramHtml(svg);}
-    }).catch((reason: unknown) => {
-      if (active) {setError(reason instanceof Error ? reason.message : 'Не удалось отобразить диаграмму');}
-    });
-    return () => { active = false; };
-  }, [file, filePath]);
-
-  async function openFile(path: string) {
-    setSelectedFile(path);
-    setConverted(undefined);
-    setError(undefined);
-    if (kindFromPath(path) === 'pdf') {
-      try {
-        const result = await requestJson<FileResponse>(`${API}/file?path=${encodeURIComponent(path)}&source=${encodeURIComponent(source)}`);
-        setConverted({ path, pdfName: path.split('/').pop() ?? path, data: result.data ?? '' });
-      } catch (reason) { setError(errorText(reason)); }
+    if (!file?.content || !selectedFile || kindFromPath(selectedFile) !== 'diagram' || !selectedFile.match(/\.(mmd|mermaid)$/i)) {
+      return;
     }
-  }
+    const diagramContent = file.content;
+    void import('mermaid')
+      .then(({ default: mermaid }) => {
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'strict',
+          theme: mode === 'dark' ? 'dark' : 'default',
+        });
+        return mermaid.render(`viewer-${Date.now()}`, diagramContent);
+      })
+      .then(({ svg }) => {
+        if (active) { setDiagramHtml(svg); }
+      })
+      .catch((reason: unknown) => {
+        if (active) { setError(reason instanceof Error ? reason.message : 'Unable to render diagram.'); }
+      });
+    return () => { active = false; };
+  }, [file, selectedFile, mode]);
 
   async function convertOffice() {
-    if (!selectedFile) {return;}
+    if (!selectedFile) { return; }
     setError(undefined);
     try {
-      const result = await requestJson<ConvertedFile>(`${API}/convert?path=${encodeURIComponent(selectedFile)}&source=${encodeURIComponent(source)}`);
+      const result = await requestJson<ConvertedFile>(
+        `${API}/convert?path=${encodeURIComponent(selectedFile)}&source=${encodeURIComponent(source)}`,
+        projectId,
+      );
       setConverted(result);
-    } catch (reason) { setError(errorText(reason)); }
+    } catch (reason) {
+      setError(errorText(reason));
+    }
   }
 
   async function exportPackage() {
     try {
-      const result = await requestJson<{ fileName: string; fileCount: number; excludedFiles: number; data: string }>(`${API}/export?source=${encodeURIComponent(source)}`);
+      const result = await requestJson<{ fileName: string; fileCount: number; excludedFiles: number; data: string }>(
+        `${API}/export?source=${encodeURIComponent(source)}`,
+        projectId,
+      );
       const blob = new Blob([Uint8Array.from(atob(result.data), (character) => character.charCodeAt(0))], { type: 'application/zip' });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
@@ -112,88 +168,323 @@ export default function ViewerPage() {
       anchor.download = result.fileName;
       anchor.click();
       URL.revokeObjectURL(url);
-      if (result.excludedFiles > 0) {message.info(`В архив вошло ${result.fileCount} файлов; исключено скрытых или чувствительных: ${result.excludedFiles}.`);}
-    } catch (reason) { message.error(`Не удалось экспортировать пакет: ${errorText(reason)}`); }
-  }
-
-  async function importPackage(file: File) {
-    try {
-      if (file.size > 24 * 1024 * 1024) {throw new Error('ZIP архив больше 24 МБ');}
-      const data = await readAsBase64(file);
-      const imported = await postJson<{ id: string; title: string; fileCount: number; rejectedFiles: number }>(`${API}/import`, { fileName: file.name, data });
-      setSource(imported.id);
-      setFolder('');
-      setSelectedFile(undefined);
-      setSelectedNodeId(undefined);
-      setConverted(undefined);
-      await refetchSources();
-      message.success(`Пакет «${imported.title}» импортирован (${imported.fileCount} файлов).`);
-      if (imported.rejectedFiles > 0) {message.info(`Не включено скрытых или чувствительных файлов: ${imported.rejectedFiles}.`);}
-    } catch (reason) { message.error(`Не удалось импортировать пакет: ${errorText(reason)}`); }
-    finally { if (importInput.current) {importInput.current.value = '';} }
-  }
-
-  function selectDiagramNode(event: MouseEvent<HTMLDivElement>) {
-    if (!(event.target instanceof Element)) {return;}
-    const generatedId = event.target.closest('g.node')?.getAttribute('id') ?? '';
-    const matched = data?.architecture.nodes.find((item) => generatedId.includes(`flowchart-${item.id}-`));
-    if (matched) {
-      setSelectedNodeId(matched.id);
-      setSelectedFile(undefined);
-      setConverted(undefined);
+      if (result.excludedFiles > 0) {
+        notify.info(
+          `Exported ${result.fileName}`,
+          `Included ${result.fileCount} files; excluded ${result.excludedFiles} hidden or sensitive files.`,
+        );
+      } else {
+        notify.success(`Exported ${result.fileName}`, `Included ${result.fileCount} files.`);
+      }
+    } catch (reason) {
+      notify.error('Failed to export package', errorText(reason));
     }
   }
 
-  const nodeById = new Map(data?.architecture.nodes.map((item) => [item.id, item]) ?? []);
-  const rootNode = nodeById.get(data?.architecture.root ?? '');
-  const treeData = rootNode ? [toTreeNode(rootNode, nodeById)] : [];
-  const currentFiles = data?.files ?? [];
+  async function importPackage(archive: File) {
+    try {
+      if (archive.size > 24 * 1024 * 1024) {
+        throw new Error('ZIP archive exceeds the 24 MB limit.');
+      }
+      const encoded = await readAsBase64(archive);
+      const imported = await postJson<{ id: string; title: string; fileCount: number; rejectedFiles: number }>(
+        `${API}/import`,
+        projectId,
+        { fileName: archive.name, data: encoded },
+      );
+      updateParams({ source: imported.id });
+      await refetchSources();
+      notify.success(`Imported "${imported.title}"`, `${imported.fileCount} files added.`);
+      if (imported.rejectedFiles > 0) {
+        notify.info(
+          'Some files were skipped',
+          `Excluded ${imported.rejectedFiles} hidden or sensitive files.`,
+        );
+      }
+    } catch (reason) {
+      notify.error('Failed to import package', errorText(reason));
+    } finally {
+      if (importInput.current) { importInput.current.value = ''; }
+    }
+  }
+
+  function selectDiagramNode(event: MouseEvent<HTMLDivElement>) {
+    if (!(event.target instanceof Element)) { return; }
+    const generatedId = event.target.closest('g.node')?.getAttribute('id') ?? '';
+    const matched = data?.architecture.nodes.find((item) => generatedId.includes(`flowchart-${item.id}-`));
+    if (matched) {
+      updateParams({
+        source,
+        folder,
+        node: matched.id,
+        file: matched.diagram ?? matched.documents[0],
+      });
+    }
+  }
+
   const visibleFiles = node
-    ? [...new Set([...(node.diagram ? [node.diagram] : []), ...node.documents])].map((path) => ({ path, name: path.split('/').pop() ?? path, kind: kindFromPath(path) } as ViewerFileEntry))
+    ? [...new Set([...(node.diagram ? [node.diagram] : []), ...node.documents])].map((path) => ({
+        path,
+        name: path.split('/').pop() ?? path,
+        kind: kindFromPath(path),
+      }) as ViewerFileEntry)
     : [];
+
+  const sourceOptions = (sources ?? [{ id: 'workspace', title: 'docs/architecture' }]).map((item) => ({
+    value: item.id,
+    label: item.title,
+  }));
 
   return (
     <UIPage>
-      <UIPageHeader title="Документы и архитектура" description="Карта системы и проектные материалы" actions={<Flex gap={8}><Select style={{ width: 220 }} value={source} onChange={(value) => { setSource(value); setFolder(''); setSelectedFile(undefined); setSelectedNodeId(undefined); setConverted(undefined); }} options={(sources ?? [{ id: 'workspace', title: 'docs/architecture' }]).map((item) => ({ value: item.id, label: item.title }))} /><Button onClick={() => importInput.current?.click()}>Импортировать ZIP</Button><input ref={importInput} hidden type="file" accept=".zip,application/zip" onChange={(event) => { const file = event.target.files?.[0]; if (file) {void importPackage(file);} }} /><Button onClick={exportPackage}>Экспортировать папку</Button></Flex>} />
-      {isLoading ? <UISkeleton active lines={8} /> : dataError ? <Alert type="error" showIcon message={`${dataError.code}: ${dataError.message}`} description={<>{dataError.hint}{dataError.correlationId && <div>Correlation ID: {dataError.correlationId}</div>}</>} action={<Button onClick={() => void refetch()}>Повторить</Button>} /> : data ? (
-        <Flex gap={16} align="stretch" style={{ minHeight: 600 }}>
-          <Card title={data.architecture.title} style={{ width: 340, flex: '0 0 340px', overflow: 'auto' }}>
-            <Input allowClear size="small" placeholder="Найти компонент" value={treeSearch} onChange={(event) => setTreeSearch(event.target.value)} style={{ marginBottom: 8 }} />
-            <UITree size="md" treeData={treeData} selectedKeys={selectedNodeId ? [selectedNodeId] : []} expandedKeys={expandedKeys} filterTreeNode={(treeNode) => { const item = nodeById.get(String(treeNode.key)); return Boolean(treeSearch.trim() && item?.title.toLocaleLowerCase().includes(treeSearch.trim().toLocaleLowerCase())); }} onExpand={(keys) => setExpandedKeys(keys.map(String))} onSelect={(keys) => { if (keys[0]) { setSelectedNodeId(String(keys[0])); setSelectedFile(undefined); setConverted(undefined); } }} />
-            <Typography.Title level={5}>Файлы пакета</Typography.Title>
-            {folder && <Button type="link" block style={{ textAlign: 'left' }} onClick={() => setFolder(folder.split('/').slice(0, -1).join('/'))}>← На уровень выше</Button>}
-            {currentFiles.map((item) => <Button key={item.path} type="text" block style={{ textAlign: 'left' }} onClick={() => item.kind === 'directory' ? setFolder(item.path) : void openFile(item.path)}>{item.kind === 'directory' ? '📁 ' : '📄 '}{item.name}</Button>)}
-          </Card>
-          <Flex vertical gap={16} style={{ flex: 1, minWidth: 0 }}>
-            <Card>
-              <Flex gap={8} wrap="wrap" align="center">
-                {breadcrumbs.map((item, index) => <Button key={item.id} type={index === breadcrumbs.length - 1 ? 'primary' : 'link'} onClick={() => { setSelectedNodeId(item.id); setSelectedFile(undefined); }}>{item.title} <small>{item.level}</small></Button>)}
-                <Button type="link" onClick={() => { setFolder(folder ? folder.split('/').slice(0, -1).join('/') : ''); void refetch(); }}>Папка: {folder || 'docs/architecture'}</Button>
-              </Flex>
-              {node?.summary && <Typography.Paragraph style={{ marginTop: 12 }}>{node.summary}</Typography.Paragraph>}
-              {node?.caseRefs.length ? <Typography.Text type="secondary">Связанные кейсы: {node.caseRefs.join(', ')}</Typography.Text> : null}
-              {visibleFiles.length > 0 && <Flex gap={8} wrap="wrap" style={{ marginTop: 12 }}>{visibleFiles.map((item) => <Button key={item.path} onClick={() => void openFile(item.path)}>{item.name}</Button>)}</Flex>}
-            </Card>
-            <Card title={selectedFile ?? node?.title ?? 'Материал'} style={{ flex: 1, minHeight: 420 }}>
-              {fileError && <Alert type="error" showIcon message={`${fileError.code}: ${fileError.message}`} description={<>{fileError.hint}{fileError.correlationId && <div>Correlation ID: {fileError.correlationId}</div>}</>} />}
-              {error && <Alert type="error" showIcon message={error} />}
-              {fileLoading ? <UISkeleton active lines={8} /> : selectedFile ? renderSelected(selectedFile, file, converted, diagramHtml, convertOffice, selectDiagramNode) : <Empty description="Выберите схему или документ узла" />}
-            </Card>
-          </Flex>
-        </Flex>
-      ) : <Empty description="Не найден architecture.yaml в выбранном пакете." />}
+      <UIPageHeader
+        title="Docs & architecture"
+        description="Architecture map and project documents"
+        actions={(
+          <div className="kb-viewer-toolbar-actions">
+            <UISelect
+              aria-label="Document source"
+              className="kb-viewer-source-select"
+              value={source}
+              onChange={(value) => {
+                if (typeof value === 'string') {
+                  updateParams({ source: value });
+                }
+              }}
+              options={sourceOptions}
+            />
+            <UIButton
+              icon={<UIIcon name="UploadOutlined" />}
+              onClick={() => importInput.current?.click()}
+            >
+              Import ZIP
+            </UIButton>
+            <input
+              ref={importInput}
+              hidden
+              type="file"
+              accept=".zip,application/zip"
+              onChange={(event) => {
+                const selected = event.target.files?.[0];
+                if (selected) { void importPackage(selected); }
+              }}
+            />
+            <UIButton
+              icon={<UIIcon name="DownloadOutlined" />}
+              onClick={() => void exportPackage()}
+            >
+              Export folder
+            </UIButton>
+          </div>
+        )}
+      />
+
+      {isLoading ? (
+        <UISkeleton active lines={8} />
+      ) : dataError ? (
+        <div className="kb-viewer-error-wrap">
+          <UIErrorState
+            layout="panel"
+            icon={<UIIcon name="WarningOutlined" />}
+            title="Unable to load architecture package"
+            description={dataError.message}
+            hint={dataError.hint}
+            code={dataError.code}
+            correlationId={dataError.correlationId}
+            showRetry
+            retryText="Retry"
+            onRetry={() => void refetch()}
+            secondaryAction={(
+              <UIButton onClick={() => importInput.current?.click()}>
+                Import ZIP
+              </UIButton>
+            )}
+          />
+        </div>
+      ) : data ? (
+        <section className="kb-viewer-main" aria-label="Document content">
+          <div className="kb-viewer-node-header">
+            <div className="kb-viewer-meta-row">
+              <nav className="kb-viewer-breadcrumbs" aria-label="Architecture breadcrumbs">
+                {breadcrumbs.map((item, index) => {
+                  const isLast = index === breadcrumbs.length - 1;
+                  return (
+                    <span key={item.id} className="kb-viewer-breadcrumb-item">
+                      {index > 0 && <span className="kb-viewer-breadcrumb-sep" aria-hidden="true">/</span>}
+                      <button
+                        type="button"
+                        className={['kb-viewer-breadcrumb-button', isLast && 'kb-viewer-breadcrumb-current'].filter(Boolean).join(' ')}
+                        aria-current={isLast ? 'location' : undefined}
+                        onClick={() => updateParams({
+                          source,
+                          folder,
+                          node: item.id,
+                          file: item.diagram ?? item.documents[0],
+                        })}
+                      >
+                        <span>{item.title}</span>
+                        <span className="kb-viewer-level-tag">{item.level}</span>
+                      </button>
+                    </span>
+                  );
+                })}
+              </nav>
+
+              <button
+                type="button"
+                className="kb-viewer-folder-button"
+                onClick={() => updateParams({
+                  source,
+                  folder: folder ? folder.split('/').slice(0, -1).join('/') : '',
+                  node: selectedNodeId,
+                  file: selectedFile,
+                })}
+              >
+                <UIIcon name="FolderOutlined" />
+                <span>{`Folder: ${folder || 'docs/architecture'}`}</span>
+              </button>
+            </div>
+
+            {node?.summary && <p className="kb-viewer-summary">{node.summary}</p>}
+
+            {node?.caseRefs.length ? (
+              <div className="kb-viewer-case-refs">
+                <span className="kb-viewer-case-refs-label">Related cases:</span>
+                {node.caseRefs.map((ref) => (
+                  <UITag key={ref}>{ref}</UITag>
+                ))}
+              </div>
+            ) : null}
+
+            {visibleFiles.length > 0 && (
+              <div className="kb-viewer-doc-switcher">
+                {visibleFiles.map((item) => (
+                  <UIButton
+                    key={item.path}
+                    size="small"
+                    variant={selectedFile === item.path ? 'primary' : 'default'}
+                    icon={<UIIcon name={iconForEntry(item.kind)} />}
+                    onClick={() => updateParams({
+                      source,
+                      folder,
+                      node: selectedNodeId,
+                      file: item.path,
+                    })}
+                  >
+                    {item.name}
+                  </UIButton>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="kb-viewer-reading-surface">
+            <div className="kb-viewer-reading-header">
+              <h2 className={['kb-viewer-reading-title', selectedFile && 'kb-viewer-reading-path'].filter(Boolean).join(' ')}>
+                {selectedFile ?? node?.title ?? 'Document'}
+              </h2>
+            </div>
+
+            {fileError && (
+              <UIAlert
+                variant="error"
+                showIcon
+                message={`${fileError.code}: ${fileError.message}`}
+                description={(
+                  <>
+                    <div>{fileError.hint}</div>
+                    {fileError.correlationId && (
+                      <div className="kb-viewer-error-meta">{`Correlation ID: ${fileError.correlationId}`}</div>
+                    )}
+                  </>
+                )}
+              />
+            )}
+
+            {error && <UIAlert variant="error" showIcon message={error} />}
+
+            <div className="kb-viewer-reading-body">
+              {fileLoading ? (
+                <UISkeleton active lines={8} />
+              ) : selectedFile ? (
+                renderSelected(selectedFile, file, converted, diagramHtml, convertOffice, selectDiagramNode)
+              ) : (
+                <div className="kb-viewer-empty-pane">
+                  <UIEmptyState
+                    icon={<UIIcon name="FileTextOutlined" />}
+                    title="No document selected"
+                    description="Select a diagram or document from the sidebar"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      ) : (
+        <div className="kb-viewer-empty-pane">
+          <UIEmptyState
+            icon={<UIIcon name="FolderOpenOutlined" />}
+            title="Architecture package not found"
+            description="No architecture.yaml found in the selected package."
+            action={<UIButton variant="primary" onClick={() => importInput.current?.click()}>Import ZIP</UIButton>}
+          />
+        </div>
+      )}
     </UIPage>
   );
 }
 
-function renderSelected(path: string, file: FileResponse | undefined, converted: ConvertedFile | undefined, diagramHtml: string, convertOffice: () => void, selectDiagramNode: (event: MouseEvent<HTMLDivElement>) => void) {
+function renderSelected(
+  path: string,
+  file: FileResponse | undefined,
+  converted: ConvertedFile | undefined,
+  diagramHtml: string,
+  convertOffice: () => void,
+  selectDiagramNode: (event: MouseEvent<HTMLDivElement>) => void,
+) {
   const kind = kindFromPath(path);
-  if (kind === 'office') {return <Flex vertical gap={12}><Typography.Paragraph>Для просмотра документ будет преобразован в PDF. Исходный файл останется без изменений.</Typography.Paragraph><Button type="primary" onClick={convertOffice}>Преобразовать и открыть PDF</Button>{converted && <PdfPreview converted={converted} />}</Flex>;}
-  if (kind === 'pdf') {return converted ? <PdfPreview converted={converted} /> : <UISkeleton active lines={8} />;}
-  if (kind === 'markdown') {return file?.content ? <UIMarkdownViewer content={file.content} /> : <UISkeleton active lines={8} />;}
-  if (kind === 'diagram' && diagramHtml) {return <div onClick={selectDiagramNode} style={{ overflow: 'auto', cursor: 'pointer' }} dangerouslySetInnerHTML={{ __html: `<style>g.node{cursor:pointer}</style>${diagramHtml}` }} />;}
-  if (kind === 'diagram') {return file?.content ? <pre style={{ whiteSpace: 'pre-wrap' }}>{file.content}</pre> : <UISkeleton active lines={8} />;}
-  return file?.content ? <pre style={{ whiteSpace: 'pre-wrap' }}>{file.content}</pre> : <Empty description="Формат пока можно скачать или открыть через исходный файл" />;
+  if (kind === 'office') {
+    return (
+      <div className="kb-viewer-office-prompt">
+        <p className="kb-viewer-office-text">
+          This document will be converted to PDF for preview. The original file remains unchanged.
+        </p>
+        <UIButton variant="primary" onClick={convertOffice}>
+          Convert &amp; open PDF
+        </UIButton>
+        {converted && <PdfPreview converted={converted} />}
+      </div>
+    );
+  }
+  if (kind === 'pdf') {
+    return converted ? <PdfPreview converted={converted} /> : <UISkeleton active lines={8} />;
+  }
+  if (kind === 'markdown') {
+    return file?.content ? <UIMarkdownViewer content={file.content} /> : <UISkeleton active lines={8} />;
+  }
+  if (kind === 'diagram' && diagramHtml) {
+    return (
+      <div
+        className="kb-viewer-diagram-container"
+        onClick={selectDiagramNode}
+        dangerouslySetInnerHTML={{ __html: diagramHtml }}
+      />
+    );
+  }
+  if (kind === 'diagram') {
+    return file?.content ? <pre className="kb-viewer-code-block">{file.content}</pre> : <UISkeleton active lines={8} />;
+  }
+  return file?.content ? (
+    <pre className="kb-viewer-code-block">{file.content}</pre>
+  ) : (
+    <div className="kb-viewer-empty-pane">
+      <UIEmptyState
+        icon={<UIIcon name="FileOutlined" />}
+        title="Preview unavailable"
+        description="This file format cannot be previewed yet. Open or download the source file directly."
+      />
+    </div>
+  );
 }
 
 function PdfPreview({ converted }: { converted: ConvertedFile }) {
@@ -214,126 +505,108 @@ function PdfPreview({ converted }: { converted: ConvertedFile }) {
     setPdf(undefined);
     setPdfError(undefined);
     setPageNumber(1);
-    const data = Uint8Array.from(atob(converted.data), (character) => character.charCodeAt(0));
-    void import('pdfjs-dist').then((pdfjs) => {
-      pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
-      loadingTask = pdfjs.getDocument({ data });
-      return loadingTask.promise;
-    }).then((document) => {
-      if (active) {setPdf(document);}
-      else {void document.destroy();}
-    }).catch((reason: unknown) => {
-      if (active) {setPdfError(errorText(reason));}
-    });
+    const bytes = Uint8Array.from(atob(converted.data), (character) => character.charCodeAt(0));
+    void import('pdfjs-dist')
+      .then((pdfjs) => {
+        pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
+        loadingTask = pdfjs.getDocument({ data: bytes });
+        return loadingTask.promise;
+      })
+      .then((document) => {
+        if (active) { setPdf(document); }
+        else { void document.destroy(); }
+      })
+      .catch((reason: unknown) => {
+        if (active) { setPdfError(errorText(reason)); }
+      });
     return () => { active = false; void loadingTask?.destroy(); };
   }, [converted.data]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!pdf || !canvas) {return;}
+    if (!pdf || !canvas) { return; }
     let cancelled = false;
     const context = canvas.getContext('2d');
-    if (!context) { setPdfError('Браузер не поддерживает canvas для просмотра PDF'); return; }
+    if (!context) {
+      setPdfError('This browser does not support canvas PDF rendering.');
+      return;
+    }
     let renderTask: RenderTask | undefined;
-    void pdf.getPage(pageNumber).then((page) => {
-      if (cancelled) {return;}
-      const viewport = page.getViewport({ scale });
-      const outputScale = window.devicePixelRatio || 1;
-      canvas.width = Math.floor(viewport.width * outputScale);
-      canvas.height = Math.floor(viewport.height * outputScale);
-      canvas.style.width = `${Math.floor(viewport.width)}px`;
-      canvas.style.height = `${Math.floor(viewport.height)}px`;
-      renderTask = page.render({ canvasContext: context, viewport, transform: outputScale === 1 ? undefined : [outputScale, 0, 0, outputScale, 0, 0] });
-      return renderTask.promise;
-    }).catch((reason: unknown) => {
-      if (!cancelled) {setPdfError(errorText(reason));}
-    });
+    void pdf
+      .getPage(pageNumber)
+      .then((page) => {
+        if (cancelled) { return; }
+        const viewport = page.getViewport({ scale });
+        const outputScale = window.devicePixelRatio || 1;
+        canvas.width = Math.floor(viewport.width * outputScale);
+        canvas.height = Math.floor(viewport.height * outputScale);
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        renderTask = page.render({
+          canvasContext: context,
+          viewport,
+          transform: outputScale === 1 ? undefined : [outputScale, 0, 0, outputScale, 0, 0],
+        });
+        return renderTask.promise;
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) { setPdfError(errorText(reason)); }
+      });
     return () => { cancelled = true; renderTask?.cancel(); };
   }, [pdf, pageNumber, scale]);
 
-  return <Flex vertical gap={8} style={{ height: 540 }}>
-    <Flex gap={8} wrap="wrap" align="center">
-      <Button disabled={!pdf || pageNumber <= 1} onClick={() => setPageNumber((value) => Math.max(1, value - 1))}>Назад</Button>
-      <Typography.Text>{pdf ? `${pageNumber} / ${pdf.numPages}` : 'Загрузка PDF…'}</Typography.Text>
-      <Button disabled={!pdf || pageNumber >= pdf.numPages} onClick={() => setPageNumber((value) => Math.min(pdf?.numPages ?? value, value + 1))}>Вперёд</Button>
-      <Button onClick={() => setScale((value) => Math.max(0.5, value - 0.15))}>−</Button>
-      <Typography.Text>{Math.round(scale * 100)}%</Typography.Text>
-      <Button onClick={() => setScale((value) => Math.min(2.5, value + 0.15))}>+</Button>
-      <Button href={url} download={converted.pdfName}>Скачать PDF</Button>
-    </Flex>
-    {pdfError && <Typography.Text type="danger">Не удалось отобразить PDF: {pdfError}</Typography.Text>}
-    <div style={{ overflow: 'auto', flex: 1, textAlign: 'center', background: '#f3f4f6', padding: 12 }}>
-      <canvas ref={canvasRef} aria-label={`PDF, страница ${pageNumber}`} style={{ maxWidth: '100%', height: 'auto', background: 'white', boxShadow: '0 1px 5px #0002' }} />
+  return (
+    <div className="kb-viewer-pdf-shell">
+      <div className="kb-viewer-pdf-toolbar">
+        <UIButton
+          size="small"
+          disabled={!pdf || pageNumber <= 1}
+          onClick={() => setPageNumber((value) => Math.max(1, value - 1))}
+        >
+          Previous
+        </UIButton>
+        <span className="kb-viewer-pdf-meta">{pdf ? `${pageNumber} / ${pdf.numPages}` : 'Loading…'}</span>
+        <UIButton
+          size="small"
+          disabled={!pdf || pageNumber >= pdf.numPages}
+          onClick={() => setPageNumber((value) => Math.min(pdf?.numPages ?? value, value + 1))}
+        >
+          Next
+        </UIButton>
+        <UIButton
+          size="small"
+          aria-label="Zoom out"
+          onClick={() => setScale((value) => Math.max(0.5, value - 0.15))}
+        >
+          −
+        </UIButton>
+        <span className="kb-viewer-pdf-meta">{`${Math.round(scale * 100)}%`}</span>
+        <UIButton
+          size="small"
+          aria-label="Zoom in"
+          onClick={() => setScale((value) => Math.min(2.5, value + 0.15))}
+        >
+          +
+        </UIButton>
+        <UIButton
+          size="small"
+          href={url}
+          download={converted.pdfName}
+          icon={<UIIcon name="DownloadOutlined" />}
+        >
+          Download PDF
+        </UIButton>
+      </div>
+      {pdfError && <UIAlert variant="error" showIcon message={`Unable to render PDF: ${pdfError}`} />}
+      <div className="kb-viewer-pdf-viewport">
+        <canvas
+          ref={canvasRef}
+          aria-label={`PDF page ${pageNumber}`}
+          className="kb-viewer-pdf-canvas"
+        />
+      </div>
     </div>
-  </Flex>;
-}
-
-interface ViewerTreeNode { key: string; title: ReactNode; children: ViewerTreeNode[] }
-
-function toTreeNode(node: ArchitectureNode, nodes: Map<string, ArchitectureNode>): ViewerTreeNode {
-  return { key: node.id, title: <span>{node.title} <Typography.Text type="secondary">{node.level}</Typography.Text></span>, children: node.children.map((id) => nodes.get(id)).filter((child): child is ArchitectureNode => Boolean(child)).map((child) => toTreeNode(child, nodes)) };
-}
-
-function kindFromPath(path: string): ViewerFileEntry['kind'] {
-  const ext = path.split('.').pop()?.toLowerCase();
-  if (ext === 'md' || ext === 'mdx') {return 'markdown';}
-  if (['mmd', 'mermaid', 'puml', 'plantuml'].includes(ext ?? '')) {return 'diagram';}
-  if (ext === 'pdf') {return 'pdf';}
-  if (['doc', 'docx'].includes(ext ?? '')) {return 'office';}
-  return 'other';
-}
-
-interface ViewerFailure { code: string; message: string; hint: string; correlationId?: string }
-
-class ViewerRequestError extends Error {
-  constructor(readonly failure: ViewerFailure) { super(failure.message); }
-}
-
-function useViewerRequest<T>(url: string, enabled = true) {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState<ViewerFailure>();
-  const [isLoading, setIsLoading] = useState(enabled);
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    if (!enabled) { setIsLoading(false); return; }
-    let active = true;
-    setIsLoading(true);
-    setError(undefined);
-    void requestJson<T>(url).then((result) => {
-      if (active) { setData(result); setIsLoading(false); }
-    }).catch((reason: unknown) => {
-      if (active) { setData(undefined); setError(reason instanceof ViewerRequestError ? reason.failure : { code: 'KB_RUNTIME_UNEXPECTED', message: 'Не удалось загрузить данные Viewer.', hint: 'Повторите запрос. Если ошибка повторится, сообщите администратору проекта.' }); setIsLoading(false); }
-    });
-    return () => { active = false; };
-  }, [enabled, revision, url]);
-  return { data, error, isLoading, refetch: async () => { setRevision((value) => value + 1); } };
-}
-
-async function requestJson<T>(url: string): Promise<T> {
-  const response = await fetch(`/api${url}`);
-  const json: unknown = await response.json().catch(() => undefined);
-  if (isFailure(json)) {throw new ViewerRequestError(json.error);}
-  if (!response.ok) {throw new ViewerRequestError({ code: 'KB_RUNTIME_UNEXPECTED', message: 'Запрос Viewer завершился ошибкой.', hint: 'Повторите запрос. Если ошибка повторится, сообщите администратору проекта.' });}
-  if (isSuccess<T>(json)) {return json.data;}
-  throw new ViewerRequestError({ code: 'KB_RUNTIME_UNEXPECTED', message: 'Viewer вернул ответ неизвестного формата.', hint: 'Обновите страницу и повторите запрос.' });
-}
-
-function isFailure(value: unknown): value is { ok: false; error: ViewerFailure } {
-  if (!value || typeof value !== 'object' || !('ok' in value) || value.ok !== false || !('error' in value)) {return false;}
-  const error = value.error;
-  return Boolean(error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && 'message' in error && typeof error.message === 'string' && 'hint' in error && typeof error.hint === 'string');
-}
-
-function isSuccess<T>(value: unknown): value is { ok: true; data: T } {
-  return Boolean(value && typeof value === 'object' && 'ok' in value && value.ok === true && 'data' in value);
-}
-
-async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const response = await fetch(`/api${url}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const json: unknown = await response.json().catch(() => undefined);
-  if (isFailure(json)) {throw new ViewerRequestError(json.error);}
-  if (!response.ok || !isSuccess<T>(json)) {throw new ViewerRequestError({ code: 'KB_RUNTIME_UNEXPECTED', message: 'Запрос Viewer завершился ошибкой.', hint: 'Повторите запрос. Если ошибка повторится, сообщите администратору проекта.' });}
-  return json.data;
+  );
 }
 
 function readAsBase64(file: File): Promise<string> {
@@ -342,12 +615,10 @@ function readAsBase64(file: File): Promise<string> {
     reader.onload = () => {
       const result = String(reader.result ?? '');
       const separator = result.indexOf(',');
-      if (separator < 0) {reject(new Error('Не удалось прочитать ZIP архив'));}
-      else {resolve(result.slice(separator + 1));}
+      if (separator < 0) { reject(new Error('Failed to read ZIP archive.')); }
+      else { resolve(result.slice(separator + 1)); }
     };
-    reader.onerror = () => reject(reader.error ?? new Error('Не удалось прочитать ZIP архив'));
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read ZIP archive.'));
     reader.readAsDataURL(file);
   });
 }
-
-function errorText(error: unknown) { return error instanceof ViewerRequestError ? `${error.failure.code}: ${error.failure.message} — ${error.failure.hint}` : error instanceof Error ? error.message : 'Неизвестная ошибка'; }

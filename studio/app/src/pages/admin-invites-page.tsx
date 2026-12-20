@@ -11,9 +11,21 @@
  */
 
 import * as React from 'react';
-import { UIAlert, UIButton, UIInput, UIPage, UIPageHeader, UISelect, UISkeleton, UITable } from '@kb-labs/studio-ui-kit';
+import {
+  UIAlert,
+  UIButton,
+  UIEmptyState,
+  UIInput,
+  UIPage,
+  UIPageHeader,
+  UISelect,
+  UISkeleton,
+  UIStatusMark,
+  UITable,
+} from '@kb-labs/studio-ui-kit';
 import { RequirePermission } from '@/auth/guards';
 import { authClient } from '../auth/shared-client.js';
+import styles from './account-pages.module.css';
 
 interface InviteRecord {
   inviteId: string;
@@ -90,7 +102,7 @@ function InvitesList() {
       <form
         aria-label="create invite form"
         onSubmit={(e) => { void handleCreate(e); }}
-        style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1.5rem' }}
+        className={styles.inviteForm}
         noValidate
       >
         <UIInput
@@ -101,7 +113,7 @@ function InvitesList() {
           value={email}
           onChange={setEmail}
           aria-label="Invite email"
-          style={{ flex: '1 1 180px' }}
+          className={styles.inviteEmail}
         />
         <UISelect
           id="invite-role"
@@ -109,7 +121,7 @@ function InvitesList() {
           value={role}
           options={[{ value: 'member', label: 'Member' }, { value: 'admin', label: 'Admin' }]}
           onChange={value => { if (value === 'member' || value === 'admin') { setRole(value); } }}
-          style={{ minWidth: 100 }}
+          className={styles.inviteRole}
         />
         <UIButton htmlType="submit" variant="primary" loading={creating} disabled={creating}>
           {creating ? 'Inviting…' : 'Invite'}
@@ -117,9 +129,9 @@ function InvitesList() {
       </form>
 
       {copyMessage && (
-        <div role="status"><UIAlert variant="success" message={copyMessage} showIcon /></div>
+        <div role="status" className={styles.statusMessage}><UIAlert variant="success" message={copyMessage} showIcon /></div>
       )}
-      {error && <UIAlert variant="error" message={error} showIcon />}
+      {error && <div className={styles.formError}><UIAlert variant="error" message={error} showIcon /></div>}
 
       {loading && <UISkeleton active lines={4} />}
 
@@ -134,7 +146,13 @@ function InvitesList() {
             {
               key: 'status',
               title: 'Status',
-              render: (_value, invite) => `${invite.groupId === 'tenant-admin' ? 'Admin' : 'Member'} · ${invite.status}`,
+              render: (_value, invite) => (
+                <UIStatusMark
+                  tone={invite.status === 'active' ? 'success' : invite.status === 'revoked' ? 'error' : 'default'}
+                  label={`${invite.groupId === 'tenant-admin' ? 'Admin' : 'Member'} · ${invite.status}`}
+                  muted={invite.status === 'used'}
+                />
+              ),
             },
             {
               key: 'expiresAt',
@@ -153,7 +171,10 @@ function InvitesList() {
       )}
 
       {!loading && invites.length === 0 && (
-        <p>No pending invites.</p>
+        <UIEmptyState
+          title="No pending invites"
+          description="Send an invite above to give a teammate access."
+        />
       )}
     </>
   );

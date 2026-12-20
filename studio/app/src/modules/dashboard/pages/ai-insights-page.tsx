@@ -264,13 +264,14 @@ export function AIInsightsPage() {
                       maxWidth: '80%',
                       padding: '12px 16px',
                       borderRadius: 12,
-                      background: msg.role === 'user' ? '#1890ff' : '#f5f5f5',
-                      color: msg.role === 'user' ? '#fff' : '#000',
+                      background: msg.role === 'user' ? 'var(--text-primary)' : 'var(--bg-tertiary)',
+                      color: msg.role === 'user' ? 'var(--bg-primary)' : 'var(--text-primary)',
+                      border: msg.role === 'user' ? 'none' : '1px solid var(--border-primary)',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                       {msg.role === 'assistant' && (
-                        <RobotOutlined style={{ marginTop: 4, color: '#1890ff' }} />
+                        <RobotOutlined style={{ marginTop: 4, color: 'var(--link)' }} />
                       )}
                       <div style={{ flex: 1 }}>
                         {msg.thinking ? (
@@ -380,7 +381,7 @@ export function AIInsightsPage() {
                 suffix="%"
                 valueStyle={{
                   fontSize: 18,
-                  color: parseFloat(contextSummary.errorRate) > 5 ? '#ff4d4f' : parseFloat(contextSummary.errorRate) > 1 ? '#faad14' : '#52c41a',
+                  color: parseFloat(contextSummary.errorRate) > 5 ? 'var(--error-text)' : parseFloat(contextSummary.errorRate) > 1 ? 'var(--warning-text)' : 'var(--text-primary)',
                 }}
               />
               <UIStatistic title="P99 Latency" value={contextSummary.p99Latency} suffix="ms" valueStyle={{ fontSize: 18 }} />
@@ -402,8 +403,8 @@ export function AIInsightsPage() {
                     background: '#fafafa',
                     borderRadius: 4,
                     borderLeft: `3px solid ${
-                      incident.severity === 'critical' ? '#ff4d4f' :
-                      incident.severity === 'warning' ? '#faad14' : '#1890ff'
+                      incident.severity === 'critical' ? 'var(--error)' :
+                      incident.severity === 'warning' ? 'var(--warning)' : 'var(--info)'
                     }`,
                   }}
                 >

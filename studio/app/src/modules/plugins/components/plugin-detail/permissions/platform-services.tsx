@@ -144,7 +144,7 @@ export function PlatformServices({ permissions }: PlatformServicesProps) {
                     <div style={{ marginTop: 4 }}>
                       <UISpace wrap size="small">
                         {permissions.storage.paths.map((path: string, idx: number) => (
-                          <UITag key={idx} color="orange" style={{ fontSize: 11 }}>
+                          <UITag key={idx} variant="warning" style={{ fontSize: 11 }}>
                             {path}
                           </UITag>
                         ))}
@@ -206,7 +206,7 @@ export function PlatformServices({ permissions }: PlatformServicesProps) {
                         <div style={{ marginTop: 4 }}>
                           <UISpace wrap size="small">
                             {permissions.events.publish.map((evt: string, idx: number) => (
-                              <UITag key={idx} color="green" style={{ fontSize: 11 }}>
+                              <UITag key={idx} variant="success" style={{ fontSize: 11 }}>
                                 {evt}
                               </UITag>
                             ))}

@@ -1,24 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { applyNavigationCategories } from '../apply-navigation-categories';
 import { getCommands } from '../commands';
-import type { NavigationItem } from '@/components/ui';
-
-const items: NavigationItem[] = [
-  { key: 'dashboard', label: 'Dashboard', path: '/' },
-  { key: 'admin', label: 'Administration', path: '/admin' },
-  { key: 'settings', label: 'Settings', path: '/settings' },
-];
 
 describe('Studio navigation scope', () => {
-  it('pins administration above personal settings outside custom categories', () => {
-    const result = applyNavigationCategories(items, [
-      { id: 'custom', label: 'Custom', order: 0, itemKeys: ['settings', 'admin', 'dashboard'] },
-    ]);
-    expect(result.map(item => item.key)).toEqual([
-      'category-custom', '__settings-divider', 'admin', 'settings',
-    ]);
-    expect(result[0]?.children?.map(item => item.key)).toEqual(['dashboard']);
-  });
 
   it('offers only commands available in local mode', () => {
     const commands = getCommands({

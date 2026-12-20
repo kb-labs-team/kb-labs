@@ -1,0 +1,287 @@
+import * as React from 'react';
+import { Link } from 'react-router-dom';
+import {
+  UIButton,
+  UICopyButton,
+  UIDrawer,
+  UIEmptyState,
+  UIInput,
+  UISkeleton,
+  UITabs,
+  UITag,
+} from '@kb-labs/studio-ui-kit';
+import type { LogRecord, ObservabilityDataSource } from '@kb-labs/studio-data-client';
+import styles from './LogInspectorDrawer.module.css';
+
+export type LogFilterKey = 'plugin' | 'service' | 'traceId' | 'requestId' | 'executionId' | 'runId' | 'reasonCode';
+
+export interface LogInspectorDrawerProps {
+  log: LogRecord | null;
+  open: boolean;
+  source: ObservabilityDataSource;
+  onClose: () => void;
+  onSelectLog: (log: LogRecord) => void;
+  onApplyFilter: (key: LogFilterKey, value: string) => void;
+}
+
+function formatExactTime(timestamp: string): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  const pad = (n: number, len = 2) => String(n).padStart(len, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+}
+
+const CORRELATION_FIELDS: Array<{ key: LogFilterKey; label: string; read: (log: LogRecord) => unknown }> = [
+  { key: 'service', label: 'serviceId', read: (l) => l.serviceId },
+  { key: 'plugin', label: 'plugin', read: (l) => l.plugin },
+  { key: 'reasonCode', label: 'reasonCode', read: (l) => l.reasonCode },
+  { key: 'traceId', label: 'traceId', read: (l) => l.traceId ?? l.trace },
+  { key: 'requestId', label: 'requestId', read: (l) => l.requestId },
+  { key: 'executionId', label: 'executionId', read: (l) => l.executionId },
+  { key: 'runId', label: 'runId', read: (l) => l.runId },
+];
+
+export function LogInspectorDrawer({
+  log,
+  open,
+  source,
+  onClose,
+  onSelectLog,
+  onApplyFilter,
+}: LogInspectorDrawerProps) {
+  const [fieldSearch, setFieldSearch] = React.useState('');
+  const [stackOpen, setStackOpen] = React.useState(true);
+  const [related, setRelated] = React.useState<LogRecord[]>([]);
+  const [relatedLoading, setRelatedLoading] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!open || !log?.id) {
+      setRelated([]);
+      return;
+    }
+    let cancelled = false;
+    setRelatedLoading(true);
+    source
+      .getLog(log.id, true)
+      .then((res) => {
+        if (!cancelled) {
+          const payload = (res as { data?: { related?: LogRecord[] }; related?: LogRecord[] });
+          setRelated(payload.related ?? payload.data?.related ?? []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRelated([]);
+      })
+      .finally(() => {
+        if (!cancelled) setRelatedLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, log?.id, source]);
+
+  const jsonString = React.useMemo(() => {
+    if (!log) return '';
+    try {
+      return JSON.stringify(log, null, 2);
+    } catch {
+      return String(log.msg ?? '');
+    }
+  }, [log]);
+
+  if (!log) {
+    return (
+      <UIDrawer open={open} onClose={onClose} width={580} title="Log Inspector">
+        <UIEmptyState title="No log selected" description="Select a log entry to inspect its details." />
+      </UIDrawer>
+    );
+  }
+
+  const errorDetails = (log.err ?? log.error) as
+    | { name?: string; message?: string; stack?: string; code?: string }
+    | undefined;
+  const levelUpper = String(log.level ?? 'info').toUpperCase();
+  const correlationEntries = CORRELATION_FIELDS.map((def) => ({
+    ...def,
+    value: def.read(log),
+  })).filter((entry): entry is typeof entry & { value: string | number } =>
+    entry.value !== undefined && entry.value !== null && String(entry.value).length > 0,
+  );
+
+  const extraEntries: Array<[string, string]> = [];
+  if (typeof log.operation === 'string' && log.operation) extraEntries.push(['operation', log.operation]);
+  if (typeof log.diagnosticDomain === 'string' && log.diagnosticDomain) extraEntries.push(['diagnosticDomain', log.diagnosticDomain]);
+  if (typeof log.durationMs === 'number') extraEntries.push(['durationMs', `${log.durationMs} ms`]);
+  if (typeof log.statusCode === 'number') extraEntries.push(['statusCode', String(log.statusCode)]);
+
+  const allEntries = Object.entries(log).filter(([k, v]) => {
+    if (!fieldSearch.trim()) return true;
+    const q = fieldSearch.toLowerCase();
+    return k.toLowerCase().includes(q) || String(typeof v === 'object' ? JSON.stringify(v) : v).toLowerCase().includes(q);
+  });
+
+  const detailsTab = (
+    <div>
+      {correlationEntries.length > 0 && (
+        <>
+          <div className={styles.sectionHeading}>Correlation & Filterable Fields</div>
+          <div className={styles.fieldList}>
+            {correlationEntries.map((entry) => {
+              const strVal = String(entry.value);
+              return (
+                <div key={entry.key} className={styles.fieldRow}>
+                  <span className={styles.fieldKey}>{entry.label}</span>
+                  <span className={styles.fieldVal}>{strVal}</span>
+                  <span className={styles.fieldActions}>
+                    <UIButton
+                      size="small"
+                      variant="text"
+                      aria-label={`Filter ${entry.label}`}
+                      onClick={() => onApplyFilter(entry.key, strVal)}
+                    >
+                      Filter
+                    </UIButton>
+                    <UICopyButton value={strVal} size="small" />
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {extraEntries.length > 0 && (
+        <>
+          <div className={styles.sectionHeading}>Context</div>
+          <div className={styles.fieldList}>
+            {extraEntries.map(([k, v]) => (
+              <div key={k} className={styles.fieldRow}>
+                <span className={styles.fieldKey}>{k}</span>
+                <span className={styles.fieldVal}>{v}</span>
+                <UICopyButton value={v} size="small" />
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      <div className={styles.sectionHeading}>All Fields ({Object.keys(log).length})</div>
+      <UIInput
+        placeholder="Search fields..."
+        value={fieldSearch}
+        onChange={(value: string) => setFieldSearch(value)}
+        allowClear
+        style={{ marginBottom: 8 }}
+      />
+      <div className={styles.fieldList}>
+        {allEntries.map(([k, v]) => {
+          const strVal = typeof v === 'object' ? JSON.stringify(v) : String(v);
+          return (
+            <div key={k} className={styles.fieldRow}>
+              <span className={styles.fieldKey}>{k}</span>
+              <span className={styles.fieldVal}>{strVal}</span>
+              <UICopyButton value={strVal} size="small" />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const relatedTab = !log.id ? (
+    <UIEmptyState
+      title="Related logs unavailable"
+      description="Live stream entries without a stored ID cannot load correlated records."
+    />
+  ) : relatedLoading ? (
+    <UISkeleton active lines={5} />
+  ) : related.length === 0 ? (
+    <UIEmptyState
+      title="No related logs"
+      description="No other entries share this trace, request, or execution ID within ±1 minute."
+    />
+  ) : (
+    <div className={styles.relatedList}>
+      {related.map((item, idx) => (
+        <button
+          key={item.id ?? `${item.time}-${idx}`}
+          type="button"
+          className={styles.relatedItem}
+          onClick={() => onSelectLog(item)}
+        >
+          <span className={styles.relatedHead}>
+            <span>{formatExactTime(item.time)}</span>
+            <span>{String(item.level).toUpperCase()}</span>
+            {item.serviceId && <span>{item.serviceId}</span>}
+            {item.plugin && <span>[{item.plugin}]</span>}
+          </span>
+          <span>{String(item.msg ?? '(no message)')}</span>
+        </button>
+      ))}
+    </div>
+  );
+
+  const rawTab = (
+    <div>
+      <div className={styles.actionsRow}>
+        <UICopyButton value={jsonString} size="small" label="Copy JSON" />
+      </div>
+      <pre className={styles.jsonPre}>{jsonString}</pre>
+    </div>
+  );
+
+  return (
+    <UIDrawer
+      open={open}
+      onClose={onClose}
+      width={580}
+      title={
+        <div className={styles.headerMeta}>
+          <UITag variant={log.level === 'error' || log.level === 'fatal' ? 'error' : log.level === 'warn' ? 'warning' : 'info'}>
+            {levelUpper}
+          </UITag>
+          <span className={styles.timestamp}>{formatExactTime(log.time)}</span>
+        </div>
+      }
+    >
+      <div className={styles.messageBox}>{String(log.msg ?? '(no message)')}</div>
+
+      {(errorDetails || log.reasonCode) && (
+        <div className={styles.errorBox}>
+          <div className={styles.errorTitle}>
+            {errorDetails?.name ?? 'Diagnostic'}
+            {log.reasonCode ? ` · ${log.reasonCode}` : ''}
+          </div>
+          {errorDetails?.message && <div>{errorDetails.message}</div>}
+          {errorDetails?.stack && (
+            <>
+              <div style={{ marginTop: 8 }}>
+                <UIButton size="small" variant="text" onClick={() => setStackOpen((v) => !v)}>
+                  {stackOpen ? 'Hide stack trace' : 'Show stack trace'}
+                </UIButton>
+              </div>
+              {stackOpen && <pre className={styles.stackPre}>{errorDetails.stack}</pre>}
+            </>
+          )}
+        </div>
+      )}
+
+      <div className={styles.actionsRow}>
+        <UICopyButton value={jsonString} size="small" label="Copy JSON" />
+        {log.id && (
+          <Link to={`/observability/logs/${log.id}`}>
+            <UIButton size="small">Open full page</UIButton>
+          </Link>
+        )}
+      </div>
+
+      <UITabs
+        items={[
+          { key: 'details', label: 'Details', children: detailsTab },
+          { key: 'related', label: `Related${related.length ? ` (${related.length})` : ''}`, children: relatedTab },
+          { key: 'raw', label: 'Raw JSON', children: rawTab },
+        ]}
+      />
+    </UIDrawer>
+  );
+}

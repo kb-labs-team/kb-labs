@@ -268,6 +268,7 @@ export const manifest = {
   studio: {
     version: 2 as const,
     remoteName: 'qualityPlugin',
+    navigation: { section: 'delivery' as const },
     pages: [
       {
         id: 'quality.overview',

@@ -53,11 +53,11 @@ function formatTime(timestamp: number): string {
 function getSeverityConfig(severity: IncidentSeverity): { icon: React.ReactElement; color: string } {
   switch (severity) {
     case 'critical':
-      return { icon: <UIIcon name="FireOutlined" />, color: '#ff4d4f' };
+      return { icon: <UIIcon name="FireOutlined" />, color: 'var(--error)' };
     case 'warning':
-      return { icon: <UIIcon name="WarningOutlined" />, color: '#faad14' };
+      return { icon: <UIIcon name="WarningOutlined" />, color: 'var(--warning)' };
     case 'info':
-      return { icon: <UIIcon name="InfoCircleOutlined" />, color: '#1890ff' };
+      return { icon: <UIIcon name="InfoCircleOutlined" />, color: 'var(--info)' };
   }
 }
 
@@ -291,7 +291,7 @@ export function IncidentDetailPage() {
                 width: 120,
                 sorter: (a: any, b: any) => b.durationMs - a.durationMs,
                 render: (ms: number) => (
-                  <span style={{ color: ms > 1000 ? '#ff4d4f' : ms > 500 ? '#faad14' : undefined }}>
+                  <span style={{ color: ms > 1000 ? 'var(--error-text)' : ms > 500 ? 'var(--warning-text)' : undefined }}>
                     {ms.toLocaleString()}ms
                   </span>
                 ),
@@ -348,7 +348,7 @@ export function IncidentDetailPage() {
                           incident.relatedData?.metrics?.before?.[key] &&
                           typeof value === 'number' &&
                           value > incident.relatedData.metrics.before[key]
-                            ? '#ff4d4f'
+                            ? 'var(--error-text)'
                             : undefined,
                       }}
                       style={{ marginBottom: 8 }}
@@ -400,7 +400,7 @@ export function IncidentDetailPage() {
                 width: 120,
                 sorter: (a: any, b: any) => b.count - a.count,
                 render: (count: number) => (
-                  <UIBadge count={count} style={{ backgroundColor: '#ff4d4f' }} />
+                  <UIBadge count={count} style={{ backgroundColor: 'var(--error)' }} />
                 ),
               },
               {
@@ -495,14 +495,14 @@ export function IncidentDetailPage() {
                           style={{ marginTop: 4 }}
                           strokeColor={
                             cause.confidence >= 0.8
-                              ? '#52c41a'
+                              ? 'var(--success)'
                               : cause.confidence >= 0.5
-                              ? '#faad14'
-                              : '#ff4d4f'
+                              ? 'var(--warning)'
+                              : 'var(--error)'
                           }
                         />
                       </div>
-                      <div style={{ color: '#666', fontSize: 13 }}>{cause.evidence}</div>
+                      <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{cause.evidence}</div>
                     </UISpace>
                   </UICard>
                 ))}

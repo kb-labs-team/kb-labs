@@ -12,6 +12,7 @@ test('personal navigation pins contributed pages once @S-362.10', async ({ page 
       plugins: available ? ['Alpha', 'Beta'].map(name => ({
         pluginId: name.toLowerCase(), displayName: name, remoteName: name.toLowerCase(),
         remoteEntryUrl: '/missing-remote.js',
+        navigation: { section: 'delivery' },
         pages: [{ id: name.toLowerCase(), title: name, route: '/p/' + name.toLowerCase(), entry: './Page' }],
         menus: [{ id: name.toLowerCase(), label: name, target: name.toLowerCase() }],
       })) : [],
@@ -22,10 +23,10 @@ test('personal navigation pins contributed pages once @S-362.10', async ({ page 
   await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Navigation', exact: true }).click()
   await page.getByRole('checkbox', { name: 'Pin Alpha to sidebar' }).check()
-  await page.getByRole('button', { name: 'Add Category' }).click()
-  await page.getByRole('textbox', { name: 'Category name' }).fill('Tools')
-  await page.getByRole('combobox', { name: 'Apps in category' }).click()
-  await page.locator('.ant-select-dropdown:visible').getByText('Beta', { exact: true }).click()
+  await page.getByRole('button', { name: 'Add section' }).click()
+  await page.getByRole('textbox', { name: 'Section name' }).fill('Tools')
+  await page.locator('.ant-select').filter({ has: page.getByRole('combobox', { name: 'Section for Beta' }) }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('Tools', { exact: true }).click()
   await expect(rail.getByRole('menuitem', { name: 'Alpha', exact: true })).toBeVisible()
   await rail.getByRole('menuitem', { name: 'Apps', exact: true }).click()
   await expect(page.getByRole('menuitem', { name: 'Alpha', exact: true })).toHaveCount(1)

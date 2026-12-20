@@ -12,8 +12,8 @@ export const manifest = {
   id: '@kb-labs/viewer',
   version: '0.1.0',
   display: {
-    name: 'Документы и архитектура',
-    description: 'Просмотр архитектуры, Markdown, PDF и Office-документов проекта',
+    name: 'Docs & architecture',
+    description: 'Browse project architecture maps, Markdown, PDF, and Office documents',
     tags: ['studio', 'architecture', 'documents', 'viewer'],
   },
   platform: { requires: [], optional: ['cache', 'logger'] },
@@ -31,8 +31,18 @@ export const manifest = {
   studio: {
     version: 2 as const,
     remoteName: 'viewerPlugin',
-    pages: [{ id: 'viewer.overview', title: 'Документы и архитектура', icon: 'FileSearchOutlined', route: '/p/viewer', entry: './ViewerPage', order: 35 }],
-    menus: [{ id: 'viewer', label: 'Документы и архитектура', icon: 'FileSearchOutlined', target: 'viewer.overview', order: 35 }],
+    navigation: { section: 'knowledge' as const },
+    panel: { entry: './NavigationPanel' },
+    pages: [{
+      id: 'viewer.overview',
+      title: 'Docs & architecture',
+      icon: 'FileSearchOutlined',
+      route: '/p/viewer',
+      entry: './ViewerPage',
+      queryKeys: ['source', 'folder', 'node', 'file'],
+      order: 35,
+    }],
+    menus: [{ id: 'viewer', label: 'Docs & architecture', icon: 'FileSearchOutlined', target: 'viewer.overview', order: 35 }],
   },
   permissions,
 };
