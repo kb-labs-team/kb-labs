@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parseNodeEnginePolicy, readNodeEngineDeclaration } from '../../core/plugin-contracts/src/node-engine-policy.mjs';
-import { parseDockerfileFromInstructions } from './node-engine-dockerfiles.mjs';
+import { nodeImageIssues, parseDockerfileFromInstructions } from './node-engine-dockerfiles.mjs';
 import { inspectPrebuildImportGraph } from './prebuild-imports.mjs';
 import { checkAuthoredEsmDeclarationDrift } from './authored-esm-declarations.mjs';
 import { runExternalCheck } from './lib/run-external-check.mjs';
@@ -319,6 +319,57 @@ test('tracked Node image resolves a declared global ARG default', async (t) => {
     `ARG NODE_MAJOR=${requiredMajor}\nFROM node:\${NODE_MAJOR}-slim \\\n  AS runner\n`,
   );
   assert.deepEqual(runCheck(repositoryRoot, []).result.issues, []);
+});
+
+// case: S-260.5
+test('rc-verifier Dockerfile passes when it asserts the policy Node major and build-rc-verifier pins a Node digest', async (t) => {
+  const declaration = readNodeEngineDeclaration(path.join(root, 'package.json'));
+  const requiredMajor = parseNodeEnginePolicy(declaration).requiredMajor;
+  const { repositoryRoot } = await createTrackedDockerfileRepo(
+    t,
+    `ARG BASE\nFROM \${BASE}\nRUN node -e "if (process.versions.node.split('.')[0] !== '${requiredMajor}') process.exit(1)"\n`,
+    'tools/release/rc-verifier.Dockerfile',
+  );
+  const builderTarget = path.join(repositoryRoot, 'tools/release/build-rc-verifier.mjs');
+  await writeFile(builderTarget, await readFile(path.join(root, 'tools/release/build-rc-verifier.mjs')));
+  assert.deepEqual(nodeImageIssues(repositoryRoot, requiredMajor), []);
+});
+
+// case: S-260.5
+test('rc-verifier Dockerfile fails when its build-time Node major assertion differs from policy', async (t) => {
+  const declaration = readNodeEngineDeclaration(path.join(root, 'package.json'));
+  const requiredMajor = parseNodeEnginePolicy(declaration).requiredMajor;
+  const unsupportedMajor = requiredMajor + 2;
+  const { repositoryRoot } = await createTrackedDockerfileRepo(
+    t,
+    `ARG BASE\nFROM \${BASE}\nRUN node -e "if (process.versions.node.split('.')[0] !== '${unsupportedMajor}') process.exit(1)"\n`,
+    'tools/release/rc-verifier.Dockerfile',
+  );
+  const builderTarget = path.join(repositoryRoot, 'tools/release/build-rc-verifier.mjs');
+  await writeFile(builderTarget, await readFile(path.join(root, 'tools/release/build-rc-verifier.mjs')));
+  const issues = nodeImageIssues(repositoryRoot, requiredMajor);
+
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].file, 'tools/release/rc-verifier.Dockerfile:2');
+  assert.match(issues[0].message, new RegExp(`Node ${unsupportedMajor}`));
+});
+
+// case: S-260.5
+test('rc-verifier Dockerfile fails when build-rc-verifier omits the pinned Node digest', async (t) => {
+  const declaration = readNodeEngineDeclaration(path.join(root, 'package.json'));
+  const requiredMajor = parseNodeEnginePolicy(declaration).requiredMajor;
+  const { repositoryRoot } = await createTrackedDockerfileRepo(
+    t,
+    `ARG BASE\nFROM \${BASE}\nRUN node -e "if (process.versions.node.split('.')[0] !== '${requiredMajor}') process.exit(1)"\n`,
+    'tools/release/rc-verifier.Dockerfile',
+  );
+  const builderTarget = path.join(repositoryRoot, 'tools/release/build-rc-verifier.mjs');
+  await writeFile(builderTarget, "export function build() { return ['--build-arg', 'BASE=' + base]; }\n");
+  const issues = nodeImageIssues(repositoryRoot, requiredMajor);
+
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].file, 'tools/release/rc-verifier.Dockerfile:2');
+  assert.match(issues[0].message, /docker\.io\/library\/node@sha256/);
 });
 
 test('Dockerfile cases leave real-worktree Dockerfile status unchanged', () => {

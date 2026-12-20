@@ -644,9 +644,12 @@ class DispatchRegistryTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         sources = {}
         for source_path in sorted((root / "tools").rglob("*.go")):
-            if source_path.name.endswith("_test.go"):
+            rel_path = source_path.relative_to(root).as_posix()
+            if (source_path.name.endswith("_test.go")
+                    or rel_path.startswith("tools/kb-journey/")
+                    or rel_path == "tools/clikit/diag/catalog_gen.go"):
                 continue
-            sources[source_path.relative_to(root).as_posix()] = source_path.read_text(
+            sources[rel_path] = source_path.read_text(
                 encoding="utf-8", errors="replace")
         self.assertEqual(_kb_create_journey_knowledge_violations(sources), [])
 

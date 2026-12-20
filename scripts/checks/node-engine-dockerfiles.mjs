@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -103,10 +103,22 @@ export function nodeImageIssues(repositoryRoot, requiredMajor, { includeJourneyR
             || (toolchainStage.externalArgs?.length === 1
               && toolchainStage.externalArgs[0] === nodePolicy.nodeBaseImageArgument));
         if (!isDerivedRunnerImage && !isPolicyNodeImage) {
-          issues.push({
-            file: `${relativeFile}:${from.line}`,
-            message: `FROM image ${JSON.stringify(from.externalImage)} is not derived from the checked runner toolchain stage`,
-          });
+          if (relativeFile === 'tools/release/rc-verifier.Dockerfile') {
+            const verifierIssue = rcVerifierNodeImageIssue(
+              repositoryRoot,
+              relativeFile,
+              source,
+              from,
+              fromInstructions,
+              requiredMajor,
+            );
+            if (verifierIssue) issues.push(verifierIssue);
+          } else {
+            issues.push({
+              file: `${relativeFile}:${from.line}`,
+              message: `FROM image ${JSON.stringify(from.externalImage)} is not derived from the checked runner toolchain stage`,
+            });
+          }
         }
         continue;
       }
@@ -133,6 +145,58 @@ export function nodeImageIssues(repositoryRoot, requiredMajor, { includeJourneyR
     }
   }
   return issues;
+}
+
+function rcVerifierNodeImageIssue(
+  repositoryRoot,
+  relativeFile,
+  source,
+  from,
+  fromInstructions,
+  requiredMajor,
+) {
+  const file = `${relativeFile}:${from.line}`;
+  const isSingleBaseFrom = fromInstructions.length === 1
+    && from.externalArgs.length === 1
+    && from.externalArgs[0] === 'BASE'
+    && from.externalImage === '${BASE}';
+  if (!isSingleBaseFrom) {
+    return {
+      file,
+      message: `FROM image ${JSON.stringify(from.externalImage)} is not derived from the checked runner toolchain stage`,
+    };
+  }
+  const majorCheck = /process\.versions\.node\.split\(['"]\.['"]\)\[0\]\s*!==\s*['"](\d+)['"]/.exec(source);
+  if (!majorCheck) {
+    return {
+      file,
+      message: `rc-verifier.Dockerfile must assert process.versions.node major ${requiredMajor} at build time`,
+    };
+  }
+  const checkedMajor = Number(majorCheck[1]);
+  if (checkedMajor !== requiredMajor) {
+    return {
+      file,
+      message: `rc-verifier.Dockerfile asserts Node ${checkedMajor}; root package.json requires ${requiredMajor}.x`,
+    };
+  }
+  const builderPath = path.join(repositoryRoot, 'tools/release/build-rc-verifier.mjs');
+  if (!existsSync(builderPath)) {
+    return {
+      file,
+      message: 'tools/release/build-rc-verifier.mjs must pin BASE to a docker.io/library/node@sha256 digest',
+    };
+  }
+  const builderSource = readFileSync(builderPath, 'utf8');
+  const pinsDigest = builderSource.includes('docker\\.io\\/library\\/node@sha256:[a-f0-9]{64}');
+  const passesBaseBuildArg = /'--build-arg'\s*,\s*'BASE='\s*\+\s*base/.test(builderSource);
+  if (!pinsDigest || !passesBaseBuildArg) {
+    return {
+      file,
+      message: 'tools/release/build-rc-verifier.mjs must pin BASE to a docker.io/library/node@sha256 digest',
+    };
+  }
+  return undefined;
 }
 
 function readToolchainContract() {
