@@ -7,7 +7,7 @@ import (
 	"os/exec"
 )
 
-func setProcessGroup(_ *exec.Cmd) {}
+func setProcessGroup(_ *exec.Cmd) error { return nil }
 
 func getProcessGroupID(pid int) int {
 	return pid
