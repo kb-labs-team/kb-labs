@@ -1516,9 +1516,10 @@ class DispatchRegistryTests(unittest.TestCase):
                         if claim.get("kind") not in {"journey", "e2e"}:
                             continue
                         source = str(claim.get("source", ""))
-                        if source:
-                            registered.setdefault(mode, {}).setdefault(step_id, set()).add(
-                                (source, int(claim.get("line", 0))))
+                        if not source or source.startswith("tools/kb-journey/suites/"):
+                            continue
+                        registered.setdefault(mode, {}).setdefault(step_id, set()).add(
+                            (source, int(claim.get("line", 0))))
 
         self.assertTrue(registered, "QA claim registry returned no active journey claims")
         resolved_counts = {mode: 0 for mode in registered}

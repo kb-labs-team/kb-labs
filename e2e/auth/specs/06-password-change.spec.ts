@@ -82,7 +82,7 @@ test('AUTH-20: change password → other device signed out, current session live
   try {
     // Change password from device 1.
     await fillChangePasswordForm(memberPage1, 'Tr0ub4dor&3-e2e!', 'Xk9#mPq2@Lz5-e2e!', 'Xk9#mPq2@Lz5-e2e!')
-    await expect(memberPage1.locator('[role="status"], :text("changed")')).toBeVisible({
+    await expect(memberPage1.getByRole('status').filter({ hasText: /changed/i })).toBeVisible({
       timeout: 10_000,
     })
 
@@ -214,7 +214,7 @@ test('AUTH-24: HIBP unavailable → password change still succeeds (graceful)', 
     await fillChangePasswordForm(memberPage, 'InitialPass123!', 'UniquePass789!', 'UniquePass789!')
 
     // Should succeed despite HIBP failure.
-    await expect(memberPage.locator('[role="status"], :text("changed")')).toBeVisible({
+    await expect(memberPage.getByRole('status').filter({ hasText: /changed/i })).toBeVisible({
       timeout: 10_000,
     })
   } finally {

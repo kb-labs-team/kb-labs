@@ -114,7 +114,7 @@ test('AUTH-04: wrong credentials → error message, no session cookies', async (
   await page.click('button[type="submit"]')
 
   // Error message must appear.
-  await expect(page.locator('[role="alert"], :text("Invalid credentials")')).toBeVisible({
+  await expect(page.getByRole('alert').filter({ hasText: /Invalid credentials/i })).toBeVisible({
     timeout: 10_000,
   })
   const elapsed = Date.now() - t0
