@@ -126,3 +126,92 @@ func TestBuildIsolatedEnvPlatformRootAndPlaywright(t *testing.T) {
 		t.Errorf("expected cfg.Env override to win, got %q", overridden["KB_PLATFORM_ROOT"])
 	}
 }
+
+func TestExecWithOptionsEnvUnsetAndNoMutation(t *testing.T) {
+	sess, err := NewSession(Config{
+		InstallRoot: t.TempDir(),
+		Env: map[string]string{
+			"FOO":       "session-foo",
+			"REMOVE_ME": "present",
+			"KEEP_ME":   "kept",
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	const stepSecret = "step-secret-token-xyz-999"
+	res, err := sess.ExecWithOptions(context.Background(), ExecOptions{
+		ClaimID: "S-198.5",
+		Env: map[string]string{
+			"FOO":            "step-foo",
+			"STEP_ONLY":      "added",
+			"STEP_API_TOKEN": stepSecret,
+		},
+		UnsetEnv: []string{"REMOVE_ME"},
+	}, "/bin/sh", "-c", "printf 'FOO=%s|REMOVE=%s|KEEP=%s|STEP=%s|SEC=%s' \"$FOO\" \"${REMOVE_ME-UNSET}\" \"$KEEP_ME\" \"$STEP_ONLY\" \"$STEP_API_TOKEN\"")
+	if err != nil {
+		t.Fatalf("ExecWithOptions: %v", err)
+	}
+	wantPrefix := "FOO=step-foo|REMOVE=UNSET|KEEP=kept|STEP=added|SEC="
+	if !strings.HasPrefix(res.Stdout, wantPrefix) {
+		t.Fatalf("unexpected stdout %q, want prefix %q", res.Stdout, wantPrefix)
+	}
+	if strings.Contains(res.Record.Stdout, stepSecret) {
+		t.Errorf("invocation record stdout leaked per-step secret: %s", res.Record.Stdout)
+	}
+
+	envMap := make(map[string]string)
+	for _, entry := range sess.IsolatedEnv() {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			envMap[k] = v
+		}
+	}
+	if envMap["FOO"] != "session-foo" {
+		t.Errorf("session env FOO was mutated: got %q", envMap["FOO"])
+	}
+	if envMap["REMOVE_ME"] != "present" {
+		t.Errorf("session env REMOVE_ME was mutated: got %q", envMap["REMOVE_ME"])
+	}
+	if _, exists := envMap["STEP_ONLY"]; exists {
+		t.Errorf("session env leaked STEP_ONLY")
+	}
+	if _, exists := envMap["STEP_API_TOKEN"]; exists {
+		t.Errorf("session env leaked STEP_API_TOKEN")
+	}
+}
+
+func TestExecWithOptionsAllowNonZero(t *testing.T) {
+	sess, err := NewSession(Config{InstallRoot: t.TempDir()})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	// Default fails on non-zero exit while capturing ExitCode and output.
+	resFail, err := sess.ExecWithOptions(context.Background(), ExecOptions{}, "/bin/sh", "-c", "echo out; echo err >&2; exit 7")
+	if err == nil {
+		t.Fatal("expected error for exit 7 without AllowNonZero")
+	}
+	if resFail.ExitCode != 7 || !strings.Contains(resFail.Stdout, "out") || !strings.Contains(resFail.Stderr, "err") {
+		t.Fatalf("unexpected default non-zero result: %+v", resFail)
+	}
+
+	// AllowNonZero returns nil error with exact exit code and clean Record.Error.
+	resOK, err := sess.ExecWithOptions(context.Background(), ExecOptions{AllowNonZero: true}, "/bin/sh", "-c", "echo out; echo err >&2; exit 7")
+	if err != nil {
+		t.Fatalf("expected nil error with AllowNonZero=true, got: %v", err)
+	}
+	if resOK.ExitCode != 7 || !strings.Contains(resOK.Stdout, "out") || !strings.Contains(resOK.Stderr, "err") {
+		t.Fatalf("unexpected AllowNonZero result: %+v", resOK)
+	}
+	if resOK.Record.ExitCode != 7 || resOK.Record.Error != "" {
+		t.Fatalf("unexpected AllowNonZero record: %+v", resOK.Record)
+	}
+
+	// Context cancellation/timeout still returns an error even when AllowNonZero is true.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := sess.ExecWithOptions(ctx, ExecOptions{AllowNonZero: true}, "/bin/sh", "-c", "sleep 2"); err == nil {
+		t.Fatal("expected error when context times out even with AllowNonZero=true")
+	}
+}

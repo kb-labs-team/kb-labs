@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -287,15 +288,37 @@ func WaitHealthy(ctx context.Context, healthURL string, timeout, interval time.D
 	}
 }
 
+// ExecOptions customizes a single CLI invocation without mutating the session environment.
+type ExecOptions struct {
+	ClaimID      string
+	Cwd          string
+	Env          map[string]string
+	UnsetEnv     []string
+	AllowNonZero bool
+}
+
 // Exec runs a CLI command inside the isolated environment and records a
 // redacted invocation record for diagnostics and case evidence.
 func (s *Session) Exec(ctx context.Context, claimID, cwd, name string, args ...string) (ExecResult, error) {
+	return s.ExecWithOptions(ctx, ExecOptions{
+		ClaimID: claimID,
+		Cwd:     cwd,
+	}, name, args...)
+}
+
+// ExecWithOptions runs a CLI command inside a copy of the isolated environment
+// with per-invocation Env overrides and UnsetEnv removals applied without
+// mutating s.cfg.Env. When AllowNonZero is true, non-zero exit codes captured
+// via *exec.ExitError return a nil error while launch, timeout, and cancellation
+// errors still fail.
+func (s *Session) ExecWithOptions(ctx context.Context, opts ExecOptions, name string, args ...string) (ExecResult, error) {
 	started := time.Now().UTC()
 	cmd := exec.CommandContext(ctx, name, args...)
-	if cwd != "" {
-		cmd.Dir = cwd
+	if opts.Cwd != "" {
+		cmd.Dir = opts.Cwd
 	}
-	cmd.Env = s.IsolatedEnv()
+	cmd.Env = mergeEnvSlice(s.IsolatedEnv(), opts.Env, opts.UnsetEnv)
+	redactEnv := mergeEnvMaps(s.cfg.Env, opts.Env)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -310,24 +333,29 @@ func (s *Session) Exec(ctx context.Context, claimID, cwd, name string, args ...s
 		var exitErr *exec.ExitError
 		if errors.As(runErr, &exitErr) {
 			exitCode = exitErr.ExitCode()
+			if opts.AllowNonZero && ctx.Err() == nil {
+				runErr = nil
+			}
 		} else {
 			exitCode = -1
 		}
-		errMsg = runErr.Error()
+		if runErr != nil {
+			errMsg = runErr.Error()
+		}
 	}
 
 	argv := append([]string{name}, args...)
 	rec := diag.InvocationRecord{
 		Command:    name,
-		Argv:       diag.RedactArgv(argv, s.cfg.Env),
-		Cwd:        cwd,
+		Argv:       diag.RedactArgv(argv, redactEnv),
+		Cwd:        opts.Cwd,
 		StartedAt:  started,
 		FinishedAt: finished,
 		ExitCode:   exitCode,
-		Stdout:     diag.RedactText(stdout.String(), s.cfg.Env),
-		Stderr:     diag.RedactText(stderr.String(), s.cfg.Env),
-		ClaimID:    claimID,
-		Error:      diag.RedactText(errMsg, s.cfg.Env),
+		Stdout:     diag.RedactText(stdout.String(), redactEnv),
+		Stderr:     diag.RedactText(stderr.String(), redactEnv),
+		ClaimID:    opts.ClaimID,
+		Error:      diag.RedactText(errMsg, redactEnv),
 	}
 
 	s.mu.Lock()
@@ -340,6 +368,50 @@ func (s *Session) Exec(ctx context.Context, claimID, cwd, name string, args ...s
 		Stderr:   stderr.String(),
 		Record:   rec,
 	}, runErr
+}
+
+func mergeEnvSlice(base []string, overrides map[string]string, unset []string) []string {
+	if len(overrides) == 0 && len(unset) == 0 {
+		return base
+	}
+	env := make(map[string]string, len(base)+len(overrides))
+	for _, entry := range base {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			env[k] = v
+		}
+	}
+	for _, rawKey := range unset {
+		if k := strings.TrimSpace(rawKey); k != "" {
+			delete(env, k)
+		}
+	}
+	for k, v := range overrides {
+		env[k] = v
+	}
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+env[k])
+	}
+	return out
+}
+
+func mergeEnvMaps(base, overrides map[string]string) map[string]string {
+	if len(overrides) == 0 {
+		return base
+	}
+	out := make(map[string]string, len(base)+len(overrides))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range overrides {
+		out[k] = v
+	}
+	return out
 }
 
 // Invocations returns a snapshot of recorded CLI invocations.
