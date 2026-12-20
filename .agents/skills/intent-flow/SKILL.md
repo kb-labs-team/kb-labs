@@ -27,11 +27,13 @@ Keep the case change identifiable as the first stage. Create commits only when a
 
 | Level | Where | Claim syntax | Counts for release |
 |---|---|---|---|
-| Journey (installed platform, real services) | `e2e/journey/` step modules | `cases=["S-###.n"]` on the step | yes |
+| Journey (declarative YAML spec) | `tools/kb-journey/suites/**/*.journey.yaml` | `cases: [S-###.n]` on the scenario/step | yes |
+| Journey (binary-backed Go suite) | `tools/kb-journey/suites/**/*_test.go` | `suite.Flow(..., []string{"S-###.n"})` | yes |
+| Journey (legacy Python) | `e2e/journey/` step modules | `cases=["S-###.n"]` on the step | yes |
 | Studio e2e | `e2e/studio/` Playwright specs wired into the journey runner | `@S-###.n` in the test title | yes |
 | Integration and unit | package `__tests__`, Go `_test.go` | `// case: S-###.n` above the test | no (fast feedback only) |
 
-Start with the journey or Playwright step that proves the user outcome, then add the integration and unit tests that pin the mechanics. Run them and confirm they fail for the right reason. Journey unit tests run with `python3 -m unittest discover -s e2e/journey -p 'test_*.py'`. The full journey needs the local gate (`scripts/local-gate.sh batch`).
+Start with the journey or Playwright step that proves the user outcome, then add the integration and unit tests that pin the mechanics. Run them and confirm they fail for the right reason. For `tools/kb-journey` specs and suites, follow [kb-labs-journey](../kb-labs-journey/SKILL.md) and run `kb-journey audit` (from `tools/kb-journey`: `kb-journey audit --spec ./suites --steps-dir ./steps --scenarios-dir ../../docs/qa/scenarios --fail-on-stale --fail-on-unused-steps --json`). Legacy Journey unit tests run with `python3 -m unittest discover -s e2e/journey -p 'test_*.py'`. The full legacy journey needs the local gate (`scripts/local-gate.sh batch`).
 
 When a case needs live workspace services for E2E or manual verification, use the [local development stand](../kb-labs-dev-stand/SKILL.md). Its `scripts/dev-stand.sh` launcher uses `.kb/devservices.stand.yaml` and an explicit `--net-offset`; starting the stand is only needed for checks that require live services.
 
@@ -47,7 +49,7 @@ When the case's steps pass, change `status: planned` to `active`. The implementa
 
 - **Docs:** update the user docs the change affects (follow `docs-authoring`). Docs describe what the cases promise, not more.
 - **Decisions:** if you made a product call, add a dated entry to `docs/product/decisions.md` naming the cases it affects.
-- **Coverage:** `node ./cli/bin/dist/bin.js qa coverage show --level release --json` shows PASS, FAIL, NOT RUN or NOT COVERED per step. A release case isn't done until its steps are PASS in a journey run.
+- **Coverage:** `node ./cli/bin/dist/bin.js qa coverage show --level release --json` shows PASS, FAIL, NOT RUN or NOT COVERED per step, and `kb-journey audit` checks bidirectional case ↔ YAML spec coverage. Validate Journey evidence strictly with `kb-journey validate --case-run <file.json> --json` (`kb.qa-case-run/v3`). A release case isn't done until its steps are PASS in a journey run.
 
 ## Report
 
