@@ -440,3 +440,29 @@ func TestManagedHostBootFailureCapturesDossier(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildManagedEnvMapPreservesPlaywrightAndNodePath(t *testing.T) {
+	t.Run("non-empty values preserved", func(t *testing.T) {
+		t.Setenv("PLAYWRIGHT_BROWSERS_PATH", "/tmp/pw-browsers")
+		t.Setenv("NODE_PATH", "/tmp/node-modules")
+		env := buildManagedEnvMap("/install", "/platform", "/kb-home", "/xdg", []int{4001, 4002}, "http://127.0.0.1:4001", "http://127.0.0.1:4002", nil, nil)
+		if env["PLAYWRIGHT_BROWSERS_PATH"] != "/tmp/pw-browsers" {
+			t.Errorf("expected PLAYWRIGHT_BROWSERS_PATH preserved, got %q", env["PLAYWRIGHT_BROWSERS_PATH"])
+		}
+		if env["NODE_PATH"] != "/tmp/node-modules" {
+			t.Errorf("expected NODE_PATH preserved, got %q", env["NODE_PATH"])
+		}
+	})
+
+	t.Run("empty values omitted", func(t *testing.T) {
+		t.Setenv("PLAYWRIGHT_BROWSERS_PATH", "")
+		t.Setenv("NODE_PATH", "   ")
+		env := buildManagedEnvMap("/install", "/platform", "/kb-home", "/xdg", []int{4001, 4002}, "http://127.0.0.1:4001", "http://127.0.0.1:4002", nil, nil)
+		if _, ok := env["PLAYWRIGHT_BROWSERS_PATH"]; ok {
+			t.Errorf("expected empty PLAYWRIGHT_BROWSERS_PATH omitted, got %q", env["PLAYWRIGHT_BROWSERS_PATH"])
+		}
+		if _, ok := env["NODE_PATH"]; ok {
+			t.Errorf("expected whitespace NODE_PATH omitted, got %q", env["NODE_PATH"])
+		}
+	})
+}

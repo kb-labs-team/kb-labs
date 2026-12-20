@@ -61,6 +61,7 @@ type PlaywrightRunner func(ctx context.Context, cfg playwright.RunConfig) (*play
 // State holds shared runtime handles and isolation boundaries for primitive calls.
 type State struct {
 	WorkspaceRoot    string
+	AllowedRoots     []string
 	LogDir           string
 	BaseURL          string
 	Host             *host.Session
@@ -205,7 +206,7 @@ func RunCLI(ctx context.Context, p CLIParams, state *State) (*CLIResult, error) 
 	}
 	cwd := p.Cwd
 	if cwd != "" && state.WorkspaceRoot != "" {
-		resolved, err := ResolveSafePath(state.WorkspaceRoot, cwd)
+		resolved, err := ResolveSafePathWithAllowed(state.WorkspaceRoot, state.AllowedRoots, cwd)
 		if err != nil {
 			return nil, err
 		}
@@ -341,7 +342,7 @@ func RunPTY(ctx context.Context, p PTYParams, state *State) (any, error) {
 		}
 		dir := p.Dir
 		if dir != "" && state.WorkspaceRoot != "" {
-			resolved, err := ResolveSafePath(state.WorkspaceRoot, dir)
+			resolved, err := ResolveSafePathWithAllowed(state.WorkspaceRoot, state.AllowedRoots, dir)
 			if err != nil {
 				return nil, err
 			}
@@ -429,7 +430,7 @@ type PlaywrightParams struct {
 func RunPlaywright(ctx context.Context, p PlaywrightParams, state *State) (*playwright.ParsedReport, error) {
 	cwd := p.Cwd
 	if cwd != "" && state != nil && state.WorkspaceRoot != "" {
-		resolved, err := ResolveSafePath(state.WorkspaceRoot, cwd)
+		resolved, err := ResolveSafePathWithAllowed(state.WorkspaceRoot, state.AllowedRoots, cwd)
 		if err != nil {
 			return nil, err
 		}

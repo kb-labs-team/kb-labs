@@ -277,8 +277,22 @@ func (e *Executor) runPrimitiveStep(
 		}
 	}
 
+	execInput := resolvedInput
+	if primitive == "http" && st.Expect != nil && st.Expect.Status != nil && *st.Expect.Status != 0 {
+		_, hasAllowErr := resolvedInput["allowErrorHttp"]
+		_, hasExpected := resolvedInput["expectedStatus"]
+		if !hasAllowErr && !hasExpected {
+			copied := make(map[string]any, len(resolvedInput)+1)
+			for k, v := range resolvedInput {
+				copied[k] = v
+			}
+			copied["allowErrorHttp"] = true
+			execInput = copied
+		}
+	}
+
 	start := time.Now().UTC()
-	out, execErr := e.Primitives.Execute(stepCtx.Ctx, primitive, resolvedInput, effAuth)
+	out, execErr := e.Primitives.Execute(stepCtx.Ctx, primitive, execInput, effAuth)
 	end := time.Now().UTC()
 
 	// Record redacted invocation for claim logs and failure diag bundles.
