@@ -36,6 +36,7 @@ const TEST_BUILD_PREREQUISITES = new Map([
     '@kb-labs/adapters-state-broker',
     '@kb-labs/adapters-vibeproxy',
     '@kb-labs/commit',
+    '@kb-labs/release',
   ]],
 ]);
 const uniqueStrings = (value, label) => {

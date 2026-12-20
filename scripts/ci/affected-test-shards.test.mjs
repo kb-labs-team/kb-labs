@@ -33,6 +33,7 @@ test('host app integration tests build their adapter and Marketplace plugin fixt
     '@kb-labs/adapters-state-broker',
     '@kb-labs/adapters-vibeproxy',
     '@kb-labs/commit',
+    '@kb-labs/release',
   ]);
   assert.deepEqual(buildPrerequisitesForTestPackages(['@kb-labs/host-app', '@kb-labs/host-app']), [
     '@kb-labs/adapters-analytics-sqlite',
