@@ -156,7 +156,7 @@ export KB_JOURNEY_STUDIO_PLAYWRIGHT_CONFIG="$ROOT/e2e/journey/studio-playwright.
 export KB_JOURNEY_STUDIO_TEST_DIR="$ROOT/.journey/runner-inputs/studio-specs"
 export KB_CREATE_DOWNLOAD_BASE_URL=""
 
-if python3 - "$plan_file" <<'PY' | rg -q 'e2e/studio/'
+if python3 - "$plan_file" <<'PY' | grep -q 'e2e/studio/'
 import json, sys
 plan = json.load(open(sys.argv[1], encoding="utf-8"))
 print(" ".join(plan.get("stepSources", [])))

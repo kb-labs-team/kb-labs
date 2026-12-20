@@ -367,6 +367,9 @@ def stage_studio_playwright_specs(output_dir: Path | None = None) -> tuple[Path,
     if result.returncode:
         detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
         raise RuntimeError(f"Studio Playwright spec dependency bundle failed: {detail}")
+    # esbuild emits CommonJS (.spec.js); declare the module type so Node does not
+    # inherit "type": "module" from the repository root package.json on native runs.
+    (destination / "package.json").write_text('{"type":"commonjs"}\n', encoding="utf-8")
     return tuple(sorted(destination.rglob("*.spec.js")))
 
 
@@ -516,7 +519,17 @@ def case_catalog_root() -> Path:
 
 def installed_platform_resource(*parts: str) -> Path:
     """Return a contract shipped separately with the installed platform."""
-    return Path("/opt/kb-contracts").joinpath(*parts)
+    contracts_root = journey_value("KB_JOURNEY_CONTRACTS_ROOT")
+    if contracts_root:
+        return Path(contracts_root).joinpath(*parts)
+    default_root = Path("/opt/kb-contracts")
+    if default_root.exists():
+        return default_root.joinpath(*parts)
+    if parts and parts[0] == "ux-result":
+        return workspace_resource("core", "platform", "contracts", "ux-result", *parts[1:])
+    if parts == ("error-envelope.schema.json",):
+        return workspace_resource("core", "platform", "src", "error-envelope", "error-envelope.schema.json")
+    return default_root.joinpath(*parts)
 
 
 def _platform_layout() -> dict:
@@ -611,8 +624,13 @@ def installer_record_path(install_root: Path, record: str) -> Path:
     return installed_path(install_root, f"installerRecords.{record}")
 
 
+def _file_sha256(path: Path) -> bytes:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").digest()
+
+
 def snapshot_tree(root: Path) -> dict[str, tuple[str, bytes | str | None]]:
-    """Capture file content and links below root."""
+    """Capture file content digests and links below root."""
     snapshot = {}
     for path in root.rglob("*"):
         relative = str(path.relative_to(root))
@@ -621,12 +639,12 @@ def snapshot_tree(root: Path) -> dict[str, tuple[str, bytes | str | None]]:
         elif path.is_dir():
             snapshot[relative] = ("directory", None)
         elif path.is_file():
-            snapshot[relative] = ("file", path.read_bytes())
+            snapshot[relative] = ("file", _file_sha256(path))
     return snapshot
 
 
 def snapshot_state_tree(root: Path) -> dict[str, tuple[str, int, int, bytes | str | None]]:
-    """Capture shared state bytes and filesystem metadata below root."""
+    """Capture shared state digests and filesystem metadata below root."""
     snapshot = {}
     root_info = root.lstat()
     snapshot["."] = ("directory", root_info.st_mode, root_info.st_mtime_ns, None)
@@ -638,7 +656,7 @@ def snapshot_state_tree(root: Path) -> dict[str, tuple[str, int, int, bytes | st
         elif path.is_dir():
             snapshot[relative] = ("directory", info.st_mode, info.st_mtime_ns, None)
         elif path.is_file():
-            snapshot[relative] = ("file", info.st_mode, info.st_mtime_ns, path.read_bytes())
+            snapshot[relative] = ("file", info.st_mode, info.st_mtime_ns, _file_sha256(path))
     return snapshot
 
 
