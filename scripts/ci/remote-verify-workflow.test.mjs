@@ -252,7 +252,7 @@ test('remote verification reuses the existing lockfile, Go module, and kb-devkit
   assert.match(reusableSteps.find((step) => step.name === 'Emit bundle metrics').run, /steps\.devkit-cas\.outputs\.store-path/);
 });
 
-test('trusted master cache seed is manual, master-only, and builds through the shared CAS', () => {
+test('trusted master cache seed is master-only, builds through shared CAS, and allows only remote CAS secrets', () => {
   const workflow = readYaml('.github/workflows/devkit-cas-seed.yml');
   const seed = workflow.jobs.seed;
   const steps = seed.steps;
@@ -260,15 +260,28 @@ test('trusted master cache seed is manual, master-only, and builds through the s
   const build = steps.find((step) => step.name === 'Build default master tasks into the CAS');
 
   assert.ok(Object.hasOwn(workflow.on, 'workflow_dispatch'));
+  assert.deepEqual(workflow.on.push.branches, ['master']);
   assert.equal(seed.if, "github.ref == 'refs/heads/master'");
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   assert.ok(steps.indexOf(cas) < steps.indexOf(build));
   assert.equal(cas.uses, './.github/actions/devkit-cas');
   assert.equal(cas.with.namespace, 'trusted-master-build-only-v1');
-  assert.equal(cas.with.mode, 'read-write');
+  assert.equal(cas.with.mode, "${{ inputs.cold_remote_seed == true && 'off' || 'read-write' }}");
   assert.equal(build.env.DEVKIT_CAS_STORE_PATH, '${{ steps.devkit-cas.outputs.store-path }}');
   assert.match(build.run, /kb-devkit" run build --json/);
-  assert.doesNotMatch(JSON.stringify(workflow), /\$\{\{\s*secrets\./);
+  const allowedSecrets = new Set([
+    'KB_DEVKIT_REMOTE_CACHE_ENDPOINT',
+    'KB_DEVKIT_REMOTE_CACHE_BUCKET',
+    'KB_DEVKIT_REMOTE_CACHE_REGION',
+    'KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY',
+    'KB_DEVKIT_REMOTE_CACHE_SECRET_KEY',
+  ]);
+  const secretRefs = [...JSON.stringify(workflow).matchAll(/\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}/g)].map((m) => m[1]);
+  for (const name of secretRefs) {
+    assert.ok(allowedSecrets.has(name), `unexpected secret reference in devkit-cas-seed.yml: ${name}`);
+  }
+  const otherSteps = steps.filter((step) => step !== build);
+  assert.doesNotMatch(JSON.stringify(otherSteps), /\$\{\{\s*secrets\./);
   const toolchain = steps.find((step) => step.uses === 'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020');
   const go = steps.find((step) => step.uses === 'actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e');
   assert.equal(toolchain.with['node-version'], 24);

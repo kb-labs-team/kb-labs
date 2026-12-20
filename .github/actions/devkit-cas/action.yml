@@ -51,11 +51,11 @@ runs:
         esac
         [[ "$CACHE_NAMESPACE" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "invalid DevKit CAS namespace" >&2; exit 2; }
         if [[ "$CACHE_NAMESPACE" == trusted-master-build-only-v1 ]]; then
-          [[ "$WORKFLOW_REF" == refs/heads/master && "$WORKFLOW_EVENT" == workflow_dispatch && "$WORKFLOW_NAME" == "Seed DevKit CAS from trusted master" ]] || {
-          echo "trusted build-only CAS writes are restricted to the manual master seed workflow" >&2
+          [[ "$WORKFLOW_REF" == refs/heads/master && ( "$WORKFLOW_EVENT" == workflow_dispatch || "$WORKFLOW_EVENT" == push ) && "$WORKFLOW_NAME" == "Seed DevKit CAS from trusted master" ]] || {
+            echo "trusted build-only CAS writes are restricted to the master seed workflow" >&2
             exit 2
           }
-          [[ "$CACHE_MODE" == read-write ]] || { echo "trusted-master CAS seed must be read-write" >&2; exit 2; }
+          [[ "$CACHE_MODE" == read-write || "$CACHE_MODE" == off ]] || { echo "trusted-master CAS seed must be read-write or off" >&2; exit 2; }
         elif [[ "$WORKFLOW_REF" == refs/heads/master && "$CACHE_MODE" != off ]]; then
           echo "master jobs must use the trusted seed namespace or disable DevKit CAS" >&2
           exit 2
