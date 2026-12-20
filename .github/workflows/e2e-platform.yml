@@ -8,6 +8,17 @@ on:
         type: string
         required: false
         default: ''
+    secrets:
+      KB_DEVKIT_REMOTE_CACHE_ENDPOINT:
+        required: false
+      KB_DEVKIT_REMOTE_CACHE_BUCKET:
+        required: false
+      KB_DEVKIT_REMOTE_CACHE_REGION:
+        required: false
+      KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY:
+        required: false
+      KB_DEVKIT_REMOTE_CACHE_SECRET_KEY:
+        required: false
   workflow_run:
     workflows: [Release Binaries]
     types: [completed]
@@ -52,6 +63,12 @@ jobs:
       # PR callers opt into the fast, addressable CAS. Main, scheduled, and
       # release-triggered runs are authoritative cold builds.
       cache-mode: ${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}
+    secrets:
+      KB_DEVKIT_REMOTE_CACHE_ENDPOINT: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ENDPOINT }}
+      KB_DEVKIT_REMOTE_CACHE_BUCKET: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_BUCKET }}
+      KB_DEVKIT_REMOTE_CACHE_REGION: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_REGION }}
+      KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY }}
+      KB_DEVKIT_REMOTE_CACHE_SECRET_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_SECRET_KEY }}
     permissions:
       contents: read
 
