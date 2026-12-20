@@ -400,15 +400,94 @@ func (a *primitivesAdapter) execCLI(ctx context.Context, params map[string]any) 
 	out, convErr := toOutputMap(res)
 	if out != nil {
 		if stdout, ok := out["stdout"].(string); ok {
-			if projectID := extractProjectIDFromJSON(stdout); projectID != "" {
-				out["projectId"] = projectID
-			}
+			exportJSONScalars(out, stdout)
 		}
 	}
 	if err != nil {
 		return out, err
 	}
 	return out, convErr
+}
+
+// reservedOutputKeys protects canonical primitive output fields and envelope
+// metadata from being overwritten when scalar JSON fields are promoted.
+var reservedOutputKeys = map[string]bool{
+	"stdout":        true,
+	"stderr":        true,
+	"exitCode":      true,
+	"record":        true,
+	"status":        true,
+	"statusCode":    true,
+	"body":          true,
+	"headers":       true,
+	"method":        true,
+	"url":           true,
+	"json":          true,
+	"errorEnvelope": true,
+	"durationMs":    true,
+	"jsonrpc":       true,
+	"result":        true,
+	"error":         true,
+	"ok":            true,
+}
+
+func isScalarJSONValue(v any) bool {
+	switch v.(type) {
+	case string, bool, float64, float32, int, int64, uint64, json.Number:
+		return true
+	default:
+		return false
+	}
+}
+
+// exportJSONScalars parses raw as a JSON object and promotes scalar fields from
+// the top level and nested `data` object into out without overwriting existing
+// or reserved output keys. Nested `project.id`/`data.project.id` and
+// `error.correlationId` fallbacks are also preserved.
+func exportJSONScalars(out map[string]any, raw string) {
+	if out == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") {
+		return
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &doc); err != nil {
+		return
+	}
+	exportMapScalars(out, doc)
+}
+
+func exportMapScalars(out map[string]any, doc map[string]any) {
+	if out == nil || doc == nil {
+		return
+	}
+	setIfAllowed := func(k string, v any) {
+		if k == "" || reservedOutputKeys[k] || !isScalarJSONValue(v) {
+			return
+		}
+		if _, exists := out[k]; exists {
+			return
+		}
+		out[k] = v
+	}
+	for k, v := range doc {
+		setIfAllowed(k, v)
+	}
+	if data, ok := doc["data"].(map[string]any); ok {
+		for k, v := range data {
+			setIfAllowed(k, v)
+		}
+	}
+	if projectID := extractProjectIDFromDoc(doc); projectID != "" {
+		setIfAllowed("projectId", projectID)
+	}
+	if errObj, ok := doc["error"].(map[string]any); ok {
+		if cid, ok := errObj["correlationId"].(string); ok && strings.TrimSpace(cid) != "" {
+			setIfAllowed("correlationId", strings.TrimSpace(cid))
+		}
+	}
 }
 
 // extractProjectIDFromJSON pulls `project.id` or `data.project.id` from a CLI
@@ -423,6 +502,10 @@ func extractProjectIDFromJSON(raw string) string {
 	if err := json.Unmarshal([]byte(trimmed), &doc); err != nil {
 		return ""
 	}
+	return extractProjectIDFromDoc(doc)
+}
+
+func extractProjectIDFromDoc(doc map[string]any) string {
 	if proj, ok := doc["project"].(map[string]any); ok {
 		if id, ok := proj["id"].(string); ok && strings.TrimSpace(id) != "" {
 			return strings.TrimSpace(id)
@@ -465,6 +548,11 @@ func (a *primitivesAdapter) execHTTPOrMCP(ctx context.Context, name string, para
 			if code, hasCode := out["statusCode"]; hasCode {
 				out["status"] = code
 			}
+		}
+		if body, ok := out["body"].(string); ok {
+			exportJSONScalars(out, body)
+		} else if resultMap, ok := out["result"].(map[string]any); ok {
+			exportMapScalars(out, resultMap)
 		}
 	}
 	if err != nil {

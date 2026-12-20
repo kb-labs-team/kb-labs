@@ -346,6 +346,15 @@ func (e *Executor) runPrimitiveStep(
 			copied["allowErrorHttp"] = true
 			execInput = copied
 		}
+	} else if primitive == "cli" && st.Expect != nil && st.Expect.ExitCode != nil {
+		if _, hasAllowNonZero := resolvedInput["allowNonZero"]; !hasAllowNonZero {
+			copied := make(map[string]any, len(resolvedInput)+1)
+			for k, v := range resolvedInput {
+				copied[k] = v
+			}
+			copied["allowNonZero"] = true
+			execInput = copied
+		}
 	}
 
 	start := time.Now().UTC()

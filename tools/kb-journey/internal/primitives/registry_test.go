@@ -308,3 +308,60 @@ func TestResolveSafePathWithAllowed(t *testing.T) {
 		}
 	}
 }
+
+func TestCLIPerStepEnvUnsetAndAllowNonZero(t *testing.T) {
+	root := t.TempDir()
+	hostSess, err := host.NewSession(host.Config{
+		InstallRoot: root,
+		Env: map[string]string{
+			"KB_PROJECT_ID": "proj-session",
+			"SESSION_FLAG":  "original",
+		},
+	})
+	if err != nil {
+		t.Fatalf("host.NewSession: %v", err)
+	}
+	state := &State{
+		WorkspaceRoot: root,
+		Host:          hostSess,
+		Env:           map[string]string{"SESSION_FLAG": "original"},
+	}
+
+	raw, err := Dispatch(context.Background(), NameCLI, map[string]any{
+		"command":      "/bin/sh",
+		"args":         []string{"-c", "printf 'FLAG=%s|PROJ=%s' \"$SESSION_FLAG\" \"${KB_PROJECT_ID-UNSET}\"; exit 3"},
+		"env":          map[string]any{"SESSION_FLAG": "override"},
+		"unsetEnv":     []any{"KB_PROJECT_ID"},
+		"allowNonZero": true,
+	}, state)
+	if err != nil {
+		t.Fatalf("expected cli dispatch with allowNonZero=true to succeed, got: %v", err)
+	}
+	res := raw.(*CLIResult)
+	if res.ExitCode != 3 {
+		t.Fatalf("expected exitCode 3, got %d", res.ExitCode)
+	}
+	if res.Stdout != "FLAG=override|PROJ=UNSET" {
+		t.Fatalf("unexpected stdout: %q", res.Stdout)
+	}
+
+	// Verify session env was not mutated by the previous step.
+	verifyRaw, err := Dispatch(context.Background(), NameCLI, map[string]any{
+		"command": "/bin/sh",
+		"args":    []string{"-c", "printf 'FLAG=%s|PROJ=%s' \"$SESSION_FLAG\" \"${KB_PROJECT_ID-UNSET}\""},
+	}, state)
+	if err != nil {
+		t.Fatalf("verify cli dispatch: %v", err)
+	}
+	if got := verifyRaw.(*CLIResult).Stdout; got != "FLAG=original|PROJ=proj-session" {
+		t.Fatalf("session env mutated after per-step overrides: got %q", got)
+	}
+
+	// Without allowNonZero, non-zero exit returns an error.
+	if _, err := Dispatch(context.Background(), NameCLI, map[string]any{
+		"command": "/bin/sh",
+		"args":    []string{"-c", "exit 3"},
+	}, state); err == nil {
+		t.Fatal("expected error for non-zero exit without allowNonZero")
+	}
+}

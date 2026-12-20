@@ -608,3 +608,235 @@ scenarios:
 		t.Fatalf("raw secret leaked into case-run.json")
 	}
 }
+
+func TestPrimitivesAdapterCLINonZeroExpectExitCodeAndEnv(t *testing.T) {
+	installRoot := t.TempDir()
+	wsRoot := t.TempDir()
+	helper := filepath.Join(wsRoot, "emit-json")
+	script := `#!/bin/sh
+printf '{"ok":false,"error":{"code":"KB_PLUGIN_COMMAND_FAILED","correlationId":"corr-cli-42"},"envVal":"%s","unsetVal":"%s"}\n' "${CUSTOM_VAR-NONE}" "${SESSION_DROP-UNSET}"
+exit "${FORCE_EXIT:-1}"
+`
+	if err := os.WriteFile(helper, []byte(script), 0o755); err != nil {
+		t.Fatalf("write helper script: %v", err)
+	}
+
+	specYAML := `schema: kb.journey-spec/v1
+name: cli-nonzero-and-env
+scenarios:
+  - id: expect-nonzero-pass
+    name: Non-zero exit passes when expect.exitCode matches and exports correlationId
+    cases:
+      - S-270.3
+    steps:
+      - id: fail-cmd
+        name: Run helper exiting 1
+        cli:
+          command: "` + helper + `"
+          env:
+            CUSTOM_VAR: per-step
+          unsetEnv:
+            - SESSION_DROP
+        expect:
+          exitCode: 1
+          jsonPath:
+            ok: false
+            error.code: KB_PLUGIN_COMMAND_FAILED
+            envVal: per-step
+            unsetVal: UNSET
+      - id: check-corr
+        name: Consume extracted correlationId in follow-up CLI call
+        cli:
+          command: echo
+          args:
+            - "${{ steps.fail-cmd.out.correlationId }}"
+        expect:
+          exitCode: 0
+          contains:
+            - corr-cli-42
+`
+	sp, loaded, err := spec.ParseAndValidateSpec("cli-nonzero.journey.yaml", []byte(specYAML), "", nil)
+	if err != nil {
+		t.Fatalf("ParseAndValidateSpec: %v", err)
+	}
+	res, err := executeLoadedSpec(context.Background(), sp, loaded, "", nil, specExecOptions{
+		InstallRoot:   installRoot,
+		WorkspaceRoot: wsRoot,
+		RunID:         "cli-nonzero-pass",
+		Env:           map[string]string{"SESSION_DROP": "should-be-dropped"},
+		ReportDir:     t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("executeLoadedSpec: %v", err)
+	}
+	if !res.Passed {
+		t.Fatalf("expected pass, got report=%+v", res.Report)
+	}
+
+	// Verify mismatch fails cleanly via expect.exitCode assertion.
+	mismatchYAML := `schema: kb.journey-spec/v1
+name: cli-nonzero-mismatch
+scenarios:
+  - id: expect-nonzero-mismatch
+    name: Mismatched exit code fails assertion
+    cases:
+      - S-270.3
+    steps:
+      - id: fail-cmd
+        name: Run helper exiting 1 expecting 2
+        cli:
+          command: "` + helper + `"
+        expect:
+          exitCode: 2
+`
+	sp2, loaded2, err := spec.ParseAndValidateSpec("cli-mismatch.journey.yaml", []byte(mismatchYAML), "", nil)
+	if err != nil {
+		t.Fatalf("ParseAndValidateSpec mismatch: %v", err)
+	}
+	res2, err := executeLoadedSpec(context.Background(), sp2, loaded2, "", nil, specExecOptions{
+		InstallRoot:   installRoot,
+		WorkspaceRoot: wsRoot,
+		RunID:         "cli-nonzero-mismatch",
+		ReportDir:     t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("executeLoadedSpec mismatch: %v", err)
+	}
+	if res2.Passed {
+		t.Fatalf("expected failure on exitCode mismatch")
+	}
+	if !strings.Contains(res2.Report.Steps[0].Message, "expect.exitCode=2 failed: got 1") {
+		t.Fatalf("expected expect.exitCode mismatch message, got: %s", res2.Report.Steps[0].Message)
+	}
+}
+
+func TestPrimitivesAdapterExportsJSONScalars(t *testing.T) {
+	wsRoot := t.TempDir()
+	cliHelper := filepath.Join(wsRoot, "cli-json")
+	cliScript := `#!/bin/sh
+printf '{"ok":false,"stdout":"fake","stderr":"fake","exitCode":99,"status":500,"topField":"top-val","data":{"runId":"run_123","executionId":"exec_456","topField":"data-loses","project":{"id":"proj_789"},"nested":{"skip":true}}}'
+`
+	if err := os.WriteFile(cliHelper, []byte(cliScript), 0o755); err != nil {
+		t.Fatalf("write cli-json helper: %v", err)
+	}
+
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/auth/register":
+				return &http.Response{
+					StatusCode: http.StatusCreated,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"ok":true,"status":"pending","body":"fake","clientId":"cid_1","clientSecret":"csec_2","data":{"userId":"usr_3","activationUrl":"https://example.test/verify/abc","machineToken":"mt_4","accessToken":"at_5","refreshToken":"rt_6","nestedList":["a"]}}`)),
+				}, nil
+			case "/mcp":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"jsonrpc":"2.0","id":77,"result":{"id":"should-not-overwrite","runId":"mcp_run_1","status":"inner-status","data":{"activationUrl":"https://mcp.test/go"}}}`)),
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":"not found"}`)),
+				}, nil
+			}
+		}),
+	}
+
+	adapter, err := newPrimitivesAdapter(primitivesAdapterConfig{
+		InstallRoot:   t.TempDir(),
+		WorkspaceRoot: wsRoot,
+		BaseURL:       "http://journey.local",
+		HTTPClient:    client,
+	})
+	if err != nil {
+		t.Fatalf("newPrimitivesAdapter: %v", err)
+	}
+	defer func() { _ = adapter.Close() }()
+
+	// CLI scalar extraction + reserved key preservation.
+	cliOut, err := adapter.Execute(context.Background(), "cli", map[string]any{
+		"command": cliHelper,
+	}, nil)
+	if err != nil {
+		t.Fatalf("cli execute: %v", err)
+	}
+	if cliOut["topField"] != "top-val" {
+		t.Errorf("expected top-level topField=top-val, got %#v", cliOut["topField"])
+	}
+	if cliOut["runId"] != "run_123" || cliOut["executionId"] != "exec_456" || cliOut["projectId"] != "proj_789" {
+		t.Errorf("missing extracted CLI scalars: runId=%#v executionId=%#v projectId=%#v", cliOut["runId"], cliOut["executionId"], cliOut["projectId"])
+	}
+	if _, hasNested := cliOut["nested"]; hasNested {
+		t.Errorf("expected non-scalar nested object not exported, got %#v", cliOut["nested"])
+	}
+	if _, hasOk := cliOut["ok"]; hasOk {
+		t.Errorf("reserved key ok should not be exported onto CLI output: %#v", cliOut["ok"])
+	}
+	if _, hasStatus := cliOut["status"]; hasStatus {
+		t.Errorf("reserved key status should not be exported onto CLI output: %#v", cliOut["status"])
+	}
+	if cliOut["stdout"] == "fake" || cliOut["stderr"] == "fake" {
+		t.Errorf("reserved stdout/stderr overwritten: stdout=%#v stderr=%#v", cliOut["stdout"], cliOut["stderr"])
+	}
+	if gotExit := cliOut["exitCode"]; gotExit != float64(0) && gotExit != 0 {
+		t.Errorf("reserved exitCode overwritten: %#v", gotExit)
+	}
+
+	// HTTP scalar extraction + reserved key preservation.
+	httpOut, err := adapter.Execute(context.Background(), "http", map[string]any{
+		"method": "POST",
+		"url":    "/auth/register",
+	}, nil)
+	if err != nil {
+		t.Fatalf("http execute: %v", err)
+	}
+	for k, want := range map[string]any{
+		"clientId":      "cid_1",
+		"userId":        "usr_3",
+		"activationUrl": "https://example.test/verify/abc",
+	} {
+		if httpOut[k] != want {
+			t.Errorf("httpOut[%q] = %#v, want %#v", k, httpOut[k], want)
+		}
+	}
+	// DoHTTP redacts secret-named JSON fields in HTTPResult.Body before the adapter sees it;
+	// verify those keys are still promoted from the redacted body without leaking raw values.
+	for _, redactedKey := range []string{"clientSecret", "machineToken", "accessToken", "refreshToken"} {
+		if httpOut[redactedKey] != "[REDACTED]" {
+			t.Errorf("httpOut[%q] = %#v, want \"[REDACTED]\" (DoHTTP redaction boundary)", redactedKey, httpOut[redactedKey])
+		}
+	}
+	if gotStatus := httpOut["status"]; gotStatus != float64(201) && gotStatus != 201 {
+		t.Errorf("reserved HTTP status overwritten: %#v", gotStatus)
+	}
+	if httpOut["body"] == "fake" {
+		t.Errorf("reserved HTTP body overwritten")
+	}
+	if _, hasOk := httpOut["ok"]; hasOk {
+		t.Errorf("reserved key ok should not be exported onto HTTP output: %#v", httpOut["ok"])
+	}
+	if _, hasList := httpOut["nestedList"]; hasList {
+		t.Errorf("expected non-scalar nestedList not exported, got %#v", httpOut["nestedList"])
+	}
+
+	// MCP scalar extraction from result without overwriting reserved id/status.
+	mcpOut, err := adapter.Execute(context.Background(), "mcp", map[string]any{
+		"url":    "/mcp",
+		"method": "tools/call",
+	}, nil)
+	if err != nil {
+		t.Fatalf("mcp execute: %v", err)
+	}
+	if mcpOut["runId"] != "mcp_run_1" || mcpOut["activationUrl"] != "https://mcp.test/go" {
+		t.Errorf("missing extracted MCP scalars: runId=%#v activationUrl=%#v", mcpOut["runId"], mcpOut["activationUrl"])
+	}
+	if gotID := mcpOut["id"]; gotID != float64(77) && gotID != 77 {
+		t.Errorf("reserved MCP id overwritten: %#v", gotID)
+	}
+	if gotStatus := mcpOut["status"]; gotStatus != float64(200) && gotStatus != 200 {
+		t.Errorf("reserved MCP status overwritten: %#v", gotStatus)
+	}
+}

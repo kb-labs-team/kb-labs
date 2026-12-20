@@ -185,10 +185,13 @@ func (s *State) resolveAuthSession(ctx context.Context, role auth.Role, mode aut
 // CLIParams defines an argv-based CLI invocation routed through internal/host.
 // Shell strings are never supported.
 type CLIParams struct {
-	ClaimID string   `json:"claimId,omitempty"`
-	Cwd     string   `json:"cwd,omitempty"`
-	Command string   `json:"command"`
-	Args    []string `json:"args,omitempty"`
+	ClaimID      string            `json:"claimId,omitempty"`
+	Cwd          string            `json:"cwd,omitempty"`
+	Command      string            `json:"command"`
+	Args         []string          `json:"args,omitempty"`
+	Env          map[string]string `json:"env,omitempty"`
+	UnsetEnv     []string          `json:"unsetEnv,omitempty"`
+	AllowNonZero bool              `json:"allowNonZero,omitempty"`
 }
 
 // CLIResult holds the redacted outcome of a CLI invocation.
@@ -215,16 +218,33 @@ func RunCLI(ctx context.Context, p CLIParams, state *State) (*CLIResult, error) 
 		}
 		cwd = resolved
 	}
-	res, err := state.Host.Exec(ctx, p.ClaimID, cwd, p.Command, p.Args...)
+	res, err := state.Host.ExecWithOptions(ctx, host.ExecOptions{
+		ClaimID:      p.ClaimID,
+		Cwd:          cwd,
+		Env:          p.Env,
+		UnsetEnv:     p.UnsetEnv,
+		AllowNonZero: p.AllowNonZero,
+	}, p.Command, p.Args...)
+	redactEnv := state.env()
+	if len(p.Env) > 0 {
+		merged := make(map[string]string, len(redactEnv)+len(p.Env))
+		for k, v := range redactEnv {
+			merged[k] = v
+		}
+		for k, v := range p.Env {
+			merged[k] = v
+		}
+		redactEnv = merged
+	}
 	secrets := state.allSecrets()
 	out := &CLIResult{
 		ExitCode: res.ExitCode,
-		Stdout:   diag.RedactText(res.Stdout, state.env(), secrets...),
-		Stderr:   diag.RedactText(res.Stderr, state.env(), secrets...),
+		Stdout:   diag.RedactText(res.Stdout, redactEnv, secrets...),
+		Stderr:   diag.RedactText(res.Stderr, redactEnv, secrets...),
 		Record:   res.Record,
 	}
 	if err != nil {
-		return out, fmt.Errorf("cli %q failed (exit %d): %s", p.Command, res.ExitCode, diag.RedactText(err.Error(), state.env(), secrets...))
+		return out, fmt.Errorf("cli %q failed (exit %d): %s", p.Command, res.ExitCode, diag.RedactText(err.Error(), redactEnv, secrets...))
 	}
 	return out, nil
 }
