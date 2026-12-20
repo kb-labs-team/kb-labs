@@ -310,11 +310,19 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 	if err != nil {
 		return RunResult{}, fmt.Errorf("cache init: %w", err)
 	}
-	objects, err := cache.NewLocalStore(sharedRoot)
+	localObjects, err := cache.NewLocalStore(sharedRoot)
 	if err != nil {
 		return RunResult{}, fmt.Errorf("cache init: %w", err)
 	}
+	var objects cache.ObjectStore = localObjects
 	manifests := cache.NewManifestStore(sharedRoot)
+	if remoteCfg := cache.RemoteConfigFromEnv(); remoteCfg.Enabled() {
+		if remote, remoteErr := cache.NewS3Backend(remoteCfg); remoteErr == nil {
+			objects = cache.NewTieredObjectStore(localObjects, remote, remoteCfg.WriteThrough())
+			manifests.SetRemote(remote, remoteCfg.WriteThrough())
+		}
+		// Fail-open: never break local builds if remote cache configuration is invalid.
+	}
 	states := cache.NewStateStore(cacheRoot)
 	globalInputDigest, ownedInputDigests, dependencyDigests, err := workspaceInputDigests(ws)
 	if err != nil {
