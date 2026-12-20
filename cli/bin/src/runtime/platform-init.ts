@@ -29,7 +29,32 @@ import { missingCliResultWriter, type CliResultWriter } from './result-serialize
 
 const CLI_LIFECYCLE_HOOK_ID = "cli-runtime";
 const LOG_SERVICE = "platform-init";
+const CLI_DEFAULT_WORKER_POOL = { min: 1, max: 1 } as const;
 let lifecycleHooksRegistered = false;
+
+/**
+ * Default one-shot CLI invocations to a single worker so cold local commands
+ * avoid the pool's sequential `min: 2` worker spawn and teardown overhead.
+ * Explicit pool sizing (`min` or `max`) is preserved untouched.
+ */
+function withCliWorkerPoolDefaults(
+  platformConfig: LoadPlatformConfigResult['platformConfig'],
+): LoadPlatformConfigResult['platformConfig'] {
+  const existingPool = platformConfig.execution?.workerPool;
+  if (existingPool?.min !== undefined || existingPool?.max !== undefined) {
+    return platformConfig;
+  }
+  return {
+    ...platformConfig,
+    execution: {
+      ...platformConfig.execution,
+      workerPool: {
+        ...existingPool,
+        ...CLI_DEFAULT_WORKER_POOL,
+      },
+    },
+  };
+}
 
 function lifecycleLogger() {
   return createContextLogger(platform.logger, {
@@ -139,8 +164,9 @@ export async function initializePlatform(
   ensureLifecycleHooksRegistered();
   const workspaceDevelopment = isWorkspaceDevelopmentMode(loadResult);
   const workspaceRoot = workspaceDevelopment ? platformRoot : undefined;
+  const effectivePlatformConfig = withCliWorkerPoolDefaults(platformConfig);
   const platformInstance = await initPlatform(
-      platformConfig,
+      effectivePlatformConfig,
       adapterProjectRoot,
       createCLIUIProvider(options.resultWriter ?? missingCliResultWriter),
       platformRoot !== adapterProjectRoot ? platformRoot : undefined,

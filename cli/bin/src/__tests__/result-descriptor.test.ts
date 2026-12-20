@@ -326,7 +326,7 @@ describe('CLI result descriptor boundary', () => {
 
   // case: S-203.1
   it('does not pass the CLI result descriptor to an isolated plugin handler', async () => {
-    fixture = await createCliFixture('local', 'subprocess');
+    fixture = await createCliFixture('local', 'worker-pool');
     const result = await runCli(fixture, ['stdout', 'fixture', 'descriptor', '--json'], {}, true);
 
     expect(result.status, result.stderr || result.stdout).toBe(0);
@@ -340,7 +340,7 @@ describe('CLI result descriptor boundary', () => {
 
 async function createCliFixture(
   accessMode: 'local' | 'secured',
-  executionMode?: 'in-process' | 'subprocess' | 'worker-pool',
+  executionMode?: 'in-process' | 'worker-pool',
 ): Promise<CliFixture> {
   const root = await mkdtemp(path.join(os.tmpdir(), 'kb-cli-result-fd-'));
   const home = path.join(root, 'home');

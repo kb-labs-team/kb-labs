@@ -324,8 +324,11 @@ export interface BackendOptions {
    * Execution mode.
    * - 'auto': Detect based on environment (default)
    * - 'in-process': Always use InProcessBackend (same process, no isolation)
-   * - 'subprocess': Always use SubprocessBackend (single subprocess, process isolation)
    * - 'worker-pool': Always use WorkerPoolBackend (pool of workers, production-ready)
+   *
+   * Note: 'subprocess' is temporarily retained in the upstream
+   * ResolvedExecutionMode type until core-contracts removes it, and is
+   * rejected at runtime by createExecutionBackend().
    */
   mode?: 'auto' | Exclude<ResolvedExecutionMode, 'container'>;
 
@@ -356,7 +359,7 @@ export interface BackendOptions {
 
   /**
    * Platform transport factory for cross-process adapter calls.
-   * Determines how plugin handlers in worker/subprocess access platform services.
+   * Determines how plugin handlers in workers access platform services.
    *
    * Default: IPC transport (ChildIPCServer via Node.js fork channel).
    * Custom: pass your own factory for unix-socket, gateway-ws, etc.
@@ -422,8 +425,8 @@ export interface WarmupPolicy {
  * from the isolated execution environment back to the parent process.
  *
  * Built-in implementations:
- * - `ipc`: Uses Node.js fork IPC channel (ChildIPCServer). Default for worker-pool.
- * - `unix-socket`: Uses Unix domain socket (UnixSocketServer). Default for subprocess.
+ * - `ipc`: Uses Node.js fork IPC channel (ChildIPCServer).
+ * - `unix-socket`: Uses Unix domain socket (UnixSocketServer). Default for worker-pool.
  *
  * Custom: implement this interface and pass via BackendOptions.platformTransport.
  */
@@ -437,7 +440,7 @@ export interface PlatformTransportFactory {
 
   /**
    * Create server-side handler for a child process.
-   * Called once per worker/subprocess spawn.
+   * Called once per worker spawn.
    *
    * @param platform - Real platform adapters to dispatch calls to
    * @param child - Child process reference (for IPC-based transports)

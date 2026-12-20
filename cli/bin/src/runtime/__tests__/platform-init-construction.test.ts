@@ -82,7 +82,10 @@ describe("CLI adapter construction", () => {
 
     expect(mocks.initPlatform).toHaveBeenCalledTimes(1);
     expect(mocks.initPlatform).toHaveBeenCalledWith(
-      config.platformConfig,
+      {
+        ...config.platformConfig,
+        execution: { workerPool: { min: 1, max: 1 } },
+      },
       projectRoot,
       expect.any(Function),
       "/installed/platform",
@@ -98,7 +101,13 @@ describe("CLI adapter construction", () => {
     mocks.initPlatform.mockResolvedValue(mocks.platform);
     await initializePlatform(config);
     expect(mocks.initPlatform).toHaveBeenCalledWith(
-      config.platformConfig, config.projectRoot, expect.any(Function), config.platformRoot,
+      {
+        ...config.platformConfig,
+        execution: { workerPool: { min: 1, max: 1 } },
+      },
+      config.projectRoot,
+      expect.any(Function),
+      config.platformRoot,
       expect.objectContaining({ workspaceDevelopment: true, workspaceRoot: config.platformRoot }),
     );
   });
@@ -120,7 +129,10 @@ describe("CLI adapter construction", () => {
     const result = await initializePlatform(config);
 
     expect(mocks.initPlatform).toHaveBeenCalledWith(
-      config.platformConfig,
+      {
+        ...config.platformConfig,
+        execution: { workerPool: { min: 1, max: 1 } },
+      },
       "/installed/platform",
       expect.any(Function),
       undefined,
@@ -163,7 +175,13 @@ describe("CLI adapter construction", () => {
       await initializePlatform(config);
 
       expect(mocks.initPlatform).toHaveBeenCalledWith(
-        config.platformConfig,
+        {
+          ...config.platformConfig,
+          execution: {
+            ...config.platformConfig.execution,
+            workerPool: { min: 1, max: 1 },
+          },
+        },
         config.platformRoot,
         expect.any(Function),
         undefined,
@@ -198,5 +216,56 @@ describe("CLI adapter construction", () => {
     } finally {
       await rm(home, { recursive: true, force: true });
     }
+  });
+
+  it("fills one-shot CLI workerPool defaults without mutating input config", async () => {
+    const partialConfig = await projectConfig("/workspace/app");
+    partialConfig.platformConfig = {
+      adapters: { storage: "@kb-labs/adapters-fs" },
+      execution: {
+        mode: "worker-pool",
+        workerPool: { maxRequestsPerWorker: 250 },
+      },
+    };
+    mocks.initPlatform.mockResolvedValue(mocks.platform);
+
+    await initializePlatform(partialConfig);
+
+    expect(mocks.initPlatform).toHaveBeenLastCalledWith(
+      {
+        adapters: { storage: "@kb-labs/adapters-fs" },
+        execution: {
+          mode: "worker-pool",
+          workerPool: { maxRequestsPerWorker: 250, min: 1, max: 1 },
+        },
+      },
+      "/workspace/app",
+      expect.any(Function),
+      "/installed/platform",
+      expect.any(Object),
+    );
+    expect(partialConfig.platformConfig.execution?.workerPool).toEqual({ maxRequestsPerWorker: 250 });
+  });
+
+  it("preserves explicit CLI workerPool sizing", async () => {
+    const sizedConfig = await projectConfig("/workspace/app");
+    sizedConfig.platformConfig = {
+      adapters: { storage: "@kb-labs/adapters-fs" },
+      execution: {
+        mode: "worker-pool",
+        workerPool: { min: 3 },
+      },
+    };
+    mocks.initPlatform.mockResolvedValue(mocks.platform);
+
+    await initializePlatform(sizedConfig);
+
+    expect(mocks.initPlatform).toHaveBeenLastCalledWith(
+      sizedConfig.platformConfig,
+      "/workspace/app",
+      expect.any(Function),
+      "/installed/platform",
+      expect.any(Object),
+    );
   });
 });

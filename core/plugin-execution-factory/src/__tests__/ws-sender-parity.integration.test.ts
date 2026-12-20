@@ -7,7 +7,7 @@ import { createExecutionBackend, createNormalizedExecutionBackend } from '../fac
 import { WorkerPoolBackend } from '../backends/worker-pool/backend.js';
 import type { ExecutionBackend, ExecutionRequest } from '../types.js';
 
-const modes = ['in-process', 'subprocess', 'worker-pool'] as const;
+const modes = ['in-process', 'worker-pool'] as const;
 const connectionId = 'ws-fixture-connection';
 const closedConnectionId = 'ws-fixture-closed';
 
