@@ -3,11 +3,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	clikitcommand "github.com/kb-labs/clikit/command"
 	"github.com/kb-labs/clikit/diag"
@@ -83,6 +85,53 @@ func builtinSuites(installRoot string) map[string]*cases.Suite {
 	}
 }
 
+// PhaseTiming records structured wall-clock durations for each lifecycle phase
+// of a kb-journey run command.
+type PhaseTiming struct {
+	ProvisionMs   int64  `json:"provisionMs"`
+	BootMs        int64  `json:"bootMs"`
+	ExecuteMs     int64  `json:"executeMs"`
+	TeardownMs    int64  `json:"teardownMs"`
+	TotalMs       int64  `json:"totalMs"`
+	Mode          string `json:"mode,omitempty"`
+	PlatformRoot  string `json:"platformRoot,omitempty"`
+	ProvisionMode string `json:"provisionMode,omitempty"`
+	Ports         []int  `json:"ports,omitempty"`
+}
+
+func writeTimingJSON(path string, timing PhaseTiming) error {
+	data, err := json.MarshalIndent(timing, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal timing JSON: %w", err)
+	}
+	data = append(data, '\n')
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return fmt.Errorf("create timing output dir: %w", err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("create temp timing file: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
 func newRunCommand() *cobra.Command {
 	var (
 		suiteName          string
@@ -97,6 +146,9 @@ func newRunCommand() *cobra.Command {
 		runID              string
 		reportDir          string
 		installRoot        string
+		platformRoot       string
+		provisionFrom      string
+		timingOut          string
 		candidateID        string
 		configPath         string
 		playwrightJSONPath string
@@ -106,7 +158,26 @@ func newRunCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run",
 		Short: "Execute a Journey suite, declarative YAML spec, vertical shard, or convert a Playwright JSON report into kb.qa-case-run/v3",
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) (retErr error) {
+			totalStart := time.Now()
+			timing := PhaseTiming{Mode: mode}
+			var managed *host.ManagedHost
+			defer func() {
+				if managed != nil {
+					teardownStart := time.Now()
+					teardownCtx, cancel := context.WithTimeout(context.Background(), host.DefaultStopGrace+5*time.Second)
+					_ = managed.Close(teardownCtx)
+					cancel()
+					timing.TeardownMs = time.Since(teardownStart).Milliseconds()
+				}
+				timing.TotalMs = time.Since(totalStart).Milliseconds()
+				if strings.TrimSpace(timingOut) != "" {
+					if err := writeTimingJSON(timingOut, timing); err != nil && retErr == nil {
+						retErr = err
+					}
+				}
+			}()
+
 			if mode != "local" && mode != "secured" {
 				return diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Unsupported mode %q.", mode),
 					diag.WithHint("Pass --mode local or --mode secured."))
@@ -120,6 +191,65 @@ func newRunCommand() *cobra.Command {
 					return diag.New("KB_RUNTIME_INPUT_INVALID", "Specify --shards-file when using --shard.",
 						diag.WithHint("Pass --shards-file <path> pointing to shards.yaml."))
 				}
+			}
+
+			effectiveInstallRoot := strings.TrimSpace(installRoot)
+			trimmedPlatformRoot := strings.TrimSpace(platformRoot)
+			if effectiveInstallRoot != "" && trimmedPlatformRoot != "" && filepath.Clean(effectiveInstallRoot) != filepath.Clean(trimmedPlatformRoot) {
+				return diag.New("KB_RUNTIME_INPUT_INVALID",
+					fmt.Sprintf("Conflicting --install-root %q and --platform-root %q.", installRoot, platformRoot),
+					diag.WithHint("Specify only one of --platform-root or --install-root, or pass the same path to both."))
+			}
+			if effectiveInstallRoot == "" {
+				effectiveInstallRoot = trimmedPlatformRoot
+			}
+			timing.PlatformRoot = effectiveInstallRoot
+
+			var hostEnv map[string]string
+			effectiveBaseURL := strings.TrimSpace(baseURL)
+			if strings.TrimSpace(provisionFrom) != "" {
+				provisionStart := time.Now()
+				dossierDir := ""
+				if reportDir != "" {
+					dossierDir = filepath.Join(reportDir, "host-dossier")
+				}
+				ctx := cmd.Context()
+				if ctx == nil {
+					ctx = context.Background()
+				}
+				var err error
+				managed, err = host.ProvisionManagedHost(ctx, host.ManagedHostConfig{
+					SnapshotDir:  provisionFrom,
+					PlatformRoot: effectiveInstallRoot,
+					DossierDir:   dossierDir,
+				})
+				timing.ProvisionMs = time.Since(provisionStart).Milliseconds()
+				if err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to provision managed host from snapshot.")
+				}
+				effectiveInstallRoot = managed.PlatformRoot
+				hostEnv = managed.EnvMap()
+				timing.PlatformRoot = managed.PlatformRoot
+				timing.ProvisionMode = managed.ProvisionMode
+				timing.Ports = append([]int(nil), managed.Ports...)
+
+				if effectiveBaseURL == "" && managed.CanStart() {
+					bootStart := time.Now()
+					err = managed.Start(ctx)
+					timing.BootMs = time.Since(bootStart).Milliseconds()
+					if err != nil {
+						return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to boot managed host.")
+					}
+					effectiveBaseURL = managed.BaseURL
+				}
+			}
+
+			execStart := time.Now()
+			defer func() {
+				timing.ExecuteMs = time.Since(execStart).Milliseconds()
+			}()
+
+			if shardName != "" {
 				vars, err := parseSpecVars(specVars)
 				if err != nil {
 					return err
@@ -169,8 +299,9 @@ func newRunCommand() *cobra.Command {
 					}
 					res, runErr := executeLoadedSpec(cmd.Context(), entry.spec, entry.steps, stepsDir, vars, specExecOptions{
 						WorkspaceRoot: workspaceRoot,
-						BaseURL:       baseURL,
-						InstallRoot:   installRoot,
+						BaseURL:       effectiveBaseURL,
+						InstallRoot:   effectiveInstallRoot,
+						Env:           hostEnv,
 						RunID:         specRunID,
 						Mode:          mode,
 						CandidateID:   candidateID,
@@ -209,6 +340,7 @@ func newRunCommand() *cobra.Command {
 					"results": results,
 				})
 			}
+
 			if specPath != "" {
 				loadedSpec, loadedSteps, err := spec.LoadAndValidateSpec(specPath, stepsDir)
 				if err != nil {
@@ -220,8 +352,9 @@ func newRunCommand() *cobra.Command {
 				}
 				res, err := executeLoadedSpec(cmd.Context(), loadedSpec, loadedSteps, stepsDir, vars, specExecOptions{
 					WorkspaceRoot: workspaceRoot,
-					BaseURL:       baseURL,
-					InstallRoot:   installRoot,
+					BaseURL:       effectiveBaseURL,
+					InstallRoot:   effectiveInstallRoot,
+					Env:           hostEnv,
 					RunID:         runID,
 					Mode:          mode,
 					CandidateID:   candidateID,
@@ -262,15 +395,15 @@ func newRunCommand() *cobra.Command {
 				return result.Return(parsed.CaseRun)
 			}
 
-			suites := builtinSuites(installRoot)
+			suites := builtinSuites(effectiveInstallRoot)
 			suite, ok := suites[suiteName]
 			if !ok {
 				return diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Unknown suite %q.", suiteName),
 					diag.WithHint("Run `kb-journey list` to see available suites."))
 			}
 			var hostStateDir string
-			if installRoot != "" {
-				if sess, err := host.NewSession(host.Config{InstallRoot: installRoot}); err == nil {
+			if effectiveInstallRoot != "" {
+				if sess, err := host.NewSession(host.Config{InstallRoot: effectiveInstallRoot}); err == nil {
 					hostStateDir = sess.State().Dir
 				}
 			}
@@ -283,6 +416,7 @@ func newRunCommand() *cobra.Command {
 				HostStateDir:  hostStateDir,
 				ConfigPath:    configPath,
 				StopOnFailure: stopOnFailure,
+				Env:           hostEnv,
 			})
 			if err != nil {
 				return err
@@ -314,6 +448,9 @@ func newRunCommand() *cobra.Command {
 	cmd.Flags().StringVar(&runID, "run-id", "", "Explicit run identifier")
 	cmd.Flags().StringVar(&reportDir, "report-dir", "", "Output directory for reports, evidence, and diag bundles")
 	cmd.Flags().StringVar(&installRoot, "install-root", "", "Isolated platform installation root")
+	cmd.Flags().StringVar(&platformRoot, "platform-root", "", "Platform installation root (alias for --install-root, or destination root for --provision-from)")
+	cmd.Flags().StringVar(&provisionFrom, "provision-from", "", "Base installed platform snapshot directory to CoW-clone into an isolated temp root before running")
+	cmd.Flags().StringVar(&timingOut, "timing-out", "", "Optional path to write structured phase timing JSON (provisionMs, bootMs, executeMs, teardownMs, totalMs)")
 	cmd.Flags().StringVar(&candidateID, "candidate-id", "", "Verified candidate identifier")
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to platform config to redact into evidence")
 	cmd.Flags().StringVar(&playwrightJSONPath, "playwright-json", "", "Convert an existing Playwright JSON report instead of running a Go suite")
@@ -326,6 +463,7 @@ type specExecOptions struct {
 	WorkspaceRoot string
 	BaseURL       string
 	InstallRoot   string
+	Env           map[string]string
 	RunID         string
 	Mode          string
 	CandidateID   string
@@ -354,6 +492,7 @@ func executeLoadedSpec(ctx context.Context, loadedSpec *spec.JourneySpec, loaded
 		WorkspaceRoot: opts.WorkspaceRoot,
 		BaseURL:       opts.BaseURL,
 		InstallRoot:   opts.InstallRoot,
+		Env:           opts.Env,
 	})
 	if err != nil {
 		return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to initialize primitive runtime adapter.")
@@ -375,6 +514,7 @@ func executeLoadedSpec(ctx context.Context, loadedSpec *spec.JourneySpec, loaded
 			HostStateDir:  hostStateDir,
 			ConfigPath:    opts.ConfigPath,
 			StopOnFailure: opts.StopOnFailure,
+			Env:           opts.Env,
 		},
 	}
 	res, err := exec.RunSpec(ctx, loadedSpec, vars)
