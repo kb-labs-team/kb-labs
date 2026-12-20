@@ -1,0 +1,408 @@
+schema: kb.journey-spec/v1
+name: studio-agent-chat-experience
+description: Playwright-bridged Studio journeys covering navigation scope and personal settings (S-362), plugin contextual panels (S-363), and the full Agent Chat experience (S-364).
+cases:
+  - S-362.1
+  - S-362.2
+  - S-362.3
+  - S-362.4
+  - S-362.5
+  - S-362.6
+  - S-362.7
+  - S-362.8
+  - S-362.9
+  - S-362.10
+  - S-363.1
+  - S-363.2
+  - S-363.3
+  - S-363.4
+  - S-363.5
+  - S-363.6
+  - S-363.7
+  - S-363.8
+  - S-363.9
+  - S-364.1
+  - S-364.2
+  - S-364.3
+  - S-364.4
+  - S-364.5
+  - S-364.6
+  - S-364.7
+  - S-364.8
+  - S-364.9
+  - S-364.10
+  - S-364.11
+  - S-364.12
+  - S-364.13
+  - S-364.14
+  - S-364.15
+  - S-364.16
+  - S-364.17
+  - S-364.18
+  - S-364.19
+  - S-364.20
+  - S-364.21
+  - S-364.22
+  - S-364.23
+  - S-364.24
+  - S-364.25
+  - S-364.26
+  - S-364.27
+  - S-364.28
+  - S-364.29
+  - S-364.30
+  - S-364.31
+  - S-364.32
+  - S-364.33
+  - S-364.34
+  - S-364.35
+  - S-364.36
+  - S-364.37
+  - S-364.38
+  - S-364.39
+vars:
+  playwrightBin: playwright
+  studioE2ECwd: e2e/studio
+  fixtureConfig: playwright.marketplace-fixture.config.ts
+  baseUrl: "http://127.0.0.1:5050"
+  reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
+scenarios:
+  - id: studio-navigation-scope-and-settings
+    name: Verify Studio navigation scope, personal settings, Marketplace panel, and pinned destinations
+    cases:
+      - S-362.1
+      - S-362.2
+      - S-362.3
+      - S-362.4
+      - S-362.5
+      - S-362.6
+      - S-362.7
+      - S-362.8
+      - S-362.9
+      - S-362.10
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before running navigation scope specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: navigation-scope-spec
+        name: Run Playwright navigation scope, diagnostics, API explorer, sidebar, and rail history specs
+        cases:
+          - S-362.1
+          - S-362.2
+          - S-362.3
+          - S-362.4
+          - S-362.5
+          - S-362.6
+          - S-362.8
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/navigation-scope.spec.ts
+            - --grep
+            - '@S-362\.(1|2|3|4|5|6|8)\b'
+      - id: personal-settings-spec
+        name: Run Playwright personal settings appearance and persistence specs
+        cases:
+          - S-362.9
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/personal-settings.spec.ts
+            - --grep
+            - '@S-362\.9\b'
+      - id: marketplace-panel-spec
+        name: Run Playwright Marketplace panel catalog and project scoping spec
+        cases:
+          - S-362.7
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/marketplace.spec.ts
+            - --grep
+            - '@S-362\.7\b'
+      - id: marketplace-sidebar-fixture-spec
+        name: Run Playwright Marketplace fixture sidebar filters and recent packages spec
+        cases:
+          - S-362.7
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - "--config=${{ vars.fixtureConfig }}"
+            - fixture-cases/marketplace.spec.ts
+            - --grep
+            - '@S-362\.7\b'
+      - id: navigation-pins-fixture-spec
+        name: Run Playwright personal navigation pins fixture spec
+        cases:
+          - S-362.10
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - "--config=${{ vars.fixtureConfig }}"
+            - fixture-cases/navigation-pins.spec.ts
+            - --grep
+            - '@S-362\.10\b'
+
+  - id: studio-plugin-contextual-panels
+    name: Verify plugin contextual panels, permissions, history, remote retry, dynamic panel fallback, and attention badge
+    cases:
+      - S-363.1
+      - S-363.2
+      - S-363.3
+      - S-363.4
+      - S-363.5
+      - S-363.6
+      - S-363.7
+      - S-363.8
+      - S-363.9
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before running plugin contextual panel fixture specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: plugin-navigation-fixture-spec
+        name: Run Playwright plugin contextual navigation, permissions, availability, retry, and attention fixture specs
+        cases:
+          - S-363.1
+          - S-363.2
+          - S-363.3
+          - S-363.4
+          - S-363.5
+          - S-363.6
+          - S-363.7
+          - S-363.9
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - "--config=${{ vars.fixtureConfig }}"
+            - fixture-cases/plugin-navigation.spec.ts
+            - --grep
+            - '@S-363\.(1|2|3|4|5|6|7|9)\b'
+      - id: dynamic-panel-fixture-spec
+        name: Run Playwright dynamic panel failure fallback fixture spec
+        cases:
+          - S-363.8
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - "--config=${{ vars.fixtureConfig }}"
+            - fixture-cases/dynamic-panel.spec.ts
+            - --grep
+            - '@S-363\.8\b'
+
+  - id: studio-agent-chats
+    name: Verify Agent Chat conversations, streaming, evidence, tool activity, controls, and composer commands
+    cases:
+      - S-364.1
+      - S-364.2
+      - S-364.3
+      - S-364.4
+      - S-364.5
+      - S-364.6
+      - S-364.7
+      - S-364.8
+      - S-364.9
+      - S-364.10
+      - S-364.11
+      - S-364.12
+      - S-364.13
+      - S-364.14
+      - S-364.15
+      - S-364.16
+      - S-364.17
+      - S-364.18
+      - S-364.19
+      - S-364.20
+      - S-364.21
+      - S-364.22
+      - S-364.23
+      - S-364.24
+      - S-364.25
+      - S-364.26
+      - S-364.27
+      - S-364.28
+      - S-364.29
+      - S-364.30
+      - S-364.31
+      - S-364.32
+      - S-364.33
+      - S-364.34
+      - S-364.35
+      - S-364.36
+      - S-364.37
+      - S-364.38
+      - S-364.39
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before running Agent Chat specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: agent-chats-spec
+        name: Run Playwright Agent Chat selection, organization, diffs, isolation, layout, attachments, and disclosures specs
+        cases:
+          - S-364.1
+          - S-364.2
+          - S-364.3
+          - S-364.4
+          - S-364.5
+          - S-364.6
+          - S-364.7
+          - S-364.8
+          - S-364.9
+          - S-364.10
+          - S-364.11
+          - S-364.12
+          - S-364.13
+          - S-364.14
+          - S-364.15
+          - S-364.16
+          - S-364.17
+          - S-364.28
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/agent-chats.spec.ts
+            - --grep
+            - '@S-364\.(1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|28)\b'
+      - id: agent-streaming-spec
+        name: Run Playwright Agent Chat streaming, reconnect, refusal, Bash failure, Unicode, and MCP activity specs
+        cases:
+          - S-364.18
+          - S-364.19
+          - S-364.21
+          - S-364.22
+          - S-364.23
+          - S-364.24
+          - S-364.25
+          - S-364.27
+          - S-364.31
+          - S-364.32
+          - S-364.34
+          - S-364.38
+          - S-364.39
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/agent-streaming.spec.ts
+            - --grep
+            - '@S-364\.(18|19|21|22|23|24|25|27|31|32|34|38|39)\b'
+      - id: agent-conversation-evidence-spec
+        name: Run Playwright Agent Chat ordinary answer and project evidence spec
+        cases:
+          - S-364.20
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/agent-conversation-evidence.spec.ts
+            - --grep
+            - '@S-364\.20\b'
+      - id: agent-follow-spec
+        name: Run Playwright Agent Chat stream auto-follow spec
+        cases:
+          - S-364.26
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/agent-follow.spec.ts
+            - --grep
+            - '@S-364\.26\b'
+      - id: agent-parallel-tools-spec
+        name: Run Playwright Agent Chat parallel search persistence spec
+        cases:
+          - S-364.29
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/agent-parallel-tools.spec.ts
+            - --grep
+            - '@S-364\.29\b'
+      - id: agent-grep-pattern-spec
+        name: Run Playwright Agent Chat grep alternatives and literal leading dash spec
+        cases:
+          - S-364.30
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/agent-grep-pattern.spec.ts
+            - --grep
+            - '@S-364\.30\b'
+      - id: agent-controls-spec
+        name: Run Playwright Agent Chat running composer correction and queue spec
+        cases:
+          - S-364.33
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/agent-controls.spec.ts
+            - --grep
+            - '@S-364\.33\b'
+      - id: agent-composer-commands-spec
+        name: Run Playwright Agent Chat slash commands, aliases, compaction, and responsive composer specs
+        cases:
+          - S-364.35
+          - S-364.36
+          - S-364.37
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/agent-composer-commands.spec.ts
+            - --grep
+            - '@S-364\.(35|36|37)\b'

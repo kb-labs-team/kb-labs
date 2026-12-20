@@ -69,6 +69,14 @@ When a future test or agent needs branching, polling loops, dynamic retries, fau
 2. **Escalate to Go** — implement the scenario as a typed Go suite using `internal/cases.Suite` and existing Go primitives.
 3. Keep declarative YAML specs strictly linear, auditable, and boring.
 
+## Contract-Derived Fixtures Only
+
+Tests must generate **regenerable, contract-derived fixtures** at runtime via `internal/fixtures` — never commit hand-maintained static JSON snapshots or hardcoded KB Labs version strings/layout paths that rot on version bumps.
+
+- Load live versions and layout paths via `fixtures.LoadContracts(repoRoot)` (reads `tools/kb-create/v2/contracts/platform-layout.json`, `cli/bin/package.json`, and `core/platform/package.json` if present).
+- Materialize fresh disposable fixtures into `t.TempDir()` using `WriteForeignRepo`, `WritePluginFixture`, `WriteProjectsRegistry`, and `WriteReleaseIndexFixture` (sealed via `catalog.Seal`).
+- Use `fixtures.StripVolatileFields` when comparing runtime outputs so assertions stay **100% strict** on every contract and behavioral field without failing on timestamps, PIDs, correlation/request IDs, or durations.
+
 ## CLI Usage
 
 ```bash

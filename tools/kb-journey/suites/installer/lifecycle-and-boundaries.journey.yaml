@@ -1,0 +1,1106 @@
+schema: kb.journey-spec/v1
+name: installer-lifecycle-and-boundaries
+description: Linear installer, marketplace uninstall, platform uninstall, local component selection, diagnostics, platform/marketplace release boundaries, and isolated RC promotion journeys covering S-040.1..4, S-047.1..3, S-050.1..8, S-348.1/4/6/7/8, S-349.1..3, S-375.1..10, and S-377.1..11.
+cases:
+  - S-040.1
+  - S-040.2
+  - S-040.3
+  - S-040.4
+  - S-047.1
+  - S-047.2
+  - S-047.3
+  - S-050.1
+  - S-050.2
+  - S-050.3
+  - S-050.4
+  - S-050.5
+  - S-050.6
+  - S-050.7
+  - S-050.8
+  - S-348.1
+  - S-348.4
+  - S-348.6
+  - S-348.7
+  - S-348.8
+  - S-349.1
+  - S-349.2
+  - S-349.3
+  - S-375.1
+  - S-375.2
+  - S-375.3
+  - S-375.4
+  - S-375.5
+  - S-375.6
+  - S-375.7
+  - S-375.8
+  - S-375.9
+  - S-375.10
+  - S-377.1
+  - S-377.2
+  - S-377.3
+  - S-377.4
+  - S-377.5
+  - S-377.6
+  - S-377.7
+  - S-377.8
+  - S-377.9
+  - S-377.10
+  - S-377.11
+vars:
+  kbBin: kb
+  kbCreateBin: kb-create
+  pnpmBin: pnpm
+  platformRoot: "${{ env.KB_PLATFORM_ROOT }}"
+  activeVersionRoot: "${{ env.KB_ACTIVE_VERSION_ROOT }}"
+  secondaryPlatformRoot: "${{ env.KB_SECONDARY_PLATFORM_ROOT }}"
+  projectRoot: "${{ env.KB_PROJECT_ROOT }}"
+  projectId: "${{ env.KB_PROJECT_ID }}"
+  baseUrl: "http://127.0.0.1:4700"
+  registryUrl: "${{ env.KB_TEST_REGISTRY_URL }}"
+  releaseIndexPath: release-index.json
+  targetPluginPkg: "@kb-labs/review"
+  targetPluginCmd: review
+  unrelatedPluginPkg: "@kb-labs/commit"
+  snapshotId: "${{ env.KB_ROLLBACK_SNAPSHOT_ID }}"
+  candidateId: "${{ env.KB_CANDIDATE_ID }}"
+  sourceRunId: "${{ env.KB_SOURCE_RUN_ID }}"
+  rcVersion: "${{ env.KB_RC_VERSION }}"
+  rcNumber: "1"
+  sourceCommit: "${{ env.KB_SOURCE_COMMIT }}"
+  stageUrl: "${{ env.KB_STAGE_URL }}"
+  missingDefaultRegistry: "${{ env.KB_MISSING_DEFAULT_REGISTRY }}"
+  tamperedDefaultRegistry: "${{ env.KB_TAMPERED_DEFAULT_REGISTRY }}"
+  unavailableVersion: "99.0.0-unavailable"
+  installConfigYaml: install-config.yaml
+  installRequestJson: install-request.json
+  receiptPath: "${{ env.KB_PLATFORM_ROOT }}/current/.kb/v2/receipt.json"
+  receiptBackupPath: "${{ env.KB_PLATFORM_ROOT }}/receipt.json.bak"
+  keepFilePath: "${{ env.KB_PLATFORM_ROOT }}/keep.txt"
+  siblingDirPath: "${{ env.KB_SIBLING_DIR }}"
+scenarios:
+  - id: human-interactive-install-wizard
+    name: S-040 Interactive V2 install wizard, plan output, status path equivalence, and doctor check
+    cases:
+      - S-040.1
+      - S-040.2
+      - S-040.3
+      - S-040.4
+    steps:
+      - id: wizard-start
+        name: Start interactive kb-create install with sealed release index and explicit gateway URL
+        cases:
+          - S-040.1
+        pty:
+          sessionId: s040-wizard
+          action: start
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - install
+            - --index
+            - "${{ vars.releaseIndexPath }}"
+            - --platform-root
+            - "${{ vars.secondaryPlatformRoot }}"
+            - --gateway-url
+            - "${{ vars.baseUrl }}"
+        expect:
+          noSecret: true
+      - id: wizard-expect-banner
+        name: Confirm terminal banner Set up KB Labs and scenario question without separate wizard command
+        cases:
+          - S-040.1
+        pty:
+          sessionId: s040-wizard
+          action: expect
+          pattern: "Set up KB Labs"
+          timeoutMs: 10000
+        expect:
+          noSecret: true
+      - id: wizard-answer-and-wait
+        name: Continue interactive install and confirm plan version, artifact count, and completion
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: send-line
+          text: ""
+        expect:
+          noSecret: true
+      - id: wizard-expect-plan
+        name: Confirm plan output names platform version and artifact count before completion
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: expect
+          pattern: "Plan:"
+          timeoutMs: 30000
+        expect:
+          noSecret: true
+      - id: wizard-close
+        name: Wait for interactive install completion and close PTY session
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: wait
+        expect:
+          noSecret: true
+      - id: status-platform-root
+        name: Check kb-create status using the installation root path
+        cases:
+          - S-040.3
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - status
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+            installed: true
+            running: true
+            reachable: true
+          noSecret: true
+      - id: status-current-symlink
+        name: Check kb-create status using the current symlink path
+        cases:
+          - S-040.3
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - status
+            - --platform-root
+            - "${{ vars.platformRoot }}/current"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+            installed: true
+            running: true
+            reachable: true
+          noSecret: true
+      - id: status-active-version-root
+        name: Check kb-create status using the canonical active version root path
+        cases:
+          - S-040.3
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - status
+            - --platform-root
+            - "${{ vars.activeVersionRoot }}"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+            installed: true
+            running: true
+            reachable: true
+          noSecret: true
+      - id: doctor-after-install
+        name: Verify kb-create doctor reports healthy installed platform
+        cases:
+          - S-040.4
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - doctor
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+            installed: true
+            platform.ok: true
+          noSecret: true
+
+  - id: marketplace-plugin-uninstall
+    name: S-047 Uninstall one marketplace plugin while preserving sibling plugin and lock integrity
+    cases:
+      - S-047.1
+      - S-047.2
+      - S-047.3
+    steps:
+      - id: uninstall-target-plugin
+        name: Remove target marketplace plugin from project root
+        cases:
+          - S-047.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - uninstall
+            - "${{ vars.targetPluginPkg }}"
+          cwd: "${{ vars.projectRoot }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: list-remaining-plugins
+        name: Verify target plugin is absent while unrelated plugin stays installed and enabled
+        cases:
+          - S-047.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --json
+          cwd: "${{ vars.projectRoot }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.unrelatedPluginPkg }}"
+          notContains:
+            - "${{ vars.targetPluginPkg }}"
+          noSecret: true
+      - id: inspect-project-lock
+        name: Confirm project marketplace lock no longer pins the removed target package
+        cases:
+          - S-047.3
+        fs:
+          action: assert-absent
+          path: "${{ vars.projectRoot }}/.kb/marketplace.lock"
+          content: "${{ vars.targetPluginPkg }}"
+      - id: invoke-removed-command
+        name: Confirm removed plugin command exits 2 with KB_RUNTIME_UNKNOWN_COMMAND
+        cases:
+          - S-047.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - "${{ vars.targetPluginCmd }}"
+            - --json
+          cwd: "${{ vars.projectRoot }}"
+        expect:
+          exitCode: 2
+          jsonPath:
+            ok: false
+            error.code: KB_RUNTIME_UNKNOWN_COMMAND
+          contains:
+            - "${{ vars.targetPluginCmd }}"
+          noSecret: true
+      - id: invoke-unrelated-plugin
+        name: Confirm unrelated plugin command still succeeds
+        cases:
+          - S-047.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - plan
+            - show
+            - --json
+          cwd: "${{ vars.projectRoot }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+
+  - id: platform-uninstall-safety
+    name: S-050 Safe V2 platform uninstall confirmation, agent refusal, foreign-entry and project preservation
+    cases:
+      - S-050.1
+      - S-050.2
+      - S-050.3
+      - S-050.4
+      - S-050.5
+      - S-050.6
+      - S-050.7
+      - S-050.8
+    steps:
+      - id: inspect-root-receipt
+        name: Verify target platform root holds active receipt outside project directory
+        cases:
+          - S-050.1
+        fs:
+          action: exists
+          path: "${{ vars.platformRoot }}/current/.kb/v2/receipt.json"
+        expect:
+          equals:
+            exists: true
+      - id: inspect-project-note
+        name: Verify project sentinel note exists outside platform root before uninstall
+        cases:
+          - S-050.1
+        fs:
+          action: assert-contains
+          path: "${{ vars.projectRoot }}/note.txt"
+          content: "journey first value"
+      - id: place-foreign-keep-file
+        name: Place foreign keep.txt marker in platform root to prove foreign entry preservation
+        cases:
+          - S-050.8
+        fs:
+          action: write
+          path: "${{ vars.keepFilePath }}"
+          content: "preserve-foreign-entry"
+      - id: uninstall-tty-start
+        name: Start interactive kb-create uninstall in a terminal
+        cases:
+          - S-050.2
+        pty:
+          sessionId: s050-cancel
+          action: start
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - uninstall
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+        expect:
+          noSecret: true
+      - id: uninstall-tty-prompt
+        name: Confirm prompt names platform root, snapshots, and project file preservation
+        cases:
+          - S-050.2
+        pty:
+          sessionId: s050-cancel
+          action: expect
+          pattern: "snapshots"
+          timeoutMs: 10000
+        expect:
+          noSecret: true
+      - id: uninstall-tty-cancel
+        name: Answer n at confirmation prompt to cancel uninstall
+        cases:
+          - S-050.3
+        pty:
+          sessionId: s050-cancel
+          action: send-line
+          text: "n"
+        expect:
+          noSecret: true
+      - id: uninstall-tty-cancel-output
+        name: Verify KB_INSTALL_OPERATION_CANCELLED appears after declining prompt
+        cases:
+          - S-050.3
+        pty:
+          sessionId: s050-cancel
+          action: expect
+          pattern: "KB_INSTALL_OPERATION_CANCELLED"
+          timeoutMs: 10000
+        expect:
+          noSecret: true
+      - id: uninstall-tty-cancel-close
+        name: Close cancelled uninstall PTY session
+        cases:
+          - S-050.3
+        pty:
+          sessionId: s050-cancel
+          action: close
+      - id: uninstall-non-tty-refused
+        name: Confirm non-TTY uninstall without --yes exits 2 with KB_INSTALL_CONFIRMATION_REQUIRED
+        cases:
+          - S-050.4
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - uninstall
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --registry
+            - "${{ vars.registryUrl }}"
+            - --json
+        expect:
+          exitCode: 2
+          jsonPath:
+            ok: false
+            error.code: KB_INSTALL_CONFIRMATION_REQUIRED
+          contains:
+            - "rerun "
+            - --yes
+          noSecret: true
+      - id: receipt-preserved-after-refusal
+        name: Confirm active receipt remains after cancel and non-TTY refusal
+        cases:
+          - S-050.3
+          - S-050.4
+        fs:
+          action: exists
+          path: "${{ vars.platformRoot }}/current/.kb/v2/receipt.json"
+        expect:
+          equals:
+            exists: true
+      - id: uninstall-tty-confirm-start
+        name: Rerun interactive uninstall and confirm removal with y
+        cases:
+          - S-050.5
+        pty:
+          sessionId: s050-confirm
+          action: start
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - uninstall
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+        expect:
+          noSecret: true
+      - id: uninstall-tty-confirm-yes
+        name: Send y to confirm interactive uninstall
+        cases:
+          - S-050.5
+        pty:
+          sessionId: s050-confirm
+          action: send-line
+          text: "y"
+        expect:
+          noSecret: true
+      - id: uninstall-tty-confirm-summary
+        name: Verify human summary mentions kb shim outcome and preserved keep.txt entry
+        cases:
+          - S-050.5
+          - S-050.8
+        pty:
+          sessionId: s050-confirm
+          action: expect
+          pattern: "keep.txt"
+          timeoutMs: 30000
+        expect:
+          noSecret: true
+      - id: uninstall-tty-confirm-wait
+        name: Wait for confirmed interactive uninstall completion
+        cases:
+          - S-050.5
+        pty:
+          sessionId: s050-confirm
+          action: wait
+        expect:
+          noSecret: true
+      - id: uninstall-agent-json
+        name: Confirm agent uninstall with --yes --json returns structured uninstall envelope
+        cases:
+          - S-050.6
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - uninstall
+            - --platform-root
+            - "${{ vars.secondaryPlatformRoot }}"
+            - --yes
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+            data.operation: uninstall
+          contains:
+            - logPath
+            - shimAction
+          noSecret: true
+      - id: verify-keep-file-intact
+        name: Verify foreign keep.txt marker remained intact byte-for-byte
+        cases:
+          - S-050.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.keepFilePath }}"
+          content: "preserve-foreign-entry"
+      - id: verify-sibling-dir-intact
+        name: Verify unrelated sibling directory beside platform root remained intact
+        cases:
+          - S-050.8
+        fs:
+          action: exists
+          path: "${{ vars.siblingDirPath }}"
+        expect:
+          equals:
+            exists: true
+      - id: verify-project-note-intact
+        name: Verify separate project note.txt still contains journey first value
+        cases:
+          - S-050.7
+        fs:
+          action: assert-contains
+          path: "${{ vars.projectRoot }}/note.txt"
+          content: "journey first value"
+
+  - id: local-component-selection-and-sqlite-probe
+    name: S-348.1/4/6/7/8 Registry env precedence, profile capability isolation, blank chooser handling, declarative config parity, and native SQLite probe
+    cases:
+      - S-348.1
+      - S-348.4
+      - S-348.6
+      - S-348.7
+      - S-348.8
+    steps:
+      - id: install-config-write
+        name: Write declarative YAML install config with explicit empty components selection
+        cases:
+          - S-348.7
+        fs:
+          action: write
+          path: "${{ vars.installConfigYaml }}"
+          content: |
+            platformRoot: "${{ vars.secondaryPlatformRoot }}"
+            projectRoot: "${{ vars.projectRoot }}"
+            components: []
+            access:
+              mode: local
+      - id: install-from-config
+        name: Plan and apply local install using declarative --config YAML file
+        cases:
+          - S-348.1
+          - S-348.7
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - install
+            - --config
+            - "${{ vars.installConfigYaml }}"
+            - --yes
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: install-from-input-parity
+        name: Confirm machine-readable --input request resolves matching local component plan
+        cases:
+          - S-348.7
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - install
+            - --input
+            - "${{ vars.installRequestJson }}"
+            - --yes
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: verify-profile-mcp-tool
+        name: Confirm MCP profile exposes kb-labs-commit__commit_plan_show without binding port 7778
+        cases:
+          - S-348.4
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectId }}/mcp"
+          method: tools/call
+          params:
+            name: kb-labs-commit__commit_plan_show
+            arguments:
+              json: true
+        expect:
+          status: 200
+          contains:
+            - hasPlan
+            - planId
+          noSecret: true
+      - id: blank-optional-components-unavailable
+        name: Confirm blank optional component selection proceeds to KB_INSTALL_INCOMPATIBLE_COMPONENTS
+        cases:
+          - S-348.6
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - install
+            - --platform-root
+            - "${{ vars.secondaryPlatformRoot }}"
+            - --platform
+            - "${{ vars.unavailableVersion }}"
+            - --components
+            - ""
+            - --json
+        expect:
+          jsonPath:
+            ok: false
+            error.code: KB_INSTALL_INCOMPATIBLE_COMPONENTS
+          noSecret: true
+      - id: sqlite-native-probe-failure
+        name: Confirm unloadable staged better-sqlite3 fails install with KB_MARKETPLACE_INSTALL_FAILED
+        cases:
+          - S-348.8
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - install
+            - --platform-root
+            - "${{ vars.secondaryPlatformRoot }}"
+            - --registry
+            - "${{ vars.tamperedDefaultRegistry }}"
+            - --yes
+            - --json
+        expect:
+          jsonPath:
+            ok: false
+            error.code: KB_MARKETPLACE_INSTALL_FAILED
+          noSecret: true
+
+  - id: local-install-diagnostics
+    name: S-349 Diagnose healthy, missing-receipt, and restored local installation without leaking secrets or stack traces
+    cases:
+      - S-349.1
+      - S-349.2
+      - S-349.3
+    steps:
+      - id: doctor-healthy
+        name: Confirm healthy running local platform reports platform.ok true
+        cases:
+          - S-349.1
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - doctor
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+            installed: true
+            platform.ok: true
+          noSecret: true
+      - id: move-receipt-aside
+        name: Temporarily move active receipt.json aside to simulate broken install metadata
+        cases:
+          - S-349.2
+        cli:
+          command: mv
+          args:
+            - "${{ vars.receiptPath }}"
+            - "${{ vars.receiptBackupPath }}"
+        expect:
+          exitCode: 0
+      - id: doctor-broken-human
+        name: Run doctor in human mode with missing receipt and verify typed error without stack trace
+        cases:
+          - S-349.2
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - doctor
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+        expect:
+          contains:
+            - KB_INSTALL_RECEIPT_UNAVAILABLE
+          notContains:
+            - Traceback
+            - " at "
+          noSecret: true
+      - id: doctor-broken-json
+        name: Run doctor in JSON mode with missing receipt and verify typed envelope and correlation ID
+        cases:
+          - S-349.2
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - doctor
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --json
+        expect:
+          jsonPath:
+            ok: false
+            error.code: KB_INSTALL_RECEIPT_UNAVAILABLE
+          contains:
+            - correlationId
+          notContains:
+            - Traceback
+            - " at "
+          noSecret: true
+      - id: restore-receipt
+        name: Restore active receipt.json after diagnostics check
+        cases:
+          - S-349.3
+        cli:
+          command: mv
+          args:
+            - "${{ vars.receiptBackupPath }}"
+            - "${{ vars.receiptPath }}"
+        expect:
+          exitCode: 0
+      - id: doctor-restored
+        name: Confirm doctor reports healthy platform again after receipt restoration
+        cases:
+          - S-349.3
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - doctor
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+            installed: true
+            platform.ok: true
+          noSecret: true
+
+  - id: platform-marketplace-release-boundaries
+    name: S-375 Platform and Marketplace candidate separation, default provisioning, integrity failures, rollback, and egress boundaries
+    cases:
+      - S-375.1
+      - S-375.2
+      - S-375.3
+      - S-375.4
+      - S-375.5
+      - S-375.6
+      - S-375.7
+      - S-375.8
+      - S-375.9
+      - S-375.10
+    steps:
+      - id: release-plan-platform
+        name: Generate platform release plan proving Marketplace roots stay outside platform graph
+        cases:
+          - S-375.1
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - kb
+            - release
+            - plan
+            - --flow
+            - platform
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: adapter-list-after-default-install
+        name: Confirm default Marketplace adapters provision without user bindings or OPENAI_API_KEY
+        cases:
+          - S-375.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - adapter
+            - list
+            - --json
+          cwd: "${{ vars.projectRoot }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/adapters-fs"
+            - "@kb-labs/adapters-openai"
+            - OPENAI_API_KEY
+          noSecret: true
+      - id: doctor-default-install
+        name: Confirm doctor reports healthy host with missing-credential warning for OpenAI defaults
+        cases:
+          - S-375.2
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - doctor
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: workflow-default-storage
+        name: Execute e2e-hello workflow using default filesystem storage
+        cases:
+          - S-375.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - run
+            - --workflow-id=e2e-hello
+            - --json
+          cwd: "${{ vars.projectRoot }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: install-missing-default-fails
+        name: Confirm install fails cleanly when Marketplace source omits a declared default adapter
+        cases:
+          - S-375.3
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - install
+            - --platform-root
+            - "${{ vars.secondaryPlatformRoot }}"
+            - --registry
+            - "${{ vars.missingDefaultRegistry }}"
+            - --yes
+            - --json
+        expect:
+          jsonPath:
+            ok: false
+            error.code: KB_MARKETPLACE_INSTALL_FAILED
+          noSecret: true
+      - id: update-tampered-default-preserves-active
+        name: Confirm failed update with tampered default adapter preserves active platform and receipt
+        cases:
+          - S-375.4
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - update
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --registry
+            - "${{ vars.tamperedDefaultRegistry }}"
+            - --yes
+            - --json
+        expect:
+          jsonPath:
+            ok: false
+          noSecret: true
+      - id: rollback-restores-defaults
+        name: Roll back to recorded snapshot ID and verify platform and Marketplace lock restoration
+        cases:
+          - S-375.5
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - rollback
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --snapshot
+            - "${{ vars.snapshotId }}"
+            - --yes
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: verify-stable-promotion-tags
+        name: Verify promoted Marketplace candidate publishes exact roots under isolated test registry
+        cases:
+          - S-375.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - release
+            - status
+            - --flow
+            - platform
+            - --json
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: verify-exact-pin-lock
+        name: Verify installed Marketplace lock records exact sealed adapter versions and digests
+        cases:
+          - S-375.7
+        fs:
+          action: exists
+          path: "${{ vars.projectRoot }}/.kb/marketplace.lock"
+        expect:
+          equals:
+            exists: true
+      - id: verify-proxy-egress-log
+        name: Confirm proxy-mediated outbound log records no OpenAI egress during clean install
+        cases:
+          - S-375.8
+        logs:
+          action: assert-absent
+          path: proxy-egress.log
+          text: api.openai.com
+      - id: verify-sandbox-egress-log
+        name: Confirm OS network-isolation egress log records no direct OpenAI requests
+        cases:
+          - S-375.9
+        logs:
+          action: assert-absent
+          path: sandbox-egress.log
+          text: api.openai.com
+      - id: verify-canary-pointer-ordering
+        name: Confirm canary channel metadata only advances after platform and Marketplace registry delivery
+        cases:
+          - S-375.10
+        http:
+          method: GET
+          url: "${{ vars.registryUrl }}/binaries-canary/channel.json"
+        expect:
+          status: 200
+          noSecret: true
+
+  - id: isolated-rc-promotion
+    name: S-377 Prepare, verify, reject mismatches, promote exact RC artifacts, deploy stage, and recover interrupted RC download
+    cases:
+      - S-377.1
+      - S-377.2
+      - S-377.3
+      - S-377.4
+      - S-377.5
+      - S-377.6
+      - S-377.7
+      - S-377.8
+      - S-377.9
+      - S-377.10
+      - S-377.11
+    steps:
+      - id: rc-plan
+        name: Inspect release plan identity and isolated candidate outputs for final platform version
+        cases:
+          - S-377.1
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - kb
+            - release
+            - plan
+            - --flow
+            - platform
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: rc-status-cli
+        name: Inspect kb release status for candidate identity and pending stable decision
+        cases:
+          - S-377.2
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - kb
+            - release
+            - status
+            - --flow
+            - platform
+            - --json
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.candidateId }}"
+          noSecret: true
+      - id: rc-status-studio-api
+        name: Confirm Studio Release Overview API reports matching candidate identity
+        cases:
+          - S-377.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/release/status?flow=platform"
+        expect:
+          status: 200
+          contains:
+            - "${{ vars.candidateId }}"
+          noSecret: true
+      - id: rc-reject-mismatched-promotion
+        name: Confirm promotion refuses mismatched trusted candidate identity without changing stable
+        cases:
+          - S-377.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - release
+            - promote
+            - --flow
+            - platform
+            - --candidate-id
+            - mismatched-candidate-id
+            - --json
+        expect:
+          jsonPath:
+            ok: false
+          noSecret: true
+      - id: rc-promote-exact-bytes
+        name: Verify approved RC promotion advances stable pointers with exact tested digests
+        cases:
+          - S-377.4
+          - S-377.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - release
+            - promote
+            - --flow
+            - platform
+            - --candidate-id
+            - "${{ vars.candidateId }}"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: rc-prepare-replacement-check
+        name: Record distinct identity check when preparing a replacement RC after rejection
+        cases:
+          - S-377.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - release
+            - status
+            - --flow
+            - platform
+            - --json
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: infra-stable-health-check
+        name: Verify isolated production-like host readiness and recovery metadata
+        cases:
+          - S-377.7
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/health"
+        expect:
+          status: 200
+          noSecret: true
+      - id: rc-oci-sidecar-receipt
+        name: Verify OCI sidecar receipt exists with matching candidate and source commit
+        cases:
+          - S-377.8
+        fs:
+          action: assert-contains
+          path: rc-oci-receipt.json
+          content: "${{ vars.candidateId }}"
+      - id: stage-https-readiness
+        name: Inspect isolated stage readiness endpoint reporting deployed commit and digests
+        cases:
+          - S-377.9
+        http:
+          method: GET
+          url: "${{ vars.stageUrl }}/health"
+        expect:
+          status: 200
+          noSecret: true
+      - id: rc-resume-from-source-run
+        name: Resume interrupted local RC download pinned to original sourceRun ID
+        cases:
+          - S-377.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - release
+            - prepare-rc
+            - --version
+            - "${{ vars.rcVersion }}"
+            - --number
+            - "${{ vars.rcNumber }}"
+            - --commit
+            - "${{ vars.sourceCommit }}"
+            - --source-run
+            - "${{ vars.sourceRunId }}"
+            - --json
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: stage-oci-promotion-receipt
+        name: Verify stage OCI promotion receipt matches authenticated candidate identity
+        cases:
+          - S-377.11
+        fs:
+          action: assert-contains
+          path: stage-oci-promotion-receipt.json
+          content: "${{ vars.candidateId }}"

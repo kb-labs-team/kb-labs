@@ -1,0 +1,140 @@
+schema: kb.journey-spec/v1
+name: studio-visual-and-navigation
+description: Playwright-bridged Studio journeys covering the shared visual system across themes (S-352) and Studio Activity center and control interactions (S-354.1..5, S-354.7..8, S-358.1, S-358.3, S-358.4). Non-UI Activity protocol/CLI/MCP/retention subcases (S-353, S-354.6, S-355, S-356, S-357, S-358.2, S-358.5, S-358.6) are intentionally excluded pending Go suite coverage.
+cases:
+  - S-352.1
+  - S-352.2
+  - S-352.3
+  - S-352.4
+  - S-352.5
+  - S-352.6
+  - S-352.7
+  - S-352.8
+  - S-352.9
+  - S-354.1
+  - S-354.2
+  - S-354.3
+  - S-354.4
+  - S-354.5
+  - S-354.7
+  - S-354.8
+  - S-358.1
+  - S-358.3
+  - S-358.4
+vars:
+  playwrightBin: playwright
+  studioE2ECwd: e2e/studio
+  baseUrl: "http://127.0.0.1:5050"
+  reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
+scenarios:
+  - id: studio-visual-system-controls
+    name: Verify shared Studio controls, themes, tabs, dialogs, and workflow collections
+    cases:
+      - S-352.1
+      - S-352.2
+      - S-352.3
+      - S-352.4
+      - S-352.5
+      - S-352.6
+      - S-352.7
+      - S-352.8
+      - S-352.9
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before running visual system specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: visual-system-spec
+        name: Run Playwright visual system specs for Marketplace, Dashboard, Add Project, and Run Workflow dialog
+        cases:
+          - S-352.1
+          - S-352.2
+          - S-352.4
+          - S-352.5
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/visual-system.spec.ts
+            - --grep
+            - '@S-352\.(1|2|4|5)\b'
+      - id: commit-tabs-spec
+        name: Run Playwright Commit tabs keyboard navigation and query parameter spec
+        cases:
+          - S-352.3
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/commit-tabs.spec.ts
+            - --grep
+            - '@S-352\.3\b'
+      - id: workflow-collections-spec
+        name: Run Playwright workflow runs, definitions, jobs, and schedules collection specs
+        cases:
+          - S-352.6
+          - S-352.7
+          - S-352.8
+          - S-352.9
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/workflow-collections.spec.ts
+            - --grep
+            - '@S-352\.(6|7|8|9)\b'
+
+  - id: studio-activity-center-and-controls
+    name: Verify Studio Activity center live tree, history, external link confirmation, inbox responses, controls, and subscriptions
+    cases:
+      - S-354.1
+      - S-354.2
+      - S-354.3
+      - S-354.4
+      - S-354.5
+      - S-354.7
+      - S-354.8
+      - S-358.1
+      - S-358.3
+      - S-358.4
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before running Studio Activity specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: activity-spec
+        name: Run Playwright Studio Activity center and control interaction specs
+        cases:
+          - S-354.1
+          - S-354.2
+          - S-354.3
+          - S-354.4
+          - S-354.5
+          - S-354.7
+          - S-354.8
+          - S-358.1
+          - S-358.3
+          - S-358.4
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/activity.spec.ts
+            - --grep
+            - '@S-(354\.(1|2|3|4|5|7|8)|358\.(1|3|4))\b'
