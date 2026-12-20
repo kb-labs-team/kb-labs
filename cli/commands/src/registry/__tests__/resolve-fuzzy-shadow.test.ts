@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import type { Command as SystemCommand } from '@kb-labs/shared-command-kit';
 import { TrieBackedRegistry } from '../service.js';
+
+function makeStatusCommand(describeText: string): SystemCommand {
+  return {
+    name: 'status',
+    scope: 'platform',
+    jsonTest: { noSafeValidPath: 'Synthetic registry test command.' },
+    describe: describeText,
+    run: async () => 0,
+  };
+}
 
 describe('TrieBackedRegistry exact plugin match over fuzzy system ambiguity', () => {
   it('resolves exact plugin commands even when fuzzy system lookup is ambiguous', () => {
@@ -8,12 +19,12 @@ describe('TrieBackedRegistry exact plugin match over fuzzy system ambiguity', ()
     registry.registerGroup({
       name: 'docs',
       describe: 'Documentation commands',
-      commands: [{ name: 'status', describe: 'Docs status', handler: async () => 0 }],
+      commands: [makeStatusCommand('Docs status')],
     });
     registry.registerGroup({
       name: 'logs',
       describe: 'Logs commands',
-      commands: [{ name: 'status', describe: 'Logs status', handler: async () => 0 }],
+      commands: [makeStatusCommand('Logs status')],
     });
 
     registry.registerManifest({
@@ -50,12 +61,12 @@ describe('TrieBackedRegistry exact plugin match over fuzzy system ambiguity', ()
     registry.registerGroup({
       name: 'docs',
       describe: 'Documentation commands',
-      commands: [{ name: 'status', describe: 'Docs status', handler: async () => 0 }],
+      commands: [makeStatusCommand('Docs status')],
     });
     registry.registerGroup({
       name: 'logs',
       describe: 'Logs commands',
-      commands: [{ name: 'status', describe: 'Logs status', handler: async () => 0 }],
+      commands: [makeStatusCommand('Logs status')],
     });
 
     registry.registerManifest({
@@ -106,12 +117,12 @@ describe('TrieBackedRegistry exact plugin match over fuzzy system ambiguity', ()
     registry.registerGroup({
       name: 'docs',
       describe: 'Documentation commands',
-      commands: [{ name: 'status', describe: 'Docs status', handler: async () => 0 }],
+      commands: [makeStatusCommand('Docs status')],
     });
     registry.registerGroup({
       name: 'logs',
       describe: 'Logs commands',
-      commands: [{ name: 'status', describe: 'Logs status', handler: async () => 0 }],
+      commands: [makeStatusCommand('Logs status')],
     });
 
     for (const name of ['alpha', 'aleta']) {

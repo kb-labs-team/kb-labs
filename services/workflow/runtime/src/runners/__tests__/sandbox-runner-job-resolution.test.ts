@@ -142,7 +142,9 @@ describe('SandboxRunner — plugin job handler resolution', () => {
     for (const uses of ['builtin:custom', 'workflow:custom']) {
       const res = await runner.execute(makeRequest(uses));
       expect(res.status).toBe('failed');
-      expect(res.error?.message).toContain(`Unsupported uses format: ${uses}`);
+      if (res.status === 'failed') {
+        expect(res.error?.message).toContain(`Unsupported uses format: ${uses}`);
+      }
     }
     expect(execute).not.toHaveBeenCalled();
   });
@@ -215,13 +217,17 @@ describe('SandboxRunner — plugin job handler resolution', () => {
     const { runner } = makeRunner();
     const res = await runner.execute(makeRequest('@kb-labs/ops:missing-job'));
     expect(res.status).toBe('failed');
-    expect(res.error?.message).toContain('Job handler not found: missing-job in plugin @kb-labs/ops');
+    if (res.status === 'failed') {
+      expect(res.error?.message).toContain('Job handler not found: missing-job in plugin @kb-labs/ops');
+    }
   });
 
   it('fails with Unsupported uses format when prefix does not match any plugin', async () => {
     const { runner } = makeRunner();
     const res = await runner.execute(makeRequest('unknown:foo'));
     expect(res.status).toBe('failed');
-    expect(res.error?.message).toContain('Unsupported uses format: unknown:foo');
+    if (res.status === 'failed') {
+      expect(res.error?.message).toContain('Unsupported uses format: unknown:foo');
+    }
   });
 });
