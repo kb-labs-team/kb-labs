@@ -379,10 +379,44 @@ func (a *primitivesAdapter) execCLI(ctx context.Context, params map[string]any) 
 	}
 	res, err := primitives.Dispatch(ctx, primitives.NameCLI, params, a.state)
 	out, convErr := toOutputMap(res)
+	if out != nil {
+		if stdout, ok := out["stdout"].(string); ok {
+			if projectID := extractProjectIDFromJSON(stdout); projectID != "" {
+				out["projectId"] = projectID
+			}
+		}
+	}
 	if err != nil {
 		return out, err
 	}
 	return out, convErr
+}
+
+// extractProjectIDFromJSON pulls `project.id` or `data.project.id` from a CLI
+// JSON stdout payload so composite steps like `steps/register-project` expose
+// the dynamic registered project ID cleanly.
+func extractProjectIDFromJSON(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") {
+		return ""
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &doc); err != nil {
+		return ""
+	}
+	if proj, ok := doc["project"].(map[string]any); ok {
+		if id, ok := proj["id"].(string); ok && strings.TrimSpace(id) != "" {
+			return strings.TrimSpace(id)
+		}
+	}
+	if data, ok := doc["data"].(map[string]any); ok {
+		if proj, ok := data["project"].(map[string]any); ok {
+			if id, ok := proj["id"].(string); ok && strings.TrimSpace(id) != "" {
+				return strings.TrimSpace(id)
+			}
+		}
+	}
+	return ""
 }
 
 func (a *primitivesAdapter) execHTTPOrMCP(ctx context.Context, name string, params map[string]any, authCfg *spec.AuthSpec) (map[string]any, error) {

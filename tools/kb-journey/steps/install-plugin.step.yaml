@@ -32,7 +32,7 @@ steps:
     cli:
       command: "${{ inputs.kbBin }}"
       args:
-        - plugins
+        - marketplace
         - install
         - "${{ inputs.pluginRef }}"
         - --json
@@ -45,6 +45,7 @@ steps:
     cli:
       command: "${{ inputs.kbBin }}"
       args:
+        - marketplace
         - plugins
         - list
         - --json

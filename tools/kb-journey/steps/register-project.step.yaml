@@ -13,8 +13,8 @@ inputs:
     description: Path to the project directory to register and verify.
 outputs:
   projectId:
-    value: "${{ steps.add.out.stdout }}"
-    description: Captured JSON stdout from `kb project add --json` containing `project.id` (CLI primitive exposes raw `stdout`, not parsed JSON subfields).
+    value: "${{ steps.add.out.projectId }}"
+    description: Registered project ID extracted from `kb project add --json` stdout (`project.id`).
   showStdout:
     value: "${{ steps.show.out.stdout }}"
     description: Captured JSON stdout from `kb project show --json`.

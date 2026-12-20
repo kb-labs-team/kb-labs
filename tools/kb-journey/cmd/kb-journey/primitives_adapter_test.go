@@ -344,3 +344,24 @@ func TestPrimitivesAdapterRejectsPathTraversal(t *testing.T) {
 		t.Fatalf("expected auto-created temp workspace %q to be deleted on Close()", autoWS)
 	}
 }
+
+func TestExtractProjectIDFromJSON(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "top-level project.id", raw: `{"ok":true,"project":{"id":"proj_abc123"}}`, want: "proj_abc123"},
+		{name: "nested data.project.id", raw: `{"ok":true,"data":{"project":{"id":"proj_def456"}}}`, want: "proj_def456"},
+		{name: "plain text", raw: "Registered demo (proj_xyz)", want: ""},
+		{name: "missing project id", raw: `{"ok":true,"project":{}}`, want: ""},
+		{name: "empty", raw: "", want: ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := extractProjectIDFromJSON(tc.raw); got != tc.want {
+				t.Fatalf("extractProjectIDFromJSON(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}

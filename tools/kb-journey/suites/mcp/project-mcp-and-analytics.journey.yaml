@@ -2,6 +2,7 @@ schema: kb.journey-spec/v1
 name: project-mcp-and-analytics
 description: Linear declarative journeys covering project-scoped analytics, workflow runs, and log isolation (S-201), project MCP endpoint verification, and independent project plugin settings precedence (S-204).
 cases:
+  - S-045.6
   - S-201.1
   - S-201.2
   - S-201.3
@@ -491,4 +492,39 @@ scenarios:
             - KB_CONFIG_INVALID
             - "plugins.<configSection>.<key>"
             - "kb config set plugins.commit.llm.enabled true"
+          noSecret: true
+
+  - id: project-mcp-secured-tools-list
+    name: List project MCP tools in secured mode with a valid user bearer token
+    cases:
+      - S-045.6
+    auth:
+      role: admin
+      mode: secured
+    steps:
+      - id: secured-login
+        name: Authenticate admin session for secured MCP verification
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.adminEmail }}"
+          passwordEnv: "${{ vars.adminPasswordEnv }}"
+          role: admin
+          mode: secured
+      - id: mcp-tools-list-secured
+        name: Call tools/list on registered project MCP endpoint with secured bearer token
+        cases:
+          - S-045.6
+        auth:
+          role: admin
+          mode: secured
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/mcp"
+          method: tools/list
+          headers:
+            Authorization: "Bearer ${{ steps.secured-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - kb-labs__mcp_diagnostics
           noSecret: true

@@ -144,8 +144,8 @@ scenarios:
           jsonPath:
             ok: true
           noSecret: true
-      - id: install-qa-in-a
-        name: Install @kb-labs/qa in project A scope
+      - id: install-review-in-a
+        name: Install @kb-labs/review in project A scope
         cases:
           - S-043.3
         cli:
@@ -153,7 +153,7 @@ scenarios:
           args:
             - marketplace
             - install
-            - "@kb-labs/qa"
+            - "@kb-labs/review"
             - --scope
             - project
             - --json
@@ -161,7 +161,7 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - "@kb-labs/qa"
+            - "@kb-labs/review"
           noSecret: true
       - id: install-commit-in-b
         name: Install @kb-labs/commit in project B scope
@@ -182,14 +182,14 @@ scenarios:
           contains:
             - "@kb-labs/commit"
           noSecret: true
-      - id: assert-lock-a-has-qa
-        name: Verify project A marketplace lock records @kb-labs/qa
+      - id: assert-lock-a-has-review
+        name: Verify project A marketplace lock records @kb-labs/review
         cases:
           - S-043.3
         fs:
           action: assert-contains
           path: "${{ vars.projectAPath }}/.kb/marketplace.lock"
-          content: "@kb-labs/qa"
+          content: "@kb-labs/review"
       - id: assert-lock-b-has-commit
         name: Verify project B marketplace lock records @kb-labs/commit
         cases:
@@ -199,7 +199,7 @@ scenarios:
           path: "${{ vars.projectBPath }}/.kb/marketplace.lock"
           content: "@kb-labs/commit"
       - id: list-plugins-a-isolated
-        name: Confirm project A plugin list contains QA and excludes Commit
+        name: Confirm project A plugin list contains Review and excludes Commit
         cases:
           - S-043.3
         cli:
@@ -215,12 +215,12 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - "@kb-labs/qa"
+            - "@kb-labs/review"
           notContains:
             - "@kb-labs/commit"
           noSecret: true
       - id: list-plugins-b-isolated
-        name: Confirm project B plugin list contains Commit and excludes QA
+        name: Confirm project B plugin list contains Commit and excludes Review
         cases:
           - S-043.3
         cli:
@@ -238,7 +238,7 @@ scenarios:
           contains:
             - "@kb-labs/commit"
           notContains:
-            - "@kb-labs/qa"
+            - "@kb-labs/review"
           noSecret: true
       - id: adapter-list-a
         name: Resolve platform adapter bindings from project A
@@ -310,16 +310,15 @@ scenarios:
           jsonPath:
             ok: true
           noSecret: true
-      - id: run-qa-in-a
-        name: Verify QA plugin command resolves in project A
+      - id: run-review-in-a
+        name: Verify Review plugin command resolves in project A
         cases:
           - S-043.6
         cli:
           command: "${{ vars.kbBin }}"
           args:
-            - qa
-            - cases
-            - list
+            - review
+            - run
             - --help
           cwd: "${{ vars.projectAPath }}"
         expect:
@@ -356,24 +355,24 @@ scenarios:
         expect:
           exitCode: 0
           noSecret: true
-      - id: reject-qa-in-b
-        name: Verify project A's QA command does not resolve in project B
+      - id: reject-review-in-b
+        name: Verify project A's Review command does not resolve in project B
         cases:
           - S-043.6
         cli:
           command: "${{ vars.kbBin }}"
           args:
-            - qa
-            - cases
-            - list
+            - review
+            - run
+            - --mode=heuristic
             - --json
           cwd: "${{ vars.projectBPath }}"
         expect:
           contains:
-            - "@kb-labs/qa"
+            - "@kb-labs/review"
           noSecret: true
-      - id: install-qa-platform-scope
-        name: Install @kb-labs/qa at platform scope alongside project A installation
+      - id: install-review-platform-scope
+        name: Install @kb-labs/review at platform scope alongside project A installation
         cases:
           - S-043.7
         cli:
@@ -381,7 +380,7 @@ scenarios:
           args:
             - marketplace
             - install
-            - "@kb-labs/qa"
+            - "@kb-labs/review"
             - --scope
             - platform
             - --json
@@ -389,10 +388,10 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - "@kb-labs/qa"
+            - "@kb-labs/review"
           noSecret: true
-      - id: list-qa-platform-scope
-        name: Confirm @kb-labs/qa is recorded at platform scope
+      - id: list-review-platform-scope
+        name: Confirm @kb-labs/review is recorded at platform scope
         cases:
           - S-043.7
         cli:
@@ -408,18 +407,17 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - "@kb-labs/qa"
+            - "@kb-labs/review"
           noSecret: true
-      - id: run-qa-with-project-precedence
-        name: Confirm kb qa cases list --help remains available from project A with both scopes installed
+      - id: run-review-with-project-precedence
+        name: Confirm kb review run --help remains available from project A with both scopes installed
         cases:
           - S-043.7
         cli:
           command: "${{ vars.kbBin }}"
           args:
-            - qa
-            - cases
-            - list
+            - review
+            - run
             - --help
           cwd: "${{ vars.projectAPath }}"
         expect:
