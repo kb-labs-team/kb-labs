@@ -254,6 +254,12 @@
       "pkg": "@kb-labs/e2e-plugin-error",
       "description": "Journey fixture for correlated plugin handler failure diagnostics",
       "default": false
+    },
+    {
+      "id": "@kb-labs/e2e-cron-fixture",
+      "pkg": "@kb-labs/e2e-cron-fixture",
+      "description": "Deterministic Journey plugin fixture declaring daily-review and export-backup crons",
+      "default": false
     }
   ],
   "binaries": [
