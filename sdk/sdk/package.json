@@ -90,7 +90,7 @@
     "lint": "eslint src --ext .ts --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "test": "vitest run --config vitest.config.ts --passWithNoTests",
-    "test:packed-consumer": "node scripts/test-packed-consumer.mjs",
+    "test:packed-consumer": "node --test scripts/packed-consumer-manifest.test.mjs && node scripts/test-packed-consumer.mjs",
     "test:watch": "vitest --config vitest.config.ts",
     "type-check": "tsc --noEmit"
   },
