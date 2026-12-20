@@ -913,7 +913,7 @@ func newSummarizeFailuresCommand() *cobra.Command {
 			if count == 0 {
 				return nil
 			}
-			if _, err := io.WriteString(cmd.OutOrStdout(), md); err != nil {
+			if _, err := io.WriteString(clikitcommand.StreamWriter(cmd), md); err != nil {
 				return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to write failure summary to stdout.")
 			}
 			if trimmedOut := strings.TrimSpace(markdownOut); trimmedOut != "" {

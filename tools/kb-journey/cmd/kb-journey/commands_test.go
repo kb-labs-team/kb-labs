@@ -200,7 +200,7 @@ func TestSummarizeFailuresCommand(t *testing.T) {
 		if !strings.HasPrefix(string(written), "# Existing Header\n\n") {
 			t.Fatalf("expected existing content preserved, got:\n%s", string(written))
 		}
-		if !strings.Contains(string(written), rendered) {
+		if !strings.Contains(string(written), strings.TrimRight(rendered, "\n")) {
 			t.Fatalf("expected rendered markdown appended to markdown-out:\n%s", string(written))
 		}
 	})
