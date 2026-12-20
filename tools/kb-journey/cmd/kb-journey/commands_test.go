@@ -315,3 +315,138 @@ scenarios:
 		t.Fatalf("expected managedHits=2 after relative health, got %d", managedHits.Load())
 	}
 }
+
+func TestRunCommandScenarioFilter(t *testing.T) {
+	var hitOrder []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitOrder = append(hitOrder, r.URL.Path)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	specFile := filepath.Join(dir, "scenarios.journey.yaml")
+	specYAML := `schema: kb.journey-spec/v1
+name: scenario-filter-cli
+vars:
+  baseUrl: "` + srv.URL + `"
+scenarios:
+  - id: s1
+    name: First
+    cases:
+      - S-001.1
+    steps:
+      - id: step-1
+        name: GET one
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/one"
+        expect:
+          status: 200
+  - id: s2
+    name: Second
+    cases:
+      - S-002.1
+    steps:
+      - id: step-2
+        name: GET two
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/two"
+        expect:
+          status: 200
+  - id: s3
+    name: Third
+    cases:
+      - S-003.1
+    steps:
+      - id: step-3
+        name: GET three
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/three"
+        expect:
+          status: 200
+`
+	if err := os.WriteFile(specFile, []byte(specYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("single scenario executes only that scenario", func(t *testing.T) {
+		hitOrder = nil
+		var stdout, stderr bytes.Buffer
+		status := executeForTest([]string{"run", "--spec", specFile, "--scenario", "s2", "--json"}, &stdout, &stderr)
+		if status.Code() != 0 {
+			t.Fatalf("expected exit 0, got status=%v stderr=%s stdout=%s", status, stderr.String(), stdout.String())
+		}
+		if len(hitOrder) != 1 || hitOrder[0] != "/two" {
+			t.Fatalf("expected only [/two], got %v", hitOrder)
+		}
+	})
+
+	t.Run("comma-separated and repeated scenarios preserve spec order", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"run", "--spec", specFile, "--scenario", "s3,s1", "--json"},
+			{"run", "--spec", specFile, "--scenario", "s3", "--scenario", "s1", "--scenario", "s3", "--json"},
+		} {
+			hitOrder = nil
+			var stdout, stderr bytes.Buffer
+			status := executeForTest(args, &stdout, &stderr)
+			if status.Code() != 0 {
+				t.Fatalf("args=%v expected exit 0, got status=%v stderr=%s stdout=%s", args, status, stderr.String(), stdout.String())
+			}
+			if len(hitOrder) != 2 || hitOrder[0] != "/one" || hitOrder[1] != "/three" {
+				t.Fatalf("args=%v expected [/one /three], got %v", args, hitOrder)
+			}
+		}
+	})
+
+	t.Run("unknown scenario fails fast with KB_RUNTIME_INPUT_INVALID and available IDs", func(t *testing.T) {
+		hitOrder = nil
+		var stdout, stderr bytes.Buffer
+		status := executeForTest([]string{"run", "--spec", specFile, "--scenario", "nope", "--json"}, &stdout, &stderr)
+		if status.Code() == 0 {
+			t.Fatalf("expected non-zero exit for unknown scenario, got stdout=%s", stdout.String())
+		}
+		combined := stdout.String() + "\n" + stderr.String()
+		for _, want := range []string{"KB_RUNTIME_INPUT_INVALID", "nope", "s1", "s2", "s3"} {
+			if !strings.Contains(combined, want) {
+				t.Errorf("output missing %q:\n%s", want, combined)
+			}
+		}
+		if len(hitOrder) != 0 {
+			t.Fatalf("expected 0 HTTP hits for unknown scenario, got %v", hitOrder)
+		}
+	})
+
+	t.Run("empty scenario runs all scenarios", func(t *testing.T) {
+		hitOrder = nil
+		var stdout, stderr bytes.Buffer
+		status := executeForTest([]string{"run", "--spec", specFile, "--scenario", "", "--json"}, &stdout, &stderr)
+		if status.Code() != 0 {
+			t.Fatalf("expected exit 0, got status=%v stderr=%s stdout=%s", status, stderr.String(), stdout.String())
+		}
+		if len(hitOrder) != 3 || hitOrder[0] != "/one" || hitOrder[1] != "/two" || hitOrder[2] != "/three" {
+			t.Fatalf("expected [/one /two /three], got %v", hitOrder)
+		}
+	})
+
+	t.Run("scenario flag rejected without spec or with shard/playwright-json", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"run", "--scenario", "s1", "--json"},
+			{"run", "--shard", "core", "--shards-file", "shards.yaml", "--scenario", "s1", "--json"},
+			{"run", "--playwright-json", "report.json", "--scenario", "s1", "--json"},
+		} {
+			var stdout, stderr bytes.Buffer
+			status := executeForTest(args, &stdout, &stderr)
+			if status.Code() == 0 {
+				t.Fatalf("args=%v expected non-zero exit, got stdout=%s", args, stdout.String())
+			}
+			combined := stdout.String() + "\n" + stderr.String()
+			if !strings.Contains(combined, "KB_RUNTIME_INPUT_INVALID") {
+				t.Errorf("args=%v expected KB_RUNTIME_INPUT_INVALID, got:\n%s", args, combined)
+			}
+		}
+	})
+}

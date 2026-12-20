@@ -50,13 +50,18 @@ func (e *Executor) RunSpec(ctx context.Context, sp *JourneySpec, vars map[string
 		mergedVars[k] = v
 	}
 
-	// Pre-resolve and cache any composite steps referenced by this spec.
+	scenariosToRun, err := SelectScenarios(sp.Scenarios, e.ScenarioIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	// Pre-resolve and cache any composite steps referenced by the selected scenarios.
 	loadedSteps := make(map[string]*CompositeStepSpec, len(e.Steps))
 	for k, v := range e.Steps {
 		loadedSteps[k] = v
 	}
-	for si := range sp.Scenarios {
-		sc := &sp.Scenarios[si]
+	for si := range scenariosToRun {
+		sc := &scenariosToRun[si]
 		for ti := range sc.Steps {
 			st := &sc.Steps[ti]
 			if st.Action() == "uses" {
@@ -72,8 +77,8 @@ func (e *Executor) RunSpec(ctx context.Context, sp *JourneySpec, vars map[string
 	}
 
 	suite := cases.NewSuite(sp.Name)
-	for si := range sp.Scenarios {
-		sc := sp.Scenarios[si]
+	for si := range scenariosToRun {
+		sc := scenariosToRun[si]
 		capName := scenarioCapability(sc)
 		suite.Flow(sc.ID+": "+sc.Name, sc.Cases).
 			Capability(capName).
@@ -87,6 +92,58 @@ func (e *Executor) RunSpec(ctx context.Context, sp *JourneySpec, vars map[string
 		runCfg.Mode = "local"
 	}
 	return suite.Run(ctx, runCfg)
+}
+
+// SelectScenarios filters scenarios by requested IDs without mutating the input
+// slice. Requested IDs are trimmed, empty entries are ignored, and duplicates
+// are removed. When no non-empty IDs are requested, scenarios is returned
+// unchanged. Returned matches preserve spec order. If any requested ID is not
+// found, an error listing missing and available scenario IDs is returned.
+func SelectScenarios(scenarios []ScenarioSpec, requested []string) ([]ScenarioSpec, error) {
+	if len(requested) == 0 {
+		return scenarios, nil
+	}
+	want := make(map[string]bool, len(requested))
+	orderedReq := make([]string, 0, len(requested))
+	for _, raw := range requested {
+		id := strings.TrimSpace(raw)
+		if id == "" || want[id] {
+			continue
+		}
+		want[id] = true
+		orderedReq = append(orderedReq, id)
+	}
+	if len(orderedReq) == 0 {
+		return scenarios, nil
+	}
+
+	available := make(map[string]bool, len(scenarios))
+	availableIDs := make([]string, 0, len(scenarios))
+	for _, sc := range scenarios {
+		if !available[sc.ID] {
+			available[sc.ID] = true
+			availableIDs = append(availableIDs, sc.ID)
+		}
+	}
+
+	var missing []string
+	for _, id := range orderedReq {
+		if !available[id] {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("unknown scenario ID(s): %s (available: %s)",
+			strings.Join(missing, ", "), strings.Join(availableIDs, ", "))
+	}
+
+	selected := make([]ScenarioSpec, 0, len(orderedReq))
+	for _, sc := range scenarios {
+		if want[sc.ID] {
+			selected = append(selected, sc)
+		}
+	}
+	return selected, nil
 }
 
 func (e *Executor) runScenario(

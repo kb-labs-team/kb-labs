@@ -294,6 +294,7 @@ type Executor struct {
 	Steps       map[string]*CompositeStepSpec
 	RunConfig   cases.RunConfig
 	DefaultAuth map[string]string
+	ScenarioIDs []string
 }
 
 // ValidationError carries precise source file, line, field, and rule context
