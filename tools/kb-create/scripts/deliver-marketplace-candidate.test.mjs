@@ -213,7 +213,7 @@ test('treats identical registry bytes as idempotent and rejects a different dige
 test('promotion includes adapter and all product plugin roots but excludes runtime helpers', () => {
   const pluginPackages = [
     '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/review', '@kb-labs/commit',
-    '@kb-labs/release', '@kb-labs/quality', '@kb-labs/steward',
+    '@kb-labs/release',
   ];
   const promoted = marketplacePromotionArtifacts({
     adapters: [{ package: '@kb-labs/adapters-fs', version: '2.7.0' }],
@@ -505,7 +505,7 @@ test('release delivery workflow isolates hosted-test registry from canary policy
     'the canary registry is cleaned up after delivery on success or failure');
   assert.equal(platformFlowPolicies.platform.deliveryTargets.local.registry, 'http://127.0.0.1:4873');
   assert.equal(platformFlowPolicies.platform.channelDeliveryTargets.canary, 'local');
-  assert.equal(platformFlowPolicies.platform.channelDeliveryTargets.stable, 'kblabs');
+  assert.equal(platformFlowPolicies.platform.channelDeliveryTargets.stable, 'npm');
 });
 
 // Coverage note: S-375.6 checks candidate-fixture delivery and tag transition only; it does not cover the release-promote orchestrator or GitHub pointer.
@@ -515,9 +515,9 @@ test('S-375.6 hosted fixture uses npm and run-owned Verdaccio for candidate deli
   const registry = new URL(process.env.KB_S3756_VERDACCIO_URL);
   assert.equal(registry.protocol, 'http:');
   assert.ok(['127.0.0.1', 'localhost'].includes(registry.hostname), 'test registry must be the job-local Verdaccio service');
-  assert.equal(platformFlowPolicies.platform.channelDeliveryTargets.stable, 'kblabs');
-  assert.deepEqual(platformFlowPolicies.platform.deliveryTargets.kblabs,
-    { registry: 'https://npm.kblabs.ru', kind: 'public' });
+  assert.equal(platformFlowPolicies.platform.channelDeliveryTargets.stable, 'npm');
+  assert.deepEqual(platformFlowPolicies.platform.deliveryTargets.npm,
+    { registry: 'https://registry.npmjs.org', kind: 'public' });
 
   const f = await fixture(t, {
     registryUrl: registry.href.replace(/\/$/, ''),

@@ -25,7 +25,7 @@ remaining work and does not replace the cases or their run evidence.
   PASS is valid only when all eight component selections pass on that OS.
 
 - The preliminary first-candidate package scope is the standalone Marketplace
-  plugin `@kb-labs/commit` and the adapter package closure declared by
+  adapter package closure declared by
   `tools/kb-create/config/platform-release.jsonc` and adapter manifests:
   `@kb-labs/adapters-fs`, `@kb-labs/adapters-sqlite` (including `kv` and
   `vector-store`), `@kb-labs/adapters-analytics-sqlite`,
@@ -36,6 +36,24 @@ remaining work and does not replace the cases or their run evidence.
   `@kb-labs/adapters-openai` (including embeddings). This is a scope baseline,
   not a published or verified package set; exact versions and the sealed index
   identity must come from the same candidate used for the installed journeys.
+- **Distribution split (2026-12-20 decision):**
+  - Platform packages and adapters default to `https://registry.npmjs.org`
+    (internal canary, RC, and mirror runs override explicitly, e.g.
+    `https://npm.kblabs.ru`).
+  - The official Release 1 plugin pool is exactly five plugins —
+    `@kb-labs/agents`, `@kb-labs/mind`, `@kb-labs/review`, `@kb-labs/commit`,
+    and `@kb-labs/release` (`@kb-labs/quality` and `@kb-labs/steward` are
+    removed). Plugins distribute through the **KB Labs Marketplace Registry**
+    (`kind: "registry"` with Ed25519 signing/provenance and Studio catalog),
+    **not** raw npm, and are never bundled into the sealed platform binary.
+  - **Open Release 1 gap:** no live public Registry URL or production Ed25519
+    signing public key is provisioned in `platform-release.jsonc` yet, and
+    `MarketplaceService` does not yet enforce per-kind routing (Registry-only
+    for plugins, npm for platform/adapters). Until those land,
+    `platform-release.jsonc` keeps `marketplace.sources` as
+    `[{ "kind": "npm", "url": "https://registry.npmjs.org" }]` rather than
+    inventing placeholder Registry URLs or keys. See
+    [decisions.md](decisions.md#platform-and-adapters-use-npmjsorg-plugins-use-the-kb-labs-marketplace-registry).
 - The clean CLI-only profile must install and start without adapter bindings,
   adapter options, or `OPENAI_API_KEY`. Doctor reports missing OpenAI
   credentials as warnings; first-use credentials for an external OpenAI
