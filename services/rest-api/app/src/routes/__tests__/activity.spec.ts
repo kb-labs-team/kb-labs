@@ -3,6 +3,7 @@ import { InMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import { forwardedIdentityHeaders, type AuthContext } from '@kb-labs/gateway-contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { registerProjectActivityRoutes } from '../activity.js';
+import { resolveActivityIdentity } from '../activity-identity.js';
 
 const secret = 'activity-test-internal-secret';
 const publisher: AuthContext = {
@@ -46,6 +47,168 @@ describe('project Activity REST', () => {
     } finally {
       await app.close();
       await other.close();
+    }
+  });
+
+  // case: S-357.3
+  // case: S-357.4
+  it('enforces cross-project link isolation and owner-only updates for Workflow, Marketplace, and custom sources', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', secret);
+    const docs = new InMemoryDocumentDatabase();
+    const appA = Fastify();
+    const appB = Fastify();
+    await registerProjectActivityRoutes(appA, { projectId: 'project-a', documentDatabase: docs });
+    await registerProjectActivityRoutes(appB, { projectId: 'project-b', documentDatabase: docs });
+    const ownerHeaders = { ...forwardedIdentityHeaders(publisher, secret), 'x-kb-project-id': 'project-a' };
+    const otherPublisher: AuthContext = { ...publisher, userId: 'other-publisher', tokenId: 'token-2' };
+    const otherHeaders = { ...forwardedIdentityHeaders(otherPublisher, secret), 'x-kb-project-id': 'project-a' };
+    const projectBHeaders = { ...forwardedIdentityHeaders(publisher, secret), 'x-kb-project-id': 'project-b' };
+
+    try {
+      for (const source of ['Workflow', 'Marketplace', 'custom-ext-source']) {
+        const created = await appA.inject({
+          method: 'POST',
+          url: '/api/v1/activity/activity.create',
+          headers: ownerHeaders,
+          payload: { source, title: `Initial ${source}`, requestKey: `create-${source}` },
+        });
+        expect(created.statusCode).toBe(200);
+        const record = created.json().data as { id: string; version: number; source: string; title: string };
+        expect(record.source).toBe(source);
+
+        const denied = await appA.inject({
+          method: 'POST',
+          url: '/api/v1/activity/activity.update',
+          headers: otherHeaders,
+          payload: { id: record.id, expectedVersion: record.version, patch: { title: 'Tampered' }, requestKey: `deny-${source}` },
+        });
+        expect(denied.statusCode).toBe(403);
+        expect(denied.json().error.code).toBe('KB_ACTIVITY_FORBIDDEN');
+
+        const unchanged = await appA.inject({
+          method: 'POST',
+          url: '/api/v1/activity/activity.read',
+          headers: ownerHeaders,
+          payload: { id: record.id },
+        });
+        expect(unchanged.json().data.record).toMatchObject({ id: record.id, source, title: `Initial ${source}`, version: 1 });
+
+        // Cross-project child linking fails with 404.
+        const crossChild = await appB.inject({
+          method: 'POST',
+          url: '/api/v1/activity/activity.create',
+          headers: projectBHeaders,
+          payload: { source, title: 'Cross child', parentId: record.id, requestKey: `cross-${source}` },
+        });
+        expect(crossChild.statusCode).toBe(404);
+      }
+
+      // Authorized update by owner on its own custom-source activity succeeds without registration.
+      const own = await appA.inject({
+        method: 'POST',
+        url: '/api/v1/activity/activity.create',
+        headers: otherHeaders,
+        payload: { source: 'unregistered-label', title: 'Own start', requestKey: 'own-start' },
+      });
+      const ownRecord = own.json().data as { id: string };
+      const ownUpdate = await appA.inject({
+        method: 'POST',
+        url: '/api/v1/activity/activity.update',
+        headers: otherHeaders,
+        payload: { id: ownRecord.id, expectedVersion: 1, patch: { title: 'Own done', status: 'completed' }, requestKey: 'own-done' },
+      });
+      expect(ownUpdate.statusCode).toBe(200);
+      expect(ownUpdate.json().data).toMatchObject({ id: ownRecord.id, source: 'unregistered-label', title: 'Own done', version: 2 });
+    } finally {
+      await appA.close();
+      await appB.close();
+    }
+  });
+
+  // case: S-369.10
+  it('allows only a verified browser session with answer permission to satisfy human-only and operator-only approvals', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', secret);
+    const docs = new InMemoryDocumentDatabase();
+    const app = Fastify();
+    await registerProjectActivityRoutes(app, { projectId: 'project-a', documentDatabase: docs });
+    const ownerHeaders = { ...forwardedIdentityHeaders(publisher, secret), 'x-kb-project-id': 'project-a' };
+    const machineWithAnswer: AuthContext = {
+      type: 'machine', userId: 'local-admin', tokenId: 'api-token-1', namespaceId: 'tenant', tier: 'pro',
+      permissions: ['activity:read', 'activity:answer'],
+    };
+    const userApiToken: AuthContext = {
+      type: 'user', userId: 'alice', tokenId: 'api-token-2', namespaceId: 'tenant', tier: 'pro',
+      permissions: ['activity:read', 'activity:answer'],
+    };
+    const browserSessionNoPerm: AuthContext = {
+      type: 'user', userId: 'bob', source: 'browser-session', namespaceId: 'tenant', tier: 'pro',
+      permissions: ['activity:read'],
+    };
+    const browserSession: AuthContext = {
+      type: 'user', userId: 'alice', source: 'browser-session', namespaceId: 'tenant', tier: 'pro',
+      permissions: ['activity:read', 'activity:answer'],
+    };
+
+    try {
+      const root = (await app.inject({
+        method: 'POST', url: '/api/v1/activity/activity.create', headers: ownerHeaders,
+        payload: { source: 'agents', title: 'Turn', requestKey: 'turn-1' },
+      })).json().data as { id: string };
+
+      const operatorApproval = (await app.inject({
+        method: 'POST', url: '/api/v1/activity/activity.interaction.open', headers: ownerHeaders,
+        payload: {
+          activityId: root.id, kind: 'choice', prompt: 'Allow shell command?',
+          choices: ['approve', 'decline'], inputSchema: { type: 'string', enum: ['approve', 'decline'] },
+          operatorOnly: true, requestKey: 'open-op',
+        },
+      })).json().data as { id: string };
+
+      const humanApproval = (await app.inject({
+        method: 'POST', url: '/api/v1/activity/activity.interaction.open', headers: ownerHeaders,
+        payload: {
+          activityId: root.id, kind: 'acknowledgement', prompt: 'Approve human-only action',
+          inputSchema: { type: 'boolean' }, humanOnly: true, operatorOnly: true, requestKey: 'open-human',
+        },
+      })).json().data as { id: string };
+
+      for (const [label, auth, expectedStatus] of [
+        ['machine-token', machineWithAnswer, 403],
+        ['user-api-token', userApiToken, 403],
+        ['browser-no-perm', browserSessionNoPerm, 403],
+      ] as const) {
+        const headers = { ...forwardedIdentityHeaders(auth, secret), 'x-kb-project-id': 'project-a' };
+        expect(resolveActivityIdentity(headers, 'project-a', false, secret)?.canApprove).toBeFalsy();
+        const opRes = await app.inject({
+          method: 'POST', url: '/api/v1/activity/activity.interaction.answer', headers,
+          payload: { id: operatorApproval.id, expectedVersion: 1, answer: 'approve', requestKey: `op-${label}` },
+        });
+        expect(opRes.statusCode, `operatorOnly via ${label}`).toBe(expectedStatus);
+        const humanRes = await app.inject({
+          method: 'POST', url: '/api/v1/activity/activity.interaction.answer', headers,
+          payload: { id: humanApproval.id, expectedVersion: 1, answer: true, requestKey: `human-${label}` },
+        });
+        expect(humanRes.statusCode, `humanOnly via ${label}`).toBe(expectedStatus);
+      }
+
+      // Verified signed-in browser session succeeds on both approvals and grants canApprove.
+      const sessionHeaders = { ...forwardedIdentityHeaders(browserSession, secret), 'x-kb-project-id': 'project-a' };
+      expect(resolveActivityIdentity(sessionHeaders, 'project-a', false, secret)?.canApprove).toBe(true);
+      const opOk = await app.inject({
+        method: 'POST', url: '/api/v1/activity/activity.interaction.answer', headers: sessionHeaders,
+        payload: { id: operatorApproval.id, expectedVersion: 1, answer: 'approve', requestKey: 'op-session' },
+      });
+      expect(opOk.statusCode).toBe(200);
+      expect(opOk.json().data.interactionId).toBe(operatorApproval.id);
+
+      const humanOk = await app.inject({
+        method: 'POST', url: '/api/v1/activity/activity.interaction.answer', headers: sessionHeaders,
+        payload: { id: humanApproval.id, expectedVersion: 1, answer: true, requestKey: 'human-session' },
+      });
+      expect(humanOk.statusCode).toBe(200);
+      expect(humanOk.json().data.interactionId).toBe(humanApproval.id);
+    } finally {
+      await app.close();
     }
   });
 });
