@@ -23,7 +23,7 @@ vars:
   kbCreateBin: kb-create
   pnpmBin: pnpm
   platformRoot: "${{ env.KB_PLATFORM_ROOT }}"
-  mockLlmBaseUrl: "http://mock-llm:8317"
+  mockLlmBaseUrl: "${{ env.KB_JOURNEY_LLM_URL }}"
   projectAPath: adapter-project-a
   projectBPath: adapter-project-b
   adapterDir: "adapters/demo-adapter"
