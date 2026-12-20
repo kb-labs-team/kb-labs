@@ -1,0 +1,278 @@
+name: kb-journey live-snapshot gate
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Prepare / Cross-compile binaries and shard matrices
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      linux_shards: ${{ steps.matrix.outputs.linux_shards }}
+      macos_shards: ${{ steps.matrix.outputs.macos_shards }}
+      prepare_seconds: ${{ steps.timer_end.outputs.prepare_seconds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: |
+            tools/kb-journey/go.sum
+            tools/kb-create/go.sum
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: package.json
+
+      - name: Record prepare start time
+        id: timer_start
+        run: echo "start_epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: Compute OS shard matrices
+        id: matrix
+        run: node scripts/ci/kb-journey-prepare-snapshot.mjs matrix --github-output >> "$GITHUB_OUTPUT"
+
+      - name: Cross-compile kb-journey and kb-create for linux/amd64 and darwin/arm64
+        env:
+          OUT_DIR: ${{ runner.temp }}/kb-journey-bins
+        run: |
+          plan_script="$RUNNER_TEMP/cross-compile.sh"
+          node scripts/ci/kb-journey-prepare-snapshot.mjs cross-compile-plan --out-dir "$OUT_DIR" --format shell > "$plan_script"
+          bash "$plan_script"
+          for bin in \
+            "$OUT_DIR/linux/kb-journey" \
+            "$OUT_DIR/linux/kb-create" \
+            "$OUT_DIR/darwin/kb-journey" \
+            "$OUT_DIR/darwin/kb-create"; do
+            test -s "$bin"
+            chmod +x "$bin"
+          done
+          ls -lh "$OUT_DIR/linux" "$OUT_DIR/darwin"
+
+      - name: Upload Linux binaries
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: kb-journey-bins-linux
+          path: ${{ runner.temp }}/kb-journey-bins/linux/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload Darwin binaries
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: kb-journey-bins-darwin
+          path: ${{ runner.temp }}/kb-journey-bins/darwin/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Record prepare elapsed time
+        id: timer_end
+        if: always()
+        env:
+          START_EPOCH: ${{ steps.timer_start.outputs.start_epoch }}
+        run: |
+          end_epoch=$(date +%s)
+          start_epoch="${START_EPOCH:-$end_epoch}"
+          echo "prepare_seconds=$((end_epoch - start_epoch))" >> "$GITHUB_OUTPUT"
+
+  linux_shards:
+    name: Linux shard / ${{ matrix.shard }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.prepare.outputs.linux_shards) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kb-journey-bins-linux
+          path: ${{ runner.temp }}/kb-journey-bins
+
+      - name: Run shard and emit timing report
+        env:
+          SHARD_OS: linux
+          SHARD: ${{ matrix.shard }}
+          BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
+        run: |
+          set -euo pipefail
+          mkdir -p "$TIMING_DIR"
+          chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
+
+          now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+
+          t0=$(now_ms)
+          "$BIN_DIR/kb-journey" --version
+          "$BIN_DIR/kb-create" --version
+          t1=$(now_ms)
+
+          status="success"
+          mode="validate-only"
+          t2=$(now_ms)
+          if "$BIN_DIR/kb-journey" run --help 2>&1 | grep -q -- '--shard'; then
+            mode="shard-exec"
+            if ! "$BIN_DIR/kb-journey" run --shard "$SHARD" --json; then
+              status="failure"
+            fi
+          else
+            if ! (cd tools/kb-journey && "$BIN_DIR/kb-journey" validate --spec ./steps --json && "$BIN_DIR/kb-journey" validate --spec ./suites --steps-dir ./steps --json); then
+              status="failure"
+            fi
+          fi
+          t3=$(now_ms)
+          t4=$(now_ms)
+
+          python3 - "$TIMING_DIR/timing-${SHARD_OS}-${SHARD}.json" "$SHARD_OS" "$SHARD" "$status" "$mode" "$t0" "$t1" "$t2" "$t3" "$t4" <<'PY'
+          import json, sys
+          out, os_name, shard, status, mode, t0, t1, t2, t3, t4 = sys.argv[1:]
+          t0, t1, t2, t3, t4 = map(int, (t0, t1, t2, t3, t4))
+          payload = {
+              "os": os_name,
+              "shard": shard,
+              "status": status,
+              "mode": mode,
+              "provisionMs": t1 - t0,
+              "bootMs": t2 - t1,
+              "executeMs": t3 - t2,
+              "teardownMs": t4 - t3,
+              "totalMs": t4 - t0,
+          }
+          with open(out, "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, indent=2)
+          print(json.dumps(payload))
+          PY
+
+          test "$status" = "success"
+
+      - name: Upload shard timing report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: timing-linux-${{ matrix.shard }}
+          path: ${{ runner.temp }}/kb-journey-timing/timing-linux-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  macos_shards:
+    name: macOS shard / ${{ matrix.shard }}
+    needs: prepare
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.prepare.outputs.macos_shards) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kb-journey-bins-darwin
+          path: ${{ runner.temp }}/kb-journey-bins
+
+      - name: Restore Playwright Chromium cache (studio-live only)
+        if: matrix.shard == 'studio-live'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/journey-playwright-browsers
+          key: kb-journey-playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Run shard and emit timing report
+        env:
+          SHARD_OS: macos
+          SHARD: ${{ matrix.shard }}
+          BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
+        run: |
+          set -euo pipefail
+          mkdir -p "$TIMING_DIR"
+          chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
+
+          now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+
+          t0=$(now_ms)
+          "$BIN_DIR/kb-journey" --version
+          "$BIN_DIR/kb-create" --version
+          t1=$(now_ms)
+
+          status="success"
+          mode="validate-only"
+          t2=$(now_ms)
+          if "$BIN_DIR/kb-journey" run --help 2>&1 | grep -q -- '--shard'; then
+            mode="shard-exec"
+            if ! "$BIN_DIR/kb-journey" run --shard "$SHARD" --json; then
+              status="failure"
+            fi
+          else
+            if ! (cd tools/kb-journey && "$BIN_DIR/kb-journey" validate --spec ./steps --json && "$BIN_DIR/kb-journey" validate --spec ./suites --steps-dir ./steps --json); then
+              status="failure"
+            fi
+          fi
+          t3=$(now_ms)
+          t4=$(now_ms)
+
+          python3 - "$TIMING_DIR/timing-${SHARD_OS}-${SHARD}.json" "$SHARD_OS" "$SHARD" "$status" "$mode" "$t0" "$t1" "$t2" "$t3" "$t4" <<'PY'
+          import json, sys
+          out, os_name, shard, status, mode, t0, t1, t2, t3, t4 = sys.argv[1:]
+          t0, t1, t2, t3, t4 = map(int, (t0, t1, t2, t3, t4))
+          payload = {
+              "os": os_name,
+              "shard": shard,
+              "status": status,
+              "mode": mode,
+              "provisionMs": t1 - t0,
+              "bootMs": t2 - t1,
+              "executeMs": t3 - t2,
+              "teardownMs": t4 - t3,
+              "totalMs": t4 - t0,
+          }
+          with open(out, "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, indent=2)
+          print(json.dumps(payload))
+          PY
+
+          test "$status" = "success"
+
+      - name: Upload shard timing report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: timing-macos-${{ matrix.shard }}
+          path: ${{ runner.temp }}/kb-journey-timing/timing-macos-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  summary:
+    name: Summary / Critical path and speedup
+    if: always()
+    needs: [prepare, linux_shards, macos_shards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: package.json
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: timing-*
+          path: ${{ runner.temp }}/kb-journey-timings
+          merge-multiple: true
+
+      - name: Summarize timing breakdown
+        env:
+          PREPARE_SECONDS: ${{ needs.prepare.outputs.prepare_seconds || '0' }}
+          TIMINGS_DIR: ${{ runner.temp }}/kb-journey-timings
+        run: |
+          node scripts/ci/kb-journey-prepare-snapshot.mjs summarize \
+            --dir "$TIMINGS_DIR" \
+            --prepare-seconds "$PREPARE_SECONDS" \
+            --baseline-seconds 6000 \
+            >> "$GITHUB_STEP_SUMMARY"
