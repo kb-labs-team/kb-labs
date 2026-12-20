@@ -46,15 +46,15 @@ type updateCommandResult struct {
 }
 
 type updateCommandInput struct {
-	Index, RequestFile, ScenarioID, Answers string
-	Direct                                  directRequest
-	RetryCommand                            string
-	Resume                                  bool
-	Executable, SecretEnv                   string
-	ArtifactRunner                          artifacts.Runner
-	TelemetryEndpoint                       string
-	TelemetryConsent                        bool
-	Arguments                               []string
+	Index, RequestFile, ConfigFile, ScenarioID, Answers string
+	Direct                                              directRequest
+	RetryCommand                                        string
+	Resume                                              bool
+	Executable, SecretEnv                               string
+	ArtifactRunner                                      artifacts.Runner
+	TelemetryEndpoint                                   string
+	TelemetryConsent                                    bool
+	Arguments                                           []string
 }
 
 func updateActivationRetryHint(input updateCommandInput) string {
@@ -65,10 +65,17 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 	if err := commandDeps.NodeCheck(); err != nil {
 		return updateCommandResult{}, sharedtoolchain.NodeCheckDiagnostic(err)
 	}
-	resolved, failure := resolvePlan(planInput{Operation: "update", Index: input.Index, RequestFile: input.RequestFile, Direct: input.Direct,
+	resolved, failure := resolvePlan(planInput{Operation: "update", Index: input.Index, RequestFile: input.RequestFile, ConfigFile: input.ConfigFile, Direct: input.Direct,
 		ScenarioID: input.ScenarioID, Answers: input.Answers, Resume: input.Resume, Executable: input.Executable, Arguments: input.Arguments})
 	if failure != nil {
 		return updateCommandResult{}, failure
+	}
+	if input.ConfigFile != "" {
+		cfg, cfgErr := readInstallConfig(input.ConfigFile)
+		if cfgErr != nil {
+			return updateCommandResult{}, contracts.NewDiag(contracts.CodeInputRequired, "install config could not be read", "supply a valid JSON or YAML config containing declared install fields and Marketplace source settings", cfgErr)
+		}
+		input.SecretEnv = mergeSecretEnv(cfg.SecretEnv, input.SecretEnv)
 	}
 	plan := resolved.Plan
 	secretIDs := make([]string, 0)

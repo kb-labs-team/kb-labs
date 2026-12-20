@@ -24,7 +24,9 @@ import (
 	"github.com/kb-labs/create/v2/marketplace"
 	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/runtime"
+	"github.com/kb-labs/create/v2/secrets"
 	"github.com/kb-labs/create/v2/versionroot"
+	"github.com/spf13/cobra"
 )
 
 func TestMarketplaceLockReadFailureIsNotReportedAsComponentIncompatibility(t *testing.T) {
@@ -718,5 +720,154 @@ func TestUpdateMapsTargetPlanCompatibilityToUpdateCode(t *testing.T) {
 	details := errorValue["details"].(map[string]any)
 	if details["kind"] != "sdk" || details["id"] != "sdk" || details["selectedVersion"] != "3.2.0" || details["requiredRange"] != "<3.0.0" {
 		t.Fatalf("update target plan details = %#v", details)
+	}
+}
+
+// case: S-023.18, S-023.19
+func TestUpdateWithConfigFileAndSecretEnvRefusal(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	installRoot := filepath.Join(t.TempDir(), "platform")
+	gatewayURL := freeTestGatewayURL(t)
+	active := contracts.InstallReceipt{Schema: contracts.ReceiptSchema, ID: "active"}
+	var err error
+	active.Plan.Schema, active.Plan.PlatformChannel = contracts.ResolvedPlanSchema, "stable"
+	active.Plan.Request = contracts.InstallRequest{
+		Schema:       contracts.RequestSchema,
+		PlatformRoot: installRoot,
+		Platform:     contracts.VersionSelector{Version: "3.2.0"},
+		SDK:          contracts.VersionSelector{Version: "3.2.0"},
+		Policy:       contracts.PolicyCompatible,
+		GatewayURL:   gatewayURL,
+		SecretInputs: []string{"fixture.secret"},
+	}
+	active.Plan.Request, err = active.Plan.Request.Normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	active.Plan.ServiceGraph = contracts.ServiceGraph{PlatformVersion: "3.2.0"}
+	active.Plan.Artifacts = []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb/platform", Version: "3.2.0"}}
+	writeVersionedReceipt(t, installRoot, active)
+	activeRoot := platformRootForTest(t, installRoot)
+	store := secrets.Store{PlatformRoot: activeRoot}
+	if err := store.Put("fixture.secret", "stored-secret-value"); err != nil {
+		t.Fatal(err)
+	}
+	receiptPath := receipt.Path(activeRoot)
+	receiptBefore, err := os.ReadFile(receiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	source := testReleaseCatalog(t, "3.2.0")
+	source.Platforms[0].Config = []catalog.ConfigRequirement{
+		{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`},
+		{ID: "fixture.secret", Path: "/fixture/secret", Secret: true, Env: "FIXTURE_SECRET_ENV", Services: []string{"gateway"}},
+		{ID: "fixture.newSecret", Path: "/fixture/newSecret", Secret: true, Env: "FIXTURE_NEW_SECRET_ENV", Services: []string{"gateway"}},
+	}
+	sealed, err := sealTestCatalog(t, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexData, err := json.Marshal(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexPath := filepath.Join(t.TempDir(), "release-index.json")
+	if err := os.WriteFile(indexPath, indexData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runUpdate := func(args ...string) (updateCommandResult, *diag.Diag) {
+		descriptor, _ := lookupOperationDescriptor("update")
+		cmd := &cobra.Command{Use: "kb-create update"}
+		cmd.Flags().Bool("json", true, "emit machine-readable output")
+		values := make(map[string]any, len(descriptor.Flags))
+		registerLocalFlags(cmd, descriptor.Flags, values)
+		if err := cmd.Flags().Parse(args); err != nil {
+			t.Fatalf("parse update flags %v: %v", args, err)
+		}
+		deps := commandDependencies{
+			Runtime:   &runtime.Dependencies{Artifacts: &recordingInstaller{}, Host: installHost{}},
+			NodeCheck: func() error { return nil },
+			Command:   cmd,
+		}
+		out, failure := descriptor.Handler(context.Background(), cmd, newCommandFlagReader(cmd, values), deps)
+		if failure != nil {
+			return updateCommandResult{}, failure
+		}
+		return out.(updateCommandResult), nil
+	}
+
+	// 1. Standalone YAML config with identical stored secret is a no-op (already up to date).
+	t.Setenv("FIXTURE_SECRET_ENV", "stored-secret-value")
+	sameCfg := filepath.Join(t.TempDir(), "same.yaml")
+	sameYAML := strings.Join([]string{
+		"platformRoot: " + installRoot,
+		"platform:",
+		"  version: 3.2.0",
+		"policy: compatible",
+		"secretEnv:",
+		"  fixture.secret: FIXTURE_SECRET_ENV",
+	}, "\n") + "\n"
+	if err := os.WriteFile(sameCfg, []byte(sameYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, failure := runUpdate("--index", indexPath, "--config", sameCfg, "--json")
+	if failure != nil || !res.AlreadyUpToDate {
+		t.Fatalf("identical config.secretEnv update = res=%#v failure=%v, want alreadyUpToDate", res, failure)
+	}
+
+	// 2. Changed secret value in config.secretEnv is refused with KB_UPDATE_SECRET_REFUSED.
+	t.Setenv("FIXTURE_SECRET_ENV", "changed-secret-value")
+	_, failure = runUpdate("--index", indexPath, "--config", sameCfg, "--json")
+	if failure == nil || failure.Code != contracts.CodeUpdateSecretRefused {
+		t.Fatalf("changed config.secretEnv update = %v, want %s", failure, contracts.CodeUpdateSecretRefused)
+	}
+
+	// 3. Newly required unstored secret in config.secretEnv is refused with KB_UPDATE_SECRET_REFUSED.
+	t.Setenv("FIXTURE_SECRET_ENV", "stored-secret-value")
+	t.Setenv("FIXTURE_NEW_SECRET_ENV", "brand-new-secret")
+	newCfg := filepath.Join(t.TempDir(), "new-secret.yaml")
+	newYAML := strings.Join([]string{
+		"platformRoot: " + installRoot,
+		"platform:",
+		"  version: 3.2.0",
+		"policy: compatible",
+		"secretEnv:",
+		"  fixture.secret: FIXTURE_SECRET_ENV",
+		"  fixture.newSecret: FIXTURE_NEW_SECRET_ENV",
+	}, "\n") + "\n"
+	if err := os.WriteFile(newCfg, []byte(newYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, failure = runUpdate("--index", indexPath, "--config", newCfg, "--json")
+	if failure == nil || failure.Code != contracts.CodeUpdateSecretRefused {
+		t.Fatalf("new unstored config.secretEnv update = %v, want %s", failure, contracts.CodeUpdateSecretRefused)
+	}
+
+	// 4. Raw secret value in config.secretEnv is rejected with KB_INSTALL_INPUT_REQUIRED.
+	rawCfg := filepath.Join(t.TempDir(), "raw-secret.yaml")
+	rawYAML := strings.Join([]string{
+		"platformRoot: " + installRoot,
+		"secretEnv:",
+		"  fixture.secret: sk-raw-secret-value",
+	}, "\n") + "\n"
+	if err := os.WriteFile(rawCfg, []byte(rawYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, failure = runUpdate("--index", indexPath, "--config", rawCfg, "--json")
+	if failure == nil || failure.Code != contracts.CodeInputRequired {
+		t.Fatalf("raw config.secretEnv update = %v, want %s", failure, contracts.CodeInputRequired)
+	}
+
+	// 5. Explicit CLI flag overrides config (downgrade refused from CLI --platform-version 3.1.0).
+	_, failure = runUpdate("--index", indexPath, "--config", sameCfg, "--platform-version", "3.1.0", "--json")
+	if failure == nil || failure.Code != contracts.CodeIncompatibleComponents {
+		t.Fatalf("CLI override update = %v, want %s (unavailable version 3.1.0 from CLI override)", failure, contracts.CodeIncompatibleComponents)
+	}
+
+	receiptAfter, err := os.ReadFile(receiptPath)
+	if err != nil || string(receiptBefore) != string(receiptAfter) {
+		t.Fatalf("refused config updates changed active receipt: %v", err)
 	}
 }

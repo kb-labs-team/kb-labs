@@ -31,7 +31,15 @@ type IO struct {
 	// Components is nil when an interactive caller should ask; a non-nil empty
 	// slice is an explicit CLI-only selection from a machine caller.
 	Components *[]string
-	Answers    map[string]json.RawMessage
+	// MarketplacePlugins is nil when no explicit official Marketplace plugin
+	// selection was supplied. A non-nil slice resolves official plugin IDs or
+	// specs and appends them to MarketplaceInstallSpecs (never request.Plugins).
+	MarketplacePlugins *[]string
+	// PromptMarketplacePlugins enables the interactive official Marketplace
+	// plugin chooser in RequestScenario. It defaults to false to preserve
+	// existing prompt ordering for automated PTY journeys and legacy callers.
+	PromptMarketplacePlugins bool
+	Answers                  map[string]json.RawMessage
 	// PendingSecrets holds values in memory until the resolved plan accepts the
 	// requirements. The apply owner persists them after validating all sources.
 	PendingSecrets map[string]secrets.PendingSecret
@@ -185,12 +193,16 @@ func RequestScenario(source catalog.Catalog, platformRoot, scenarioID, projectRo
 	if err != nil {
 		return contracts.InstallRequest{}, err
 	}
-	base := contracts.InstallRequest{PlatformRoot: platformRoot, ProjectRoot: projectRoot, Platform: contracts.VersionSelector{Channel: contracts.Channel(channel)}, ServiceProfile: profile, Components: selectedComponents, Policy: contracts.PolicyCompatible, Source: contracts.SourceRegistry}
+	selectedMarketplacePlugins, remainingAnswers, err := readOfficialMarketplacePlugins(reader, terminal.Out, definition, terminal, interactive)
+	if err != nil {
+		return contracts.InstallRequest{}, err
+	}
+	base := contracts.InstallRequest{PlatformRoot: platformRoot, ProjectRoot: projectRoot, Platform: contracts.VersionSelector{Channel: contracts.Channel(channel)}, ServiceProfile: profile, Components: selectedComponents, MarketplaceInstallSpecs: selectedMarketplacePlugins, Policy: contracts.PolicyCompatible, Source: contracts.SourceRegistry}
 	session, err := flow.New(definition, nil, nil)
 	if err != nil {
 		return contracts.InstallRequest{}, err
 	}
-	for id, value := range terminal.Answers {
+	for id, value := range remainingAnswers {
 		if err := session.Apply(id, value, flow.SourceAgent); err != nil {
 			return contracts.InstallRequest{}, err
 		}
@@ -538,6 +550,86 @@ func readOptionalComponents(reader *bufio.Reader, output io.Writer, supplied *[]
 	}
 	// An empty selection is the minimum install: CLI plus baseline services.
 	return &selected, nil
+}
+
+const marketplacePluginsAnswerKey = "marketplacePlugins"
+
+func readOfficialMarketplacePlugins(reader *bufio.Reader, output io.Writer, definition scenario.Scenario, terminal IO, interactive bool) ([]string, map[string]json.RawMessage, error) {
+	remaining := terminal.Answers
+	rawAnswer, hasAnswer := terminal.Answers[marketplacePluginsAnswerKey]
+	if hasAnswer {
+		remaining = make(map[string]json.RawMessage, len(terminal.Answers)-1)
+		for key, value := range terminal.Answers {
+			if key == marketplacePluginsAnswerKey {
+				continue
+			}
+			remaining[key] = value
+		}
+	}
+	if terminal.MarketplacePlugins != nil {
+		specs, err := scenario.ResolveOfficialPlugins(*terminal.MarketplacePlugins)
+		return specs, remaining, err
+	}
+	if hasAnswer {
+		selection, err := decodeMarketplacePluginsAnswer(rawAnswer)
+		if err != nil {
+			return nil, nil, err
+		}
+		specs, err := scenario.ResolveOfficialPlugins(selection)
+		return specs, remaining, err
+	}
+	if !interactive || !terminal.PromptMarketplacePlugins {
+		return nil, remaining, nil
+	}
+	plugins := scenario.OfficialPlugins()
+	var builder strings.Builder
+	builder.WriteString("Official Marketplace plugins (optional; comma-separated IDs):\n")
+	for _, plugin := range plugins {
+		suffix := ""
+		if plugin.Default {
+			suffix = ", default"
+		}
+		fmt.Fprintf(&builder, "  - %-7s (%s%s): %s\n", plugin.ID, plugin.Spec, suffix, plugin.Description)
+	}
+	blankHint := "blank for none"
+	if len(definition.Plugins) > 0 {
+		blankHint = "blank for scenario default: " + strings.Join(definition.Plugins, ", ")
+	}
+	fmt.Fprintf(&builder, "Additional official plugins [%s] (%s): ", strings.Join(scenario.OfficialPluginIDs(), ", "), blankHint)
+	if err := renderPrompt(output, "%s", builder.String()); err != nil {
+		return nil, nil, err
+	}
+	value, err := reader.ReadString('\n')
+	if err != nil {
+		if err != io.EOF {
+			return nil, nil, err
+		}
+		value = ""
+	}
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil, remaining, nil
+	}
+	specs, err := scenario.ResolveOfficialPlugins(strings.Split(trimmed, ","))
+	if err != nil {
+		return nil, nil, err
+	}
+	return specs, remaining, nil
+}
+
+func decodeMarketplacePluginsAnswer(raw json.RawMessage) ([]string, error) {
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		return list, nil
+	}
+	var csv string
+	if err := json.Unmarshal(raw, &csv); err == nil {
+		if strings.TrimSpace(csv) == "" {
+			return nil, nil
+		}
+		return strings.Split(csv, ","), nil
+	}
+	return nil, fmt.Errorf("%s: must be a JSON string array or comma-separated string", marketplacePluginsAnswerKey)
 }
 
 func availableChannels(source catalog.Catalog) []string {
