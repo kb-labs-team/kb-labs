@@ -34,7 +34,7 @@ cases:
 vars:
   kbBin: kb
   kbCreateBin: kb-create
-  platformRoot: "${{ env.KB_JOURNEY_INSTALL_ROOT }}"
+  platformRoot: "${{ env.KB_PLATFORM_ROOT }}"
   baseUrl: "http://127.0.0.1:5050"
   adminEmail: "admin@kb-labs.local"
   passwordEnv: KB_JOURNEY_ADMIN_PASSWORD

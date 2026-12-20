@@ -29,7 +29,7 @@ var (
 )
 
 func main() {
-	clikitcommand.Exit(executeForTest(os.Args[1:], os.Stdout, os.Stderr))
+	clikitcommand.Exit(clikitcommand.Execute(newRootCommand(), os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func executeForTest(args []string, stdout, stderr io.Writer) diag.ExitStatus {
@@ -56,15 +56,18 @@ func newRootCommand() *cobra.Command {
 
 // builtinSuites returns the registered Journey suites available to PR 1 CLI commands.
 // Subsequent PRs plug domain suites directly into this registry.
-func builtinSuites() map[string]*cases.Suite {
+func builtinSuites(installRoot string) map[string]*cases.Suite {
 	smoke := cases.NewSuite("smoke")
 	smoke.Flow("verify isolated host layout", []string{"PC-001.1"}).
 		Capability("host").
 		Provide("installRoot").
 		Run(func(ctx *cases.Context) error {
-			root := os.Getenv("KB_JOURNEY_INSTALL_ROOT")
+			root := installRoot
 			if root == "" {
-				return fmt.Errorf("KB_JOURNEY_INSTALL_ROOT is not set")
+				root = os.Getenv("KB_PLATFORM_ROOT")
+			}
+			if root == "" {
+				return fmt.Errorf("install root is not set (pass --install-root or set KB_PLATFORM_ROOT)")
 			}
 			sess, err := host.NewSession(host.Config{InstallRoot: root})
 			if err != nil {
@@ -110,9 +113,6 @@ func newRunCommand() *cobra.Command {
 					return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Journey spec validation failed.")
 				}
 				var hostStateDir string
-				if installRoot != "" {
-					_ = os.Setenv("KB_JOURNEY_INSTALL_ROOT", installRoot)
-				}
 				adapter, err := newPrimitivesAdapter(primitivesAdapterConfig{
 					WorkspaceRoot: workspaceRoot,
 					BaseURL:       baseURL,
@@ -190,14 +190,11 @@ func newRunCommand() *cobra.Command {
 				return result.Return(parsed.CaseRun)
 			}
 
-			suites := builtinSuites()
+			suites := builtinSuites(installRoot)
 			suite, ok := suites[suiteName]
 			if !ok {
 				return diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Unknown suite %q.", suiteName),
 					diag.WithHint("Run `kb-journey list` to see available suites."))
-			}
-			if installRoot != "" {
-				_ = os.Setenv("KB_JOURNEY_INSTALL_ROOT", installRoot)
 			}
 			var hostStateDir string
 			if installRoot != "" {
@@ -390,7 +387,7 @@ func newListCommand() *cobra.Command {
 				Steps []stepSummary `json:"steps"`
 			}
 			var out []suiteSummary
-			for _, suite := range builtinSuites() {
+			for _, suite := range builtinSuites("") {
 				ss := suiteSummary{Name: suite.Name}
 				for _, st := range suite.Steps() {
 					ss.Steps = append(ss.Steps, stepSummary{
