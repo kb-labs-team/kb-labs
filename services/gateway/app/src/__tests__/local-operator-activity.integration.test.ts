@@ -87,9 +87,6 @@ describe('local operator Activity boundary', () => {
     app = Fastify();
     app.addHook('preHandler', createAuthMiddleware(new InMemoryCache(), {
       secret: 'test-jwt-secret-0123456789abcdef',
-      accessTtl: '1h',
-      refreshTtl: '1d',
-      issuer: 'kb-test',
     }, { authEnabled: false, internalSecret: SECRET }));
 
     let seq = 0;

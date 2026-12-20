@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ErrorEnvelopeError } from '@kb-labs/core-platform';
-import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { createProjectRegistry, requireProjectContext } from '@kb-labs/core-project-registry';
 import { registerProjectRoutes } from '@kb-labs/gateway-app';
 import { createProjectRouting } from '../project-runtime/routing.js';
 import type { ProjectRuntimeManager } from '../project-runtime/manager.js';
+import { silentLogger } from './testkit.js';
 
 describe('unknown project MCP and CLI context handling', () => {
   let app: FastifyInstance | undefined;
@@ -48,7 +48,7 @@ describe('unknown project MCP and CLI context handling', () => {
     const routing = createProjectRouting({
       registry,
       manager: manager as ProjectRuntimeManager,
-      logger: new NoOpLogger(),
+      logger: silentLogger(),
     });
 
     app = Fastify();
@@ -91,7 +91,7 @@ describe('unknown project MCP and CLI context handling', () => {
     let cliError: unknown;
     try {
       const resolved = await registry.findContainingPath(unregisteredDir);
-      requireProjectContext(resolved?.project.root, unregisteredDir);
+      requireProjectContext(resolved?.project.path, unregisteredDir);
     } catch (error) {
       cliError = error;
     }
