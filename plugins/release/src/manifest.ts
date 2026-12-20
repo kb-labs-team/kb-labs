@@ -305,7 +305,7 @@ export const manifest = {
         flags: defineCommandFlags({
           tarball: { type: 'string', description: 'Path to the packed tarball to install' },
           name: { type: 'string', description: 'Package name to import after install' },
-          registry: { type: 'string', description: 'Registry override for ALL dependency resolution (default: KB Labs registry) — e.g. a local staging Verdaccio' },
+          registry: { type: 'string', description: 'Registry override for ALL dependency resolution (default: https://registry.npmjs.org) — e.g. a local staging Verdaccio' },
           json: { type: 'boolean', description: 'Output in JSON format' },
           'additional-tarballs': {
             type: 'string',
@@ -345,7 +345,7 @@ export const manifest = {
           scope: { type: 'string', description: 'Package scope (glob pattern)' },
           flow: { type: 'string', description: 'Named flow — selects packages the same way `release run --flow` does (e.g. excludes sdk from platform)' },
           tag: { type: 'string', description: 'npm dist-tag override (default: config.publish.stableTag, falls back to "latest")' },
-          registry: { type: 'string', description: 'Destination registry URL (default: config.registry, then https://npm.kblabs.ru)' },
+          registry: { type: 'string', description: 'Destination registry URL (default: config.registry, then https://registry.npmjs.org)' },
           otp: { type: 'string', description: 'One-time password (optional, will prompt if needed)' },
           'dry-run': { type: 'boolean', description: 'Simulate promote without actually publishing' },
           access: {

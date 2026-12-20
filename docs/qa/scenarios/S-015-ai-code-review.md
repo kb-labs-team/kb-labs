@@ -5,7 +5,7 @@ persona: solo-developer
 area: plugins
 priority: P1
 status: active
-release: false
+release: true
 modes: [local, secured]
 surfaces: [cli]
 ---
@@ -27,3 +27,7 @@ A developer uses the marketplace-installed review plugin to inspect repository c
 | S-015.2 | Inspect the findings | Each finding includes a file path and line reference, or the output explicitly reports that no findings were produced. |
 | S-015.3 | Run `kb review run --json` | Standard output is valid JSON containing the review result. |
 | S-015.4 | Run `kb review run --mode=llm` without an LLM adapter bound | If the command requires an LLM, it returns the typed missing-capability error and `kb adapter bind` guidance; it does not silently switch to an undocumented LLM default. |
+
+## Release 1 scope
+
+Part of Release 1 **WOW-3** and the **Foreign-Repo Smoke Gate** (see [stable-release-plan.md](../../product/stable-release-plan.md)): `@kb-labs/review` is one of the five official Release 1 Marketplace plugins installed via Marketplace on a plain TS/JS Git repository without `devkit.yaml`, `.kb/`, or `OPENAI_API_KEY`. MCP invocation of review tools alongside Mind is verified under [S-045](S-045-project-mcp-tools.md) and [S-199](S-199-mind-mcp-and-plugins-across-projects.md).

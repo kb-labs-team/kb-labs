@@ -22,8 +22,6 @@ from service_steps import Journey
 
 PROJECT_B_MCP_FIXTURES = {
     "@kb-labs/agents": "kb-labs-agents__agent_run",
-    "@kb-labs/quality": "kb-labs-quality__quality_stats_show",
-    "@kb-labs/steward": "kb-labs-steward__steward_project_list",
     "@kb-labs/site-tools": "kb-labs-site-tools__site_page_create",
 }
 

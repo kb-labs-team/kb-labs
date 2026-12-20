@@ -5,7 +5,7 @@ persona: solo-developer
 area: studio
 priority: P1
 status: active
-release: false
+release: true
 modes: [local, secured]
 surfaces: [studio]
 ---
@@ -36,3 +36,7 @@ As a developer opening Studio without a registered project, I can authenticate w
 | S-336.9 | Refresh Studio after successful setup in secured mode; repeat in local mode. | Secured mode restores the existing login session and selected project; local mode opens without a human login. Both modes show the main shell for the still-registered project and do not return to onboarding. A valid selected project ID is retained; an invalid ID in a non-empty registry is replaced with a registered project before the shell renders. |
 | S-336.10 | In Studio, unregister the only registered project and open or refresh a protected Studio URL. | Once the registry confirms it is empty, Studio clears the selected project and returns to the full-screen onboarding gate. It does not expose the main shell with a stale project ID. The project directory remains untouched. |
 | S-336.11 | In onboarding, enter an invalid project alias and valid destination fields; submit `Create project`. | Studio displays the alias validation message, sends no create request, creates no folder, leaves the registry empty, and remains in onboarding. |
+
+## Release 1 scope
+
+Part of Release 1 **WOW-1** and the **Foreign-Repo Smoke Gate** (see [stable-release-plan.md](../../product/stable-release-plan.md)): with the default local profile and no `OPENAI_API_KEY`, Studio connects an existing plain TS/JS Git repository without `devkit.yaml` or `.kb/` and without modifying the repository or creating `.kb/`. Switching across multiple connected projects is covered by [S-196](S-196-multiple-projects-current-context.md).

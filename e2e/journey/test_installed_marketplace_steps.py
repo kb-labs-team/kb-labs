@@ -25,7 +25,7 @@ class InstalledMarketplaceFixtureTests(unittest.TestCase):
             workspace = root / "checkout"
             source = root / "private" / "candidate-packages"
             source.mkdir(parents=True)
-            for name in ("mind", "agents", "review", "commit", "release", "quality", "steward"):
+            for name in ("mind", "agents", "review", "commit", "release"):
                 package = "@kb-labs/" + name
                 manifest = {"name": package, "version": "1.2.3"}
                 directory = workspace / "plugins" / name
@@ -37,4 +37,4 @@ class InstalledMarketplaceFixtureTests(unittest.TestCase):
                     info.size = len(data)
                     archive.addfile(info, io.BytesIO(data))
             selected = _s375_select_candidate_packages({}, source, root / "selected", workspace=workspace)
-            self.assertEqual(len(list(selected.glob("*.tgz"))), 7)
+            self.assertEqual(len(list(selected.glob("*.tgz"))), 5)

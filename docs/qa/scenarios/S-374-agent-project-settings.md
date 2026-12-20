@@ -5,7 +5,7 @@ persona: solo-developer
 area: agents
 priority: P1
 status: active
-release: false
+release: true
 modes: [local]
 surfaces: [studio, api]
 ---
@@ -33,3 +33,7 @@ project skill and an MCP test server. Prepare a second project for isolation.
 | S-374.7 | Open an MCP server configuration on a short viewport and scroll through its fields. | Settings scroll within the full main workspace; the scrollbar is at its outer edge and all fields remain reachable. |
 | S-374.8 | Enable a connected MCP server with a large allowed catalog. In an agent chat search for an allowed tool by name and description, including a workflow runs or crons listing. Inspect the result without calling it. Repeat when the built-in server still points at a closed local gateway port. | The agent can discover allowed tools and their parameter schemas through tool search. Search does not execute the tools or expose tools outside the allowlist. Only the built-in project endpoint without credentials can recover through the current local gateway after a refused connection. Custom servers keep their configured address. |
 | S-374.9 | On a project with a live gateway URL and no enabled `kb-labs` MCP server, open Agent settings → MCP servers. Use *Connect built-in KB Labs MCP*, review the confirmation dialog and cancel, then repeat and confirm activation. Use *Copy MCP config* both with clipboard available and unavailable. | Settings expose the project's built-in `kb-labs` Streamable HTTP endpoint without secrets. *Connect built-in KB Labs MCP* pre-fills `{ id: "kb-labs", name: "KB Labs", transport: "http", url, enabled: true, allowedTools: [] }` and routes through the explicit activation confirmation modal (preserving S-374.4; never auto-connecting or auto-saving silently). Cancelling leaves no server saved; confirming saves it. *Copy MCP config* copies `{ "mcpServers": { "kb-labs": { "type": "http", "url": "..." } } }` without secret values and shows a fallback notice with the config JSON when clipboard access is unavailable. |
+
+## Release 1 scope
+
+Part of Release 1 **WOW-2** (`S-374.4`, `S-374.8`, `S-374.9`), **WOW-4** (Skills `$`, MCP catalogs >32 tools, `AGENTS.md`), and the **Foreign-Repo Smoke Gate** (see [stable-release-plan.md](../../product/stable-release-plan.md)). Built-in MCP activation always requires explicit human confirmation (never silent auto-connect); project MCP runs only in project-checkout chats because isolated git worktree runs intentionally omit project MCP (`plugins/agents/src/rest/handlers/run-handler.ts:279-281`).

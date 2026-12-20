@@ -19,6 +19,7 @@ cases:
   - S-199.4
   - S-374.4
   - S-374.8
+  - S-374.9
   - S-322.1
   - S-322.2
   - S-270.1
@@ -510,6 +511,7 @@ scenarios:
     cases:
       - S-374.4
       - S-374.8
+      - S-374.9
     steps:
       - id: register-project-a
         name: Resolve dynamic project ID for foreign repository A
@@ -521,6 +523,7 @@ scenarios:
         name: Verify built-in kb-labs MCP is not silently auto-enabled on a fresh project
         cases:
           - S-374.4
+          - S-374.9
         http:
           method: GET
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-project-a.out.projectId }}/rest/plugins/agents/settings/mcp/servers"

@@ -33,7 +33,7 @@ export default defineHandler({
     const config: ReleaseConfig = {
       bump: bump as VersionBump,
       strategy: 'semver',
-      registry: releaseConfig?.registry ?? 'https://npm.kblabs.ru',
+      registry: releaseConfig?.registry ?? 'https://registry.npmjs.org',
       rollback: { enabled: true },
       versioningStrategy: releaseConfig?.versioningStrategy,
       packages: releaseConfig?.packages,

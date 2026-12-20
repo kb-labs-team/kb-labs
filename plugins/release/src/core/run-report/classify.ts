@@ -89,7 +89,7 @@ export function classifyFailure(signals: FailureSignals) {
       request: { code: 'KB_RELEASE_CHECK_FAILED' as const },
       rule: 'missing-export',
       rootCause: `Declared entry '${missingEntry[1]}' is missing from the packed tarball.`,
-      hint: 'Build the package (`kb-devkit run build --affected`) and check the `files`/`exports` fields in its package.json.',
+      hint: 'Rebuild the package (using its build script, e.g. `npm run build` or `pnpm run build`) and check the `files`/`exports` fields in its package.json.',
       timedOut,
     };
   }

@@ -1,3 +1,9 @@
+export interface BuiltinMcpEndpoint {
+  id: 'kb-labs';
+  name: 'KB Labs';
+  transport: 'http';
+  url: string;
+}
 export interface McpServerConfig {
   id: string;
   name: string;

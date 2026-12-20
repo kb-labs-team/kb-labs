@@ -4,9 +4,9 @@ import { resolveChannelDeliveryTarget, resolveDeliveryTargets } from '../../src/
 
 describe('release channel registry defaults', () => {
   // case: S-375.6
-  it('publishes platform releases to the KB Labs registry on stable and canary channels', () => {
-    expect(resolvePublishRegistry({}, 'stable')).toBe('https://npm.kblabs.ru');
-    expect(resolvePublishRegistry({}, 'canary')).toBe('https://npm.kblabs.ru');
+  it('defaults public releases to registry.npmjs.org on stable and canary channels', () => {
+    expect(resolvePublishRegistry({}, 'stable')).toBe('https://registry.npmjs.org');
+    expect(resolvePublishRegistry({}, 'canary')).toBe('https://registry.npmjs.org');
   });
 
   it('keeps explicit stable and canary registry overrides', () => {

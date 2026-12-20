@@ -963,7 +963,7 @@ def _s375_select_candidate_packages(index: Mapping[str, object], source: Path, d
         name, version = manifest.get("name"), manifest.get("version")
         if isinstance(name, str) and name.startswith("@kb-labs/") and isinstance(version, str):
             workspace_versions[name] = version
-    plugins = ("mind", "agents", "review", "commit", "release", "quality", "steward")
+    plugins = ("mind", "agents", "review", "commit", "release")
     pending = ["@kb-labs/" + plugin for plugin in plugins]
     seen: set[str] = set()
     while pending:

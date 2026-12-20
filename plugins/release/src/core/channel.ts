@@ -8,7 +8,7 @@
  */
 import type { ReleaseChannel, ReleaseConfig } from './types';
 
-const DEFAULT_NPM_REGISTRY = 'https://npm.kblabs.ru';
+const DEFAULT_NPM_REGISTRY = 'https://registry.npmjs.org';
 
 export function resolvePublishTag(config: ReleaseConfig, channel: ReleaseChannel): string {
   if (channel === 'canary') {

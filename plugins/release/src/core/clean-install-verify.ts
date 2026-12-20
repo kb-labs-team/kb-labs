@@ -23,7 +23,7 @@ export interface CleanInstallResult {
   error?: string;
 }
 
-const DEFAULT_NPM_REGISTRY = 'https://npm.kblabs.ru';
+const DEFAULT_NPM_REGISTRY = 'https://registry.npmjs.org';
 
 /**
  * Install `tarballPath` into a throwaway consumer project (outside the
@@ -34,8 +34,8 @@ const DEFAULT_NPM_REGISTRY = 'https://npm.kblabs.ru';
  * dependencies from (not just `packageName` itself) — used by the
  * `pack-install` release gate to point at a local staging registry that
  * carries the release plan's not-yet-published internal sibling versions.
- * By default, dependencies resolve through the KB Labs registry, whose npmjs
- * uplink serves external packages.
+ * By default, dependencies resolve through the public npm registry
+ * (https://registry.npmjs.org).
  */
 export async function verifyCleanInstall(
   tarballPath: string,
