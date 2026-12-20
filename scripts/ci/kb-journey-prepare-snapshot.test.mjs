@@ -15,6 +15,7 @@ import {
   formatMarkdownSummary,
   normalizeOsFilter,
   parseShardFilter,
+  resolveCandidateInstallConfig,
   selectMatrix,
   selectShardsForOS,
 } from './kb-journey-prepare-snapshot.mjs';
@@ -393,4 +394,144 @@ test('CLI matrix enforces --os-filter and --shard-filter end-to-end', () => {
   expectFail(['--os', 'macos', '--os-filter', 'linux'], /Conflicting --os "macos" and --os-filter "linux"/);
   expectFail(['--shard-filter'], /--shard-filter requires a value/);
   expectFail(['--os-filter'], /--os-filter requires a value/);
+});
+
+test('resolveCandidateInstallConfig extracts sealed npm pin and gates /etc/hosts alias safely', () => {
+  const empty = resolveCandidateInstallConfig({});
+  assert.deepEqual(empty, {
+    marketplaceNpmUrl: '',
+    registryBindHost: '127.0.0.1',
+    registryBindPort: 0,
+    registryHostsAlias: '',
+    registryPublicOrigin: '',
+    nonNpmSourceKinds: [],
+  });
+
+  const dockerPin = resolveCandidateInstallConfig({
+    marketplaceDefaults: [
+      { id: 'fs', source: { kind: 'npm', url: 'http://verdaccio:4873/' } },
+      { id: 'sqlite', source: { kind: 'npm', url: 'http://user:pass@verdaccio:4873?foo=1#bar' } },
+      { id: 'signed-plugin', source: { kind: 'registry', url: 'https://registry.example.test' } },
+    ],
+  });
+  assert.deepEqual(dockerPin, {
+    marketplaceNpmUrl: 'http://verdaccio:4873',
+    registryBindHost: '127.0.0.1',
+    registryBindPort: 4873,
+    registryHostsAlias: 'verdaccio',
+    registryPublicOrigin: 'http://verdaccio:4873',
+    nonNpmSourceKinds: ['registry'],
+  });
+
+  const loopbackPin = resolveCandidateInstallConfig({
+    marketplaceDefaults: [
+      { id: 'fs', source: { kind: 'npm', url: 'http://127.0.0.1:4999/' } },
+    ],
+  });
+  assert.deepEqual(loopbackPin, {
+    marketplaceNpmUrl: 'http://127.0.0.1:4999',
+    registryBindHost: '127.0.0.1',
+    registryBindPort: 4999,
+    registryHostsAlias: '',
+    registryPublicOrigin: 'http://127.0.0.1:4999',
+    nonNpmSourceKinds: [],
+  });
+
+  const localhostPin = resolveCandidateInstallConfig({
+    marketplaceDefaults: [
+      { id: 'fs', source: { kind: 'npm', url: 'http://localhost:4888' } },
+    ],
+  });
+  assert.equal(localhostPin.registryHostsAlias, '');
+  assert.equal(localhostPin.registryBindPort, 4888);
+  assert.equal(localhostPin.registryPublicOrigin, 'http://localhost:4888');
+
+  // Public HTTPS / multi-label HTTP / privileged port / IPv6 loopback must never emit a /etc/hosts alias.
+  for (const unsafeUrl of [
+    'https://registry.npmjs.org',
+    'https://verdaccio:4873',
+    'http://verdaccio.internal:4873',
+    'http://verdaccio:80',
+    'http://verdaccio',
+    'http://[::1]:4873',
+    'http://verdaccio:4873/subpath',
+  ]) {
+    const cfg = resolveCandidateInstallConfig({
+      marketplaceDefaults: [{ id: 'fs', source: { kind: 'npm', url: unsafeUrl } }],
+    });
+    assert.equal(cfg.registryHostsAlias, '', `must not alias ${unsafeUrl}`);
+    assert.equal(cfg.registryPublicOrigin, '', `must not set loopback public origin for ${unsafeUrl}`);
+    assert.equal(cfg.registryBindPort, 0, `must keep ephemeral bind port for ${unsafeUrl}`);
+    assert.ok(cfg.marketplaceNpmUrl.startsWith('http'), `expected normalized URL for ${unsafeUrl}`);
+  }
+
+  assert.throws(
+    () => resolveCandidateInstallConfig({
+      marketplaceDefaults: [
+        { id: 'fs', source: { kind: 'npm', url: 'http://verdaccio:4873' } },
+        { id: 'pino', source: { kind: 'npm', url: 'http://mirror:4874' } },
+      ],
+    }),
+    /Multiple distinct pinned Marketplace npm source URLs/,
+  );
+
+  assert.throws(() => resolveCandidateInstallConfig(null), /JSON object/);
+  assert.throws(() => resolveCandidateInstallConfig([]), /JSON object/);
+  assert.throws(
+    () => resolveCandidateInstallConfig({
+      marketplaceDefaults: [{ id: 'fs', source: { kind: 'npm', url: 'ftp://verdaccio:4873' } }],
+    }),
+    /Unsupported pinned Marketplace source protocol/,
+  );
+});
+
+test('CLI candidate-install-config emits json and github-output formats', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-journey-install-cfg-'));
+  try {
+    const indexPath = path.join(tmpDir, 'release-index.json');
+    fs.writeFileSync(
+      indexPath,
+      JSON.stringify({
+        marketplaceDefaults: [
+          { id: 'fs', source: { kind: 'npm', url: 'http://verdaccio:4873' } },
+        ],
+      }),
+    );
+
+    const jsonOut = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [SCRIPT_PATH, 'candidate-install-config', '--index', indexPath, '--format', 'json'],
+        { encoding: 'utf8' },
+      ),
+    );
+    assert.equal(jsonOut.marketplaceNpmUrl, 'http://verdaccio:4873');
+    assert.equal(jsonOut.registryBindPort, 4873);
+    assert.equal(jsonOut.registryHostsAlias, 'verdaccio');
+    assert.equal(jsonOut.registryPublicOrigin, 'http://verdaccio:4873');
+
+    const ghOut = execFileSync(
+      process.execPath,
+      [SCRIPT_PATH, 'candidate-install-config', '--index', indexPath, '--format', 'github-output'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(
+      ghOut,
+      [
+        'marketplace_npm_url=http://verdaccio:4873',
+        'registry_bind_host=127.0.0.1',
+        'registry_bind_port=4873',
+        'registry_hosts_alias=verdaccio',
+        'registry_public_origin=http://verdaccio:4873',
+        '',
+      ].join('\n'),
+    );
+
+    assert.throws(
+      () => execFileSync(process.execPath, [SCRIPT_PATH, 'candidate-install-config'], { encoding: 'utf8' }),
+      /Missing required flag --index/,
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

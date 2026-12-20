@@ -10,6 +10,28 @@ const packagesDirectory = resolve(process.argv[2] ?? '');
 const candidateDirectory = resolve(process.argv[3] ?? '');
 const upstreamRegistry = process.argv[5];
 const offline = process.env.KB_CANDIDATE_OFFLINE === '1';
+const rawPublicOrigin = process.env.KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN?.trim() ?? '';
+let publicOrigin = '';
+let publicOriginExpectedPort = 0;
+if (rawPublicOrigin) {
+  let parsed;
+  try {
+    parsed = new URL(rawPublicOrigin);
+  } catch {
+    console.error('KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN must be a valid http:// URL');
+    process.exit(2);
+  }
+  const hostnameValid = parsed.hostname === '127.0.0.1'
+    || parsed.hostname === 'localhost'
+    || /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(parsed.hostname);
+  if (parsed.protocol !== 'http:' || parsed.username || parsed.password
+      || parsed.pathname !== '/' || parsed.search || parsed.hash || !hostnameValid) {
+    console.error('KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN must be an http:// origin without credentials, path, query, or fragment');
+    process.exit(2);
+  }
+  publicOrigin = parsed.origin;
+  publicOriginExpectedPort = Number(parsed.port || 80);
+}
 if (!process.argv[2] || !process.argv[3] || (offline ? Boolean(upstreamRegistry) : !upstreamRegistry)) {
   console.error('package directory, candidate directory, and cached upstream registry URL are required');
   process.exit(2);
@@ -68,6 +90,7 @@ function releaseArtifacts(value, entries = []) {
 }
 
 const server = createServer(async (request, response) => {
+  const registryOrigin = () => publicOrigin || `http://127.0.0.1:${server.address().port}`;
   const requestUrl = new URL(request.url, 'http://127.0.0.1');
   const requestedPath = requestUrl.pathname;
   // Corepack provisions pnpm into the install-owned cache. The smoke image
@@ -81,7 +104,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     const metadata = JSON.parse(readFileSync(metadataPath, 'utf8'));
-    metadata.dist.tarball = 'http://127.0.0.1:' + server.address().port + '/offline-toolchain/pnpm.tgz';
+    metadata.dist.tarball = `${registryOrigin()}/offline-toolchain/pnpm.tgz`;
     const body = requestedPath === '/pnpm' ? {name:'pnpm', 'dist-tags':{latest:'11.4.0'}, versions:{'11.4.0':metadata}} : metadata;
     response.writeHead(200, {'content-type':'application/json'}).end(JSON.stringify(body));
     return;
@@ -129,7 +152,7 @@ const server = createServer(async (request, response) => {
       'dist-tags': { latest },
       versions: Object.fromEntries([...versions].map(([version, entry]) => [version, {
         ...entry,
-        dist: { ...entry.dist, tarball: `http://127.0.0.1:${server.address().port}${entry.dist.tarball}` },
+        dist: { ...entry.dist, tarball: `${registryOrigin()}${entry.dist.tarball}` },
       }])),
     };
     response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(metadata));
@@ -147,7 +170,7 @@ const server = createServer(async (request, response) => {
   });
   if (!entry) {
     if (offline) {
-      const result = offlineDependencies.lookup(decodedPath, `http://127.0.0.1:${server.address().port}`);
+      const result = offlineDependencies.lookup(decodedPath, registryOrigin());
       if (!result) response.writeHead(404).end();
       else response.writeHead(200, { 'content-type': result.contentType }).end(result.body);
       return;
@@ -215,7 +238,12 @@ const server = createServer(async (request, response) => {
 });
 server.listen(Number(process.argv[4] ?? 0), '127.0.0.1', () => {
   const address = server.address();
-  process.stdout.write(`http://127.0.0.1:${address.port}\n`);
+  if (publicOrigin && publicOriginExpectedPort !== address.port) {
+    console.error(`KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN port ${publicOriginExpectedPort} does not match bound port ${address.port}`);
+    server.close(() => process.exit(2));
+    return;
+  }
+  process.stdout.write(`${publicOrigin || `http://127.0.0.1:${address.port}`}\n`);
 });
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => server.close(() => process.exit(0)));

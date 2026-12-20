@@ -178,9 +178,9 @@ jobs:
           echo "prepare_seconds=$((end_epoch - start_epoch))" >> "$GITHUB_OUTPUT"
 
   base_snapshot:
-    name: Base snapshot / Prepare reusable CoW snapshot
+    name: Base snapshot / Prepare reusable Linux CoW snapshot
     needs: prepare
-    if: needs.prepare.outputs.mode == 'live'
+    if: needs.prepare.outputs.mode == 'live' && needs.prepare.outputs.linux_shards != '' && needs.prepare.outputs.linux_shards != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -229,125 +229,75 @@ jobs:
           CANDIDATE_DIR: ${{ runner.temp }}/candidate-platform
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot.tar
-        run: |
-          set -euo pipefail
-          chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
-          rm -rf "$SNAP_WORK" "$SNAP_TAR"
-          mkdir -p "$SNAP_WORK"
-
-          if [[ ! -d "$CANDIDATE_DIR" ]] || [[ -z "$(ls -A "$CANDIDATE_DIR")" ]]; then
-            echo "::error::Downloaded candidate_artifact directory '${CANDIDATE_DIR}' is missing or empty." >&2
-            exit 1
-          fi
-
-          CANDIDATE_ROOT="$CANDIDATE_DIR"
-          entry_count=$(find "$CANDIDATE_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
-          if [[ "$entry_count" -eq 1 ]]; then
-            single_entry=$(find "$CANDIDATE_DIR" -mindepth 1 -maxdepth 1)
-            case "$single_entry" in
-              *.tar.zst)
-                CANDIDATE_ROOT="$SNAP_WORK/extracted-candidate"
-                mkdir -p "$CANDIDATE_ROOT"
-                zstd -d -c "$single_entry" | tar -C "$CANDIDATE_ROOT" -xf -
-                ;;
-              *.tar.gz|*.tgz)
-                CANDIDATE_ROOT="$SNAP_WORK/extracted-candidate"
-                mkdir -p "$CANDIDATE_ROOT"
-                tar -C "$CANDIDATE_ROOT" -xzf "$single_entry"
-                ;;
-              *.tar)
-                CANDIDATE_ROOT="$SNAP_WORK/extracted-candidate"
-                mkdir -p "$CANDIDATE_ROOT"
-                tar -C "$CANDIDATE_ROOT" -xf "$single_entry"
-                ;;
-            esac
-          fi
-
-          SNAPSHOT_SRC="$CANDIDATE_ROOT"
-          INDEX_PATH="$CANDIDATE_ROOT/.journey/release/journey-candidate/release-index.json"
-          if [[ -f "$INDEX_PATH" ]]; then
-            INSTALLED_ROOT="$SNAP_WORK/installed"
-            mkdir -p "$INSTALLED_ROOT"
-            BIN_SERVER_PID=""
-            REG_SERVER_PID=""
-            REG_URL_FILE="$SNAP_WORK/candidate-registry.url"
-            cleanup_servers() {
-              if [[ -n "${REG_SERVER_PID:-}" ]] && kill -0 "$REG_SERVER_PID" 2>/dev/null; then
-                kill "$REG_SERVER_PID" 2>/dev/null || true
-                wait "$REG_SERVER_PID" 2>/dev/null || true
-              fi
-              if [[ -n "${BIN_SERVER_PID:-}" ]] && kill -0 "$BIN_SERVER_PID" 2>/dev/null; then
-                kill "$BIN_SERVER_PID" 2>/dev/null || true
-                wait "$BIN_SERVER_PID" 2>/dev/null || true
-              fi
-            }
-            trap cleanup_servers EXIT
-
-            BIN_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
-            python3 -m http.server "$BIN_PORT" --bind 127.0.0.1 --directory "$CANDIDATE_ROOT/.journey/release" > "$SNAP_WORK/bin-server.log" 2>&1 &
-            BIN_SERVER_PID=$!
-
-            : > "$REG_URL_FILE"
-            node e2e/journey/candidate-package-registry.mjs \
-              "$CANDIDATE_ROOT/e2e/packages" \
-              "$CANDIDATE_ROOT/.journey/release/journey-candidate" \
-              0 \
-              "${UPSTREAM_NPM_REGISTRY:-https://registry.npmjs.org}" > "$REG_URL_FILE" 2> "$SNAP_WORK/reg-server.log" &
-            REG_SERVER_PID=$!
-
-            CANDIDATE_REGISTRY_URL=""
-            for _ in $(seq 1 50); do
-              if [[ -s "$REG_URL_FILE" ]]; then
-                CANDIDATE_REGISTRY_URL=$(head -n1 "$REG_URL_FILE" | tr -d '[:space:]')
-                break
-              fi
-              if ! kill -0 "$REG_SERVER_PID" 2>/dev/null; then
-                echo "::error::candidate-package-registry.mjs exited prematurely." >&2
-                cat "$SNAP_WORK/reg-server.log" >&2 || true
-                exit 1
-              fi
-              sleep 0.2
-            done
-            if [[ -z "$CANDIDATE_REGISTRY_URL" ]]; then
-              echo "::error::Timed out waiting for candidate-package-registry.mjs URL." >&2
-              cat "$SNAP_WORK/reg-server.log" >&2 || true
-              exit 1
-            fi
-
-            echo "Installing candidate bundle via kb-create (registry=${CANDIDATE_REGISTRY_URL}, binary-source=http://127.0.0.1:${BIN_PORT})"
-            "$BIN_DIR/kb-create" install --json \
-              --index "$INDEX_PATH" \
-              --platform-root "$INSTALLED_ROOT" \
-              --service-profile default \
-              --scenario explore \
-              --gateway-url "http://127.0.0.1:4000" \
-              --registry "$CANDIDATE_REGISTRY_URL" \
-              --binary-source "http://127.0.0.1:${BIN_PORT}"
-
-            test -f "$INSTALLED_ROOT/current/.kb/v2/receipt.json"
-            SNAPSHOT_SRC="$INSTALLED_ROOT"
-            cleanup_servers
-            trap - EXIT
-          fi
-
-          "$BIN_DIR/kb-journey" snapshot create \
-            --from "$SNAPSHOT_SRC" \
-            --out "$SNAP_WORK/root" \
-            --format cow \
-            --json
-
-          "$BIN_DIR/kb-journey" snapshot inspect \
-            --dir "$SNAP_WORK/root" \
-            --json
-
-          tar -C "$SNAP_WORK" -cf "$SNAP_TAR" root root.manifest.json
-          ls -lh "$SNAP_TAR"
+        run: bash scripts/ci/kb-journey-create-base-snapshot.sh
 
       - name: Upload reusable base snapshot artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: kb-journey-base-snapshot
           path: ${{ runner.temp }}/kb-journey-base-snapshot.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  base_snapshot_macos:
+    name: Base snapshot / Prepare reusable macOS CoW snapshot
+    needs: prepare
+    if: needs.prepare.outputs.mode == 'live' && needs.prepare.outputs.macos_shards != '' && needs.prepare.outputs.macos_shards != '[]'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kb-journey-bins-darwin
+          path: ${{ runner.temp }}/kb-journey-bins
+
+      - name: Require candidate_artifact input for live mode
+        env:
+          CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CANDIDATE_ARTIFACT:-}" ]]; then
+            echo "::error::mode=live requires inputs.candidate_artifact to name a prebuilt platform artifact." >&2
+            echo "Re-run with -f mode=live -f candidate_artifact=<artifact-name> containing the installed platform root (or a single .tar/.tar.gz/.tgz/.tar.zst archive) to snapshot." >&2
+            exit 1
+          fi
+
+      - name: Download candidate platform artifact (cross-run)
+        if: inputs.candidate_run_id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.candidate_artifact }}
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate-platform
+
+      - name: Download candidate platform artifact (current run)
+        if: inputs.candidate_run_id == ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.candidate_artifact }}
+          path: ${{ runner.temp }}/candidate-platform
+
+      - name: Create and inspect reusable macOS base snapshot
+        env:
+          BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          CANDIDATE_DIR: ${{ runner.temp }}/candidate-platform
+          SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
+          SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-macos.tar
+        run: bash scripts/ci/kb-journey-create-base-snapshot.sh
+
+      - name: Upload reusable macOS base snapshot artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: kb-journey-base-snapshot-macos
+          path: ${{ runner.temp }}/kb-journey-base-snapshot-macos.tar
           if-no-files-found: error
           retention-days: 1
 
@@ -378,6 +328,20 @@ jobs:
           name: kb-journey-base-snapshot
           path: ${{ runner.temp }}/kb-journey-base-snapshot-archive
 
+      - name: Resolve Playwright version for browser cache key (studio-live live mode only)
+        id: playwright-version
+        if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live'
+        run: |
+          version=$(node -e "const fs=require('fs'),s=fs.readFileSync('pnpm-lock.yaml','utf8'),m=[...new Set([...s.matchAll(/^  playwright-core@([^:\s(]+):/gm)].map(x=>x[1]))].sort();if(!m.length)throw new Error('playwright-core not found in pnpm-lock.yaml');console.log(m.join('-'));")
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Playwright Chromium cache (studio-live live mode only)
+        if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/journey-playwright-browsers
+          key: journey-playwright-chromium-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
+
       - name: Run shard and emit timing report
         env:
           GATE_MODE: ${{ needs.prepare.outputs.mode }}
@@ -390,6 +354,7 @@ jobs:
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           REPORT_DIR: ${{ runner.temp }}/kb-journey-reports
           TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
         run: |
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
@@ -513,8 +478,8 @@ jobs:
 
   macos_shards:
     name: macOS shard / ${{ matrix.shard }}
-    needs: [prepare, base_snapshot]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.mode == 'validate' || needs.base_snapshot.result == 'success') && needs.prepare.outputs.macos_shards != '' && needs.prepare.outputs.macos_shards != '[]' }}
+    needs: [prepare, base_snapshot_macos]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.mode == 'validate' || needs.base_snapshot_macos.result == 'success') && needs.prepare.outputs.macos_shards != '' && needs.prepare.outputs.macos_shards != '[]' }}
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
@@ -535,7 +500,7 @@ jobs:
         if: needs.prepare.outputs.mode == 'live'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: kb-journey-base-snapshot
+          name: kb-journey-base-snapshot-macos
           path: ${{ runner.temp }}/kb-journey-base-snapshot-archive
 
       - name: Restore Playwright Chromium cache (studio-live live mode only)
@@ -553,7 +518,7 @@ jobs:
           SPEC_PATH: ${{ inputs.spec_path }}
           SCENARIO_FILTER: ${{ inputs.scenario_filter }}
           BIN_DIR: ${{ runner.temp }}/kb-journey-bins
-          SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-archive/kb-journey-base-snapshot.tar
+          SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-archive/kb-journey-base-snapshot-macos.tar
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           REPORT_DIR: ${{ runner.temp }}/kb-journey-reports
           TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
@@ -682,7 +647,7 @@ jobs:
   summary:
     name: Summary / Critical path and speedup
     if: always()
-    needs: [prepare, base_snapshot, linux_shards, macos_shards]
+    needs: [prepare, base_snapshot, base_snapshot_macos, linux_shards, macos_shards]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
