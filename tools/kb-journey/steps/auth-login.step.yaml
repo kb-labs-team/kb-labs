@@ -1,0 +1,51 @@
+schema: kb.journey-step/v1
+name: auth-login
+description: Authenticate a Journey session using the declarative auth primitive and export session metadata.
+inputs:
+  origin:
+    type: string
+    required: true
+    description: Target platform HTTP origin URL.
+  email:
+    type: string
+    required: true
+    description: Account email address for login.
+  passwordEnv:
+    type: string
+    required: true
+    description: Name of the environment variable holding the account password.
+  role:
+    type: string
+    required: false
+    default: admin
+    description: Expected role label for downstream auth context.
+  mode:
+    type: string
+    required: false
+    default: secured
+    description: Platform runtime mode (local or secured).
+outputs:
+  token:
+    value: "${{ steps.login.out.token }}"
+    description: Acquired session token (redacted from evidence artifacts).
+  cookie:
+    value: "${{ steps.login.out.cookie }}"
+    description: Acquired session cookie header (redacted from evidence artifacts).
+  storageStatePath:
+    value: "${{ steps.login.out.storageStatePath }}"
+    description: Path to persisted browser storage state file.
+  tenantId:
+    value: "${{ steps.login.out.tenantId }}"
+    description: Active tenant identifier returned by login.
+steps:
+  - id: login
+    name: Perform declarative login
+    auth:
+      action: login
+      origin: "${{ inputs.origin }}"
+      email: "${{ inputs.email }}"
+      passwordEnv: "${{ inputs.passwordEnv }}"
+      role: "${{ inputs.role }}"
+      mode: "${{ inputs.mode }}"
+    expect:
+      status: 200

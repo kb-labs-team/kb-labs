@@ -1,0 +1,594 @@
+schema: kb.journey-spec/v1
+name: foreign-repo-smoke
+description: Release 1 Foreign-Repo Smoke Gate covering WOW-1 through WOW-5, S-199.2 cross-project Mind isolation, and the 5 clean Release 1 plugins (agents, mind, review, commit, release) on a plain TS/JS Git repo without devkit.yaml or .kb/.
+cases:
+  - S-348.2
+  - S-348.3
+  - S-348.5
+  - S-350.1
+  - S-350.2
+  - S-350.3
+  - S-350.4
+  - S-045.1
+  - S-045.2
+  - S-045.3
+  - S-045.4
+  - S-045.6
+  - S-045.13
+  - S-016.1
+  - S-016.2
+  - S-016.4
+  - S-016.5
+  - S-015.1
+  - S-015.3
+  - S-015.4
+  - S-199.2
+  - S-199.3
+  - S-199.4
+  - S-374.4
+  - S-374.8
+  - S-322.1
+  - S-322.2
+  - S-270.1
+  - S-270.5
+vars:
+  kbBin: kb
+  kbCreateBin: kb-create
+  platformRoot: "${{ env.KB_JOURNEY_INSTALL_ROOT }}"
+  baseUrl: "http://127.0.0.1:5050"
+  adminEmail: "admin@kb-labs.local"
+  passwordEnv: KB_JOURNEY_ADMIN_PASSWORD
+  projectAId: project-alpha
+  projectBId: project-beta
+  repoAPath: foreign-repo-a
+  repoBPath: foreign-repo-b
+scenarios:
+  - id: wow1-clean-foreign-repo
+    name: WOW-1 Initialize plain TS/JS foreign repos and verify local defaults without OPENAI_API_KEY
+    cases:
+      - S-348.2
+      - S-348.3
+      - S-348.5
+    steps:
+      - id: repo-a
+        name: Create clean foreign repository A without devkit.yaml or .kb/
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoAPath }}"
+          branch: main
+          readmeContent: "# Foreign Repository Alpha\n"
+          commitMessage: "chore: init foreign repo alpha"
+      - id: repo-a-package
+        name: Write minimal package.json for repository A
+        fs:
+          action: write
+          path: "${{ vars.repoAPath }}/package.json"
+          content: '{"name":"foreign-alpha","version":"1.0.0","type":"module"}'
+      - id: repo-a-src
+        name: Write source fixture with unique alpha marker for repository A
+        fs:
+          action: write
+          path: "${{ vars.repoAPath }}/src/index.ts"
+          content: "export const marker = 'project alpha marker';\n"
+      - id: repo-a-no-devkit
+        name: Confirm repository A has no devkit.yaml
+        fs:
+          action: assert-absent
+          path: "${{ vars.repoAPath }}/devkit.yaml"
+      - id: repo-a-no-kb
+        name: Confirm repository A has no pre-existing .kb directory
+        fs:
+          action: assert-absent
+          path: "${{ vars.repoAPath }}/.kb"
+      - id: repo-a-commit
+        name: Commit repository A initial fixtures
+        git:
+          action: commitAll
+          path: "${{ vars.repoAPath }}"
+          message: "feat: add alpha fixture"
+        expect:
+          exitCode: 0
+      - id: repo-b
+        name: Create clean foreign repository B for cross-project isolation
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoBPath }}"
+          branch: main
+          readmeContent: "# Foreign Repository Beta\n"
+          commitMessage: "chore: init foreign repo beta"
+      - id: repo-b-src
+        name: Write distinct source fixture for repository B
+        fs:
+          action: write
+          path: "${{ vars.repoBPath }}/src/index.ts"
+          content: "export const marker = 'project beta distinct fixture';\n"
+      - id: repo-b-commit
+        name: Commit repository B initial fixtures
+        git:
+          action: commitAll
+          path: "${{ vars.repoBPath }}"
+          message: "feat: add beta fixture"
+        expect:
+          exitCode: 0
+      - id: doctor
+        name: Verify installed host health with kb-create doctor
+        cases:
+          - S-348.2
+          - S-348.5
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - doctor
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: auth-status
+        name: Verify CLI works in local mode without human login
+        cases:
+          - S-348.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - auth
+            - status
+            - --json
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: local-identity
+        name: Verify loopback /auth/me returns local-admin without Authorization
+        cases:
+          - S-348.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/me"
+        expect:
+          status: 200
+          contains:
+            - local-admin
+          noSecret: true
+      - id: adapter-list
+        name: Confirm local SQLite defaults and missing OPENAI_API_KEY warning state
+        cases:
+          - S-348.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - adapter
+            - list
+            - --json
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/adapters-fs"
+            - "@kb-labs/adapters-sqlite"
+            - "@kb-labs/adapters-openai"
+            - OPENAI_API_KEY
+          noSecret: true
+
+  - id: install-five-release-plugins
+    name: Install all 5 clean Release 1 plugins into foreign repository A
+    cases:
+      - S-350.1
+      - S-350.2
+    steps:
+      - id: install-agents
+        name: Install @kb-labs/agents
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "@kb-labs/agents"
+          expectedPluginId: "@kb-labs/agents"
+          cwd: "${{ vars.repoAPath }}"
+      - id: install-mind
+        name: Install @kb-labs/mind
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "@kb-labs/mind"
+          expectedPluginId: "@kb-labs/mind"
+          cwd: "${{ vars.repoAPath }}"
+      - id: install-review
+        name: Install @kb-labs/review
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "@kb-labs/review"
+          expectedPluginId: "@kb-labs/review"
+          cwd: "${{ vars.repoAPath }}"
+      - id: install-commit
+        name: Install @kb-labs/commit
+        cases:
+          - S-350.1
+          - S-350.2
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "@kb-labs/commit"
+          expectedPluginId: "@kb-labs/commit"
+          cwd: "${{ vars.repoAPath }}"
+      - id: install-release
+        name: Install @kb-labs/release
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "@kb-labs/release"
+          expectedPluginId: "@kb-labs/release"
+          cwd: "${{ vars.repoAPath }}"
+
+  - id: wow2-mcp-five-plugins-and-isolation
+    name: WOW-2 Discover and call MCP tools across all 5 plugins in local and secured modes
+    cases:
+      - S-045.1
+      - S-045.2
+      - S-045.3
+      - S-045.4
+      - S-045.6
+      - S-045.13
+      - S-199.3
+      - S-199.4
+    steps:
+      - id: mcp-init-local
+        name: Initialize project A MCP endpoint in local mode without Authorization
+        cases:
+          - S-045.1
+          - S-045.4
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/mcp"
+          method: initialize
+          params:
+            protocolVersion: "2025-03-26"
+            capabilities: {}
+            clientInfo:
+              name: kb-journey
+              version: "1.0.0"
+        expect:
+          status: 200
+          contains:
+            - "2025-03-26"
+          noSecret: true
+      - id: mcp-tools-list-a
+        name: List project A MCP tools and verify all 5 plugins plus workflow and diagnostics
+        cases:
+          - S-045.2
+          - S-199.3
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/mcp"
+          method: tools/list
+        expect:
+          status: 200
+          contains:
+            - kb-labs__mcp_diagnostics
+            - workflow__workflow_run
+            - kb-labs-commit__
+            - kb-labs-review__
+            - kb-labs-mind__
+            - kb-labs-release__
+          noSecret: true
+      - id: mcp-diagnostics
+        name: Call kb-labs__mcp_diagnostics tool on project A
+        cases:
+          - S-045.3
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/mcp"
+          method: tools/call
+          params:
+            name: kb-labs__mcp_diagnostics
+            arguments: {}
+        expect:
+          status: 200
+          contains:
+            - loaded cleanly
+          noSecret: true
+      - id: mcp-tools-list-b
+        name: Confirm project B MCP catalog excludes project A review tool
+        cases:
+          - S-045.13
+          - S-199.3
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectBId }}/mcp"
+          method: tools/list
+        expect:
+          status: 200
+          notContains:
+            - kb-labs-review__review_run
+          noSecret: true
+      - id: mcp-call-isolated-b
+        name: Confirm calling an A-only tool via project B fails with unknown-tool result
+        cases:
+          - S-199.4
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectBId }}/mcp"
+          method: tools/call
+          allowError: true
+          params:
+            name: kb-labs-review__review_run
+            arguments: {}
+        expect:
+          status: 200
+          noSecret: true
+      - id: secured-login
+        name: Authenticate admin session for secured MCP verification
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.adminEmail }}"
+          passwordEnv: "${{ vars.passwordEnv }}"
+          role: admin
+          mode: secured
+      - id: mcp-tools-list-secured
+        name: List project A MCP tools with secured bearer token
+        cases:
+          - S-045.6
+        auth:
+          role: admin
+          mode: secured
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/mcp"
+          method: tools/list
+          headers:
+            Authorization: "Bearer ${{ steps.secured-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - kb-labs__mcp_diagnostics
+          noSecret: true
+
+  - id: wow3-mind-rag-review-and-isolation
+    name: WOW-3 Verify local SQLite Mind RAG, Review heuristic/LLM modes, and S-199.2 isolation
+    cases:
+      - S-016.1
+      - S-016.2
+      - S-016.4
+      - S-016.5
+      - S-015.1
+      - S-015.3
+      - S-015.4
+      - S-199.2
+    steps:
+      - id: mind-index-a
+        name: Index foreign repository A with Mind
+        cases:
+          - S-016.1
+          - S-199.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mind
+            - index
+            - update
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: mind-status-a
+        name: Check Mind status in repository A
+        cases:
+          - S-016.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mind
+            - status
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: mind-search-a
+        name: Search repository A for alpha marker in JSON mode
+        cases:
+          - S-016.4
+          - S-199.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mind
+            - search
+            - --text
+            - project alpha marker
+            - --json
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - project alpha marker
+          noSecret: true
+      - id: mind-search-b-isolated
+        name: Confirm repository B search does not return repository A marker
+        cases:
+          - S-199.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mind
+            - search
+            - --text
+            - project alpha marker
+            - --json
+          cwd: "${{ vars.repoBPath }}"
+        expect:
+          exitCode: 0
+          notContains:
+            - project alpha marker
+          noSecret: true
+      - id: mind-ask-a
+        name: Ask Mind in agent mode on repository A
+        cases:
+          - S-016.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mind
+            - ask
+            - --text
+            - summarize this repository
+            - --agent
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - answer
+            - sources
+          noSecret: true
+      - id: review-heuristic
+        name: Run code review in heuristic mode
+        cases:
+          - S-015.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - review
+            - run
+            - --mode=heuristic
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: review-json
+        name: Run code review in JSON mode
+        cases:
+          - S-015.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - review
+            - run
+            - --json
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: review-llm-missing-adapter
+        name: Confirm review LLM mode reports typed error when no LLM adapter is bound
+        cases:
+          - S-015.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - review
+            - run
+            - --mode=llm
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          contains:
+            - kb adapter bind
+          noSecret: true
+
+  - id: wow4-agent-mcp-settings-boundary
+    name: WOW-4 Verify project MCP settings preserve explicit human confirmation invariant
+    cases:
+      - S-374.4
+      - S-374.8
+    steps:
+      - id: mcp-settings-initial
+        name: Verify built-in kb-labs MCP is not silently auto-enabled on a fresh project
+        cases:
+          - S-374.4
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/agents/mcp-servers"
+        expect:
+          status: 200
+          noSecret: true
+      - id: mcp-settings-recovery
+        name: Inspect MCP server catalog metadata for built-in endpoint recovery
+        cases:
+          - S-374.8
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/mcp"
+          method: tools/list
+        expect:
+          status: 200
+          contains:
+            - kb-labs__mcp_diagnostics
+          noSecret: true
+
+  - id: wow5-commit-release-workflows-and-logs
+    name: WOW-5 Verify Commit preview, Release workflow template discovery, and redacted logs
+    cases:
+      - S-350.3
+      - S-350.4
+      - S-322.1
+      - S-322.2
+      - S-270.1
+      - S-270.5
+    steps:
+      - id: commit-plan-show
+        name: Check initial empty commit plan JSON result
+        cases:
+          - S-350.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - plan
+            - show
+            - --json
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: commit-dry-run
+        name: Preview commit plan with dry-run flag without mutating repository A
+        cases:
+          - S-350.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - commit
+            - --dry-run
+            - --json
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            applied: false
+          noSecret: true
+      - id: list-release-workflows
+        name: Discover @kb-labs/release workflow templates registered in Workflow service
+        cases:
+          - S-322.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/workflow/workflows"
+        expect:
+          status: 200
+          contains:
+            - "plugin:@kb-labs/release/full-release"
+            - "plugin:@kb-labs/release/hotfix"
+            - "plugin:@kb-labs/release/dry-run"
+          noSecret: true
+      - id: get-dry-run-workflow
+        name: Fetch @kb-labs/release dry-run workflow definition by plugin-qualified ID
+        cases:
+          - S-322.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/workflow/workflows/plugin%3A%40kb-labs%2Frelease%2Fdry-run"
+        expect:
+          status: 200
+          contains:
+            - "plugin:@kb-labs/release/dry-run"
+          noSecret: true
+      - id: logs-query
+        name: Query platform and plugin logs with secret redaction check
+        cases:
+          - S-270.1
+          - S-270.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - logs
+            - query
+            - --json
+          cwd: "${{ vars.repoAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true

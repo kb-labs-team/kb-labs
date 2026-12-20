@@ -12,6 +12,336 @@ const JOURNEY_CLAIM_DECLARATION_CALLS = new Set([
   'dispatch_step', 'service_check', '_record_step',
 ]);
 const JOURNEY_CASE_EVIDENCE_CALLS = new Set(['run_studio_browser_step', 'blocked']);
+const GO_JOURNEY_CLAIM_DECLARATION_CALLS = new Set([
+  'Step', 'Flow', 'ClaimStep', 'RecordCase', 'Record', 'RecordFlowStep',
+  'DispatchStep', 'ServiceCheck',
+]);
+
+function lexGoCodeAndStrings(source: string): { code: string; stringLiteralByStart: Map<number, string> } {
+  const characters = source.split('');
+  const stringLiteralByStart = new Map<number, string>();
+  const mask = (start: number, end: number) => {
+    for (let position = start; position < end; position += 1) {
+      if (characters[position] !== '\n' && characters[position] !== '\r') {characters[position] = ' ';}
+    }
+  };
+  let index = 0;
+  while (index < source.length) {
+    const ch = source[index];
+    const next = source[index + 1];
+    if (ch === '/' && next === '/') {
+      const end = source.indexOf('\n', index);
+      const stop = end < 0 ? source.length : end;
+      mask(index, stop);
+      index = stop;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', index + 2);
+      const stop = end < 0 ? source.length : end + 2;
+      mask(index, stop);
+      index = stop;
+      continue;
+    }
+    if (ch === '`') {
+      const end = source.indexOf('`', index + 1);
+      const stop = end < 0 ? source.length : end;
+      if (end >= 0) {
+        stringLiteralByStart.set(index, source.slice(index + 1, end));
+        mask(index + 1, end);
+        index = end + 1;
+      } else {
+        mask(index + 1, stop);
+        index = stop;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      let cursor = index + 1;
+      while (cursor < source.length) {
+        if (source[cursor] === '\\') {cursor += 2; continue;}
+        if (source[cursor] === '"') {break;}
+        cursor += 1;
+      }
+      if (cursor < source.length) {
+        stringLiteralByStart.set(index, source.slice(index + 1, cursor));
+        mask(index + 1, cursor);
+        index = cursor + 1;
+      } else {
+        mask(index + 1, source.length);
+        index = source.length;
+      }
+      continue;
+    }
+    if (ch === '\'') {
+      let cursor = index + 1;
+      while (cursor < source.length) {
+        if (source[cursor] === '\\') {cursor += 2; continue;}
+        if (source[cursor] === '\'') {cursor += 1; break;}
+        cursor += 1;
+      }
+      mask(index, Math.min(cursor, source.length));
+      index = cursor;
+      continue;
+    }
+    index += 1;
+  }
+  return { code: characters.join(''), stringLiteralByStart };
+}
+
+function goMatchingClose(source: string, openIndex: number, openChar: string, closeChar: string): number {
+  let depth = 0;
+  for (let index = openIndex; index < source.length; index += 1) {
+    const ch = source[index];
+    if (ch === openChar) {depth += 1;}
+    else if (ch === closeChar) {
+      depth -= 1;
+      if (depth === 0) {return index;}
+    }
+  }
+  return -1;
+}
+
+function extractGoStringSliceClaims(
+  code: string,
+  stringLiteralByStart: Map<number, string>,
+  openBrace: number,
+): string[] {
+  const closeBrace = goMatchingClose(code, openBrace, '{', '}');
+  if (closeBrace < 0) {return [];}
+  const ids: string[] = [];
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 1;
+  for (let index = openBrace + 1; index < closeBrace; index += 1) {
+    const ch = code[index];
+    if (ch === '(') {parenDepth += 1; continue;}
+    if (ch === ')') {parenDepth = Math.max(0, parenDepth - 1); continue;}
+    if (ch === '[') {bracketDepth += 1; continue;}
+    if (ch === ']') {bracketDepth = Math.max(0, bracketDepth - 1); continue;}
+    if (ch === '{') {braceDepth += 1; continue;}
+    if (ch === '}') {braceDepth -= 1; continue;}
+    if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 1 && (ch === '"' || ch === '`')) {
+      const value = stringLiteralByStart.get(index);
+      if (value !== undefined && CLAIM_ID.test(value)) {ids.push(value);}
+      const closeQuote = code.indexOf(ch, index + 1);
+      if (closeQuote > index) {index = closeQuote;}
+    }
+  }
+  return ids;
+}
+
+function collectGoJourneyClaims(source: string): Array<{ stepId: string; line: number }> {
+  const { code, stringLiteralByStart } = lexGoCodeAndStrings(source);
+  const results: Array<{ stepId: string; line: number }> = [];
+  const visitedSliceStarts = new Set<number>();
+  const lineOf = (offset: number) => code.slice(0, offset).split(/\r?\n/).length;
+  const recordSlice = (openBrace: number, lineOffset = openBrace) => {
+    if (visitedSliceStarts.has(openBrace)) {return;}
+    visitedSliceStarts.add(openBrace);
+    const line = lineOf(lineOffset);
+    for (const stepId of extractGoStringSliceClaims(code, stringLiteralByStart, openBrace)) {
+      results.push({ stepId, line });
+    }
+  };
+
+  for (const match of code.matchAll(/\bCases\s*:\s*\[\]\s*string\s*\{/g)) {
+    const openBrace = match.index! + match[0].length - 1;
+    recordSlice(openBrace, match.index!);
+  }
+
+  for (const match of code.matchAll(/\b([A-Za-z_]\w*)\s*\(/g)) {
+    const callName = match[1]!;
+    if (!GO_JOURNEY_CLAIM_DECLARATION_CALLS.has(callName)) {continue;}
+    const prefix = code.slice(0, match.index!);
+    if (/\bfunc\s*(?:\([^)]*\)\s*)?$/.test(prefix)) {continue;}
+    const openParen = match.index! + match[0].length - 1;
+    const closeParen = goMatchingClose(code, openParen, '(', ')');
+    if (closeParen < 0) {continue;}
+    let parenDepth = 1;
+    let bracketDepth = 0;
+    let braceDepth = 0;
+    for (let index = openParen + 1; index < closeParen; index += 1) {
+      const ch = code[index];
+      if (ch === '(') {parenDepth += 1; continue;}
+      if (ch === ')') {parenDepth -= 1; continue;}
+      if (ch === '{') {braceDepth += 1; continue;}
+      if (ch === '}') {braceDepth = Math.max(0, braceDepth - 1); continue;}
+      if (parenDepth === 1 && braceDepth === 0 && bracketDepth === 0 && ch === '[') {
+        const sliceHeader = code.slice(index).match(/^\[\]\s*string\s*\{/);
+        if (sliceHeader) {
+          const openBrace = index + sliceHeader[0].length - 1;
+          recordSlice(openBrace, openBrace);
+          const closeBrace = goMatchingClose(code, openBrace, '{', '}');
+          if (closeBrace > index) {index = closeBrace;}
+          continue;
+        }
+      }
+      if (ch === '[') {bracketDepth += 1; continue;}
+      if (ch === ']') {bracketDepth = Math.max(0, bracketDepth - 1);}
+    }
+  }
+
+  results.sort((a, b) => a.line - b.line);
+  return results;
+}
+
+function stripYamlInlineComment(line: string): string {
+  let quote: '"' | '\'' | '' = '';
+  for (let index = 0; index < line.length; index += 1) {
+    const ch = line[index];
+    if (quote === '"') {
+      if (ch === '\\') {index += 1; continue;}
+      if (ch === '"') {quote = '';}
+      continue;
+    }
+    if (quote === '\'') {
+      if (ch === '\'') {
+        if (line[index + 1] === '\'') {index += 1; continue;}
+        quote = '';
+      }
+      continue;
+    }
+    if (ch === '"' || ch === '\'') {quote = ch; continue;}
+    if (ch === '#' && (index === 0 || line[index - 1] === ' ' || line[index - 1] === '\t')) {
+      return line.slice(0, index);
+    }
+  }
+  return line;
+}
+
+function unquoteYamlScalar(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2) {
+    if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+      return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    }
+    if (trimmed.startsWith('\'') && trimmed.endsWith('\'')) {
+      return trimmed.slice(1, -1).replace(/''/g, '\'');
+    }
+  }
+  return trimmed;
+}
+
+function splitYamlFlowItems(content: string): string[] {
+  const items: string[] = [];
+  let quote: '"' | '\'' | '' = '';
+  let start = 0;
+  for (let index = 0; index < content.length; index += 1) {
+    const ch = content[index];
+    if (quote === '"') {
+      if (ch === '\\') {index += 1; continue;}
+      if (ch === '"') {quote = '';}
+      continue;
+    }
+    if (quote === '\'') {
+      if (ch === '\'') {
+        if (content[index + 1] === '\'') {index += 1; continue;}
+        quote = '';
+      }
+      continue;
+    }
+    if (ch === '"' || ch === '\'') {quote = ch; continue;}
+    if (ch === ',') {
+      items.push(content.slice(start, index));
+      start = index + 1;
+    }
+  }
+  items.push(content.slice(start));
+  return items;
+}
+
+function findYamlFlowArrayClose(text: string): number {
+  let quote: '"' | '\'' | '' = '';
+  for (let index = 1; index < text.length; index += 1) {
+    const ch = text[index];
+    if (quote === '"') {
+      if (ch === '\\') {index += 1; continue;}
+      if (ch === '"') {quote = '';}
+      continue;
+    }
+    if (quote === '\'') {
+      if (ch === '\'') {
+        if (text[index + 1] === '\'') {index += 1; continue;}
+        quote = '';
+      }
+      continue;
+    }
+    if (ch === '"' || ch === '\'') {quote = ch; continue;}
+    if (ch === ']') {return index;}
+  }
+  return -1;
+}
+
+function collectYamlJourneyClaims(lines: string[]): Array<{ stepId: string; line: number }> {
+  const results: Array<{ stepId: string; line: number }> = [];
+  let blockScalarIndent: number | null = null;
+  for (let index = 0; index < lines.length; index += 1) {
+    const stripped = stripYamlInlineComment(lines[index] ?? '');
+    if (stripped.trim().length === 0) {continue;}
+    const indent = stripped.match(/^[ \t]*/)?.[0].length ?? 0;
+    if (blockScalarIndent !== null) {
+      if (indent > blockScalarIndent) {continue;}
+      blockScalarIndent = null;
+    }
+    const casesMatch = stripped.match(/^([ \t]*(?:-[ \t]+)?)cases[ \t]*:(.*)$/);
+    if (!casesMatch) {
+      if (/^[ \t]*(?:-[ \t]+)?[^:#]+:[ \t]*[|>][+-]?\d*[ \t]*$/.test(stripped)) {
+        blockScalarIndent = indent;
+      }
+      continue;
+    }
+    const prefix = casesMatch[1] ?? '';
+    const isListItemKey = prefix.trimStart().startsWith('-');
+    const afterColon = (casesMatch[2] ?? '').trim();
+    if (afterColon.startsWith('[')) {
+      const closeIndex = findYamlFlowArrayClose(afterColon);
+      if (closeIndex >= 0) {
+        for (const item of splitYamlFlowItems(afterColon.slice(1, closeIndex))) {
+          const stepId = unquoteYamlScalar(item);
+          if (CLAIM_ID.test(stepId)) {results.push({ stepId, line: index + 1 });}
+        }
+      } else {
+        // Multi-line flow array starting on this line.
+        const firstLineRest = afterColon.slice(1);
+        for (const item of splitYamlFlowItems(firstLineRest)) {
+          const stepId = unquoteYamlScalar(item);
+          if (CLAIM_ID.test(stepId)) {results.push({ stepId, line: index + 1 });}
+        }
+        let cursor = index + 1;
+        while (cursor < lines.length) {
+          const itemLine = stripYamlInlineComment(lines[cursor] ?? '');
+          const endIdx = findYamlFlowArrayClose(` ${itemLine}`);
+          const chunk = endIdx >= 0 ? itemLine.slice(0, endIdx - 1) : itemLine;
+          for (const item of splitYamlFlowItems(chunk)) {
+            const stepId = unquoteYamlScalar(item);
+            if (CLAIM_ID.test(stepId)) {results.push({ stepId, line: cursor + 1 });}
+          }
+          if (endIdx >= 0) {break;}
+          cursor += 1;
+        }
+        index = cursor;
+      }
+      continue;
+    }
+    if (afterColon.length > 0) {continue;}
+    const minItemIndent = isListItemKey ? indent + 1 : indent;
+    let cursor = index + 1;
+    while (cursor < lines.length) {
+      const nextStripped = stripYamlInlineComment(lines[cursor] ?? '');
+      if (nextStripped.trim().length === 0) {cursor += 1; continue;}
+      const nextIndent = nextStripped.match(/^[ \t]*/)?.[0].length ?? 0;
+      if (nextIndent < minItemIndent) {break;}
+      const listItem = nextStripped.match(/^[ \t]*-[ \t]+(.+?)[ \t]*$/);
+      if (!listItem) {break;}
+      const stepId = unquoteYamlScalar(listItem[1]!);
+      if (CLAIM_ID.test(stepId)) {results.push({ stepId, line: cursor + 1 });}
+      cursor += 1;
+    }
+    index = cursor - 1;
+  }
+  return results;
+}
 
 function maskPythonCommentsAndDocstrings(source: string): string {
   const characters = source.split('');
@@ -126,7 +456,7 @@ function filesUnder(root: string, diagnostics: QACatalogDiagnostic[]): string[] 
     }
     for (const entry of entries) {
       if (entry.isDirectory() && !SKIP.has(entry.name)) {visit(join(directory, entry.name));}
-      else if (entry.isFile() && SOURCE_EXTENSIONS.has(entry.name.slice(entry.name.lastIndexOf('.')))) {result.push(join(directory, entry.name));}
+      else if (entry.isFile() && (SOURCE_EXTENSIONS.has(entry.name.slice(entry.name.lastIndexOf('.'))) || entry.name.endsWith('.journey.yaml'))) {result.push(join(directory, entry.name));}
     }
   };
   visit(root);
@@ -188,6 +518,11 @@ export function scanQACaseClaims(root: string, cases: QACase[]): { claims: QACas
       && filePath.endsWith('.py')
       && !sourcePath.split('/').at(-1)!.startsWith('test_');
     const isNativeMacOSJourneySource = sourcePath === 'e2e/journey/native-macos-install.mjs';
+    const isGoJourneySource = sourcePath.startsWith('tools/kb-journey/suites/')
+      && filePath.endsWith('.go')
+      && !sourcePath.endsWith('_test.go');
+    const isYamlJourneySource = sourcePath.startsWith('tools/kb-journey/suites/')
+      && sourcePath.endsWith('.journey.yaml');
     const isJourneySource = isPythonJourneySource || isNativeMacOSJourneySource;
     const isPlaywrightSource = sourcePath.startsWith('e2e/') && /\.spec\.(?:ts|mjs)$/.test(filePath);
     const add = (stepId: string, kind: QACaseClaimKind, claimLine: number, testName?: string) => {
@@ -249,6 +584,17 @@ export function scanQACaseClaims(root: string, cases: QACase[]): { claims: QACas
         diagnostics.push({ file, line: claimLine,
           message: 'case claim outside a literal cases=[...]; the validator cannot see it' });
       }
+    }
+    if (isGoJourneySource) {
+      for (const claim of collectGoJourneyClaims(source)) {
+        add(claim.stepId, 'journey', claim.line);
+      }
+    }
+    if (isYamlJourneySource) {
+      for (const claim of collectYamlJourneyClaims(lines)) {
+        add(claim.stepId, 'journey', claim.line);
+      }
+      continue;
     }
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index] ?? '';
