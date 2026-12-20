@@ -47,6 +47,7 @@ import { resolveVisibleTools, executeToolCall, invalidMcpToolArguments, mcpToolE
 import { McpObservabilityCollector } from './observability/collector.js';
 import type { ToolBuildDiagnostic } from './mcp/tool-builder.js';
 import { isMcpCorsPreflight, mcpCorsPreflightResponse, mcpUnauthenticatedResponse, rejectsUnauthenticatedRequest, type McpAuthMode } from './mcp/auth-mode.js';
+import { executeAuthTokenToolCall, extractCallerAuthHeaders, isAuthTokenToolName, listAuthTokenTools } from './mcp/auth-tokens.js';
 
 /** Built-in diagnostic tool: always visible to authenticated callers, never
  * derived from a plugin manifest — reports which plugin commands failed to
@@ -276,6 +277,8 @@ export class McpDaemonServer {
             description: `Run ${operation} in the selected project.`,
             inputSchema: activityInputSchema(operation),
           })) : []),
+          // Human user sessions only — hidden from API tokens, machine identities, and anonymous callers.
+          ...listAuthTokenTools(authCtx),
           // Authenticated callers only — mirrors the visibility gate above.
           ...(permits ? [DIAGNOSTICS_TOOL] : []),
         ],
@@ -298,6 +301,15 @@ export class McpDaemonServer {
                 ? invalidMcpToolArguments(validationError)
                 : mcpToolSuccess(renderManifestDiagnostics(this.collector.getManifestDiagnostics()));
             }
+          } else if (isAuthTokenToolName(params.name)) {
+            result = await executeAuthTokenToolCall({
+              name: params.name,
+              args: (params.arguments ?? {}) as Record<string, unknown>,
+              authCtx,
+              gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
+              callerHeaders: extractCallerAuthHeaders(request.headers),
+              logger: reqLogger,
+            });
           } else if (params.name.startsWith('kb-labs__activity_')) {
             const operation = ACTIVITY_OPERATIONS.find(op => `kb-labs__${op.replaceAll('.', '_')}` === params.name);
             if (!permits || !this.opts.projectId) {

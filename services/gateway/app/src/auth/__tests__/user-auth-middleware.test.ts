@@ -21,6 +21,7 @@ import {
   UsersStore,
   MembershipsStore,
   SessionsStore,
+  ApiTokensStore,
   createStubPDP,
   createTenantResolver,
   signUserAccessToken,
@@ -37,18 +38,21 @@ let app!: FastifyInstance;
 let users!: UsersStore;
 let memberships!: MembershipsStore;
 let sessions!: SessionsStore;
+let apiTokens!: ApiTokensStore;
 
 beforeEach(async () => {
   const docs = createInMemoryDocumentDatabase();
   users = new UsersStore(docs);
   memberships = new MembershipsStore(docs);
   sessions = new SessionsStore(docs, { refreshTtlMs: HOUR, graceWindowMs: 5_000 });
+  apiTokens = new ApiTokensStore(docs);
 
   app = Fastify({ logger: false });
   await app.register(fastifyCookie);
   app.addHook('onRequest', createUserAuthMiddleware({
     users,
     sessions,
+    apiTokens,
     pdp: createStubPDP({ memberships }),
     tenantResolver: createTenantResolver({ pattern: '{tenant}.kblabs.ru' }),
     jwtConfig,
@@ -328,4 +332,38 @@ it('requires double-submit CSRF before marking browser mutations as human', asyn
   const valid = await app.inject({ method: 'POST', url: '/echo', headers: { cookie, 'x-csrf-token': 'csrf-token' } });
   expect(missing.json().source).toBeUndefined();
   expect(valid.json().source).toBe('browser-session');
+});
+
+// case: S-103.6
+it('marks personal API token requests with source api-token on authContext', async () => {
+  await users.create({
+    userId: 'u-pat',
+    tenantId: 'kblabs-cloud',
+    email: 'pat@x.com',
+    status: 'active',
+  });
+  await memberships.addMembership({ userId: 'u-pat', tenantId: 'kblabs-cloud', groupId: 'tenant-member' });
+  const created = await apiTokens.create({
+    userId: 'u-pat',
+    tenantId: 'kblabs-cloud',
+    name: 'agent-token',
+    ttlMs: HOUR,
+  });
+
+  const response = await app.inject({
+    method: 'GET',
+    url: '/echo',
+    headers: { host: 'kblabs-cloud.kblabs.ru', authorization: `Bearer ${created.token}` },
+  });
+
+  expect(response.statusCode).toBe(200);
+  expect(response.json().source).toBe('api-token');
+  expect(response.json().tokenId).toBe(created.record.tokenId);
+  expect(response.json().auth).toMatchObject({
+    type: 'user',
+    source: 'api-token',
+    userId: 'u-pat',
+    tenantId: 'kblabs-cloud',
+    familyId: created.record.tokenId,
+  });
 });

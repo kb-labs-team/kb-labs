@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createErrorEnvelope } from '@kb-labs/core-platform';
 import { noopUI, noopTraceContext } from '@kb-labs/plugin-contracts';
 import type { PluginContextV3 } from '@kb-labs/plugin-contracts';
+import { GatewayApiError } from '@kb-labs/sdk/gateway';
 
 const gatewayApiFetch = vi.hoisted(() => vi.fn());
 const resolveActiveGateway = vi.hoisted(() => vi.fn());
@@ -61,6 +63,24 @@ describe('kb auth tokens', () => {
       { gatewayUrl: 'https://registry-b.example.test' },
     );
     expect(output.join('')).toContain('kb_tok_secret');
+  });
+
+  // case: S-103.6
+  it('surfaces KB_AUTH_FORBIDDEN with its hint when called with an API token', async () => {
+    const errors: string[] = [];
+    const forbidden = createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+      details: { permission: 'human user session' },
+      cause: 'API tokens cannot manage account tokens, sessions, or passwords.',
+      hint: 'Sign in with a human user session (Studio browser login or `kb auth login`) to manage API tokens, sessions, or passwords.',
+    });
+    gatewayApiFetch.mockRejectedValueOnce(new GatewayApiError(forbidden));
+
+    const code = await authTokens.run(makeContext([], errors, []), [], {});
+
+    expect(code).toBe(1);
+    const rendered = errors.join(' ');
+    expect(rendered).toContain('KB_AUTH_FORBIDDEN');
+    expect(rendered).toMatch(/human user session/i);
   });
 
 });

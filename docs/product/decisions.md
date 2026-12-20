@@ -2,6 +2,15 @@
 
 ## 2026-12-20
 
+### Human user sessions vs. delegated agent API tokens
+
+Authentication keeps two distinct tracks:
+
+- **Human user sessions** (Studio browser cookie sessions with `source: 'browser-session'` and CLI bearer JWT sessions with `source: undefined`) may manage account credentials: personal API tokens, active sessions, and password changes.
+- **Delegated agent API tokens** (human-minted personal tokens marked `source: 'api-token'`) inherit the owner's permissions for ordinary API and MCP operations, including `GET /auth/me` and `GET /auth/permissions`, but cannot manage account tokens, sessions, or passwords.
+
+Gateway enforces this boundary with HTTP `403` (`KB_AUTH_FORBIDDEN`) across `/auth/tokens*`, `/auth/sessions*`, and `/auth/password/change`. MCP exposes `kb-labs__auth_tokens_list`, `kb-labs__auth_tokens_create`, and `kb-labs__auth_tokens_revoke` only to human user sessions: they are omitted from `tools/list` and rejected with `KB_AUTH_FORBIDDEN` on direct `tools/call` for API tokens, and they always forward the caller's own auth headers without elevating privileges. Studio exposes token management to signed-in human users at `/account/tokens`. See [S-103](../qa/scenarios/S-103-api-tokens-for-agents-and-ci.md).
+
 ### Platform and adapters use npmjs.org; plugins use the KB Labs Marketplace Registry
 
 Release 1 splits package distribution by artifact role:

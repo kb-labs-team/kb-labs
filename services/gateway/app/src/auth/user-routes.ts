@@ -180,6 +180,27 @@ function requireUser(request: FastifyRequest, reply: FastifyReply): UserAuthCont
 }
 
 /**
+ * Requires a human user session (cookie or CLI bearer JWT) and rejects
+ * delegated personal API tokens from managing tokens, sessions, or passwords.
+ */
+function requireHumanSession(request: FastifyRequest, reply: FastifyReply): UserAuthContext | null {
+  const ctx = requireUser(request, reply);
+  if (!ctx) {return null;}
+  if (ctx.source === 'api-token') {
+    void reply.code(403).send({
+      ok: false,
+      error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+        details: { permission: 'human user session' },
+        cause: 'API tokens cannot manage account tokens, sessions, or passwords.',
+        hint: 'Sign in with a human user session (Studio browser login or `kb auth login`) to manage API tokens, sessions, or passwords.',
+      }),
+    });
+    return null;
+  }
+  return ctx;
+}
+
+/**
  * Validates double-submit CSRF token.
  * Returns true if valid; sends 403 and returns false otherwise.
  */
@@ -645,7 +666,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   app.post<{ Body: { currentPassword?: string; newPassword?: string } }>('/auth/password/change', {
     schema: { tags: ['Auth'], summary: 'Change password (revokes all other sessions)' },
   }, async (request, reply) => {
-    const ctx = requireUser(request, reply);
+    const ctx = requireHumanSession(request, reply);
     if (!ctx) {return;}
     if (!checkCsrf(request, reply)) {return;}
 
@@ -684,7 +705,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   app.get('/auth/sessions', {
     schema: { tags: ['Auth'], summary: 'List active sessions for the authenticated user' },
   }, async (request, reply) => {
-    const ctx = requireUser(request, reply);
+    const ctx = requireHumanSession(request, reply);
     if (!ctx) {return;}
 
     const families = await sessions.listFamiliesByUser(ctx.userId);
@@ -706,7 +727,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   app.post('/auth/sessions/revoke-all', {
     schema: { tags: ['Auth'], summary: 'Revoke all sessions except the current one' },
   }, async (request, reply) => {
-    const ctx = requireUser(request, reply);
+    const ctx = requireHumanSession(request, reply);
     if (!ctx) {return;}
     if (!checkCsrf(request, reply)) {return;}
 
@@ -719,7 +740,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   app.post<{ Params: { fam: string } }>('/auth/sessions/:fam/revoke', {
     schema: { tags: ['Auth'], summary: 'Revoke a specific session family' },
   }, async (request, reply) => {
-    const ctx = requireUser(request, reply);
+    const ctx = requireHumanSession(request, reply);
     if (!ctx) {return;}
     if (!checkCsrf(request, reply)) {return;}
 
@@ -804,14 +825,14 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   // Personal API tokens are long-lived credentials for agents and CI. They
   // inherit the owner's current role and are only visible/revocable by owner.
   app.get('/auth/tokens', async (request, reply) => {
-    const ctx = requireUser(request, reply);
+    const ctx = requireHumanSession(request, reply);
     if (!ctx) {return;}
     const tokens = await apiTokens.listByUser(ctx.userId);
     return reply.send({ tokens });
   });
 
   app.post<{ Body: { name?: string; expiresInDays?: number } }>('/auth/tokens', async (request, reply) => {
-    const ctx = requireUser(request, reply);
+    const ctx = requireHumanSession(request, reply);
     if (!ctx) {return;}
     if (!checkCsrf(request, reply)) {return;}
     const name = request.body?.name?.trim();
@@ -830,7 +851,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   });
 
   app.post<{ Params: { id: string } }>('/auth/tokens/:id/revoke', async (request, reply) => {
-    const ctx = requireUser(request, reply);
+    const ctx = requireHumanSession(request, reply);
     if (!ctx) {return;}
     if (!checkCsrf(request, reply)) {return;}
     const revoked = await apiTokens.revokeByUser(request.params.id, ctx.userId);

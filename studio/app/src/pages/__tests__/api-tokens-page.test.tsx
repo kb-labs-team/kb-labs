@@ -5,6 +5,7 @@ import { ApiTokensPage } from '../api-tokens-page.js';
 import { _setAuthClientForTesting } from '../../auth/shared-client.js';
 import type { AuthHttpClient } from '../../auth/http-client.js';
 
+// case: S-103.8
 describe('ApiTokensPage', () => {
   afterEach(() => _setAuthClientForTesting(null));
 
