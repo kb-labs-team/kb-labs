@@ -24,6 +24,11 @@ import (
 	"github.com/kb-labs/kb-journey/internal/registry"
 	"github.com/kb-labs/kb-journey/internal/shards"
 	"github.com/kb-labs/kb-journey/internal/spec"
+	"github.com/kb-labs/kb-journey/suites/installer"
+	"github.com/kb-labs/kb-journey/suites/mcp"
+	"github.com/kb-labs/kb-journey/suites/plugins"
+	"github.com/kb-labs/kb-journey/suites/projects"
+	"github.com/kb-labs/kb-journey/suites/workflows"
 )
 
 var (
@@ -83,8 +88,19 @@ func builtinSuites(installRoot string) map[string]*cases.Suite {
 			ctx.Provide("installRoot", sess.Layout().InstallRoot())
 			return nil
 		})
+	workflowsSuite := workflows.NewWorkflowCLISuite(workflows.Config{})
+	mcpSuite := mcp.NewProjectMCPSuite(mcp.Config{PlatformRoot: installRoot})
+	projectsSuite := projects.NewIdentityAndScopeSuite(projects.Config{PlatformRoot: installRoot})
+	pluginsSuite := plugins.NewReviewFindingsSuite(plugins.Config{})
+	installerCorepackSuite := installer.NewExploreCorepackSuite(installer.ExploreCorepackConfig{PlatformRoot: installRoot})
+
 	return map[string]*cases.Suite{
-		smoke.Name: smoke,
+		smoke.Name:                  smoke,
+		workflowsSuite.Name:         workflowsSuite,
+		mcpSuite.Name:               mcpSuite,
+		projectsSuite.Name:          projectsSuite,
+		pluginsSuite.Name:           pluginsSuite,
+		installerCorepackSuite.Name: installerCorepackSuite,
 	}
 }
 
