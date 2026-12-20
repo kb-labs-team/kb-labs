@@ -307,19 +307,22 @@ func ProvisionManagedHost(ctx context.Context, cfg ManagedHostConfig) (*ManagedH
 		}
 	}
 
-	installRoot, kbHome, xdgDataHome, kbBin := resolvePlatformPaths(platformRoot)
+	installRoot, activePlatformRoot, kbHome, xdgDataHome, kbBin := resolvePlatformPaths(platformRoot)
 
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", ports[0])
 	gatewayURL := baseURL
-	if len(ports) >= 2 {
-		gatewayURL = fmt.Sprintf("http://127.0.0.1:%d", ports[1])
+	if snapDir != "" {
+		if err := rebindClonedGatewayURL(platformRoot, baseURL, ports[0]); err != nil {
+			cleanupOnErr()
+			return nil, fmt.Errorf("rebind cloned gateway URL: %w", err)
+		}
 	}
 	healthURL := strings.TrimSpace(cfg.HealthURL)
 	if healthURL == "" {
 		healthURL = baseURL + "/health"
 	}
 
-	envMap := buildManagedEnvMap(installRoot, platformRoot, kbHome, xdgDataHome, ports, baseURL, gatewayURL, cfg.ExtraPATH, cfg.Env)
+	envMap := buildManagedEnvMap(installRoot, activePlatformRoot, kbHome, xdgDataHome, ports, baseURL, gatewayURL, cfg.ExtraPATH, cfg.Env)
 
 	return &ManagedHost{
 		Ports:         ports,
@@ -448,6 +451,9 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 		}
 		if h.cfg.ReadyTimeout == DefaultReadyTimeout && spec.ReadyTimeout > 0 {
 			readyTimeout = spec.ReadyTimeout
+		}
+		if _, statErr := os.Stat(layout.PlatformRoot()); statErr == nil {
+			h.envMap["KB_PLATFORM_ROOT"] = layout.PlatformRoot()
 		}
 		for k, v := range spec.Env {
 			if _, exists := h.envMap[k]; !exists {
@@ -795,12 +801,16 @@ func isSecretEnvKey(key string) bool {
 	return false
 }
 
-func resolvePlatformPaths(platformRoot string) (installRoot, kbHome, xdgDataHome, kbBin string) {
+func resolvePlatformPaths(platformRoot string) (installRoot, activePlatformRoot, kbHome, xdgDataHome, kbBin string) {
 	installRoot = platformRoot
+	activePlatformRoot = platformRoot
 	if layout, err := versionroot.ForPlatformPath(platformRoot); err == nil {
 		installRoot = layout.InstallRoot()
 		kbHome = contracts.KBHomeDirectory(installRoot)
 		xdgDataHome = filepath.Join(layout.SharedStateDir(), "xdg-data")
+		if _, statErr := os.Stat(layout.PlatformRoot()); statErr == nil {
+			activePlatformRoot = layout.PlatformRoot()
+		}
 	} else {
 		kbHome = filepath.Join(platformRoot, "state", "kb-home")
 		xdgDataHome = filepath.Join(platformRoot, "state", "xdg-data")
@@ -814,7 +824,79 @@ func resolvePlatformPaths(platformRoot string) (installRoot, kbHome, xdgDataHome
 	} else {
 		kbBin = primaryBin
 	}
-	return installRoot, kbHome, xdgDataHome, kbBin
+	return installRoot, activePlatformRoot, kbHome, xdgDataHome, kbBin
+}
+
+// rebindClonedGatewayURL updates only gateway listener address fields inside a
+// disposable snapshot clone's state/kb.config.json, preserving all other config
+// keys (including platform.deployment.topology, adapters, plugins, and sources).
+func rebindClonedGatewayURL(platformRoot, baseURL string, port int) error {
+	cfgPath := filepath.Join(platformRoot, "state", "kb.config.json")
+	if layout, err := versionroot.ForPlatformPath(platformRoot); err == nil {
+		cfgPath = filepath.Join(layout.SharedStateDir(), "kb.config.json")
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read %s: %w", cfgPath, err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("decode %s: %w", cfgPath, err)
+	}
+	changed := false
+	if platformCfg, ok := doc["platform"].(map[string]any); ok {
+		if adapterOpts, ok := platformCfg["adapterOptions"].(map[string]any); ok {
+			if transport, ok := adapterOpts["serviceTransport"].(map[string]any); ok {
+				if services, ok := transport["services"].(map[string]any); ok {
+					if gateway, ok := services["gateway"].(map[string]any); ok {
+						gateway["url"] = baseURL
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	if gatewayCfg, ok := doc["gateway"].(map[string]any); ok {
+		if _, hasPort := gatewayCfg["port"]; hasPort {
+			gatewayCfg["port"] = port
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	encoded, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", cfgPath, err)
+	}
+	encoded = append(encoded, '\n')
+	tmpFile, err := os.CreateTemp(filepath.Dir(cfgPath), ".kb-config-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp config for %s: %w", cfgPath, err)
+	}
+	tmpPath := tmpFile.Name()
+	if _, err := tmpFile.Write(encoded); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("write temp config for %s: %w", cfgPath, err)
+	}
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("chmod temp config for %s: %w", cfgPath, err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("close temp config for %s: %w", cfgPath, err)
+	}
+	if err := os.Rename(tmpPath, cfgPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("replace %s: %w", cfgPath, err)
+	}
+	return nil
 }
 
 func buildManagedEnvMap(
@@ -848,10 +930,8 @@ func buildManagedEnvMap(
 		env["KB_HOST_PORT"] = hostPort
 		env["PORT"] = hostPort
 		env["GATEWAY_PORT"] = hostPort
+		env["KB_GATEWAY_PORT"] = hostPort
 		env["GATEWAY_HOST"] = "127.0.0.1"
-	}
-	if len(ports) >= 2 {
-		env["KB_GATEWAY_PORT"] = strconv.Itoa(ports[1])
 	}
 	if len(ports) >= 3 {
 		studioPort := strconv.Itoa(ports[2])
