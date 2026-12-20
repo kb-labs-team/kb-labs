@@ -23,7 +23,11 @@ scripts/dev-stand.sh setup
 ```
 
 `setup` installs the frozen pnpm lockfile, runs `bootstrap.sh`, builds the
-workspace through `kb-devkit run build`, and starts the stand. The first start
+stand runtime package closure (computed by `scripts/dev-stand-packages.mjs` from
+core stand targets, configured adapters, and enabled local marketplace plugins;
+`kb-devkit run build --packages` expands transitive workspace dependencies
+automatically), and starts the stand. Pass `scripts/dev-stand.sh setup --full`
+to run a full workspace build (`kb-devkit run build`) instead. The first start
 prepares the local-only `GATEWAY_INTERNAL_SECRET` automatically when it is not
 already supplied by the process environment or workspace `.env`; do not ask
 the developer to copy a secret into the config. Keep local secrets and runtime
