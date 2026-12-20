@@ -18,7 +18,7 @@ describe('@kb-labs/ops Studio attention', () => {
     vi.useRealTimers();
   });
 
-  // case: S-378.8
+  // case: S-379.8
   it('polls /v1/plugins/ops/attention, publishes label only on active incidents, and cleans up', async () => {
     fetchMock.mockResolvedValueOnce({ label: '2 active ops incidents' });
     const publish = vi.fn();

@@ -3,7 +3,7 @@ import { filterTools } from '../../../services/mcp/app/src/mcp/tool-builder.js';
 import { manifest } from '../src/manifest.js';
 
 describe('@kb-labs/ops manifest', () => {
-  // case: S-378.8
+  // case: S-379.8
   it('declares V3 manifest with configSection, permissions, CLI/MCP, REST, cron, and Studio v2 surfaces', () => {
     expect(manifest.schema).toBe('kb.plugin/3');
     expect(manifest.id).toBe('@kb-labs/ops');

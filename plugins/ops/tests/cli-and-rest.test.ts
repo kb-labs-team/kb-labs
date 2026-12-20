@@ -110,7 +110,7 @@ describe('@kb-labs/ops CLI, REST, and cron jobs', () => {
     sdkMocks.useActivity.mockReturnValue({ publishEvent: vi.fn().mockResolvedValue(undefined) });
   });
 
-  // case: S-378.5
+  // case: S-379.5
   it('runs cron jobs, serves status/diagnose CLI JSON, and populates REST overview & attention', async () => {
     const ctx = makeCtx(REMOTE_JSON);
     const fastRes = await fastCollectJob.execute(ctx, {} as never);
@@ -140,7 +140,7 @@ describe('@kb-labs/ops CLI, REST, and cron jobs', () => {
     expect(inspected.result).toMatchObject({ container: { name: 'api', imageDigest: 'sha256:111' } });
   });
 
-  // case: S-378.8
+  // case: S-379.8
   it('POST /collect triggers collection and returns updated summary', async () => {
     const ctx = makeCtx(REMOTE_JSON, 503);
     const res = await collectHandler.execute(ctx, { query: {}, body: { mode: 'fast' }, params: {} } as never);

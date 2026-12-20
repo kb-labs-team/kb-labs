@@ -91,7 +91,7 @@ describe('@kb-labs/ops collectors', () => {
     });
   });
 
-  // case: S-378.2
+  // case: S-379.2
   it('collects host snapshot in one non-interactive SSH call and synthesizes missing expected containers', async () => {
     const remotePayload = {
       hostname: 'vps-prod-1',
@@ -230,7 +230,7 @@ describe('@kb-labs/ops collectors', () => {
     expect(snapshot.cpu.stealPct).toBe(0.5);
   });
 
-  // case: S-378.2
+  // case: S-379.2
   it('omits remote command when forceCommand is true', async () => {
     const exec = vi.fn().mockResolvedValue({
       code: 0,
@@ -257,7 +257,7 @@ describe('@kb-labs/ops collectors', () => {
     expect(args[args.length - 1]).toBe('observer@203.0.113.10');
   });
 
-  // case: S-378.6
+  // case: S-379.6
   it('rejects unsafe container names and redacts secrets in fetched logs', async () => {
     const exec = vi.fn().mockResolvedValue({
       code: 0,
@@ -289,7 +289,7 @@ describe('@kb-labs/ops collectors', () => {
     expect(redactLogSecrets('-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----')).toBe('[REDACTED_PRIVATE_KEY]');
   });
 
-  // case: S-378.2
+  // case: S-379.2
   it('redacts secrets in persisted healthLogs and backup journalTail during host collection', async () => {
     const exec = vi.fn().mockResolvedValue({
       code: 0,
@@ -335,7 +335,7 @@ describe('@kb-labs/ops collectors', () => {
     expect(snap.backup?.journalTail[0]).toContain('[REDACTED]');
   });
 
-  // case: S-378.3
+  // case: S-379.3
   it('encodes SigV4 query spaces as %20 in both wire URL and signature', () => {
     const signed = signS3Request({
       method: 'GET',
@@ -349,7 +349,7 @@ describe('@kb-labs/ops collectors', () => {
     expect(signed.url).not.toContain('my+backup');
   });
 
-  // case: S-378.3
+  // case: S-379.3
   it('signs S3 requests with AWS SigV4 and enumerates versions plus multipart uploads', async () => {
     const signed = signS3Request({
       method: 'GET',
@@ -410,7 +410,7 @@ describe('@kb-labs/ops collectors', () => {
     expect(sample.thresholdState).toBe('warn');
   });
 
-  // case: S-378.4
+  // case: S-379.4
   it('probes HTTPS endpoint and preserves HTTP result when TLS inspection fails', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('ok', { status: 200 }));
     const exec = vi.fn().mockResolvedValue({ code: 1, stdout: '', stderr: 'openssl failed', ok: false });
@@ -427,7 +427,7 @@ describe('@kb-labs/ops collectors', () => {
     expect(probe.tlsError).toBeTruthy();
   });
 
-  // case: S-378.4
+  // case: S-379.4
   it('reports SSH failure in sourceStatus without throwing', async () => {
     const exec = vi.fn().mockResolvedValue({
       code: 255,

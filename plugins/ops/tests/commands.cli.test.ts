@@ -110,7 +110,7 @@ describe('@kb-labs/ops CLI commands', () => {
     sdkMocks.useActivity.mockReturnValue({ publishEvent: vi.fn().mockResolvedValue(undefined) });
   });
 
-  // case: S-378.5
+  // case: S-379.5
   it('rejects invalid collect mode values', async () => {
     const ctx = makeCtx();
     const res = await collectCmd.execute(ctx as never, { flags: { mode: 'bogus', json: true } }) as { exitCode: number; result: { error?: { code?: string } } };
@@ -118,7 +118,7 @@ describe('@kb-labs/ops CLI commands', () => {
     expect(res.result.error?.code).toBe('OPS_INVALID_INPUT');
   });
 
-  // case: S-378.6
+  // case: S-379.6
   it('serves status, diagnose, container list, backup inspect, resources breakdown, diff, and history', async () => {
     const ctx = makeCtx();
     const collected = await collectCmd.execute(ctx as never, { flags: { mode: 'fast', json: true } }) as { exitCode: number };

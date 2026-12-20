@@ -29,6 +29,7 @@ execution result by job ID.
 | S-185.3 | Run `kb workflow job run --handler=fixture:background-task --input='{"value":"hello"}' --wait --json` | The command waits until a terminal run status. Success returns `{ "ok": true, "data": { "id": "<returned-job-id>", "status": "success" } }`; failure returns `{ "ok": false, "error": <ErrorEnvelope> }` with a catalogued code and hint. |
 | S-185.4 | While the submitted job is active, run `kb workflow log show JOB_ID --json` | JSON reports the job's log entries. |
 | S-185.5 | While the submitted job is active, run `kb workflow job list --json` | JSON lists the submitted job ID with its current active status. |
+| S-185.6 | Execute a workflow step referencing a manifest-declared plugin job handler via `job:<pluginId>:<jobId>` or `<pluginId>:<jobId>` (as emitted by `CronDiscovery`/`JobBroker`) | `SandboxRunner` resolves the handler from the plugin manifest with merged manifest, cron schedule, and handler permissions, forwards `configSection`, and uses `KB_WORKSPACE_ROOT` (falling back to `request.workspace`) as execution cwd; reserved non-job prefixes (`builtin:`, `workflow:`) without `job:` are not resolved as implicit job handlers. |
 
 ## Pass criteria
 

@@ -39,6 +39,65 @@ describe('TrieBackedRegistry exact plugin match over fuzzy system ambiguity', ()
 
     const unknownTypo = registry.resolve(['oxs', 'status']);
     expect(unknownTypo.type).toBe('ambiguous');
+    if (unknownTypo.type === 'ambiguous') {
+      expect(unknownTypo.candidates).toEqual(expect.arrayContaining(['docs status', 'logs status']));
+    }
+  });
+
+  it('returns not-found instead of fuzzy system ambiguity for unknown subcommands under an exact plugin namespace', () => {
+    const registry = new TrieBackedRegistry();
+
+    registry.registerGroup({
+      name: 'docs',
+      describe: 'Documentation commands',
+      commands: [{ name: 'status', describe: 'Docs status', handler: async () => 0 }],
+    });
+    registry.registerGroup({
+      name: 'logs',
+      describe: 'Logs commands',
+      commands: [{ name: 'status', describe: 'Logs status', handler: async () => 0 }],
+    });
+
+    registry.registerManifest({
+      manifest: {
+        manifestVersion: '1.0',
+        segments: ['ops', 'status'],
+        id: 'ops:status',
+        group: 'ops',
+        describe: 'Ops status',
+        loader: async () => ({ run: async () => 0 }),
+      },
+      available: true,
+      source: 'workspace',
+      packageName: '@kb-labs/ops',
+      shadowed: false,
+    });
+    registry.registerManifest({
+      manifest: {
+        manifestVersion: '1.0',
+        segments: ['ops', 'container', 'list'],
+        id: 'ops:container:list',
+        group: 'ops',
+        describe: 'Ops container list',
+        loader: async () => ({ run: async () => 0 }),
+      },
+      available: true,
+      source: 'workspace',
+      packageName: '@kb-labs/ops',
+      shadowed: false,
+    });
+
+    const unknownStatus = registry.resolve(['ops', 'status__unknown__']);
+    expect(unknownStatus.type).toBe('not-found');
+
+    const unknownNested = registry.resolve(['ops', 'container', 'list__unknown__']);
+    expect(unknownNested.type).toBe('not-found');
+
+    const unknownTypo = registry.resolve(['oxs', 'status']);
+    expect(unknownTypo.type).toBe('ambiguous');
+    if (unknownTypo.type === 'ambiguous') {
+      expect(unknownTypo.candidates).toEqual(expect.arrayContaining(['docs status', 'logs status']));
+    }
   });
 
   it('preserves system ambiguous matches when plugin lookup is also ambiguous', () => {

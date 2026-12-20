@@ -531,6 +531,9 @@ export class SandboxRunner implements Runner {
     request: StepExecutionRequest,
   ): Promise<PluginCommandResolution | null> {
     const explicitJobPrefix = uses.startsWith('job:')
+    if (!explicitJobPrefix && (uses.startsWith('builtin:') || uses.startsWith('workflow:'))) {
+      return null
+    }
     const ref = explicitJobPrefix ? uses.slice('job:'.length) : uses
     const sep = ref.lastIndexOf(':')
     if (sep <= 0 || sep >= ref.length - 1) {

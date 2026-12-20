@@ -92,7 +92,7 @@ function makeSnapshot(overrides: Partial<HostSnapshot> = {}): HostSnapshot {
 }
 
 describe('@kb-labs/ops diagnostics and incidents', () => {
-  // case: S-378.3
+  // case: S-379.3
   it('computes linear bucket growth forecast from historical samples', () => {
     const samples: BucketSample[] = [
       {
@@ -130,7 +130,7 @@ describe('@kb-labs/ops diagnostics and incidents', () => {
     expect(forecast?.daysToQuota).toBeCloseTo(10, 1);
   });
 
-  // case: S-378.5
+  // case: S-379.5
   it('detects restarts, OOM, disk, stale backup, bucket threshold, endpoint failure, and TLS expiry with nextTools', () => {
     const prev = makeSnapshot({ collectedAt: '2026-12-19T23:00:00Z' });
     const latest = makeSnapshot({
@@ -212,7 +212,7 @@ describe('@kb-labs/ops diagnostics and incidents', () => {
     expect(apiAnomaly?.nextTools.join(' ')).toContain('kb ops container inspect');
   });
 
-  // case: S-378.6
+  // case: S-379.6
   it('computes diff across image digests, restarts, and volume sizes', () => {
     const baseline = makeSnapshot({ collectedAt: '2026-12-19T01:00:00Z' });
     const latest = makeSnapshot({
@@ -245,7 +245,7 @@ describe('@kb-labs/ops diagnostics and incidents', () => {
     });
   });
 
-  // case: S-378.7
+  // case: S-379.7
   it('deduplicates open incidents and emits notifications only on open and recovery transitions', async () => {
     const db = createInMemoryOpsDb();
     const notify = vi.fn().mockResolvedValue(undefined);
@@ -281,7 +281,7 @@ describe('@kb-labs/ops diagnostics and incidents', () => {
     expect(all[0]?.status).toBe('resolved');
   });
 
-  // case: S-378.5
+  // case: S-379.5
   it('does not raise backup.failed when systemd Result is null', () => {
     const snap = makeSnapshot({
       backup: {
@@ -303,7 +303,7 @@ describe('@kb-labs/ops diagnostics and incidents', () => {
     expect(anomalies.filter((a) => a.kind === 'backup.failed')).toHaveLength(0);
   });
 
-  // case: S-378.7
+  // case: S-379.7
   it('does not resolve open incidents on uncollected hosts during scoped reconciliation and survives notifier errors', async () => {
     const db = createInMemoryOpsDb();
     const notify = vi.fn().mockRejectedValue(new Error('notifier down'));

@@ -30,7 +30,7 @@ describe('@kb-labs/ops config loading', () => {
     mocks.useEnv.mockReset();
   });
 
-  // case: S-378.1
+  // case: S-379.1
   it('validates config with safe defaults and zero hardcoded targets', async () => {
     mocks.useConfig.mockResolvedValue({
       hosts: [
@@ -81,7 +81,7 @@ describe('@kb-labs/ops config loading', () => {
     expect(cfg.schedule.retentionDays).toBe(14);
   });
 
-  // case: S-378.1
+  // case: S-379.1
   it('loads ops config from plugins.ops when direct section is absent', async () => {
     mocks.useConfig.mockImplementation(async (section?: string) => {
       if (section === 'ops') {
@@ -104,7 +104,7 @@ describe('@kb-labs/ops config loading', () => {
     expect(cfg.endpoints[0]?.id).toBe('health');
   });
 
-  // case: S-378.1
+  // case: S-379.1
   it('returns typed OPS_CONFIG_MISSING error when ops config is absent', async () => {
     mocks.useConfig.mockResolvedValue(undefined);
     await expect(loadOpsConfig()).rejects.toMatchObject({
@@ -113,7 +113,7 @@ describe('@kb-labs/ops config loading', () => {
     });
   });
 
-  // case: S-378.1
+  // case: S-379.1
   it('returns typed OPS_ENV_MISSING error without leaking secret values', async () => {
     mocks.useEnv.mockImplementation((key: string) => {
       if (key === 'KB_OPS_S3_KEY') {
@@ -146,7 +146,7 @@ describe('@kb-labs/ops config loading', () => {
     expect(opsErr.hint).toBeTruthy();
   });
 
-  // case: S-378.1
+  // case: S-379.1
   it('applies per-command SSH overrides ahead of env and config defaults', () => {
     mocks.useEnv.mockImplementation((key: string) => {
       if (key === 'KB_OPS_HOST') {
@@ -204,7 +204,7 @@ describe('@kb-labs/ops config loading', () => {
     });
   });
 
-  // case: S-378.1
+  // case: S-379.1
   it('redacts secret values and keeps only env var names', () => {
     const redacted = redactOpsConfig({
       hosts: [
@@ -265,7 +265,7 @@ describe('@kb-labs/ops config loading', () => {
     });
   });
 
-  // case: S-378.6
+  // case: S-379.6
   it('rejects unsafe container names and shell identifiers', () => {
     expect(() => assertSafeContainerName('kb-gateway-1')).not.toThrow();
     expect(() => assertSafeContainerName('app.service_v2')).not.toThrow();
@@ -275,7 +275,7 @@ describe('@kb-labs/ops config loading', () => {
     expect(() => assertSafeIdentifier('root$(whoami)', 'user')).toThrow(OpsError);
   });
 
-  // case: S-378.1
+  // case: S-379.1
   it('rejects SSH option injection in host/user overrides and non-HTTP(S) URLs in config', async () => {
     const baseHost = {
       id: 'prod',
