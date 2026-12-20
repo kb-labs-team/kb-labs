@@ -1,0 +1,109 @@
+name: kb-journey gate
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  kb-journey-gate:
+    name: kb-journey / Build, validate, audit, and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: tools/kb-journey
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: tools/kb-journey/go.sum
+
+      - name: Record gate start time
+        id: timer_start
+        run: echo "start_epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: Build kb-journey binary
+        id: build
+        run: |
+          t0=$(date +%s)
+          mkdir -p "$RUNNER_TEMP/kb-journey-bin"
+          go build -o "$RUNNER_TEMP/kb-journey-bin/kb-journey" ./cmd/kb-journey
+          t1=$(date +%s)
+          echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
+          echo "Built kb-journey in $((t1 - t0))s"
+
+      - name: Validate composite steps
+        id: validate_steps
+        run: |
+          t0=$(date +%s)
+          "$RUNNER_TEMP/kb-journey-bin/kb-journey" validate --spec ./steps --json
+          t1=$(date +%s)
+          echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
+
+      - name: Validate journey suites
+        id: validate_suites
+        run: |
+          t0=$(date +%s)
+          "$RUNNER_TEMP/kb-journey-bin/kb-journey" validate --spec ./suites --steps-dir ./steps --json
+          t1=$(date +%s)
+          echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
+
+      - name: Audit bidirectional coverage
+        id: audit
+        run: |
+          t0=$(date +%s)
+          "$RUNNER_TEMP/kb-journey-bin/kb-journey" audit \
+            --spec ./suites \
+            --steps-dir ./steps \
+            --scenarios-dir ../../docs/qa/scenarios \
+            --fail-on-stale \
+            --fail-on-unused-steps \
+            --json
+          t1=$(date +%s)
+          echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
+
+      - name: Run kb-journey Go tests
+        id: test
+        run: |
+          t0=$(date +%s)
+          go test -v ./...
+          t1=$(date +%s)
+          echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
+
+      - name: Write timing summary
+        if: always()
+        env:
+          START_EPOCH: ${{ steps.timer_start.outputs.start_epoch }}
+          BUILD_S: ${{ steps.build.outputs.elapsed || '0' }}
+          VALIDATE_STEPS_S: ${{ steps.validate_steps.outputs.elapsed || '0' }}
+          VALIDATE_SUITES_S: ${{ steps.validate_suites.outputs.elapsed || '0' }}
+          AUDIT_S: ${{ steps.audit.outputs.elapsed || '0' }}
+          TEST_S: ${{ steps.test.outputs.elapsed || '0' }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          now_epoch=$(date +%s)
+          total_s=$((now_epoch - START_EPOCH))
+          baseline_s=5400
+          ratio=$(awk -v b="$baseline_s" -v t="$total_s" 'BEGIN { if (t > 0) printf "%.1fx", b / t; else print "n/a" }')
+          {
+            echo "## kb-journey gate timing breakdown"
+            echo ""
+            echo "| Phase | Duration (s) |"
+            echo "| --- | ---: |"
+            echo "| Build \`kb-journey\` | ${BUILD_S} |"
+            echo "| Validate \`./steps\` | ${VALIDATE_STEPS_S} |"
+            echo "| Validate \`./suites\` | ${VALIDATE_SUITES_S} |"
+            echo "| Audit coverage (\`--fail-on-stale --fail-on-unused-steps\`) | ${AUDIT_S} |"
+            echo "| Go unit tests (\`go test -v ./...\`) | ${TEST_S} |"
+            echo "| **Total wall-clock** | **${total_s}** |"
+            echo ""
+            echo "- Status: \`${JOB_STATUS}\`"
+            echo "- Baseline comparison: **${total_s}s** vs ~90m (${baseline_s}s) legacy Python gate (**${ratio}** faster)"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,50 @@
+schema: kb.journey-step/v1
+name: run-workflow
+description: Lint workspace workflow definitions via `kb workflow lint --json` and trigger a workflow run via `kb workflow run --workflow-id=<id> --json`.
+inputs:
+  kbBin:
+    type: string
+    required: false
+    default: kb
+    description: Path or executable name of the workspace KB CLI binary.
+  workflowId:
+    type: string
+    required: true
+    description: Identifier of the workflow to execute.
+  cwd:
+    type: string
+    required: true
+    description: Target workspace or project directory.
+outputs:
+  runId:
+    value: "${{ steps.run.out.stdout }}"
+    description: Captured JSON stdout from `kb workflow run --json` containing the run ID (CLI primitive exposes raw `stdout`, not parsed JSON subfields).
+  lintStdout:
+    value: "${{ steps.lint.out.stdout }}"
+    description: Captured JSON stdout from `kb workflow lint --json`.
+steps:
+  - id: lint
+    name: Lint workflow definitions via CLI
+    cli:
+      command: "${{ inputs.kbBin }}"
+      args:
+        - workflow
+        - lint
+        - --json
+      cwd: "${{ inputs.cwd }}"
+    expect:
+      exitCode: 0
+      noSecret: true
+  - id: run
+    name: Run workflow by ID via CLI
+    cli:
+      command: "${{ inputs.kbBin }}"
+      args:
+        - workflow
+        - run
+        - "--workflow-id=${{ inputs.workflowId }}"
+        - --json
+      cwd: "${{ inputs.cwd }}"
+    expect:
+      exitCode: 0
+      noSecret: true

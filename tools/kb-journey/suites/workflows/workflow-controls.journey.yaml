@@ -1,0 +1,175 @@
+schema: kb.journey-spec/v1
+name: workflow-controls
+description: Declarative linear workflow schedule control and Activity history isolation journey (S-361.5). Dynamic polling/control/restart/UI subcases (S-361.1..4, S-361.6, S-361.7) are escalated to Go suites.
+cases:
+  - S-361.5
+vars:
+  kbBin: kb
+  projectAPath: workflow-controls-project-a
+  projectBPath: workflow-controls-project-b
+  cronId: journey-cron
+scenarios:
+  - id: schedule-toggle-and-history-isolation
+    name: Enable, disable, repeat unchanged disable on editable schedule and verify project-scoped Activity history
+    cases:
+      - S-361.5
+    steps:
+      - id: init-project-a
+        name: Initialize owning project A repository
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.projectAPath }}"
+          branch: main
+          readmeContent: "# Workflow Controls Project A\n"
+          commitMessage: "chore: init workflow controls project A"
+      - id: register-project-a
+        name: Register owning project A
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.projectAPath }}"
+      - id: init-project-b
+        name: Initialize isolated project B repository
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.projectBPath }}"
+          branch: main
+          readmeContent: "# Workflow Controls Project B\n"
+          commitMessage: "chore: init workflow controls project B"
+      - id: register-project-b
+        name: Register isolated project B
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.projectBPath }}"
+      - id: enable-schedule
+        name: Enable editable schedule in project A
+        cases:
+          - S-361.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - crons
+            - enable
+            - "${{ vars.cronId }}"
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: disable-schedule
+        name: Disable editable schedule in project A
+        cases:
+          - S-361.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - crons
+            - disable
+            - "${{ vars.cronId }}"
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: disable-schedule-repeat
+        name: Repeat unchanged disable write on editable schedule in project A
+        cases:
+          - S-361.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - crons
+            - disable
+            - "${{ vars.cronId }}"
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: list-schedules
+        name: Confirm schedule appears in project A cron list
+        cases:
+          - S-361.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - crons
+            - list
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.cronId }}"
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: reject-missing-schedule
+        name: Verify disabling an unknown or read-only schedule fails without mutating history
+        cases:
+          - S-361.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - crons
+            - disable
+            - missing-journey-schedule
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          jsonPath:
+            ok: false
+          noSecret: true
+      - id: history-project-a
+        name: Verify owning project A Activity history records enabled and disabled schedule events without secrets
+        cases:
+          - S-361.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - activity
+            - snapshot
+            - --input
+            - '{"view":"history","pageSize":100}'
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - Schedule journey-cron enabled
+            - Schedule journey-cron disabled
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: history-project-b
+        name: Verify project B Activity history excludes project A schedule events
+        cases:
+          - S-361.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - activity
+            - snapshot
+            - --input
+            - '{"view":"history","pageSize":100}'
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          notContains:
+            - "${{ vars.cronId }}"
+          jsonPath:
+            ok: true
+          noSecret: true

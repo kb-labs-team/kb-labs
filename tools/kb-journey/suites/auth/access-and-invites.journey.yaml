@@ -1,0 +1,614 @@
+schema: kb.journey-spec/v1
+name: auth-access-and-invites
+description: Linear declarative journeys covering local and secured auth gates (S-041), Studio user/invite administration endpoints (S-106), and invite activation flows (S-107).
+cases:
+  - S-041.1
+  - S-041.2
+  - S-041.3
+  - S-041.5
+  - S-041.8
+  - S-041.9
+  - S-041.10
+  - S-041.12
+  - S-106.1
+  - S-106.2
+  - S-106.3
+  - S-106.4
+  - S-106.5
+  - S-106.6
+  - S-107.1
+  - S-107.2
+  - S-107.3
+  - S-107.4
+vars:
+  kbBin: kb
+  baseUrl: "http://127.0.0.1:5050"
+  adminEmail: "admin@kb-labs.local"
+  adminPasswordEnv: KB_JOURNEY_ADMIN_PASSWORD
+  memberEmail: "member@kb-labs.local"
+  memberPasswordEnv: KB_JOURNEY_MEMBER_PASSWORD
+  memberUserId: "${{ env.KB_JOURNEY_MEMBER_USER_ID }}"
+  inviteEmail: "invited-user@kb-labs.local"
+  inviteId: "${{ env.KB_JOURNEY_INVITE_ID }}"
+  inviteToken: "${{ env.KB_JOURNEY_INVITE_TOKEN }}"
+  revokedInviteToken: "${{ env.KB_JOURNEY_REVOKED_INVITE_TOKEN }}"
+  registeredProjectDir: "${{ env.KB_JOURNEY_PROJECT_DIR }}"
+  emptyHomeDir: "${{ env.KB_JOURNEY_EMPTY_HOME }}"
+  strongPassword: "${{ env.KB_JOURNEY_ACTIVATE_PASSWORD }}"
+  weakPassword: "short"
+scenarios:
+  - id: local-mode-no-login-access
+    name: Verify local mode identity and CLI commands work without a saved human session
+    cases:
+      - S-041.1
+      - S-041.5
+      - S-041.8
+      - S-041.10
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: health-local
+        name: Confirm local platform gateway health
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: local-auth-me
+        name: Request GET /auth/me without Authorization header in local mode
+        cases:
+          - S-041.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/me"
+        expect:
+          status: 200
+          contains:
+            - local-admin
+          noSecret: true
+      - id: local-auth-status
+        name: Check kb auth status reports unauthenticated human session in local mode
+        cases:
+          - S-041.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - auth
+            - status
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            "data.sessions[0].authenticated": false
+          noSecret: true
+      - id: allowlist-login-help
+        name: Confirm kb auth login --help succeeds with empty HOME and no session
+        cases:
+          - S-041.8
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - auth
+            - login
+            - --help
+          env:
+            HOME: "${{ vars.emptyHomeDir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - --gateway-url
+          noSecret: true
+      - id: allowlist-auth-status
+        name: Confirm kb auth status --json succeeds with empty HOME and no session
+        cases:
+          - S-041.8
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - auth
+            - status
+            - --json
+          env:
+            HOME: "${{ vars.emptyHomeDir }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            "data.sessions[0].authenticated": false
+          noSecret: true
+      - id: allowlist-version
+        name: Confirm kb version succeeds without a session
+        cases:
+          - S-041.8
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - version
+          env:
+            HOME: "${{ vars.emptyHomeDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: allowlist-health
+        name: Confirm kb health succeeds without a session
+        cases:
+          - S-041.8
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - health
+          env:
+            HOME: "${{ vars.emptyHomeDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: local-project-list
+        name: List registered projects in local mode without a session
+        cases:
+          - S-041.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - list
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: local-project-show
+        name: Show current project in local mode from registered project root
+        cases:
+          - S-041.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - show
+            - --json
+          cwd: "${{ vars.registeredProjectDir }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: local-workflow-defs
+        name: List workflow definitions in local mode without a session
+        cases:
+          - S-041.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - defs
+            - list
+            - --json
+          cwd: "${{ vars.registeredProjectDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: local-marketplace-list
+        name: List marketplace plugins in local mode without a session
+        cases:
+          - S-041.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --json
+          cwd: "${{ vars.registeredProjectDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+
+  - id: secured-auth-gates-and-permissions
+    name: Enforce secured gateway authentication, member RBAC denial, and authenticated CLI access
+    cases:
+      - S-041.2
+      - S-041.3
+      - S-041.9
+      - S-041.12
+    auth:
+      role: admin
+      mode: secured
+    steps:
+      - id: health-secured
+        name: Confirm secured platform gateway health
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: secured-auth-me-unauth
+        name: Verify GET /auth/me returns 401 without Authorization header
+        cases:
+          - S-041.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/me"
+        expect:
+          status: 401
+          noSecret: true
+      - id: admin-login
+        name: Sign in as configured secured administrator
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.adminEmail }}"
+          passwordEnv: "${{ vars.adminPasswordEnv }}"
+          role: admin
+          mode: secured
+      - id: admin-list-users
+        name: Verify admin access token authorizes GET /auth/users
+        cases:
+          - S-041.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/users"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - "${{ vars.adminEmail }}"
+          noSecret: true
+      - id: member-login
+        name: Sign in as secured team member
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.memberEmail }}"
+          passwordEnv: "${{ vars.memberPasswordEnv }}"
+          role: member
+          mode: secured
+      - id: member-reset-link-forbidden
+        name: Verify member running kb auth reset-link receives KB_AUTH_FORBIDDEN for users:write
+        cases:
+          - S-041.9
+        auth:
+          role: member
+          mode: secured
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - auth
+            - reset-link
+            - --user-id
+            - "${{ vars.memberUserId }}"
+            - --json
+        expect:
+          contains:
+            - KB_AUTH_FORBIDDEN
+            - "users:write"
+          notContains:
+            - KB_AUTH_REQUIRED
+          noSecret: true
+      - id: authed-config-show
+        name: Run kb config show --json after login
+        cases:
+          - S-041.12
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - show
+            - --json
+        expect:
+          exitCode: 0
+          notContains:
+            - KB_AUTH_REQUIRED
+          noSecret: true
+      - id: authed-workflow-defs
+        name: Run kb workflow defs list --json after login
+        cases:
+          - S-041.12
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - workflow
+            - defs
+            - list
+            - --json
+        expect:
+          notContains:
+            - KB_AUTH_REQUIRED
+          noSecret: true
+      - id: authed-marketplace-list
+        name: Run kb marketplace plugins list --json after login
+        cases:
+          - S-041.12
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --json
+        expect:
+          notContains:
+            - KB_AUTH_REQUIRED
+          noSecret: true
+
+  - id: admin-users-and-invites-lifecycle
+    name: Administer tenant users, invites, reset links, disable/enable, and role changes
+    cases:
+      - S-106.1
+      - S-106.2
+      - S-106.3
+      - S-106.4
+      - S-106.5
+      - S-106.6
+    auth:
+      role: admin
+      mode: secured
+    steps:
+      - id: admin-login
+        name: Authenticate tenant admin session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.adminEmail }}"
+          passwordEnv: "${{ vars.adminPasswordEnv }}"
+          role: admin
+          mode: secured
+      - id: list-users
+        name: List tenant users on /auth/users
+        cases:
+          - S-106.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/users"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - email
+            - role
+            - status
+          noSecret: true
+      - id: create-invite
+        name: Create a pending member invite via POST /auth/invites
+        cases:
+          - S-106.2
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+          json:
+            email: "${{ vars.inviteEmail }}"
+            role: member
+        expect:
+          status: 201
+          contains:
+            - "${{ vars.inviteEmail }}"
+            - member
+          noSecret: true
+      - id: list-invites
+        name: Verify newly created pending invite appears in GET /auth/invites
+        cases:
+          - S-106.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - "${{ vars.inviteEmail }}"
+          noSecret: true
+      - id: revoke-invite
+        name: Revoke pending invite via POST /auth/invites/:id/revoke
+        cases:
+          - S-106.3
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites/${{ vars.inviteId }}/revoke"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - revoked
+          noSecret: true
+      - id: activate-revoked-invite
+        name: Confirm revoked invite link is rejected by /auth/activate with HTTP 422 invalid_invite
+        cases:
+          - S-106.3
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/activate"
+          json:
+            token: "${{ vars.revokedInviteToken }}"
+            password: "${{ vars.strongPassword }}"
+        expect:
+          status: 422
+          contains:
+            - invalid_invite
+          noSecret: true
+      - id: password-reset-link
+        name: Generate 24-hour password reset link for an active user
+        cases:
+          - S-106.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.memberUserId }}/password-reset-link"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - url
+          noSecret: true
+      - id: member-login-before-disable
+        name: Acquire active member session before disabling user
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.memberEmail }}"
+          passwordEnv: "${{ vars.memberPasswordEnv }}"
+          role: member
+          mode: secured
+      - id: disable-member
+        name: Disable member account via POST /auth/users/:id/disable
+        cases:
+          - S-106.5
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.memberUserId }}/disable"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - disabled
+          noSecret: true
+      - id: disabled-member-rejected
+        name: Confirm disabled member session receives HTTP 401 on protected request
+        cases:
+          - S-106.5
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/me"
+          headers:
+            Authorization: "Bearer ${{ steps.member-login-before-disable.out.token }}"
+        expect:
+          status: 401
+          noSecret: true
+      - id: enable-member
+        name: Re-enable member account via POST /auth/users/:id/enable
+        cases:
+          - S-106.5
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.memberUserId }}/enable"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - active
+          noSecret: true
+      - id: promote-member-to-admin
+        name: Change active member role to admin
+        cases:
+          - S-106.6
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.memberUserId }}/role"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+          json:
+            role: admin
+        expect:
+          status: 200
+          contains:
+            - admin
+          noSecret: true
+      - id: permissions-as-admin
+        name: Verify /auth/permissions reflects admin role permissions
+        cases:
+          - S-106.6
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/permissions"
+          headers:
+            Authorization: "Bearer ${{ steps.member-login-before-disable.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - "users:write"
+          noSecret: true
+      - id: demote-member-back
+        name: Restore member role back to member
+        cases:
+          - S-106.6
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.memberUserId }}/role"
+          headers:
+            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+          json:
+            role: member
+        expect:
+          status: 200
+          contains:
+            - member
+          noSecret: true
+      - id: permissions-as-member
+        name: Verify /auth/permissions no longer grants users:write after demotion
+        cases:
+          - S-106.6
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/permissions"
+          headers:
+            Authorization: "Bearer ${{ steps.member-login-before-disable.out.token }}"
+        expect:
+          status: 200
+          notContains:
+            - "users:write"
+          noSecret: true
+
+  - id: invite-activation-flow
+    name: Accept a pending invite, enforce password policy, and reject reused activation links
+    cases:
+      - S-107.1
+      - S-107.2
+      - S-107.3
+      - S-107.4
+    steps:
+      - id: open-activation-screen
+        name: Open invite activation page in Studio
+        cases:
+          - S-107.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/activate/${{ vars.inviteToken }}"
+        expect:
+          status: 200
+          noSecret: true
+      - id: reject-weak-password
+        name: Reject password violating server password policy without consuming invite
+        cases:
+          - S-107.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/auth/activate"
+          json:
+            token: "${{ vars.inviteToken }}"
+            password: "${{ vars.weakPassword }}"
+        expect:
+          contains:
+            - KB_RUNTIME_INPUT_INVALID
+          noSecret: true
+      - id: activate-with-valid-password
+        name: Activate invite account with valid matching password and establish session
+        cases:
+          - S-107.2
+          - S-107.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/auth/activate"
+          json:
+            token: "${{ vars.inviteToken }}"
+            password: "${{ vars.strongPassword }}"
+        expect:
+          status: 200
+          noSecret: true
+      - id: reject-consumed-invite
+        name: Reject already-consumed activation URL without establishing a session
+        cases:
+          - S-107.3
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/auth/activate"
+          json:
+            token: "${{ vars.inviteToken }}"
+            password: "${{ vars.strongPassword }}"
+        expect:
+          status: 422
+          contains:
+            - invalid_invite
+          noSecret: true

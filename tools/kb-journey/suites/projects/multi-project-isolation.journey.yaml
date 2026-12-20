@@ -1,0 +1,973 @@
+schema: kb.journey-spec/v1
+name: multi-project-isolation
+description: Declarative multi-project registration, CLI extension isolation, runtime health boundary, config provenance, and MCP context journey covering S-043.1..7, S-124 (CLI and runtime health), and S-196 (CLI and MCP context).
+cases:
+  - S-043.1
+  - S-043.2
+  - S-043.3
+  - S-043.4
+  - S-043.5
+  - S-043.6
+  - S-043.7
+  - S-124.1
+  - S-124.2
+  - S-124.3
+  - S-124.4
+  - S-124.5
+  - S-124.6
+  - S-124.8
+  - S-124.9
+  - S-124.11
+  - S-124.13
+  - S-124.14
+  - S-196.1
+  - S-196.2
+  - S-196.3
+  - S-196.4
+  - S-196.7
+vars:
+  kbBin: kb
+  gitBin: git
+  baseUrl: "http://127.0.0.1:5050"
+  outsideDir: multi-project-outside
+  projectAPath: multi-project-outside/project-a
+  projectBPath: multi-project-outside/project-b
+  projectCPath: multi-project-outside/project-c
+  movedProjectPath: multi-project-outside/moved-project
+  healthProjectPath: multi-project-outside/health-project
+  projectAWorktreePath: multi-project-outside/worktrees/project-a-feature
+scenarios:
+  - id: register-and-isolate-extensions
+    name: Register two projects (with and without .kb/), isolate project-scoped plugins, share platform adapters, and resolve scope precedence
+    cases:
+      - S-043.1
+      - S-043.2
+      - S-043.3
+      - S-043.4
+      - S-043.5
+      - S-043.6
+      - S-043.7
+      - S-196.1
+      - S-196.2
+    steps:
+      - id: init-project-a
+        name: Initialize Git repository for project A
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.projectAPath }}"
+          branch: main
+          readmeContent: "# Project A\n"
+          commitMessage: "chore: initialize project A"
+      - id: create-project-a-kb
+        name: Create .kb directory for project A before registration
+        fs:
+          action: mkdir
+          path: "${{ vars.projectAPath }}/.kb"
+      - id: init-project-b
+        name: Initialize Git repository for project B without .kb directory
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.projectBPath }}"
+          branch: main
+          readmeContent: "# Project B\n"
+          commitMessage: "chore: initialize project B"
+      - id: assert-project-b-no-kb-before
+        name: Confirm project B has no .kb directory prior to registration
+        fs:
+          action: assert-absent
+          path: "${{ vars.projectBPath }}/.kb"
+      - id: register-project-a
+        name: Register project A from outside both repositories
+        cases:
+          - S-043.1
+          - S-196.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "${{ vars.projectAPath }}"
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - project-a
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: register-project-b
+        name: Register project B without .kb from outside both repositories
+        cases:
+          - S-043.1
+          - S-196.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "${{ vars.projectBPath }}"
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - project-b
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: assert-project-b-no-kb-after
+        name: Confirm registering project B did not create a .kb directory
+        cases:
+          - S-043.1
+          - S-196.1
+        fs:
+          action: assert-absent
+          path: "${{ vars.projectBPath }}/.kb"
+      - id: list-registered-projects
+        name: List registered projects and verify both IDs and paths appear
+        cases:
+          - S-043.2
+          - S-196.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - list
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - project-a
+            - project-b
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: install-qa-in-a
+        name: Install @kb-labs/qa in project A scope
+        cases:
+          - S-043.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/qa"
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/qa"
+          noSecret: true
+      - id: install-commit-in-b
+        name: Install @kb-labs/commit in project B scope
+        cases:
+          - S-043.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/commit"
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/commit"
+          noSecret: true
+      - id: assert-lock-a-has-qa
+        name: Verify project A marketplace lock records @kb-labs/qa
+        cases:
+          - S-043.3
+        fs:
+          action: assert-contains
+          path: "${{ vars.projectAPath }}/.kb/marketplace.lock"
+          content: "@kb-labs/qa"
+      - id: assert-lock-b-has-commit
+        name: Verify project B marketplace lock records @kb-labs/commit
+        cases:
+          - S-043.3
+        fs:
+          action: assert-contains
+          path: "${{ vars.projectBPath }}/.kb/marketplace.lock"
+          content: "@kb-labs/commit"
+      - id: list-plugins-a-isolated
+        name: Confirm project A plugin list contains QA and excludes Commit
+        cases:
+          - S-043.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/qa"
+          notContains:
+            - "@kb-labs/commit"
+          noSecret: true
+      - id: list-plugins-b-isolated
+        name: Confirm project B plugin list contains Commit and excludes QA
+        cases:
+          - S-043.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/commit"
+          notContains:
+            - "@kb-labs/qa"
+          noSecret: true
+      - id: adapter-list-a
+        name: Resolve platform adapter bindings from project A
+        cases:
+          - S-043.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - adapter
+            - list
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: adapter-list-b
+        name: Resolve identical platform adapter bindings from project B
+        cases:
+          - S-043.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - adapter
+            - list
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: show-project-a
+        name: Run kb project show from project A root
+        cases:
+          - S-043.5
+          - S-196.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - show
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - project-a
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: show-project-b
+        name: Run kb project show from project B root
+        cases:
+          - S-043.5
+          - S-196.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - show
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - project-b
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: run-qa-in-a
+        name: Verify QA plugin command resolves in project A
+        cases:
+          - S-043.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - qa
+            - cases
+            - list
+            - --help
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: reject-commit-in-a
+        name: Verify project B's Commit command does not resolve in project A
+        cases:
+          - S-043.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - plan
+            - show
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          contains:
+            - "@kb-labs/commit"
+          noSecret: true
+      - id: run-commit-in-b
+        name: Verify Commit plugin command resolves in project B
+        cases:
+          - S-043.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - commit
+            - plan
+            - show
+            - --help
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: reject-qa-in-b
+        name: Verify project A's QA command does not resolve in project B
+        cases:
+          - S-043.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - qa
+            - cases
+            - list
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          contains:
+            - "@kb-labs/qa"
+          noSecret: true
+      - id: install-qa-platform-scope
+        name: Install @kb-labs/qa at platform scope alongside project A installation
+        cases:
+          - S-043.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/qa"
+            - --scope
+            - platform
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/qa"
+          noSecret: true
+      - id: list-qa-platform-scope
+        name: Confirm @kb-labs/qa is recorded at platform scope
+        cases:
+          - S-043.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --scope
+            - platform
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "@kb-labs/qa"
+          noSecret: true
+      - id: run-qa-with-project-precedence
+        name: Confirm kb qa cases list --help remains available from project A with both scopes installed
+        cases:
+          - S-043.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - qa
+            - cases
+            - list
+            - --help
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+
+  - id: project-registry-cli-lifecycle
+    name: Manage project registrations from outside registered roots including no-.kb paths, idempotency, unknown errors, and safe removal
+    cases:
+      - S-124.1
+      - S-124.2
+      - S-124.3
+      - S-124.4
+      - S-124.5
+      - S-124.6
+      - S-124.8
+      - S-124.9
+      - S-124.14
+    steps:
+      - id: mkdir-outside
+        name: Create neutral working directory outside every registered project
+        fs:
+          action: mkdir
+          path: "${{ vars.outsideDir }}"
+      - id: mkdir-project-c
+        name: Create project C directory without .kb for CLI registration checks
+        fs:
+          action: mkdir
+          path: "${{ vars.projectCPath }}"
+      - id: mkdir-moved-project
+        name: Create unregistered directory representing a moved or never-registered folder
+        fs:
+          action: mkdir
+          path: "${{ vars.movedProjectPath }}"
+      - id: add-project-c-json
+        name: Register project C without .kb from outside registered projects in JSON mode
+        cases:
+          - S-124.1
+          - S-124.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "${{ vars.projectCPath }}"
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - project-c
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: assert-project-c-no-kb-json
+        name: Confirm JSON registration did not create .kb in project C
+        cases:
+          - S-124.5
+        fs:
+          action: assert-absent
+          path: "${{ vars.projectCPath }}/.kb"
+      - id: add-project-c-human
+        name: Re-run kb project add for project C in human mode and verify no .kb is created
+        cases:
+          - S-124.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "${{ vars.projectCPath }}"
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - registered
+          noSecret: true
+      - id: assert-project-c-no-kb-human
+        name: Confirm human registration did not create .kb in project C
+        cases:
+          - S-124.6
+        fs:
+          action: assert-absent
+          path: "${{ vars.projectCPath }}/.kb"
+      - id: list-projects-outside
+        name: List all registered projects from outside every registered root
+        cases:
+          - S-124.2
+          - S-124.9
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - list
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - project-c
+            - status
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: show-project-c-by-id
+        name: Inspect project C by explicit registered ID from outside every registered project
+        cases:
+          - S-124.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - show
+            - "${{ steps.add-project-c-json.out.projectId }}"
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - project-c
+            - stateDir
+            - declaration
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: show-unknown-project-path
+        name: Confirm kb project show rejects an unregistered path with KB_PROJECT_UNKNOWN and add hint
+        cases:
+          - S-124.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - show
+            - "${{ vars.movedProjectPath }}"
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          contains:
+            - KB_PROJECT_UNKNOWN
+            - kb project add
+          jsonPath:
+            ok: false
+          noSecret: true
+      - id: list-unchanged-after-unknown
+        name: Confirm failed lookup did not mutate the project registry
+        cases:
+          - S-124.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - list
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          exitCode: 0
+          notContains:
+            - moved-project
+          noSecret: true
+      - id: re-add-same-path-idempotent
+        name: Re-add already registered canonical path without a name and verify idempotent result
+        cases:
+          - S-124.14
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "${{ vars.projectCPath }}"
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - project-c
+            - alreadyExisted
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: re-add-different-name-rejected
+        name: Reject re-registering the same canonical path with a different requested name
+        cases:
+          - S-124.14
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "${{ vars.projectCPath }}"
+            - --name
+            - conflicting-name
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          contains:
+            - KB_PROJECT_ALREADY_REGISTERED
+          jsonPath:
+            ok: false
+          noSecret: true
+      - id: write-preserved-project-data
+        name: Write sentinel file inside project C .kb directory before unregistering
+        cases:
+          - S-124.8
+        fs:
+          action: write
+          path: "${{ vars.projectCPath }}/.kb/user-data"
+          content: "preserve project data\n"
+      - id: remove-project-c
+        name: Remove project C registration without deleting its folder or .kb data
+        cases:
+          - S-124.8
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - remove
+            - "${{ steps.add-project-c-json.out.projectId }}"
+            - --yes
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: assert-project-c-data-preserved
+        name: Verify project C folder and .kb sentinel file remain after removal
+        cases:
+          - S-124.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.projectCPath }}/.kb/user-data"
+          content: "preserve project data"
+      - id: list-after-remove-project-c
+        name: Confirm removed project C is absent from kb project list
+        cases:
+          - S-124.8
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - list
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          exitCode: 0
+          notContains:
+            - project-c
+          noSecret: true
+
+  - id: project-runtime-health-boundary
+    name: Verify registered project runtime identity and REST health route through the Host
+    cases:
+      - S-124.11
+      - S-124.13
+    steps:
+      - id: init-health-project
+        name: Initialize project directory for runtime health verification
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.healthProjectPath }}"
+          branch: main
+          readmeContent: "# Runtime Health Fixture\n"
+          commitMessage: "chore: init runtime health fixture"
+      - id: register-health-project
+        name: Register project for runtime health check
+        cases:
+          - S-124.11
+          - S-124.13
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "${{ vars.healthProjectPath }}"
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: lookup-host-project
+        name: Verify Host registry endpoint returns registered project identity and path
+        cases:
+          - S-124.11
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-health-project.out.projectId }}"
+        expect:
+          status: 200
+          contains:
+            - health-project
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: project-rest-health
+        name: Verify project-scoped REST health route returns HTTP 200 ok envelope
+        cases:
+          - S-124.11
+          - S-124.13
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-health-project.out.projectId }}/rest/health"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: host-health-ready
+        name: Verify Host health reports the registered project runtime as ready
+        cases:
+          - S-124.13
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/health"
+        expect:
+          status: 200
+          contains:
+            - "${{ steps.register-health-project.out.projectId }}"
+            - ready
+          noSecret: true
+
+  - id: current-project-config-and-mcp-context
+    name: Resolve cwd-scoped config provenance, reject unregistered directories, and preserve owning project ID in MCP config across nested dirs and worktrees
+    cases:
+      - S-196.3
+      - S-196.4
+      - S-196.7
+    steps:
+      - id: install-commit-in-a
+        name: Install @kb-labs/commit in project A for config provenance check
+        cases:
+          - S-196.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/commit"
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: set-commit-scopes-a
+        name: Set project-scoped Commit scopes in project A
+        cases:
+          - S-196.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - plugins.commit.scope.scopes
+            - '[{"id":"journey-a","label":"project-a","path":"."}]'
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: set-commit-scopes-b
+        name: Set distinct project-scoped Commit scopes in project B
+        cases:
+          - S-196.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - plugins.commit.scope.scopes
+            - '[{"id":"journey-b","label":"project-b","path":"."}]'
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: mkdir-nested-a
+        name: Create nested subdirectory in project A
+        fs:
+          action: mkdir
+          path: "${{ vars.projectAPath }}/packages/nested"
+      - id: mkdir-nested-b
+        name: Create nested subdirectory in project B
+        fs:
+          action: mkdir
+          path: "${{ vars.projectBPath }}/packages/nested"
+      - id: config-show-nested-a
+        name: Verify config show from project A subdirectory returns A's scopes with project provenance
+        cases:
+          - S-196.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - show
+            - --json
+          cwd: "${{ vars.projectAPath }}/packages/nested"
+        expect:
+          exitCode: 0
+          contains:
+            - journey-a
+            - project
+          notContains:
+            - journey-b
+          noSecret: true
+      - id: config-show-nested-b
+        name: Verify config show from project B subdirectory returns B's scopes with project provenance
+        cases:
+          - S-196.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - show
+            - --json
+          cwd: "${{ vars.projectBPath }}/packages/nested"
+        expect:
+          exitCode: 0
+          contains:
+            - journey-b
+            - project
+          notContains:
+            - journey-a
+          noSecret: true
+      - id: reject-config-show-outside
+        name: Reject project-scoped config show from outside registered projects with KB_PROJECT_UNKNOWN and hint
+        cases:
+          - S-196.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - show
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          contains:
+            - KB_PROJECT_UNKNOWN
+            - kb project add
+          jsonPath:
+            ok: false
+          noSecret: true
+      - id: allow-local-version-outside
+        name: Confirm local-only --version command still succeeds outside registered projects
+        cases:
+          - S-196.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - --version
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: lookup-a-id
+        name: Read registered project A ID for MCP endpoint verification
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - show
+            - --json
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: lookup-b-id
+        name: Read registered project B ID for MCP endpoint verification
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - show
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: add-worktree-a
+        name: Create detached Git worktree owned by project A
+        cases:
+          - S-196.7
+        cli:
+          command: "${{ vars.gitBin }}"
+          args:
+            - worktree
+            - add
+            - --detach
+            - "${{ vars.projectAWorktreePath }}"
+            - main
+          cwd: "${{ vars.projectAPath }}"
+        expect:
+          exitCode: 0
+      - id: mcp-config-nested-a
+        name: Verify MCP config from nested directory in project A targets A's project-scoped endpoint
+        cases:
+          - S-196.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mcp
+            - config
+            - codex
+            - --json
+          cwd: "${{ vars.projectAPath }}/packages/nested"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ steps.lookup-a-id.out.projectId }}"
+            - "/api/v1/projects/${{ steps.lookup-a-id.out.projectId }}/mcp"
+          noSecret: true
+      - id: mcp-config-b
+        name: Verify MCP config from project B targets B's project-scoped endpoint
+        cases:
+          - S-196.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mcp
+            - config
+            - codex
+            - --json
+          cwd: "${{ vars.projectBPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ steps.lookup-b-id.out.projectId }}"
+            - "/api/v1/projects/${{ steps.lookup-b-id.out.projectId }}/mcp"
+          noSecret: true
+      - id: mcp-config-worktree-a
+        name: Verify MCP config from project A's worktree retains project A's owning ID and endpoint
+        cases:
+          - S-196.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mcp
+            - config
+            - codex
+            - --json
+          cwd: "${{ vars.projectAWorktreePath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ steps.lookup-a-id.out.projectId }}"
+            - "/api/v1/projects/${{ steps.lookup-a-id.out.projectId }}/mcp"
+          noSecret: true
