@@ -343,13 +343,13 @@ describe('McpDaemonServer token management boundary', () => {
         res.end(JSON.stringify({ ok: true }));
       });
     });
-    await new Promise<void>((resolve) => gateway.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => { gateway.listen(0, '127.0.0.1', resolve); });
     const gatewayAddress = gateway.address();
     if (!gatewayAddress || typeof gatewayAddress === 'string') {
       throw new Error('Expected TCP gateway mock address');
     }
     const gatewayUrl = `http://127.0.0.1:${gatewayAddress.port}`;
-    cleanups.push(() => new Promise<void>((resolve) => gateway.close(() => resolve())));
+    cleanups.push(() => new Promise<void>((resolve) => { gateway.close(() => { resolve(); }); }));
 
     const catalog = {
       snapshot: () => ({ manifests: [] }),
