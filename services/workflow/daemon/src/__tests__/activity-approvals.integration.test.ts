@@ -281,7 +281,7 @@ describe('Activity single-decision approvals across workflow REST and Activity s
     const harness = await createHarness();
     activeHarnesses.push(harness);
     const { runId, jobId, stepId, activityId, interactionId } = await startWaitingApproval(harness.engine);
-    let invocations = 0;
+    const invocations = 0;
 
     const restRes = await harness.app.inject({ method: 'GET', url: `/api/v1/runs/${runId}/approvals` });
     expect(restRes.statusCode).toBe(200);
