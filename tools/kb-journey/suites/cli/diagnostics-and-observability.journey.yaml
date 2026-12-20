@@ -231,6 +231,7 @@ scenarios:
             - --json
           cwd: "${{ vars.platformRoot }}"
         expect:
+          exitCode: 1
           contains:
             - KB_PLUGIN_COMMAND_FAILED
             - correlationId

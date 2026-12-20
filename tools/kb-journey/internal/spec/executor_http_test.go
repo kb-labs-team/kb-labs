@@ -2,6 +2,8 @@ package spec
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -216,5 +218,197 @@ scenarios:
 	}
 	if _, ok := capExec2.inputs[1]["allowNonZero"]; ok {
 		t.Errorf("step no-expect-exit: expected allowNonZero unset, got %#v", capExec2.inputs[1])
+	}
+}
+
+type sequenceExecutor struct {
+	outs   []map[string]any
+	inputs []map[string]any
+	idx    int
+}
+
+func (s *sequenceExecutor) Execute(_ context.Context, _ string, input map[string]any, _ *AuthSpec) (map[string]any, error) {
+	cp := make(map[string]any, len(input))
+	for k, v := range input {
+		cp[k] = v
+	}
+	s.inputs = append(s.inputs, cp)
+	if s.idx >= len(s.outs) {
+		return map[string]any{}, nil
+	}
+	out := s.outs[s.idx]
+	s.idx++
+	return out, nil
+}
+
+func TestExecutorRegistersExtractedHTTPSecretsAndRedactsLaterSteps(t *testing.T) {
+	const (
+		clientSecret  = "csec_exec_value_111111"
+		activationURL = "https://example.test/verify/exec_tok_222222"
+	)
+
+	yamlSpec := `schema: kb.journey-spec/v1
+name: http-extracted-secrets
+scenarios:
+  - id: s1
+    name: Extract HTTP secrets, pass noSecret, and redact in reports and later steps
+    cases:
+      - S-045.8
+    steps:
+      - id: reg
+        name: Register machine identity
+        http:
+          method: POST
+          url: http://127.0.0.1:9999/auth/register
+        expect:
+          status: 201
+          noSecret: true
+      - id: consume
+        name: Consume extracted secret in follow-up request
+        http:
+          method: POST
+          url: http://127.0.0.1:9999/auth/token
+          headers:
+            X-Activation: "${{ steps.reg.out.activationUrl }}"
+          body:
+            clientSecret: "${{ steps.reg.out.clientSecret }}"
+        expect:
+          status: 200
+          noSecret: true
+`
+	sp, steps, err := ParseAndValidateSpec("http-secrets.journey.yaml", []byte(yamlSpec), "", nil)
+	if err != nil {
+		t.Fatalf("ParseAndValidateSpec: %v", err)
+	}
+
+	seq := &sequenceExecutor{
+		outs: []map[string]any{
+			{
+				"status":        201,
+				"body":          `{"clientId":"cid_1","clientSecret":"[REDACTED]","activationUrl":"[REDACTED]"}`,
+				"clientId":      "cid_1",
+				"clientSecret":  clientSecret,
+				"activationUrl": activationURL,
+			},
+			{
+				"status": 200,
+				"body":   `{"ok":true}`,
+			},
+		},
+	}
+	exec := &Executor{Primitives: seq, Steps: steps}
+	res, err := exec.RunSpec(context.Background(), sp, nil)
+	if err != nil {
+		t.Fatalf("RunSpec: %v", err)
+	}
+	if !res.Passed {
+		t.Fatalf("expected spec pass, got report=%+v", res.Report)
+	}
+
+	bodyArg, _ := seq.inputs[1]["body"].(map[string]any)
+	if bodyArg["clientSecret"] != clientSecret {
+		t.Fatalf("expected step 2 to receive real clientSecret, got %#v", bodyArg["clientSecret"])
+	}
+	hdrArg, _ := seq.inputs[1]["headers"].(map[string]any)
+	if hdrArg["X-Activation"] != activationURL {
+		t.Fatalf("expected step 2 to receive real activationUrl, got %#v", hdrArg["X-Activation"])
+	}
+
+	reportRaw, err := json.Marshal(res.Report)
+	if err != nil {
+		t.Fatalf("marshal report: %v", err)
+	}
+	if strings.Contains(string(reportRaw), clientSecret) || strings.Contains(string(reportRaw), activationURL) {
+		t.Fatalf("raw extracted secret leaked into run report: %s", string(reportRaw))
+	}
+
+	// Verify a later step echoing the extracted secret fails expect.noSecret.
+	leakYAML := `schema: kb.journey-spec/v1
+name: http-extracted-secret-leak
+scenarios:
+  - id: leak
+    name: Echoing an extracted secret fails expect.noSecret
+    cases:
+      - S-045.8
+    steps:
+      - id: reg
+        name: Register machine identity
+        http:
+          method: POST
+          url: http://127.0.0.1:9999/auth/register
+        expect:
+          status: 201
+          noSecret: true
+      - id: echo-leak
+        name: CLI unexpectedly echoes activationUrl
+        cli:
+          command: echo
+          args: [hello]
+        expect:
+          exitCode: 0
+          noSecret: true
+`
+	spLeak, stepsLeak, err := ParseAndValidateSpec("leak.journey.yaml", []byte(leakYAML), "", nil)
+	if err != nil {
+		t.Fatalf("ParseAndValidateSpec leak: %v", err)
+	}
+	seqLeak := &sequenceExecutor{
+		outs: []map[string]any{
+			{
+				"status":        201,
+				"body":          `{"clientId":"cid_1","activationUrl":"[REDACTED]"}`,
+				"activationUrl": activationURL,
+			},
+			{
+				"exitCode": 0,
+				"stdout":   "leaked=" + activationURL,
+			},
+		},
+	}
+	resLeak, err := (&Executor{Primitives: seqLeak, Steps: stepsLeak}).RunSpec(context.Background(), spLeak, nil)
+	if err != nil {
+		t.Fatalf("RunSpec leak: %v", err)
+	}
+	if resLeak.Passed {
+		t.Fatal("expected expect.noSecret to fail when a later step echoes an extracted secret")
+	}
+}
+
+func TestExecutorNoSecretStillFailsWhenBodyLeaksSecret(t *testing.T) {
+	const rawSecret = "csec_body_leak_999999"
+	yamlSpec := `schema: kb.journey-spec/v1
+name: http-body-leak
+scenarios:
+  - id: s1
+    name: Fail when body itself contains a secret
+    cases:
+      - S-045.8
+    steps:
+      - id: bad-http
+        name: Leaky HTTP body
+        http:
+          method: GET
+          url: http://127.0.0.1:9999/bad
+        expect:
+          status: 200
+          noSecret: true
+`
+	sp, steps, err := ParseAndValidateSpec("body-leak.journey.yaml", []byte(yamlSpec), "", nil)
+	if err != nil {
+		t.Fatalf("ParseAndValidateSpec: %v", err)
+	}
+	capExec := &captureExecutor{
+		out: map[string]any{
+			"status":       200,
+			"body":         `{"clientSecret":"` + rawSecret + `"}`,
+			"clientSecret": rawSecret,
+		},
+	}
+	res, err := (&Executor{Primitives: capExec, Steps: steps}).RunSpec(context.Background(), sp, nil)
+	if err != nil {
+		t.Fatalf("RunSpec: %v", err)
+	}
+	if res.Passed {
+		t.Fatal("expected expect.noSecret to fail when HTTP body contains a raw secret")
 	}
 }

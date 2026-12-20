@@ -170,6 +170,7 @@ func (e *Executor) runScenario(
 	}
 
 	scenarioOutputs := make(map[string]map[string]any)
+	var dynamicSecrets []string
 	scInterp := &interpContext{
 		vars:  vars,
 		steps: scenarioOutputs,
@@ -191,12 +192,12 @@ func (e *Executor) runScenario(
 			if comp == nil {
 				return fmt.Errorf("scenario %s step %q: composite step %q not loaded", sc.ID, st.Name, st.Uses)
 			}
-			stepOut, err = e.runCompositeStep(stepCtx, specPath, st, comp, scInterp, effAuth, authState, vars, envMap)
+			stepOut, err = e.runCompositeStep(stepCtx, specPath, st, comp, scInterp, effAuth, authState, vars, envMap, &dynamicSecrets)
 			if err != nil {
 				return fmt.Errorf("scenario %s step %q (%s): %w", sc.ID, st.Name, st.Uses, err)
 			}
 		} else {
-			stepOut, err = e.runPrimitiveStep(stepCtx, specPath, st, scInterp, effAuth, authState, envMap)
+			stepOut, err = e.runPrimitiveStep(stepCtx, specPath, st, scInterp, effAuth, authState, envMap, &dynamicSecrets)
 			if err != nil {
 				return fmt.Errorf("scenario %s step %q (%s): %w", sc.ID, st.Name, st.Action(), err)
 			}
@@ -208,8 +209,8 @@ func (e *Executor) runScenario(
 			if rErr != nil {
 				return fmt.Errorf("scenario %s step %q expect: %w", sc.ID, st.Name, rErr)
 			}
-			secrets := collectExtraSecrets(e.RunConfig.ExtraSecrets, authState)
-			if err := EvaluateExpect(resolvedExp, stepOut, envMap, secrets...); err != nil {
+			secrets := collectExtraSecrets(e.RunConfig.ExtraSecrets, authState, dynamicSecrets...)
+			if err := evaluateStepExpect(st.Action(), resolvedExp, stepOut, envMap, secrets...); err != nil {
 				return fmt.Errorf("scenario %s step %q: %w", sc.ID, st.Name, err)
 			}
 		}
@@ -231,6 +232,7 @@ func (e *Executor) runCompositeStep(
 	authState map[string]string,
 	vars map[string]any,
 	envMap map[string]string,
+	dynamicSecrets *[]string,
 ) (map[string]any, error) {
 	// Resolve call site `with:` values against parent scenario context.
 	resolvedWith := make(map[string]any, len(callStep.With))
@@ -271,7 +273,7 @@ func (e *Executor) runCompositeStep(
 		effAuth := effectiveAuth(parentAuth, inner.AuthOverride())
 		applyAuthSpecToState(authState, effAuth)
 
-		out, err := e.runPrimitiveStep(stepCtx, comp.FilePath, inner, innerInterp, effAuth, authState, envMap)
+		out, err := e.runPrimitiveStep(stepCtx, comp.FilePath, inner, innerInterp, effAuth, authState, envMap, dynamicSecrets)
 		if err != nil {
 			return nil, fmt.Errorf("composite %s step %q (%s): %w", comp.Name, inner.Name, inner.Action(), err)
 		}
@@ -280,8 +282,12 @@ func (e *Executor) runCompositeStep(
 			if rErr != nil {
 				return nil, fmt.Errorf("composite %s step %q expect: %w", comp.Name, inner.Name, rErr)
 			}
-			secrets := collectExtraSecrets(e.RunConfig.ExtraSecrets, authState)
-			if err := EvaluateExpect(resolvedExp, out, envMap, secrets...); err != nil {
+			var dyn []string
+			if dynamicSecrets != nil {
+				dyn = *dynamicSecrets
+			}
+			secrets := collectExtraSecrets(e.RunConfig.ExtraSecrets, authState, dyn...)
+			if err := evaluateStepExpect(inner.Action(), resolvedExp, out, envMap, secrets...); err != nil {
 				return nil, fmt.Errorf("composite %s step %q: %w", comp.Name, inner.Name, err)
 			}
 		}
@@ -318,6 +324,7 @@ func (e *Executor) runPrimitiveStep(
 	effAuth *AuthSpec,
 	authState map[string]string,
 	envMap map[string]string,
+	dynamicSecrets *[]string,
 ) (map[string]any, error) {
 	primitive := st.Action()
 	rawInput := st.ActionInput()
@@ -364,7 +371,18 @@ func (e *Executor) runPrimitiveStep(
 	// Record redacted invocation for claim logs and failure diag bundles.
 	// Redact structured inputs/outputs before JSON-marshaling so escaped quotes
 	// inside InvocationRecord.Stdout/Argv can never bypass regex redaction.
-	recSecrets := collectExtraSecrets(e.RunConfig.ExtraSecrets, authState)
+	if out != nil && (primitive == "http" || primitive == "mcp") && dynamicSecrets != nil {
+		for k := range extractedHTTPSecretKeys {
+			if s, isStr := out[k].(string); isStr && s != "" && s != diag.Redacted {
+				appendUniqueSecret(dynamicSecrets, s)
+			}
+		}
+	}
+	var dyn []string
+	if dynamicSecrets != nil {
+		dyn = *dynamicSecrets
+	}
+	recSecrets := collectExtraSecrets(e.RunConfig.ExtraSecrets, authState, dyn...)
 	if primitive == "auth" && out != nil {
 		for _, k := range []string{"token", "cookie"} {
 			if s, isStr := out[k].(string); isStr && s != "" {
@@ -649,13 +667,58 @@ func applyAuthSpecToState(state map[string]string, cfg *AuthSpec) {
 	}
 }
 
-func collectExtraSecrets(base []string, authState map[string]string) []string {
+var extractedHTTPSecretKeys = map[string]bool{
+	"clientSecret":  true,
+	"accessToken":   true,
+	"refreshToken":  true,
+	"machineToken":  true,
+	"activationUrl": true,
+	"token":         true,
+	"secret":        true,
+}
+
+func appendUniqueSecret(dst *[]string, val string) {
+	if dst == nil || val == "" {
+		return
+	}
+	for _, existing := range *dst {
+		if existing == val {
+			return
+		}
+	}
+	*dst = append(*dst, val)
+}
+
+func evaluateStepExpect(action string, exp *ExpectSpec, out map[string]any, envMap map[string]string, secrets ...string) error {
+	if exp == nil || (action != "http" && action != "mcp") || exp.NoSecret == nil || !*exp.NoSecret {
+		return EvaluateExpect(exp, out, envMap, secrets...)
+	}
+	withoutNoSecret := *exp
+	withoutNoSecret.NoSecret = nil
+	if err := EvaluateExpect(&withoutNoSecret, out, envMap, secrets...); err != nil {
+		return err
+	}
+	// Strip only promoted in-memory secret scalar output keys before scanning
+	// for leaks; body, json, headers, url, stdout, stderr, and all other fields
+	// remain strictly checked by expect.noSecret.
+	filtered := make(map[string]any, len(out))
+	for k, v := range out {
+		if extractedHTTPSecretKeys[k] {
+			continue
+		}
+		filtered[k] = v
+	}
+	return EvaluateExpect(&ExpectSpec{NoSecret: exp.NoSecret}, filtered, envMap, secrets...)
+}
+
+func collectExtraSecrets(base []string, authState map[string]string, extra ...string) []string {
 	out := append([]string(nil), base...)
 	for _, k := range []string{"token", "cookie"} {
 		if v := authState[k]; v != "" {
 			out = append(out, v)
 		}
 	}
+	out = append(out, extra...)
 	return out
 }
 

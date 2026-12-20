@@ -365,3 +365,114 @@ func TestCLIPerStepEnvUnsetAndAllowNonZero(t *testing.T) {
 		t.Fatal("expected error for non-zero exit without allowNonZero")
 	}
 }
+
+func TestHTTPSecretScalarExtractionAndRedaction(t *testing.T) {
+	const (
+		clientSecret  = "csec_live_value_123456"
+		accessToken   = "at_live_value_234567"
+		refreshToken  = "rt_live_value_345678"
+		machineToken  = "mt_live_value_456789"
+		activationURL = "https://example.test/verify/act_tok_567890"
+		topToken      = "tok_live_value_678901"
+		dataSecret    = "sec_nested_value_789012"
+	)
+
+	client := &http.Client{
+		Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/auth/register":
+				body := `{"clientId":"cid_public_1","clientSecret":"` + clientSecret + `","token":"` + topToken + `","data":{"accessToken":"` + accessToken + `","refreshToken":"` + refreshToken + `","machineToken":"` + machineToken + `","activationUrl":"` + activationURL + `","secret":"` + dataSecret + `"}}`
+				return &http.Response{
+					StatusCode: http.StatusCreated,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			case "/echo":
+				body := `{"note":"echoed ` + activationURL + ` and ` + clientSecret + `"}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			case "/mcp":
+				body := `{"jsonrpc":"2.0","id":1,"result":{"data":{"machineToken":"` + machineToken + `","activationUrl":"` + activationURL + `"}}}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			default:
+				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+			}
+		}),
+	}
+	state := &State{BaseURL: "http://host.local", HTTPClient: client}
+
+	rawRes, err := Dispatch(context.Background(), NameHTTP, HTTPParams{Method: "POST", URL: "/auth/register"}, state)
+	if err != nil {
+		t.Fatalf("http register: %v", err)
+	}
+	res := rawRes.(*HTTPResult)
+
+	allRaw := []string{clientSecret, accessToken, refreshToken, machineToken, activationURL, topToken, dataSecret}
+	marshaled, err := json.Marshal(res)
+	if err != nil {
+		t.Fatalf("marshal HTTPResult: %v", err)
+	}
+	for _, secret := range allRaw {
+		if strings.Contains(res.Body, secret) {
+			t.Errorf("HTTPResult.Body leaked secret %q: %s", secret, res.Body)
+		}
+		if strings.Contains(string(marshaled), secret) {
+			t.Errorf("JSON-marshaled HTTPResult leaked secret %q: %s", secret, string(marshaled))
+		}
+	}
+	if !strings.Contains(res.Body, "[REDACTED]") {
+		t.Errorf("expected [REDACTED] in HTTPResult.Body: %s", res.Body)
+	}
+
+	wantExtracted := map[string]string{
+		"clientSecret":  clientSecret,
+		"accessToken":   accessToken,
+		"refreshToken":  refreshToken,
+		"machineToken":  machineToken,
+		"activationUrl": activationURL,
+		"token":         topToken,
+		"secret":        dataSecret,
+	}
+	for k, want := range wantExtracted {
+		if got := res.ExtractedSecrets[k]; got != want {
+			t.Errorf("ExtractedSecrets[%q] = %q, want %q", k, got, want)
+		}
+	}
+
+	// Follow-up HTTP call echoing extracted secrets must redact them via State.ExtraSecrets.
+	echoRaw, err := Dispatch(context.Background(), NameHTTP, HTTPParams{Method: "GET", URL: "/echo"}, state)
+	if err != nil {
+		t.Fatalf("http echo: %v", err)
+	}
+	echoRes := echoRaw.(*HTTPResult)
+	if strings.Contains(echoRes.Body, activationURL) || strings.Contains(echoRes.Body, clientSecret) {
+		t.Errorf("follow-up response leaked previously extracted secret: %s", echoRes.Body)
+	}
+	if !strings.Contains(echoRes.Body, "[REDACTED]") {
+		t.Errorf("expected [REDACTED] in follow-up echo body: %s", echoRes.Body)
+	}
+
+	// MCP result carries ExtractedSecrets with json:"-" while Result remains redacted.
+	mcpRaw, err := Dispatch(context.Background(), NameMCP, MCPParams{URL: "/mcp", Method: "tools/call"}, state)
+	if err != nil {
+		t.Fatalf("mcp dispatch: %v", err)
+	}
+	mcpRes := mcpRaw.(*MCPResult)
+	mcpJSON, err := json.Marshal(mcpRes)
+	if err != nil {
+		t.Fatalf("marshal MCPResult: %v", err)
+	}
+	if strings.Contains(string(mcpJSON), machineToken) || strings.Contains(string(mcpJSON), activationURL) {
+		t.Errorf("JSON-marshaled MCPResult leaked secret: %s", string(mcpJSON))
+	}
+	if mcpRes.ExtractedSecrets["machineToken"] != machineToken || mcpRes.ExtractedSecrets["activationUrl"] != activationURL {
+		t.Errorf("unexpected MCP ExtractedSecrets: %#v", mcpRes.ExtractedSecrets)
+	}
+}

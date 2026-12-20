@@ -65,14 +65,92 @@ type HTTPParams struct {
 
 // HTTPResult holds the redacted outcome of an `http` primitive call.
 type HTTPResult struct {
-	Method        string            `json:"method"`
-	URL           string            `json:"url"`
-	StatusCode    int               `json:"statusCode"`
-	Headers       map[string]string `json:"headers"`
-	Body          string            `json:"body"`
-	JSON          any               `json:"json,omitempty"`
-	ErrorEnvelope *ErrorEnvelope    `json:"errorEnvelope,omitempty"`
-	DurationMs    int64             `json:"durationMs"`
+	Method           string            `json:"method"`
+	URL              string            `json:"url"`
+	StatusCode       int               `json:"statusCode"`
+	Headers          map[string]string `json:"headers"`
+	Body             string            `json:"body"`
+	JSON             any               `json:"json,omitempty"`
+	ErrorEnvelope    *ErrorEnvelope    `json:"errorEnvelope,omitempty"`
+	DurationMs       int64             `json:"durationMs"`
+	ExtractedSecrets map[string]string `json:"-"`
+}
+
+var httpSecretScalarKeys = []string{
+	"clientSecret",
+	"accessToken",
+	"refreshToken",
+	"machineToken",
+	"activationUrl",
+	"token",
+	"secret",
+}
+
+func extractSecretScalars(raw []byte) map[string]string {
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return nil
+	}
+	var out map[string]string
+	collect := func(m map[string]any) {
+		if m == nil {
+			return
+		}
+		for _, k := range httpSecretScalarKeys {
+			if _, exists := out[k]; exists {
+				continue
+			}
+			if s, ok := m[k].(string); ok && s != "" {
+				if out == nil {
+					out = make(map[string]string)
+				}
+				out[k] = s
+			}
+		}
+	}
+	collect(doc)
+	if data, ok := doc["data"].(map[string]any); ok {
+		collect(data)
+	}
+	if result, ok := doc["result"].(map[string]any); ok {
+		collect(result)
+		if data, ok := result["data"].(map[string]any); ok {
+			collect(data)
+		}
+	}
+	return out
+}
+
+func registerExtractedSecrets(state *State, base []string, extracted map[string]string) []string {
+	if len(extracted) == 0 {
+		return base
+	}
+	secrets := base
+	for _, k := range httpSecretScalarKeys {
+		if v := extracted[k]; v != "" {
+			secrets = append(secrets, v)
+		}
+	}
+	if state == nil {
+		return secrets
+	}
+	state.mu.Lock()
+	seen := make(map[string]struct{}, len(state.ExtraSecrets))
+	for _, existing := range state.ExtraSecrets {
+		seen[existing] = struct{}{}
+	}
+	for _, k := range httpSecretScalarKeys {
+		v := extracted[k]
+		if v == "" {
+			continue
+		}
+		if _, exists := seen[v]; !exists {
+			seen[v] = struct{}{}
+			state.ExtraSecrets = append(state.ExtraSecrets, v)
+		}
+	}
+	state.mu.Unlock()
+	return secrets
 }
 
 // DoHTTP executes an HTTP request with automatic auth injection, optional
@@ -172,6 +250,13 @@ func DoHTTP(ctx context.Context, p HTTPParams, state *State) (*HTTPResult, error
 		return nil, fmt.Errorf("read http response body: %w", err)
 	}
 
+	var extracted map[string]string
+	isValidJSON := len(rawBody) > 0 && json.Valid(rawBody)
+	if isValidJSON {
+		extracted = extractSecretScalars(rawBody)
+		secrets = registerExtractedSecrets(state, secrets, extracted)
+	}
+
 	headers := make(map[string]string, len(resp.Header))
 	for k, vals := range resp.Header {
 		if len(vals) == 0 {
@@ -187,15 +272,16 @@ func DoHTTP(ctx context.Context, p HTTPParams, state *State) (*HTTPResult, error
 
 	redactedBody := diag.RedactText(string(rawBody), state.env(), secrets...)
 	res := &HTTPResult{
-		Method:     method,
-		URL:        diag.RedactText(targetURL, state.env(), secrets...),
-		StatusCode: resp.StatusCode,
-		Headers:    headers,
-		Body:       redactedBody,
-		DurationMs: dur.Milliseconds(),
+		Method:           method,
+		URL:              diag.RedactText(targetURL, state.env(), secrets...),
+		StatusCode:       resp.StatusCode,
+		Headers:          headers,
+		Body:             redactedBody,
+		DurationMs:       dur.Milliseconds(),
+		ExtractedSecrets: extracted,
 	}
 
-	if len(rawBody) > 0 && json.Valid(rawBody) {
+	if isValidJSON {
 		var parsed any
 		if err := json.Unmarshal(rawBody, &parsed); err == nil {
 			res.JSON = diag.RedactReportValue(parsed, state.env(), secrets...)
@@ -326,12 +412,13 @@ func (e *MCPError) Error() string {
 
 // MCPResult captures the decoded JSON-RPC 2.0 response envelope.
 type MCPResult struct {
-	JSONRPC    string    `json:"jsonrpc"`
-	ID         any       `json:"id,omitempty"`
-	Result     any       `json:"result,omitempty"`
-	Error      *MCPError `json:"error,omitempty"`
-	StatusCode int       `json:"statusCode"`
-	DurationMs int64     `json:"durationMs"`
+	JSONRPC          string            `json:"jsonrpc"`
+	ID               any               `json:"id,omitempty"`
+	Result           any               `json:"result,omitempty"`
+	Error            *MCPError         `json:"error,omitempty"`
+	StatusCode       int               `json:"statusCode"`
+	DurationMs       int64             `json:"durationMs"`
+	ExtractedSecrets map[string]string `json:"-"`
 }
 
 // DoMCP invokes a JSON-RPC 2.0 MCP endpoint over HTTP POST with auth injection.
@@ -386,11 +473,12 @@ func DoMCP(ctx context.Context, p MCPParams, state *State) (*MCPResult, error) {
 	}
 	secrets := state.allSecrets()
 	res := &MCPResult{
-		JSONRPC:    envelope.JSONRPC,
-		ID:         envelope.ID,
-		Result:     diag.RedactReportValue(envelope.Result, state.env(), secrets...),
-		StatusCode: httpRes.StatusCode,
-		DurationMs: httpRes.DurationMs,
+		JSONRPC:          envelope.JSONRPC,
+		ID:               envelope.ID,
+		Result:           diag.RedactReportValue(envelope.Result, state.env(), secrets...),
+		StatusCode:       httpRes.StatusCode,
+		DurationMs:       httpRes.DurationMs,
+		ExtractedSecrets: httpRes.ExtractedSecrets,
 	}
 	if envelope.Error != nil {
 		res.Error = &MCPError{
