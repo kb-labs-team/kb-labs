@@ -654,6 +654,142 @@ func TestManagedHostVersionedLayoutPlatformRootAndGatewayRebind(t *testing.T) {
 	}
 }
 
+func TestManagedHostReceiptIdentityRebindAndEphemeralSecrets(t *testing.T) {
+	isHex64 := func(s string) bool {
+		if len(s) != 64 {
+			return false
+		}
+		for _, r := range s {
+			if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+				return false
+			}
+		}
+		return true
+	}
+
+	src := t.TempDir()
+	versionDir := filepath.Join(src, "versions", "1.0.0")
+	receiptDir := filepath.Join(versionDir, ".kb", "v2")
+	if err := os.MkdirAll(receiptDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	origReceipt := `{
+  "installationId": "inst-test-123",
+  "verification": {
+    "hostHealthUrl": "http://127.0.0.1:4000/health"
+  }
+}
+`
+	srcReceiptPath := filepath.Join(receiptDir, "receipt.json")
+	if err := os.WriteFile(srcReceiptPath, []byte(origReceipt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("versions", "1.0.0"), filepath.Join(src, "current")); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("snapshot clone injects KB_INSTALLATION_ID, rebinds receipt healthUrl, generates ephemeral secrets", func(t *testing.T) {
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+			SnapshotDir: src,
+		})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		env := mh.EnvMap()
+		if env["KB_INSTALLATION_ID"] != "inst-test-123" {
+			t.Errorf("KB_INSTALLATION_ID = %q, want inst-test-123", env["KB_INSTALLATION_ID"])
+		}
+		if !isHex64(env["GATEWAY_JWT_SECRET"]) {
+			t.Errorf("expected 64-hex GATEWAY_JWT_SECRET, got len=%d", len(env["GATEWAY_JWT_SECRET"]))
+		}
+		if !isHex64(env["GATEWAY_INTERNAL_SECRET"]) {
+			t.Errorf("expected 64-hex GATEWAY_INTERNAL_SECRET, got len=%d", len(env["GATEWAY_INTERNAL_SECRET"]))
+		}
+		if env["GATEWAY_JWT_SECRET"] == env["GATEWAY_INTERNAL_SECRET"] {
+			t.Errorf("expected distinct JWT and internal secrets")
+		}
+
+		// Verify dossier redacts the generated gateway secrets.
+		redacted := RedactEnv(env)
+		if redacted["GATEWAY_JWT_SECRET"] != diag.Redacted {
+			t.Errorf("expected GATEWAY_JWT_SECRET redacted, got %q", redacted["GATEWAY_JWT_SECRET"])
+		}
+		if redacted["GATEWAY_INTERNAL_SECRET"] != diag.Redacted {
+			t.Errorf("expected GATEWAY_INTERNAL_SECRET redacted, got %q", redacted["GATEWAY_INTERNAL_SECRET"])
+		}
+
+		clonedRaw, err := os.ReadFile(filepath.Join(mh.PlatformRoot, "current", ".kb", "v2", "receipt.json"))
+		if err != nil {
+			t.Fatalf("read cloned receipt: %v", err)
+		}
+		var cloned struct {
+			InstallationID string `json:"installationId"`
+			Verification   struct {
+				HostHealthURL string `json:"hostHealthUrl"`
+			} `json:"verification"`
+		}
+		if err := json.Unmarshal(clonedRaw, &cloned); err != nil {
+			t.Fatalf("decode cloned receipt: %v", err)
+		}
+		wantHealth := mh.BaseURL + "/health"
+		if cloned.InstallationID != "inst-test-123" {
+			t.Errorf("cloned installationId = %q, want inst-test-123", cloned.InstallationID)
+		}
+		if cloned.Verification.HostHealthURL != wantHealth {
+			t.Errorf("cloned hostHealthUrl = %q, want %q", cloned.Verification.HostHealthURL, wantHealth)
+		}
+
+		// Source snapshot receipt must remain untouched.
+		srcAfter, err := os.ReadFile(srcReceiptPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(srcAfter), `"http://127.0.0.1:4000/health"`) {
+			t.Fatalf("source snapshot receipt was mutated: %s", string(srcAfter))
+		}
+	})
+
+	t.Run("caller env overrides take precedence", func(t *testing.T) {
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+			SnapshotDir: src,
+			Env: map[string]string{
+				"KB_INSTALLATION_ID":      "override-id",
+				"GATEWAY_JWT_SECRET":      "override-jwt",
+				"GATEWAY_INTERNAL_SECRET": "override-internal",
+			},
+		})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		env := mh.EnvMap()
+		if env["KB_INSTALLATION_ID"] != "override-id" ||
+			env["GATEWAY_JWT_SECRET"] != "override-jwt" ||
+			env["GATEWAY_INTERNAL_SECRET"] != "override-internal" {
+			t.Errorf("expected explicit caller overrides preserved, got id=%q", env["KB_INSTALLATION_ID"])
+		}
+	})
+
+	t.Run("non-snapshot host without receipt succeeds", func(t *testing.T) {
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		env := mh.EnvMap()
+		if env["KB_INSTALLATION_ID"] != "" {
+			t.Errorf("expected empty KB_INSTALLATION_ID without receipt, got %q", env["KB_INSTALLATION_ID"])
+		}
+		if !isHex64(env["GATEWAY_JWT_SECRET"]) || !isHex64(env["GATEWAY_INTERNAL_SECRET"]) {
+			t.Errorf("expected generated 64-hex gateway secrets on non-snapshot host")
+		}
+	})
+}
+
 func TestRewriteHealthURL(t *testing.T) {
 	tests := []struct {
 		name string

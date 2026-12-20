@@ -2,6 +2,8 @@ package host
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -317,12 +319,21 @@ func ProvisionManagedHost(ctx context.Context, cfg ManagedHostConfig) (*ManagedH
 			return nil, fmt.Errorf("rebind cloned gateway URL: %w", err)
 		}
 	}
+	installationID, err := readAndRebindInstallReceipt(activePlatformRoot, baseURL, snapDir != "")
+	if err != nil {
+		cleanupOnErr()
+		return nil, fmt.Errorf("read active install receipt: %w", err)
+	}
 	healthURL := strings.TrimSpace(cfg.HealthURL)
 	if healthURL == "" {
 		healthURL = baseURL + "/health"
 	}
 
 	envMap := buildManagedEnvMap(installRoot, activePlatformRoot, kbHome, xdgDataHome, ports, baseURL, gatewayURL, cfg.ExtraPATH, cfg.Env)
+	if err := applyGatewayIdentityAndSecrets(envMap, cfg.Env, installationID); err != nil {
+		cleanupOnErr()
+		return nil, err
+	}
 
 	return &ManagedHost{
 		Ports:         ports,
@@ -895,6 +906,72 @@ func rebindClonedGatewayURL(platformRoot, baseURL string, port int) error {
 	if err := os.Rename(tmpPath, cfgPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("replace %s: %w", cfgPath, err)
+	}
+	return nil
+}
+
+// readAndRebindInstallReceipt reads installationId from the active receipt at
+// <platformRoot>/.kb/v2/receipt.json (matching core/platform's
+// readInstalledPlatformIdentity). When rebind is true (disposable snapshot
+// clones only), it atomically updates verification.hostHealthUrl to baseURL +
+// "/health" so child CLI processes route to the isolated port without mutating
+// the source snapshot.
+func readAndRebindInstallReceipt(platformRoot, baseURL string, rebind bool) (string, error) {
+	receiptPath := filepath.Join(platformRoot, ".kb", "v2", "receipt.json")
+	raw, err := os.ReadFile(receiptPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("read %s: %w", receiptPath, err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return "", fmt.Errorf("decode %s: %w", receiptPath, err)
+	}
+	installationID, _ := doc["installationId"].(string)
+	installationID = strings.TrimSpace(installationID)
+
+	if rebind {
+		if verification, ok := doc["verification"].(map[string]any); ok {
+			verification["hostHealthUrl"] = strings.TrimRight(baseURL, "/") + "/health"
+			encoded, err := json.MarshalIndent(doc, "", "  ")
+			if err != nil {
+				return "", fmt.Errorf("encode %s: %w", receiptPath, err)
+			}
+			encoded = append(encoded, '\n')
+			if err := writeHostFileAtomic(receiptPath, encoded, 0o644); err != nil {
+				return "", fmt.Errorf("write %s: %w", receiptPath, err)
+			}
+		}
+	}
+	return installationID, nil
+}
+
+func randomHexSecret(numBytes int) (string, error) {
+	buf := make([]byte, numBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate random secret: %w", err)
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func applyGatewayIdentityAndSecrets(env, overlay map[string]string, installationID string) error {
+	if _, explicitlySet := overlay["KB_INSTALLATION_ID"]; !explicitlySet && installationID != "" {
+		env["KB_INSTALLATION_ID"] = installationID
+	}
+	for _, key := range []string{"GATEWAY_JWT_SECRET", "GATEWAY_INTERNAL_SECRET"} {
+		if _, explicitlySet := overlay[key]; explicitlySet {
+			continue
+		}
+		if strings.TrimSpace(env[key]) != "" {
+			continue
+		}
+		secret, err := randomHexSecret(32)
+		if err != nil {
+			return fmt.Errorf("provision %s: %w", key, err)
+		}
+		env[key] = secret
 	}
 	return nil
 }
