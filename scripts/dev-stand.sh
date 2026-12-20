@@ -7,6 +7,74 @@ CONFIG=".kb/devservices.stand.yaml"
 ACTION="${1:-setup}"
 if (($# > 0)); then shift; fi
 
+shell_quote() {
+  local s="$1"
+  s="${s//\'/\'\\\'\'}"
+  printf "'%s'" "$s"
+}
+
+resolve_dev_secrets_file() {
+  if [[ -n "${KB_SECRETS_FILE:-}" && -f "$KB_SECRETS_FILE" ]]; then
+    printf '%s\n' "$KB_SECRETS_FILE"
+    return 0
+  fi
+
+  local candidate
+  candidate="$(dirname "$ROOT")/kb-labs-infra/secrets/local-workspace.enc.yaml"
+  if [[ -f "$candidate" ]]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+
+  local common_dir main_root
+  common_dir="$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null || true)"
+  if [[ -n "$common_dir" ]]; then
+    if main_root="$(cd "$ROOT" && cd "$common_dir/.." && pwd 2>/dev/null)"; then
+      candidate="$(dirname "$main_root")/kb-labs-infra/secrets/local-workspace.enc.yaml"
+      if [[ -f "$candidate" ]]; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+    fi
+  fi
+
+  return 1
+}
+
+run_with_dev_secrets() {
+  local use_exec=0
+  if [[ "${1:-}" == "--exec" ]]; then
+    use_exec=1
+    shift
+  fi
+
+  local age_key secrets_file=""
+  age_key="${SOPS_AGE_KEY_FILE:-${HOME}/.config/sops/age/dev.txt}"
+
+  if [[ "${KB_SECRETS_DISABLE:-0}" != "1" ]] &&
+    command -v sops >/dev/null 2>&1 &&
+    [[ -f "$age_key" ]] &&
+    secrets_file="$(resolve_dev_secrets_file)"; then
+    local cmd_str="" arg quoted
+    for arg in "$@"; do
+      quoted="$(shell_quote "$arg")"
+      cmd_str="${cmd_str:+${cmd_str} }${quoted}"
+    done
+    if ((use_exec == 1)); then
+      exec env "SOPS_AGE_KEY_FILE=${age_key}" sops exec-env "$secrets_file" "$cmd_str"
+    else
+      env "SOPS_AGE_KEY_FILE=${age_key}" sops exec-env "$secrets_file" "$cmd_str"
+    fi
+    return
+  fi
+
+  if ((use_exec == 1)); then
+    exec "$@"
+  else
+    "$@"
+  fi
+}
+
 OFFSET="${KB_DEV_STAND_NET_OFFSET:-0}"
 OFFSET_EXPLICIT=0
 if [[ -n "${KB_DEV_STAND_NET_OFFSET:-}" ]]; then OFFSET_EXPLICIT=1; fi
@@ -112,7 +180,7 @@ if [[ "$ACTION" == "kb" ]]; then
   export GATEWAY_PORT="$((4000 + OFFSET))"
   export GATEWAY_HOST="127.0.0.1"
   cd "$CALLER_DIR"
-  exec node "$CLI" "${ARGS[@]}"
+  run_with_dev_secrets --exec node "$CLI" "${ARGS[@]}"
 fi
 
 cd "$ROOT"
@@ -125,9 +193,16 @@ case "$ACTION" in
     corepack pnpm install --frozen-lockfile
     ./bootstrap.sh
     ./tools/kb-devkit/kb-devkit run build
-    ./tools/kb-dev/kb-dev start --config "$CONFIG" --net-offset "$OFFSET"
+    run_with_dev_secrets ./tools/kb-dev/kb-dev start --config "$CONFIG" --net-offset "$OFFSET"
     ;;
-  start|restart|stop|status|logs)
+  start|restart)
+    if ((${#ARGS[@]} > 0)); then
+      run_with_dev_secrets ./tools/kb-dev/kb-dev "$ACTION" --config "$CONFIG" --net-offset "$OFFSET" "${ARGS[@]}"
+    else
+      run_with_dev_secrets ./tools/kb-dev/kb-dev "$ACTION" --config "$CONFIG" --net-offset "$OFFSET"
+    fi
+    ;;
+  stop|status|logs)
     if ((${#ARGS[@]} > 0)); then
       ./tools/kb-dev/kb-dev "$ACTION" --config "$CONFIG" --net-offset "$OFFSET" "${ARGS[@]}"
     else

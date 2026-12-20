@@ -112,6 +112,34 @@ copy, commit, or delete it as a troubleshooting shortcut. Startup diagnostics
 are designed to redact secret-like values; still review output before sharing
 it externally.
 
+## Local secrets (SOPS + age)
+
+`scripts/dev-stand.sh` automatically injects decrypted dev secrets into process
+RAM (via `sops exec-env`) for `setup`, `start`, `restart`, and `kb` when all
+three of the following are available:
+
+1. `sops` is on `PATH`.
+2. The dev-only age key exists at `${SOPS_AGE_KEY_FILE:-~/.config/sops/age/dev.txt}`.
+3. The encrypted file `kb-labs-infra/secrets/local-workspace.enc.yaml` is found
+   via `KB_SECRETS_FILE`, next to `$ROOT`, or next to the primary checkout
+   resolved from `git rev-parse --git-common-dir` (so linked `git worktree`
+   checkouts work without copying `.env`).
+
+It never prints anything to stdout (keeping `./kb ... --json` output clean) and
+never writes a `.env` file to disk. Always keep dev stands and agents scoped to
+`dev.txt` — never `keys.txt` — so `stage`, `prod`, and `github-*` secrets stay
+cryptographically isolated.
+
+Overrides:
+
+- `KB_SECRETS_FILE` — explicit path to an encrypted `sops` file.
+- `SOPS_AGE_KEY_FILE` — explicit path to the age identity file (defaults to `~/.config/sops/age/dev.txt`).
+- `KB_SECRETS_DISABLE=1` — bypass automatic SOPS injection and rely solely on the caller's environment / `.env`.
+
+If `sops`, `dev.txt`, or `kb-labs-infra` is unavailable (for example, in CI or a
+contributor machine without the private infra repo), `scripts/dev-stand.sh`
+falls back silently to the process environment and workspace `.env`.
+
 ## Use Studio
 
 Open the Studio URL printed by `setup` or `start`. Before adding a project,
@@ -149,3 +177,22 @@ services with `status` and open the printed Studio URL.
 Do not invoke service entrypoints directly with `node`; let `kb-dev` supervise
 processes and health checks through the stand script or the explicit config
 commands above.
+
+### Diagnosing missing dev secrets
+
+Inspect key names without decrypting, or verify that a specific key is present
+without printing its value:
+
+```bash
+../kb-labs-infra/scripts/secrets.sh list local-workspace
+
+SOPS_AGE_KEY_FILE=~/.config/sops/age/dev.txt \
+  ../kb-labs-infra/scripts/secrets.sh run local-workspace -- \
+  sh -c 'test -n "$KEY_NAME" && echo set || echo missing'
+```
+
+Never print, log, or paste decrypted secret values or private key files. When
+troubleshooting a linked worktree where SOPS injection seems skipped, verify
+that `command -v sops`, `~/.config/sops/age/dev.txt`, and
+`git rev-parse --git-common-dir` resolve to a sibling `kb-labs-infra` checkout
+(or pass `KB_SECRETS_FILE` explicitly).
