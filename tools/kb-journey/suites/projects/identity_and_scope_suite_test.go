@@ -73,3 +73,19 @@ func TestMissingLLMCredentialsAndCorruptRegistryHelpers(t *testing.T) {
 		t.Fatalf("expected 4 projects steps, got %d", got)
 	}
 }
+
+func TestProjectsNormalizeConfigPrefersInjectedEnv(t *testing.T) {
+	t.Setenv("KB_PLATFORM_ROOT", "/proc/platform")
+	t.Setenv("KB_HOME", "/proc/kb-home")
+	t.Setenv("KB_GATEWAY_URL", "http://127.0.0.1:1111")
+	cfg := normalizeConfig(Config{
+		Env: map[string]string{
+			"KB_PLATFORM_ROOT": "/injected/platform",
+			"KB_HOME":          "/injected/kb-home",
+			"KB_GATEWAY_URL":   "http://127.0.0.1:2222",
+		},
+	})
+	if cfg.PlatformRoot != "/injected/platform" || cfg.KBHome != "/injected/kb-home" || cfg.BaseURL != "http://127.0.0.1:2222" {
+		t.Fatalf("expected injected env to take precedence, got PlatformRoot=%q KBHome=%q BaseURL=%q", cfg.PlatformRoot, cfg.KBHome, cfg.BaseURL)
+	}
+}

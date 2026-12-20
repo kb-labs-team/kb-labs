@@ -114,3 +114,19 @@ func TestWorkflowAssertionRejections(t *testing.T) {
 		t.Fatal("expected signal failure with exitCode to be rejected")
 	}
 }
+
+func TestWorkflowNormalizeConfigPrefersInjectedEnv(t *testing.T) {
+	t.Setenv("KB_JOURNEY_CLI_PATH", "/proc/kb")
+	t.Setenv("KB_JOURNEY_PROJECT_DIR", "/proc/proj")
+	t.Setenv("KB_JOURNEY_HELLO_RUN_ID", "proc-hello")
+	cfg := normalizeConfig(Config{
+		Env: map[string]string{
+			"KB_JOURNEY_CLI_PATH":     "/injected/kb",
+			"KB_JOURNEY_PROJECT_DIR":  "/injected/proj",
+			"KB_JOURNEY_HELLO_RUN_ID": "injected-hello",
+		},
+	})
+	if cfg.CLIBin != "/injected/kb" || cfg.ProjectDir != "/injected/proj" || cfg.HelloRunID != "injected-hello" {
+		t.Fatalf("expected injected env to take precedence, got CLIBin=%q ProjectDir=%q HelloRunID=%q", cfg.CLIBin, cfg.ProjectDir, cfg.HelloRunID)
+	}
+}

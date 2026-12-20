@@ -305,7 +305,10 @@ jobs:
     name: Linux shard / ${{ matrix.shard }}
     needs: [prepare, base_snapshot]
     if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.mode == 'validate' || needs.base_snapshot.result == 'success') && needs.prepare.outputs.linux_shards != '' && needs.prepare.outputs.linux_shards != '[]' }}
-    runs-on: ubuntu-latest
+    # Playwright 1.59.1 does not yet support ubuntu-26.04, which is now
+    # behind ubuntu-latest on GitHub-hosted runners. Keep Linux shards on
+    # Ubuntu 24.04 to match reusable-e2e-playwright.yml.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -328,6 +331,16 @@ jobs:
           name: kb-journey-base-snapshot
           path: ${{ runner.temp }}/kb-journey-base-snapshot-archive
 
+      - name: Set up pnpm (studio-live live mode only)
+        if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live'
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          run_install: false
+
+      - name: Install e2e/studio dependencies (studio-live live mode only)
+        if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live'
+        run: pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+
       - name: Resolve Playwright version for browser cache key (studio-live live mode only)
         id: playwright-version
         if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live'
@@ -336,11 +349,28 @@ jobs:
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Restore Playwright Chromium cache (studio-live live mode only)
+        id: playwright-cache
         if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/journey-playwright-browsers
           key: journey-playwright-chromium-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
+
+      - name: Install Playwright Chromium and system deps (studio-live live mode only)
+        if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live'
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]]; then
+            pnpm --dir e2e/studio exec playwright install chromium --with-deps
+          else
+            pnpm --dir e2e/studio exec playwright install-deps chromium
+          fi
+
+      - name: Expose e2e/studio Playwright binary on PATH (studio-live live mode only)
+        if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live'
+        run: echo "$GITHUB_WORKSPACE/e2e/studio/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Run shard and emit timing report
         env:
@@ -503,12 +533,40 @@ jobs:
           name: kb-journey-base-snapshot-macos
           path: ${{ runner.temp }}/kb-journey-base-snapshot-archive
 
+      - name: Set up pnpm (studio-live live mode only)
+        if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live'
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          run_install: false
+
+      - name: Install e2e/studio dependencies (studio-live live mode only)
+        if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live'
+        run: pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+
+      - name: Resolve Playwright version for browser cache key (studio-live live mode only)
+        id: playwright-version
+        if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live'
+        run: |
+          version=$(node -e "const fs=require('fs'),s=fs.readFileSync('pnpm-lock.yaml','utf8'),m=[...new Set([...s.matchAll(/^  playwright-core@([^:\s(]+):/gm)].map(x=>x[1]))].sort();if(!m.length)throw new Error('playwright-core not found in pnpm-lock.yaml');console.log(m.join('-'));")
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
       - name: Restore Playwright Chromium cache (studio-live live mode only)
+        id: playwright-cache
         if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/journey-playwright-browsers
-          key: kb-journey-playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: journey-playwright-chromium-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
+
+      - name: Install Playwright Chromium (studio-live live mode only)
+        if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live' && steps.playwright-cache.outputs.cache-hit != 'true'
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
+        run: pnpm --dir e2e/studio exec playwright install chromium
+
+      - name: Expose e2e/studio Playwright binary on PATH (studio-live live mode only)
+        if: matrix.shard == 'studio-live' && needs.prepare.outputs.mode == 'live'
+        run: echo "$GITHUB_WORKSPACE/e2e/studio/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Run shard and emit timing report
         env:
@@ -644,10 +702,164 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  go_suites:
+    name: Go suites / Execute registered builtinSuites
+    needs: [prepare, base_snapshot]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.mode == 'live' && needs.base_snapshot.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kb-journey-bins-linux
+          path: ${{ runner.temp }}/kb-journey-bins
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kb-journey-base-snapshot
+          path: ${{ runner.temp }}/kb-journey-base-snapshot-archive
+
+      - name: Run registered Go suites and emit timing report
+        env:
+          BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-archive/kb-journey-base-snapshot.tar
+          SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
+          REPORT_DIR: ${{ runner.temp }}/kb-journey-go-suites-reports
+          TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
+        run: |
+          set -euo pipefail
+          mkdir -p "$TIMING_DIR" "$REPORT_DIR"
+          chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
+          export PATH="$BIN_DIR:$PATH"
+
+          now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+
+          t0=$(now_ms)
+          "$BIN_DIR/kb-journey" --version
+          "$BIN_DIR/kb-create" --version
+          rm -rf "$SNAP_WORK"
+          mkdir -p "$SNAP_WORK"
+          tar -C "$SNAP_WORK" -xf "$SNAP_TAR"
+          "$BIN_DIR/kb-journey" snapshot inspect --dir "$SNAP_WORK/root" --json
+          t1=$(now_ms)
+
+          suites=(
+            workflows-cli
+            project-mcp
+            projects-identity-scope
+            plugins-review-findings
+            installer-explore-corepack
+          )
+
+          status="success"
+          failed_suites=()
+          t2=$(now_ms)
+          for suite in "${suites[@]}"; do
+            suite_report="$REPORT_DIR/$suite"
+            suite_phase="$TIMING_DIR/phase-linux-go-suite-${suite}.json"
+            mkdir -p "$suite_report"
+            echo "::group::Go suite: ${suite}"
+            if ! "$BIN_DIR/kb-journey" run \
+              --suite "$suite" \
+              --provision-from "$SNAP_WORK/root" \
+              --workspace-root "$GITHUB_WORKSPACE" \
+              --report-dir "$suite_report" \
+              --timing-out "$suite_phase" \
+              --json; then
+              status="failure"
+              failed_suites+=("$suite")
+            fi
+            if ! "$BIN_DIR/kb-journey" verify-evidence --report-dir "$suite_report"; then
+              status="failure"
+              failed_suites+=("${suite}:evidence")
+            fi
+            echo "::endgroup::"
+          done
+          t3=$(now_ms)
+          t4=$(now_ms)
+
+          python3 - "$TIMING_DIR/timing-linux-go-suites.json" "$TIMING_DIR" "$status" "$t0" "$t1" "$t2" "$t3" "$t4" <<'PY'
+          import glob, json, os, sys
+          out, timing_dir, status, t0, t1, t2, t3, t4 = sys.argv[1:]
+          t0, t1, t2, t3, t4 = map(int, (t0, t1, t2, t3, t4))
+          provision_ms = t1 - t0
+          boot_ms = t2 - t1
+          execute_ms = t3 - t2
+          teardown_ms = t4 - t3
+          phase_files = sorted(glob.glob(os.path.join(timing_dir, "phase-linux-go-suite-*.json")))
+          if phase_files:
+              p_prov = p_boot = p_exec = p_tear = 0
+              for path in phase_files:
+                  with open(path, "r", encoding="utf-8") as fh:
+                      phase = json.load(fh)
+                  p_prov += int(phase.get("provisionMs", 0) or 0)
+                  p_boot += int(phase.get("bootMs", 0) or 0)
+                  p_exec += int(phase.get("executeMs", 0) or 0)
+                  p_tear += int(phase.get("teardownMs", 0) or 0)
+              provision_ms = p_prov
+              boot_ms = p_boot
+              execute_ms = p_exec
+              teardown_ms = p_tear
+          payload = {
+              "os": "linux",
+              "shard": "go-suites",
+              "status": status,
+              "mode": "live-snapshot",
+              "provisionMs": provision_ms,
+              "bootMs": boot_ms,
+              "executeMs": execute_ms,
+              "teardownMs": teardown_ms,
+              "totalMs": t4 - t0,
+          }
+          with open(out, "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, indent=2)
+          print(json.dumps(payload))
+          PY
+
+          if [[ "$status" != "success" ]]; then
+            echo "::error::Failed Go suite(s): ${failed_suites[*]}" >&2
+            exit 1
+          fi
+
+      - name: Summarize Go suite failures
+        if: always()
+        env:
+          BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          REPORT_DIR: ${{ runner.temp }}/kb-journey-go-suites-reports
+        run: |
+          if [[ -x "$BIN_DIR/kb-journey" && -d "$REPORT_DIR" ]]; then
+            for suite_dir in "$REPORT_DIR"/*; do
+              if [[ -d "$suite_dir" ]]; then
+                "$BIN_DIR/kb-journey" summarize-failures --report-dir "$suite_dir" --markdown-out "$GITHUB_STEP_SUMMARY" || true
+              fi
+            done
+          fi
+
+      - name: Upload Go suite diagnostics (failure only)
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: journey-diag-linux-go-suites
+          path: ${{ runner.temp }}/kb-journey-go-suites-reports
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Go suite timing report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: timing-linux-go-suites
+          path: ${{ runner.temp }}/kb-journey-timing/timing-linux-go-suites.json
+          if-no-files-found: warn
+          retention-days: 7
+
   summary:
     name: Summary / Critical path and speedup
     if: always()
-    needs: [prepare, base_snapshot, base_snapshot_macos, linux_shards, macos_shards]
+    needs: [prepare, base_snapshot, base_snapshot_macos, linux_shards, macos_shards, go_suites]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

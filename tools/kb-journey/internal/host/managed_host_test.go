@@ -489,6 +489,65 @@ func TestBuildManagedEnvMapSetsGatewayHostAndPort(t *testing.T) {
 	if env["KB_GATEWAY_PORT"] != "4102" {
 		t.Errorf("expected KB_GATEWAY_PORT=4102, got %q", env["KB_GATEWAY_PORT"])
 	}
+	if env["GATEWAY_URL"] != env["KB_GATEWAY_URL"] || env["GATEWAY_URL"] != "http://127.0.0.1:4102" {
+		t.Errorf("expected GATEWAY_URL=KB_GATEWAY_URL=http://127.0.0.1:4102, got GATEWAY_URL=%q KB_GATEWAY_URL=%q", env["GATEWAY_URL"], env["KB_GATEWAY_URL"])
+	}
+	if _, ok := env["STUDIO_URL"]; ok {
+		t.Errorf("expected STUDIO_URL omitted when Studio is not configured, got %q", env["STUDIO_URL"])
+	}
+}
+
+func TestBuildManagedEnvMapExportsGatewayAndStudioURLs(t *testing.T) {
+	t.Run("third port exports STUDIO_URL and KB_STUDIO_PORT", func(t *testing.T) {
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+			Ports: []int{4201, 4202, 4203},
+		})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		env := mh.EnvMap()
+		if env["GATEWAY_URL"] != "http://127.0.0.1:4202" || env["KB_GATEWAY_URL"] != "http://127.0.0.1:4202" {
+			t.Errorf("unexpected gateway URLs: GATEWAY_URL=%q KB_GATEWAY_URL=%q", env["GATEWAY_URL"], env["KB_GATEWAY_URL"])
+		}
+		if env["STUDIO_URL"] != "http://127.0.0.1:4203" || env["KB_STUDIO_PORT"] != "4203" {
+			t.Errorf("unexpected studio env: STUDIO_URL=%q KB_STUDIO_PORT=%q", env["STUDIO_URL"], env["KB_STUDIO_PORT"])
+		}
+	})
+
+	t.Run("overlay STUDIO_PORT and KB_GATEWAY_URL derive URLs", func(t *testing.T) {
+		env := buildManagedEnvMap(
+			"/install", "/platform", "/kb-home", "/xdg",
+			[]int{4301, 4302}, "http://127.0.0.1:4301", "http://127.0.0.1:4302",
+			nil,
+			map[string]string{
+				"KB_GATEWAY_URL": "http://127.0.0.1:4999",
+				"STUDIO_PORT":    "3099",
+			},
+		)
+		if env["GATEWAY_URL"] != "http://127.0.0.1:4999" {
+			t.Errorf("expected GATEWAY_URL synced from overlay KB_GATEWAY_URL, got %q", env["GATEWAY_URL"])
+		}
+		if env["STUDIO_URL"] != "http://127.0.0.1:3099" {
+			t.Errorf("expected STUDIO_URL derived from STUDIO_PORT, got %q", env["STUDIO_URL"])
+		}
+	})
+
+	t.Run("process KB_STUDIO_URL preserved into STUDIO_URL", func(t *testing.T) {
+		t.Setenv("STUDIO_URL", "")
+		t.Setenv("KB_STUDIO_URL", "http://127.0.0.1:3105")
+		t.Setenv("STUDIO_PORT", "")
+		t.Setenv("KB_STUDIO_PORT", "")
+		env := buildManagedEnvMap(
+			"/install", "/platform", "/kb-home", "/xdg",
+			[]int{4401, 4402}, "http://127.0.0.1:4401", "http://127.0.0.1:4402",
+			nil, nil,
+		)
+		if env["STUDIO_URL"] != "http://127.0.0.1:3105" {
+			t.Errorf("expected STUDIO_URL derived from KB_STUDIO_URL, got %q", env["STUDIO_URL"])
+		}
+	})
 }
 
 func TestRewriteHealthURL(t *testing.T) {

@@ -454,6 +454,7 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 				h.envMap[k] = v
 			}
 		}
+		syncDerivedURLs(h.envMap, nil)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(h.HostLogPath), 0o750); err != nil {
@@ -829,7 +830,7 @@ func buildManagedEnvMap(
 			env[key] = v
 		}
 	}
-	for _, key := range []string{"PLAYWRIGHT_BROWSERS_PATH", "NODE_PATH"} {
+	for _, key := range []string{"PLAYWRIGHT_BROWSERS_PATH", "NODE_PATH", "STUDIO_URL", "KB_STUDIO_URL", "STUDIO_PORT", "KB_STUDIO_PORT"} {
 		if v, ok := os.LookupEnv(key); ok && strings.TrimSpace(v) != "" {
 			env[key] = v
 		}
@@ -839,6 +840,9 @@ func buildManagedEnvMap(
 	env["KB_PLATFORM_ROOT"] = platformRoot
 	env["KB_BASE_URL"] = baseURL
 	env["KB_GATEWAY_URL"] = gatewayURL
+	if strings.TrimSpace(gatewayURL) != "" {
+		env["GATEWAY_URL"] = gatewayURL
+	}
 	if len(ports) >= 1 {
 		hostPort := strconv.Itoa(ports[0])
 		env["KB_HOST_PORT"] = hostPort
@@ -848,6 +852,11 @@ func buildManagedEnvMap(
 	}
 	if len(ports) >= 2 {
 		env["KB_GATEWAY_PORT"] = strconv.Itoa(ports[1])
+	}
+	if len(ports) >= 3 {
+		studioPort := strconv.Itoa(ports[2])
+		env["KB_STUDIO_PORT"] = studioPort
+		env["STUDIO_URL"] = fmt.Sprintf("http://127.0.0.1:%d", ports[2])
 	}
 
 	pathParts := make([]string, 0, len(extraPATH)+2)
@@ -865,7 +874,38 @@ func buildManagedEnvMap(
 	for k, v := range overlay {
 		env[k] = v
 	}
+	syncDerivedURLs(env, overlay)
 	return env
+}
+
+func syncDerivedURLs(env, overlay map[string]string) {
+	if gw := strings.TrimSpace(env["KB_GATEWAY_URL"]); gw != "" {
+		_, overlaySetGatewayURL := overlay["GATEWAY_URL"]
+		_, overlaySetKBGatewayURL := overlay["KB_GATEWAY_URL"]
+		if strings.TrimSpace(env["GATEWAY_URL"]) == "" || (overlaySetKBGatewayURL && !overlaySetGatewayURL) {
+			env["GATEWAY_URL"] = gw
+		}
+	}
+	if strings.TrimSpace(env["STUDIO_URL"]) == "" {
+		if studioURL := strings.TrimSpace(env["KB_STUDIO_URL"]); studioURL != "" {
+			env["STUDIO_URL"] = studioURL
+		} else if portStr := firstValidPort(env["STUDIO_PORT"], env["KB_STUDIO_PORT"]); portStr != "" {
+			env["STUDIO_URL"] = "http://127.0.0.1:" + portStr
+		}
+	}
+}
+
+func firstValidPort(candidates ...string) string {
+	for _, raw := range candidates {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if p, err := strconv.Atoi(trimmed); err == nil && p > 0 && p <= 65535 {
+			return strconv.Itoa(p)
+		}
+	}
+	return ""
 }
 
 func rewriteHealthURL(baseURL, specHealthURL string) string {

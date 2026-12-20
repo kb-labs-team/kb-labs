@@ -221,28 +221,37 @@ func NewWorkflowCLISuite(cfg Config) *cases.Suite {
 	return suite
 }
 
+func lookupEnv(env map[string]string, key string) string {
+	if env != nil {
+		if v := strings.TrimSpace(env[key]); v != "" {
+			return v
+		}
+	}
+	return strings.TrimSpace(os.Getenv(key))
+}
+
 func normalizeConfig(cfg Config) Config {
 	out := cfg
 	if strings.TrimSpace(out.CLIBin) == "" {
-		out.CLIBin = strings.TrimSpace(os.Getenv("KB_JOURNEY_CLI_PATH"))
+		out.CLIBin = lookupEnv(out.Env, "KB_JOURNEY_CLI_PATH")
 	}
 	if strings.TrimSpace(out.CLIBin) == "" {
 		out.CLIBin = "kb"
 	}
 	if strings.TrimSpace(out.ProjectDir) == "" {
-		out.ProjectDir = strings.TrimSpace(os.Getenv("KB_JOURNEY_PROJECT_DIR"))
+		out.ProjectDir = lookupEnv(out.Env, "KB_JOURNEY_PROJECT_DIR")
 	}
 	if strings.TrimSpace(out.ProjectDir) == "" {
-		out.ProjectDir = strings.TrimSpace(os.Getenv("KB_PROJECT_ROOT"))
+		out.ProjectDir = lookupEnv(out.Env, "KB_PROJECT_ROOT")
 	}
 	if strings.TrimSpace(out.HelloRunID) == "" {
-		out.HelloRunID = strings.TrimSpace(os.Getenv("KB_JOURNEY_HELLO_RUN_ID"))
+		out.HelloRunID = lookupEnv(out.Env, "KB_JOURNEY_HELLO_RUN_ID")
 	}
 	if strings.TrimSpace(out.SuccessfulRunID) == "" {
-		out.SuccessfulRunID = strings.TrimSpace(os.Getenv("KB_JOURNEY_SUCCESS_RUN_ID"))
+		out.SuccessfulRunID = lookupEnv(out.Env, "KB_JOURNEY_SUCCESS_RUN_ID")
 	}
 	if strings.TrimSpace(out.FailedRunID) == "" {
-		out.FailedRunID = strings.TrimSpace(os.Getenv("KB_JOURNEY_FAILED_RUN_ID"))
+		out.FailedRunID = lookupEnv(out.Env, "KB_JOURNEY_FAILED_RUN_ID")
 	}
 	if out.PollInterval <= 0 {
 		out.PollInterval = defaultPollInterval

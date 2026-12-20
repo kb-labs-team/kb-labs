@@ -220,3 +220,19 @@ esac
 		t.Fatalf("expected raw non-JSON 502 from netproxy to trigger MCP protocol failure assertion, got %v", err)
 	}
 }
+
+func TestProjectMCPNormalizeConfigPrefersInjectedEnv(t *testing.T) {
+	t.Setenv("KB_GATEWAY_URL", "http://127.0.0.1:1111")
+	t.Setenv("KB_PLATFORM_ROOT", "/proc/platform")
+	t.Setenv("KB_JOURNEY_CLI_PATH", "/proc/kb")
+	cfg := normalizeConfig(Config{
+		Env: map[string]string{
+			"KB_GATEWAY_URL":      "http://127.0.0.1:2222",
+			"KB_PLATFORM_ROOT":    "/injected/platform",
+			"KB_JOURNEY_CLI_PATH": "/injected/kb",
+		},
+	})
+	if cfg.BaseURL != "http://127.0.0.1:2222" || cfg.PlatformRoot != "/injected/platform" || cfg.CLIBin != "/injected/kb" {
+		t.Fatalf("expected injected env to take precedence, got BaseURL=%q PlatformRoot=%q CLIBin=%q", cfg.BaseURL, cfg.PlatformRoot, cfg.CLIBin)
+	}
+}
