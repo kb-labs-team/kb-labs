@@ -126,6 +126,9 @@ func TestMissingSecretDiagnosticOmitsEnvironmentVariableName(t *testing.T) {
 
 // case: S-005.6
 func TestClientStatusAndDoctorAreHealthyWithoutHost(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv(platformRootEnv, "")
 	root := t.TempDir()
 	plan := contracts.ResolvedInstallPlan{Schema: contracts.ResolvedPlanSchema,
 		ServiceGraph: contracts.ServiceGraph{PlatformVersion: "2.0.0", Profile: "client"}}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	clikitcommand "github.com/kb-labs/clikit/command"
@@ -100,7 +101,11 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		}
 		pendingSecrets = map[string]secrets.PendingSecret{}
 	} else {
-		root = input.Direct.PlatformRoot
+		var resolveDiag *diag.Diag
+		root, resolveDiag = resolvePlatformRoot(input.Direct.PlatformRoot, input.Executable)
+		if resolveDiag != nil {
+			return applyCommandResult{}, resolveDiag
+		}
 		if root == "" {
 			root = filepath.Join(home, "kb-platform")
 		}
@@ -338,9 +343,24 @@ func mergeDirectRequest(request contracts.InstallRequest, direct directRequest) 
 
 func installJSON(ctx context.Context, input installCommandInput, deps commandDependencies) (streamCompletion, *diag.Diag) {
 	writer := stream.New(clikitcommand.StreamWriter(deps.Command))
-	if input.RequestFile == "" && input.ConfigFile == "" && input.Direct.PlatformRoot == "" {
-		failure := contracts.NewDiag(contracts.CodeInputRequired, "install needs an install request", "Supply a readable request file with `--input`, a declarative config with `--config`, or a target directory with `--platform-root`, then rerun `kb-create install --json`.", nil)
-		return finishInstallStreamFailure(writer, failure)
+	if input.RequestFile == "" && input.ConfigFile == "" && strings.TrimSpace(input.Direct.PlatformRoot) == "" {
+		root, resolveDiag := resolvePlatformRoot(input.Direct.PlatformRoot, input.Executable)
+		if resolveDiag != nil {
+			return finishInstallStreamFailure(writer, resolveDiag)
+		}
+		if input.Index == "" {
+			home, homeErr := os.UserHomeDir()
+			savedMissing := homeErr != nil
+			if !savedMissing {
+				_, statErr := os.Stat(savedReleaseIndex(home))
+				savedMissing = errors.Is(statErr, os.ErrNotExist)
+			}
+			if savedMissing {
+				failure := contracts.NewDiag(contracts.CodeInputRequired, "install needs an install request", "Supply a readable request file with `--input`, a declarative config with `--config`, or a target directory with `--platform-root`, then rerun `kb-create install --json`.", nil)
+				return finishInstallStreamFailure(writer, failure)
+			}
+		}
+		input.Direct.PlatformRoot = root
 	}
 	resolved, failure := resolvePlan(planInput{Operation: "install", Index: input.Index, RequestFile: input.RequestFile, ConfigFile: input.ConfigFile, Direct: input.Direct,
 		ScenarioID: input.ScenarioID, Answers: input.Answers, Resume: input.Resume, Executable: input.Executable,
