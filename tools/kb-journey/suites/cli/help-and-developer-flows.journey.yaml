@@ -1,0 +1,305 @@
+schema: kb.journey-spec/v1
+name: help-and-developer-flows
+description: Linear declarative CLI developer flows covering installed root help and unknown-command hints (S-258.1), project-scoped CLI reference generation (S-003.7), scaffolded plugin build without TS6053 (S-003.9), and platform adapter installation from marketplace (S-292.1).
+cases:
+  - S-258.1
+  - S-003.7
+  - S-003.9
+  - S-292.1
+vars:
+  kbBin: kb
+  kbCreateBin: kb-create
+  pnpmBin: pnpm
+  platformRoot: "${{ env.KB_PLATFORM_ROOT }}"
+  repoPath: cli-dev-flow-repo
+  outsideDir: cli-dev-flow-unregistered
+  scaffoldPluginDir: cli-dev-flow-repo/.kb/plugins/demo
+  adapterPackage: "@kb-labs/adapters-vibeproxy"
+  unknownCommand: __kb_journey_unknown_command__
+scenarios:
+  - id: installed-cli-help-and-unknown-hints
+    name: Verify root --help, help, and catalogued unknown-command hints for kb and kb-create
+    cases:
+      - S-258.1
+    steps:
+      - id: kb-root-help-flag
+        name: Run kb --help and confirm usage output
+        cases:
+          - S-258.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - --help
+        expect:
+          exitCode: 0
+          contains:
+            - "Usage:"
+          noSecret: true
+      - id: kb-root-help-subcommand
+        name: Run kb help and confirm usage output
+        cases:
+          - S-258.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - help
+        expect:
+          exitCode: 0
+          contains:
+            - "Usage:"
+          noSecret: true
+      - id: kb-unknown-command
+        name: Run unknown kb command and confirm KB_RUNTIME_UNKNOWN_COMMAND with rendered kb hint
+        cases:
+          - S-258.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - "${{ vars.unknownCommand }}"
+        expect:
+          contains:
+            - KB_RUNTIME_UNKNOWN_COMMAND
+            - "Run `kb --help` to review available commands, then retry with a registered command."
+          notContains:
+            - "{binary}"
+          noSecret: true
+      - id: kb-create-root-help-flag
+        name: Run kb-create --help and confirm usage output
+        cases:
+          - S-258.1
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - --help
+        expect:
+          exitCode: 0
+          contains:
+            - "Usage:"
+          noSecret: true
+      - id: kb-create-root-help-subcommand
+        name: Run kb-create help and confirm usage output
+        cases:
+          - S-258.1
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - help
+        expect:
+          exitCode: 0
+          contains:
+            - "Usage:"
+          noSecret: true
+      - id: kb-create-unknown-command
+        name: Run unknown kb-create command and confirm KB_RUNTIME_UNKNOWN_COMMAND with rendered kb-create hint
+        cases:
+          - S-258.1
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - "${{ vars.unknownCommand }}"
+        expect:
+          contains:
+            - KB_RUNTIME_UNKNOWN_COMMAND
+            - "Run `kb-create --help` to review available commands, then retry with a registered command."
+          notContains:
+            - "{binary}"
+          noSecret: true
+
+  - id: cli-reference-and-scaffold-ts-config
+    name: Generate CLI reference only inside a registered project and confirm scaffolded plugin builds without TS6053
+    cases:
+      - S-003.7
+      - S-003.9
+    steps:
+      - id: init-repo
+        name: Initialize foreign repository for developer flow checks
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# CLI Developer Flows Fixture Repository\n"
+          commitMessage: "chore: initialize cli developer flows fixture repo"
+      - id: register-repo
+        name: Register fixture repository with the platform
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
+      - id: prepare-docs-dir
+        name: Ensure docs directory exists inside registered project
+        cases:
+          - S-003.7
+        fs:
+          action: mkdir
+          path: "${{ vars.repoPath }}/docs"
+      - id: generate-cli-ref-in-project
+        name: Generate CLI reference inside registered project workspace
+        cases:
+          - S-003.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - docs
+            - generate-cli-reference
+            - --output
+            - docs/CLI-REFERENCE.md
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: assert-cli-ref-content
+        name: Verify generated CLI-REFERENCE.md contains the KB Labs CLI Reference header
+        cases:
+          - S-003.7
+        fs:
+          action: assert-contains
+          path: "${{ vars.repoPath }}/docs/CLI-REFERENCE.md"
+          content: "# KB Labs CLI Reference"
+      - id: prepare-outside-docs-dir
+        name: Ensure docs directory exists in unregistered directory
+        cases:
+          - S-003.7
+        fs:
+          action: mkdir
+          path: "${{ vars.outsideDir }}/docs"
+      - id: reject-cli-ref-outside-project
+        name: Confirm generate-cli-reference fails with KB_PROJECT_UNKNOWN outside a registered project
+        cases:
+          - S-003.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - docs
+            - generate-cli-reference
+            - --output
+            - docs/CLI-REFERENCE.md
+            - --json
+          cwd: "${{ vars.outsideDir }}"
+        expect:
+          contains:
+            - KB_PROJECT_UNKNOWN
+          jsonPath:
+            ok: false
+            error.code: KB_PROJECT_UNKNOWN
+          noSecret: true
+      - id: assert-outside-cli-ref-absent
+        name: Confirm no CLI-REFERENCE.md file was written in the unregistered directory
+        cases:
+          - S-003.7
+        fs:
+          action: assert-absent
+          path: "${{ vars.outsideDir }}/docs/CLI-REFERENCE.md"
+      - id: scaffold-standalone-plugin
+        name: Scaffold standalone demo plugin to verify its TypeScript build config
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - scaffold
+            - run
+            - plugin
+            - demo
+            - --mode
+            - standalone
+            - --yes
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: install-scaffold-deps
+        name: Install dependencies for scaffolded standalone plugin
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - install
+          cwd: "${{ vars.scaffoldPluginDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: build-scaffold-no-ts6053
+        name: Build scaffolded plugin and confirm TypeScript does not report TS6053
+        cases:
+          - S-003.9
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - build
+          cwd: "${{ vars.scaffoldPluginDir }}"
+        expect:
+          exitCode: 0
+          notContains:
+            - TS6053
+          noSecret: true
+      - id: assert-scaffold-manifest-built
+        name: Confirm built plugin manifest exists after pnpm build
+        cases:
+          - S-003.9
+        fs:
+          action: exists
+          path: "${{ vars.scaffoldPluginDir }}/dist/manifest.js"
+
+  - id: install-marketplace-adapter
+    name: Install @kb-labs/adapters-vibeproxy at platform scope and verify lock provenance
+    cases:
+      - S-292.1
+    steps:
+      - id: install-vibeproxy-adapter
+        name: Install @kb-labs/adapters-vibeproxy into platform scope from marketplace
+        cases:
+          - S-292.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "${{ vars.adapterPackage }}"
+            - --scope
+            - platform
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.adapterPackage }}"
+            - adapter
+            - version
+          noSecret: true
+      - id: assert-lock-adapter-id
+        name: Confirm platform marketplace.lock records @kb-labs/adapters-vibeproxy
+        cases:
+          - S-292.1
+        fs:
+          action: assert-contains
+          path: "${{ vars.platformRoot }}/.kb/marketplace.lock"
+          content: "${{ vars.adapterPackage }}"
+      - id: assert-lock-adapter-version
+        name: Confirm platform marketplace.lock records resolved adapter version
+        cases:
+          - S-292.1
+        fs:
+          action: assert-contains
+          path: "${{ vars.platformRoot }}/.kb/marketplace.lock"
+          content: '"version"'
+      - id: assert-lock-adapter-integrity
+        name: Confirm platform marketplace.lock records package integrity digest
+        cases:
+          - S-292.1
+        fs:
+          action: assert-contains
+          path: "${{ vars.platformRoot }}/.kb/marketplace.lock"
+          content: '"integrity"'
+      - id: assert-lock-adapter-source
+        name: Confirm platform marketplace.lock records marketplace source provenance
+        cases:
+          - S-292.1
+        fs:
+          action: assert-contains
+          path: "${{ vars.platformRoot }}/.kb/marketplace.lock"
+          content: '"marketplace"'
+      - id: assert-lock-adapter-marketplace-source
+        name: Confirm platform marketplace.lock records marketplaceSource field
+        cases:
+          - S-292.1
+        fs:
+          action: assert-contains
+          path: "${{ vars.platformRoot }}/.kb/marketplace.lock"
+          content: '"marketplaceSource"'
