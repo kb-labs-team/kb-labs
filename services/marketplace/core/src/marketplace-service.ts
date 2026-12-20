@@ -180,6 +180,14 @@ function pluginNotInstalled(id: string, scope: MarketplaceScope): ErrorEnvelopeE
   }));
 }
 
+function pluginRegistryRequiredError(spec: string, scope: MarketplaceScope): ErrorEnvelopeError {
+  return new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_RESOLUTION_FAILED', {
+    details: { package: spec, scope },
+    message: `Plugin "${spec}" must be resolved from the configured Marketplace Registry and cannot fall back to npm.`,
+    hint: `Publish "${spec}" to the configured Marketplace Registry, then run \`kb marketplace install ${spec} --scope ${scope}\`.`,
+  }));
+}
+
 // ---------------------------------------------------------------------------
 // Service
 // ---------------------------------------------------------------------------
@@ -647,9 +655,15 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     const lockPath = resolvedLockPath ?? await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
     const lock = await readLockOrThrow(scopeRoot, ctx.scope, ctx.scope, lockPath);
 
+    const hasRegistrySource = this.sources.some(configuredSource => configuredSource.kind === 'registry');
+    const restrictPluginsToRegistry = !bootstrap && hasRegistrySource;
+
     for (const spec of specs) {
       const updatePin = updatePins?.get(spec);
-      let candidateSources = bootstrap ? [bootstrap.source] : this.sources;
+      let candidateSources = bootstrap ? [bootstrap.source] : [
+        ...this.sources.filter(candidate => candidate.kind === 'registry'),
+        ...this.sources.filter(candidate => candidate.kind !== 'registry'),
+      ];
       if (updatePin?.entry.source === 'marketplace' && updatePin.entry.marketplaceSource === 'registry') {
         const { entry, id } = updatePin;
         if (!entry.marketplaceSourceUrl || !entry.marketplaceSourceChannel || !entry.marketplaceSourceKeyFingerprint) {
@@ -669,8 +683,13 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       let source: MarketplaceSource | undefined = bootstrap?.source;
       let resolved: Awaited<ReturnType<MarketplaceSource['resolve']>> | undefined = bootstrap?.resolved;
       const sourceResults: string[] = [];
+      let blockedNpmPluginFallback = false;
       for (const configuredSource of bootstrap ? [] : candidateSources) {
         if (requiredSource && configuredSource.kind !== requiredSource) { continue; }
+        if (restrictPluginsToRegistry && expectedKind === 'plugin' && configuredSource.kind === 'npm') {
+          blockedNpmPluginFallback = true;
+          continue;
+        }
         const candidateSource = opts?.shareToken && configuredSource.withShareToken
           ? configuredSource.withShareToken(opts.shareToken)
           : configuredSource;
@@ -688,10 +707,16 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         break;
       }
       if (!source || !resolved) {
+        if (blockedNpmPluginFallback) {
+          throw pluginRegistryRequiredError(spec, ctx.scope);
+        }
         throw new ErrorEnvelopeError(createErrorEnvelope('KB_PLUGIN_NOT_FOUND', {
           details: { plugin: spec },
           cause: sourceResults.join('; '),
         }));
+      }
+      if (restrictPluginsToRegistry && source.kind === 'npm' && (expectedKind === 'plugin' || resolved.primaryKind === 'plugin')) {
+        throw pluginRegistryRequiredError(spec, ctx.scope);
       }
       if (updatePin?.entry.source === 'marketplace' && updatePin.entry.marketplaceSource === 'registry' &&
         (resolved.id !== updatePin.entry.package || (resolved.canonicalIdentity ?? resolved.id) !== updatePin.id)) {
@@ -813,6 +838,9 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         );
       }
       this.assertScopeAllowsKind(ctx.scope, primaryKind);
+      if (restrictPluginsToRegistry && source.kind === 'npm' && primaryKind === 'plugin') {
+        throw pluginRegistryRequiredError(spec, ctx.scope);
+      }
       if (expectedKind && primaryKind !== expectedKind) {
         throw new InvalidEntityError(`Marketplace ${expectedKind} installation requires an installed manifest classified as "${expectedKind}"; "${result.id}" is "${primaryKind}".`);
       }
@@ -1077,7 +1105,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         return entry.package!;
       });
 
-      const result = await this.installInScope(ctx, scopeRoot, specs, undefined, true, undefined, undefined, 'ordered', updatePins, lockPath);
+      const result = await this.installInScope(ctx, scopeRoot, specs, undefined, true, 'plugin', undefined, 'ordered', updatePins, lockPath);
       return { ...result, warnings: [...warnings, ...result.warnings] };
     });
   }

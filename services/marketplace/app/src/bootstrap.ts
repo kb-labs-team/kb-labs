@@ -60,20 +60,21 @@ export async function createMarketplaceService(
   if (!sourcesConfig?.[0]) {
     throw new ErrorEnvelopeError(createErrorEnvelope('KB_CONFIG_INVALID', { details: { path: 'marketplace.sources' } }));
   }
+  const artifactCacheRoot = path.join(resolveKbHome(), 'store', 'artifacts');
   const sources = [
-    ...(sourcesConfig[0].kind === 'registry'
+    ...sourcesConfig.flatMap(source => source?.kind === 'registry'
       ? [new RegistryPackageSource({
-        registryUrl: sourcesConfig[0].url,
-        signingPublicKey: sourcesConfig[0].signingPublicKey,
-        authToken: sourcesConfig[0].authToken,
-        artifactCacheRoot: path.join(resolveKbHome(), 'store', 'artifacts'),
+        registryUrl: source.url,
+        signingPublicKey: source.signingPublicKey,
+        authToken: source.authToken,
+        artifactCacheRoot,
       })]
       : []),
     ...sourcesConfig.flatMap(source => source?.kind === 'npm'
       ? [new NpmPackageSource({
         registryUrl: source.url,
         platformRoot,
-        artifactCacheRoot: path.join(resolveKbHome(), 'store', 'artifacts'),
+        artifactCacheRoot,
         redactSensitiveValues: value => 'redactSensitiveValues' in logger && typeof logger.redactSensitiveValues === 'function'
           ? logger.redactSensitiveValues(value) : value,
       })]

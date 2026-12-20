@@ -119,4 +119,55 @@ describe("Marketplace image default config", () => {
       registryCatalog: expect.objectContaining({ url: "https://registry.example.test" }),
     }));
   });
+
+  // case: S-268.27
+  it("constructs a RegistryPackageSource for every configured registry entry ahead of npm sources", async () => {
+    tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "kb-marketplace-multi-registry-"));
+    const configPath = path.join(tempRoot, ".kb", "kb.config.json");
+    execFileSync(process.execPath, [producerPath, configPath], { cwd: workspaceRoot });
+    const generatedConfig = JSON.parse(await fs.readFile(configPath, "utf8")) as {
+      marketplace: { sources: Array<Record<string, unknown>> };
+    };
+    generatedConfig.marketplace.sources = [
+      { kind: "npm", url: "https://npm.example.test" },
+      { kind: "registry", url: "https://registry-one.example.test", signingPublicKey: "key-one" },
+      { kind: "registry", url: "https://registry-two.example.test", signingPublicKey: "key-two" },
+    ];
+    await fs.writeFile(configPath, JSON.stringify(generatedConfig));
+    mocks.createServer.mockResolvedValue({
+      listen: vi.fn(),
+      close: vi.fn(),
+      server: { address: () => ({ port: 5070 }) },
+    });
+    mocks.MarketplaceService.mockImplementation(function (options) { return options; });
+    mocks.createExtensionStore.mockReturnValue({});
+
+    const { setup } = await import("../bootstrap.js");
+    const context = {
+      logger: { info: vi.fn(), redactSensitiveValues: (value: string) => value },
+      port: 5070,
+      host: "127.0.0.1",
+      platformRoot: tempRoot,
+      netOffset: 0,
+      platform: {},
+      runtime: {},
+    } as unknown as Parameters<typeof setup>[0];
+    await expect(setup(context)).resolves.toBeTypeOf("function");
+
+    const call = mocks.MarketplaceService.mock.calls[0]?.[0] as {
+      sources: Array<{ constructor: { name: string }; options: Record<string, unknown> }>;
+      registryCatalog?: { url: string };
+    };
+    expect(call.sources.map(source => source.constructor.name)).toEqual([
+      "RegistryPackageSource",
+      "RegistryPackageSource",
+      "NpmPackageSource",
+    ]);
+    expect(call.sources.map(source => source.options.registryUrl)).toEqual([
+      "https://registry-one.example.test",
+      "https://registry-two.example.test",
+      "https://npm.example.test",
+    ]);
+    expect(call.registryCatalog).toMatchObject({ url: "https://registry-one.example.test" });
+  });
 });
