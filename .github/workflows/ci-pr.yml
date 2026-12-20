@@ -1152,6 +1152,11 @@ jobs:
           cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
       - name: Run internal tool tests
         run: ./tools/kb-devkit/kb-devkit run test --lane internal-tool --affected --diff-only --no-cache
+      - name: Validate and audit kb-journey YAML specs
+        working-directory: tools/kb-journey
+        run: |
+          go run ./cmd/kb-journey validate --spec ./suites --steps-dir ./steps --json
+          go run ./cmd/kb-journey audit --spec ./suites --steps-dir ./steps --scenarios-dir ../../docs/qa/scenarios --fail-on-stale --fail-on-unused-steps --json
       - name: Upload devkit task logs
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

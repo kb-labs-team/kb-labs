@@ -1900,6 +1900,110 @@ describe('MarketplaceService', () => {
       const lock = await readMarketplaceLock(tmpDir, new DiagnosticCollector());
       expect(lock!.plugins['@kb-labs/auto-enabled']!.enabled).toBe(true);
     });
+
+    // case: S-003.11
+    it('refreshes linked local project plugins on sync and is idempotent on re-run', async () => {
+      const projectRoot = path.join(tmpDir, 'project');
+      await fs.mkdir(path.join(tmpDir, '.kb'), { recursive: true });
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      const pluginDir = path.join(projectRoot, 'my-local-plugin');
+      await fs.mkdir(path.join(pluginDir, 'dist'), { recursive: true });
+      await fs.writeFile(
+        path.join(pluginDir, 'package.json'),
+        JSON.stringify({ name: '@acme/local-plugin', version: '0.1.0', kb: { manifest: './dist/manifest.json' } }),
+      );
+      await fs.writeFile(
+        path.join(pluginDir, 'dist', 'manifest.json'),
+        JSON.stringify({
+          schema: 'kb.plugin/3',
+          id: '@acme/local-plugin',
+          version: '0.1.0',
+          cli: { commands: [{ id: 'hello', handler: './dist/hello.js', describe: 'Initial command' }] },
+        }),
+      );
+
+      const service = makeMarketplaceService({ platformRoot: tmpDir, projectRoot, source: createMockSource(new Map()) });
+      await service.link({ scope: 'project', projectRoot }, './my-local-plugin');
+      await service.disable({ scope: 'project', projectRoot }, '@acme/local-plugin');
+      const cacheBefore = JSON.parse(
+        await fs.readFile(path.join(projectRoot, '.kb', 'marketplace.manifests.json'), 'utf8'),
+      );
+      const initialIntegrity = cacheBefore.entries['@acme/local-plugin']?.integrity;
+      expect(initialIntegrity).toBeDefined();
+
+      // Update package.json and manifest exports (adding a second entity kind: rest)
+      const updatedPkgJson = JSON.stringify({ name: '@acme/local-plugin', version: '0.2.0', kb: { manifest: './dist/manifest.json' } });
+      await fs.writeFile(path.join(pluginDir, 'package.json'), updatedPkgJson);
+      await fs.writeFile(
+        path.join(pluginDir, 'dist', 'manifest.json'),
+        JSON.stringify({
+          schema: 'kb.plugin/3',
+          id: '@acme/local-plugin',
+          version: '0.2.0',
+          cli: {
+            commands: [
+              { id: 'hello', handler: './dist/hello.js', describe: 'Initial command' },
+              { id: 'ping', handler: './dist/ping.js', describe: 'New command' },
+            ],
+          },
+          rest: { basePath: '/local', routes: [{ method: 'GET', path: '/ping', handler: './dist/route.js' }] },
+        }),
+      );
+
+      const firstSync = await service.sync({ scope: 'project', projectRoot }, { include: ['my-local-plugin'] });
+      expect(firstSync.total).toBe(1);
+      expect(firstSync.added).toContainEqual({ id: '@acme/local-plugin', primaryKind: 'plugin', version: '0.2.0' });
+
+      const lockAfter = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
+      const updatedEntry = lockAfter!.plugins['@acme/local-plugin']!;
+      expect(updatedEntry).toEqual({
+        source: 'local',
+        link: './my-local-plugin',
+        enabled: false,
+      });
+
+      const manifestCache = JSON.parse(
+        await fs.readFile(path.join(projectRoot, '.kb', 'marketplace.manifests.json'), 'utf8'),
+      );
+      expect(manifestCache.entries['@acme/local-plugin']?.integrity).toBe(computeIntegrity(updatedPkgJson));
+      expect(manifestCache.entries['@acme/local-plugin']?.integrity).not.toBe(initialIntegrity);
+      expect(manifestCache.entries['@acme/local-plugin']?.manifest?.version).toBe('0.2.0');
+      expect(manifestCache.entries['@acme/local-plugin']?.manifest?.cli?.commands).toHaveLength(2);
+
+      // Re-running sync without further changes must be idempotent
+      const secondSync = await service.sync({ scope: 'project', projectRoot }, { include: ['my-local-plugin'] });
+      expect(secondSync.total).toBe(1);
+      expect(secondSync.added).toHaveLength(0);
+      expect(secondSync.skipped).toContainEqual({ id: '@acme/local-plugin', reason: 'already in lock' });
+
+      // Updating only dist/manifest.json (without changing package.json) still refreshes the cached manifest
+      await fs.writeFile(
+        path.join(pluginDir, 'dist', 'manifest.json'),
+        JSON.stringify({
+          schema: 'kb.plugin/3',
+          id: '@acme/local-plugin',
+          version: '0.2.0',
+          cli: {
+            commands: [
+              { id: 'hello', handler: './dist/hello.js', describe: 'Initial command' },
+              { id: 'ping', handler: './dist/ping.js', describe: 'New command' },
+              { id: 'status', handler: './dist/status.js', describe: 'Third command' },
+            ],
+          },
+          rest: { basePath: '/local', routes: [{ method: 'GET', path: '/ping', handler: './dist/route.js' }] },
+        }),
+      );
+      const thirdSync = await service.sync({ scope: 'project', projectRoot }, { include: ['my-local-plugin'] });
+      expect(thirdSync.added).toContainEqual({ id: '@acme/local-plugin', primaryKind: 'plugin', version: '0.2.0' });
+      const manifestCacheAfter = JSON.parse(
+        await fs.readFile(path.join(projectRoot, '.kb', 'marketplace.manifests.json'), 'utf8'),
+      );
+      expect(manifestCacheAfter.entries['@acme/local-plugin']?.manifest?.cli?.commands).toHaveLength(3);
+
+      const fourthSync = await service.sync({ scope: 'project', projectRoot }, { include: ['my-local-plugin'] });
+      expect(fourthSync.added).toHaveLength(0);
+      expect(fourthSync.skipped).toContainEqual({ id: '@acme/local-plugin', reason: 'already in lock' });
+    });
   });
 });
 
