@@ -6,10 +6,12 @@ import (
 	"errors"
 	"os/exec"
 	"syscall"
+
+	"github.com/kb-labs/clikit/proc/child"
 )
 
-func setProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+func setProcessGroup(cmd *exec.Cmd) error {
+	return child.Configure(cmd, child.ProcessGroup)
 }
 
 func getProcessGroupID(pid int) int {
@@ -19,20 +21,9 @@ func getProcessGroupID(pid int) int {
 	return pid
 }
 
-func signalProcessGroup(pgid int, sig syscall.Signal) error {
-	if pgid <= 0 {
-		return nil
-	}
-	err := syscall.Kill(-pgid, sig)
-	if errors.Is(err, syscall.ESRCH) {
-		return nil
-	}
-	return err
-}
-
 func terminateProcessGroup(cmd *exec.Cmd, pgid int) error {
 	if pgid > 0 {
-		return signalProcessGroup(pgid, syscall.SIGTERM)
+		return child.TerminateTree(pgid)
 	}
 	if cmd != nil && cmd.Process != nil {
 		err := cmd.Process.Signal(syscall.SIGTERM)
@@ -46,7 +37,7 @@ func terminateProcessGroup(cmd *exec.Cmd, pgid int) error {
 
 func killProcessGroup(cmd *exec.Cmd, pgid int) error {
 	if pgid > 0 {
-		return signalProcessGroup(pgid, syscall.SIGKILL)
+		return child.KillTree(pgid)
 	}
 	if cmd != nil && cmd.Process != nil {
 		err := cmd.Process.Kill()

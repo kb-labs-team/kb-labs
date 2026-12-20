@@ -478,7 +478,13 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 	cmd.Env = h.isolatedEnvLocked()
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	setProcessGroup(cmd)
+	if err := setProcessGroup(cmd); err != nil {
+		_ = logFile.Close()
+		h.failed = true
+		h.mu.Unlock()
+		_, _ = h.WriteDossier("")
+		return fmt.Errorf("configure managed host process group %q: %w", command, err)
+	}
 
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
