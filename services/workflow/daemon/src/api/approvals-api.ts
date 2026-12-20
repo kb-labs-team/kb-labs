@@ -9,7 +9,14 @@
 
 import { localActivityIdentity, activityIdentity, readForwardedIdentity } from '@kb-labs/gateway-contracts';
 import type { FastifyInstance } from 'fastify';
-import type { ILogger } from '@kb-labs/core-platform';
+import {
+  ActivityError,
+  activityErrorEnvelope,
+  getCatalogEntry,
+  isErrorCode,
+  type ILogger,
+} from '@kb-labs/core-platform';
+import { createUxFailureResult } from '@kb-labs/core-platform/ux-result';
 import type { WorkflowEngine } from '@kb-labs/workflow-engine';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
@@ -51,6 +58,7 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
         stepId: string;
         stepName: string;
         specId?: string;
+        approvalInteractionId?: string;
         context: Record<string, unknown>;
         waitingSince?: string;
       }> = [];
@@ -63,6 +71,7 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
               stepId: step.id,
               stepName: step.name,
               specId: step.spec.id,
+              ...(step.approvalInteractionId ? { approvalInteractionId: step.approvalInteractionId } : {}),
               context: (step.resolvedInputs ?? step.spec.with ?? {}) as Record<string, unknown>,
               waitingSince: step.startedAt,
             });
@@ -151,6 +160,11 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
         resolved: true,
       });
     } catch (error) {
+      if (error instanceof ActivityError) {
+        const envelope = activityErrorEnvelope(error, String(request.id));
+        const status = isErrorCode(envelope.code) ? getCatalogEntry(envelope.code)?.httpStatus ?? 500 : 500;
+        return reply.code(status).send(createUxFailureResult(envelope));
+      }
       logger.error('[approvals-api] Error resolving approval', error instanceof Error ? error : undefined);
       return fail(reply, { code: 'KB_RUNTIME_APPROVAL_RESOLVE_FAILED', message: error instanceof Error ? error.message : 'Failed to resolve approval' });
     }
