@@ -263,3 +263,48 @@ func TestGitIsolatedAndCLIAndHostAndLogsAndPTYAndPlaywright(t *testing.T) {
 		t.Fatalf("playwright dispatch: %v", err)
 	}
 }
+
+func TestResolveSafePathWithAllowed(t *testing.T) {
+	wsRoot := t.TempDir()
+	allowedRoot := t.TempDir()
+	outsideRoot := t.TempDir()
+
+	// Relative path inside WorkspaceRoot succeeds.
+	got, err := ResolveSafePathWithAllowed(wsRoot, []string{allowedRoot}, "sub/file.txt")
+	if err != nil {
+		t.Fatalf("expected relative path inside workspace root allowed, got: %v", err)
+	}
+	if !strings.HasSuffix(filepath.ToSlash(got), "/sub/file.txt") {
+		t.Fatalf("unexpected resolved path: %q", got)
+	}
+
+	// Absolute path inside AllowedRoots succeeds.
+	allowedFile := filepath.Join(allowedRoot, "logs", "host.log")
+	got, err = ResolveSafePathWithAllowed(wsRoot, []string{allowedRoot}, allowedFile)
+	if err != nil {
+		t.Fatalf("expected path inside allowed root to succeed, got: %v", err)
+	}
+	if !strings.HasSuffix(filepath.ToSlash(got), "/logs/host.log") {
+		t.Fatalf("unexpected resolved allowed path: %q", got)
+	}
+
+	// Outside absolute path is rejected.
+	outsideFile := filepath.Join(outsideRoot, "secret.txt")
+	if _, err := ResolveSafePathWithAllowed(wsRoot, []string{allowedRoot}, outsideFile); !errors.Is(err, ErrPathTraversal) {
+		t.Fatalf("expected ErrPathTraversal for outside absolute path, got: %v", err)
+	}
+
+	// Dot-dot traversal escaping AllowedRoots is rejected.
+	escaped := filepath.Join(allowedRoot, "..", filepath.Base(outsideRoot), "secret.txt")
+	if _, err := ResolveSafePathWithAllowed(wsRoot, []string{allowedRoot}, escaped); !errors.Is(err, ErrPathTraversal) {
+		t.Fatalf("expected ErrPathTraversal for traversal escaping allowed root, got: %v", err)
+	}
+
+	// Symlink inside AllowedRoots pointing outside is rejected.
+	linkPath := filepath.Join(allowedRoot, "escape-link")
+	if err := os.Symlink(outsideRoot, linkPath); err == nil {
+		if _, err := ResolveSafePathWithAllowed(wsRoot, []string{allowedRoot}, filepath.Join(linkPath, "new.txt")); !errors.Is(err, ErrPathTraversal) {
+			t.Fatalf("expected ErrPathTraversal for symlink escaping allowed root, got: %v", err)
+		}
+	}
+}

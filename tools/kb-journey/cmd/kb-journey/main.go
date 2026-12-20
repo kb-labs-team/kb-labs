@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/kb-labs/kb-journey/internal/cases"
+	journeydiag "github.com/kb-labs/kb-journey/internal/diag"
 	"github.com/kb-labs/kb-journey/internal/host"
 	"github.com/kb-labs/kb-journey/internal/playwright"
 	"github.com/kb-labs/kb-journey/internal/registry"
@@ -53,6 +54,8 @@ func newRootCommand() *cobra.Command {
 		newListShardsCommand(),
 		newValidateCommand(),
 		newAuditCommand(),
+		newVerifyEvidenceCommand(),
+		newSummarizeFailuresCommand(),
 	)
 	return root
 }
@@ -206,6 +209,7 @@ func newRunCommand() *cobra.Command {
 
 			var hostEnv map[string]string
 			effectiveBaseURL := strings.TrimSpace(baseURL)
+			managedBaseURL := ""
 			if strings.TrimSpace(provisionFrom) != "" {
 				provisionStart := time.Now()
 				dossierDir := ""
@@ -240,7 +244,19 @@ func newRunCommand() *cobra.Command {
 						return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to boot managed host.")
 					}
 					effectiveBaseURL = managed.BaseURL
+					managedBaseURL = managed.BaseURL
+					hostEnv = managed.EnvMap()
 				}
+			}
+			if trimmedReportDir := strings.TrimSpace(reportDir); trimmedReportDir != "" {
+				absReportDir := trimmedReportDir
+				if resolved, absErr := filepath.Abs(trimmedReportDir); absErr == nil {
+					absReportDir = resolved
+				}
+				if hostEnv == nil {
+					hostEnv = make(map[string]string, 1)
+				}
+				hostEnv["KB_JOURNEY_REPORT_DIR"] = absReportDir
 			}
 
 			execStart := time.Now()
@@ -297,9 +313,10 @@ func newRunCommand() *cobra.Command {
 						specRunID = fmt.Sprintf("%s-%s", runID, sanitizeShardSlug(entry.spec.Name))
 					}
 					res, runErr := executeLoadedSpec(cmd.Context(), entry.spec, entry.steps, stepsDir, vars, specExecOptions{
-						WorkspaceRoot: workspaceRoot,
-						BaseURL:       effectiveBaseURL,
-						InstallRoot:   effectiveInstallRoot,
+						WorkspaceRoot:  workspaceRoot,
+						BaseURL:        effectiveBaseURL,
+						ManagedBaseURL: managedBaseURL,
+						InstallRoot:    effectiveInstallRoot,
 						Env:           hostEnv,
 						RunID:         specRunID,
 						Mode:          mode,
@@ -350,9 +367,10 @@ func newRunCommand() *cobra.Command {
 					return err
 				}
 				res, err := executeLoadedSpec(cmd.Context(), loadedSpec, loadedSteps, stepsDir, vars, specExecOptions{
-					WorkspaceRoot: workspaceRoot,
-					BaseURL:       effectiveBaseURL,
-					InstallRoot:   effectiveInstallRoot,
+					WorkspaceRoot:  workspaceRoot,
+					BaseURL:        effectiveBaseURL,
+					ManagedBaseURL: managedBaseURL,
+					InstallRoot:    effectiveInstallRoot,
 					Env:           hostEnv,
 					RunID:         runID,
 					Mode:          mode,
@@ -459,17 +477,18 @@ func newRunCommand() *cobra.Command {
 }
 
 type specExecOptions struct {
-	WorkspaceRoot string
-	BaseURL       string
-	InstallRoot   string
-	Env           map[string]string
-	RunID         string
-	Mode          string
-	CandidateID   string
-	Selection     []string
-	ReportDir     string
-	ConfigPath    string
-	StopOnFailure bool
+	WorkspaceRoot  string
+	BaseURL        string
+	ManagedBaseURL string
+	InstallRoot    string
+	Env            map[string]string
+	RunID          string
+	Mode           string
+	CandidateID    string
+	Selection      []string
+	ReportDir      string
+	ConfigPath     string
+	StopOnFailure  bool
 }
 
 func parseSpecVars(entries []string) (map[string]any, error) {
@@ -516,7 +535,18 @@ func executeLoadedSpec(ctx context.Context, loadedSpec *spec.JourneySpec, loaded
 			Env:           opts.Env,
 		},
 	}
-	res, err := exec.RunSpec(ctx, loadedSpec, vars)
+	runVars := make(map[string]any, len(vars)+1)
+	for k, v := range vars {
+		runVars[k] = v
+	}
+	if managedURL := strings.TrimSpace(opts.ManagedBaseURL); managedURL != "" {
+		if _, declared := loadedSpec.Vars["baseUrl"]; declared {
+			if _, callerSet := runVars["baseUrl"]; !callerSet {
+				runVars["baseUrl"] = managedURL
+			}
+		}
+	}
+	res, err := exec.RunSpec(ctx, loadedSpec, runVars)
 	if err != nil {
 		return nil, err
 	}
@@ -836,5 +866,80 @@ func newAuditCommand() *cobra.Command {
 	cmd.Flags().StringVar(&legacyJourneyDir, "legacy-journey-dir", "", "Optional legacy Python journey directory to track Python -> YAML migration")
 	cmd.Flags().BoolVar(&failOnStale, "fail-on-stale", false, "Exit non-zero if any YAML claim references an unknown, deprecated, or retired case/step")
 	cmd.Flags().BoolVar(&failOnUnused, "fail-on-unused-steps", false, "Exit non-zero if any composite *.step.yaml file is not referenced by any `uses:`")
+	return cmd
+}
+
+func newVerifyEvidenceCommand() *cobra.Command {
+	var reportDir string
+	cmd := &cobra.Command{
+		Use:   "verify-evidence",
+		Short: "Verify kb.qa-case-run/v3 evidence files in a shard report directory (fail-closed)",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			if strings.TrimSpace(reportDir) == "" {
+				return diag.New("KB_RUNTIME_INPUT_INVALID", "Specify --report-dir.",
+					diag.WithHint("Pass --report-dir <dir> pointing to a shard report directory."))
+			}
+			summary, err := cases.VerifyShardEvidence(reportDir)
+			if err != nil {
+				return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED",
+					fmt.Sprintf("Evidence verification failed for %q.", reportDir),
+					diag.WithHint("Ensure every shard produces valid kb.qa-case-run/v3 evidence with at least one PASS claim and zero FAIL claims."))
+			}
+			return result.Return(summary)
+		},
+	}
+	cmd.Flags().StringVar(&reportDir, "report-dir", "", "Shard report directory to scan for kb.qa-case-run/v3 evidence JSON files")
+	return cmd
+}
+
+func newSummarizeFailuresCommand() *cobra.Command {
+	var (
+		reportDir   string
+		markdownOut string
+	)
+	cmd := &cobra.Command{
+		Use:   "summarize-failures",
+		Short: "Render a compact Markdown failure summary from diagnostic bundles under --report-dir",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if strings.TrimSpace(reportDir) == "" {
+				return diag.New("KB_RUNTIME_INPUT_INVALID", "Specify --report-dir.",
+					diag.WithHint("Pass --report-dir <dir> pointing to a shard report directory."))
+			}
+			md, count, err := journeydiag.RenderFailureSummaryFromDir(reportDir)
+			if err != nil {
+				return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED",
+					fmt.Sprintf("Failed to summarize failures under %q.", reportDir))
+			}
+			if count == 0 {
+				return nil
+			}
+			if _, err := io.WriteString(clikitcommand.StreamWriter(cmd), md); err != nil {
+				return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to write failure summary to stdout.")
+			}
+			if trimmedOut := strings.TrimSpace(markdownOut); trimmedOut != "" {
+				if err := os.MkdirAll(filepath.Dir(trimmedOut), 0o750); err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED",
+						fmt.Sprintf("Failed to create parent directory for %q.", trimmedOut))
+				}
+				f, err := os.OpenFile(trimmedOut, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+				if err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED",
+						fmt.Sprintf("Failed to open %q for appending failure summary.", trimmedOut))
+				}
+				if _, err := io.WriteString(f, md); err != nil {
+					_ = f.Close()
+					return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED",
+						fmt.Sprintf("Failed to append failure summary to %q.", trimmedOut))
+				}
+				if err := f.Close(); err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED",
+						fmt.Sprintf("Failed to close %q after appending failure summary.", trimmedOut))
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&reportDir, "report-dir", "", "Shard report directory containing diagnostic bundles or host dossiers")
+	cmd.Flags().StringVar(&markdownOut, "markdown-out", "", "Optional path to append rendered Markdown when failure count > 0")
 	return cmd
 }

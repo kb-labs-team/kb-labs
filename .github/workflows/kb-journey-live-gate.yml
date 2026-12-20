@@ -15,6 +15,19 @@ on:
         type: string
         required: false
         default: ''
+      shard_filter:
+        description: 'Comma-separated shard IDs to run, or "all"'
+        type: string
+        required: false
+        default: all
+      os_filter:
+        description: 'Target OS filter: all, linux, or macos'
+        type: choice
+        default: all
+        options:
+          - all
+          - linux
+          - macos
   workflow_call:
     inputs:
       mode:
@@ -27,6 +40,16 @@ on:
         type: string
         required: false
         default: ''
+      shard_filter:
+        description: 'Comma-separated shard IDs to run, or "all"'
+        type: string
+        required: false
+        default: all
+      os_filter:
+        description: 'Target OS filter: all, linux, or macos'
+        type: string
+        required: false
+        default: all
 
 permissions:
   contents: read
@@ -72,7 +95,14 @@ jobs:
 
       - name: Compute OS shard matrices
         id: matrix
-        run: node scripts/ci/kb-journey-prepare-snapshot.mjs matrix --github-output >> "$GITHUB_OUTPUT"
+        env:
+          SHARD_FILTER: ${{ inputs.shard_filter || 'all' }}
+          OS_FILTER: ${{ inputs.os_filter || 'all' }}
+        run: |
+          node scripts/ci/kb-journey-prepare-snapshot.mjs matrix \
+            --shard-filter "$SHARD_FILTER" \
+            --os-filter "$OS_FILTER" \
+            --github-output >> "$GITHUB_OUTPUT"
 
       - name: Cross-compile kb-journey and kb-create for linux/amd64 and darwin/arm64
         env:
@@ -211,7 +241,7 @@ jobs:
   linux_shards:
     name: Linux shard / ${{ matrix.shard }}
     needs: [prepare, base_snapshot]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.mode == 'validate' || needs.base_snapshot.result == 'success') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.mode == 'validate' || needs.base_snapshot.result == 'success') && needs.prepare.outputs.linux_shards != '' && needs.prepare.outputs.linux_shards != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -246,6 +276,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
           chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
+          export PATH="$BIN_DIR:$PATH"
 
           now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 
@@ -274,6 +305,9 @@ jobs:
               --report-dir "$REPORT_DIR" \
               --timing-out "$phase_timing" \
               --json; then
+              status="failure"
+            fi
+            if ! "$BIN_DIR/kb-journey" verify-evidence --report-dir "$REPORT_DIR"; then
               status="failure"
             fi
           else
@@ -315,6 +349,25 @@ jobs:
 
           test "$status" = "success"
 
+      - name: Summarize shard failures
+        if: always()
+        env:
+          BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          REPORT_DIR: ${{ runner.temp }}/kb-journey-reports
+        run: |
+          if [[ -x "$BIN_DIR/kb-journey" ]]; then
+            "$BIN_DIR/kb-journey" summarize-failures --report-dir "$REPORT_DIR" --markdown-out "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload shard diagnostics (failure only)
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: journey-diag-linux-${{ matrix.shard }}
+          path: ${{ runner.temp }}/kb-journey-reports
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload shard timing report
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -327,7 +380,7 @@ jobs:
   macos_shards:
     name: macOS shard / ${{ matrix.shard }}
     needs: [prepare, base_snapshot]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.mode == 'validate' || needs.base_snapshot.result == 'success') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.mode == 'validate' || needs.base_snapshot.result == 'success') && needs.prepare.outputs.macos_shards != '' && needs.prepare.outputs.macos_shards != '[]' }}
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
@@ -370,6 +423,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
           chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
+          export PATH="$BIN_DIR:$PATH"
 
           now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 
@@ -398,6 +452,9 @@ jobs:
               --report-dir "$REPORT_DIR" \
               --timing-out "$phase_timing" \
               --json; then
+              status="failure"
+            fi
+            if ! "$BIN_DIR/kb-journey" verify-evidence --report-dir "$REPORT_DIR"; then
               status="failure"
             fi
           else
@@ -438,6 +495,25 @@ jobs:
           PY
 
           test "$status" = "success"
+
+      - name: Summarize shard failures
+        if: always()
+        env:
+          BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          REPORT_DIR: ${{ runner.temp }}/kb-journey-reports
+        run: |
+          if [[ -x "$BIN_DIR/kb-journey" ]]; then
+            "$BIN_DIR/kb-journey" summarize-failures --report-dir "$REPORT_DIR" --markdown-out "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload shard diagnostics (failure only)
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: journey-diag-macos-${{ matrix.shard }}
+          path: ${{ runner.temp }}/kb-journey-reports
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload shard timing report
         if: always()

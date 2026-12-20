@@ -82,8 +82,18 @@ func newPrimitivesAdapter(cfg primitivesAdapterConfig) (*primitivesAdapter, erro
 		envCopy[k] = v
 	}
 
+	var allowedRoots []string
+	if root := strings.TrimSpace(cfg.InstallRoot); root != "" {
+		if absRoot, err := filepath.Abs(root); err == nil {
+			allowedRoots = append(allowedRoots, absRoot)
+		} else {
+			allowedRoots = append(allowedRoots, root)
+		}
+	}
+
 	st := &primitives.State{
 		WorkspaceRoot:    wsRoot,
+		AllowedRoots:     allowedRoots,
 		LogDir:           strings.TrimSpace(cfg.LogDir),
 		BaseURL:          strings.TrimSpace(cfg.BaseURL),
 		Host:             hostSess,
@@ -420,22 +430,24 @@ func extractProjectIDFromJSON(raw string) string {
 }
 
 func (a *primitivesAdapter) execHTTPOrMCP(ctx context.Context, name string, params map[string]any, authCfg *spec.AuthSpec) (map[string]any, error) {
-	if authCfg != nil {
-		if _, hasRole := params["role"]; !hasRole && strings.TrimSpace(authCfg.Role) != "" {
-			params["role"] = strings.TrimSpace(authCfg.Role)
+	effectiveRawMode := ""
+	if raw, hasMode := params["mode"]; hasMode {
+		if s, ok := raw.(string); ok {
+			effectiveRawMode = s
 		}
-		if _, hasMode := params["mode"]; !hasMode {
-			if normMode, keep := normalizeAuthMode(authCfg.Mode); keep {
-				params["mode"] = normMode
+	} else if authCfg != nil {
+		effectiveRawMode = authCfg.Mode
+	}
+	if normMode, keep := normalizeAuthMode(effectiveRawMode); keep {
+		params["mode"] = normMode
+		if authCfg != nil {
+			if _, hasRole := params["role"]; !hasRole && strings.TrimSpace(authCfg.Role) != "" {
+				params["role"] = strings.TrimSpace(authCfg.Role)
 			}
 		}
-	}
-	if mode, ok := params["mode"].(string); ok {
-		if normMode, keep := normalizeAuthMode(mode); keep {
-			params["mode"] = normMode
-		} else {
-			delete(params, "mode")
-		}
+	} else {
+		delete(params, "mode")
+		delete(params, "role")
 	}
 	res, err := primitives.Dispatch(ctx, name, params, a.state)
 	out, convErr := toOutputMap(res)

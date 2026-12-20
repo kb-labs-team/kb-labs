@@ -365,3 +365,109 @@ func TestExtractProjectIDFromJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestPrimitivesAdapterOmitsRoleAndModeInLocalMode(t *testing.T) {
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Header.Get("Authorization") != "" {
+				t.Errorf("unexpected Authorization header in local mode: %q", r.Header.Get("Authorization"))
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"ok":true,"role":"local-admin"}`)),
+			}, nil
+		}),
+	}
+	adapter, err := newPrimitivesAdapter(primitivesAdapterConfig{
+		BaseURL:    "http://journey.local",
+		HTTPClient: client,
+	})
+	if err != nil {
+		t.Fatalf("newPrimitivesAdapter: %v", err)
+	}
+	defer func() { _ = adapter.Close() }()
+
+	cases := []struct {
+		name   string
+		params map[string]any
+		auth   *spec.AuthSpec
+	}{
+		{
+			name:   "local mode with local-admin role in AuthSpec",
+			params: map[string]any{"method": "GET", "url": "/auth/me"},
+			auth:   &spec.AuthSpec{Role: "local-admin", Mode: "local"},
+		},
+		{
+			name:   "empty mode with local-admin role in AuthSpec",
+			params: map[string]any{"method": "GET", "url": "/auth/me"},
+			auth:   &spec.AuthSpec{Role: "local-admin", Mode: ""},
+		},
+		{
+			name:   "explicit local mode and local-admin role in params",
+			params: map[string]any{"method": "GET", "url": "/auth/me", "mode": "local", "role": "local-admin"},
+			auth:   nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := adapter.Execute(context.Background(), "http", tc.params, tc.auth)
+			if err != nil {
+				t.Fatalf("expected no error when omitting mode/role in local mode, got: %v", err)
+			}
+			if out["status"] != float64(200) && out["status"] != 200 {
+				t.Fatalf("expected status 200, got %#v", out["status"])
+			}
+		})
+	}
+}
+
+func TestPrimitivesAdapterAllowsPlatformRootButRejectsOutside(t *testing.T) {
+	platformRoot := t.TempDir()
+	outsideDir := t.TempDir()
+
+	adapter, err := newPrimitivesAdapter(primitivesAdapterConfig{
+		InstallRoot: platformRoot,
+	})
+	if err != nil {
+		t.Fatalf("newPrimitivesAdapter: %v", err)
+	}
+	defer func() { _ = adapter.Close() }()
+
+	platFile := filepath.Join(platformRoot, "state", "ok.txt")
+	if _, err := adapter.Execute(context.Background(), "fs", map[string]any{
+		"action":  "write",
+		"path":    platFile,
+		"content": "allowed",
+	}, nil); err != nil {
+		t.Fatalf("expected write inside PlatformRoot to succeed, got: %v", err)
+	}
+
+	readOut, err := adapter.Execute(context.Background(), "fs", map[string]any{
+		"action": "read",
+		"path":   platFile,
+	}, nil)
+	if err != nil {
+		t.Fatalf("expected read inside PlatformRoot to succeed, got: %v", err)
+	}
+	if readOut["content"] != "allowed" {
+		t.Fatalf("unexpected content: %#v", readOut["content"])
+	}
+
+	outsideFile := filepath.Join(outsideDir, "nope.txt")
+	if _, err := adapter.Execute(context.Background(), "fs", map[string]any{
+		"action": "read",
+		"path":   outsideFile,
+	}, nil); !errors.Is(err, primitives.ErrPathTraversal) {
+		t.Fatalf("expected ErrPathTraversal for outside path, got: %v", err)
+	}
+
+	escapeViaPlatform := filepath.Join(platformRoot, "..", filepath.Base(outsideDir), "nope.txt")
+	if _, err := adapter.Execute(context.Background(), "fs", map[string]any{
+		"action": "read",
+		"path":   escapeViaPlatform,
+	}, nil); !errors.Is(err, primitives.ErrPathTraversal) {
+		t.Fatalf("expected ErrPathTraversal for traversal escaping PlatformRoot, got: %v", err)
+	}
+}

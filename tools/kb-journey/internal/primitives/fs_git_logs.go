@@ -75,6 +75,38 @@ func ResolveSafePath(root, relPath string) (string, error) {
 	return candidate, nil
 }
 
+// ResolveSafePathWithAllowed resolves rawPath strictly inside root (for relative
+// paths) or inside one of allowedRoots (for absolute paths), rejecting traversal
+// and symlink escapes outside the matched root.
+func ResolveSafePathWithAllowed(root string, allowedRoots []string, rawPath string) (string, error) {
+	cleaned := filepath.Clean(rawPath)
+	if filepath.IsAbs(cleaned) {
+		for _, allowed := range allowedRoots {
+			if strings.TrimSpace(allowed) == "" {
+				continue
+			}
+			absAllowed, err := filepath.Abs(allowed)
+			if err != nil {
+				continue
+			}
+			if isWithin(absAllowed, cleaned) {
+				if rel, relErr := filepath.Rel(absAllowed, cleaned); relErr == nil {
+					return ResolveSafePath(absAllowed, rel)
+				}
+			}
+			if evalAllowed, err := filepath.EvalSymlinks(absAllowed); err == nil && evalAllowed != absAllowed {
+				if isWithin(evalAllowed, cleaned) {
+					if rel, relErr := filepath.Rel(evalAllowed, cleaned); relErr == nil {
+						return ResolveSafePath(evalAllowed, rel)
+					}
+				}
+			}
+		}
+		return "", fmt.Errorf("%w: absolute path %q is not allowed", ErrPathTraversal, rawPath)
+	}
+	return ResolveSafePath(root, rawPath)
+}
+
 func isWithin(root, target string) bool {
 	rel, err := filepath.Rel(root, target)
 	if err != nil {
@@ -116,7 +148,7 @@ func RunFS(p FSParams, state *State) (*FSResult, error) {
 	if action == "" {
 		return nil, errors.New("fs primitive requires action")
 	}
-	fullPath, err := ResolveSafePath(state.WorkspaceRoot, p.Path)
+	fullPath, err := ResolveSafePathWithAllowed(state.WorkspaceRoot, state.AllowedRoots, p.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +318,7 @@ func RunGit(ctx context.Context, p GitParams, state *State) (*GitResult, error) 
 		if rel == "" {
 			rel = "."
 		}
-		resolved, err := ResolveSafePath(state.WorkspaceRoot, rel)
+		resolved, err := ResolveSafePathWithAllowed(state.WorkspaceRoot, state.AllowedRoots, rel)
 		if err != nil {
 			return nil, err
 		}
@@ -391,7 +423,7 @@ func RunLogs(p LogsParams, state *State) (*LogsResult, error) {
 	}
 	var fullPath string
 	if baseDir != "" {
-		resolved, err := ResolveSafePath(baseDir, p.Path)
+		resolved, err := ResolveSafePathWithAllowed(baseDir, state.AllowedRoots, p.Path)
 		if err != nil {
 			return nil, err
 		}

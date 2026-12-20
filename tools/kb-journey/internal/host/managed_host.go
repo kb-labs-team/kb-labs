@@ -828,6 +828,11 @@ func buildManagedEnvMap(
 			env[key] = v
 		}
 	}
+	for _, key := range []string{"PLAYWRIGHT_BROWSERS_PATH", "NODE_PATH"} {
+		if v, ok := os.LookupEnv(key); ok && strings.TrimSpace(v) != "" {
+			env[key] = v
+		}
+	}
 	env[contracts.KBHomeEnv] = kbHome
 	env["XDG_DATA_HOME"] = xdgDataHome
 	env["KB_PLATFORM_ROOT"] = platformRoot
