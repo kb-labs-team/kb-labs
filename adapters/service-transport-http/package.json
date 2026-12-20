@@ -25,12 +25,10 @@
     "test:watch": "vitest",
     "type-check": "tsc --noEmit"
   },
-  "dependencies": {
-    "@kb-labs/shared-http": "workspace:*"
-  },
   "devDependencies": {
     "@kb-labs/devkit": "workspace:*",
     "@kb-labs/sdk": "workspace:*",
+    "@kb-labs/shared-http": "workspace:*",
     "@types/node": "^24.3.3",
     "eslint": "^9",
     "fastify": "^5.12.8",
@@ -49,7 +47,8 @@
     }
   },
   "peerDependencies": {
-    "@kb-labs/sdk": "workspace:*"
+    "@kb-labs/sdk": "workspace:*",
+    "@kb-labs/shared-http": "workspace:*"
   },
   "sideEffects": false
 }
