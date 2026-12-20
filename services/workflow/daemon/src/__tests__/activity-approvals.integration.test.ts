@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   ActivityService,
   type ActivityContext,
+  type BaseDocument,
   type IDocumentDatabase,
   type IStorage,
 } from '@kb-labs/core-platform';
@@ -560,7 +561,7 @@ describe('Activity single-decision approvals across workflow REST and Activity s
     expect((await harness.activity.execute(readOnlyHuman, 'activity.read', { id: interactionId })).record).toMatchObject({
       status: 'open',
     });
-    const auditRows = await harness.db.find('platform_activity_v1', { category: 'audit' });
+    const auditRows = await harness.db.find<BaseDocument & { category: string }>('platform_activity_v1', { category: 'audit' });
     expect(JSON.stringify(auditRows)).not.toContain(secretComment);
   });
 
