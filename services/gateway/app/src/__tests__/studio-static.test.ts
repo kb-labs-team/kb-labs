@@ -160,6 +160,27 @@ describe("studio hosting enabled", () => {
     expect(res.body).toContain("__KB_STUDIO_CONFIG__");
   });
 
+  // case: S-201.5
+  it("serves Studio SPA shell for /observability/* UI routes while keeping gateway observability endpoints reserved", async () => {
+    const app = await studioApp();
+    for (const url of [
+      "/observability/logs?projectId=project-a&mode=history",
+      "/observability/logs/log-123",
+      "/observability/prometheus-metrics",
+      "/observability/state-broker",
+      "/observability/system-events",
+    ]) {
+      const res = await app.inject({ method: "GET", url });
+      expect(res.statusCode, url).toBe(200);
+      expect(res.headers["content-type"], url).toContain("text/html");
+      expect(res.body, url).toContain("__KB_STUDIO_CONFIG__");
+    }
+    for (const url of ["/observability/describe", "/observability/health", "/observability/describe/", "/observability/health/"]) {
+      const res = await app.inject({ method: "GET", url });
+      expect(res.body, url).not.toContain("__KB_STUDIO_CONFIG__");
+    }
+  });
+
   it("serves hashed assets as immutable and plain files as no-cache", async () => {
     const app = await studioApp();
     const js = await app.inject({ method: "GET", url: "/assets/main.abcdef12.js" });
