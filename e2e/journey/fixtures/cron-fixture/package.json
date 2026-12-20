@@ -1,0 +1,13 @@
+{
+  "name": "@kb-labs/e2e-cron-fixture",
+  "version": "1.0.0",
+  "description": "Installed journey plugin fixture declaring deterministic crons and no-op job handlers",
+  "type": "module",
+  "main": "./dist/manifest.js",
+  "exports": { ".": "./dist/manifest.js" },
+  "files": ["dist/manifest.js", "dist/manifest.json", "dist/jobs/*.js"],
+  "kb": { "manifest": "./dist/manifest.js", "requiredOutputs": ["./dist/manifest.json", "./dist/jobs/*.js"] },
+  "peerDependencies": { "@kb-labs/sdk": "^2.120.1" },
+  "scripts": { "build": "node ./build.mjs" },
+  "license": "UNLICENSED"
+}
