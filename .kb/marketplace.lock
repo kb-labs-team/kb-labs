@@ -41,6 +41,11 @@
       "enabled": true,
       "source": "local"
     },
+    "@kb-labs/ops": {
+      "link": "./plugins/ops",
+      "enabled": true,
+      "source": "local"
+    },
     "@kb-labs/qa": {
       "link": "./plugins/qa",
       "enabled": true,

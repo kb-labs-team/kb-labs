@@ -224,9 +224,14 @@ export class TrieBackedRegistry {
     }
     if (tokens.length > 0) {
       const sysResult = this.systemRouter.resolve(tokens);
-      if (sysResult.type !== 'not-found') {
+      if (sysResult.type !== 'not-found' && sysResult.type !== 'ambiguous') {
         return sysResult;
       }
+      const pluginResult = this.pluginRouter.resolve(tokens);
+      if (pluginResult.type === 'command' || pluginResult.type === 'group') {
+        return pluginResult;
+      }
+      return sysResult.type === 'ambiguous' ? sysResult : pluginResult;
     }
     return this.pluginRouter.resolve(tokens);
   }
