@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -70,6 +72,7 @@ type State struct {
 	HTTPClient       *http.Client
 	Env              map[string]string
 	ExtraSecrets     []string
+	LoginDirect      func(ctx context.Context, origin, email, password string, role auth.Role, mode auth.Mode) (*auth.Session, error)
 	PlaywrightRunner PlaywrightRunner
 
 	mu          sync.Mutex
@@ -255,13 +258,16 @@ func RunHost(ctx context.Context, p HostParams, state *State) (any, error) {
 
 // AuthParams defines declarative operations over State.Auth.
 type AuthParams struct {
-	Action string    `json:"action"` // session | invalidate | clear | storage-state
-	Role   auth.Role `json:"role,omitempty"`
-	Mode   auth.Mode `json:"mode,omitempty"`
-	Origin string    `json:"origin,omitempty"`
+	Action           string    `json:"action"` // session | invalidate | clear | storage-state
+	Role             auth.Role `json:"role,omitempty"`
+	Mode             auth.Mode `json:"mode,omitempty"`
+	Origin           string    `json:"origin,omitempty"`
+	Email            string    `json:"email,omitempty"`
+	PasswordEnv      string    `json:"passwordEnv,omitempty"`
+	StorageStatePath string    `json:"storageStatePath,omitempty"`
 }
 
-// RunAuth performs session lookup, cache invalidation, or storageState export.
+// RunAuth performs session lookup, explicit login, cache invalidation, or storageState export.
 func RunAuth(ctx context.Context, p AuthParams, state *State) (any, error) {
 	if state == nil || state.Auth == nil {
 		return nil, errors.New("auth primitive requires State.Auth")
@@ -269,17 +275,84 @@ func RunAuth(ctx context.Context, p AuthParams, state *State) (any, error) {
 	action := strings.ToLower(strings.TrimSpace(p.Action))
 	switch action {
 	case "session":
-		sess, err := state.Auth.Session(ctx, p.Role, p.Mode)
-		if err != nil {
-			return nil, err
+		var (
+			sess *auth.Session
+			err  error
+		)
+		if (p.Email != "" || p.PasswordEnv != "") && state.LoginDirect != nil {
+			password := ""
+			if envName := strings.TrimSpace(p.PasswordEnv); envName != "" {
+				var ok bool
+				if state.Env != nil {
+					password, ok = state.Env[envName]
+				}
+				if !ok {
+					password, ok = os.LookupEnv(envName)
+				}
+				if !ok || password == "" {
+					return nil, fmt.Errorf("auth password environment variable %q is not set", envName)
+				}
+				state.ExtraSecrets = append(state.ExtraSecrets, password)
+			}
+			origin := strings.TrimSpace(p.Origin)
+			if origin == "" {
+				origin = strings.TrimSpace(state.BaseURL)
+			}
+			role := p.Role
+			if role == "" {
+				role = auth.RoleAdmin
+			}
+			mode := p.Mode
+			if mode == "" {
+				mode = auth.ModeBearer
+			}
+			sess, err = state.LoginDirect(ctx, origin, strings.TrimSpace(p.Email), password, role, mode)
+			if err != nil {
+				return nil, fmt.Errorf("auth login failed: %s", diag.RedactText(err.Error(), state.env(), state.allSecrets()...))
+			}
+			if err := state.Auth.Put(sess); err != nil {
+				return nil, err
+			}
+		} else {
+			sess, err = state.Auth.Session(ctx, p.Role, p.Mode)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if p.StorageStatePath != "" {
+			origin := strings.TrimSpace(p.Origin)
+			if origin == "" {
+				origin = strings.TrimSpace(state.BaseURL)
+			}
+			rawState, expErr := sess.ExportPlaywrightStorageState(origin)
+			if expErr != nil {
+				return nil, expErr
+			}
+			if mkErr := os.MkdirAll(filepath.Dir(p.StorageStatePath), 0o750); mkErr != nil {
+				return nil, fmt.Errorf("create storageState directory: %w", mkErr)
+			}
+			if wErr := os.WriteFile(p.StorageStatePath, rawState, 0o600); wErr != nil {
+				return nil, fmt.Errorf("write storageState file: %w", wErr)
+			}
+			if sess.Metadata == nil {
+				sess.Metadata = make(map[string]string, 1)
+			}
+			sess.Metadata["storageStatePath"] = p.StorageStatePath
+			_ = state.Auth.Put(sess)
 		}
 		state.ActiveAuth = sess
-		return map[string]any{
+		out := map[string]any{
 			"role":      sess.Role,
 			"mode":      sess.Mode,
 			"expiresAt": sess.EffectiveExpiryString(),
 			"summary":   sess.String(),
-		}, nil
+		}
+		if sess.Metadata != nil {
+			if sp := sess.Metadata["storageStatePath"]; sp != "" {
+				out["storageStatePath"] = sp
+			}
+		}
+		return out, nil
 	case "invalidate":
 		state.Auth.Invalidate(p.Role, p.Mode)
 		return map[string]any{"invalidated": true, "role": p.Role, "mode": p.Mode}, nil

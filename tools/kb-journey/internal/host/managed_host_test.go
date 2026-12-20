@@ -466,3 +466,68 @@ func TestBuildManagedEnvMapPreservesPlaywrightAndNodePath(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildManagedEnvMapSetsGatewayHostAndPort(t *testing.T) {
+	mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+		Ports: []int{4101, 4102},
+	})
+	if err != nil {
+		t.Fatalf("ProvisionManagedHost: %v", err)
+	}
+	defer func() { _ = mh.Close(context.Background()) }()
+
+	env := mh.EnvMap()
+	if env["GATEWAY_PORT"] != "4101" {
+		t.Errorf("expected GATEWAY_PORT=4101, got %q", env["GATEWAY_PORT"])
+	}
+	if env["GATEWAY_HOST"] != "127.0.0.1" {
+		t.Errorf("expected GATEWAY_HOST=127.0.0.1, got %q", env["GATEWAY_HOST"])
+	}
+	if env["KB_HOST_PORT"] != "4101" || env["PORT"] != "4101" {
+		t.Errorf("expected KB_HOST_PORT=PORT=4101, got KB_HOST_PORT=%q PORT=%q", env["KB_HOST_PORT"], env["PORT"])
+	}
+	if env["KB_GATEWAY_PORT"] != "4102" {
+		t.Errorf("expected KB_GATEWAY_PORT=4102, got %q", env["KB_GATEWAY_PORT"])
+	}
+}
+
+func TestRewriteHealthURL(t *testing.T) {
+	tests := []struct {
+		name string
+		base string
+		spec string
+		want string
+	}{
+		{
+			name: "preserves path and query on ephemeral port",
+			base: "http://127.0.0.1:49152",
+			spec: "http://127.0.0.1:5050/ready?deep=1&mode=strict",
+			want: "http://127.0.0.1:49152/ready?deep=1&mode=strict",
+		},
+		{
+			name: "preserves /health path",
+			base: "http://127.0.0.1:49153",
+			spec: "http://localhost:4000/health",
+			want: "http://127.0.0.1:49153/health",
+		},
+		{
+			name: "defaults empty path to /health",
+			base: "http://127.0.0.1:49154",
+			spec: "http://127.0.0.1:5050",
+			want: "http://127.0.0.1:49154/health",
+		},
+		{
+			name: "invalid base falls back to spec URL",
+			base: "://bad",
+			spec: "http://127.0.0.1:5050/ready",
+			want: "http://127.0.0.1:5050/ready",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rewriteHealthURL(tc.base, tc.spec); got != tc.want {
+				t.Errorf("rewriteHealthURL(%q, %q) = %q, want %q", tc.base, tc.spec, got, tc.want)
+			}
+		})
+	}
+}

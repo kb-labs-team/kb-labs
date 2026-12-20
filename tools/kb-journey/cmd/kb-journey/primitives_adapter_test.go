@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -469,5 +471,140 @@ func TestPrimitivesAdapterAllowsPlatformRootButRejectsOutside(t *testing.T) {
 		"path":   escapeViaPlatform,
 	}, nil); !errors.Is(err, primitives.ErrPathTraversal) {
 		t.Fatalf("expected ErrPathTraversal for traversal escaping PlatformRoot, got: %v", err)
+	}
+}
+
+func TestExecuteLoadedSpecWithMockGatewayAuthAndHeaderPreservation(t *testing.T) {
+	const (
+		adminPass    = "test-admin-secret-pw"
+		issuedToken  = "gw-issued-bearer-token-777"
+		customHeader = "Bearer explicitly-supplied-bad-token"
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth/login/cli":
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if body["email"] != "admin@kb-labs.local" || body["password"] != adminPass {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"accessToken":  issuedToken,
+				"refreshToken": "gw-refresh-777",
+				"expiresIn":    600,
+				"tenantId":     "tenant-mock",
+			})
+		case "/auth/me":
+			authHdr := r.Header.Get("Authorization")
+			switch authHdr {
+			case "":
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"missing token"}`))
+			case "Bearer " + issuedToken:
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"email":"admin@kb-labs.local","tenantId":"tenant-mock"}`))
+			case customHeader:
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"invalid explicit token"}`))
+			default:
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"error":"unexpected auth header"}`))
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	stepsDir := filepath.Join("..", "..", "steps")
+	specYAML := `schema: kb.journey-spec/v1
+name: live-gateway-auth-wiring
+vars:
+  baseUrl: "` + srv.URL + `"
+scenarios:
+  - id: auth-and-headers
+    name: Login via gateway, preserve unauth and explicit headers
+    cases:
+      - S-041.2
+      - S-041.3
+    auth:
+      role: admin
+      mode: secured
+    steps:
+      - id: unauth-check
+        name: Unauthenticated request with useAuth false gets 401
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/me"
+          useAuth: false
+        expect:
+          status: 401
+          noSecret: true
+      - id: admin-login
+        name: Login against mock gateway
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "admin@kb-labs.local"
+          passwordEnv: "KB_JOURNEY_ADMIN_PASSWORD"
+          role: admin
+          mode: secured
+      - id: authed-me
+        name: Authenticated request uses session token
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/me"
+        expect:
+          status: 200
+          contains:
+            - admin@kb-labs.local
+          noSecret: true
+      - id: explicit-bad-header
+        name: Explicit Authorization header is NOT overwritten by active session
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/me"
+          headers:
+            Authorization: "` + customHeader + `"
+        expect:
+          status: 401
+          contains:
+            - invalid explicit token
+          noSecret: true
+`
+	sp, loadedSteps, err := spec.ParseAndValidateSpec("live-gw-auth.journey.yaml", []byte(specYAML), stepsDir, nil)
+	if err != nil {
+		t.Fatalf("ParseAndValidateSpec: %v", err)
+	}
+
+	reportDir := t.TempDir()
+	res, err := executeLoadedSpec(context.Background(), sp, loadedSteps, stepsDir, nil, specExecOptions{
+		BaseURL: srv.URL,
+		Mode:    "secured",
+		RunID:   "gw-auth-wiring-1",
+		Env: map[string]string{
+			"KB_JOURNEY_ADMIN_PASSWORD": adminPass,
+		},
+		ReportDir: reportDir,
+	})
+	if err != nil {
+		t.Fatalf("executeLoadedSpec: %v", err)
+	}
+	if !res.Passed {
+		t.Fatalf("expected spec to pass, got report=%+v", res.Report)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(reportDir, "case-run.json"))
+	if err != nil {
+		t.Fatalf("read case-run.json: %v", err)
+	}
+	if strings.Contains(string(raw), adminPass) || strings.Contains(string(raw), issuedToken) {
+		t.Fatalf("raw secret leaked into case-run.json")
 	}
 }

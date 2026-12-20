@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -442,7 +443,7 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 			cmdDir = spec.WorkingDir
 		}
 		if h.cfg.HealthURL == "" && spec.HealthURL != "" {
-			healthURL = spec.HealthURL
+			healthURL = rewriteHealthURL(h.BaseURL, spec.HealthURL)
 			h.HealthURL = healthURL
 		}
 		if h.cfg.ReadyTimeout == DefaultReadyTimeout && spec.ReadyTimeout > 0 {
@@ -842,6 +843,8 @@ func buildManagedEnvMap(
 		hostPort := strconv.Itoa(ports[0])
 		env["KB_HOST_PORT"] = hostPort
 		env["PORT"] = hostPort
+		env["GATEWAY_PORT"] = hostPort
+		env["GATEWAY_HOST"] = "127.0.0.1"
 	}
 	if len(ports) >= 2 {
 		env["KB_GATEWAY_PORT"] = strconv.Itoa(ports[1])
@@ -863,6 +866,29 @@ func buildManagedEnvMap(
 		env[k] = v
 	}
 	return env
+}
+
+func rewriteHealthURL(baseURL, specHealthURL string) string {
+	base, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || base.Scheme == "" || base.Host == "" {
+		return specHealthURL
+	}
+	su, err := url.Parse(strings.TrimSpace(specHealthURL))
+	if err != nil {
+		return base.String() + "/health"
+	}
+	out := &url.URL{
+		Scheme:   base.Scheme,
+		Host:     base.Host,
+		Path:     su.Path,
+		RawPath:  su.RawPath,
+		RawQuery: su.RawQuery,
+		Fragment: su.Fragment,
+	}
+	if out.Path == "" {
+		out.Path = "/health"
+	}
+	return out.String()
 }
 
 func cloneSnapshotDir(ctx context.Context, srcDir, dstDir, manifestPath string) (string, error) {

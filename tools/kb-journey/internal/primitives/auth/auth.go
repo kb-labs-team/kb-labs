@@ -296,6 +296,11 @@ func (s *Session) ApplyHTTP(req *http.Request) {
 		for _, c := range cookies {
 			req.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
 		}
+		if isMutatingHTTPMethod(req.Method) && req.Header.Get("X-CSRF-Token") == "" {
+			if csrf := s.csrfToken(); csrf != "" {
+				req.Header.Set("X-CSRF-Token", csrf)
+			}
+		}
 	case ModeBearer, ModeSavedCLI, ModeExpired, ModeRevoked:
 		if tok := s.EffectiveToken(); tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
@@ -332,6 +337,30 @@ func (s *Session) resolvedCookies() []Cookie {
 		name = DefaultCookieName
 	}
 	return []Cookie{{Name: name, Value: val, Path: "/", HTTPOnly: true}}
+}
+
+func (s *Session) csrfToken() string {
+	if s == nil {
+		return ""
+	}
+	for _, c := range s.Cookies {
+		if c.Name == GatewayCookieCSRF && c.Value != "" {
+			return c.Value
+		}
+	}
+	if s.Metadata != nil {
+		return s.Metadata["csrfToken"]
+	}
+	return ""
+}
+
+func isMutatingHTTPMethod(method string) bool {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
 }
 
 // EnvForCLI returns a sorted KEY=VALUE environment slice for isolated CLI execution.

@@ -20,6 +20,7 @@ import (
 	journeydiag "github.com/kb-labs/kb-journey/internal/diag"
 	"github.com/kb-labs/kb-journey/internal/host"
 	"github.com/kb-labs/kb-journey/internal/playwright"
+	"github.com/kb-labs/kb-journey/internal/primitives/auth"
 	"github.com/kb-labs/kb-journey/internal/registry"
 	"github.com/kb-labs/kb-journey/internal/shards"
 	"github.com/kb-labs/kb-journey/internal/spec"
@@ -210,7 +211,17 @@ func newRunCommand() *cobra.Command {
 			var hostEnv map[string]string
 			effectiveBaseURL := strings.TrimSpace(baseURL)
 			managedBaseURL := ""
-			if strings.TrimSpace(provisionFrom) != "" {
+			perSpecProvision := shardName != "" && strings.TrimSpace(provisionFrom) != ""
+			var preloadedSpec *spec.JourneySpec
+			var preloadedSteps map[string]*spec.CompositeStepSpec
+			if specPath != "" && shardName == "" && playwrightJSONPath == "" {
+				var err error
+				preloadedSpec, preloadedSteps, err = spec.LoadAndValidateSpec(specPath, stepsDir)
+				if err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Journey spec validation failed.")
+				}
+			}
+			if strings.TrimSpace(provisionFrom) != "" && !perSpecProvision {
 				provisionStart := time.Now()
 				dossierDir := ""
 				if reportDir != "" {
@@ -236,16 +247,22 @@ func newRunCommand() *cobra.Command {
 				timing.ProvisionMode = managed.ProvisionMode
 				timing.Ports = append([]int(nil), managed.Ports...)
 
-				if effectiveBaseURL == "" && managed.CanStart() {
-					bootStart := time.Now()
-					err = managed.Start(ctx)
-					timing.BootMs = time.Since(bootStart).Milliseconds()
-					if err != nil {
-						return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to boot managed host.")
+				if effectiveBaseURL == "" {
+					if managed.CanStart() {
+						bootStart := time.Now()
+						err = managed.Start(ctx)
+						timing.BootMs = time.Since(bootStart).Milliseconds()
+						if err != nil {
+							return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to boot managed host.")
+						}
+						effectiveBaseURL = managed.BaseURL
+						managedBaseURL = managed.BaseURL
+						hostEnv = managed.EnvMap()
+					} else if preloadedSpec != nil && specRequiresLiveHost(preloadedSpec, preloadedSteps) {
+						return diag.New("KB_RUNTIME_INPUT_INVALID",
+							fmt.Sprintf("Spec %q requires a live host (http/mcp/auth), but snapshot %q has no startable host receipt and --base-url is empty.", preloadedSpec.Name, provisionFrom),
+							diag.WithHint("Pass --base-url <url> or provision from a snapshot with an active kb-create/v2 host receipt."))
 					}
-					effectiveBaseURL = managed.BaseURL
-					managedBaseURL = managed.BaseURL
-					hostEnv = managed.EnvMap()
 				}
 			}
 			if trimmedReportDir := strings.TrimSpace(reportDir); trimmedReportDir != "" {
@@ -312,20 +329,29 @@ func newRunCommand() *cobra.Command {
 					if runID != "" && len(loaded) > 1 {
 						specRunID = fmt.Sprintf("%s-%s", runID, sanitizeShardSlug(entry.spec.Name))
 					}
-					res, runErr := executeLoadedSpec(cmd.Context(), entry.spec, entry.steps, stepsDir, vars, specExecOptions{
+					specOpts := specExecOptions{
 						WorkspaceRoot:  workspaceRoot,
 						BaseURL:        effectiveBaseURL,
 						ManagedBaseURL: managedBaseURL,
 						InstallRoot:    effectiveInstallRoot,
-						Env:           hostEnv,
-						RunID:         specRunID,
-						Mode:          mode,
-						CandidateID:   candidateID,
-						Selection:     selectIDs,
-						ReportDir:     specReportDir,
-						ConfigPath:    configPath,
-						StopOnFailure: stopOnFailure,
-					})
+						Env:            hostEnv,
+						RunID:          specRunID,
+						Mode:           mode,
+						CandidateID:    candidateID,
+						Selection:      selectIDs,
+						ReportDir:      specReportDir,
+						ConfigPath:     configPath,
+						StopOnFailure:  stopOnFailure,
+					}
+					var (
+						res    *cases.RunResult
+						runErr error
+					)
+					if perSpecProvision {
+						res, runErr = runShardSpecIsolated(cmd.Context(), entry.spec, entry.steps, stepsDir, vars, specOpts, provisionFrom, &timing)
+					} else {
+						res, runErr = executeLoadedSpec(cmd.Context(), entry.spec, entry.steps, stepsDir, vars, specOpts)
+					}
 					sr := shardSpecResult{Spec: entry.path, Name: entry.spec.Name}
 					switch {
 					case runErr != nil:
@@ -358,9 +384,13 @@ func newRunCommand() *cobra.Command {
 			}
 
 			if specPath != "" {
-				loadedSpec, loadedSteps, err := spec.LoadAndValidateSpec(specPath, stepsDir)
-				if err != nil {
-					return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Journey spec validation failed.")
+				loadedSpec, loadedSteps := preloadedSpec, preloadedSteps
+				if loadedSpec == nil {
+					var err error
+					loadedSpec, loadedSteps, err = spec.LoadAndValidateSpec(specPath, stepsDir)
+					if err != nil {
+						return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Journey spec validation failed.")
+					}
 				}
 				vars, err := parseSpecVars(specVars)
 				if err != nil {
@@ -504,13 +534,137 @@ func parseSpecVars(entries []string) (map[string]any, error) {
 	return vars, nil
 }
 
+func specRequiresLiveHost(sp *spec.JourneySpec, steps map[string]*spec.CompositeStepSpec) bool {
+	if sp == nil {
+		return false
+	}
+	isLiveAction := func(action string) bool {
+		switch strings.ToLower(strings.TrimSpace(action)) {
+		case "http", "mcp", "auth":
+			return true
+		default:
+			return false
+		}
+	}
+	for _, sc := range sp.Scenarios {
+		for _, st := range sc.Steps {
+			act := st.Action()
+			if isLiveAction(act) {
+				return true
+			}
+			if act == "uses" && steps != nil {
+				if comp := steps[st.Uses]; comp != nil {
+					for _, inner := range comp.Steps {
+						if isLiveAction(inner.Action()) {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func runShardSpecIsolated(
+	ctx context.Context,
+	loadedSpec *spec.JourneySpec,
+	loadedSteps map[string]*spec.CompositeStepSpec,
+	stepsDir string,
+	vars map[string]any,
+	opts specExecOptions,
+	provisionFrom string,
+	timing *PhaseTiming,
+) (*cases.RunResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dossierDir := ""
+	if opts.ReportDir != "" {
+		dossierDir = filepath.Join(opts.ReportDir, "host-dossier")
+	}
+	provisionStart := time.Now()
+	specManaged, err := host.ProvisionManagedHost(ctx, host.ManagedHostConfig{
+		SnapshotDir: provisionFrom,
+		DossierDir:  dossierDir,
+	})
+	timing.ProvisionMs += time.Since(provisionStart).Milliseconds()
+	if err != nil {
+		return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to provision managed host for spec %q.", loadedSpec.Name))
+	}
+	defer func() {
+		teardownStart := time.Now()
+		teardownCtx, cancel := context.WithTimeout(context.Background(), host.DefaultStopGrace+5*time.Second)
+		_ = specManaged.Close(teardownCtx)
+		cancel()
+		timing.TeardownMs += time.Since(teardownStart).Milliseconds()
+	}()
+
+	timing.PlatformRoot = specManaged.PlatformRoot
+	timing.ProvisionMode = specManaged.ProvisionMode
+	timing.Ports = append([]int(nil), specManaged.Ports...)
+
+	specEnv := specManaged.EnvMap()
+	if opts.ReportDir != "" {
+		absReportDir := opts.ReportDir
+		if resolved, absErr := filepath.Abs(opts.ReportDir); absErr == nil {
+			absReportDir = resolved
+		}
+		specEnv["KB_JOURNEY_REPORT_DIR"] = absReportDir
+	}
+	specBaseURL := opts.BaseURL
+	specManagedBaseURL := ""
+	if specBaseURL == "" {
+		if specManaged.CanStart() {
+			bootStart := time.Now()
+			if err := specManaged.Start(ctx); err != nil {
+				timing.BootMs += time.Since(bootStart).Milliseconds()
+				return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to boot managed host for spec %q.", loadedSpec.Name))
+			}
+			timing.BootMs += time.Since(bootStart).Milliseconds()
+			specBaseURL = specManaged.BaseURL
+			specManagedBaseURL = specManaged.BaseURL
+			specEnv = specManaged.EnvMap()
+			if opts.ReportDir != "" {
+				absReportDir := opts.ReportDir
+				if resolved, absErr := filepath.Abs(opts.ReportDir); absErr == nil {
+					absReportDir = resolved
+				}
+				specEnv["KB_JOURNEY_REPORT_DIR"] = absReportDir
+			}
+		} else if specRequiresLiveHost(loadedSpec, loadedSteps) {
+			return nil, diag.New("KB_RUNTIME_INPUT_INVALID",
+				fmt.Sprintf("Spec %q requires a live host (http/mcp/auth), but snapshot %q has no startable host receipt and --base-url is empty.", loadedSpec.Name, provisionFrom),
+				diag.WithHint("Pass --base-url <url> or provision from a snapshot with an active kb-create/v2 host receipt."))
+		}
+	}
+
+	opts.InstallRoot = specManaged.PlatformRoot
+	opts.BaseURL = specBaseURL
+	opts.ManagedBaseURL = specManagedBaseURL
+	opts.Env = specEnv
+	return executeLoadedSpec(ctx, loadedSpec, loadedSteps, stepsDir, vars, opts)
+}
+
 func executeLoadedSpec(ctx context.Context, loadedSpec *spec.JourneySpec, loadedSteps map[string]*spec.CompositeStepSpec, stepsDir string, vars map[string]any, opts specExecOptions) (*cases.RunResult, error) {
 	var hostStateDir string
+	gwClient := auth.NewGatewayClient(auth.GatewayConfig{
+		BaseURL: opts.BaseURL,
+		Env:     opts.Env,
+	})
+	authMgr := gwClient.NewManager()
 	adapter, err := newPrimitivesAdapter(primitivesAdapterConfig{
 		WorkspaceRoot: opts.WorkspaceRoot,
 		BaseURL:       opts.BaseURL,
 		InstallRoot:   opts.InstallRoot,
 		Env:           opts.Env,
+		Auth:          authMgr,
+		LoginDirect: func(loginCtx context.Context, origin, email, password string, role auth.Role, mode auth.Mode) (*auth.Session, error) {
+			return gwClient.LoginWithCredentials(loginCtx, origin, auth.Credentials{
+				Username: email,
+				Password: password,
+			}, role, mode)
+		},
 	})
 	if err != nil {
 		return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to initialize primitive runtime adapter.")
