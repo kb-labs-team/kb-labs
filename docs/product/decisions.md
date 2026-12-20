@@ -56,6 +56,21 @@ and the npm-only plugin default in
 while retaining explicit-source override rules and the separate-artifact
 boundary. Cases: S-010, S-011, S-012, S-047, S-268, S-342, S-348, S-350, S-375.
 
+## 2026-12-19
+
+### Built-in MCP connects by confirmation; worktrees omit project MCP
+
+Studio Agent settings → MCP servers adds 1-click *Connect built-in KB Labs MCP*
+(pre-filling the local `kb-labs` Streamable HTTP endpoint and requiring explicit
+user confirmation per S-374.4, never auto-connecting or auto-saving silently)
+and *Copy MCP config* for external clients (with a JSON fallback when clipboard
+access is unavailable, without secret values). Isolated git worktree runs
+intentionally omit project MCP
+(`plugins/agents/src/rest/handlers/run-handler.ts:279-281`) because project
+MCP processes can act on the project checkout; project-checkout chats exercise
+built-in MCP tools while worktree chats verify isolated edits and approvals.
+Cases: S-045, S-364, S-369, S-374.4, S-374.9.
+
 ## 2026-12-17
 
 ### MCP activity shows the operation and server

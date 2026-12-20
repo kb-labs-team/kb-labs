@@ -4,7 +4,33 @@ import {
   UISegmented, UIForm, UIFormItem, UIList, UIListItem, UIListItemMeta, UIEmptyState,
   UISpin, UIAlert, UIAccordion, UIModal, UICard, UIStack, UIFlex, UITitle, useData, useMutateData,
 } from '@kb-labs/sdk/studio';
-import type { McpServerConfig, McpDiscovery, McpProposal } from '../../contracts/index.js';
+import type { BuiltinMcpEndpoint, McpServerConfig, McpDiscovery, McpProposal } from '../../contracts/index.js';
+
+export function builtinMcpServerDraft(builtin: BuiltinMcpEndpoint): McpServerConfig {
+  return {
+    id: builtin.id,
+    name: builtin.name,
+    transport: builtin.transport,
+    url: builtin.url,
+    enabled: true,
+    allowedTools: [],
+  };
+}
+
+export function builtinMcpClientConfigJson(builtin: BuiltinMcpEndpoint): string {
+  return JSON.stringify(
+    { mcpServers: { [builtin.id]: { type: builtin.transport, url: builtin.url } } },
+    null,
+    2,
+  );
+}
+
+export function canConnectBuiltinMcp(
+  builtin: BuiltinMcpEndpoint | undefined,
+  servers: McpServerConfig[] | undefined,
+): boolean {
+  return Boolean(builtin && !servers?.some(server => server.id === 'kb-labs' && server.enabled));
+}
 
 const base = '/v1/plugins/agents/settings';
 function errorText(error: unknown) { return error instanceof Error ? error.message : 'Request failed'; }
@@ -75,7 +101,7 @@ const emptyServer = (): McpServerConfig => ({
 });
 
 export function McpSettings() {
-  const servers = useData<{ servers: McpServerConfig[] }>(base + '/mcp/servers', { retry: false });
+  const servers = useData<{ servers: McpServerConfig[]; builtin?: BuiltinMcpEndpoint }>(base + '/mcp/servers', { retry: false });
   const save = useMutateData<{ config: McpServerConfig }>(base + '/mcp/servers', 'PUT');
   const remove = useMutateData<{ id: string }>(input => base + '/mcp/servers/' + encodeURIComponent(input.id), { method: 'DELETE', mapBody: () => undefined });
   const test = useMutateData<{ config: McpServerConfig }, { discovery: McpDiscovery }>(base + '/mcp/test');
@@ -90,13 +116,40 @@ export function McpSettings() {
   const [confirmation, setConfirmation] = useState<'connect' | 'enable' | 'remove' | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [manualCopyConfig, setManualCopyConfig] = useState('');
   const revision = useRef(0);
+  const builtin = servers.data?.builtin;
+  const showConnectBuiltin = canConnectBuiltinMcp(builtin, servers.data?.servers);
 
   function clearDiscovery() { revision.current++; setDiscovery(null); setToolFilter(''); setToolPage(0); setNotice(''); }
   function edit(config: McpServerConfig) {
     setEditing({ ...config, allowedTools: [...config.allowedTools] }); setArgs((config.args ?? []).join('\n'));
     setRefs(JSON.stringify(config.transport === 'stdio' ? config.envRefs ?? {} : config.headerRefs ?? {}));
     setJson(JSON.stringify(config, null, 2)); setMode('form'); clearDiscovery(); setConfirmation(null); setError('');
+    setManualCopyConfig('');
+  }
+  function connectBuiltin() {
+    if (!builtin) { return; }
+    edit(builtinMcpServerDraft(builtin));
+    // S-374.4: activating an MCP server always requires explicit human confirmation.
+    setConfirmation('enable');
+  }
+  async function copyBuiltinConfig() {
+    if (!builtin) { return; }
+    const text = builtinMcpClientConfigJson(builtin);
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(text);
+      setError('');
+      setManualCopyConfig('');
+      setNotice('MCP configuration copied');
+    } catch {
+      setNotice('');
+      setError('Clipboard unavailable. Copy the MCP configuration manually below.');
+      setManualCopyConfig(text);
+    }
   }
   function update(patch: Partial<McpServerConfig>) {
     setEditing(previous => previous ? { ...previous, ...patch } : null);
@@ -177,7 +230,11 @@ export function McpSettings() {
   return <UIStack spacing={4}>
     <UIFlex justify="between" align="center" wrap="wrap" gap={2}>
       <UITitle level={4}>MCP servers</UITitle>
-      {!editing && <UIButton onClick={() => edit(emptyServer())}>Add server</UIButton>}
+      {!editing && <UIFlex wrap="wrap" gap={2}>
+        {showConnectBuiltin && <UIButton variant="primary" onClick={connectBuiltin}>Connect built-in KB Labs MCP</UIButton>}
+        {builtin && <UIButton onClick={() => void copyBuiltinConfig()}>Copy MCP config</UIButton>}
+        <UIButton onClick={() => edit(emptyServer())}>Add server</UIButton>
+      </UIFlex>}
     </UIFlex>
     {servers.isLoading && <UISpin />}
     {servers.isError && <UIAlert variant="error" message={errorText(servers.error)} action={<UIButton onClick={() => void servers.refetch()}>Retry</UIButton>} />}
@@ -245,6 +302,7 @@ export function McpSettings() {
       <UITypographyText>{confirmation === 'connect' ? 'Connecting may start a new process or contact a remote server.' : confirmation === 'enable' ? 'Enable this server for agent use?' : 'Remove this server?'}</UITypographyText>
     </UIModal>
     {error && <UIAlert variant="error" message={error} />}
+    {manualCopyConfig && <UIInputTextArea aria-label="Manual MCP configuration JSON" readOnly value={manualCopyConfig} rows={8} />}
     {notice && <UIAlert variant="success" message={notice} />}
   </UIStack>;
 }

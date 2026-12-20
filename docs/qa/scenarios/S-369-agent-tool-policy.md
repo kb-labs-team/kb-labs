@@ -5,7 +5,7 @@ persona: solo-developer
 area: agents
 priority: P1
 status: active
-release: false
+release: true
 modes: [local, secured]
 surfaces: [cli, studio, api]
 ---
@@ -37,3 +37,7 @@ Select Agents with a deterministic test provider and harmless tools representing
 | S-369.13 | In Ask mode, request a shell command and inspect the composer in light, dark and narrow layouts. | A single rounded approval surface shows a shield, “Allow this command?”, the command in monospace, a nonroot working directory when relevant, and decision controls. Waiting for approval remains visible until a decision is sent. Legacy requests remain readable. |
 | S-369.14 | Open the Studio notification bell with a pending tool request. Follow the request to its chat. Reopen the same request from Activity after it is answered or expires, then try a reference without permission. | The bell and Activity details open the originating chat in the selected project through an authorized reference. The chat retains the operation history. Activity uses a readable shell approval prompt without internal tool IDs, command arguments, or operation digests. Unavailable references keep the user in Activity. |
 | S-369.15 | Submit an approval or denial while the response is delayed. Fail the response and retry while the request remains valid. Repeat with another pending request. | The submitted approval disappears immediately. A failed submission restores the request with a safe retry message and preserves the remembered choice. Other pending requests remain usable. Duplicate submissions are prevented. |
+
+## Release 1 scope
+
+Part of Release 1 **WOW-4** and the **Foreign-Repo Smoke Gate** (see [stable-release-plan.md](../../product/stable-release-plan.md)): verified on a plain TS/JS Git repository without `devkit.yaml` or `.kb/`. Isolated git worktree chats exercise edits, `Ask` approvals, clean base branch, and visible diff; per the security boundary in `plugins/agents/src/rest/handlers/run-handler.ts:279-281`, isolated worktree runs intentionally omit project MCP. Built-in project MCP tool calls run in project-checkout chats (**WOW-2**).

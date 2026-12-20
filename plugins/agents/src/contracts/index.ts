@@ -75,6 +75,6 @@ export type {
 
 export type * from './spawn.js';
 
-export type { McpServerConfig, McpOperation, McpProposal, McpDiscovery } from './project-mcp.js';
+export type { BuiltinMcpEndpoint, McpServerConfig, McpOperation, McpProposal, McpDiscovery } from './project-mcp.js';
 
 export type { ProjectSkill, InstructionFile, EffectiveInstructions } from './project-settings.js';

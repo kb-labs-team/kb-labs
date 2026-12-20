@@ -60,7 +60,12 @@ export const effectiveInstructionHandler = defineHandler({
   },
 });
 export const mcpServersHandler = defineHandler({
-  async execute(ctx: PluginContextV3) { return { servers: await new ProjectMcpService(ctx.cwd).list() }; },
+  async execute(ctx: PluginContextV3) {
+    const service = new ProjectMcpService(ctx.cwd);
+    const servers = await service.list();
+    const builtin = service.builtinEndpoint();
+    return builtin ? { servers, builtin } : { servers };
+  },
 });
 export const saveMcpServerHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {

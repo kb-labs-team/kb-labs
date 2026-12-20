@@ -183,15 +183,15 @@ describe('publishPackagesProgrammatic — .npmrc registry auth', () => {
     vi.unstubAllEnvs();
   });
 
-  it('defaults to the KB Labs registry when no registry is passed', async () => {
+  it('defaults to the public npm registry when no registry is passed', async () => {
     await publishPackagesProgrammatic({
       packages: [{ name: '@kb-labs/fixture', version: '1.0.0', path: pkgDir }],
       token: 'npm-token',
     });
 
     expect(capturedNpmrc).toHaveLength(1);
-    expect(capturedArgs[0]).toContain('--registry=https://npm.kblabs.ru');
-    expect(capturedEnv[0]?.['npm_config_//npm.kblabs.ru/:_authToken']).toBe('npm-token');
+    expect(capturedArgs[0]).toContain('--registry=https://registry.npmjs.org');
+    expect(capturedEnv[0]?.['npm_config_//registry.npmjs.org/:_authToken']).toBe('npm-token');
   });
 });
 
@@ -219,7 +219,7 @@ describe('publishPackagesProgrammatic — tarballPath (release artifact publish)
     });
 
     expect(capturedArgs).toHaveLength(1);
-    expect(capturedArgs[0]).toEqual(['publish', '--no-update-notifier', tarballPath, '--ignore-scripts', '--registry=https://npm.kblabs.ru']);
+    expect(capturedArgs[0]).toEqual(['publish', '--no-update-notifier', tarballPath, '--ignore-scripts', '--registry=https://registry.npmjs.org']);
     expect(capturedShell).toEqual([false]);
   });
 
@@ -234,7 +234,7 @@ describe('publishPackagesProgrammatic — tarballPath (release artifact publish)
     });
 
     expect(capturedShell).toEqual([false]);
-    expect(capturedArgs[0]).toEqual(['publish', '--no-update-notifier', maliciousTarball, '--ignore-scripts', '--registry=https://npm.kblabs.ru']);
+    expect(capturedArgs[0]).toEqual(['publish', '--no-update-notifier', maliciousTarball, '--ignore-scripts', '--registry=https://registry.npmjs.org']);
     expect(result.results[0]?.success).toBe(true);
     expect(JSON.stringify(result)).not.toContain(sentinel);
     expect(capturedNpmrc.join('\n')).not.toContain(sentinel);

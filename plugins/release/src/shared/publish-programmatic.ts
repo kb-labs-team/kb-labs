@@ -98,7 +98,7 @@ const RETRYABLE_PATTERNS = [
   'read ECONNRESET',
 ];
 
-const DEFAULT_PUBLISH_REGISTRY = 'https://npm.kblabs.ru';
+const DEFAULT_PUBLISH_REGISTRY = 'https://registry.npmjs.org';
 
 /** "Already published" — treat as success so re-runs are idempotent. */
 const ALREADY_PUBLISHED_PATTERNS = [

@@ -5,7 +5,7 @@ persona: solo-developer
 area: mind
 priority: P1
 status: active
-release: false
+release: true
 modes: [local, secured]
 surfaces: [cli]
 ---
@@ -33,4 +33,6 @@ A developer uses the marketplace-installed Mind plugin to index a project and re
 The optional Qdrant failure behavior previously recorded as S-016.7 is covered by
 [S-211.1](S-211-optional-adapter-failure-visibility.md#steps).
 
-Mind is an optional marketplace plugin outside the platform core release contour.
+## Release 1 scope
+
+Part of Release 1 **WOW-3** and the **Foreign-Repo Smoke Gate** (see [stable-release-plan.md](../../product/stable-release-plan.md)): `@kb-labs/mind` is one of the five official Release 1 Marketplace plugins installed via Marketplace (never bundled into the sealed platform binary). Release 1 runs Mind on the built-in SQLite vector store without Docker or Qdrant on a plain TS/JS Git repository without `devkit.yaml` or `.kb/`. Two-project index isolation is covered by [S-199](S-199-mind-mcp-and-plugins-across-projects.md).

@@ -27,7 +27,7 @@ export type VersionBump = 'patch' | 'minor' | 'major' | 'auto' | 'none';
  * Release track. Orthogonal to VersionBump — bump decides how much to
  * increment, channel decides which track a release ships on.
  * - 'stable': normal versioned release, committed to git, publishes to
- *   `config.registry` (defaults to the KB Labs registry).
+ *   `config.registry` (defaults to 'https://registry.npmjs.org').
  * - 'canary': prerelease published to the configured registry under a dist-tag,
  *   with an in-memory `-canary.<shortsha>` version that is never committed
  *   to package.json/git.
@@ -319,7 +319,7 @@ export interface PackagesFilter {
 }
 
 export interface ReleaseConfig {
-  /** Registry for stable publishing and promotion. Default: 'https://npm.kblabs.ru'. */
+  /** Registry for stable publishing and promotion. Default: 'https://registry.npmjs.org'. */
   registry?: string;
   strategy?: 'semver';
   bump?: VersionBump;
@@ -342,7 +342,7 @@ export interface ReleaseConfig {
     stableTag?: string;
     /**
      * Registry used for canary publishes. Stable publishes and promotion use
-     * `registry`. Default: 'https://npm.kblabs.ru'.
+     * `registry`. Default: 'https://registry.npmjs.org'.
      */
     npmRegistry?: string;
     /** Timeout (ms) for registry-verification HTTP calls before promoting a stable release. Default: 30000. */

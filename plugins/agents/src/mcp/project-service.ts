@@ -3,10 +3,10 @@ import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { deriveProjectId, getHostServiceAddress, resolveRuntimeStatePath } from '@kb-labs/sdk';
 import { z } from 'zod';
-import type { McpServerConfig, McpOperation, McpProposal, McpDiscovery } from '../contracts/project-mcp.js';
-export type { McpServerConfig, McpOperation, McpProposal, McpDiscovery } from '../contracts/project-mcp.js';
+import type { BuiltinMcpEndpoint, McpServerConfig, McpOperation, McpProposal, McpDiscovery } from '../contracts/project-mcp.js';
+export type { BuiltinMcpEndpoint, McpServerConfig, McpOperation, McpProposal, McpDiscovery } from '../contracts/project-mcp.js';
 import { MCPToolPack } from './client/mcp-tool-pack.js';
-import { isConnectionRefused, resolveBuiltinMcpEndpoint } from './builtin-endpoint.js';
+import { buildBuiltinMcpEndpoint, isConnectionRefused, resolveBuiltinMcpEndpoint } from './builtin-endpoint.js';
 
 const reference = z.string().regex(/^\$\{KB_MCP_[A-Z0-9_]+\}$/);
 const refs = z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/), reference);
@@ -86,6 +86,13 @@ export class ProjectMcpService {
     return operation;
   }
   async list(): Promise<McpServerConfig[]> { await writes.get(this.file); return (await this.read()).servers; }
+  builtinEndpoint(): BuiltinMcpEndpoint | undefined {
+    try {
+      return buildBuiltinMcpEndpoint(deriveProjectId(realpathSync(this.root)), getHostServiceAddress('gateway'));
+    } catch {
+      return undefined;
+    }
+  }
   async proposals(): Promise<McpProposal[]> { await writes.get(this.file); return (await this.read()).proposals; }
   propose(operation: McpOperation, serverId: string, config?: McpServerConfig, sessionId?: string): Promise<McpProposal> {
     if (!['add', 'update', 'remove'].includes(operation)) { return Promise.reject(new Error('Invalid operation')); }

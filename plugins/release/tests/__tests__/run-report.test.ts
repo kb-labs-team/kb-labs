@@ -51,11 +51,13 @@ describe('classifyFailure', () => {
     expect(v.rule).toBe('workspace-protocol');
   });
 
-  it('missing declared entry -> package-content, names the entry', () => {
+  it('missing declared entry -> package-content, names the entry with a universal build hint', () => {
     const v = classifyFailure({ stderr: "ERROR: declared entry './dist/index.js' missing from packed tarball" });
     expect(v.classification).toBe('package-content');
     expect(v.rule).toBe('missing-export');
     expect(v.rootCause).toContain('./dist/index.js');
+    expect(v.hint).not.toContain('kb-devkit');
+    expect(v.hint).toMatch(/npm run build|build script/i);
   });
 
   it('unreachable staging registry -> environment with REGISTRY_UNREACHABLE and a start command', () => {

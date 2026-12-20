@@ -71,7 +71,7 @@ export interface PreflightOptions {
   /** Explicit staging registry URL; otherwise derived from netOffset. */
   stagingRegistry?: string;
   netOffset?: number;
-  /** Real npm registry to probe. Default https://npm.kblabs.ru. */
+  /** Real npm registry to probe. Default https://registry.npmjs.org. */
   npmRegistry?: string;
   flow?: string;
   /** Lazily loads baseline info; omitted -> baseline check is skipped. */
@@ -90,7 +90,7 @@ const PROBE_FAILURE_CODE = {
   'github-auth': { code: 'KB_RELEASE_TOKEN_MISSING' },
   'baseline-drift': { code: 'KB_RELEASE_BASELINE_DRIFT' },
 } as const satisfies Record<PreflightCheckId, { code: ReleaseErrorCode }>;
-const DEFAULT_NPM_REGISTRY = 'https://npm.kblabs.ru';
+const DEFAULT_NPM_REGISTRY = 'https://registry.npmjs.org';
 
 export function resolveStagingRegistry(opts: Pick<PreflightOptions, 'stagingRegistry' | 'netOffset' | 'env'>): string {
   const explicit = opts.stagingRegistry ?? opts.env.KB_RELEASE_STAGING_REGISTRY;

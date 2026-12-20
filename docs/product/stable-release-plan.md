@@ -24,18 +24,21 @@ remaining work and does not replace the cases or their run evidence.
   missing candidate identity, or a candidate mismatch fails closed. S-348.4's
   PASS is valid only when all eight component selections pass on that OS.
 
-- The preliminary first-candidate package scope is the standalone Marketplace
-  adapter package closure declared by
-  `tools/kb-create/config/platform-release.jsonc` and adapter manifests:
-  `@kb-labs/adapters-fs`, `@kb-labs/adapters-sqlite` (including `kv` and
-  `vector-store`), `@kb-labs/adapters-analytics-sqlite`,
+- The sealed platform candidate contains the platform core, services, binaries,
+  and shared runtime packages required by those platform packages. It does not
+  contain Marketplace adapter or plugin package roots, or extension-only
+  packages, preserving the
+  [2026-12-13 separate-artifact boundary](decisions.md#marketplace-defaults-are-separate-release-artifacts).
+  Standard adapter defaults — `@kb-labs/adapters-fs`, `@kb-labs/adapters-sqlite`
+  (including `kv` and `vector-store`), `@kb-labs/adapters-analytics-sqlite`,
   `@kb-labs/adapters-state-broker`, `@kb-labs/adapters-eventbus-cache`,
   `@kb-labs/adapters-pino`, `@kb-labs/adapters-log-ringbuffer`,
-  `@kb-labs/adapters-log-document`,
-  `@kb-labs/adapters-service-transport-http`, and
-  `@kb-labs/adapters-openai` (including embeddings). This is a scope baseline,
-  not a published or verified package set; exact versions and the sealed index
-  identity must come from the same candidate used for the installed journeys.
+  `@kb-labs/adapters-log-document`, `@kb-labs/adapters-service-transport-http`,
+  and `@kb-labs/adapters-openai` (including embeddings) — and selectable
+  official plugins are separate Marketplace artifacts resolved at install time
+  with recorded source, resolved version, and integrity provenance. Exact
+  versions and the sealed index identity must come from the same candidate used
+  for the installed journeys.
 - **Distribution split (2026-12-20 decision):**
   - Platform packages and adapters default to `https://registry.npmjs.org`
     (internal canary, RC, and mirror runs override explicitly, e.g.
@@ -63,6 +66,49 @@ remaining work and does not replace the cases or their run evidence.
 - Run the repository release checks and clean-machine installation against the
   same candidate. A stable tag and publication are release operations and need
   explicit owner authorization after the candidate has passed verification.
+
+## WOW-1…WOW-5 scope
+
+Release 1 expands the release gate to five end-to-end developer journeys
+backed by eight promoted cases (`S-015`, `S-016`, `S-123`, `S-336`, `S-369`,
+`S-374`, `S-199`, `S-322`) alongside the existing release cases. Each promoted
+case must be marked `release: true`, reach `status: active`, and pass on the
+installed candidate on both macOS and Linux.
+
+| Journey | Cases | Scope and key invariants |
+|---|---|---|
+| **WOW-1** — 2 minutes to live Studio on a foreign repo | [S-348](../qa/scenarios/S-348-local-install-and-component-selection.md), [S-349](../qa/scenarios/S-349-local-install-diagnostics.md), [S-336](../qa/scenarios/S-336-studio-create-project-from-empty-state.md), [S-196](../qa/scenarios/S-196-multiple-projects-current-context.md) | Default local profile without `OPENAI_API_KEY` or manual setup; Studio connects an existing TS/JS Git repo without modifying it (no `.kb/` created); second project switching. |
+| **WOW-2** — 1 plugin → auto-MCP for built-in agent and external clients | [S-045](../qa/scenarios/S-045-project-mcp-tools.md), [S-350](../qa/scenarios/S-350-local-commit-plugin-first-use.md), [S-199](../qa/scenarios/S-199-mind-mcp-and-plugins-across-projects.md), [S-374](../qa/scenarios/S-374-agent-project-settings.md) (`S-374.4`, `S-374.8`, `S-374.9`) | Install all 5 official plugins via Marketplace; external Streamable HTTP client lists and calls tools from all 5 plugins plus `workflow__workflow_run` and `kb-labs__mcp_diagnostics`; Studio provides *Connect built-in KB Labs MCP* (explicit confirmation per `S-374.4`, never silent auto-start) and *Copy MCP config*; built-in agent uses project MCP in a **project-checkout chat** (not in an isolated worktree); catalog isolation across two projects. |
+| **WOW-3** — Local Mind RAG + AI Code Review without Docker or Qdrant | [S-016](../qa/scenarios/S-016-mind-rag-search.md), [S-015](../qa/scenarios/S-015-ai-code-review.md), [S-199](../qa/scenarios/S-199-mind-mcp-and-plugins-across-projects.md) | SQLite vector store index update/status/search/ask; heuristic review and typed missing-credential error for LLM mode; MCP invocation; strict index and result isolation between Project A and Project B. |
+| **WOW-4** — Controlled agent + MCP manager in Studio | [S-364](../qa/scenarios/S-364-studio-agent-chats.md), [S-369](../qa/scenarios/S-369-agent-tool-policy.md), [S-374](../qa/scenarios/S-374-agent-project-settings.md) | Isolated **worktree chat** for edits (streaming, `Correct`/`Queue`, `Ask` approval and saved routine project command; project MCP intentionally omitted per `plugins/agents/src/rest/handlers/run-handler.ts:279-281`), primary branch clean with diff visible; Agent settings for Skills (`$`), MCP servers (>32 tools with token estimate, allowlist, bounded search/call, explicit confirm for agent proposals), and `AGENTS.md` instructions. |
+| **WOW-5** — Commit + Release Manager + Workflow with Human Approval | [S-123](../qa/scenarios/S-123-studio-commit-plugin-page.md), [S-322](../qa/scenarios/S-322-plugin-workflow-templates.md), [S-351](../qa/scenarios/S-351-local-workflow-inputs.md), [S-354](../qa/scenarios/S-354-activity-center.md), [S-355](../qa/scenarios/S-355-activity-interactions.md), [S-361](../qa/scenarios/S-361-workflow-activity.md), [S-270](../qa/scenarios/S-270-platform-plugin-workflow-logs.md), [S-347](../qa/scenarios/S-347-basic-local-analytics.md) | Commit plan UI in `/p/commit`; plugin workflow template discovery in `/p/release` (`dry-run`, `hotfix`, `full-release`); `dry-run` on a plain TS/JS package without `scope: platform`, `pnpm kb`, or `kb-devkit`; `builtin:approval` pause and single decision across surfaces in Activity Center; redacted logs by execution/correlation ID; basic analytics. |
+
+## Foreign-Repo Smoke Gate
+
+Before Release 1 promotion, run one mandatory end-to-end smoke gate on both
+**macOS and Linux** against the **same full source commit and SHA-256 of the
+sealed release index**. Missing OS evidence, missing candidate identity, or any
+commit/SHA-256 mismatch fails closed.
+
+- **Fixture requirements:** a plain TS/JS Git repository with `package.json`,
+  no `devkit.yaml`, no `.kb/`, no `pnpm kb` scripts, and no `OPENAI_API_KEY`.
+- **Required flow:**
+  1. **WOW-1:** clean install → open Studio in local mode → connect the
+     foreign repo without creating `.kb/` → switch across two projects.
+  2. **Plugin install:** install `@kb-labs/agents`, `@kb-labs/mind`,
+     `@kb-labs/review`, `@kb-labs/commit`, and `@kb-labs/release` via
+     Marketplace (`MarketplaceInstallSpecs`).
+  3. **WOW-2:** external MCP `tools/list` and `tools/call` across all 5 plugins;
+     explicit-confirm *Connect built-in KB Labs MCP* and *Copy MCP config*;
+     project-checkout agent calls a project MCP tool; two-project isolation.
+  4. **WOW-3:** `mind` SQLite RAG + `review` heuristic/missing-key error +
+     two-project isolation.
+  5. **WOW-4:** isolated worktree chat (`Ask` approval, clean base branch,
+     diff visible, no project MCP) + Agent settings (Skills, MCP >32 tools,
+     `AGENTS.md`).
+  6. **WOW-5:** `/p/commit` plan UI + `/p/release` template discovery and
+     foreign-repo `dry-run` + Activity Center approval + redacted logs and
+     basic analytics.
 
 ## Work in priority order
 

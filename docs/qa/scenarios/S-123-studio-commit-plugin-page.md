@@ -5,7 +5,7 @@ persona: solo-developer
 area: studio
 priority: P1
 status: active
-release: false
+release: true
 modes: [local, secured]
 surfaces: [studio]
 ---
@@ -29,3 +29,7 @@ After choosing to install the Commit plugin into a project, use its Studio contr
 | S-123.4 | With no LLM adapter bound, return to Commit Plan and choose `Generate plan` | The real Commit API returns the typed `LLM adapter required` error; Studio shows its `kb adapter bind` hint and does not generate a plan. |
 | S-123.5 | Bind the deterministic test LLM adapter using the normal adapter configuration, then choose `Generate plan` | A generated plan lists conventional commit message(s) and the changed files assigned to each; the page does not create a Git commit until the user chooses Apply. |
 | S-123.6 | From the project root run `kb marketplace uninstall @kb-labs/commit`, then reload Studio | The Commit package files and lock entry are removed; the Commit navigation item and `/p/commit` contribution are absent for that project. |
+
+## Release 1 scope
+
+Part of Release 1 **WOW-5** and the **Foreign-Repo Smoke Gate** (see [stable-release-plan.md](../../product/stable-release-plan.md)): `@kb-labs/commit` is one of the five official Release 1 Marketplace plugins installed via Marketplace and verified on a plain TS/JS Git repository without `devkit.yaml` or `.kb/`.

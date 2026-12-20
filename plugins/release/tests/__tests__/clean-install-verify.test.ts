@@ -51,12 +51,12 @@ beforeEach(() => {
 
 describe('verifyCleanInstall', () => {
   // case: S-375.6
-  it('resolves external package dependencies through the KB Labs registry by default', async () => {
+  it('resolves external package dependencies through the public npm registry by default', async () => {
     const result = await verifyCleanInstall('/tmp/pkg.tgz', '@kb-labs/sdk');
 
     expect(result.ok).toBe(true);
     expect(mockArboristCtor).toHaveBeenCalledWith(
-      expect.objectContaining({ registry: 'https://npm.kblabs.ru' }),
+      expect.objectContaining({ registry: 'https://registry.npmjs.org' }),
     );
   });
 
@@ -127,14 +127,14 @@ describe('verifyCleanInstall', () => {
     );
   });
 
-  it('uses the KB Labs registry by default for the pnpm path', async () => {
+  it('uses the public npm registry by default for the pnpm path', async () => {
     const fs = await import('node:fs');
     const result = await verifyCleanInstall('/tmp/pkg.tgz', '@kb-labs/sdk', [], 'pnpm');
 
     expect(result.ok).toBe(true);
     expect(vi.mocked(fs.writeFileSync)).toHaveBeenCalledWith(
       '/tmp/kb-clean-install-fake/.npmrc',
-      'registry=https://npm.kblabs.ru\n',
+      'registry=https://registry.npmjs.org\n',
     );
   });
 

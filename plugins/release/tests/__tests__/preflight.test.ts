@@ -151,7 +151,7 @@ describe('runReleasePreflight', () => {
 
   it('npm registry unreachable (HTTP 503) -> REGISTRY_UNREACHABLE with target=npm', async () => {
     const fetchFn: PreflightFetch = async (url) =>
-      url.startsWith('https://npm.kblabs.ru') ? { ok: false, status: 503 } : { ok: true, status: 200 };
+      url.startsWith('https://registry.npmjs.org') ? { ok: false, status: 503 } : { ok: true, status: 200 };
     const [f] = failed(await runReleasePreflight(opts({ fetch: fetchFn })));
     expect(f?.id).toBe('npm-registry');
     expect(f?.error?.details?.target).toBe('npm');

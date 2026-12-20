@@ -5,7 +5,7 @@ persona: solo-developer
 area: plugins
 priority: P1
 status: planned
-release: false
+release: true
 modes: [local, secured]
 surfaces: [cli, api, agent]
 ---
@@ -37,3 +37,7 @@ several repositories on one platform.
 - S-016 covers Mind index and search.
 - S-043 covers plugin installation isolation.
 - S-045 and S-140 cover project MCP discovery, calls, and errors.
+
+## Release 1 scope
+
+Part of Release 1 **WOW-2** (MCP catalog isolation across two projects), **WOW-3** (local SQLite Mind index isolation without Docker or Qdrant), and the **Foreign-Repo Smoke Gate** (see [stable-release-plan.md](../../product/stable-release-plan.md)), using the five official Release 1 Marketplace plugins (`@kb-labs/agents`, `@kb-labs/mind`, `@kb-labs/review`, `@kb-labs/commit`, `@kb-labs/release`). Remains `status: planned` until promoted after an installed journey PASS on macOS and Linux against the same candidate commit and sealed release index SHA-256.

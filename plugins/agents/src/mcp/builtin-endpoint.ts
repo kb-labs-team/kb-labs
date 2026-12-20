@@ -1,3 +1,27 @@
+import type { BuiltinMcpEndpoint } from '../contracts/project-mcp.js';
+
+/** Build the platform's secret-free project MCP endpoint metadata from project ID and gateway URL. */
+export function buildBuiltinMcpEndpoint(projectId: string, gatewayUrl: string): BuiltinMcpEndpoint | undefined {
+  if (!projectId) { return undefined; }
+  try {
+    const gateway = new URL(gatewayUrl);
+    if (!['http:', 'https:'].includes(gateway.protocol) ||
+        gateway.username || gateway.password || gateway.search || gateway.hash ||
+        gateway.pathname !== '/') {
+      return undefined;
+    }
+    const path = '/api/v1/projects/' + encodeURIComponent(projectId) + '/mcp';
+    return {
+      id: 'kb-labs',
+      name: 'KB Labs',
+      transport: 'http',
+      url: new URL(path, gateway).toString(),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 /** Recover the platform's own project MCP address after a stale loopback port fails. */
 export function resolveBuiltinMcpEndpoint(
   server: { id: string; url?: string; headerRefs?: Record<string, string>; envRefs?: Record<string, string> },
