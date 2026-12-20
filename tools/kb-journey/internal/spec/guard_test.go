@@ -167,7 +167,7 @@ scenarios:
 				}, nil
 			case "cli":
 				args, _ := input["args"].([]any)
-				if len(args) >= 2 && args[1] == "list" {
+				if len(args) >= 3 && args[0] == "marketplace" && args[1] == "plugins" && args[2] == "list" {
 					return map[string]any{"exitCode": 0, "stdout": `["@kb-labs/demo-plugin"]`}, nil
 				}
 				return map[string]any{"exitCode": 0, "stdout": "installed @kb-labs/demo-plugin"}, nil
