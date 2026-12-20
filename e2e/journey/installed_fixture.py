@@ -10,92 +10,22 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterator, Mapping, Optional
 
-from journey_resources import config_parser_source_path, workspace_resource
+from journey_resources import (
+    _identity_value,
+    _layout,
+    active_platform_root,
+    config_parser_source_path,
+    installed_path,
+    layout_relative,
+    layout_value,
+    workspace_resource,
+)
 
 if TYPE_CHECKING:
     from invocations import CompletedProcess
 
 
 PathTransform = Callable[[bytes], Optional[bytes]]
-
-
-def _layout() -> dict:
-    source = workspace_resource("tools", "kb-create", "v2", "contracts", "platform-layout.json")
-    value = json.loads(source.read_text(encoding="utf-8"))
-    if not isinstance(value, dict):
-        raise ValueError("platform layout contract is not an object")
-    return value
-
-
-def _path_slug(value: str) -> str:
-    return "_".join(part.strip(".").replace(".", "_") for part in Path(value).parts)
-
-
-def _layout_path_values() -> dict[str, str]:
-    contract = _layout()
-    paths = {
-        "currentLink": contract["currentLink"],
-        "generatedRuntimeConfig": contract["generatedRuntimeConfig"],
-        "versionRoots.path": contract["versionRoots"]["path"],
-        "sharedStateDirectory": contract["sharedStateDirectory"],
-        "kbHomeDirectory": contract["kbHomeDirectory"],
-        "installerStateDirectory": contract["installerStateDirectory"],
-        "hostStateDirectory": contract["hostStateDirectory"],
-        "hostLogFiles.residue": contract["hostLogFiles"]["residue"],
-        "hostLogFiles.structured": contract["hostLogFiles"]["structured"],
-        "ownershipRecord": contract["ownershipRecord"],
-        "ownershipRecordStagingPrefix": contract["ownershipRecordStagingPrefix"],
-        "platformDataRoot.platformPath": contract["platformDataRoot"]["platformPath"],
-        "platformDataRoot.statePath": contract["platformDataRoot"]["statePath"],
-        "packageManagerStateDirectories.installer.path":
-            contract["packageManagerStateDirectories"]["installer"]["path"],
-    }
-    for projection in contract["sharedRuntimePaths"]:
-        slug = _path_slug(projection["platformPath"])
-        for field in ("platformPath", "statePath"):
-            identity = f"sharedRuntimePaths.{slug}.{field}"
-            if identity in paths:
-                raise ValueError(f"platform layout has ambiguous path identity {identity!r}")
-            paths[identity] = projection[field]
-    for value in contract["runtimeStatePaths"]:
-        slug = _path_slug(value)
-        identity = f"runtimeStatePaths.{slug}"
-        if identity in paths:
-            raise ValueError(f"platform layout has ambiguous path identity {identity!r}")
-        paths[identity] = value
-    for entry in contract["versionStatePaths"]:
-        value = entry["path"]
-        if not isinstance(value, str) or not value:
-            raise ValueError("platform layout version-state path omits its path")
-        slug = _path_slug(value)
-        identity = f"versionStatePaths.{slug}"
-        if identity in paths:
-            raise ValueError(f"platform layout has ambiguous path identity {identity!r}")
-        paths[identity] = value
-    paths.update({f"installerRecords.{name}": value
-                  for name, value in contract["installerRecords"].items() if isinstance(value, str)})
-    return paths
-
-
-def _identity_value(identity: str) -> str:
-    try:
-        return _layout_path_values()[identity]
-    except KeyError as error:
-        raise ValueError(f"platform layout identity {identity!r} does not name a declared path") from error
-
-
-def layout_value(identity: str) -> str:
-    """Read one relative path value by its platform-layout.json identity."""
-    return _identity_value(identity)
-
-
-def layout_relative(identity: str, suffix: str) -> str:
-    """Resolve a child spelling beneath a layout-owned path identity."""
-    base = Path(_identity_value(identity))
-    child = Path(suffix)
-    if child.is_absolute() or ".." in child.parts:
-        raise ValueError(f"path suffix escapes layout identity {identity!r}")
-    return str(base / child)
 
 
 def saved_release_index(home: str | Path, environment: Mapping[str, str] | None = None) -> Path:
@@ -110,17 +40,6 @@ def unused_loopback_gateway_url() -> str:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return f"http://127.0.0.1:{probe.getsockname()[1]}"
-
-
-def installed_path(root: Path, identity: str, *suffix: str) -> Path:
-    """Resolve an installed path from a layout identity and optional children."""
-    path = Path(root) / _identity_value(identity)
-    for part in suffix:
-        child = Path(part)
-        if child.is_absolute() or ".." in child.parts:
-            raise ValueError(f"path suffix escapes layout identity {identity!r}")
-        path /= child
-    return path
 
 
 def preserved_user_state_files(root: Path) -> tuple[Path, ...]:
@@ -141,28 +60,6 @@ def preserved_user_state_files(root: Path) -> tuple[Path, ...]:
 def active_path(root: Path, identity: str, *suffix: str) -> Path:
     """Resolve a platform content path inside the product-selected version."""
     return installed_path(active_platform_root(root), identity, *suffix)
-
-
-def active_platform_root(root: Path) -> Path:
-    """Resolve the active product-created version from declared layout links."""
-    root = Path(root)
-    current = installed_path(root, "currentLink")
-    versions = installed_path(root, "versionRoots.path")
-    if not current.is_symlink():
-        if not root.exists() or (root.is_dir() and not any(root.iterdir())):
-            raise FileNotFoundError(f"no installed platform at {root}")
-        raise ValueError(f"unsupported platform layout at {root}: current is not a symlink")
-    target = current.readlink()
-    if target.is_absolute():
-        raise ValueError(f"unsupported platform layout at {root}: current link is not relative")
-    try:
-        active = current.resolve(strict=True)
-        active.relative_to(versions.resolve(strict=True))
-    except (OSError, ValueError) as error:
-        raise ValueError(f"unsupported platform layout at {root}: current does not select a complete version") from error
-    if not active.is_dir():
-        raise ValueError(f"unsupported platform layout at {root}: current does not select a directory")
-    return active
 
 
 def _mutate_existing_target(target: Path, transform: PathTransform, identity: str) -> Path:
