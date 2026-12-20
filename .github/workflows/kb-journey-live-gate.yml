@@ -33,6 +33,16 @@ on:
           - all
           - linux
           - macos
+      spec_path:
+        description: 'Optional single *.journey.yaml spec path to run instead of --shard (live mode)'
+        type: string
+        required: false
+        default: ''
+      scenario_filter:
+        description: 'Optional comma-separated scenario IDs to run with spec_path (live mode)'
+        type: string
+        required: false
+        default: ''
   workflow_call:
     inputs:
       mode:
@@ -60,6 +70,16 @@ on:
         type: string
         required: false
         default: all
+      spec_path:
+        description: 'Optional single *.journey.yaml spec path to run instead of --shard (live mode)'
+        type: string
+        required: false
+        default: ''
+      scenario_filter:
+        description: 'Optional comma-separated scenario IDs to run with spec_path (live mode)'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -168,6 +188,9 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: kb-journey-bins-linux
@@ -240,8 +263,75 @@ jobs:
             esac
           fi
 
+          SNAPSHOT_SRC="$CANDIDATE_ROOT"
+          INDEX_PATH="$CANDIDATE_ROOT/.journey/release/journey-candidate/release-index.json"
+          if [[ -f "$INDEX_PATH" ]]; then
+            INSTALLED_ROOT="$SNAP_WORK/installed"
+            mkdir -p "$INSTALLED_ROOT"
+            BIN_SERVER_PID=""
+            REG_SERVER_PID=""
+            REG_URL_FILE="$SNAP_WORK/candidate-registry.url"
+            cleanup_servers() {
+              if [[ -n "${REG_SERVER_PID:-}" ]] && kill -0 "$REG_SERVER_PID" 2>/dev/null; then
+                kill "$REG_SERVER_PID" 2>/dev/null || true
+                wait "$REG_SERVER_PID" 2>/dev/null || true
+              fi
+              if [[ -n "${BIN_SERVER_PID:-}" ]] && kill -0 "$BIN_SERVER_PID" 2>/dev/null; then
+                kill "$BIN_SERVER_PID" 2>/dev/null || true
+                wait "$BIN_SERVER_PID" 2>/dev/null || true
+              fi
+            }
+            trap cleanup_servers EXIT
+
+            BIN_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+            python3 -m http.server "$BIN_PORT" --bind 127.0.0.1 --directory "$CANDIDATE_ROOT/.journey/release" > "$SNAP_WORK/bin-server.log" 2>&1 &
+            BIN_SERVER_PID=$!
+
+            : > "$REG_URL_FILE"
+            node e2e/journey/candidate-package-registry.mjs \
+              "$CANDIDATE_ROOT/e2e/packages" \
+              "$CANDIDATE_ROOT/.journey/release/journey-candidate" \
+              0 \
+              "${UPSTREAM_NPM_REGISTRY:-https://registry.npmjs.org}" > "$REG_URL_FILE" 2> "$SNAP_WORK/reg-server.log" &
+            REG_SERVER_PID=$!
+
+            CANDIDATE_REGISTRY_URL=""
+            for _ in $(seq 1 50); do
+              if [[ -s "$REG_URL_FILE" ]]; then
+                CANDIDATE_REGISTRY_URL=$(head -n1 "$REG_URL_FILE" | tr -d '[:space:]')
+                break
+              fi
+              if ! kill -0 "$REG_SERVER_PID" 2>/dev/null; then
+                echo "::error::candidate-package-registry.mjs exited prematurely." >&2
+                cat "$SNAP_WORK/reg-server.log" >&2 || true
+                exit 1
+              fi
+              sleep 0.2
+            done
+            if [[ -z "$CANDIDATE_REGISTRY_URL" ]]; then
+              echo "::error::Timed out waiting for candidate-package-registry.mjs URL." >&2
+              cat "$SNAP_WORK/reg-server.log" >&2 || true
+              exit 1
+            fi
+
+            echo "Installing candidate bundle via kb-create (registry=${CANDIDATE_REGISTRY_URL}, binary-source=http://127.0.0.1:${BIN_PORT})"
+            "$BIN_DIR/kb-create" install --json \
+              --index "$INDEX_PATH" \
+              --platform-root "$INSTALLED_ROOT" \
+              --service-profile default \
+              --scenario explore \
+              --gateway-url "http://127.0.0.1:4000" \
+              --registry "$CANDIDATE_REGISTRY_URL" \
+              --binary-source "http://127.0.0.1:${BIN_PORT}"
+
+            test -f "$INSTALLED_ROOT/current/.kb/v2/receipt.json"
+            SNAPSHOT_SRC="$INSTALLED_ROOT"
+            cleanup_servers
+            trap - EXIT
+          fi
+
           "$BIN_DIR/kb-journey" snapshot create \
-            --from "$CANDIDATE_ROOT" \
+            --from "$SNAPSHOT_SRC" \
             --out "$SNAP_WORK/root" \
             --format cow \
             --json
@@ -273,6 +363,9 @@ jobs:
         shard: ${{ fromJSON(needs.prepare.outputs.linux_shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: kb-journey-bins-linux
@@ -290,6 +383,8 @@ jobs:
           GATE_MODE: ${{ needs.prepare.outputs.mode }}
           SHARD_OS: linux
           SHARD: ${{ matrix.shard }}
+          SPEC_PATH: ${{ inputs.spec_path }}
+          SCENARIO_FILTER: ${{ inputs.scenario_filter }}
           BIN_DIR: ${{ runner.temp }}/kb-journey-bins
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-archive/kb-journey-base-snapshot.tar
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
@@ -320,15 +415,30 @@ jobs:
           t2=$(now_ms)
           if [[ "$GATE_MODE" == "live" ]]; then
             report_mode="live-snapshot"
-            if ! "$BIN_DIR/kb-journey" run \
-              --provision-from "$SNAP_WORK/root" \
-              --workspace-root "$GITHUB_WORKSPACE" \
-              --shard "$SHARD" \
-              --shards-file tools/kb-journey/shards.yaml \
-              --steps-dir tools/kb-journey/steps \
-              --report-dir "$REPORT_DIR" \
-              --timing-out "$phase_timing" \
-              --json; then
+            run_args=(
+              run
+              --provision-from "$SNAP_WORK/root"
+              --workspace-root "$GITHUB_WORKSPACE"
+              --steps-dir tools/kb-journey/steps
+              --report-dir "$REPORT_DIR"
+              --timing-out "$phase_timing"
+              --json
+            )
+            if [[ -n "${SPEC_PATH:-}" ]]; then
+              run_args+=(--spec "$SPEC_PATH")
+              if [[ -n "${SCENARIO_FILTER:-}" ]]; then
+                IFS=',' read -r -a scenario_items <<< "$SCENARIO_FILTER"
+                for sc in "${scenario_items[@]}"; do
+                  sc_trimmed="${sc//[[:space:]]/}"
+                  if [[ -n "$sc_trimmed" ]]; then
+                    run_args+=(--scenario "$sc_trimmed")
+                  fi
+                done
+              fi
+            else
+              run_args+=(--shard "$SHARD" --shards-file tools/kb-journey/shards.yaml)
+            fi
+            if ! "$BIN_DIR/kb-journey" "${run_args[@]}"; then
               status="failure"
             fi
             if ! "$BIN_DIR/kb-journey" verify-evidence --report-dir "$REPORT_DIR"; then
@@ -413,6 +523,9 @@ jobs:
         shard: ${{ fromJSON(needs.prepare.outputs.macos_shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: kb-journey-bins-darwin
@@ -437,6 +550,8 @@ jobs:
           GATE_MODE: ${{ needs.prepare.outputs.mode }}
           SHARD_OS: macos
           SHARD: ${{ matrix.shard }}
+          SPEC_PATH: ${{ inputs.spec_path }}
+          SCENARIO_FILTER: ${{ inputs.scenario_filter }}
           BIN_DIR: ${{ runner.temp }}/kb-journey-bins
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-archive/kb-journey-base-snapshot.tar
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
@@ -468,15 +583,30 @@ jobs:
           t2=$(now_ms)
           if [[ "$GATE_MODE" == "live" ]]; then
             report_mode="live-snapshot"
-            if ! "$BIN_DIR/kb-journey" run \
-              --provision-from "$SNAP_WORK/root" \
-              --workspace-root "$GITHUB_WORKSPACE" \
-              --shard "$SHARD" \
-              --shards-file tools/kb-journey/shards.yaml \
-              --steps-dir tools/kb-journey/steps \
-              --report-dir "$REPORT_DIR" \
-              --timing-out "$phase_timing" \
-              --json; then
+            run_args=(
+              run
+              --provision-from "$SNAP_WORK/root"
+              --workspace-root "$GITHUB_WORKSPACE"
+              --steps-dir tools/kb-journey/steps
+              --report-dir "$REPORT_DIR"
+              --timing-out "$phase_timing"
+              --json
+            )
+            if [[ -n "${SPEC_PATH:-}" ]]; then
+              run_args+=(--spec "$SPEC_PATH")
+              if [[ -n "${SCENARIO_FILTER:-}" ]]; then
+                IFS=',' read -r -a scenario_items <<< "$SCENARIO_FILTER"
+                for sc in "${scenario_items[@]}"; do
+                  sc_trimmed="${sc//[[:space:]]/}"
+                  if [[ -n "$sc_trimmed" ]]; then
+                    run_args+=(--scenario "$sc_trimmed")
+                  fi
+                done
+              fi
+            else
+              run_args+=(--shard "$SHARD" --shards-file tools/kb-journey/shards.yaml)
+            fi
+            if ! "$BIN_DIR/kb-journey" "${run_args[@]}"; then
               status="failure"
             fi
             if ! "$BIN_DIR/kb-journey" verify-evidence --report-dir "$REPORT_DIR"; then
