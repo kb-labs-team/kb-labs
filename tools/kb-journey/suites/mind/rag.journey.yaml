@@ -1,0 +1,159 @@
+schema: kb.journey-spec/v1
+name: mind-rag
+description: Declarative Mind RAG search and ask journey (S-016) over a clean foreign Git repository using local SQLite defaults without Docker or Qdrant.
+cases:
+  - S-016.1
+  - S-016.2
+  - S-016.3
+  - S-016.4
+  - S-016.5
+  - S-016.6
+vars:
+  kbBin: kb
+  repoPath: mind-rag-repo
+  pluginRef: "@kb-labs/mind"
+scenarios:
+  - id: mind-index-and-search
+    name: Index project content, inspect status, and search with human and JSON output
+    cases:
+      - S-016.1
+      - S-016.2
+      - S-016.3
+      - S-016.4
+    steps:
+      - id: init-repo
+        name: Initialize clean foreign repository for Mind indexing
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# Mind RAG Test Repository\n"
+          commitMessage: "chore: initialize mind rag fixture repo"
+      - id: write-auth-fixture
+        name: Write authentication source fixture
+        fs:
+          action: write
+          path: "${{ vars.repoPath }}/src/auth.ts"
+          content: "export function verifyAuthenticationToken(token: string): boolean { return token.startsWith('kb_'); }\n"
+      - id: write-plugin-fixture
+        name: Write plugin system source fixture
+        fs:
+          action: write
+          path: "${{ vars.repoPath }}/src/plugins.ts"
+          content: "export const pluginSystemSummary = 'Plugins declare manifest commands, REST routes, and MCP tools.';\n"
+      - id: commit-fixtures
+        name: Commit source fixtures into repository
+        git:
+          action: commitAll
+          path: "${{ vars.repoPath }}"
+          message: "feat: add auth and plugin system fixtures"
+        expect:
+          exitCode: 0
+      - id: index-update
+        name: Update Mind index on the foreign repository
+        cases:
+          - S-016.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mind
+            - index
+            - update
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: status
+        name: Inspect Mind index status
+        cases:
+          - S-016.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mind
+            - status
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: search-text
+        name: Search Mind index in human-readable mode
+        cases:
+          - S-016.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mind
+            - search
+            - --text
+            - how does authentication work
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - src/auth.ts
+          noSecret: true
+      - id: search-json
+        name: Search Mind index in JSON mode
+        cases:
+          - S-016.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mind
+            - search
+            - --text
+            - how does authentication work
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - src/auth.ts
+          noSecret: true
+
+  - id: mind-ask-agent
+    name: Ask Mind in agent mode with structured answer and sources
+    cases:
+      - S-016.5
+    steps:
+      - id: ask-agent
+        name: Run kb mind ask in agent JSON mode
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mind
+            - ask
+            - --text
+            - explain the plugin system
+            - --agent
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - answer
+            - sources
+            - src/plugins.ts
+          noSecret: true
+
+  - id: mind-ask-missing-llm
+    name: Report typed missing LLM capability error with adapter bind hint
+    cases:
+      - S-016.6
+    steps:
+      - id: ask-without-llm
+        name: Run kb mind ask when no LLM adapter is bound
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mind
+            - ask
+            - --text
+            - explain the plugin system
+            - --agent
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          contains:
+            - llm
+            - kb adapter bind llm
+          noSecret: true
