@@ -21,6 +21,7 @@
 - Start the workspace development stand with `scripts/dev-stand.sh setup` (first run) or `scripts/dev-stand.sh start` (later runs); use `status` and `stop` to inspect/manage it. The stand uses `.kb/devservices.stand.yaml` and an isolated local state directory. Optional local release registry service uses `.kb/devservices.verdaccio.yaml`. Do not start the retired multiprocess dev configs. For other local service configurations, use `kb-dev`; its repository hook requires `--config <path>` and `--net-offset <N>` for `start`, `restart`, and `ensure`.
 - A bug fix needs a focused regression test when a practical test boundary exists. Do not add a test merely to satisfy a rule when the change is configuration or documentation only.
 - When choosing, diagnosing, or changing GitHub CI checks, follow [kb-labs-ci](.agents/skills/kb-labs-ci/SKILL.md).
+- Go process-group/session spawning (`Setpgid`/`Setsid`) and Job Object calls must go through `github.com/kb-labs/clikit/proc/child` (enforced by `tools/kb-devkit/internal/launchrail`).
 - Use the workspace CLI with `pnpm -s kb <command>`. The `kb` on PATH may target the installed platform. For JSON or pipelines, use `node ./cli/bin/dist/bin.js <command> --json` when built.
 - Development configuration lives in `.kb/kb.config.json`. Keep its selected runtime mode unless the task calls for changing it; the `kb-dev` hook requires `--config <path>` and `--net-offset <N>` for `start`, `restart`, and `ensure`.
 
@@ -31,6 +32,7 @@
 - Managed KB Labs skills under `.claude/skills/kb-labs-*/` must not be edited manually. Edit the canonical skill and run the sync command instead.
 - Other task-specific Claude guidance under `.claude/skills/` remains versioned with the repository; keep per-user Claude state outside this directory.
 - Documentation writing: follow `.agents/skills/docs-authoring/SKILL.md` for Markdown/MDX edits; use `.agents/skills/docs-source-sync/SKILL.md` for source maps and generated examples.
+- Journey specs, vertical shards, coverage audits, and `kb.qa-case-run/v3` evidence validation: follow [kb-labs-journey](.agents/skills/kb-labs-journey/SKILL.md).
 
 ## Claude Code guidance
 
