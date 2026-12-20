@@ -59,6 +59,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         if: steps.draft-route.outputs.docs_only != 'true'
+        env:
+          npm_config_ignore_scripts: 'true'
       - name: Check Single Version Policy (versions + format)
         if: steps.draft-route.outputs.docs_only != 'true'
         run: pnpm deps:lint
@@ -471,7 +473,7 @@ jobs:
       - name: Prepare pinned Corepack pnpm cache
         run: corepack pnpm --version
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: { go-version: '1.26.12' }
+        with: { go-version: '1.26.12', cache: false }
       - name: Resolve local CAS path without rebuilding
         id: cas
         uses: ./.github/actions/devkit-cas
@@ -626,7 +628,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -667,7 +669,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with: { node-version: 24, cache: pnpm }
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: { go-version: '1.26.12' }
+        with: { go-version: '1.26.12', cache: false }
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with: { name: go-tools, path: tools-bin/ }
       - name: Install Go tools and dependencies
@@ -776,6 +778,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
+          cache: false
       - name: Restore kb-devkit build cache
         id: cas
         uses: ./.github/actions/devkit-cas
@@ -947,7 +950,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Verify tested merge SHA
         env:
@@ -969,6 +972,7 @@ jobs:
         if: matrix.empty != true
         with:
           go-version: '1.26.12'
+          cache: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         if: matrix.empty != true
         with:
@@ -1036,7 +1040,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -1054,6 +1058,7 @@ jobs:
         if: matrix.empty != true
         with:
           go-version: '1.26.12'
+          cache: false
       - name: Restore kb-devkit build cache
         if: matrix.empty != true
         uses: ./.github/actions/devkit-cas
@@ -1142,6 +1147,9 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
+          cache-dependency-path: |
+            tools/kb-journey/go.sum
+            tools/kb-runner/go.sum
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools
@@ -1202,6 +1210,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
+          cache: false
       - name: Restore kb-devkit build cache
         uses: ./.github/actions/devkit-cas
         with:
@@ -1262,7 +1271,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Verify tested merge SHA
         env:
@@ -1277,6 +1286,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
+          cache: false
       - name: Restore kb-devkit build cache
         uses: ./.github/actions/devkit-cas
         with:
@@ -1583,6 +1593,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
+          cache-dependency-path: tools/kb-create/go.sum
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
