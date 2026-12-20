@@ -921,6 +921,13 @@ jobs:
         run: find . -path '*/node_modules' -prune -o -type d -name dist -prune -exec rm -rf {} +
       - name: Build (affected dependency closure)
         if: steps.warm-validate.outputs.valid != 'true'
+        env:
+          KB_DEVKIT_REMOTE_CACHE_ENDPOINT: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ENDPOINT }}
+          KB_DEVKIT_REMOTE_CACHE_BUCKET: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_BUCKET }}
+          KB_DEVKIT_REMOTE_CACHE_REGION: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_REGION }}
+          KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY }}
+          KB_DEVKIT_REMOTE_CACHE_SECRET_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_SECRET_KEY }}
+          KB_DEVKIT_REMOTE_CACHE_MODE: ${{ steps.cas.outputs.cache-mode != 'off' && 'ro' || 'off' }}
         # GitHub runners start with an empty .kb/devkit state. Without
         # --diff-only every package is classified as "dirty", defeating the
         # affected graph and rebuilding the full workspace on every PR.
@@ -1732,6 +1739,12 @@ jobs:
     if: contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [build]
     uses: ./.github/workflows/e2e-platform.yml
+    secrets:
+      KB_DEVKIT_REMOTE_CACHE_ENDPOINT: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ENDPOINT }}
+      KB_DEVKIT_REMOTE_CACHE_BUCKET: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_BUCKET }}
+      KB_DEVKIT_REMOTE_CACHE_REGION: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_REGION }}
+      KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY }}
+      KB_DEVKIT_REMOTE_CACHE_SECRET_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_SECRET_KEY }}
     permissions:
       # flaky-history (added in e2e-platform.yml) pushes to the ci-data
       # branch and needs write; a caller can't grant a reusable workflow

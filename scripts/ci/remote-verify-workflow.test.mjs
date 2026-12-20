@@ -330,6 +330,123 @@ test('CAS roles isolate the sole master writer from concurrent fast-lane jobs', 
   assert.match(guard.run, /Seed DevKit CAS from trusted master/);
 });
 
+test('remote CAS readers are single-producer, Tier-2 behind GitHub Actions CAS, strictly ro, and allow only the 5 secrets', () => {
+  const allowedRemoteSecrets = new Set([
+    'KB_DEVKIT_REMOTE_CACHE_ENDPOINT',
+    'KB_DEVKIT_REMOTE_CACHE_BUCKET',
+    'KB_DEVKIT_REMOTE_CACHE_REGION',
+    'KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY',
+    'KB_DEVKIT_REMOTE_CACHE_SECRET_KEY',
+  ]);
+  const expectedSecretExpr = (name) => `\${{ secrets.${name} }}`;
+
+  const workflowDir = path.join(root, '.github/workflows');
+  const actionDir = path.join(root, '.github/actions');
+  const files = [
+    ...readdirSync(workflowDir).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml')).map((f) => path.join('.github/workflows', f)),
+    ...readdirSync(actionDir).flatMap((d) => ['action.yml', 'action.yaml'].map((f) => path.join('.github/actions', d, f))),
+  ].filter((rel) => {
+    try { readFileSync(path.join(root, rel), 'utf8'); return true; } catch { return false; }
+  });
+
+  const rwLocations = [];
+  const readerLocations = [];
+  for (const rel of files) {
+    const raw = readFileSync(path.join(root, rel), 'utf8');
+    if (!raw.includes('KB_DEVKIT_REMOTE_CACHE_')) continue;
+    const doc = load(raw);
+    assert.doesNotMatch(raw, /secrets:\s*inherit/, `${rel} must not use secrets: inherit`);
+
+    // Every remote cache secret reference must be in the 5-secret allowlist.
+    for (const match of raw.matchAll(/secrets\.(KB_DEVKIT_REMOTE_CACHE_[A-Za-z0-9_]+)/g)) {
+      assert.ok(allowedRemoteSecrets.has(match[1]), `unexpected remote cache secret ${match[1]} in ${rel}`);
+    }
+    // Every workflow_call secrets declaration for remote cache must be optional and allowlisted.
+    const declaredSecrets = doc?.on?.workflow_call?.secrets;
+    if (declaredSecrets) {
+      for (const [name, spec] of Object.entries(declaredSecrets)) {
+        if (name.startsWith('KB_DEVKIT_REMOTE_CACHE_')) {
+          assert.ok(allowedRemoteSecrets.has(name), `unexpected declared secret ${name} in ${rel}`);
+          assert.equal(spec?.required, false, `remote cache secret ${name} in ${rel} must be optional`);
+        }
+      }
+    }
+
+    for (const [jobId, job] of Object.entries(doc?.jobs ?? {})) {
+      const hasRemoteInJob = JSON.stringify(job).includes('KB_DEVKIT_REMOTE_CACHE_');
+      if (hasRemoteInJob) {
+        assert.equal(job.strategy?.matrix, undefined, `${rel}#${jobId} is a matrix/shard job and must not reference KB_DEVKIT_REMOTE_CACHE_*`);
+      }
+
+      const casStep = (job.steps ?? []).find((s) => s.uses === './.github/actions/devkit-cas');
+      for (const step of job.steps ?? []) {
+        const mode = step.env?.KB_DEVKIT_REMOTE_CACHE_MODE;
+        if (mode === undefined) continue;
+        const loc = `${rel}#${jobId}/${step.name ?? step.id ?? 'step'}`;
+        if (mode === 'rw') {
+          rwLocations.push(loc);
+          assert.equal(job.if, "github.ref == 'refs/heads/master'", `${loc} rw writer must be master-only`);
+        } else {
+          assert.ok(casStep?.id, `${loc} must have a preceding Tier-1 devkit-cas step with an id`);
+          assert.ok((job.steps ?? []).indexOf(casStep) < (job.steps ?? []).indexOf(step), `${loc} must run after Tier-1 devkit-cas`);
+          assert.equal(
+            mode,
+            `\${{ steps.${casStep.id}.outputs.cache-mode != 'off' && 'ro' || 'off' }}`,
+            `${loc} must gate remote cache strictly on Tier-1 cache-mode != 'off' (ro or off, never rw)`,
+          );
+          for (const secretName of allowedRemoteSecrets) {
+            assert.equal(step.env[secretName], expectedSecretExpr(secretName), `${loc} must wire ${secretName}`);
+          }
+          readerLocations.push(loc);
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(rwLocations, ['.github/workflows/devkit-cas-seed.yml#seed/Build default master tasks into the CAS']);
+  assert.deepEqual(readerLocations.sort(), [
+    '.github/workflows/ci-pr.yml#build/Build (affected dependency closure)',
+    '.github/workflows/journey-batch.yml#producer/Produce shared build and candidate',
+    '.github/workflows/remote-verify.yml#build/Build selected workspace packages once',
+    '.github/workflows/reusable-e2e-platform-build.yml#build/Build all packages (topological order)',
+  ]);
+
+  // Fanned-out / shard workflows and downstream jobs must never reference remote CAS.
+  for (const rel of [
+    '.github/workflows/reusable-e2e-docker.yml',
+    '.github/workflows/reusable-e2e-playwright.yml',
+  ]) {
+    assert.doesNotMatch(readFileSync(path.join(root, rel), 'utf8'), /KB_DEVKIT_REMOTE_CACHE_/, `${rel} must not reference remote CAS`);
+  }
+  const ciPr = readYaml('.github/workflows/ci-pr.yml');
+  for (const jobId of ['warm-build', 'advisory-checks', 'affected-tests', 'affected-cli-qa']) {
+    assert.doesNotMatch(JSON.stringify(ciPr.jobs[jobId]), /KB_DEVKIT_REMOTE_CACHE_/, `ci-pr.yml#${jobId} must not reference remote CAS`);
+  }
+  const remoteVerify = readYaml('.github/workflows/remote-verify.yml');
+  for (const jobId of ['independent-test-shards', 'build-dependent-test-shards', 'internal-tool-test-shards']) {
+    assert.doesNotMatch(JSON.stringify(remoteVerify.jobs[jobId]), /KB_DEVKIT_REMOTE_CACHE_/, `remote-verify.yml#${jobId} must not reference remote CAS`);
+  }
+  const e2ePlatform = readYaml('.github/workflows/e2e-platform.yml');
+  for (const jobId of ['e2e', 'e2e-mcp', 'e2e-auth', 'e2e-oauth']) {
+    assert.equal(Object.hasOwn(e2ePlatform.jobs[jobId], 'secrets'), false, `e2e-platform.yml#${jobId} shard must not pass remote cache secrets`);
+  }
+
+  // Authoritative and candidate callers must never forward remote cache secrets.
+  for (const jobId of ['candidate-verification', 'affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth']) {
+    assert.equal(Object.hasOwn(ciPr.jobs[jobId], 'secrets'), false, `ci-pr.yml#${jobId} must not pass secrets`);
+  }
+  const release = readYaml('.github/workflows/release-build-candidate.yml');
+  for (const jobId of ['unit-test-gate', 'platform-e2e-gate']) {
+    assert.equal(Object.hasOwn(release.jobs[jobId], 'secrets'), false, `release-build-candidate.yml#${jobId} must not pass secrets`);
+  }
+  const e2eAffected = readYaml('.github/workflows/e2e-affected.yml');
+  for (const jobId of ['prepare', 'docker-e2e', 'auth-e2e', 'oauth-e2e']) {
+    assert.equal(Object.hasOwn(e2eAffected.jobs[jobId], 'secrets'), false, `e2e-affected.yml#${jobId} must not pass secrets`);
+  }
+  assert.doesNotMatch(readFileSync(path.join(root, '.github/actions/release-build-preflight/action.yml'), 'utf8'), /KB_DEVKIT_REMOTE_CACHE_/);
+  assert.doesNotMatch(readFileSync(path.join(root, '.github/workflows/release-build-candidate.yml'), 'utf8'), /KB_DEVKIT_REMOTE_CACHE_/);
+});
+
 test('DevKit CAS cache path follows the repository shared store and isolates nested fixtures', () => {
   const temporaryRoot = mkdtempSync(path.join(os.tmpdir(), 'kb-devkit-cas-path-'));
   try {
