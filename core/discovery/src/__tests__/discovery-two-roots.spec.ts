@@ -13,7 +13,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import * as crypto from 'node:crypto';
+import { computePackageIntegrity } from '../integrity.js';
 import { DiscoveryManager } from '../discovery-manager.js';
 import { writeMarketplaceLock, createEmptyLock, createMarketplaceEntry } from '../marketplace-lock.js';
 
@@ -41,8 +41,7 @@ async function makePlugin(
 }
 
 async function integrity(dir: string): Promise<string> {
-  const content = await fs.readFile(path.join(dir, 'package.json'));
-  return `sha256-${crypto.createHash('sha256').update(content).digest('base64')}`;
+  return computePackageIntegrity(dir);
 }
 
 // ---------------------------------------------------------------------------

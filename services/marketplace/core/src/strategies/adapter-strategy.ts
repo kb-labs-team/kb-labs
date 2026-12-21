@@ -49,11 +49,17 @@ export class AdapterStrategy implements EntityKindStrategy {
   ) {}
 
   async detectKind(packageRoot: string): Promise<EntityKind | null> {
-    if (await declaresAdapterManifestField(packageRoot)) {
+    const manifest = await loadAdapterManifestStatic(packageRoot);
+    if (manifest) {
       return 'adapter';
     }
-    const manifest = await loadAdapterManifestStatic(packageRoot);
-    return manifest ? 'adapter' : null;
+    if (await declaresAdapterManifestField(packageRoot)) {
+      throw new AdapterManifestLoadError(
+        packageRoot,
+        'Declared kb.adapter.manifest could not be statically parsed or is missing a valid id.',
+      );
+    }
+    return null;
   }
 
   async resolveId(packageRoot: string): Promise<string | null> {

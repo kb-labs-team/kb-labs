@@ -63,10 +63,12 @@ function ensureSocketDir(socketPath: string): void {
     return;
   }
   const dir = path.dirname(socketPath);
-  if (SHARED_TEMP_DIRS.has(dir) || fs.existsSync(dir)) {
+  if (SHARED_TEMP_DIRS.has(dir)) {
     return;
   }
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
   fs.chmodSync(dir, 0o700);
 }
 

@@ -8,16 +8,12 @@
  * between concurrent services (REST, workflow, CLI).
  */
 
-import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
 function getPrivateSocketDir(): string {
   const uid = typeof process.getuid === 'function' ? process.getuid() : 'local';
-  const dir = path.join(os.tmpdir(), `kb-ipc-${uid}`);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  fs.chmodSync(dir, 0o700);
-  return dir;
+  return path.join(os.tmpdir(), `kb-ipc-${uid}`);
 }
 
 /**
