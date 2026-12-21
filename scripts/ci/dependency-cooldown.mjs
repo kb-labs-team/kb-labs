@@ -10,8 +10,23 @@ const packageName = '(?:@[a-z0-9._-]+/)?[a-z0-9._-]+';
 const namePattern = new RegExp(`^${packageName}$`);
 const exactSelector = new RegExp(`^(${packageName})@([^@]+)$`);
 const ghsa = /^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/;
+const cvePattern = /^CVE-\d{4}-\d{4,}$/;
+const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})$/;
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const nonempty = (value) => typeof value === 'string' && value.trim().length > 0;
+
+function isValidIsoDate(value) {
+  if (typeof value !== 'string') return false;
+  const match = isoDatePattern.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day;
+}
 
 export function loadPolicy(text) {
   const policy = JSON.parse(text);
@@ -35,6 +50,19 @@ export function loadPolicy(text) {
       throw new Error(`Invalid or duplicate temporary override ${entry?.selector} in ${policyFile}`);
     }
     selectors.add(entry.selector);
+  }
+  if (policy.ignoredCves !== undefined) {
+    if (!Array.isArray(policy.ignoredCves)) {
+      throw new Error(`${policyFile} ignoredCves must be an array`);
+    }
+    const cves = new Set();
+    for (const entry of policy.ignoredCves) {
+      const cve = entry?.cve;
+      if (!cvePattern.test(cve) || !nonempty(entry?.reason) || !isValidIsoDate(entry?.reviewBy) || cves.has(cve)) {
+        throw new Error(`Invalid or duplicate ignoredCve ${cve} in ${policyFile}`);
+      }
+      cves.add(cve);
+    }
   }
   return policy;
 }
@@ -159,6 +187,24 @@ export async function expiryIssues({ workspace, policy, publication, now = Date.
     const eligible = await eligibleAt(age, publication, name, version, now);
     if (now >= eligible) {
       issues.push(`${label} is due for removal. ${name}@${version} eligible since ${new Date(eligible).toISOString()}.`);
+    }
+  }
+  const ignoredCves = workspace?.auditConfig?.ignoreCves;
+  if (ignoredCves !== undefined) {
+    if (!Array.isArray(ignoredCves)) {
+      throw new Error('auditConfig.ignoreCves must be an array of CVE identifiers');
+    }
+    const tracked = new Map((policy.ignoredCves ?? []).map((entry) => [entry.cve, entry]));
+    const today = new Date(now).toISOString().slice(0, 10);
+    for (const cve of ignoredCves) {
+      const entry = typeof cve === 'string' ? tracked.get(cve) : undefined;
+      if (!entry) {
+        issues.push(`auditConfig.ignoreCves ${String(cve)} is not tracked in ${policyFile}.`);
+        continue;
+      }
+      if (entry.reviewBy < today) {
+        issues.push(`auditConfig.ignoreCves ${cve} reviewBy ${entry.reviewBy} has expired.`);
+      }
     }
   }
   return issues;

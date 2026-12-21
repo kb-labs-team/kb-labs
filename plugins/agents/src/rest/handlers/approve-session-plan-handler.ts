@@ -9,6 +9,7 @@ import type { ApproveSessionPlanRequest, ApproveSessionPlanResponse, TaskPlan } 
 import { promises as fs } from 'node:fs';
 import { agentSessionNotFound } from './session-errors.js';
 import { approvePlan, planRevision, readPlanSpec, withPlanLock } from '../plan-revision.js';
+import { assertHumanOperator } from './operator-gate.js';
 
 interface ApprovePlanRouteParams {
   sessionId?: string;
@@ -25,6 +26,7 @@ export default defineHandler({
     input: RestInput<ApproveSessionPlanRequest, unknown, ApprovePlanRouteParams>
   ): Promise<ApproveSessionPlanResponse> {
     try {
+      assertHumanOperator(ctx);
       const params = input.params as Record<string, string> | undefined;
       const sessionId = params?.sessionId;
       const body = (input.body ?? {}) as ApproveSessionPlanRequest;
@@ -33,14 +35,14 @@ export default defineHandler({
         throw new Error('Session ID is required');
       }
 
-      const baseManager = new SessionManager(ctx.cwd);
+      const baseManager = new SessionManager(ctx.cwd, ctx.tenantId);
       const session = await baseManager.loadSession(sessionId);
       if (!session) {
         throw agentSessionNotFound(sessionId);
       }
 
       const workingDir = session.workingDir || ctx.cwd;
-      const sessionManager = new SessionManager(workingDir);
+      const sessionManager = new SessionManager(workingDir, ctx.tenantId);
       const planPath = sessionManager.getSessionPlanPath(sessionId);
 
       return await withPlanLock(planPath, async () => {

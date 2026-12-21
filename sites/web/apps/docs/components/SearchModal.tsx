@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import Link from 'next/link';
 import Fuse from 'fuse.js';
 import type { SearchRecord } from '@/app/api/search-index/route';
+import { isSafeRelativeSlug, splitHighlightedSegments } from '@/lib/search-safety';
 import s from './SearchModal.module.css';
 
 type Props = {
@@ -18,10 +19,10 @@ type Result = {
 
 const indexCache: Record<string, SearchRecord[]> = {};
 
-function highlight(text: string, query: string): string {
-  if (!query.trim()) return text;
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return text.replace(new RegExp(`(${escaped})`, 'gi'), '<mark>$1</mark>');
+function renderHighlighted(text: string, query: string) {
+  return splitHighlightedSegments(text, query).map((seg, idx) =>
+    seg.match ? <mark key={idx}>{seg.text}</mark> : seg.text,
+  );
 }
 
 export function SearchModal({ onClose, locale }: Props) {
@@ -105,8 +106,11 @@ export function SearchModal({ onClose, locale }: Props) {
       e.preventDefault();
       setActiveIdx((i) => Math.max(i - 1, 0));
     } else if (e.key === 'Enter' && results[activeIdx]) {
+      const target = results[activeIdx].item.slug;
       onClose();
-      window.location.href = results[activeIdx].item.slug;
+      if (isSafeRelativeSlug(target)) {
+        window.location.href = target;
+      }
     }
   };
 
@@ -163,25 +167,22 @@ export function SearchModal({ onClose, locale }: Props) {
           {results.map((r, i) => (
             <Link
               key={r.item.slug}
-              href={r.item.slug}
+              href={isSafeRelativeSlug(r.item.slug) ? r.item.slug : '#'}
               className={`${s.result} ${i === activeIdx ? s.resultActive : ''}`}
               onClick={onClose}
               onMouseEnter={() => setActiveIdx(i)}
             >
-              <span
-                className={s.resultTitle}
-                dangerouslySetInnerHTML={{ __html: highlight(r.item.title, query) }}
-              />
+              <span className={s.resultTitle}>
+                {renderHighlighted(r.item.title, query)}
+              </span>
               {r.item.description && (
-                <span
-                  className={s.resultDesc}
-                  dangerouslySetInnerHTML={{ __html: highlight(r.item.description, query) }}
-                />
+                <span className={s.resultDesc}>
+                  {renderHighlighted(r.item.description, query)}
+                </span>
               )}
-              <span
-                className={s.resultBody}
-                dangerouslySetInnerHTML={{ __html: highlight(excerpt(r.item.body, query), query) }}
-              />
+              <span className={s.resultBody}>
+                {renderHighlighted(excerpt(r.item.body, query), query)}
+              </span>
               <span className={s.resultSlug}>{r.item.slug}</span>
             </Link>
           ))}

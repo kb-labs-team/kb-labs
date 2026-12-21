@@ -27,14 +27,10 @@ infra/devkit/fixtures/monorepo/pnpm-workspace.yaml
 adapters/service-transport-http/src/__tests__/transport.test.ts
 adapters/service-transport-http/src/__tests__/unix-socket.test.ts
 cli/bin/src/bootstrap.js
-core/plugin-execution/src/http/route-mounter.ts
 e2e/delivery/apply_test.go
 infra/devkit/bin/kb-devkit-qa.mjs
-services/marketplace-registry/api/src/routes/packages.ts
 plugins/review/heuristic/src/runner.ts
-services/workflow/daemon/src/api/workflows-api.ts
 services/workflow/entry/src/studio/components/artifacts/MarkdownViewer.tsx
-services/gateway/app/src/auth/routes.ts
 studio/ui-kit/src/content/UIJsonViewer.tsx
 sites/web/packages/site-ui/src/components/ui/code-block.tsx
 tools/kb-create/internal/engine/catalog/registry.go

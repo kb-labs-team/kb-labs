@@ -40,7 +40,7 @@
  */
 
 import type { FastifyRequest, FastifyReply, FastifyError } from 'fastify';
-import type { UsersStore, SessionsStore, ApiTokensStore, JwtConfig, TenantResolver, IPolicyDecisionPoint } from '@kb-labs/gateway-auth';
+import type { UsersStore, SessionsStore, ApiTokensStore, PlatformAppsStore, JwtConfig, TenantResolver, IPolicyDecisionPoint } from '@kb-labs/gateway-auth';
 import type { AuthContext } from '@kb-labs/gateway-contracts';
 import { verifyUserAccessToken, verifyCsrfToken } from '@kb-labs/gateway-auth';
 import { COOKIE_ACCESS, COOKIE_CSRF } from './user-cookies.js';
@@ -64,6 +64,7 @@ export interface UserAuthMiddlewareDeps {
   users: UsersStore;
   sessions: SessionsStore;
   apiTokens?: ApiTokensStore;
+  platformApps?: PlatformAppsStore;
   pdp: IPolicyDecisionPoint;
   tenantResolver: TenantResolver;
   jwtConfig: JwtConfig;
@@ -89,6 +90,28 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
     const token = cookieToken ?? bearerToken;
     if (!token) {
       // No user cookie, no Bearer token — let machine middleware handle it.
+      return;
+    }
+
+    if (!cookieToken && bearerToken?.startsWith('kbl_app_')) {
+      const appRecord = await deps.platformApps?.findActive(bearerToken);
+      if (!appRecord) {return sendUnauthorized(request, reply, 'invalid');}
+      const hostHeader = request.headers['host'];
+      const resolvedTenant = deps.tenantResolver.resolve(typeof hostHeader === 'string' ? hostHeader : undefined);
+      if (resolvedTenant !== null && resolvedTenant !== appRecord.tenantId) {
+        return sendUnauthorized(request, reply, 'invalid');
+      }
+      request.authContext = {
+        type: 'machine',
+        source: 'platform-app',
+        userId: appRecord.appId,
+        appId: appRecord.appId,
+        tokenId: appRecord.appId,
+        namespaceId: appRecord.tenantId,
+        projectId: appRecord.projectId,
+        tier: 'free',
+        permissions: [],
+      };
       return;
     }
 

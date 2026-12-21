@@ -88,6 +88,7 @@ export class PnpmInstaller implements PackageInstaller {
 
     const installArgs = [
       'install',
+      '--ignore-scripts',
       '--store-dir',
       casDir,
       ...(registryUrl ? [`--registry=${registryUrl}`] : []),
@@ -130,12 +131,18 @@ export class PnpmInstaller implements PackageInstaller {
     }
 
     const packageRoot = await resolveInstalledPackageRoot(projectDir, name, version);
+    const treeIntegrity = await computePackageTreeIntegrity(packageRoot);
     const integrity = options.expectedIntegrity && installSpec !== spec
       ? options.expectedIntegrity
       :
-      (await readIntegrityFromLockfile(projectDir, name, version)) ?? (await computeFallbackIntegrity(packageRoot));
+      (await readIntegrityFromLockfile(projectDir, name, version)) ?? treeIntegrity;
 
-    return { integrity, packageRoot, ...(preparedArtifact.artifactSha256 ? { artifactSha256: preparedArtifact.artifactSha256 } : {}) };
+    return {
+      integrity,
+      treeIntegrity,
+      packageRoot,
+      ...(preparedArtifact.artifactSha256 ? { artifactSha256: preparedArtifact.artifactSha256 } : {}),
+    };
   }
 }
 
@@ -252,12 +259,25 @@ async function writeSyntheticProject(projectDir: string, name: string, spec: str
     name: 'kb-store-entry',
     private: true,
     version: '0.0.0',
+    packageManager: COREPACK_PINNED_PNPM,
     dependencies: { [name]: spec },
   };
   await fs.writeFile(path.join(projectDir, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`, 'utf-8');
   // autoInstallPeers: false — a store entry never resolves platform peers itself;
   // the host wires them at runtime with a resolve hook (ADR-0048 D5).
-  await fs.writeFile(path.join(projectDir, 'pnpm-workspace.yaml'), 'autoInstallPeers: false\n', 'utf-8');
+  await fs.writeFile(
+    path.join(projectDir, 'pnpm-workspace.yaml'),
+    [
+      'autoInstallPeers: false',
+      'minimumReleaseAge: 10080',
+      'strictDepBuilds: true',
+      'blockExoticSubdeps: true',
+      'trustPolicy: no-downgrade',
+      'allowBuilds: {}',
+      '',
+    ].join('\n'),
+    'utf-8',
+  );
 }
 
 async function resolveInstalledPackageRoot(projectDir: string, name: string, version: string): Promise<string> {
@@ -313,9 +333,75 @@ async function readIntegrityFromLockfile(
   return undefined;
 }
 
-/** Fallback for specs with no registry integrity (`file:`/`link:`): hash the installed package.json. */
-async function computeFallbackIntegrity(packageRoot: string): Promise<string> {
-  const content = await fs.readFile(path.join(packageRoot, 'package.json'));
-  const hash = crypto.createHash('sha256').update(content).digest('base64');
-  return `sha256-${hash}`;
+const TREE_IGNORED_DIRS = new Set(['node_modules', '.git']);
+
+interface TreeIntegrityEntry {
+  relPath: string;
+  kind: 'file' | 'symlink';
+  absPath: string;
+}
+
+function isTargetWithinRoot(rootReal: string, resolvedTarget: string): boolean {
+  const rel = path.relative(rootReal, resolvedTarget);
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+async function collectTreeEntries(
+  baseDir: string,
+  relativePrefix: string,
+  rootReal: string,
+  output: TreeIntegrityEntry[],
+): Promise<void> {
+  const entries = await fs.readdir(baseDir);
+  entries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const name of entries) {
+    if (TREE_IGNORED_DIRS.has(name)) { continue; }
+    const absPath = path.join(baseDir, name);
+    const relPath = relativePrefix ? path.posix.join(relativePrefix, name) : name;
+    const stat = await fs.lstat(absPath);
+    if (stat.isSymbolicLink()) {
+      const target = await fs.readlink(absPath);
+      const resolvedTarget = path.isAbsolute(target)
+        ? path.resolve(target)
+        : path.resolve(rootReal, relativePrefix, target);
+      if (!isTargetWithinRoot(rootReal, resolvedTarget)) {
+        throw new Error(`Package symlink "${relPath}" escapes package root: ${target}`);
+      }
+      output.push({ relPath, kind: 'symlink', absPath });
+    } else if (stat.isDirectory()) {
+      await collectTreeEntries(absPath, relPath, rootReal, output);
+    } else if (stat.isFile()) {
+      output.push({ relPath, kind: 'file', absPath });
+    }
+  }
+}
+
+/**
+ * Deterministic whole-package tree SRI integrity matching
+ * `@kb-labs/core-discovery`'s `computePackageIntegrity` and Go's `packageIntegrity`.
+ */
+export async function computePackageTreeIntegrity(packageRoot: string): Promise<string> {
+  const pkgJsonPath = path.join(packageRoot, 'package.json');
+  const pkgJsonStat = await fs.lstat(pkgJsonPath);
+  if (!pkgJsonStat.isFile() || pkgJsonStat.isSymbolicLink()) {
+    throw new Error(`Package root "${packageRoot}" is missing a regular package.json file`);
+  }
+
+  const rootReal = await fs.realpath(packageRoot);
+  const entries: TreeIntegrityEntry[] = [];
+  await collectTreeEntries(packageRoot, '', rootReal, entries);
+  entries.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
+
+  const outer = crypto.createHash('sha256');
+  for (const entry of entries) {
+    if (entry.kind === 'symlink') {
+      const target = await fs.readlink(entry.absPath);
+      outer.update(`symlink:${entry.relPath}\0${target}\n`);
+    } else {
+      const content = await fs.readFile(entry.absPath);
+      const fileDigest = crypto.createHash('sha256').update(content).digest('hex');
+      outer.update(`file:${entry.relPath}\0${fileDigest}\n`);
+    }
+  }
+  return `sha256-${outer.digest('base64')}`;
 }

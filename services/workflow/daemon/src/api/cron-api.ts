@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
-import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
 import type { ILogger } from '@kb-labs/core-platform';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
 import { CronMutationRefusedError } from '../cron-discovery.js';
+import { requireWorkflowIdentity } from './auth-guard.js';
 import { fail, ok } from './response.js';
 
 interface CronIdParams { id: string }
@@ -18,9 +18,14 @@ export interface CronAPIOptions {
 export function registerCronAPI(options: CronAPIOptions): void {
   const { server, hostService, logger, observability } = options;
 
-  server.get('/api/v1/crons', { schema: { tags: ['Cron'], summary: 'List project and plugin crons' } }, async (_request, reply) => {
+  server.get('/api/v1/crons', { schema: { tags: ['Cron'], summary: 'List project and plugin crons' } }, async (request, reply) => {
+    const identity = requireWorkflowIdentity(request.headers, reply);
+    if (!identity) { return; }
+    const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
-      return ok(await observability.observeOperation('workflow.cron.list', () => Promise.resolve(hostService.listCron())));
+      return ok(await observability.observeOperation('workflow.cron.list', () =>
+        Promise.resolve(tenantId !== undefined ? hostService.listCron(tenantId) : hostService.listCron()),
+      ));
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to list crons';
       if (message === 'Cron scheduler not available') { return fail(reply, { code: 'KB_RUNTIME_CRON_SCHEDULER_UNAVAILABLE', message: message }); }
@@ -34,14 +39,14 @@ export function registerCronAPI(options: CronAPIOptions): void {
       `/api/v1/crons/:id/${action}`,
       { schema: { tags: ['Cron'], summary: `${action} a project cron` } },
       async (request, reply) => {
+        const identity = requireWorkflowIdentity(request.headers, reply);
+        if (!identity) { return; }
+        const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
         try {
-          const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
-          if (process.env.GATEWAY_INTERNAL_SECRET && identity.kind !== 'identity') {
-            return reply.code(401).send({ error: 'Authenticated project identity is required.' });
-          }
-          const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
           const data = await observability.observeOperation(`workflow.cron.${action}`, () =>
-            tenantId ? hostService.setCronEnabled(request.params.id, enabled, tenantId) : hostService.setCronEnabled(request.params.id, enabled));
+            tenantId !== undefined
+              ? hostService.setCronEnabled(request.params.id, enabled, tenantId)
+              : hostService.setCronEnabled(request.params.id, enabled));
           return ok(data);
         } catch (error) {
           if (error instanceof CronMutationRefusedError) { return fail(reply, { code: error.code, message: error.message }); }

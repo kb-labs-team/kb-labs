@@ -76,4 +76,29 @@ describe('FileSystemArtifactClient.produceAtomic', () => {
     await expect(client.produceAtomic('workflow-runs/run/patch', 'secret')).rejects.toThrow(/symbolic link/);
     await expect(readdir(outside)).resolves.toEqual([]);
   });
+
+  // case: S-385.3
+  it('enforces symlink containment across produce, consume, stream, and list', async () => {
+    const root = await makeRoot();
+    const outside = await makeRoot();
+    const client = createFileSystemArtifactClient(root);
+    const outsideFile = path.join(outside, 'secret.txt');
+    await writeFile(outsideFile, 'top-secret');
+
+    await symlink(outside, path.join(root, 'linked-dir'), 'dir');
+    await symlink(outsideFile, path.join(root, 'linked-file.txt'));
+    await client.produce('safe/artifact.txt', 'ok-data');
+
+    await expect(client.produce('linked-dir/escape.txt', 'bad')).rejects.toThrow(/symbolic link/);
+    await expect(client.produce('linked-file.txt', 'bad')).rejects.toThrow(/regular file/);
+    await expect(client.consume('linked-dir/secret.txt')).rejects.toThrow(/symbolic link/);
+    await expect(client.consume('linked-file.txt')).rejects.toThrow(/regular file/);
+    await expect(client.stream('linked-dir/secret.txt')).rejects.toThrow(/symbolic link/);
+    await expect(client.stream('linked-file.txt')).rejects.toThrow(/regular file/);
+    await expect(client.list('linked-dir')).rejects.toThrow(/symbolic link/);
+
+    const listed = await client.list();
+    expect(listed.map((entry) => entry.path)).toEqual(['safe/artifact.txt']);
+    expect(await readFile(outsideFile, 'utf8')).toBe('top-secret');
+  });
 });

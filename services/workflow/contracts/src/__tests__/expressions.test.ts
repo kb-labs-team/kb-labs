@@ -147,6 +147,23 @@ describe('resolveValue', () => {
   it('returns the raw path string for unrecognised paths', () => {
     expect(resolveValue('unknown.path', ctx)).toBe('unknown.path')
   })
+
+  // case: S-384.5
+  it('blocks prototype-chain lookups and prototype mutation across expression contexts', () => {
+    expect(resolveValue('env.__proto__', ctx)).toBe('')
+    expect(resolveValue('env.constructor', ctx)).toBe('')
+    expect(resolveValue('inputs.toString', { ...ctx, inputs: { name: 'ok' } })).toBe('')
+    expect(resolveValue('trigger.payload.constructor', ctx)).toBe('')
+    expect(resolveValue('steps.build.outputs.__proto__', ctx)).toBe('')
+    expect(resolveValue('steps.build.outputs.constructor.prototype', ctx)).toBe('')
+    expect(resolveValue('steps.constructor.outputs.foo', ctx)).toBe('')
+    expect(resolveValue('matrix.prototype', ctx)).toBe('')
+
+    const payload = JSON.parse('{"__proto__":{"polluted":true},"safe":"${{ env.REGION }}"}') as Record<string, unknown>
+    const result = interpolateObject(payload, ctx)
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+    expect(result.safe).toBe('us-east-1')
+  })
 })
 
 describe('resolveExpression', () => {

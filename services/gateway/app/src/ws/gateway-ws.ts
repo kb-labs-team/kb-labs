@@ -16,7 +16,15 @@ import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { randomUUID } from 'node:crypto';
 import type { ICache, ILogger } from '@kb-labs/core-platform';
-import type { JwtConfig } from '@kb-labs/gateway-auth';
+import {
+  forwardedIdentityHeaders,
+  stripForwardedIdentityHeaders,
+  type AuthContext,
+} from '@kb-labs/gateway-contracts';
+import { verifyUserAccessToken, type ApiTokensStore, type IPolicyDecisionPoint, type JwtConfig, type SessionsStore, type TenantResolver, type UsersStore } from '@kb-labs/gateway-auth';
+import { extractBearerToken, resolveToken } from '../auth/tokens.js';
+import { COOKIE_ACCESS } from '../auth/user-cookies.js';
+import { isTrustedGatewayOrigin } from '../project-origin.js';
 import { createWsHandler } from '../hosts/ws-handler.js';
 import { createClientWsHandler } from '../clients/ws-handler.js';
 import type { HostRegistry } from '../hosts/registry.js';
@@ -42,6 +50,21 @@ export interface ProjectWsDispatcher {
   emit(event: 'upgrade', req: IncomingMessage, socket: Duplex, head: Buffer): boolean;
 }
 
+export interface GatewayWsUserAuthDeps {
+  users: Pick<UsersStore, 'getById'>;
+  sessions: Pick<SessionsStore, 'hasActiveFamily'>;
+  apiTokens?: Pick<ApiTokensStore, 'findActive'>;
+  pdp: Pick<IPolicyDecisionPoint, 'enumeratePermissions'>;
+  tenantResolver: Pick<TenantResolver, 'resolve'>;
+}
+
+export interface GatewayWsOptions {
+  authEnabled?: boolean;
+  publicUrl?: string;
+  internalSecret?: string;
+  userAuth?: GatewayWsUserAuthDeps;
+}
+
 /** Headers forwarded to the upstream WS handshake (auth, correlation, subprotocol). */
 const FORWARDED_WS_HEADERS = [
   'authorization',
@@ -50,6 +73,150 @@ const FORWARDED_WS_HEADERS = [
   'x-trace-id',
   'sec-websocket-protocol',
 ] as const;
+
+function parseCookieValue(cookieHeader: string | undefined, name: string): string | undefined {
+  if (!cookieHeader) { return undefined; }
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) { continue; }
+    if (part.slice(0, idx).trim() !== name) { continue; }
+    try {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+type WsAuthResult =
+  | { kind: 'ok'; auth: AuthContext }
+  | { kind: 'unauthorized' }
+  | { kind: 'forbidden' };
+
+async function authenticateWsUpgrade(
+  req: IncomingMessage,
+  cache: ICache,
+  jwtConfig: JwtConfig,
+  options?: GatewayWsOptions,
+): Promise<WsAuthResult> {
+  const bearer = extractBearerToken(req.headers.authorization);
+  const userAuth = options?.userAuth;
+  const hostHeader = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+
+  if (bearer) {
+    if (bearer.startsWith('kbl_host_') || bearer.startsWith('kbl_app_')) {
+      return { kind: 'forbidden' };
+    }
+    if (userAuth?.apiTokens) {
+      const apiToken = await userAuth.apiTokens.findActive(bearer);
+      if (apiToken) {
+        const user = await userAuth.users.getById(apiToken.userId);
+        if (!user || user.status !== 'active') { return { kind: 'unauthorized' }; }
+        const resolvedTenant = userAuth.tenantResolver.resolve(hostHeader);
+        if (resolvedTenant !== null && resolvedTenant !== apiToken.tenantId) {
+          return { kind: 'unauthorized' };
+        }
+        const permissions = await userAuth.pdp.enumeratePermissions({
+          userId: apiToken.userId,
+          tenantId: apiToken.tenantId,
+          type: 'user',
+        });
+        return {
+          kind: 'ok',
+          auth: {
+            type: 'user',
+            source: 'api-token',
+            userId: apiToken.userId,
+            tokenId: apiToken.tokenId,
+            namespaceId: apiToken.tenantId,
+            tier: 'free',
+            permissions,
+          },
+        };
+      }
+    }
+    const userVerification = await verifyUserAccessToken(bearer, jwtConfig);
+    if (userVerification.ok) {
+      if (!userAuth) { return { kind: 'unauthorized' }; }
+      const payload = userVerification.payload;
+      const resolvedTenant = userAuth.tenantResolver.resolve(hostHeader);
+      if (resolvedTenant !== null && resolvedTenant !== payload.tenantId) {
+        return { kind: 'unauthorized' };
+      }
+      const user = await userAuth.users.getById(payload.userId);
+      if (!user || user.status !== 'active') { return { kind: 'unauthorized' }; }
+      if (!(await userAuth.sessions.hasActiveFamily(payload.familyId, payload.userId))) {
+        return { kind: 'unauthorized' };
+      }
+      const permissions = await userAuth.pdp.enumeratePermissions({
+        userId: payload.userId,
+        tenantId: payload.tenantId,
+        type: 'user',
+      });
+      return {
+        kind: 'ok',
+        auth: {
+          type: 'user',
+          userId: payload.userId,
+          tokenId: payload.jti,
+          namespaceId: payload.tenantId,
+          tier: 'free',
+          permissions,
+        },
+      };
+    }
+
+    const verification = await resolveToken(bearer, cache, jwtConfig);
+    if (!verification.ok) { return { kind: 'unauthorized' }; }
+    const source = verification.payload.source as string | undefined;
+    if (source === 'host-runner' || source === 'platform-app') {
+      return { kind: 'forbidden' };
+    }
+    return { kind: 'ok', auth: verification.payload };
+  }
+
+  const cookieToken = parseCookieValue(req.headers.cookie, COOKIE_ACCESS);
+  if (cookieToken) {
+    // Cookie-authenticated WS upgrades require a trusted Origin header (CSWSH defense).
+    if (req.headers.origin === undefined) {
+      return { kind: 'forbidden' };
+    }
+    if (!userAuth) {
+      return { kind: 'unauthorized' };
+    }
+    const verification = await verifyUserAccessToken(cookieToken, jwtConfig);
+    if (!verification.ok) { return { kind: 'unauthorized' }; }
+    const payload = verification.payload;
+    const resolvedTenant = userAuth.tenantResolver.resolve(hostHeader);
+    if (resolvedTenant !== null && resolvedTenant !== payload.tenantId) {
+      return { kind: 'unauthorized' };
+    }
+    const user = await userAuth.users.getById(payload.userId);
+    if (!user || user.status !== 'active') { return { kind: 'unauthorized' }; }
+    if (!(await userAuth.sessions.hasActiveFamily(payload.familyId, payload.userId))) {
+      return { kind: 'unauthorized' };
+    }
+    const permissions = await userAuth.pdp.enumeratePermissions({
+      userId: payload.userId,
+      tenantId: payload.tenantId,
+      type: 'user',
+    });
+    return {
+      kind: 'ok',
+      auth: {
+        type: 'user',
+        userId: payload.userId,
+        tokenId: payload.jti,
+        namespaceId: payload.tenantId,
+        tier: 'free',
+        permissions,
+      },
+    };
+  }
+
+  return { kind: 'unauthorized' };
+}
 
 /**
  * Pick the socket upstream that owns this pathname. Matches on a path boundary
@@ -109,10 +276,11 @@ export function attachGatewayWs(
   hostRegistry?: HostRegistry,
   socketWsUpstreams: SocketWsUpstream[] = [],
   projectWsDispatcher?: ProjectWsDispatcher,
+  options?: GatewayWsOptions,
 ): void {
   const wss = new WebSocketServer({ noServer: true });
   const hostsHandler = createWsHandler(cache, jwtConfig, logger, hostRegistry);
-  const clientsHandler = createClientWsHandler(cache, jwtConfig, logger);
+  const clientsHandler = createClientWsHandler(cache, jwtConfig, logger, options?.userAuth);
 
   // Capture @fastify/http-proxy's upgrade listener(s)
   const existingListeners = server.listeners('upgrade').slice() as Array<
@@ -121,6 +289,7 @@ export function attachGatewayWs(
   server.removeAllListeners('upgrade');
 
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    stripForwardedIdentityHeaders(req.headers as Record<string, unknown>);
     const rawPath = (req.url ?? '/').split('?', 1)[0] ?? '/';
 
     // Claim raw project paths before URL parsing can normalize dot segments or
@@ -160,41 +329,98 @@ export function attachGatewayWs(
       return;
     }
 
-    // Socket-bound upstream WS: @fastify/http-proxy can't dial unix sockets for
-    // upgrades, so the gateway opens the upstream WS itself (ws+unix://) and
-    // relays frames. TCP upstreams fall through to http-proxy below.
     const socketUpstream = pickSocketWsUpstream(pathname, socketWsUpstreams);
-    if (socketUpstream) {
-      const { search } = new URL(req.url ?? '/', 'http://localhost');
-      const upstreamUrl = buildUpstreamWsUrl(socketUpstream, pathname, search);
-      wss.handleUpgrade(req, socket, head, (clientWs) => {
-        const requestId = typeof req.headers['x-request-id'] === 'string'
-          ? req.headers['x-request-id']
-          : randomUUID();
-        const traceId = typeof req.headers['x-trace-id'] === 'string'
-          ? req.headers['x-trace-id']
-          : randomUUID();
-        const connectionId = randomUUID();
-        const connectionLogger = logger.child({
-          requestId,
-          traceId,
-          'network.transport': 'websocket',
-          'network.connection_id': connectionId,
-          'http.route': pathname,
-        }) ?? logger;
-        connectionLogger.info('Gateway WebSocket relay opened', { event: 'websocket.relay.opened' });
-        const upstreamWs = new WebSocket(upstreamUrl, {
-          headers: { ...forwardWsHeaders(req), 'x-request-id': requestId, 'x-trace-id': traceId },
+
+    const dispatchRelay = (authCtx?: AuthContext): void => {
+      const identityHeaders = options?.authEnabled === true && authCtx
+        ? forwardedIdentityHeaders(authCtx, options.internalSecret)
+        : {};
+
+      // Socket-bound upstream WS: @fastify/http-proxy can't dial unix sockets for
+      // upgrades, so the gateway opens the upstream WS itself (ws+unix://) and
+      // relays frames. TCP upstreams fall through to http-proxy below.
+      if (socketUpstream) {
+        const { search } = new URL(req.url ?? '/', 'http://localhost');
+        const upstreamUrl = buildUpstreamWsUrl(socketUpstream, pathname, search);
+        wss.handleUpgrade(req, socket, head, (clientWs) => {
+          const requestId = typeof req.headers['x-request-id'] === 'string'
+            ? req.headers['x-request-id']
+            : randomUUID();
+          const traceId = typeof req.headers['x-trace-id'] === 'string'
+            ? req.headers['x-trace-id']
+            : randomUUID();
+          const connectionId = randomUUID();
+          const connectionLogger = logger.child({
+            requestId,
+            traceId,
+            'network.transport': 'websocket',
+            'network.connection_id': connectionId,
+            'http.route': pathname,
+          }) ?? logger;
+          connectionLogger.info('Gateway WebSocket relay opened', { event: 'websocket.relay.opened' });
+          const upstreamWs = new WebSocket(upstreamUrl, {
+            headers: {
+              ...forwardWsHeaders(req),
+              ...identityHeaders,
+              'x-request-id': requestId,
+              'x-trace-id': traceId,
+            },
+          });
+          pumpBidirectional(clientWs, upstreamWs, connectionLogger);
         });
-        pumpBidirectional(clientWs, upstreamWs, connectionLogger);
-      });
+        return;
+      }
+
+      // Delegate to @fastify/http-proxy for TCP upstream WS proxy
+      stripForwardedIdentityHeaders(req.headers as Record<string, unknown>);
+      if (options?.authEnabled === true && authCtx) {
+        Object.assign(req.headers, identityHeaders);
+      }
+      for (const listener of existingListeners) {
+        listener.call(server, req, socket, head);
+      }
+    };
+
+    if (options?.authEnabled !== true) {
+      dispatchRelay();
       return;
     }
 
-    // Delegate to @fastify/http-proxy for TCP upstream WS proxy
-    for (const listener of existingListeners) {
-      listener.call(server, req, socket, head);
+    if (req.headers.origin !== undefined) {
+      const trustedOrigin = isTrustedGatewayOrigin(
+        {
+          origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+          host: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+          peerAddress: req.socket?.remoteAddress,
+          localPort: req.socket?.localPort,
+        },
+        { authEnabled: true, publicUrl: options.publicUrl },
+      );
+      if (!trustedOrigin) {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        return;
+      }
     }
+
+    authenticateWsUpgrade(req, cache, jwtConfig, options)
+      .then((result) => {
+        if (socket.destroyed) { return; }
+        if (result.kind === 'forbidden') {
+          socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          return;
+        }
+        if (result.kind !== 'ok') {
+          socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          return;
+        }
+        dispatchRelay(result.auth);
+      })
+      .catch((err) => {
+        logger.error('WS upgrade auth error', err instanceof Error ? err : new Error(String(err)), { pathname });
+        if (!socket.destroyed) {
+          socket.end('HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        }
+      });
   });
 
   logger.info('Gateway WS endpoints attached', { paths: [...GATEWAY_WS_PATHS] });

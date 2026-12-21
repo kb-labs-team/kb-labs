@@ -53,4 +53,15 @@ describe('PermissionSpec container mapping', () => {
   it('accepts shipped default permissions', () => {
     expect(() => assertContainerNetworkPermissionsSupported(DEFAULT_PERMISSIONS)).not.toThrow();
   });
+
+  // case: S-385.2
+  it('rejects parent traversal and absolute host mounts outside /workspace', () => {
+    expect(() => createContainerExecutionSpec({
+      fs: { read: ['../sibling-workspace/**'] },
+    }, { environment: {} })).toThrow('Disallowed container mount traversal');
+
+    expect(() => createContainerExecutionSpec({
+      fs: { read: ['/srv/tenants/other-tenant/**'] },
+    }, { environment: {} })).toThrow('Disallowed container mount outside /workspace');
+  });
 });

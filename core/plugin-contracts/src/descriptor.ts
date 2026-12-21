@@ -26,6 +26,10 @@ export interface PluginContextDescriptor {
   tenantId?: string;
   /** Project identity resolved and bound by the invoking surface. */
   projectId?: string;
+  /** Security mode enforced by the host for this execution. */
+  readonly mode?: 'local' | 'secured';
+  /** Authenticated user identity resolved by the host. */
+  readonly userId?: string;
   /** Host-issued Activity capability for this execution. */
   activityScope?: string;
   /** Host-issued analytics aggregate read capability. */

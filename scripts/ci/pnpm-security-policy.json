@@ -1,0 +1,15 @@
+{
+  "minimumReleaseAge": 10080,
+  "strictDepBuilds": true,
+  "blockExoticSubdeps": true,
+  "syntheticTrustPolicy": "no-downgrade",
+  "syntheticAutoInstallPeers": false,
+  "syntheticIgnoreScripts": true,
+  "requiredAllowBuildsKeys": [
+    "@parcel/watcher",
+    "@swc/core",
+    "better-sqlite3",
+    "esbuild",
+    "unrs-resolver"
+  ]
+}

@@ -58,6 +58,55 @@ function rejectPublishAddress(field: string): never {
   throw Object.assign(new Error(`Registry publish has an invalid ${field}`), { code: 'INVALID_MANIFEST' });
 }
 
+function rejectInvalidMetadata(message: string): never {
+  throw Object.assign(new Error(message), { code: 'INVALID_METADATA' });
+}
+
+const MAX_META_DESCRIPTION_LENGTH = 2000;
+const MAX_META_README_LENGTH = 256_000;
+const MAX_META_KEYWORDS_COUNT = 32;
+const MAX_META_KEYWORD_LENGTH = 64;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validateMetaFieldValues(meta: Record<string, unknown>): void {
+  if (meta.description !== undefined) {
+    if (typeof meta.description !== 'string' || meta.description.length > MAX_META_DESCRIPTION_LENGTH) {
+      rejectInvalidMetadata(`Metadata field description must be a string <= ${MAX_META_DESCRIPTION_LENGTH} chars`);
+    }
+  }
+  if (meta.readme !== undefined) {
+    if (typeof meta.readme !== 'string' || meta.readme.length > MAX_META_README_LENGTH) {
+      rejectInvalidMetadata(`Metadata field readme must be a string <= ${MAX_META_README_LENGTH} chars`);
+    }
+  }
+  if (meta.keywords !== undefined) {
+    if (!Array.isArray(meta.keywords) || meta.keywords.length > MAX_META_KEYWORDS_COUNT) {
+      rejectInvalidMetadata(`Metadata field keywords must be an array of <= ${MAX_META_KEYWORDS_COUNT} strings`);
+    }
+    for (const kw of meta.keywords) {
+      if (typeof kw !== 'string' || kw.length > MAX_META_KEYWORD_LENGTH) {
+        rejectInvalidMetadata(`Each keyword must be a string <= ${MAX_META_KEYWORD_LENGTH} chars`);
+      }
+    }
+  }
+}
+
+function validatePublishRequest(req: unknown): asserts req is PublishRequest {
+  if (!isPlainObject(req)) {
+    rejectInvalidMetadata('Publish request must be a JSON object');
+  }
+  if (req.visibility !== 'public' && req.visibility !== 'private') {
+    rejectInvalidMetadata("Publish visibility must be 'public' or 'private'");
+  }
+  if (!isPlainObject(req.meta)) {
+    rejectInvalidMetadata('Publish request meta must be a JSON object');
+  }
+  validateMetaFieldValues(req.meta);
+}
+
 function isSafeLegacyHandle(handle: string): boolean {
   return SAFE_LEGACY_PATH_PART.test(handle) && handle !== '.' && handle !== '..';
 }
@@ -76,12 +125,26 @@ function isCanonicalPackageName(name: string): boolean {
   return parts.every(part => CANONICAL_PACKAGE_PART.test(part));
 }
 
-function validatePublishAddress(handle: string, name: string, version: string): void {
+const ALLOWED_META_UPDATE_KEYS = new Set([
+  'description',
+  'readme',
+  'keywords',
+  'homepage',
+  'repository',
+  'license',
+  'author',
+]);
+
+function validateReadAddress(handle: string, name: string, version?: string): void {
   if (typeof handle !== 'string' || !isSafeLegacyHandle(handle)) { rejectPublishAddress('author handle'); }
   if (typeof name !== 'string' || !isSafeLegacyPackageName(name)) { rejectPublishAddress('package name'); }
-  if (typeof version !== 'string' || !SEMVER_VERSION.test(version) || !semver.valid(version, { loose: false })) {
+  if (version !== undefined && (typeof version !== 'string' || !SEMVER_VERSION.test(version) || !semver.valid(version, { loose: false }))) {
     rejectPublishAddress('SemVer version');
   }
+}
+
+function validatePublishAddress(handle: string, name: string, version: string): void {
+  validateReadAddress(handle, name, version);
 }
 
 export interface RegistryServiceOptions {
@@ -128,15 +191,19 @@ export class RegistryService {
     authorHandle: string,
     authorNamespaceId: string,
   ): Promise<PublishResponse> {
-    const { name, version } = req?.meta ?? {};
+    validatePublishRequest(req);
+    const { name, version } = req.meta;
     validatePublishAddress(authorHandle, name, version);
-    const existing = await this.loadEntry(authorHandle, name);
-    if (!existing && (!CANONICAL_AUTHOR_HANDLE.test(authorHandle) || !isCanonicalPackageName(name))) {
-      rejectPublishAddress(!CANONICAL_AUTHOR_HANDLE.test(authorHandle) ? 'author handle' : 'package name');
+    if (!CANONICAL_AUTHOR_HANDLE.test(authorHandle)) {
+      rejectPublishAddress('author handle');
     }
-    // Safe publish path segments are ASCII, so folding case here makes the
-    // in-process queue match storage identity on case-insensitive filesystems.
-    const key = `${authorHandle}/${name}`.toLowerCase();
+    const existing = await this.loadEntry(authorHandle, name);
+    if (!existing && !isCanonicalPackageName(name)) {
+      rejectPublishAddress('package name');
+    }
+    // Safe publish path segments are ASCII, so folding case on the handle alone
+    // serializes concurrent handle ownership checks across pkg-a/pkg-b.
+    const key = authorHandle.toLowerCase();
     const previous = this.publishTails.get(key) ?? Promise.resolve();
     let release: () => void = () => undefined;
     const tail = new Promise<void>((resolve) => { release = resolve; });
@@ -180,6 +247,15 @@ export class RegistryService {
         throw Object.assign(
           new Error(`Version ${version} already exists. Versions are immutable.`),
           { code: 'VERSION_ALREADY_EXISTS' },
+        );
+      }
+    } else {
+      const entries = await this.loadResolveEntries();
+      const handleOwner = entries.find(candidate => candidate.authorHandle.toLowerCase() === authorHandle.toLowerCase());
+      if (handleOwner && handleOwner.authorNamespaceId !== authorNamespaceId) {
+        throw Object.assign(
+          new Error(`Namespace ${authorNamespaceId} does not own handle ${authorHandle}`),
+          { code: 'FORBIDDEN' },
         );
       }
     }
@@ -271,8 +347,20 @@ export class RegistryService {
   // ── Update metadata only ───────────────────────────────────────────────────
 
   async updateMeta(authorHandle: string, name: string, meta: Partial<PackageMeta>): Promise<void> {
+    validateReadAddress(authorHandle, name);
+    if (!isPlainObject(meta)) {
+      rejectInvalidMetadata('Metadata update body must be a JSON object');
+    }
+    const filtered: Partial<PackageMeta> = {};
+    for (const [key, value] of Object.entries(meta)) {
+      if (!ALLOWED_META_UPDATE_KEYS.has(key)) {
+        throw Object.assign(new Error(`Metadata field ${key} cannot be modified`), { code: 'INVALID_MANIFEST' });
+      }
+      (filtered as Record<string, unknown>)[key] = value;
+    }
+    validateMetaFieldValues(filtered as Record<string, unknown>);
     const entry = await this.requireEntry(authorHandle, name);
-    const updatedMeta = { ...entry.meta, ...meta };
+    const updatedMeta = { ...entry.meta, ...filtered };
     const versions = entry.versions.map(version => ({
       ...version,
       visibility: version.visibility ?? 'private',
@@ -295,6 +383,7 @@ export class RegistryService {
   // ── Yank version ──────────────────────────────────────────────────────────
 
   async yank(authorHandle: string, name: string, version: string, reason?: string): Promise<void> {
+    validateReadAddress(authorHandle, name, version);
     const entry = await this.requireEntry(authorHandle, name);
     const versions = entry.versions.map(v =>
       v.version === version ? { ...v, yanked: true, yankReason: reason } : v,
@@ -309,6 +398,7 @@ export class RegistryService {
   // ── Deprecate package ─────────────────────────────────────────────────────
 
   async deprecate(authorHandle: string, name: string, message?: string): Promise<void> {
+    validateReadAddress(authorHandle, name);
     const entry = await this.requireEntry(authorHandle, name);
     await this.saveEntry(authorHandle, name, {
       ...entry,
@@ -323,6 +413,7 @@ export class RegistryService {
   // ── Share ──────────────────────────────────────────────────────────────────
 
   async addToAllowlist(authorHandle: string, name: string, namespaceId: string): Promise<void> {
+    validateReadAddress(authorHandle, name);
     const entry = await this.requireEntry(authorHandle, name);
     if (entry.allowlist.includes(namespaceId)) { return; }
     await this.saveEntry(authorHandle, name, {
@@ -338,6 +429,7 @@ export class RegistryService {
     name: string,
     ttlMs: number = CACHE_TTL_SHARE_DEFAULT,
   ): Promise<ShareToken> {
+    validateReadAddress(authorHandle, name);
     await this.requireEntry(authorHandle, name);
     const token = `kbrt_${randomBytes(32).toString('base64url')}`;
     const expiresAt = new Date(Date.now() + ttlMs).toISOString();
@@ -378,6 +470,7 @@ export class RegistryService {
     version: string,
     access?: RegistryReadAccess,
   ): Promise<{ tarball: Buffer; signature?: EntitySignature }> {
+    validateReadAddress(authorHandle, name, version);
     const entry = await this.requireEntry(authorHandle, name);
     const vEntry = entry.versions.find(v => v.version === version);
     if (!vEntry || (access && !this.canAccess(entry, access.namespaceId, access.shareToken, version))) {
@@ -452,6 +545,7 @@ export class RegistryService {
   // ── Metadata reads ─────────────────────────────────────────────────────────
 
   async getEntry(authorHandle: string, name: string): Promise<RegistryEntry | null> {
+    validateReadAddress(authorHandle, name);
     const lookupKey = `${authorHandle}/${name}`;
     const knownCacheKey = this.packageCacheKeys.get(lookupKey);
     if (knownCacheKey) {
@@ -473,18 +567,29 @@ export class RegistryService {
     return entry;
   }
 
-  async resolveIdentity(
-    identity: string,
-    callerNamespaceId: string | null = null,
-    shareToken: { pkg: string } | null = null,
-    requestedVersion?: string,
-  ): Promise<RegistryIdentityResolution> {
+  private async loadResolveEntries(): Promise<RegistryEntry[]> {
+    const generation = await this.cache.get<string>('registry:search:generation') ?? '0';
+    const cacheKey = `registry:search:${generation}:resolve-entries`;
+    const cached = await this.cache.get<RegistryEntry[]>(cacheKey);
+    if (cached) { return cached; }
+
     const paths = (await this.storage.list(`${STORAGE_PREFIX}/packages/`)).filter(path => path.endsWith('/meta.json'));
     const entries: RegistryEntry[] = [];
     for (const path of paths) {
       const raw = await this.storage.read(path);
       if (raw) { entries.push(JSON.parse(raw.toString()) as RegistryEntry); }
     }
+    await this.cache.set(cacheKey, entries, CACHE_TTL_SEARCH);
+    return entries;
+  }
+
+  async resolveIdentity(
+    identity: string,
+    callerNamespaceId: string | null = null,
+    shareToken: { pkg: string } | null = null,
+    requestedVersion?: string,
+  ): Promise<RegistryIdentityResolution> {
+    const entries = await this.loadResolveEntries();
 
     const qualifiedIdentity = identity.includes('/');
     const matchingVersions = (entry: RegistryEntry, exact: boolean) => entry.versions.filter(version => {
@@ -528,7 +633,7 @@ export class RegistryService {
       return { status: 'not-found-owned' };
     }
     const handle = identityHandle(identity);
-    if (handle && entries.some(candidate => candidate.authorHandle === handle)) {
+    if (handle && entries.some(candidate => candidate.authorHandle.toLowerCase() === handle.toLowerCase())) {
       return { status: 'not-found-owned' };
     }
     return { status: 'not-found-unowned' };
@@ -617,22 +722,15 @@ export class RegistryService {
   }
 
   async searchPackages(query: string): Promise<RegistryPackageSummary[]> {
-    const q = query.toLowerCase().trim();
-    const generation = await this.cache.get<string>('registry:search:generation') ?? '0';
-    const cacheKey = `registry:search:${generation}:query:${q}`;
-    const cached = await this.cache.get<RegistryPackageSummary[]>(cacheKey);
-    if (cached) { return cached; }
-
+    const q = query.toLowerCase().trim().slice(0, 128);
     const all = await this.listPublicPackages();
-    const results = all.filter(p =>
+    if (!q) { return all; }
+    return all.filter(p =>
       p.name.toLowerCase().includes(q) ||
       p.fullName.toLowerCase().includes(q) ||
       p.description?.toLowerCase().includes(q) ||
       p.keywords?.some(k => k.toLowerCase().includes(q)),
     );
-
-    await this.cache.set(cacheKey, results, CACHE_TTL_SEARCH);
-    return results;
   }
 
   async listByAuthor(authorNamespaceId: string): Promise<RegistryEntry[]> {
@@ -648,6 +746,7 @@ export class RegistryService {
   }
 
   async setFeatured(authorHandle: string, name: string, featured: boolean): Promise<void> {
+    validateReadAddress(authorHandle, name);
     const entry = await this.requireEntry(authorHandle, name);
     await this.saveEntry(authorHandle, name, { ...entry, featured, updatedAt: new Date().toISOString() });
     await this.invalidateCaches(entry.authorHandle, entry.name);

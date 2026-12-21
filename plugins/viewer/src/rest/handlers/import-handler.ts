@@ -39,7 +39,17 @@ export default defineHandler({
         return true;
       },
     });
-    for (const [relative, data] of Object.entries(files)) {entries[relative] = data;}
+    let actualTotalBytes = 0;
+    for (const [relative, data] of Object.entries(files)) {
+      if (data.byteLength > MAX_FILE_BYTES) {
+        throw new ViewerInputError('ZIP contains a file larger than 30 MB');
+      }
+      actualTotalBytes += data.byteLength;
+      if (actualTotalBytes > MAX_TOTAL_BYTES) {
+        throw new ViewerInputError('ZIP exceeds import limits');
+      }
+      entries[relative] = data;
+    }
     if (!Object.hasOwn(entries, 'architecture.yaml')) {throw new ViewerInputError('The package must contain architecture.yaml at its root');}
     const id = `pkg-${Date.now()}-${randomUUID().slice(0, 8)}`;
     const storageRoot = await ensureSourceStorageRoot(ctx.cwd);

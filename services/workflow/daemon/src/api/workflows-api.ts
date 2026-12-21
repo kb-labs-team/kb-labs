@@ -3,13 +3,13 @@
  * REST API endpoints for managing workflow definitions
  */
 
-import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ILogger } from '@kb-labs/core-platform';
 import type { WorkflowRerunRequest, WorkflowRestartRequest, WorkflowRun, WorkflowRunRequest } from '@kb-labs/workflow-contracts';
-import type { WorkflowEngine, WorkflowEvent, WorkflowService } from '@kb-labs/workflow-engine';
+import { redactSecretsDeep, type WorkflowEngine, type WorkflowEvent, type WorkflowService } from '@kb-labs/workflow-engine';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
+import { requireWorkflowIdentity } from './auth-guard.js';
 import { fail, ok } from './response.js';
 
 const TERMINAL_EVENTS = ['run.finished', 'run.failed', 'run.cancelled'];
@@ -39,7 +39,8 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
   const { server, hostService, engine, workflowService, logger, observability } = options;
 
   // POST /api/v1/workflows/reload  (alias: /refresh) - Reload workflow definitions from disk
-  const reloadHandler = async (_request: FastifyRequest, reply: FastifyReply) => {
+  const reloadHandler = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!requireWorkflowIdentity(request.headers, reply)) { return; }
     try {
       logger.info('[workflows-api] Refreshing workflows from disk');
 
@@ -72,6 +73,7 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
       tags?: string;
     };
   }>('/api/v1/workflows', { schema: { tags: ['Workflows'], summary: 'List workflow definitions' } }, async (request, reply) => {
+    if (!requireWorkflowIdentity(request.headers, reply)) { return; }
     try {
       const response = await observability.observeOperation('workflow.catalog.list', () => hostService.listWorkflows(request.query));
       return ok(response);
@@ -85,6 +87,7 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
   server.get<{
     Params: { id: string };
   }>('/api/v1/workflows/:id', { schema: { tags: ['Workflows'], summary: 'Get workflow definition' } }, async (request, reply) => {
+    if (!requireWorkflowIdentity(request.headers, reply)) { return; }
     try {
       const { id } = request.params;
       const workflow = await observability.observeOperation('workflow.catalog.get', () => hostService.getWorkflow(id));
@@ -103,15 +106,21 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
     Params: { id: string };
     Querystring: { limit?: string; offset?: string; status?: string };
   }>('/api/v1/workflows/:id/runs', { schema: { tags: ['Workflows'], summary: 'List runs for a workflow' } }, async (request, reply) => {
+    const identity = requireWorkflowIdentity(request.headers, reply);
+    if (!identity) { return; }
+    const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
       const { id } = request.params;
       const { limit, offset, status } = request.query;
+      const filters = {
+        limit: limit ? parseInt(limit, 10) : 50,
+        offset: offset ? parseInt(offset, 10) : 0,
+        status,
+      };
       const response = await observability.observeOperation('workflow.run.list', () =>
-        hostService.listWorkflowRuns(id, {
-          limit: limit ? parseInt(limit, 10) : 50,
-          offset: offset ? parseInt(offset, 10) : 0,
-          status,
-        }),
+        tenantId !== undefined
+          ? hostService.listWorkflowRuns(id, filters, tenantId)
+          : hostService.listWorkflowRuns(id, filters),
       );
       return ok(response);
     } catch (error) {
@@ -125,13 +134,11 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
     Params: { id: string };
     Body: WorkflowRunRequest;
   }>('/api/v1/workflows/:id/runs', { schema: { tags: ['Workflows'], summary: 'Run a workflow' } }, async (request, reply) => {
+    const identity = requireWorkflowIdentity(request.headers, reply);
+    if (!identity) { return; }
+    const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
       const { id } = request.params;
-      const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
-      if (process.env.GATEWAY_INTERNAL_SECRET && identity.kind !== 'identity') {
-        return reply.code(401).send({ error: 'Authenticated project identity is required.' });
-      }
-      const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
       const response = await observability.observeOperation('workflow.run.start', () => hostService.runWorkflow(id, request.body || {}, tenantId));
       return ok(response);
     } catch (error) {
@@ -152,9 +159,14 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
   server.post<{
     Params: { runId: string };
   }>('/api/v1/runs/:runId/cancel', { schema: { tags: ['Runs'], summary: 'Cancel a workflow run' } }, async (request, reply) => {
+    const identity = requireWorkflowIdentity(request.headers, reply);
+    if (!identity) { return; }
+    const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
       const { runId } = request.params;
-      await observability.observeOperation('workflow.run.cancel', () => hostService.cancelRun(runId));
+      await observability.observeOperation('workflow.run.cancel', () =>
+        tenantId !== undefined ? hostService.cancelRun(runId, tenantId) : hostService.cancelRun(runId),
+      );
       return ok({ cancelled: true, runId });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to cancel run';
@@ -175,10 +187,15 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
     Params: { runId: string };
     Body: WorkflowRerunRequest;
   }>('/api/v1/runs/:runId/rerun', { schema: { tags: ['Runs'], summary: 'Rerun a workflow run' } }, async (request, reply) => {
+    const identity = requireWorkflowIdentity(request.headers, reply);
+    if (!identity) { return; }
+    const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
       const { runId } = request.params;
       const response = await observability.observeOperation('workflow.run.rerun', () =>
-        hostService.rerunWorkflow(runId, request.body ?? {}),
+        tenantId !== undefined
+          ? hostService.rerunWorkflow(runId, request.body ?? {}, tenantId)
+          : hostService.rerunWorkflow(runId, request.body ?? {}),
       );
       return ok(response);
     } catch (error) {
@@ -203,10 +220,15 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
     Params: { runId: string };
     Body: WorkflowRestartRequest;
   }>('/api/v1/runs/:runId/restart', { schema: { tags: ['Runs'], summary: 'Restart a run from a specific step (snapshot-based)' } }, async (request, reply) => {
+    const identity = requireWorkflowIdentity(request.headers, reply);
+    if (!identity) { return; }
+    const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
       const { runId } = request.params;
       const response = await observability.observeOperation('workflow.run.restart', () =>
-        hostService.restartRun(runId, request.body ?? {}),
+        tenantId !== undefined
+          ? hostService.restartRun(runId, request.body ?? {}, tenantId)
+          : hostService.restartRun(runId, request.body ?? {}),
       );
       return ok(response);
     } catch (error) {
@@ -230,17 +252,23 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
   server.get<{
     Querystring: { status?: string; workflowId?: string; limit?: string; offset?: string };
   }>('/api/v1/runs', { schema: { tags: ['Runs'], summary: 'List all workflow runs' } }, async (request, reply) => {
+    const identity = requireWorkflowIdentity(request.headers, reply);
+    if (!identity) { return; }
+    const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
       const { status, workflowId, limit, offset } = request.query;
+      const filters = {
+        status,
+        workflowId,
+        limit: limit ? parseInt(limit, 10) : 50,
+        offset: offset ? parseInt(offset, 10) : 0,
+      };
       const response = await observability.observeOperation('workflow.run.list', () =>
-        hostService.listRuns({
-          status,
-          workflowId,
-          limit: limit ? parseInt(limit, 10) : 50,
-          offset: offset ? parseInt(offset, 10) : 0,
-        }),
+        tenantId !== undefined
+          ? hostService.listRuns(filters, tenantId)
+          : hostService.listRuns(filters),
       );
-      return ok(response);
+      return ok(redactSecretsDeep(response));
     } catch (error) {
       logger.error('[workflows-api] Error listing runs', error instanceof Error ? error : undefined);
       return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_RUN_LIST_FAILED', message: error instanceof Error ? error.message : 'Failed to list runs' });
@@ -251,13 +279,18 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
   server.get<{
     Params: { runId: string };
   }>('/api/v1/runs/:runId', { schema: { tags: ['Runs'], summary: 'Get a workflow run' } }, async (request, reply) => {
+    const identity = requireWorkflowIdentity(request.headers, reply);
+    if (!identity) { return; }
+    const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
       const { runId } = request.params;
-      const run = await observability.observeOperation('workflow.run.get', () => hostService.getRun(runId));
+      const run = await observability.observeOperation('workflow.run.get', () =>
+        tenantId !== undefined ? hostService.getRun(runId, tenantId) : hostService.getRun(runId),
+      );
       if (!run) {
         return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND', message: `Workflow run ${runId} was not found.`, details: { runId } });
       }
-      return ok({ run });
+      return ok({ run: redactSecretsDeep(run) });
     } catch (error) {
       logger.error('[workflows-api] Error getting run', error instanceof Error ? error : undefined);
       return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_RUN_GET_FAILED', message: error instanceof Error ? error.message : 'Failed to get run' });
@@ -272,19 +305,25 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
     '/api/v1/runs/:runId/logs',
     { schema: { tags: ['Runs'], summary: 'Get execution logs for a run' } },
     async (request, reply) => {
+      const identity = requireWorkflowIdentity(request.headers, reply);
+      if (!identity) { return; }
+      const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
       const { runId } = request.params;
       const { stepId, level, limit, offset } = request.query;
 
       try {
+        const logOpts = {
+          stepId,
+          level,
+          limit: limit ? parseInt(limit, 10) : undefined,
+          offset: offset ? parseInt(offset, 10) : undefined,
+        };
         const logs = await observability.observeOperation('workflow.run.logs', () =>
-          hostService.getRunLogs(runId, {
-            stepId,
-            level,
-            limit: limit ? parseInt(limit, 10) : undefined,
-            offset: offset ? parseInt(offset, 10) : undefined,
-          }),
+          tenantId !== undefined
+            ? hostService.getRunLogs(runId, logOpts, tenantId)
+            : hostService.getRunLogs(runId, logOpts),
         );
-        return ok({ logs, runId, stepId });
+        return ok({ logs: redactSecretsDeep(logs), runId, stepId });
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to get run logs';
         if (message === 'Run not found') {
@@ -301,8 +340,17 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
   server.get<{
     Params: { runId: string };
   }>('/api/v1/runs/:runId/events', { schema: { hide: true } }, async (request, reply) => {
+    const identity = requireWorkflowIdentity(request.headers, reply);
+    if (!identity) { return; }
+    const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     const { runId: rawId } = request.params;
-    const runId = await hostService.resolveRunId(rawId) ?? rawId;
+    const authorizedRun = tenantId !== undefined
+      ? await hostService.getRun(rawId, tenantId)
+      : await hostService.getRun(rawId);
+    if (!authorizedRun) {
+      return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND', message: `Workflow run ${rawId} was not found.`, details: { runId: rawId } });
+    }
+    const runId = authorizedRun.id;
 
     let snapshotSent = false;
     let closed = false;
@@ -375,7 +423,7 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
     const sendEvent = (type: string, payload: unknown, sequence?: number, jobId?: string, stepId?: string) => {
       if (closed || raw?.writableEnded || !raw) {return;}
       raw.write(`event: ${type}\n`);
-      raw.write(`data: ${JSON.stringify({ type, runId, sequence, jobId, stepId, payload, timestamp: new Date().toISOString() })}\n\n`);
+      raw.write(`data: ${JSON.stringify({ type, runId, sequence, jobId, stepId, payload: redactSecretsDeep(payload), timestamp: new Date().toISOString() })}\n\n`);
     };
 
     // Send current snapshot

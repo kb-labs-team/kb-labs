@@ -11,6 +11,25 @@ import type {
 } from '@kb-labs/core-platform/adapters';
 import type { ILogger } from '@kb-labs/core-platform/adapters';
 import { GovernedProcessError, type GovernedProcessLimit } from './errors.js';
+import { DANGEROUS_OVERRIDE_ONLY_ENV_KEYS, sanitizeChildEnv } from '../sandbox/sanitize-env.js';
+
+function sanitizeExecutorEnv(
+  baseEnv: Readonly<Record<string, string | undefined>>,
+  requestEnv?: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  if (!requestEnv) {
+    return sanitizeChildEnv(baseEnv);
+  }
+  const overrides: Record<string, string | undefined> = { ...requestEnv };
+  // Callers like createShellAPI pass an already-sanitized copy of process.env.
+  // Allow override-only keys only when they exactly match the host baseEnv value.
+  for (const key of DANGEROUS_OVERRIDE_ONLY_ENV_KEYS) {
+    if (key in overrides && key in baseEnv && overrides[key] === baseEnv[key]) {
+      delete overrides[key];
+    }
+  }
+  return sanitizeChildEnv(baseEnv, overrides);
+}
 
 interface ProcessSnapshot { cpuMs: number; memoryMb: number; processCount: number; }
 
@@ -171,7 +190,7 @@ export abstract class NodeProcessBackend implements IProcessExecutor {
       try {
         child = spawn(request.command, request.args, {
           cwd: request.cwd,
-          env: { ...process.env, ...request.env },
+          env: sanitizeExecutorEnv(process.env, request.env),
           detached: process.platform === 'darwin' || process.platform === 'linux',
           shell: false,
           stdio: ['ignore', 'pipe', 'pipe'],

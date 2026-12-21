@@ -16,7 +16,6 @@ import { EmbeddingsProxy } from './embeddings-proxy.js';
 import { StorageProxy } from './storage-proxy.js';
 import { EventBusProxy } from './event-bus-proxy.js';
 import { LoggerProxy } from './logger-proxy.js';
-import { ProcessExecutorProxy } from './process-executor-proxy.js';
 import { platformAdapterTransportPolicy } from '../ipc/adapter-contract.js';
 
 export interface CreateProxyPlatformOptions {
@@ -48,7 +47,6 @@ export function createProxyPlatform(
 ): IPlatformAdapters {
   const { transport } = options;
   const logger = options.logger ?? new LoggerProxy(transport);
-  const processExecutor = new ProcessExecutorProxy(transport);
   const websocket = platformAdapterTransportPolicy.websocket.proxy(transport);
 
   // Proxy adapters — forward all calls via transport
@@ -99,6 +97,6 @@ export function createProxyPlatform(
     documentDatabase,
     kvStore,
     logs,
-    processExecutor,
+    processExecutor: undefined,
   } satisfies IPlatformAdapters;
 }

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -355,10 +356,56 @@ func TestWriteLockUsesInstalledPackageJSONIntegrity(t *testing.T) {
 		t.Fatalf("WriteLock: %v", err)
 	}
 
-	digest := sha256.Sum256([]byte(packageJSON))
-	want := "sha256-" + base64.StdEncoding.EncodeToString(digest[:])
+	fileDigest := sha256.Sum256([]byte(packageJSON))
+	outer := sha256.Sum256([]byte("file:package.json\x00" + fmt.Sprintf("%x", fileDigest) + "\n"))
+	want := "sha256-" + base64.StdEncoding.EncodeToString(outer[:])
 	if got := readBack(t, root).Plugins["workflow"].Integrity; got != want {
-		t.Fatalf("integrity = %q, want installed package.json integrity %q", got, want)
+		t.Fatalf("integrity = %q, want installed package tree integrity %q", got, want)
+	}
+}
+
+// case: S-386.2
+func TestPackageTreeIntegrityCrossLanguageVector(t *testing.T) {
+	root := t.TempDir()
+	pkgDir := filepath.Join(root, "node_modules", "@kb-labs", "vec")
+	if err := os.MkdirAll(filepath.Join(pkgDir, "dist"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pkgJSON := `{"name":"@kb-labs/vec","version":"1.0.0"}`
+	distJS := "export const ok = true;\n"
+	if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), []byte(pkgJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, "dist", "index.js"), []byte(distJS), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Ignored directories must not affect hash.
+	if err := os.MkdirAll(filepath.Join(pkgDir, "node_modules", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, "node_modules", "x", "i.js"), []byte("ignored"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := packageIntegrity(root, "@kb-labs/vec")
+	if err != nil {
+		t.Fatalf("packageIntegrity: %v", err)
+	}
+	distDigest := sha256.Sum256([]byte(distJS))
+	pkgDigest := sha256.Sum256([]byte(pkgJSON))
+	canonical := fmt.Sprintf("file:dist/index.js\x00%x\nfile:package.json\x00%x\n", distDigest, pkgDigest)
+	outer := sha256.Sum256([]byte(canonical))
+	want := "sha256-" + base64.StdEncoding.EncodeToString(outer[:])
+	if got != want {
+		t.Fatalf("tree integrity = %q, want %q", got, want)
+	}
+
+	// Reject escaping symlink.
+	if err := os.Symlink("/etc/hosts", filepath.Join(pkgDir, "escape.link")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := packageIntegrity(root, "@kb-labs/vec"); err == nil {
+		t.Fatal("expected escaping symlink to be rejected")
 	}
 }
 

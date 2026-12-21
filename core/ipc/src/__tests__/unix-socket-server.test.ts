@@ -185,7 +185,7 @@ describe('UnixSocketServer', () => {
       client.end();
     });
 
-    it('should dispatch process execution to the host executor over Unix socket', async () => {
+    it('should reject process execution over Unix socket because processExecutor is local-only', async () => {
       server = new UnixSocketServer(mockPlatform, { socketPath: testSocketPath });
       await server.start();
       const client = net.createConnection(testSocketPath);
@@ -205,8 +205,56 @@ describe('UnixSocketServer', () => {
         client.write(JSON.stringify(call) + '\n', 'utf8');
       });
       expect(response.type).toBe('adapter:response');
-      expect(deserialize(response.result)).toMatchObject({ processId: 'socket-process', stdout: 'socket-ok' });
-      expect(mockPlatform.processExecutor?.execute).toHaveBeenCalledWith(expect.objectContaining({ command: 'echo', identity: { executionId: 'e1', requestId: 'r1', pluginId: 'p1' } }));
+      expect(response.error).toBeDefined();
+      expect(response.error.message).toContain("Adapter 'processExecutor' is not exposed over IPC");
+      expect(mockPlatform.processExecutor?.execute).not.toHaveBeenCalled();
+      client.end();
+    });
+
+    it('should enforce allowedAdapters on adapter:call and eventbus:subscribe', async () => {
+      const listeners: Array<() => void> = [];
+      mockPlatform.eventBus = {
+        subscribe: vi.fn((_topic, _cb) => {
+          const unsub = vi.fn();
+          listeners.push(unsub);
+          return unsub;
+        }),
+        publish: vi.fn(async () => {}),
+      };
+      server = new UnixSocketServer(mockPlatform, {
+        socketPath: testSocketPath,
+        allowedAdapters: ['logger'],
+      });
+      await server.start();
+      const client = net.createConnection(testSocketPath);
+      await new Promise<void>((resolve) => { client.on('connect', () => resolve()); });
+      client.write(JSON.stringify({
+        type: 'eventbus:subscribe',
+        subscriptionId: 'denied-sub',
+        topic: 'internal.topic',
+        context: { permissions: { adapters: ['eventBus'] } },
+      }) + '\n', 'utf8');
+      const response = await new Promise<any>((resolve) => {
+        let buffer = '';
+        client.on('data', (data) => {
+          buffer += data.toString('utf8');
+          const newlineIndex = buffer.indexOf('\n');
+          if (newlineIndex !== -1) { resolve(JSON.parse(buffer.slice(0, newlineIndex))); }
+        });
+        client.write(JSON.stringify({
+          type: 'adapter:call',
+          requestId: 'denied-cache',
+          version: IPC_PROTOCOL_VERSION,
+          adapter: 'cache',
+          method: 'get',
+          args: [serialize('k')],
+          context: { permissions: { adapters: ['cache'] } },
+        }) + '\n', 'utf8');
+      });
+      expect(response.error).toBeDefined();
+      expect(response.error.message).toContain("not allowed by host");
+      expect(mockPlatform.cache.get).not.toHaveBeenCalled();
+      expect(mockPlatform.eventBus.subscribe).not.toHaveBeenCalled();
       client.end();
     });
 

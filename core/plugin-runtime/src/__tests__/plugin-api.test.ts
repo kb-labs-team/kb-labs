@@ -153,12 +153,12 @@ describe('Plugin API', () => {
 
       await api.state.set('user-setting', { theme: 'dark' });
 
-      // Check that cache has prefixed key
-      const cached = await mockCache.get('acme-corp:@kb-labs/my-plugin:user-setting');
+      // Check that cache has canonical scoped prefix
+      const cached = await mockCache.get('v1/t:acme-corp/p:_platform/pl:%40kb-labs%2Fmy-plugin/state:user-setting');
       expect(cached).toEqual({ theme: 'dark' });
     });
 
-    it('should use "default" tenant when tenantId not provided', async () => {
+    it('should use "local" tenant when tenantId not provided', async () => {
       const permissions: PermissionSpec = {};
       const api = createPluginAPI({
         pluginId: '@kb-labs/my-plugin',
@@ -172,7 +172,7 @@ describe('Plugin API', () => {
 
       await api.state.set('key', 'value');
 
-      const cached = await mockCache.get('default:@kb-labs/my-plugin:key');
+      const cached = await mockCache.get('v1/t:local/p:_platform/pl:%40kb-labs%2Fmy-plugin/state:key');
       expect(cached).toBe('value');
     });
 

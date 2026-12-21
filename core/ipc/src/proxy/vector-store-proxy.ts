@@ -32,7 +32,6 @@ import type {
 import type { ITransport } from '../transport/transport';
 import { RemoteAdapter } from './remote-adapter';
 import { BulkTransferHelper } from '../transport/bulk-transfer';
-import { tmpdir } from 'os';
 import type { VectorStoreIPCOperation } from '../ipc/adapter-contract.js';
 
 /**
@@ -52,7 +51,7 @@ export class VectorStoreProxy extends RemoteAdapter<IVectorStore, VectorStoreIPC
   // BulkTransfer configuration
   private readonly bulkTransferOptions = {
     maxInlineSize: 1_000_000, // 1MB threshold
-    tempDir: process.env.KB_TEMP_DIR ?? tmpdir(),
+    tempDir: BulkTransferHelper.getDefaultTempDir(),
   };
 
   /**

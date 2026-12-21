@@ -40,10 +40,17 @@
  */
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import {
+  validateDatabaseGrants,
+  type ManifestForGrantValidation,
+  type PermissionSpec,
+} from '@kb-labs/plugin-runtime';
 import type {
   UsersStore,
   SessionsStore,
   ApiTokensStore,
+  PlatformAppsStore,
+  PlatformAppPermissions,
   InvitesStore,
   MembershipsStore,
   ProviderRegistry,
@@ -54,6 +61,7 @@ import type {
   TenantResolver,
   OAuthStateStore,
 } from '@kb-labs/gateway-auth';
+import { isValidProjectId } from '@kb-labs/gateway-auth';
 import type { PlatformAuditStore } from '@kb-labs/core-platform';
 import { registerOAuthRoutes } from './oauth-routes.js';
 import { sendAuthError } from './error-response.js';
@@ -131,6 +139,7 @@ export interface UserAuthRouteDeps {
   memberships: MembershipsStore;
   sessions: SessionsStore;
   apiTokens: ApiTokensStore;
+  platformApps?: PlatformAppsStore;
   invites: InvitesStore;
   authAudit: PlatformAuditStore;
   providers: ProviderRegistry;
@@ -184,6 +193,17 @@ function requireUser(request: FastifyRequest, reply: FastifyReply): UserAuthCont
  * delegated personal API tokens from managing tokens, sessions, or passwords.
  */
 function requireHumanSession(request: FastifyRequest, reply: FastifyReply): UserAuthContext | null {
+  if (request.authContext?.source === 'platform-app' || request.authContext?.source === 'host-runner') {
+    void reply.code(403).send({
+      ok: false,
+      error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+        details: { permission: 'human user session' },
+        cause: 'Machine credentials cannot manage account tokens, apps, sessions, or passwords.',
+        hint: 'Sign in with a human user session (Studio browser login or `kb auth login`) to perform this action.',
+      }),
+    });
+    return null;
+  }
   const ctx = requireUser(request, reply);
   if (!ctx) {return null;}
   if (ctx.source === 'api-token') {
@@ -336,7 +356,7 @@ async function recordLoginFailure(
 // ── Route registrar ───────────────────────────────────────────────────────────
 
 export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRouteDeps): void {
-  const { userAuthService, users, memberships, sessions, invites, apiTokens, authAudit, providers, pdp, tenantResolver, bootstrapTenantId, cookieOpts, inviteTtlMs, rateLimiter, authRateLimit, oauthState, oauthCallbackPerIpPerMinute } = deps;
+  const { userAuthService, users, memberships, sessions, invites, apiTokens, platformApps, authAudit, providers, pdp, tenantResolver, bootstrapTenantId, cookieOpts, inviteTtlMs, rateLimiter, authRateLimit, oauthState, oauthCallbackPerIpPerMinute } = deps;
   // Apply config defaults so the rest of the handler can use them without null-checks.
   const authRateLimitCfg = { loginPerIpPerMinute: 10, loginPerEmailPerMinute: 5, ...authRateLimit };
 
@@ -398,6 +418,37 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     return reply.send({ providers: providers.list() });
   });
 
+  // ── Login bcrypt burst guard (in-flight counter before bcrypt.compare) ──────
+  const inFlightByIp = new Map<string, number>();
+  const inFlightByEmail = new Map<string, number>();
+  const MAX_CONCURRENT_LOGIN_PER_IP = Math.max(2, Math.min(authRateLimitCfg.loginPerIpPerMinute, 10));
+  const MAX_CONCURRENT_LOGIN_PER_EMAIL = Math.max(1, Math.min(authRateLimitCfg.loginPerEmailPerMinute, 5));
+
+  async function withLoginConcurrencyGuard<T>(
+    reply: FastifyReply,
+    ip: string,
+    emailNorm: string,
+    fn: () => Promise<T>,
+  ): Promise<{ ok: true; value: T } | { ok: false }> {
+    const ipCount = (inFlightByIp.get(ip) ?? 0) + 1;
+    const emailCount = (inFlightByEmail.get(emailNorm) ?? 0) + 1;
+    if (ipCount > MAX_CONCURRENT_LOGIN_PER_IP || emailCount > MAX_CONCURRENT_LOGIN_PER_EMAIL) {
+      reply.header('Retry-After', '1');
+      void reply.code(429).send({ error: 'Too Many Requests', message: 'Too many concurrent login attempts', retryAfterSec: 1 });
+      return { ok: false };
+    }
+    inFlightByIp.set(ip, ipCount);
+    inFlightByEmail.set(emailNorm, emailCount);
+    try {
+      return { ok: true, value: await fn() };
+    } finally {
+      const nextIp = (inFlightByIp.get(ip) ?? 1) - 1;
+      if (nextIp <= 0) { inFlightByIp.delete(ip); } else { inFlightByIp.set(ip, nextIp); }
+      const nextEmail = (inFlightByEmail.get(emailNorm) ?? 1) - 1;
+      if (nextEmail <= 0) { inFlightByEmail.delete(emailNorm); } else { inFlightByEmail.set(emailNorm, nextEmail); }
+    }
+  }
+
   // ── POST /auth/login ────────────────────────────────────────────────────────
   // Public (in PUBLIC_ROUTES). Rate-limited per-IP + per-email via fixed-window counter.
   app.post<{ Body: { email?: string; password?: string; providerId?: string; tenantId?: string } }>('/auth/login', {
@@ -429,19 +480,23 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     // counter is only INCREMENTED on an actual auth failure (catch block
     // below) — successful logins never count, so legitimate users are never
     // throttled.
+    const emailNorm = email.toLowerCase().trim();
     if (rateLimiter) {
-      const emailNorm = email.toLowerCase().trim();
       if (!(await peekLoginRateLimit(reply, request.ip, emailNorm, rateLimiter, authRateLimitCfg))) {
         return;
       }
     }
 
     try {
-      const result = await userAuthService.login(
-        { providerId: providerId ?? 'email-password', input: { email, password } },
-        tenantId,
-        { ip: request.ip, userAgent: request.headers['user-agent'] as string | undefined },
+      const guarded = await withLoginConcurrencyGuard(reply, request.ip, emailNorm, () =>
+        userAuthService.login(
+          { providerId: providerId ?? 'email-password', input: { email, password } },
+          tenantId,
+          { ip: request.ip, userAgent: request.headers['user-agent'] as string | undefined },
+        ),
       );
+      if (!guarded.ok) { return; }
+      const result = guarded.value;
 
       setSessionCookies(reply, {
         accessToken: result.access.token,
@@ -493,19 +548,23 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     const hostTenant = tenantResolver.resolve(host);
     const tenantId = hostTenant ?? bodyTenantId ?? bootstrapTenantId;
 
+    const emailNorm = email.toLowerCase().trim();
     if (rateLimiter) {
-      const emailNorm = email.toLowerCase().trim();
       if (!(await peekLoginRateLimit(reply, request.ip, emailNorm, rateLimiter, authRateLimitCfg))) {
         return;
       }
     }
 
     try {
-      const result = await userAuthService.login(
-        { providerId: providerId ?? 'email-password', input: { email, password } },
-        tenantId,
-        { ip: request.ip, userAgent: request.headers['user-agent'] as string | undefined },
+      const guarded = await withLoginConcurrencyGuard(reply, request.ip, emailNorm, () =>
+        userAuthService.login(
+          { providerId: providerId ?? 'email-password', input: { email, password } },
+          tenantId,
+          { ip: request.ip, userAgent: request.headers['user-agent'] as string | undefined },
+        ),
       );
+      if (!guarded.ok) { return; }
+      const result = guarded.value;
 
       return reply.send({
         accessToken: result.access.token,
@@ -764,7 +823,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     reply: FastifyReply,
     permission: string,
   ): Promise<boolean> {
-    const ctx = requireUser(request, reply);
+    const ctx = requireHumanSession(request, reply);
     if (!ctx) {return false;}
 
     const decision = await pdp.check(
@@ -858,6 +917,156 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     if (!revoked) {return reply.code(404).send({ error: 'Not found', message: 'API token not found' });}
     return reply.send({ ok: true });
   });
+
+  if (platformApps) {
+    const parseCreatePlatformAppBody = (body: unknown):
+      | { ok: true; data: { name: string; projectId?: string; permissions: Record<string, unknown>; ttlMs?: number } }
+      | { ok: false; message: string } => {
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { ok: false, message: 'Request body must be an object.' };
+      }
+      const record = body as Record<string, unknown>;
+      const name = typeof record.name === 'string' ? record.name.trim() : '';
+      if (name.length === 0 || name.length > 120) {
+        return { ok: false, message: 'name must be a non-empty string up to 120 characters.' };
+      }
+      let projectId: string | undefined;
+      if (record.projectId !== undefined) {
+        const trimmed = typeof record.projectId === 'string' ? record.projectId.trim() : '';
+        if (trimmed.length === 0 || trimmed.length > 120 || !isValidProjectId(trimmed)) {
+          return { ok: false, message: 'projectId must match /^[A-Za-z0-9._-]+$/ and not be "." or ".."' };
+        }
+        projectId = trimmed;
+      }
+      if (!record.permissions || typeof record.permissions !== 'object' || Array.isArray(record.permissions)) {
+        return { ok: false, message: 'permissions must be an object.' };
+      }
+      let ttlMs: number | undefined;
+      if (record.ttlMs !== undefined) {
+        if (typeof record.ttlMs !== 'number' || !Number.isInteger(record.ttlMs) || record.ttlMs <= 0 || record.ttlMs > 365 * 24 * 60 * 60 * 1000) {
+          return { ok: false, message: 'ttlMs must be a positive integer up to 365 days.' };
+        }
+        ttlMs = record.ttlMs;
+      }
+      return {
+        ok: true,
+        data: {
+          name,
+          ...(projectId === undefined ? {} : { projectId }),
+          permissions: record.permissions as Record<string, unknown>,
+          ...(ttlMs === undefined ? {} : { ttlMs }),
+        },
+      };
+    };
+
+    const requireHumanPermission = async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+      permission: string,
+    ): Promise<UserAuthContext | null> => {
+      const ctx = requireHumanSession(request, reply);
+      if (!ctx) {return null;}
+      const decision = await pdp.check(
+        { userId: ctx.userId, tenantId: ctx.tenantId, type: 'user' },
+        permission,
+      );
+      if (!decision.allow) {
+        sendAuthError(reply, 403, permission);
+        return null;
+      }
+      return ctx;
+    };
+
+    app.get('/auth/apps', {
+      schema: { tags: ['Auth'], summary: 'List registered Platform Apps for the tenant' },
+    }, async (request, reply) => {
+      const ctx = await requireHumanPermission(request, reply, PERMISSIONS.PLATFORM_SETTINGS_READ);
+      if (!ctx) {return;}
+      const apps = await platformApps.listByTenant(ctx.tenantId);
+      return reply.send({ ok: true, data: { apps } });
+    });
+
+    app.post('/auth/apps', {
+      schema: { tags: ['Auth'], summary: 'Register a Platform App and mint a one-time kbl_app_* token' },
+    }, async (request, reply) => {
+      const ctx = await requireHumanPermission(request, reply, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
+      if (!ctx) {return;}
+      if (!checkCsrf(request, reply)) {return;}
+
+      const parsed = parseCreatePlatformAppBody(request.body);
+      if (!parsed.ok) {
+        return reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            message: parsed.message,
+          }),
+        });
+      }
+
+      const candidate: ManifestForGrantValidation = {
+        id: 'platform-app-candidate',
+        permissions: parsed.data.permissions as PermissionSpec,
+      };
+      const grantCheck = validateDatabaseGrants(candidate, []);
+      if (!grantCheck.valid) {
+        return reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            message: `Invalid database grants: ${grantCheck.errors.join('; ')}`,
+          }),
+        });
+      }
+
+      const created = await platformApps.create({
+        name: parsed.data.name,
+        tenantId: ctx.tenantId,
+        ...(parsed.data.projectId === undefined ? {} : { projectId: parsed.data.projectId }),
+        manifestPermissions: parsed.data.permissions as PlatformAppPermissions,
+        createdBy: ctx.userId,
+        ...(parsed.data.ttlMs === undefined ? {} : { ttlMs: parsed.data.ttlMs }),
+      });
+
+      await authAudit.record({
+        action: 'platform_app.created',
+        actorUserId: ctx.userId,
+        targetUserId: created.record.appId,
+        tenantId: ctx.tenantId,
+        metadata: { projectId: created.record.projectId },
+      });
+
+      return reply.code(201).send({
+        ok: true,
+        data: { app: created.record, token: created.token },
+      });
+    });
+
+    app.post<{ Params: { appId: string } }>('/auth/apps/:appId/revoke', {
+      schema: { tags: ['Auth'], summary: 'Revoke a Platform App credential' },
+    }, async (request, reply) => {
+      const ctx = await requireHumanPermission(request, reply, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
+      if (!ctx) {return;}
+      if (!checkCsrf(request, reply)) {return;}
+
+      const revoked = await platformApps.revoke(request.params.appId, ctx.tenantId);
+      if (!revoked) {
+        return reply.code(404).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
+            message: 'Platform app not found.',
+          }),
+        });
+      }
+
+      await authAudit.record({
+        action: 'platform_app.revoked',
+        actorUserId: ctx.userId,
+        targetUserId: request.params.appId,
+        tenantId: ctx.tenantId,
+      });
+
+      return reply.send({ ok: true });
+    });
+  }
 
   // ── POST /auth/invites ──────────────────────────────────────────────────────
   app.post<{ Body: { email?: string; role?: string; ttlMs?: number } }>('/auth/invites', {

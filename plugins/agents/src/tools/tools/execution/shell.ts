@@ -3,11 +3,11 @@
  */
 
 import { execSync } from 'node:child_process';
-import path from 'node:path';
 import type { Tool, ToolContext } from '../../types.js';
 import { toolError } from '../shared/tool-error.js';
 import { cleanShellText, shellFailure } from '../../../contracts/shell-diagnostics.js';
 import { SHELL_CONFIG } from '../../config.js';
+import { sanitizeToolEnv, validatePath } from '../../utils.js';
 
 const MAX_OUTPUT_CHARS = 8_000;
 
@@ -47,24 +47,22 @@ export function createShellExecTool(context: ToolContext): Tool {
     executor: async (input: Record<string, unknown>) => {
       const command = input.command as string;
       const requestedCwd = typeof input.cwd === 'string' ? input.cwd.trim() : '';
-      const resolvedCwd = requestedCwd
-        ? path.resolve(context.workingDir, requestedCwd)
-        : context.workingDir;
-
-      const relative = path.relative(context.workingDir, resolvedCwd);
-      if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      const cwdValidation = validatePath(context.workingDir, requestedCwd || '.');
+      if (!cwdValidation.valid) {
         return toolError({
           code: 'INVALID_CWD',
           message: `Invalid cwd "${requestedCwd}" - outside working directory.`,
           retryable: false,
           hint: 'Use cwd relative to the agent working directory.',
-          details: { requestedCwd, resolvedCwd, workingDir: context.workingDir },
+          details: { requestedCwd, resolvedCwd: cwdValidation.resolved, workingDir: context.workingDir },
         });
       }
+      const resolvedCwd = cwdValidation.resolved;
 
       try {
         const output = execSync(command, {
           cwd: resolvedCwd,
+          env: sanitizeToolEnv(),
           encoding: 'utf-8',
           maxBuffer: SHELL_CONFIG.maxBuffer,
           stdio: ['pipe', 'pipe', 'pipe'],

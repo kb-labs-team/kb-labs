@@ -306,4 +306,33 @@ describe('POST /telemetry/v1/ingest', () => {
     expect(body.errors).toHaveLength(1);
     expect(body.errors[0].index).toBe(1);
   });
+
+  // case: S-380.3
+  it('does not let caller tags or payload overwrite _tenantId, _source, or _ts', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/telemetry/v1/ingest',
+      headers: { authorization: TEST_AUTH_HEADER },
+      payload: {
+        events: [
+          {
+            source: 'real-source',
+            type: 'user.action',
+            timestamp: '2026-12-21T00:00:00.000Z',
+            tags: { _tenantId: 'victim-tag-ns', _source: 'spoof-tag', _ts: '1999-01-01T00:00:00.000Z', env: 'prod' },
+            payload: { _tenantId: 'victim-payload-ns', _source: 'spoof-payload', _ts: '2000-01-01T00:00:00.000Z', plan: 'pro' },
+          },
+        ],
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(mockAnalytics.track).toHaveBeenCalledTimes(1);
+    const [, props] = (mockAnalytics.track as ReturnType<typeof vi.fn>).mock.calls[0] as [string, Record<string, unknown>];
+    expect(props._tenantId).toBe('ns-test');
+    expect(props._source).toBe('real-source');
+    expect(props._ts).toBe('2026-12-21T00:00:00.000Z');
+    expect(props.env).toBe('prod');
+    expect(props.plan).toBe('pro');
+  });
 });

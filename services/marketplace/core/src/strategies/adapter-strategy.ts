@@ -1,10 +1,10 @@
 /**
  * @module @kb-labs/marketplace-core/strategies/adapter-strategy
- * Strategy for adapters — detects AdapterManifest, validates dependencies.
+ * Strategy for adapters — detects AdapterManifest statically without executing package code.
  */
 
 import type { EntityKind } from '@kb-labs/plugin-contracts';
-import { adapterManifestProvidesSlot, loadAdapterManifest as loadManifest } from '@kb-labs/core-platform';
+import { adapterManifestProvidesSlot, type AdapterManifest } from '@kb-labs/core-platform';
 import { createErrorEnvelope, ErrorEnvelopeError } from '@kb-labs/core-platform/error-envelope';
 import type { DetailsFor, ILogger } from '@kb-labs/core-platform';
 import type {
@@ -12,7 +12,19 @@ import type {
   MarketplaceServiceAPI,
   ScopeContext,
 } from '@kb-labs/marketplace-contracts';
+import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { loadAdapterManifestStatic } from '../marketplace-service.js';
+
+async function declaresAdapterManifestField(packageRoot: string): Promise<boolean> {
+  try {
+    const raw = await fs.readFile(path.join(packageRoot, 'package.json'), 'utf-8');
+    const pkg = JSON.parse(raw) as { kb?: { adapter?: { manifest?: unknown } } };
+    return typeof pkg?.kb?.adapter?.manifest === 'string' && pkg.kb.adapter.manifest.length > 0;
+  } catch {
+    return false;
+  }
+}
 
 export class AdapterManifestLoadError extends Error {
   readonly code = 'KB_ADAPTER_MANIFEST_LOAD' as const;
@@ -37,15 +49,25 @@ export class AdapterStrategy implements EntityKindStrategy {
   ) {}
 
   async detectKind(packageRoot: string): Promise<EntityKind | null> {
-    const result = await loadManifest({ packageRoot });
-    if (result.kind === 'failed') {throw new AdapterManifestLoadError(packageRoot, result.reason);}
-    return result.kind === 'adapter' ? 'adapter' : null;
+    if (await declaresAdapterManifestField(packageRoot)) {
+      return 'adapter';
+    }
+    const manifest = await loadAdapterManifestStatic(packageRoot);
+    return manifest ? 'adapter' : null;
   }
 
   async resolveId(packageRoot: string): Promise<string | null> {
-    const result = await loadManifest({ packageRoot });
-    if (result.kind === 'failed') {throw new AdapterManifestLoadError(packageRoot, result.reason);}
-    return result.kind === 'adapter' ? result.manifest.id : null;
+    const manifest = await loadAdapterManifestStatic(packageRoot);
+    if (!manifest) {
+      if (await declaresAdapterManifestField(packageRoot)) {
+        throw new AdapterManifestLoadError(
+          packageRoot,
+          'Declared kb.adapter.manifest could not be statically parsed or is missing a valid id.',
+        );
+      }
+      return null;
+    }
+    return typeof manifest.id === 'string' && manifest.id.length > 0 ? manifest.id : null;
   }
 
   async extractProvides(_packageRoot: string): Promise<EntityKind[]> {
@@ -58,23 +80,23 @@ export class AdapterStrategy implements EntityKindStrategy {
     service: MarketplaceServiceAPI,
     ctx: ScopeContext,
   ): Promise<void> {
-    const result = await loadManifest({ packageRoot });
-    if (result.kind === 'failed') {throw new AdapterManifestLoadError(packageRoot, result.reason);}
-    if (result.kind !== 'adapter' || !result.manifest.requires?.adapters?.length) {return;}
+    const manifest = await loadAdapterManifestStatic(packageRoot, packageId);
+    const requires = manifest?.requires as { adapters?: Array<string | { id: string }> } | undefined;
+    if (!manifest || !requires?.adapters?.length) { return; }
 
     // Adapters only live in platform scope (guarded in MarketplaceService),
     // so we query the same scope we were invoked with.
     const installed = await service.list(ctx, { kind: 'adapter' });
     const installedManifests = await Promise.all(installed.map(async (entry) => {
       const packagePath = entry.source === 'local' ? entry.link : entry.resolvedPath;
-      if (!packagePath) {return null;}
-      return loadManifest({ packageRoot: path.resolve(this.platformRoot, packagePath) });
+      if (!packagePath) { return null; }
+      return loadAdapterManifestStatic(path.resolve(this.platformRoot, packagePath), entry.id);
     }));
 
-    for (const dep of result.manifest.requires.adapters) {
+    for (const dep of requires.adapters) {
       const depId = typeof dep === 'string' ? dep : dep.id;
       const found = installedManifests.some((candidate) =>
-        candidate?.kind === 'adapter' && adapterManifestProvidesSlot(candidate.manifest, depId));
+        candidate !== null && adapterManifestProvidesSlot(candidate as unknown as AdapterManifest, depId));
 
       if (!found) {
         this.logger.warn(

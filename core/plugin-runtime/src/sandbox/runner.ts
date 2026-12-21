@@ -35,6 +35,9 @@ import type { WSInputReference } from '@kb-labs/plugin-contracts';
 import { executeCleanup, type PluginInvokerFn, type EventEmitterFn } from '../api/index.js';
 import type { LoadedMiddleware } from '../platform/pipeline.js';
 import { installPlatformResolveHook } from '../platform-resolve/index.js';
+import { createHostGovernedIpcPlatform } from '../platform/host-ipc-governance.js';
+import { createDefaultProcessExecutor } from '../process/index.js';
+import { sanitizeChildEnv } from './sanitize-env.js';
 
 /**
  * Create execution metadata from descriptor and timing
@@ -69,6 +72,8 @@ export interface RunInProcessOptions {
   platformRoot?: string;
   /** Resolved adapter middlewares to apply before governance. */
   adapterMiddlewares?: LoadedMiddleware[];
+  /** True when the host already applied ExecutionScope prefixing over IPC. */
+  alreadyGoverned?: boolean;
 }
 
 export interface RunInSubprocessOptions {
@@ -97,8 +102,11 @@ export interface RunInSubprocessOptions {
 export async function runInProcess<T = unknown>(
   options: RunInProcessOptions
 ): Promise<RunResult<T>> {
-  const { descriptor, platform, ui, pluginInvoker, eventEmitter, handlerPath, input, signal, cwd, outdir, environment, platformRoot: hostPlatformRoot, adapterMiddlewares } = options;
+  const { descriptor, platform: inputPlatform, ui, pluginInvoker, eventEmitter, handlerPath, input, signal, cwd, outdir, environment, platformRoot: hostPlatformRoot, adapterMiddlewares, alreadyGoverned } = options;
   const startTime = Date.now();
+  const platform = alreadyGoverned && !inputPlatform.processExecutor
+    ? { ...inputPlatform, processExecutor: createDefaultProcessExecutor(inputPlatform.logger) }
+    : inputPlatform;
 
   // Create context
   const { context, cleanupStack } = createPluginContextV3({
@@ -112,6 +120,7 @@ export async function runInProcess<T = unknown>(
     outdir,
     environment,
     adapterMiddlewares,
+    alreadyGoverned,
   });
 
   // Set __KB_CONFIG_SECTION__ for useConfig() auto-detection (in-process mode)
@@ -262,13 +271,14 @@ export async function runInSubprocess<T = unknown>(
       );
     }
 
+    const childEnv = sanitizeChildEnv(process.env, options.environment);
+    if (process.env.GATEWAY_INTERNAL_SECRET) {
+      childEnv.KB_SECURED_MODE = 'true';
+    }
+    const { governed: governedPlatform, allowedAdapters } = createHostGovernedIpcPlatform(platform, descriptor);
     const child: ChildProcessWithoutNullStreams = spawn(process.execPath, [bootstrapPath], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        ...options.environment,
-        NODE_ENV: process.env.NODE_ENV,
-      },
+      env: childEnv,
     });
 
     let completed = false;
@@ -281,7 +291,7 @@ export async function runInSubprocess<T = unknown>(
     const timeoutId: { timer?: ReturnType<typeof setTimeout> } = {};
     let cancelId: ReturnType<typeof setTimeout> | undefined;
     const channel = createStdioChannel(child.stdout, child.stdin);
-    const platformServer = new StdioPlatformServer(channel, platform);
+    const platformServer = new StdioPlatformServer(channel, governedPlatform, { allowedAdapters });
     let logLineNo = 0;
     const logCaptures = new Map<'stdout' | 'stderr', { write: (chunk: string) => string; flush: () => string; level: string }>();
     const emitLogText = (stream: 'stdout' | 'stderr', level: string, message: string) => {
@@ -361,6 +371,7 @@ export async function runInSubprocess<T = unknown>(
       strictFilesystemPermissions: false,
       outdir: options.outdir,
       platformRoot,
+      alreadyGoverned: true,
     };
     void channel.send({ type: 'execution:start', requestId, payload: executeMsg }).catch((error: unknown) => {
       fail(error instanceof Error ? error : new Error(String(error)));

@@ -6,9 +6,33 @@ export interface PluginStatusStripProps {
   plugin: PluginManifestEntry;
 }
 
+const UNSAFE_URL_CHARS = /[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069\\]/;
+const MAX_EXTERNAL_URL_LENGTH = 4096;
+
+export function toSafeExternalHttpUrl(raw: string | undefined): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_EXTERNAL_URL_LENGTH || UNSAFE_URL_CHARS.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function PluginStatusStrip({ plugin }: PluginStatusStripProps) {
   const { manifest } = plugin;
   const display = manifest.display;
+  const safeHomepage = toSafeExternalHttpUrl(display?.homepage);
+  const safeRepository = toSafeExternalHttpUrl(display?.repository);
   const isValid = !plugin.validation || plugin.validation.valid;
 
   const cliCommands = manifest.cli?.commands || [];
@@ -75,16 +99,30 @@ export function PluginStatusStrip({ plugin }: PluginStatusStripProps) {
       {(display?.homepage || display?.repository) && (
         <div className="plugin-status-strip__links">
           {display?.homepage && (
-            <a href={display.homepage} target="_blank" rel="noopener noreferrer">
-              <UIIcon name="GlobalOutlined" />
-              Homepage
-            </a>
+            safeHomepage ? (
+              <a href={safeHomepage} target="_blank" rel="noopener noreferrer">
+                <UIIcon name="GlobalOutlined" />
+                Homepage
+              </a>
+            ) : (
+              <span className="plugin-status-strip__unsafe-link" data-blocked-url="true">
+                <UIIcon name="GlobalOutlined" />
+                Homepage (blocked unsafe URL)
+              </span>
+            )
           )}
           {display?.repository && (
-            <a href={display.repository} target="_blank" rel="noopener noreferrer">
-              <UIIcon name="LinkOutlined" />
-              Repository
-            </a>
+            safeRepository ? (
+              <a href={safeRepository} target="_blank" rel="noopener noreferrer">
+                <UIIcon name="LinkOutlined" />
+                Repository
+              </a>
+            ) : (
+              <span className="plugin-status-strip__unsafe-link" data-blocked-url="true">
+                <UIIcon name="LinkOutlined" />
+                Repository (blocked unsafe URL)
+              </span>
+            )
           )}
         </div>
       )}

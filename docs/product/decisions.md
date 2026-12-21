@@ -1,5 +1,18 @@
 # Product decisions log
 
+## 2026-12-21
+
+### Platform trust boundaries, transparent capability scoping, and uniform supply-chain cooldown
+
+Under a public-repository white-box cloud model, the platform standardizes its security boundaries in [ADR-0061](../adr/0061-platform-trust-boundaries-and-capability-scoping.md):
+
+- **Honest plugin isolation boundary:** `in-process` and `worker-pool` are cooperative capability governance for user-trusted code (protecting against bugs and accidental collisions). Untrusted third-party plugins and multi-tenant SaaS workloads require `container` execution mode (`kb-sandbox-runner`).
+- **Four principals:** Human Browser Session (`HttpOnly` cookie + CSRF, sole principal for `operatorOnly` approvals and credential/app management), Personal Access Token (`kbl_pat_*`, `source: 'api-token'`), Platform App (`kbl_app_*` using the plugin `PermissionSpec` contract through `applyPluginGovernance`), and Host Runner (`kbl_host_*`, enrolled via authenticated/one-time bootstrap flow).
+- **Platform-owned transparent scoping (`ExecutionScope`):** Plugins and apps never construct or strip namespace prefixes; adapters prepend on write/query and strip on read/`list`/`scan`/`search` using `{ tenantId, projectId, userId, actorType, principalId }`. Defaults are `tenantId: 'local'`, `userId: 'local-admin'`, `projectId: <projectId> | '_platform'` in `local` mode, and fail-closed `auth.namespaceId` in `secured` mode. Default scope is project-scoped; user scope is opt-in via `{ scope: 'user' }`. System prefixes (`sys__*`, `auth:*`) are reserved.
+- **Uniform 7-day supply-chain policy & Golden Docker images:** Monorepo, `kb-create`, and `extension-store` share `minimumReleaseAge: 10080`, `minimumReleaseAgeStrict: true`, `strictDepBuilds: true`, `blockExoticSubdeps: true`, `trustPolicy: no-downgrade`, and CVE overrides. Service and sandbox images layer on audited digest-pinned base images.
+
+Cases: S-380 (cloud edge, Registry, and public web hardening; `release: false`), with Waves 2–6 tracked in [2026-12-21-platform-security-hardening.md](../plans/2026-12-21-platform-security-hardening.md).
+
 ## 2026-12-20
 
 ### Human user sessions vs. delegated agent API tokens

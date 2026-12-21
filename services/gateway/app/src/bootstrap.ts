@@ -30,6 +30,7 @@ import {
   MembershipsStore,
   SessionsStore,
   ApiTokensStore,
+  PlatformAppsStore,
   InvitesStore,
   PasswordResetStore,
   loadIdentityProviders,
@@ -207,6 +208,7 @@ export async function startGateway(
       graceWindowMs,
     });
     const apiTokens = new ApiTokensStore(docs);
+    const platformApps = new PlatformAppsStore(docs);
     const invites = new InvitesStore(docs);
     const passwordResets = new PasswordResetStore(docs);
     const authAudit = new PlatformAuditStore(docs);
@@ -342,6 +344,7 @@ export async function startGateway(
       memberships,
       sessions,
       apiTokens,
+      platformApps,
       invites,
       authAudit,
       providers,

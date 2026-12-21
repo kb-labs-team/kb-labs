@@ -151,15 +151,16 @@ PY
 STAGE_NAMES=()
 STAGE_NAMES+=( 'frozen install' 'affected build' 'QA case catalog validation' 'affected lint type-check tests' )
 while IFS= read -r package; do STAGE_NAMES+=("kb-create Go tests $package"); done <<< "$go_packages"
-STAGE_NAMES+=( 'dependency audit' 'secret scan' 'prepare service journey candidate' 'Colima start' )
+STAGE_NAMES+=( 'dependency audit' 'pnpm security policy' 'cooldown exception expiry' 'golden dockerfiles' 'secret scan' 'prepare service journey candidate' 'Colima start' )
 if ((FULL)); then STAGE_NAMES+=( 'full release case journey matrix' ); else STAGE_NAMES+=( 'local install and service journey' 'secured install and service journey' ); fi
 STAGE_NAMES+=( 'nightly journey aggregation' )
 GO_STAGE_START=4
 AUDIT_STAGE=$((GO_STAGE_START + $(wc -l <<< "$go_packages" | tr -d ' ')))
-SECRET_STAGE=$((AUDIT_STAGE + 1)); CANDIDATE_STAGE=$((AUDIT_STAGE + 2)); COLIMA_STAGE=$((AUDIT_STAGE + 3))
-JOURNEY_STAGE=$((AUDIT_STAGE + 4))
-if ((FULL)); then AGGREGATION_STAGE=$((AUDIT_STAGE + 5)); else
-  LOCAL_JOURNEY_STAGE=$JOURNEY_STAGE; SECURED_JOURNEY_STAGE=$((JOURNEY_STAGE + 1)); AGGREGATION_STAGE=$((AUDIT_STAGE + 6))
+POLICY_STAGE=$((AUDIT_STAGE + 1)); COOLDOWN_EXPIRY_STAGE=$((AUDIT_STAGE + 2)); GOLDEN_DOCKER_STAGE=$((AUDIT_STAGE + 3))
+SECRET_STAGE=$((AUDIT_STAGE + 4)); CANDIDATE_STAGE=$((AUDIT_STAGE + 5)); COLIMA_STAGE=$((AUDIT_STAGE + 6))
+JOURNEY_STAGE=$((AUDIT_STAGE + 7))
+if ((FULL)); then AGGREGATION_STAGE=$((AUDIT_STAGE + 8)); else
+  LOCAL_JOURNEY_STAGE=$JOURNEY_STAGE; SECURED_JOURNEY_STAGE=$((JOURNEY_STAGE + 1)); AGGREGATION_STAGE=$((AUDIT_STAGE + 9))
 fi
 STAGE_NAMES+=( 'local release-case coverage' 'secured release-case coverage' )
 if ((DRY_RUN)); then
@@ -255,6 +256,9 @@ go_index=0
 while IFS= read -r package; do stage "${STAGE_NAMES[$((GO_STAGE_START + go_index))]}" bash -c 'cd tools/kb-create && env -u KB_PLATFORM_ROOT -u KB_HOME -u KB_NET_OFFSET HOME="$1" go test "$2"' _ "$TEMP_HOME" "$package" || exit 1; go_index=$((go_index + 1)); done <<< "$go_packages"
 fi
 stage "${STAGE_NAMES[$AUDIT_STAGE]}" node scripts/ci/dependency-cooldown.mjs audit "$BASE_COMMIT" || exit 1
+stage "${STAGE_NAMES[$POLICY_STAGE]}" node scripts/ci/sync-pnpm-security-policy.mjs --check || exit 1
+stage "${STAGE_NAMES[$COOLDOWN_EXPIRY_STAGE]}" node scripts/ci/dependency-cooldown.mjs expiry || exit 1
+stage "${STAGE_NAMES[$GOLDEN_DOCKER_STAGE]}" node scripts/ci/check-golden-dockerfiles.mjs || exit 1
 stage "${STAGE_NAMES[$SECRET_STAGE]}" gitleaks detect --source . --config .gitleaks.toml --redact --no-banner || exit 1
 if [[ "${INSTALL_FAILED:-0}" == 1 ]]; then
   JOURNEY_CANDIDATE_READY=0

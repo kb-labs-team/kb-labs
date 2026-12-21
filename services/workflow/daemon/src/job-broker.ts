@@ -14,6 +14,8 @@ export interface SubmitJobRequest {
   input?: Record<string, unknown>;
   priority?: 'low' | 'normal' | 'high';
   metadata?: Record<string, unknown>;
+  tenantId?: string;
+  activityTenantId?: string;
 }
 
 /**
@@ -66,11 +68,14 @@ export class JobBroker {
       },
     };
 
+    const effectiveTenantId = request.activityTenantId ?? request.tenantId;
     const run = await this.engine.runFromInline(spec, {
+      ...(effectiveTenantId ? { activityTenantId: effectiveTenantId } : {}),
       trigger: { type: 'manual' as const },
       env: {},
       metadata: {
         ...request.metadata,
+        ...(effectiveTenantId ? { tenantId: effectiveTenantId } : {}),
         workflowId: spec.name,
       },
     });

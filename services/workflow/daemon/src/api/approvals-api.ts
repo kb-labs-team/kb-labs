@@ -7,7 +7,7 @@
  * - Resolving (approve/reject) a pending approval step
  */
 
-import { localActivityIdentity, activityIdentity, readForwardedIdentity } from '@kb-labs/gateway-contracts';
+import { localActivityIdentity, activityIdentity } from '@kb-labs/gateway-contracts';
 import type { FastifyInstance } from 'fastify';
 import {
   ActivityError,
@@ -17,9 +17,10 @@ import {
   type ILogger,
 } from '@kb-labs/core-platform';
 import { createUxFailureResult } from '@kb-labs/core-platform/ux-result';
-import type { WorkflowEngine } from '@kb-labs/workflow-engine';
+import { redactSecretsDeep, type WorkflowEngine } from '@kb-labs/workflow-engine';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
+import { requireWorkflowIdentity } from './auth-guard.js';
 import { fail, ok } from './response.js';
 
 export interface ApprovalsAPIOptions {
@@ -45,9 +46,14 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
   server.get<{
     Params: { runId: string };
   }>('/api/v1/runs/:runId/approvals', { schema: { tags: ['Approvals'], summary: 'List pending approvals for a run' } }, async (request, reply) => {
+    const identity = requireWorkflowIdentity(request.headers, reply);
+    if (!identity) { return; }
+    const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
       const { runId: rawId } = request.params;
-      const run = await observability.observeOperation('workflow.approval.list', () => hostService.getRun(rawId));
+      const run = await observability.observeOperation('workflow.approval.list', () =>
+        tenantId !== undefined ? hostService.getRun(rawId, tenantId) : hostService.getRun(rawId),
+      );
 
       if (!run) {
         return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND', message: `Workflow run ${rawId} was not found.`, details: { runId: rawId } });
@@ -72,7 +78,9 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
               stepName: step.name,
               specId: step.spec.id,
               ...(step.approvalInteractionId ? { approvalInteractionId: step.approvalInteractionId } : {}),
-              context: (step.resolvedInputs ?? step.spec.with ?? {}) as Record<string, unknown>,
+              context: redactSecretsDeep(
+                (step.resolvedInputs ?? step.spec.with ?? {}) as Record<string, unknown>,
+              ) as Record<string, unknown>,
               waitingSince: step.startedAt,
             });
           }
@@ -97,6 +105,9 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
       data?: Record<string, unknown>;
     };
   }>('/api/v1/runs/:runId/approvals/resolve', { schema: { tags: ['Approvals'], summary: 'Approve or reject a pending step' } }, async (request, reply) => {
+    const identity = requireWorkflowIdentity(request.headers, reply);
+    if (!identity) { return; }
+    const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
       const { runId: rawId } = request.params;
       const { jobId, stepId, action, comment, data } = request.body;
@@ -109,7 +120,9 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
         return fail(reply, { code: 'KB_RUNTIME_APPROVAL_INPUT_INVALID', message: 'action must be "approve" or "reject"' });
       }
 
-      const run = await observability.observeOperation('workflow.approval.get', () => hostService.getRun(rawId));
+      const run = await observability.observeOperation('workflow.approval.get', () =>
+        tenantId !== undefined ? hostService.getRun(rawId, tenantId) : hostService.getRun(rawId),
+      );
       if (!run) {
         return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND', message: `Workflow run ${rawId} was not found.`, details: { runId: rawId } });
       }
@@ -128,17 +141,30 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
         return fail(reply, { code: 'KB_RUNTIME_APPROVAL_NOT_PENDING', message: `Step is not waiting for approval (current status: ${step.status})` });
       }
 
-      const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
-      if (process.env.GATEWAY_INTERNAL_SECRET && identity.kind !== 'identity') {
-        return reply.code(401).send({ error: 'Authenticated project identity is required.' });
-      }
       const context = options.projectId
-        ? identity.kind === 'identity' ? activityIdentity(identity.auth, options.projectId) : localActivityIdentity(options.projectId)
+        ? identity.kind === 'identity'
+          ? activityIdentity(identity.auth, options.projectId)
+          : localActivityIdentity(options.projectId)
         : undefined;
-      const handled = context && await observability.observeOperation('workflow.approval.answer', () =>
-        engine.answerActivityApproval(context, run.id, jobId, stepId, action, data, comment),
-      );
+      const handled = context
+        ? await observability.observeOperation('workflow.approval.answer', () =>
+            engine.answerActivityApproval(context, run.id, jobId, stepId, action, data, comment),
+          )
+        : false;
       if (!handled) {
+        const secretConfigured = Boolean(process.env.GATEWAY_INTERNAL_SECRET);
+        if (step.approvalInteractionId || (secretConfigured && options.projectId)) {
+          return fail(reply, {
+            code: 'KB_AUTH_FORBIDDEN',
+            message: 'Approval resolution requires an authorized activity interaction answer.',
+          });
+        }
+        if (secretConfigured && (identity.kind !== 'identity' || identity.auth.source !== 'browser-session')) {
+          return fail(reply, {
+            code: 'KB_AUTH_FORBIDDEN',
+            message: 'Legacy approval resolution requires a browser session identity.',
+          });
+        }
         await observability.observeOperation('workflow.approval.resolve', () =>
           engine.resolveApproval(run.id, jobId, stepId, action, data, comment),
         );

@@ -27,6 +27,9 @@ export async function exportGitPatch(
   baseCommit: string,
   cancellation?: AbortSignal,
 ): Promise<WorkspacePatchExport> {
+  if (!/^[a-f0-9]{40,64}$/.test(baseCommit)) {
+    throw new Error('Invalid base commit hash');
+  }
   const deadline = AbortSignal.timeout(120_000);
   const signal = cancellation ? AbortSignal.any([deadline, cancellation]) : deadline;
   const sourceEnv = metadataEnvironment();

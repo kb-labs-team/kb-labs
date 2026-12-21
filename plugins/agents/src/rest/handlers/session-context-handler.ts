@@ -12,7 +12,7 @@ import { eventUsage, summarizeUsage } from '../session-usage.js';
 async function load(ctx: PluginContextV3, input: RestInput) {
   const params = input.params as Record<string, unknown> | undefined;
   const id = validSessionId(params?.sessionId);
-  const manager = new SessionManager(ctx.cwd);
+  const manager = new SessionManager(ctx.cwd, ctx.tenantId);
   const session = await manager.loadSession(id);
   if (!session) { throw new Error('Session not found'); }
   return { id, params, manager, session, turns: await manager.getTurns(id) };

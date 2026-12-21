@@ -1,4 +1,11 @@
 {
   "deferrals": [],
-  "temporaryOverrides": []
+  "temporaryOverrides": [],
+  "ignoredCves": [
+    {
+      "cve": "CVE-2026-14257",
+      "reason": "Tracked existing exception pending upstream fix or removal.",
+      "reviewBy": "2027-01-31"
+    }
+  ]
 }

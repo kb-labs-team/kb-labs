@@ -9,6 +9,7 @@ import { noBodySchema, withUxErrorResponses } from './route-schema.js';
 import type { FastifyInstance } from "fastify";
 import { expandActivityReferenceHref, verifyActivityReferenceRequest } from "@kb-labs/shared-daemon";
 import { isLocalActivityMode, resolveActivityIdentity } from "./activity-identity.js";
+import { requireRestIdentityWhenSecured, requireRestOperatorWhenSecured } from "./operator-authorization.js";
 import type { RestApiConfig } from "@kb-labs/rest-api-core";
 import type { IEntityRegistry, RegistrySnapshot } from '@kb-labs/plugin-contracts';
 import type { ManifestV3 } from "@kb-labs/plugin-contracts";
@@ -495,10 +496,11 @@ export async function registerPluginRoutes(
             pluginRoot: pluginDistRoot,
             workspaceRoot,
             basePath: sseBasePath,
+            resolveIdentity: request => resolveActivityIdentity(request.headers, projectId, localActivityMode, process.env.GATEWAY_INTERNAL_SECRET),
             defaultTimeoutMs:
               manifest.sse.defaults?.timeoutMs ?? gatewayTimeoutMs,
             defaultKeepAliveMs: manifest.sse.defaults?.keepAliveMs,
-          });
+          } as Parameters<typeof mountEventStreams>[2]);
           streamsCount = streamsResult.mounted;
           if (streamsResult.errors.length > 0) {
             platform.logger.warn("SSE stream mounting had errors", {
@@ -742,7 +744,7 @@ export async function registerPluginSnapshotRoutes(
     validateManifest,
   });
 
-  server.post(`${basePath}/plugins/refresh`, { schema: { querystring: { type: 'object', additionalProperties: false }, body: noBodySchema, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { rev: { type: 'integer' }, total: { type: 'integer' }, generatedAt: { type: 'string', format: 'date-time' }, partial: { type: 'boolean' }, stale: { type: 'boolean' } }, required: ['rev', 'total', 'generatedAt', 'partial', 'stale'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } }, async (_request, reply) => {
+  server.post(`${basePath}/plugins/refresh`, { preHandler: requireRestOperatorWhenSecured, schema: { querystring: { type: 'object', additionalProperties: false }, body: noBodySchema, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { rev: { type: 'integer' }, total: { type: 'integer' }, generatedAt: { type: 'string', format: 'date-time' }, partial: { type: 'boolean' }, stale: { type: 'boolean' } }, required: ['rev', 'total', 'generatedAt', 'partial', 'stale'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } }, async (_request, reply) => {
     try {
       await restDomainOperationMetrics.observeOperation(
         "plugin.registry.refresh",
@@ -883,7 +885,7 @@ export async function registerPluginSnapshotRoutes(
   );
 
   // Plugin registry health endpoint
-  server.get(`${basePath}/plugins/health`, { schema: { querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { healthy: { type: 'boolean' }, snapshot: { type: 'object', properties: { partial: { type: 'boolean' }, stale: { type: 'boolean' }, corrupted: { type: 'boolean' }, rev: { type: 'integer' }, generatedAt: { type: 'string' }, totalManifests: { type: 'integer' }, partialReasons: { type: 'array', items: { type: 'string' } } }, required: ['partial', 'stale', 'rev', 'generatedAt', 'totalManifests', 'partialReasons'], additionalProperties: false }, registryErrors: { type: 'object', properties: { total: { type: 'integer' }, items: { type: 'array', items: { type: 'object', properties: { pluginPath: { type: 'string' }, pluginId: { type: 'string' }, error: { type: 'string' }, code: { type: 'string' } }, additionalProperties: false } } }, required: ['total', 'items'], additionalProperties: false }, diagnostics: { type: 'object', properties: { total: { type: 'integer' }, errors: { type: 'integer' }, warnings: { type: 'integer' }, items: { type: 'array', items: { type: 'object', properties: { severity: { type: 'string' }, code: { type: 'string' }, reasonCode: { type: 'string' }, message: { type: 'string' }, pluginId: { type: 'string' }, filePath: { type: 'string' }, remediation: { type: 'string' }, ts: { type: 'string' } }, required: ['severity', 'code', 'reasonCode', 'message', 'ts'], additionalProperties: false } } }, required: ['total', 'errors', 'warnings', 'items'], additionalProperties: false }, validation: { type: 'object', properties: { totalIssues: { type: 'integer' }, issues: { type: 'array', items: { type: 'object', properties: { pluginId: { type: 'string' }, errors: { type: 'array', items: { type: 'string' } } }, required: ['pluginId', 'errors'], additionalProperties: false } } }, required: ['totalIssues', 'issues'], additionalProperties: false }, message: { type: 'string' } }, required: ['healthy', 'snapshot', 'registryErrors', 'diagnostics', 'validation', 'message'], additionalProperties: false } }) } }, async (_request, reply) => {
+  server.get(`${basePath}/plugins/health`, { preHandler: requireRestOperatorWhenSecured, schema: { querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { healthy: { type: 'boolean' }, snapshot: { type: 'object', properties: { partial: { type: 'boolean' }, stale: { type: 'boolean' }, corrupted: { type: 'boolean' }, rev: { type: 'integer' }, generatedAt: { type: 'string' }, totalManifests: { type: 'integer' }, partialReasons: { type: 'array', items: { type: 'string' } } }, required: ['partial', 'stale', 'rev', 'generatedAt', 'totalManifests', 'partialReasons'], additionalProperties: false }, registryErrors: { type: 'object', properties: { total: { type: 'integer' }, items: { type: 'array', items: { type: 'object', properties: { pluginPath: { type: 'string' }, pluginId: { type: 'string' }, error: { type: 'string' }, code: { type: 'string' } }, additionalProperties: false } } }, required: ['total', 'items'], additionalProperties: false }, diagnostics: { type: 'object', properties: { total: { type: 'integer' }, errors: { type: 'integer' }, warnings: { type: 'integer' }, items: { type: 'array', items: { type: 'object', properties: { severity: { type: 'string' }, code: { type: 'string' }, reasonCode: { type: 'string' }, message: { type: 'string' }, pluginId: { type: 'string' }, filePath: { type: 'string' }, remediation: { type: 'string' }, ts: { type: 'string' } }, required: ['severity', 'code', 'reasonCode', 'message', 'ts'], additionalProperties: false } } }, required: ['total', 'errors', 'warnings', 'items'], additionalProperties: false }, validation: { type: 'object', properties: { totalIssues: { type: 'integer' }, issues: { type: 'array', items: { type: 'object', properties: { pluginId: { type: 'string' }, errors: { type: 'array', items: { type: 'string' } } }, required: ['pluginId', 'errors'], additionalProperties: false } } }, required: ['totalIssues', 'issues'], additionalProperties: false }, message: { type: 'string' } }, required: ['healthy', 'snapshot', 'registryErrors', 'diagnostics', 'validation', 'message'], additionalProperties: false } }) } }, async (_request, reply) => {
     try {
       const snapshot = await restDomainOperationMetrics.observeOperation(
         "plugin.registry.health",
@@ -1010,7 +1012,7 @@ export async function registerPluginSnapshotRoutes(
   });
 
   // AI Assistant endpoint: ask questions about a plugin
-  server.post(`${basePath}/plugins/:pluginId/ask`, { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: { type: 'object', additionalProperties: false }, params: { type: 'object', properties: { pluginId: { type: 'string', minLength: 1 } }, required: ['pluginId'], additionalProperties: false }, body: { type: 'object', properties: { question: { type: 'string', minLength: 1 } }, required: ['question'], additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { answer: { type: 'string' }, usage: { type: 'object', properties: { promptTokens: { type: 'integer' }, completionTokens: { type: 'integer' }, totalTokens: { type: 'integer' } }, additionalProperties: false } }, required: ['answer'], additionalProperties: false } }) } }, async (request, reply) => {
+  server.post(`${basePath}/plugins/:pluginId/ask`, { preHandler: requireRestIdentityWhenSecured, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: { type: 'object', additionalProperties: false }, params: { type: 'object', properties: { pluginId: { type: 'string', minLength: 1 } }, required: ['pluginId'], additionalProperties: false }, body: { type: 'object', properties: { question: { type: 'string', minLength: 1 } }, required: ['question'], additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { answer: { type: 'string' }, usage: { type: 'object', properties: { promptTokens: { type: 'integer' }, completionTokens: { type: 'integer' }, totalTokens: { type: 'integer' } }, additionalProperties: false } }, required: ['answer'], additionalProperties: false } }) } }, async (request, reply) => {
     try {
       const { pluginId } = request.params as { pluginId: string };
       const { question } = request.body as { question: string };

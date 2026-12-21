@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createExtensionStore } from '../store.js';
 import { PnpmInstaller } from '../pnpm-installer.js';
 
+const hostCorepackHome = process.env.COREPACK_HOME ?? path.join(os.homedir(), '.cache', 'node', 'corepack');
 const tempDirs: string[] = [];
 const servers: Server[] = [];
 
@@ -71,7 +72,18 @@ it('uses the release-pinned Corepack pnpm when no standalone pnpm is on PATH', a
   });
 
   expect(await fs.realpath(installed.packageRoot)).toContain('@kb-labs/demo');
-  await expect(fs.readFile(path.join(projectDir, 'observed-args.txt'), 'utf8')).resolves.toBe('pnpm install --store-dir ' + casDir);
+  await expect(fs.readFile(path.join(projectDir, 'observed-args.txt'), 'utf8')).resolves.toBe('pnpm install --ignore-scripts --store-dir ' + casDir);
+  await expect(fs.readFile(path.join(projectDir, 'pnpm-workspace.yaml'), 'utf8')).resolves.toBe(
+    [
+      'autoInstallPeers: false',
+      'minimumReleaseAge: 10080',
+      'strictDepBuilds: true',
+      'blockExoticSubdeps: true',
+      'trustPolicy: no-downgrade',
+      'allowBuilds: {}',
+      '',
+    ].join('\n'),
+  );
   await expect(fs.readFile(path.join(projectDir, 'observed-corepack-home.txt'), 'utf8')).resolves.toBe(path.join(casDir, '.corepack'));
   await expect(fs.readFile(path.join(projectDir, 'observed-package-manager.txt'), 'utf8')).resolves.toBe('pnpm@11.4.0');
 });
@@ -253,6 +265,7 @@ describe('PnpmInstaller registry tarball integrity', () => {
         response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
           name: '@fixture/sdk',
           'dist-tags': { latest: '1.0.0' },
+          time: { '1.0.0': '2025-01-01T00:00:00.000Z' },
           versions: {
             '1.0.0': {
               name: '@fixture/sdk',
@@ -287,6 +300,7 @@ describe('PnpmInstaller registry tarball integrity', () => {
         response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
           name: '@other/sdk',
           'dist-tags': { latest: '1.0.0' },
+          time: { '1.0.0': '2025-01-01T00:00:00.000Z' },
           versions: {
             '1.0.0': {
               name: '@other/sdk',
@@ -317,6 +331,7 @@ describe('PnpmInstaller registry tarball integrity', () => {
     vi.stubEnv('NPM_CONFIG_REGISTRY', marketplaceSourceUrl);
     vi.stubEnv('npm_config_registry', marketplaceSourceUrl);
     vi.stubEnv('HOME', dir);
+    vi.stubEnv('COREPACK_HOME', hostCorepackHome);
     vi.stubEnv('npm_config_userconfig', userConfigPath);
     const installed = await store.resolve({
       name: '@fixture/platform-plugin',
@@ -362,6 +377,7 @@ describe('PnpmInstaller registry tarball integrity', () => {
         response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
           name: '@fixture/sdk',
           'dist-tags': { latest: '1.0.0' },
+          time: { '1.0.0': '2025-01-01T00:00:00.000Z' },
           versions: {
             '1.0.0': {
               name: '@fixture/sdk',
@@ -390,6 +406,7 @@ describe('PnpmInstaller registry tarball integrity', () => {
     const emptyUserNpmrc = path.join(dir, 'empty-user.npmrc');
     await fs.writeFile(emptyUserNpmrc, '');
     vi.stubEnv('HOME', dir);
+    vi.stubEnv('COREPACK_HOME', hostCorepackHome);
     vi.stubEnv('NPM_CONFIG_USERCONFIG', emptyUserNpmrc);
     vi.stubEnv('npm_config_userconfig', emptyUserNpmrc);
     const store = createExtensionStore({ root: path.join(dir, 'kb-home'), platformRoot });

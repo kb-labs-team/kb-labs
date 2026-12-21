@@ -24,8 +24,8 @@
  * as a normal local directory — no knowledge of remote origin.
  */
 
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { join, dirname, resolve, relative, isAbsolute, sep } from 'node:path';
 import { resolveRuntimeStatePath } from '@kb-labs/sdk/adapters';
 import { getHostServiceAddress } from '@kb-labs/sdk';
 import { randomUUID } from 'node:crypto';
@@ -53,6 +53,28 @@ export interface AgentWorkspaceAdapterConfig {
   hostId?: string;
 }
 
+function assertSafeWorkspaceId(workspaceId: string): void {
+  if (!workspaceId || workspaceId === '.' || workspaceId === '..' || /[\\/\0]/.test(workspaceId)) {
+    throw new Error(`AgentWorkspaceAdapter: invalid workspaceId "${workspaceId}"`);
+  }
+}
+
+function isWithinRoot(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+function assertSafeRelativeFilePath(filePath: string): void {
+  if (
+    typeof filePath !== 'string' ||
+    filePath.length === 0 ||
+    filePath.includes('\0') ||
+    filePath.includes('\\') ||
+    isAbsolute(filePath)
+  ) {
+    throw new Error(`AgentWorkspaceAdapter: disallowed file path "${String(filePath)}"`);
+  }
+}
 interface WorkspaceRecord {
   workspaceId: string;
   rootPath: string;
@@ -79,6 +101,7 @@ export class AgentWorkspaceAdapter implements IWorkspaceProvider {
 
   async materialize(request: MaterializeWorkspaceRequest): Promise<WorkspaceDescriptor> {
     const workspaceId = request.workspaceId ?? `ws_${randomUUID()}`;
+    assertSafeWorkspaceId(workspaceId);
     const now = new Date().toISOString();
 
     // Determine which path to fetch from the agent
@@ -92,12 +115,34 @@ export class AgentWorkspaceAdapter implements IWorkspaceProvider {
     }
 
     // Write files to local cache
-    const rootPath = join(this.cacheDir, workspaceId);
+    const rootPath = resolve(this.cacheDir, workspaceId);
     await mkdir(rootPath, { recursive: true });
+    const rootReal = await realpath(rootPath);
 
     for (const file of files) {
-      const dest = join(rootPath, file.path);
+      assertSafeRelativeFilePath(file.path);
+      const dest = resolve(rootReal, file.path);
+      if (!isWithinRoot(rootReal, dest)) {
+        throw new Error(`AgentWorkspaceAdapter: path traversal detected for "${file.path}"`);
+      }
+
+      // Refuse overwriting symlinks
+      try {
+        const existing = await lstat(dest);
+        if (existing.isSymbolicLink()) {
+          throw new Error(`AgentWorkspaceAdapter: refusing to overwrite symlink "${file.path}"`);
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          throw err;
+        }
+      }
+
       await mkdir(dirname(dest), { recursive: true });
+      const parentReal = await realpath(dirname(dest));
+      if (!isWithinRoot(rootReal, parentReal)) {
+        throw new Error(`AgentWorkspaceAdapter: resolved parent escapes workspace root for "${file.path}"`);
+      }
       await writeFile(dest, file.content, 'utf-8');
     }
 

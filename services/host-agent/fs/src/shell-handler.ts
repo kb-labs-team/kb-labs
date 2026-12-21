@@ -44,6 +44,46 @@ const BLOCKED_COMMANDS = [
   /mv\s+\/\*/,
 ];
 
+const BLOCKED_ENV_EXACT = new Set([
+  'GATEWAY_INTERNAL_SECRET',
+  'GATEWAY_JWT_SECRET',
+  'GATEWAY_BOOTSTRAP_ADMIN_PASSWORD',
+  'KB_STATE_DAEMON_SECRET',
+  'KB_HOST_CONTROL_TOKEN',
+  'KB_REGISTRY_SIGNING_KEY',
+  'KB_INTERNAL_SECRET',
+  'KB_AUTH_SECRET',
+  'KB_PROJECT_RUNTIME_TOKEN',
+  'KB_RUNTIME_TOKEN',
+  'KB_PLATFORM_SOCKET_TOKEN',
+  'KB_PLATFORM_SOCKET_PATH',
+  'NODE_OPTIONS',
+  'NODE_REPL_EXTERNAL_MODULE',
+  'LD_PRELOAD',
+  'DYLD_INSERT_LIBRARIES',
+  'BASH_ENV',
+  'ENV',
+  'PROMPT_COMMAND',
+]);
+
+function sanitizeShellEnv(extraEnv?: Record<string, string>): NodeJS.ProcessEnv {
+  const merged: NodeJS.ProcessEnv = { ...process.env, ...(extraEnv ?? {}) };
+  for (const key of Object.keys(merged)) {
+    const upper = key.toUpperCase();
+    if (
+      BLOCKED_ENV_EXACT.has(upper) ||
+      upper.endsWith('_INTERNAL_SECRET') ||
+      upper.startsWith('SOPS_AGE_KEY') ||
+      upper.startsWith('KB_SECRET_') ||
+      upper.startsWith('DYLD_') ||
+      upper.startsWith('LD_')
+    ) {
+      delete merged[key];
+    }
+  }
+  return merged;
+}
+
 export interface ShellHandlerOptions {
   allowedPaths: string[];
 }
@@ -106,7 +146,7 @@ export class ShellHandler {
         maxBuffer: MAX_BUFFER,
         encoding: 'utf-8',
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: options.env ? { ...process.env, ...options.env } : undefined,
+        env: sanitizeShellEnv(options.env),
       });
 
       return { stdout: stdout ?? '', stderr: '', exitCode: 0 };

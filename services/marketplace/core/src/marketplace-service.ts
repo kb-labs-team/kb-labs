@@ -12,7 +12,6 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
-import { pathToFileURL } from 'node:url';
 import { IntegrityMismatchError, type IExtensionStore } from '@kb-labs/core-extension-store';
 import type { ILogger } from '@kb-labs/core-platform';
 import { createErrorEnvelope, createUntrustedErrorEnvelope, ErrorEnvelopeError } from '@kb-labs/core-platform/error-envelope';
@@ -36,6 +35,7 @@ import {
   extractEntityKinds,
   DiscoveryManager,
   validateMarketplaceLock,
+  computePackageIntegrity,
 } from '@kb-labs/core-discovery';
 import { isManifestV3, type ManifestV3 } from '@kb-labs/plugin-contracts';
 
@@ -1621,12 +1621,11 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           }, scope, lockPath);
         }
       } else if (primaryKind === 'adapter') {
-        const distPath = path.join(packageRoot, 'dist', 'index.js');
-        const mod = await import(pathToFileURL(distPath).href);
-        if (mod.manifest) {
+        const manifest = await loadAdapterManifestStatic(packageRoot, packageId);
+        if (manifest) {
           await setCacheEntry(scopeRoot, packageId, {
             manifestType: 'adapter',
-            manifest: mod.manifest,
+            manifest,
             cachedAt: new Date().toISOString(),
             integrity,
           }, scope, lockPath);
@@ -1636,6 +1635,561 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       console.warn(`[marketplace] Failed to cache manifest for "${packageId}": ${(err as Error).message}`);
     }
   }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const ADAPTER_STATIC_MANIFEST_FILES = ['kb.adapter.json', 'manifest.json'] as const;
+
+class StaticLiteralParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StaticLiteralParseError';
+  }
+}
+
+const MAX_STATIC_MANIFEST_BYTES = 2 * 1024 * 1024;
+const MAX_STATIC_LITERAL_DEPTH = 32;
+const STATIC_NUMBER_RE = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+
+function isAdapterManifest(value: unknown): value is Record<string, unknown> {
+  if (!isPlainRecord(value)) { return false; }
+  if (typeof value.id !== 'string' || value.id.length === 0) { return false; }
+  for (const key of Object.keys(value)) {
+    if (UNSAFE_OBJECT_KEYS.has(key)) { return false; }
+  }
+  return true;
+}
+
+class StaticObjectLiteralParser {
+  private index = 0;
+  private depth = 0;
+
+  constructor(private readonly source: string) {}
+
+  findExportedManifestStart(): number | null {
+    const len = this.source.length;
+    while (this.index < len) {
+      const ch = this.source[this.index]!;
+      if (ch === '/' && this.source[this.index + 1] === '/') {
+        this.skipLineComment();
+        continue;
+      }
+      if (ch === '/' && this.source[this.index + 1] === '*') {
+        this.skipBlockComment();
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        this.skipQuotedToken(ch);
+        continue;
+      }
+      if (this.matchKeywordAt('export')) {
+        const saved = this.index;
+        this.index += 'export'.length;
+        this.skipTrivia();
+        if (this.matchKeywordAt('const')) {
+          this.index += 'const'.length;
+          this.skipTrivia();
+          if (this.matchKeywordAt('manifest')) {
+            this.index += 'manifest'.length;
+            this.skipTrivia();
+            if (this.source[this.index] === '=') {
+              this.index += 1;
+              this.skipTrivia();
+              return this.index;
+            }
+          }
+        }
+        this.index = saved + 1;
+        continue;
+      }
+      this.index += 1;
+    }
+    return null;
+  }
+
+  parseObjectAt(startIndex: number): Record<string, unknown> {
+    this.index = startIndex;
+    this.skipTrivia();
+    if (this.source[this.index] !== '{') {
+      throw new StaticLiteralParseError('manifest initializer is not a static object literal');
+    }
+    const value = this.parseObject();
+    const hadNewline = this.skipTriviaWithNewline();
+    if (this.index < this.source.length) {
+      const next = this.source[this.index]!;
+      if (next !== ';' && !hadNewline) {
+        throw new StaticLiteralParseError(`unexpected token "${next}" after manifest object literal`);
+      }
+      if (next !== ';' && '+-*/%&|^?.([,'.includes(next)) {
+        throw new StaticLiteralParseError(`dynamic expression "${next}" after manifest object literal`);
+      }
+    }
+    return value;
+  }
+
+  private isIdentStart(ch: string): boolean {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_' || ch === '$';
+  }
+
+  private isIdentPart(ch: string): boolean {
+    return this.isIdentStart(ch) || (ch >= '0' && ch <= '9');
+  }
+
+  private matchKeywordAt(keyword: string): boolean {
+    if (!this.source.startsWith(keyword, this.index)) { return false; }
+    const before = this.index > 0 ? this.source[this.index - 1]! : '';
+    const after = this.source[this.index + keyword.length] ?? '';
+    return !this.isIdentPart(before) && !this.isIdentPart(after);
+  }
+
+  private skipTrivia(): void {
+    this.skipTriviaWithNewline();
+  }
+
+  private skipTriviaWithNewline(): boolean {
+    let sawNewline = false;
+    while (this.index < this.source.length) {
+      const ch = this.source[this.index]!;
+      if (ch === '\n' || ch === '\r') {
+        sawNewline = true;
+        this.index += 1;
+        continue;
+      }
+      if (ch === ' ' || ch === '\t' || ch === '\f' || ch === '\v') {
+        this.index += 1;
+        continue;
+      }
+      if (ch === '/' && this.source[this.index + 1] === '/') {
+        this.skipLineComment();
+        sawNewline = true;
+        continue;
+      }
+      if (ch === '/' && this.source[this.index + 1] === '*') {
+        if (this.skipBlockComment()) { sawNewline = true; }
+        continue;
+      }
+      break;
+    }
+    return sawNewline;
+  }
+
+  private skipLineComment(): void {
+    this.index += 2;
+    while (this.index < this.source.length && this.source[this.index] !== '\n') {
+      this.index += 1;
+    }
+  }
+
+  private skipBlockComment(): boolean {
+    let sawNewline = false;
+    this.index += 2;
+    while (this.index < this.source.length) {
+      const ch = this.source[this.index]!;
+      if (ch === '\n' || ch === '\r') { sawNewline = true; }
+      if (ch === '*' && this.source[this.index + 1] === '/') {
+        this.index += 2;
+        return sawNewline;
+      }
+      this.index += 1;
+    }
+    return sawNewline;
+  }
+
+  private skipQuotedToken(quote: string): void {
+    this.index += 1;
+    while (this.index < this.source.length) {
+      const ch = this.source[this.index]!;
+      if (ch === '\\') {
+        this.index += 2;
+        continue;
+      }
+      if (quote === '`' && ch === '$' && this.source[this.index + 1] === '{') {
+        this.index += 2;
+        this.skipTemplateExpression();
+        continue;
+      }
+      if (ch === quote) {
+        this.index += 1;
+        return;
+      }
+      this.index += 1;
+    }
+  }
+
+  private skipTemplateExpression(): void {
+    let braceDepth = 1;
+    while (this.index < this.source.length && braceDepth > 0) {
+      const ch = this.source[this.index]!;
+      if (ch === '/' && this.source[this.index + 1] === '/') {
+        this.skipLineComment();
+        continue;
+      }
+      if (ch === '/' && this.source[this.index + 1] === '*') {
+        this.skipBlockComment();
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        this.skipQuotedToken(ch);
+        continue;
+      }
+      if (ch === '{') {
+        braceDepth += 1;
+      } else if (ch === '}') {
+        braceDepth -= 1;
+      }
+      this.index += 1;
+    }
+  }
+
+  private parseValue(): unknown {
+    this.skipTrivia();
+    const ch = this.source[this.index];
+    if (ch === undefined) {
+      throw new StaticLiteralParseError('unexpected end of input in manifest literal');
+    }
+    if (ch === '{') { return this.parseObject(); }
+    if (ch === '[') { return this.parseArray(); }
+    if (ch === '"' || ch === "'") { return this.parseString(ch); }
+    if (ch === '-' || (ch >= '0' && ch <= '9')) { return this.parseNumber(); }
+    if (this.matchKeywordAt('true')) {
+      this.index += 4;
+      return true;
+    }
+    if (this.matchKeywordAt('false')) {
+      this.index += 5;
+      return false;
+    }
+    if (this.matchKeywordAt('null')) {
+      this.index += 4;
+      return null;
+    }
+    throw new StaticLiteralParseError(`unsupported dynamic expression near "${this.source.slice(this.index, this.index + 20)}"`);
+  }
+
+  private parseObject(): Record<string, unknown> {
+    if (this.depth >= MAX_STATIC_LITERAL_DEPTH) {
+      throw new StaticLiteralParseError(`manifest object nesting exceeds max depth ${MAX_STATIC_LITERAL_DEPTH}`);
+    }
+    this.depth += 1;
+    try {
+      this.expectChar('{');
+      const obj: Record<string, unknown> = {};
+      this.skipTrivia();
+      while (this.index < this.source.length && this.source[this.index] !== '}') {
+        const key = this.parseObjectKey();
+        if (UNSAFE_OBJECT_KEYS.has(key)) {
+          throw new StaticLiteralParseError(`forbidden property key "${key}"`);
+        }
+        this.skipTrivia();
+        if (this.source[this.index] !== ':') {
+          throw new StaticLiteralParseError(`expected ":" after key "${key}"`);
+        }
+        this.index += 1;
+        obj[key] = this.parseValue();
+        this.skipTrivia();
+        if (this.source[this.index] === ',') {
+          this.index += 1;
+          this.skipTrivia();
+          continue;
+        }
+        if (this.source[this.index] !== '}') {
+          throw new StaticLiteralParseError('expected "," or "}" in object literal');
+        }
+      }
+      this.expectChar('}');
+      return obj;
+    } finally {
+      this.depth -= 1;
+    }
+  }
+
+  private parseObjectKey(): string {
+    this.skipTrivia();
+    const ch = this.source[this.index];
+    if (ch === '"' || ch === "'") {
+      return this.parseString(ch);
+    }
+    if (ch === '[') {
+      throw new StaticLiteralParseError('computed property keys are not allowed in static manifest');
+    }
+    if (ch === '.' && this.source.startsWith('...', this.index)) {
+      throw new StaticLiteralParseError('spread syntax is not allowed in static manifest');
+    }
+    if (ch !== undefined && this.isIdentStart(ch)) {
+      const start = this.index;
+      this.index += 1;
+      while (this.index < this.source.length && this.isIdentPart(this.source[this.index]!)) {
+        this.index += 1;
+      }
+      return this.source.slice(start, this.index);
+    }
+    throw new StaticLiteralParseError(`invalid object key near "${this.source.slice(this.index, this.index + 20)}"`);
+  }
+
+  private parseArray(): unknown[] {
+    if (this.depth >= MAX_STATIC_LITERAL_DEPTH) {
+      throw new StaticLiteralParseError(`manifest array nesting exceeds max depth ${MAX_STATIC_LITERAL_DEPTH}`);
+    }
+    this.depth += 1;
+    try {
+      this.expectChar('[');
+      const items: unknown[] = [];
+      this.skipTrivia();
+      while (this.index < this.source.length && this.source[this.index] !== ']') {
+        if (this.source.startsWith('...', this.index)) {
+          throw new StaticLiteralParseError('spread syntax is not allowed in static manifest');
+        }
+        items.push(this.parseValue());
+        this.skipTrivia();
+        if (this.source[this.index] === ',') {
+          this.index += 1;
+          this.skipTrivia();
+          continue;
+        }
+        if (this.source[this.index] !== ']') {
+          throw new StaticLiteralParseError('expected "," or "]" in array literal');
+        }
+      }
+      this.expectChar(']');
+      return items;
+    } finally {
+      this.depth -= 1;
+    }
+  }
+
+  private parseString(quote: string): string {
+    this.expectChar(quote);
+    let out = '';
+    while (this.index < this.source.length) {
+      const ch = this.source[this.index]!;
+      if (ch === quote) {
+        this.index += 1;
+        return out;
+      }
+      if (ch === '\\') {
+        this.index += 1;
+        const esc = this.source[this.index];
+        if (esc === undefined) {
+          throw new StaticLiteralParseError('unterminated escape sequence in string');
+        }
+        this.index += 1;
+        switch (esc) {
+          case 'n': out += '\n'; break;
+          case 'r': out += '\r'; break;
+          case 't': out += '\t'; break;
+          case 'b': out += '\b'; break;
+          case 'f': out += '\f'; break;
+          case 'v': out += '\v'; break;
+          case '0': out += '\0'; break;
+          case '\\': out += '\\'; break;
+          case "'": out += "'"; break;
+          case '"': out += '"'; break;
+          case '/': out += '/'; break;
+          case 'x': {
+            const hex = this.source.slice(this.index, this.index + 2);
+            if (!/^[0-9a-fA-F]{2}$/.test(hex)) {
+              throw new StaticLiteralParseError('invalid \\x escape sequence');
+            }
+            out += String.fromCharCode(parseInt(hex, 16));
+            this.index += 2;
+            break;
+          }
+          case 'u': {
+            if (this.source[this.index] === '{') {
+              const close = this.source.indexOf('}', this.index + 1);
+              if (close < 0) { throw new StaticLiteralParseError('unterminated \\u{} escape'); }
+              const hex = this.source.slice(this.index + 1, close);
+              if (!/^[0-9a-fA-F]+$/.test(hex)) {
+                throw new StaticLiteralParseError('invalid \\u{} escape');
+              }
+              const codePoint = parseInt(hex, 16);
+              if (codePoint > 0x10ffff) {
+                throw new StaticLiteralParseError('unicode escape out of range');
+              }
+              out += String.fromCodePoint(codePoint);
+              this.index = close + 1;
+            } else {
+              const hex = this.source.slice(this.index, this.index + 4);
+              if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
+                throw new StaticLiteralParseError('invalid \\u escape sequence');
+              }
+              out += String.fromCharCode(parseInt(hex, 16));
+              this.index += 4;
+            }
+            break;
+          }
+          case '\n': break;
+          case '\r':
+            if (this.source[this.index] === '\n') { this.index += 1; }
+            break;
+          default:
+            out += esc;
+            break;
+        }
+        continue;
+      }
+      if (ch === '\n' || ch === '\r') {
+        throw new StaticLiteralParseError('unterminated string literal');
+      }
+      out += ch;
+      this.index += 1;
+    }
+    throw new StaticLiteralParseError('unterminated string literal');
+  }
+
+  private parseNumber(): number {
+    STATIC_NUMBER_RE.lastIndex = this.index;
+    const match = STATIC_NUMBER_RE.exec(this.source);
+    if (!match) {
+      throw new StaticLiteralParseError(`invalid number literal near "${this.source.slice(this.index, this.index + 12)}"`);
+    }
+    const raw = match[0];
+    this.index += raw.length;
+    const after = this.source[this.index];
+    if (after !== undefined && this.isIdentPart(after)) {
+      throw new StaticLiteralParseError(`invalid number suffix "${raw}${after}"`);
+    }
+    const value = Number(raw);
+    if (!Number.isFinite(value)) {
+      throw new StaticLiteralParseError(`non-finite number literal "${raw}"`);
+    }
+    return value;
+  }
+
+  private expectChar(expected: string): void {
+    if (this.source[this.index] !== expected) {
+      throw new StaticLiteralParseError(`expected "${expected}"`);
+    }
+    this.index += 1;
+  }
+}
+
+async function readFileBoundedIfPresent(filePath: string): Promise<string | undefined> {
+  try {
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile() || stat.size > MAX_STATIC_MANIFEST_BYTES) {
+      return undefined;
+    }
+    return await fs.readFile(filePath, 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return undefined;
+    }
+    throw err;
+  }
+}
+
+function safeJsonParse(raw: string): unknown | undefined {
+  try {
+    return JSON.parse(raw, (key, value) => {
+      if (UNSAFE_OBJECT_KEYS.has(key)) {
+        throw new StaticLiteralParseError(`forbidden property key "${key}"`);
+      }
+      return value;
+    }) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readJsonFileIfPresent(filePath: string): Promise<unknown | undefined> {
+  const raw = await readFileBoundedIfPresent(filePath);
+  if (raw === undefined) {
+    return undefined;
+  }
+  return safeJsonParse(raw);
+}
+
+/**
+ * Extract an adapter manifest purely statically without executing package code.
+ * Checks `kb.adapter.json`, `manifest.json`, `package.json` (`kbLabs.adapterManifest`
+ * or `kb.adapterManifest`), `package.json` `kb.adapter.manifest` (contained inside
+ * `packageRoot`), and finally `export const manifest = { ... };` in `dist/index.js`.
+ */
+export async function loadAdapterManifestStatic(
+  packageRoot: string,
+  packageId = packageRoot,
+): Promise<Record<string, unknown> | null> {
+  for (const filename of ADAPTER_STATIC_MANIFEST_FILES) {
+    const parsed = await readJsonFileIfPresent(path.join(packageRoot, filename));
+    if (isAdapterManifest(parsed)) {
+      return parsed;
+    }
+  }
+
+  let declaredManifestPath: string | undefined;
+  const pkg = await readJsonFileIfPresent(path.join(packageRoot, 'package.json'));
+  if (isPlainRecord(pkg)) {
+    const kbLabs = isPlainRecord(pkg.kbLabs) ? pkg.kbLabs : undefined;
+    if (kbLabs && isAdapterManifest(kbLabs.adapterManifest)) {
+      return kbLabs.adapterManifest;
+    }
+    const kb = isPlainRecord(pkg.kb) ? pkg.kb : undefined;
+    if (kb && isAdapterManifest(kb.adapterManifest)) {
+      return kb.adapterManifest;
+    }
+    const adapterField = kb && isPlainRecord(kb.adapter) ? kb.adapter : undefined;
+    if (adapterField && typeof adapterField.manifest === 'string' && adapterField.manifest.length > 0) {
+      declaredManifestPath = adapterField.manifest;
+    }
+  }
+
+  const candidatePaths: string[] = [];
+  if (declaredManifestPath) {
+    const resolvedRoot = await fs.realpath(packageRoot).catch(() => path.resolve(packageRoot));
+    const resolvedManifest = path.resolve(packageRoot, declaredManifestPath);
+    const rel = path.relative(path.resolve(packageRoot), resolvedManifest);
+    if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
+      const realManifest = await fs.realpath(resolvedManifest).catch(() => undefined);
+      if (realManifest) {
+        const realRel = path.relative(resolvedRoot, realManifest);
+        if (!realRel.startsWith('..') && !path.isAbsolute(realRel)) {
+          candidatePaths.push(realManifest);
+        }
+      }
+    }
+  }
+  candidatePaths.push(path.join(packageRoot, 'dist', 'index.js'));
+
+  for (const filePath of candidatePaths) {
+    const source = await readFileBoundedIfPresent(filePath);
+    if (source === undefined) {
+      continue;
+    }
+
+    if (filePath.endsWith('.json')) {
+      const parsed = safeJsonParse(source);
+      if (isAdapterManifest(parsed)) {
+        return parsed;
+      }
+      continue;
+    }
+
+    const parser = new StaticObjectLiteralParser(source);
+    const start = parser.findExportedManifestStart();
+    if (start === null) {
+      continue;
+    }
+
+    try {
+      const parsed = parser.parseObjectAt(start);
+      if (isAdapterManifest(parsed)) {
+        return parsed;
+      }
+      return null;
+    } catch (err) {
+      console.warn(
+        `[marketplace] Skipping static manifest cache for adapter "${packageId}": ${(err as Error).message}`,
+      );
+      return null;
+    }
+  }
+
+  return null;
 }
 
 function findInstalledPin(
@@ -2251,8 +2805,7 @@ function isPathInside(parent: string, child: string): boolean {
 
 async function computeIntegrity(packageRoot: string): Promise<string> {
   try {
-    const content = await fs.readFile(path.join(packageRoot, 'package.json'));
-    return `sha256-${crypto.createHash('sha256').update(content).digest('base64')}`;
+    return await computePackageIntegrity(packageRoot);
   } catch {
     return '';
   }

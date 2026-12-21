@@ -52,6 +52,82 @@ interface RenderRunOpts {
   maxStdoutLines?: number;
 }
 
+const DISPLAY_SECRET_KEY_PATTERN =
+  /(?:^|_)(?:token|secret|password|passwd|api_key|credential|credentials|authorization|private_key|cookie|cookies)(?:$|_)/i;
+
+const DISPLAY_SECRET_STRING_RULES: ReadonlyArray<{ pattern: RegExp; replacement: string }> = [
+  {
+    pattern: /\bkbl_(?:pat|app|host|enroll)_[A-Za-z0-9_-]{8,}\b/g,
+    replacement: '[REDACTED:kbl-token]',
+  },
+  {
+    pattern: /\bsk-[A-Za-z0-9_-]{12,}\b/g,
+    replacement: '[REDACTED:api-key]',
+  },
+  {
+    pattern: /\bgh[pousr]_[A-Za-z0-9]{12,}\b/g,
+    replacement: '[REDACTED:github-token]',
+  },
+  {
+    pattern: /\bAKIA[0-9A-Z]{16}\b/g,
+    replacement: '[REDACTED:aws-key]',
+  },
+  {
+    pattern: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+    replacement: '[REDACTED:jwt]',
+  },
+  {
+    pattern: /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+    replacement: 'Bearer [REDACTED]',
+  },
+  {
+    pattern: /-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----[\s\S]{1,16384}?-----END [A-Z0-9 ]{0,32}PRIVATE KEY-----/g,
+    replacement: '[REDACTED:private-key]',
+  },
+];
+
+function isDisplaySecretKey(key: string): boolean {
+  const normalized = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[^A-Za-z0-9]+/g, '_')
+    .toLowerCase();
+  return DISPLAY_SECRET_KEY_PATTERN.test(normalized);
+}
+
+function redactCliDisplayValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === 'string') {
+    let result = value;
+    for (const rule of DISPLAY_SECRET_STRING_RULES) {
+      result = result.replace(rule.pattern, rule.replacement);
+    }
+    return result;
+  }
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (seen.has(value)) {
+    return '[circular]';
+  }
+  if (Array.isArray(value)) {
+    seen.add(value);
+    return value.map((item) => redactCliDisplayValue(item, seen));
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return value;
+  }
+  seen.add(value);
+  const redacted: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (isDisplaySecretKey(key) && entry !== null && entry !== undefined) {
+      redacted[key] = '[REDACTED]';
+    } else {
+      redacted[key] = redactCliDisplayValue(entry, seen);
+    }
+  }
+  return redacted;
+}
+
 function renderRun(run: WorkflowRunDetail, stepLogs?: Record<string, StepLogEntry[]>, opts?: RenderRunOpts): RunSection[] {
   const sections: RunSection[] = [];
 
@@ -106,7 +182,7 @@ function renderRun(run: WorkflowRunDetail, stepLogs?: Record<string, StepLogEntr
       if (uses?.startsWith('builtin:gate') && step.outputs) {
         const out = step.outputs as Record<string, unknown>;
         if (out['decision'] !== undefined || out['decisionValue'] !== undefined) {
-          const expr = (step.resolvedInputs as Record<string, unknown> | undefined)?.['decision'];
+          const expr = redactCliDisplayValue((step.resolvedInputs as Record<string, unknown> | undefined)?.['decision']);
           jobItems.push(`   Decision: ${expr ?? '?'} → ${out['decisionValue'] ?? out['decision']}`);
           if (out['action']) { jobItems.push(`   Action: ${out['action']}`); }
           if (out['restartFrom']) { jobItems.push(`   Restart from: ${out['restartFrom']}`); }
@@ -119,15 +195,16 @@ function renderRun(run: WorkflowRunDetail, stepLogs?: Record<string, StepLogEntr
         const errCode = typeof step.error !== 'string' ? step.error.code : undefined;
         jobItems.push(`   Error: ${errMsg}${errCode ? ` [${errCode}]` : ''}`);
         if (step.resolvedInputs && Object.keys(step.resolvedInputs).length > 0) {
-          jobItems.push(`   Inputs: ${JSON.stringify(step.resolvedInputs)}`);
+          jobItems.push(`   Inputs: ${JSON.stringify(redactCliDisplayValue(step.resolvedInputs))}`);
         }
         if (typeof step.error !== 'string' && step.error.details) {
-          jobItems.push(`   Details: ${JSON.stringify(step.error.details)}`);
+          jobItems.push(`   Details: ${JSON.stringify(redactCliDisplayValue(step.error.details))}`);
         }
       }
 
       if (step.outputs && Object.keys(step.outputs).length > 0) {
-        for (const [k, v] of Object.entries(step.outputs)) {
+        const redactedOutputs = redactCliDisplayValue(step.outputs) as Record<string, unknown>;
+        for (const [k, v] of Object.entries(redactedOutputs)) {
           let raw: string;
           if (typeof v === 'string') {
             raw = v;

@@ -3,6 +3,8 @@ import type { ILogger } from "@kb-labs/core-platform";
 import { ErrorEnvelopeError } from "@kb-labs/core-platform";
 import {
   DEFAULT_PERMISSIONS,
+  restrictActivityPermissions,
+  restrictAnalyticsReadPermissions,
   type EventStreamInput,
   type ManifestV3,
   type PluginContextDescriptor,
@@ -18,6 +20,16 @@ export interface MountEventStreamsOptions {
   serviceId: string;
   pluginRoot: string;
   workspaceRoot: string;
+  resolveIdentity?: (request: FastifyRequest) => {
+    projectId: string;
+    tenantId: string;
+    permissions: readonly string[];
+    canApprove?: boolean;
+    userId?: string;
+    mode?: 'local' | 'secured';
+    securedMode?: boolean;
+  } | undefined;
+  securedMode?: boolean;
   basePath?: string;
   defaultTimeoutMs?: number;
   defaultKeepAliveMs?: number;
@@ -44,6 +56,25 @@ export async function mountEventStreams(
           typeof request.headers["x-trace-id"] === "string"
             ? request.headers["x-trace-id"]
             : createExecutionId();
+        const identity = options.resolveIdentity?.(request);
+        const isSecuredMode =
+          identity?.securedMode ??
+          (identity?.mode === 'secured' ? true : undefined) ??
+          options.securedMode ??
+          (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET));
+        if (isSecuredMode && !identity) {
+          return reply.code(401).send({ ok: false, error: { code: "KB_AUTH_UNAUTHORIZED", message: "Authentication required" } });
+        }
+        const headers = normalizeHeaders(request.headers);
+        delete headers["x-internal-secret"];
+        const declared =
+          declaration.permissions ??
+          manifest.permissions ??
+          DEFAULT_PERMISSIONS;
+        const permissions = restrictAnalyticsReadPermissions(
+          restrictActivityPermissions(declared, identity?.permissions),
+          identity?.permissions,
+        );
         const stream = createSseStream(request, reply, {
           logger: options.logger.child({ pluginId: manifest.id }),
           serviceId: options.serviceId,
@@ -55,27 +86,27 @@ export async function mountEventStreams(
         });
         const hostContext: RestHostContext = {
           host: "rest",
+          ...(identity?.canApprove ? { canApprove: true } : {}),
           method: request.method,
           path: request.url,
-          headers: normalizeHeaders(request.headers),
+          headers,
           query: request.query as Record<string, string> | undefined,
           body: undefined,
           requestId,
           traceId,
-          tenantId:
-            typeof request.headers["x-tenant-id"] === "string"
-              ? request.headers["x-tenant-id"]
-              : undefined,
+          ...(identity?.tenantId ? { tenantId: identity.tenantId } : {}),
+          ...(identity?.userId ? { userId: identity.userId } : {}),
+          ...(isSecuredMode ? { securedMode: true } : {}),
         };
         const descriptor: PluginContextDescriptor = {
           hostType: "rest",
           pluginId: manifest.id,
           pluginVersion: manifest.version,
           requestId,
-          permissions:
-            declaration.permissions ??
-            manifest.permissions ??
-            DEFAULT_PERMISSIONS,
+          ...(identity ? { projectId: identity.projectId, tenantId: identity.tenantId } : {}),
+          ...(identity?.userId ? { userId: identity.userId } : {}),
+          mode: identity?.mode ?? (isSecuredMode ? "secured" : "local"),
+          permissions,
           hostContext,
         };
         const execute = async (input: EventStreamInput) => {

@@ -1,7 +1,9 @@
 import { defineHandler, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
 import { projectToolApprovals } from '../../core/tools/project-tool-approvals.js';
+import { assertHumanOperator } from './operator-gate.js';
 
 function requireOperator(ctx: PluginContextV3) {
+  assertHumanOperator(ctx);
   if (ctx.hostContext?.host !== 'rest' || !ctx.hostContext.canApprove) {
     throw new Error('Manage command permissions in Studio as an authorized operator.');
   }

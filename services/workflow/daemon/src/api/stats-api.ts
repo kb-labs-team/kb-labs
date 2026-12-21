@@ -8,6 +8,7 @@ import type { ILogger } from '@kb-labs/core-platform';
 import type { DashboardStatsResponse } from '@kb-labs/workflow-contracts';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
 import type { CronScheduler } from '../cron-scheduler.js';
+import { requireWorkflowIdentity } from './auth-guard.js';
 import { ok } from './response.js';
 
 export interface StatsAPIOptions {
@@ -20,18 +21,22 @@ export interface StatsAPIOptions {
 export function registerStatsAPI(options: StatsAPIOptions): void {
   const { server, hostService, cronScheduler } = options;
 
-  server.get('/api/v1/stats', { schema: { tags: ['Stats'], summary: 'Get dashboard statistics' } }, async (_request, _reply) => {
-    const tenantId = 'default';
+  server.get('/api/v1/stats', { schema: { tags: ['Stats'], summary: 'Get dashboard statistics' } }, async (request, reply) => {
+    const identity = requireWorkflowIdentity(request.headers, reply);
+    if (!identity) { return; }
+    const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
 
     // Jobs — all statuses
-    const { jobs } = await hostService.listJobs(tenantId, {});
+    const { jobs } = await hostService.listJobs(tenantId ?? 'default', {});
     const running = jobs.filter((j) => j.status === 'running').length;
     const queued = jobs.filter((j) => j.status === 'queued').length;
     const success = jobs.filter((j) => j.status === 'success').length;
     const failed = jobs.filter((j) => j.status === 'failed').length;
 
     // Active executions
-    const activeRaw = await hostService.listActiveExecutions();
+    const activeRaw = tenantId !== undefined
+      ? await hostService.listActiveExecutions(tenantId)
+      : await hostService.listActiveExecutions();
     const now = Date.now();
     const activeExecutions: DashboardStatsResponse['activeExecutions'] = activeRaw.map((e) => {
       const startedAt = e['startedAt'] as string | Date | undefined;
@@ -83,7 +88,9 @@ export function registerStatsAPI(options: StatsAPIOptions): void {
     let cronStats = { total: 0, enabled: 0, disabled: 0 };
     if (cronScheduler) {
       try {
-        const { crons } = await hostService.listCron();
+        const { crons } = tenantId !== undefined
+          ? await hostService.listCron(tenantId)
+          : await hostService.listCron();
         const enabled = crons.filter((c) => c.enabled).length;
         cronStats = { total: crons.length, enabled, disabled: crons.length - enabled };
       } catch {

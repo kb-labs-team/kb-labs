@@ -1,5 +1,5 @@
 import { createWriteStream, createReadStream } from 'node:fs'
-import { lstat, mkdir, stat, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { isAbsolute, sep } from 'node:path'
@@ -63,50 +63,118 @@ async function ensureSafeArtifactParent(root: string, target: string, trustedRoo
   return parent
 }
 
-async function writeInput(
-  destination: string,
-  input: ArtifactInput,
-): Promise<void> {
-  if (
-    typeof input === 'string' ||
-    input instanceof Buffer ||
-    input instanceof Uint8Array
-  ) {
-    await createParentDir(destination)
-    await writeFile(destination, input)
-    return
+async function resolveCanonicalTrustedRoot(trustedRoot: string): Promise<{ normalized: string; canonical: string }> {
+  const normalized = resolve(trustedRoot)
+  const trustedInfo = await lstat(normalized)
+  if (trustedInfo.isSymbolicLink() || !trustedInfo.isDirectory()) {
+    throw new Error('Artifact trusted root must be a real directory')
   }
-
-  if (input && typeof input.pipe === 'function') {
-    await createParentDir(destination)
-    await pipeline(input, createWriteStream(destination))
-    return
-  }
-
-  throw new Error('Unsupported artifact input type')
+  const canonical = await realpath(normalized)
+  return { normalized, canonical }
 }
 
-async function createParentDir(path: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true })
+async function resolveSafeExistingArtifact(
+  root: string,
+  targetPath: string,
+  trustedRoot = root,
+): Promise<string> {
+  const { normalized: normalizedTrustedRoot, canonical: canonicalTrustedRoot } =
+    await resolveCanonicalTrustedRoot(trustedRoot)
+  const normalizedRoot = resolve(root)
+  const rootFromTrusted = relative(normalizedTrustedRoot, normalizedRoot)
+  if (rootFromTrusted === '..' || rootFromTrusted.startsWith(`..${sep}`) || isAbsolute(rootFromTrusted)) {
+    throw new Error('Artifact root escapes trusted root')
+  }
+  const target = ensureWithinRoot(normalizedRoot, targetPath)
+  const relativeTarget = relative(normalizedTrustedRoot, target)
+  if (relativeTarget === '..' || relativeTarget.startsWith(`..${sep}`) || isAbsolute(relativeTarget)) {
+    throw new Error('Artifact path escapes root')
+  }
+  const segments = relativeTarget.split(sep).filter(Boolean)
+  if (segments.length === 0) {
+    throw new Error('Artifact target must be a regular file')
+  }
+  let current = normalizedTrustedRoot
+  for (let i = 0; i < segments.length; i++) {
+    current = join(current, segments[i]!)
+    const info = await lstat(current)
+    const isFinal = i === segments.length - 1
+    if (info.isSymbolicLink()) {
+      throw new Error(isFinal ? 'Artifact target must be a regular file' : 'Artifact path contains a symbolic link or non-directory')
+    }
+    if (isFinal) {
+      if (!info.isFile()) {
+        throw new Error('Artifact target must be a regular file')
+      }
+    } else if (!info.isDirectory()) {
+      throw new Error('Artifact path contains a symbolic link or non-directory')
+    }
+    const canonicalCurrent = await realpath(current)
+    const fromRoot = relative(canonicalTrustedRoot, canonicalCurrent)
+    if (fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+      throw new Error('Artifact path resolves outside root')
+    }
+  }
+  return target
 }
 
-async function walk(root: string, prefix?: string): Promise<ArtifactReference[]> {
-  const base = prefix ? ensureWithinRoot(root, prefix) : root
+async function walk(
+  root: string,
+  prefix?: string,
+  trustedRoot = root,
+): Promise<ArtifactReference[]> {
+  const { normalized: normalizedTrustedRoot, canonical: canonicalTrustedRoot } =
+    await resolveCanonicalTrustedRoot(trustedRoot)
+  const normalizedRoot = resolve(root)
+  const rootFromTrusted = relative(normalizedTrustedRoot, normalizedRoot)
+  if (rootFromTrusted === '..' || rootFromTrusted.startsWith(`..${sep}`) || isAbsolute(rootFromTrusted)) {
+    throw new Error('Artifact root escapes trusted root')
+  }
+  const base = prefix ? ensureWithinRoot(normalizedRoot, prefix) : normalizedRoot
+  const relativeBase = relative(normalizedTrustedRoot, base)
+  if (relativeBase === '..' || relativeBase.startsWith(`..${sep}`) || isAbsolute(relativeBase)) {
+    throw new Error('Artifact path escapes root')
+  }
+  let current = normalizedTrustedRoot
+  for (const segment of relativeBase.split(sep).filter(Boolean)) {
+    current = join(current, segment)
+    const info = await lstat(current)
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw new Error('Artifact path contains a symbolic link or non-directory')
+    }
+    const canonicalCurrent = await realpath(current)
+    const fromRoot = relative(canonicalTrustedRoot, canonicalCurrent)
+    if (fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+      throw new Error('Artifact path resolves outside root')
+    }
+  }
+
   const entries = await readdir(base, { withFileTypes: true })
 
   // Process all entries in parallel
   const entryPromises = entries.map(async (entry) => {
+    if (entry.isSymbolicLink()) {
+      return []
+    }
     const absolute = join(base, entry.name)
-    const rel = relative(root, absolute)
+    const rel = relative(normalizedRoot, absolute)
+    const entryInfo = await lstat(absolute)
+    if (entryInfo.isSymbolicLink()) {
+      return []
+    }
+    const canonicalEntry = await realpath(absolute)
+    const fromRoot = relative(canonicalTrustedRoot, canonicalEntry)
+    if (fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+      return []
+    }
 
-    if (entry.isDirectory()) {
-      return walk(root, rel)
-    } else if (entry.isFile()) {
-      const s = await stat(absolute)
+    if (entryInfo.isDirectory()) {
+      return walk(normalizedRoot, rel, normalizedTrustedRoot)
+    } else if (entryInfo.isFile()) {
       return [{
         path: rel,
-        size: s.size,
-        modifiedAt: s.mtime,
+        size: entryInfo.size,
+        modifiedAt: entryInfo.mtime,
       }]
     }
     return []
@@ -130,8 +198,7 @@ export class FileSystemArtifactClient implements ArtifactClient {
   }
 
   async produce(path: string, input: ArtifactInput): Promise<void> {
-    const target = ensureWithinRoot(this.options.root, path)
-    await writeInput(target, input)
+    await this.produceAtomic(path, input)
   }
 
   async produceAtomic(path: string, input: ArtifactInput): Promise<void> {
@@ -177,17 +244,17 @@ export class FileSystemArtifactClient implements ArtifactClient {
   }
 
   async consume(path: string): Promise<ArtifactOutput> {
-    const target = ensureWithinRoot(this.options.root, path)
+    const target = await resolveSafeExistingArtifact(this.options.root, path, this.options.trustedRoot)
     return readFile(target)
   }
 
   async stream(path: string): Promise<NodeJS.ReadableStream> {
-    const target = ensureWithinRoot(this.options.root, path)
+    const target = await resolveSafeExistingArtifact(this.options.root, path, this.options.trustedRoot)
     return createReadStream(target)
   }
 
   async list(prefix?: string): Promise<ArtifactReference[]> {
-    return walk(this.options.root, prefix)
+    return walk(this.options.root, prefix, this.options.trustedRoot)
   }
 }
 

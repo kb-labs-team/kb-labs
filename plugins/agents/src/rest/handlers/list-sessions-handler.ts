@@ -14,7 +14,7 @@ export default defineHandler({
   ): Promise<ListSessionsResponse> {
     try {
       const query = input.query as ListSessionsRequest | undefined;
-      const sessionManager = new SessionManager(ctx.cwd);
+      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
 
       // List all sessions (optionally filtered by status)
       const result = await sessionManager.listSessions({

@@ -21,7 +21,7 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import type { ManifestV3, WebhookHandlerDecl } from '@kb-labs/plugin-contracts';
+import { DEFAULT_PERMISSIONS, type ManifestV3, type PermissionSpec, type WebhookHandlerDecl } from '@kb-labs/plugin-contracts';
 import { createErrorEnvelope, normalizeHttpFailure, toErrorEnvelope, type ICache, type ILogger } from '@kb-labs/core-platform';
 import type { IResourceBroker } from '@kb-labs/core-resource-broker';
 import { globalDispatcher } from '../hosts/dispatcher.js';
@@ -47,6 +47,7 @@ export interface RegisterWebhookRoutesOptions {
   manifests: WebhookManifestEntry[];
   baseUrl?: string;
   historyStore: WebhookHistoryStore;
+  maxBodyBytes?: number;
 }
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
@@ -56,7 +57,7 @@ function getByDotPath(obj: unknown, path: string): unknown {
   const parts = path.split('.');
   let current: unknown = obj;
   for (const part of parts) {
-    if (!current || typeof current !== 'object') { return undefined; }
+    if (!current || typeof current !== 'object' || !Object.hasOwn(current, part)) { return undefined; }
     current = (current as Record<string, unknown>)[part];
   }
   return current;
@@ -122,11 +123,12 @@ export async function registerWebhookRoutes(
     reply.header('X-Webhook-Id', context.webhookId);
   });
 
-  scope.addHook('onError', async (request, _reply, error) => {
+  scope.addHook('onError', async (request, reply, error) => {
     const statusCode = typeof error.statusCode === 'number' ? error.statusCode : 500;
     if (statusCode !== 413) {
       return;
     }
+    reply.header('connection', 'close');
     const params = request.params as { pluginId?: string; event?: string; instanceId?: string };
     if (!params.pluginId || !params.event) {
       return;
@@ -152,13 +154,33 @@ export async function registerWebhookRoutes(
   // NOTE: this scope must contain only webhook delivery routes — the preParsing
   // hook fires for every route registered here, buffering the body each time.
   if (needsRawBody) {
-    scope.addHook('preParsing', async (_request, _reply, payload) => {
+    const maxBodyBytes = options.maxBodyBytes ?? 1024 * 1024;
+    scope.addHook('preParsing', async (request, reply, payload) => {
+      const contentLengthHeader = request.headers['content-length'];
+      const declaredLength = typeof contentLengthHeader === 'string' ? Number(contentLengthHeader) : Number.NaN;
+      if (Number.isFinite(declaredLength) && declaredLength > maxBodyBytes) {
+        reply.header('connection', 'close');
+        throw Object.assign(new Error('Request body is too large'), {
+          statusCode: 413,
+          code: 'FST_ERR_CTP_BODY_TOO_LARGE',
+        });
+      }
       const chunks: Buffer[] = [];
+      let totalBytes = 0;
       for await (const chunk of payload) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as unknown as string));
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as unknown as string);
+        totalBytes += buf.length;
+        if (totalBytes > maxBodyBytes) {
+          reply.header('connection', 'close');
+          throw Object.assign(new Error('Request body is too large'), {
+            statusCode: 413,
+            code: 'FST_ERR_CTP_BODY_TOO_LARGE',
+          });
+        }
+        chunks.push(buf);
       }
       const body = Buffer.concat(chunks);
-      _request.rawBody = body;
+      request.rawBody = body;
       return Readable.from(body);
     });
   }
@@ -351,7 +373,12 @@ async function handleWebhook({
         pluginId,
         pluginVersion: manifest.version,
         requestId: webhookId,
-        permissions: decl.permissions ?? [],
+        mode: 'secured' as const,
+        tenantId: namespaceId,
+        userId: '_system',
+        permissions: (decl.permissions && typeof decl.permissions === 'object' && !Array.isArray(decl.permissions)
+          ? decl.permissions
+          : DEFAULT_PERMISSIONS) as PermissionSpec,
       },
     }];
 

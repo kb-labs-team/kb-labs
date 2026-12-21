@@ -30,16 +30,18 @@ export function can(
     return false;
   }
 
-  // Check rules in order (last wins)
+  // Evaluate all applicable rules with deny-override (explicit deny always wins)
+  let allowed = false;
   for (const rule of applicableRules) {
     const result = checkRule(rule, identity, action, resource);
-    if (result !== null) {
-      return result;
+    if (result === false) {
+      return false;
+    }
+    if (result === true) {
+      allowed = true;
     }
   }
-
-  // Default to deny if no explicit decision
-  return false;
+  return allowed;
 }
 
 /**

@@ -783,3 +783,46 @@ describe('registerWebhookRoutes — custom auth', () => {
     expect(mockDispatcher.call).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('S-380.2 — webhook raw-body preParsing enforces byte limit', () => {
+  // case: S-380.2
+  it('aborts with 413 when streamed HMAC payload exceeds maxBodyBytes', async () => {
+    const cache = new InMemoryCache();
+    const broker = makeMockBroker();
+    const hmacManifest = makeManifest([
+      {
+        event: EVENT,
+        handler: './dist/webhooks/alert.js#default',
+        auth: { type: 'hmac', header: 'X-Hub-Signature-256', algorithm: 'sha256' },
+      },
+    ]);
+    const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
+    await registerWebhookRoutes(app, {
+      cache,
+      broker: broker as never,
+      logger: noopLogger,
+      manifests: [{ pluginId: PLUGIN_ID, manifest: hmacManifest, pluginRoot: PLUGIN_ROOT }],
+      historyStore: new WebhookHistoryStore(createInMemoryDocumentDatabase()),
+    });
+    await app.ready();
+
+    try {
+      const oversized = JSON.stringify({ data: 'a'.repeat(1024 * 1024 + 64) });
+      const res = await app.inject({
+        method: 'POST',
+        url: WEBHOOK_URL,
+        headers: {
+          'x-kb-namespace': NS,
+          'content-type': 'application/json',
+          'x-hub-signature-256': hmacSig(oversized, SECRET),
+        },
+        payload: oversized,
+      });
+
+      expect(res.statusCode).toBe(413);
+      expect(res.body).not.toContain('a'.repeat(128));
+    } finally {
+      await app.close();
+    }
+  });
+});

@@ -13,7 +13,7 @@
 
 import type { ChildProcess } from 'node:child_process';
 import type { IPlatformAdapters } from '@kb-labs/core-platform';
-import { PlatformRPCDispatcher } from './platform-rpc-dispatcher.js';
+import { PlatformRPCDispatcher, type PlatformRPCDispatcherOptions } from './platform-rpc-dispatcher.js';
 
 /**
  * ChildIPCServer — parent-side adapter call handler for a single child process.
@@ -38,12 +38,13 @@ export class ChildIPCServer {
   constructor(
     private readonly platform: IPlatformAdapters,
     private readonly child: ChildProcess,
+    options?: PlatformRPCDispatcherOptions,
   ) {
     this.messageHandler = this.handleMessage.bind(this);
     this.exitHandler = () => this.stop();
     this.dispatcher = new PlatformRPCDispatcher(platform, (message) => {
       if (this.child.connected) { this.child.send(message); }
-    });
+    }, options);
   }
 
   /**

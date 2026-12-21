@@ -390,10 +390,21 @@ export class DiscoveryManager {
 
     // Verify integrity for non-local packages. Local packages change frequently
     // (rebuilds, version bumps) — integrity is updated at install/sync time, not here.
-    if (this.verifyIntegrity && entry?.integrity && entry.source !== 'local' && entry.resolvedPath) {
-      const ok = await this.checkIntegrity(packageRoot, entry.integrity, id, diag);
-      if (!ok) {
-        return fail('integrity', `Integrity mismatch for "${id}"`);
+    const expectedTreeIntegrity = entry
+      ? (entry as { treeIntegrity?: string }).treeIntegrity ?? (entry.integrity?.startsWith('sha256-') ? entry.integrity : undefined)
+      : undefined;
+    if (this.verifyIntegrity && entry && entry.source !== 'local') {
+      if (entry.resolvedPath && (expectedTreeIntegrity ?? entry.integrity)) {
+        const expected = expectedTreeIntegrity ?? entry.integrity!;
+        const ok = await this.checkIntegrity(packageRoot, expected, id, diag);
+        if (!ok) {
+          return fail('integrity', `Integrity mismatch for "${id}"`);
+        }
+      } else if (!entry.resolvedPath && expectedTreeIntegrity) {
+        const ok = await this.checkIntegrity(packageRoot, expectedTreeIntegrity, id, diag);
+        if (!ok) {
+          return fail('integrity', `Integrity mismatch for "${id}"`);
+        }
       }
     }
 
@@ -647,13 +658,14 @@ export class DiscoveryManager {
       }
       return true;
     } catch (err) {
-      diag.warning('INTEGRITY_MISMATCH',
+      diag.error('INTEGRITY_MISMATCH',
         `Could not verify integrity for "${pluginId}": ${(err as Error).message}`, {
         pluginId,
         filePath: packageRoot,
+        remediation: `Re-install: kb marketplace install ${pluginId}`,
       });
-      // Non-blocking — proceed without integrity verification
-      return true;
+      // Fail closed — cannot safely load a package whose integrity check errored
+      return false;
     }
   }
 

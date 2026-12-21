@@ -51,7 +51,31 @@ const STRIPPED_ENV = [
   "WORKFLOW_HOST",
   "WORKFLOW_PORT",
   "KB_PROJECT_ROOT",
+  "KB_HOST_CONTROL_TOKEN",
+  "GATEWAY_INTERNAL_SECRET",
+  "GATEWAY_JWT_SECRET",
+  "GATEWAY_BOOTSTRAP_ADMIN_PASSWORD",
+  "KB_AUTH_SECRET",
+  "KB_INTERNAL_SECRET",
+  "KB_STATE_DAEMON_SECRET",
+  "KB_PLATFORM_SOCKET_TOKEN",
+  "KB_PLATFORM_SOCKET_PATH",
+  "KB_PROJECT_RUNTIME_TOKEN",
+  "KB_RUNTIME_TOKEN",
+  "KB_REGISTRY_SIGNING_KEY",
+  "NODE_OPTIONS",
+  "NODE_REPL_EXTERNAL_MODULE",
+  "LD_PRELOAD",
+  "LD_LIBRARY_PATH",
+  "DYLD_INSERT_LIBRARIES",
+  "DYLD_LIBRARY_PATH",
+  "DYLD_FRAMEWORK_PATH",
+  "BASH_ENV",
+  "ENV",
+  "PROMPT_COMMAND",
 ] as const;
+
+const STRIPPED_ENV_SET = new Set(STRIPPED_ENV.map((name) => name.toUpperCase()));
 
 export interface ChildProcessLauncherOptions {
   /** The runtime script to run with node (the `kb-project-runtime` bin). */
@@ -283,8 +307,11 @@ export function createChildProcessLauncher(
     async launch(project: RuntimeProject, previousExitCause?: string): Promise<RuntimeProcess> {
       const token = randomBytes(32).toString("hex");
       const env: NodeJS.ProcessEnv = { ...(options.baseEnv ?? process.env) };
-      for (const name of STRIPPED_ENV) {
-        delete env[name];
+      for (const key of Object.keys(env)) {
+        const upper = key.toUpperCase();
+        if (STRIPPED_ENV_SET.has(upper) || upper.startsWith("SOPS_AGE_KEY")) {
+          delete env[key];
+        }
       }
       // Old launchers or caller-provided base environments must never place
       // the guard credential in the child's initial environment (visible via

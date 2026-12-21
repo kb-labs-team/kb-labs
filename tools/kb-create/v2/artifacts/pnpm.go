@@ -1130,6 +1130,9 @@ func (p Pnpm) prepareWorkspaceYAML() error {
 	}
 	var buf bytes.Buffer
 	buf.WriteString("autoInstallPeers: false\n")
+	buf.WriteString("minimumReleaseAge: 10080\n")
+	buf.WriteString("strictDepBuilds: true\n")
+	buf.WriteString("blockExoticSubdeps: true\n")
 	buf.WriteString("childConcurrency: 1\n")
 	buf.WriteString("networkConcurrency: 4\n")
 	buf.WriteString("sideEffectsCache: false\n")
@@ -1170,6 +1173,27 @@ func (p Pnpm) mergeNativeBuildPolicy(path string) error {
 		return fmt.Errorf("pnpm workspace allowBuilds must be a mapping")
 	}
 	changed := false
+	setRootScalar := func(key, tag, value string) {
+		for index := 0; index+1 < len(root.Content); index += 2 {
+			if root.Content[index].Value != key {
+				continue
+			}
+			valueNode := root.Content[index+1]
+			if valueNode.Kind != yaml.ScalarNode || valueNode.Tag != tag || valueNode.Value != value {
+				valueNode.Kind, valueNode.Tag, valueNode.Value = yaml.ScalarNode, tag, value
+				changed = true
+			}
+			return
+		}
+		root.Content = append(root.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value},
+		)
+		changed = true
+	}
+	setRootScalar("minimumReleaseAge", "!!int", "10080")
+	setRootScalar("strictDepBuilds", "!!bool", "true")
+	setRootScalar("blockExoticSubdeps", "!!bool", "true")
 	set := func(name string, value bool) {
 		for index := 0; index+1 < len(allowBuilds.Content); index += 2 {
 			if allowBuilds.Content[index].Value != name {

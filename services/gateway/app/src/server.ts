@@ -12,12 +12,14 @@ import {
   registerOpenAPI,
 } from "@kb-labs/shared-http";
 import {
+  createErrorEnvelope,
   logDiagnosticEvent,
   type PlatformAuditStore,
   type ICache,
   type ILogger,
   type IServiceTransport,
 } from "@kb-labs/core-platform";
+import { PERMISSIONS } from "@kb-labs/core-contracts";
 import type { GatewayConfig } from "@kb-labs/gateway-contracts";
 import { resolveGatewayPressureConfig } from "@kb-labs/gateway-contracts";
 import type { ProjectServiceDeclaration } from "@kb-labs/plugin-contracts";
@@ -29,6 +31,7 @@ import {
   type MembershipsStore,
   type SessionsStore,
   type ApiTokensStore,
+  type PlatformAppsStore,
   type InvitesStore,
   type ProviderRegistry,
   type IPolicyDecisionPoint,
@@ -40,6 +43,8 @@ import {
 import { resolveAccess } from "./access.js";
 import { createAuthMiddleware } from "./auth/middleware.js";
 import { sendAuthError } from "./auth/error-response.js";
+import { isLocalOperatorRequest } from "./auth/health-route.js";
+import { authRejectionEnvelope, extractBearerToken, gatewayRequestUrl } from "./auth/tokens.js";
 import { registerAuthHealthRoute } from "./auth/health-route.js";
 import {
   registerAuthRoutes,
@@ -52,6 +57,7 @@ import {
 } from "./auth/user-routes.js";
 import { registerExecuteRoutes } from "./execute/routes.js";
 import { registerLLMGatewayRoutes } from "./llm/routes.js";
+import { createLlmBudgetGuard } from "./llm/budget-guard.js";
 import { registerTelemetryRoutes } from "./telemetry/routes.js";
 import { registerPlatformRoutes } from "./platform/routes.js";
 import { registerGatewayAdminRoutes } from "./platform/admin-routes.js";
@@ -97,6 +103,7 @@ export interface UserAuthServerDeps {
   memberships: MembershipsStore;
   sessions: SessionsStore;
   apiTokens: ApiTokensStore;
+  platformApps?: PlatformAppsStore;
   invites: InvitesStore;
   authAudit: PlatformAuditStore;
   providers: ProviderRegistry;
@@ -130,6 +137,23 @@ export interface UserAuthServerDeps {
  */
 export function resolvePublicUrl(listenPort: number): string {
   return process.env.GATEWAY_PUBLIC_URL ?? `http://localhost:${listenPort}`;
+}
+
+export function resolveTrustProxy(raw: string | undefined): boolean | string | string[] {
+  const value = raw?.trim();
+  if (!value) {
+    return 'loopback';
+  }
+  if (value === 'true') {
+    return true;
+  }
+  if (value === 'false') {
+    return false;
+  }
+  if (value.includes(',')) {
+    return value.split(',').map((entry) => entry.trim()).filter(Boolean);
+  }
+  return value;
 }
 
 export async function createServer(
@@ -173,8 +197,8 @@ export async function createServer(
     logger: false,
     bodyLimit: bodyLimitBytes,
     ajv: { customOptions: { removeAdditional: false } },
-    // CD-10: gateway sits behind nginx; parse X-Forwarded-For for real client IPs.
-    trustProxy: true,
+    // CD-10: gateway sits behind loopback nginx by default; override via GATEWAY_TRUST_PROXY when needed.
+    trustProxy: resolveTrustProxy(process.env.GATEWAY_TRUST_PROXY),
     // Studio calls auth under /api/auth/*; route it to the gateway's /auth/*.
     ...(studioEnabled
       ? {
@@ -209,6 +233,7 @@ export async function createServer(
       users: userAuth.users,
       sessions: userAuth.sessions,
       apiTokens: userAuth.apiTokens,
+      platformApps: userAuth.platformApps,
       pdp: userAuth.pdp,
       tenantResolver: userAuth.tenantResolver,
       jwtConfig,
@@ -280,6 +305,19 @@ export async function createServer(
       operation: "http.request",
     });
     request.kbLogger.debug("HTTP request started");
+  });
+
+  app.addHook("onSend", async (_request, reply, payload) => {
+    if (!reply.hasHeader("x-content-type-options")) {
+      reply.header("X-Content-Type-Options", "nosniff");
+    }
+    if (!reply.hasHeader("x-frame-options")) {
+      reply.header("X-Frame-Options", "DENY");
+    }
+    if (!reply.hasHeader("referrer-policy")) {
+      reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    }
+    return payload;
   });
 
   app.addHook("onResponse", async (request, reply) => {
@@ -429,6 +467,7 @@ export async function createServer(
           memberships: userAuth.memberships,
           sessions: userAuth.sessions,
           apiTokens: userAuth.apiTokens,
+          platformApps: userAuth.platformApps,
           invites: userAuth.invites,
           authAudit: userAuth.authAudit,
           providers: userAuth.providers,
@@ -718,6 +757,16 @@ export async function createServer(
     );
 
     scope.get(
+      "/.well-known/security.txt",
+      { config: { ux: 'raw', kbRequestKind: "probe" }, schema: { hide: true } },
+      async (_request, reply) => {
+        reply.header("Content-Type", "text/plain; charset=utf-8");
+        const expires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+        return `Contact: mailto:kirillBaranovJob@yandex.ru\nCanonical: https://kblabs.ru/.well-known/security.txt\nPreferred-Languages: en, ru\nExpires: ${expires}\n`;
+      },
+    );
+
+    scope.get(
       "/metrics",
       {
         // Prometheus text exposition is consumed by scrapers, not UX JSON clients.
@@ -727,7 +776,16 @@ export async function createServer(
           summary: "Gateway metrics in Prometheus format",
         },
       },
-      async (_request, reply) => {
+      async (request, reply) => {
+        if (access.authEnabled) {
+          const auth = request.authContext;
+          if (!auth) {
+            return sendAuthError(reply, 401);
+          }
+          if (!auth.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_READ)) {
+            return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_READ);
+          }
+        }
         const health = await collectHealthSnapshot();
         const status =
           (health.status as "healthy" | "degraded" | "unhealthy" | undefined) ??
@@ -804,9 +862,76 @@ export async function createServer(
       );
     }
     const hostRegistry = registry ?? new HostRegistry(cache);
+    const parseHostEnrollmentBody = (body: unknown): { ok: true; data: { namespaceId?: string; ttlMs?: number } } | { ok: false; message: string } => {
+      if (body === null || body === undefined) { return { ok: true, data: {} }; }
+      if (typeof body !== 'object' || Array.isArray(body)) { return { ok: false, message: 'Request body must be an object.' }; }
+      const record = body as Record<string, unknown>;
+      const data: { namespaceId?: string; ttlMs?: number } = {};
+      if (record.namespaceId !== undefined) {
+        if (typeof record.namespaceId !== 'string' || record.namespaceId.length === 0) {
+          return { ok: false, message: 'namespaceId must be a non-empty string.' };
+        }
+        data.namespaceId = record.namespaceId;
+      }
+      if (record.ttlMs !== undefined) {
+        if (typeof record.ttlMs !== 'number' || !Number.isInteger(record.ttlMs) || record.ttlMs <= 0 || record.ttlMs > 24 * 60 * 60 * 1000) {
+          return { ok: false, message: 'ttlMs must be a positive integer up to 86400000.' };
+        }
+        data.ttlMs = record.ttlMs;
+      }
+      return { ok: true, data };
+    };
+    scope.post(
+      "/hosts/enrollments",
+      { schema: { tags: ["Hosts"], summary: "Issue a single-use host enrollment token", querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 201: { type: 'object', additionalProperties: true }, 400: { type: 'object', additionalProperties: true }, 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true } } } },
+      async (request, reply) => {
+        const auth = request.authContext;
+        if (!auth) {
+          return sendAuthError(reply, 401);
+        }
+        if (auth.source === 'api-token' || auth.source === 'platform-app' || auth.source === 'host-runner') {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE },
+              cause: `Credential source "${auth.source}" cannot issue host enrollment tokens.`,
+            }),
+          });
+        }
+        if (!auth.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+          return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
+        }
+        const parsed = parseHostEnrollmentBody(request.body);
+        if (!parsed.ok) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              message: parsed.message,
+            }),
+          });
+        }
+        const requestedNs = parsed.data.namespaceId;
+        if (access.authEnabled && requestedNs !== undefined && requestedNs !== auth.namespaceId) {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: 'host enrollment namespace' },
+              cause: `Cannot issue enrollment token for namespace "${requestedNs}".`,
+            }),
+          });
+        }
+        const enrollment = await hostRegistry.createEnrollmentToken({
+          namespaceId: requestedNs ?? auth.namespaceId,
+          createdBy: auth.userId,
+          ...(parsed.data.ttlMs === undefined ? {} : { ttlMs: parsed.data.ttlMs }),
+        });
+        return reply.code(201).send({ ok: true, data: enrollment });
+      },
+    );
+
     scope.post(
       "/hosts/register",
-      { schema: { tags: ["Hosts"], summary: "Register a host", querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { name: { type: 'string' }, namespaceId: { type: 'string' }, capabilities: { type: 'array', items: { type: 'string', enum: ['filesystem', 'git', 'editor-context', 'execution'] } }, workspacePaths: { type: 'array', items: { type: 'string' } }, hostType: { type: 'string', enum: ['local', 'cloud'] } }, required: ['name', 'namespaceId', 'capabilities', 'workspacePaths'], additionalProperties: false }, response: { 201: { type: 'object', properties: { hostId: { type: 'string' }, machineToken: { type: 'string' }, status: { type: 'string' } }, required: ['hostId', 'machineToken', 'status'] }, 400: { type: 'object' } } } },
+      { schema: { tags: ["Hosts"], summary: "Register a host", querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { name: { type: 'string' }, namespaceId: { type: 'string' }, capabilities: { type: 'array', items: { type: 'string', enum: ['filesystem', 'git', 'editor-context', 'execution'] } }, workspacePaths: { type: 'array', items: { type: 'string' } }, hostType: { type: 'string', enum: ['local', 'cloud'] } }, required: ['name', 'namespaceId', 'capabilities', 'workspacePaths'], additionalProperties: false }, response: { 201: { type: 'object', properties: { hostId: { type: 'string' }, machineToken: { type: 'string' }, status: { type: 'string' } }, required: ['hostId', 'machineToken', 'status'] }, 400: { type: 'object' }, 401: { type: 'object' }, 403: { type: 'object' } } } },
       async (request, reply) => {
         const parsed = HostRegistrationSchema.safeParse(request.body);
         if (!parsed.success) {
@@ -814,6 +939,66 @@ export async function createServer(
             .code(400)
             .send({ error: "Bad Request", issues: parsed.error.issues });
         }
+
+        const bearer = extractBearerToken(request.headers.authorization);
+        if (bearer?.startsWith('kbl_enroll_')) {
+          const enrollment = await hostRegistry.consumeEnrollmentToken(bearer, parsed.data.namespaceId);
+          if (!enrollment) {
+            return reply.code(401).send({
+              ok: false,
+              error: authRejectionEnvelope('invalid', gatewayRequestUrl(request), String(request.id)),
+            });
+          }
+        } else if (request.authContext) {
+          if (
+            request.authContext.source === 'api-token' ||
+            request.authContext.source === 'host-runner' ||
+            request.authContext.source === 'platform-app'
+          ) {
+            return reply.code(403).send({
+              ok: false,
+              error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                details: { permission: 'host registration' },
+                cause: `Credential source "${request.authContext.source}" cannot register new hosts.`,
+              }),
+            });
+          }
+          const requiredPerm = request.authContext.type === 'machine'
+            ? PERMISSIONS.MACHINE_REGISTER
+            : PERMISSIONS.PLATFORM_SETTINGS_WRITE;
+          if (
+            access.authEnabled &&
+            !request.authContext.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_WRITE) &&
+            !request.authContext.permissions.includes(requiredPerm)
+          ) {
+            return sendAuthError(reply, 403, requiredPerm);
+          }
+          if (access.authEnabled && parsed.data.namespaceId !== request.authContext.namespaceId) {
+            return reply.code(403).send({
+              ok: false,
+              error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                details: { permission: 'host registration namespace' },
+                cause: `Cannot register host in namespace "${parsed.data.namespaceId}".`,
+              }),
+            });
+          }
+        } else {
+          const localBootstrapAllowed =
+            !access.authEnabled ||
+            (isLocalOperatorRequest(request) &&
+              request.headers.origin === undefined &&
+              request.headers['sec-fetch-site'] === undefined &&
+              request.headers['sec-fetch-mode'] === undefined &&
+              request.headers.referer === undefined &&
+              process.env.KB_REQUIRE_HOST_ENROLLMENT !== 'true');
+          if (!localBootstrapAllowed) {
+            return reply.code(401).send({
+              ok: false,
+              error: authRejectionEnvelope(undefined, gatewayRequestUrl(request), String(request.id)),
+            });
+          }
+        }
+
         const result = await hostRegistry.register(parsed.data);
         return reply.code(201).send({
           hostId: result.descriptor.hostId,
@@ -833,7 +1018,11 @@ export async function createServer(
           return sendAuthError(reply, 401);
         }
         const hosts = await hostRegistry.list(auth.namespaceId);
-        return { hosts };
+        return {
+          hosts: auth.source === 'host-runner'
+            ? hosts.filter((h) => h.hostId === auth.userId)
+            : hosts,
+        };
       },
     );
 
@@ -858,13 +1047,37 @@ export async function createServer(
     // Deregister host (auth required)
     scope.delete<{ Params: { hostId: string } }>(
       "/hosts/:hostId",
-      { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Hosts"], summary: "Deregister a host", params: { type: 'object', properties: { hostId: { type: 'string' } }, required: ['hostId'], additionalProperties: false }, querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 204: { type: 'null' }, 401: { type: 'object' }, 404: { type: 'object' } } } },
+      { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Hosts"], summary: "Deregister a host", params: { type: 'object', properties: { hostId: { type: 'string' } }, required: ['hostId'], additionalProperties: false }, querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 204: { type: 'null' }, 401: { type: 'object' }, 403: { type: 'object' }, 404: { type: 'object' } } } },
       async (request, reply) => {
         const auth = request.authContext;
         if (!auth) {
           return sendAuthError(reply, 401);
         }
         const { hostId } = request.params;
+        if (auth.source === 'host-runner') {
+          if (auth.userId !== hostId) {
+            return reply.code(403).send({
+              ok: false,
+              error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                details: { permission: 'host deregister' },
+                cause: 'A host runner can only deregister itself.',
+              }),
+            });
+          }
+        } else {
+          if (auth.source === 'api-token' || auth.source === 'platform-app') {
+            return reply.code(403).send({
+              ok: false,
+              error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                details: { permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE },
+                cause: `Credential source "${auth.source}" cannot deregister hosts.`,
+              }),
+            });
+          }
+          if (!auth.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+            return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
+          }
+        }
         const deleted = await hostRegistry.deregister(hostId, auth.namespaceId);
         if (!deleted) {
           return reply.code(404).send({ error: "Host not found" });
@@ -879,22 +1092,29 @@ export async function createServer(
       logger,
     );
 
+    const sharedLlmBudgetGuard = access.authEnabled
+      ? createLlmBudgetGuard({ kv: (platform as { kvStore?: { incr: (k: string, d: number) => Promise<number>; expire: (k: string, ttl: number) => Promise<boolean>; ttl: (k: string) => Promise<number | null> } }).kvStore })
+      : undefined;
+
     // AI Gateway — OpenAI-compatible LLM endpoint (auth required)
     registerLLMGatewayRoutes(
       scope as unknown as Parameters<typeof registerLLMGatewayRoutes>[0],
       logger,
+      { authEnabled: access.authEnabled, budgetGuard: sharedLlmBudgetGuard },
     );
 
     // Telemetry ingestion — unified event collection (auth required)
     registerTelemetryRoutes(
       scope as unknown as Parameters<typeof registerTelemetryRoutes>[0],
       logger,
+      { platformApps: userAuth?.platformApps },
     );
 
     // Unified Platform API — single dispatch for any adapter (auth required)
     registerPlatformRoutes(
       scope as unknown as Parameters<typeof registerPlatformRoutes>[0],
       logger,
+      { platformApps: userAuth?.platformApps, authEnabled: access.authEnabled, budgetGuard: sharedLlmBudgetGuard },
     );
     registerGatewayAdminRoutes(scope as unknown as Parameters<typeof registerGatewayAdminRoutes>[0], {
       platformConfig,
@@ -908,6 +1128,7 @@ export async function createServer(
       config,
       serviceTransport,
       cache,
+      { authEnabled: access.authEnabled },
     );
 
     registerInternalRoutes(
@@ -1004,6 +1225,20 @@ export async function createServer(
     registry,
     socketWsUpstreams,
     projectWsServer,
+    {
+      authEnabled: access.authEnabled,
+      publicUrl: process.env.GATEWAY_PUBLIC_URL,
+      internalSecret: process.env.GATEWAY_INTERNAL_SECRET,
+      ...(userAuth ? {
+        userAuth: {
+          users: userAuth.users,
+          sessions: userAuth.sessions,
+          apiTokens: userAuth.apiTokens,
+          pdp: userAuth.pdp,
+          tenantResolver: userAuth.tenantResolver,
+        },
+      } : {}),
+    },
   );
 
   return app;

@@ -55,8 +55,16 @@ export interface MountWebSocketChannelsOptions {
 
   /** Resolve identity at the same trusted boundary as REST routes. */
   resolveIdentity?: (request: FastifyRequest) => {
-    projectId: string; tenantId: string; permissions: readonly string[];
+    projectId: string;
+    tenantId: string;
+    permissions: readonly string[];
+    userId?: string;
+    mode?: 'local' | 'secured';
+    securedMode?: boolean;
   } | undefined;
+
+  /** Enforce fail-closed authentication when enabled. */
+  securedMode?: boolean;
 
   /** Base path prefix (optional, defaults to /v1/ws/plugins/{manifest.id}) */
   basePath?: string;
@@ -117,7 +125,18 @@ export async function mountWebSocketChannels(
         const requestId = (typeof request.headers['x-request-id'] === 'string' ? request.headers['x-request-id'] : undefined) || createExecutionId();
         const traceId = (typeof request.headers['x-trace-id'] === 'string' ? request.headers['x-trace-id'] : undefined) || createExecutionId();
         const identity = options.resolveIdentity?.(request);
+        const isSecuredMode =
+          identity?.securedMode ??
+          (identity?.mode === 'secured' ? true : undefined) ??
+          options.securedMode ??
+          (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET));
+        if (isSecuredMode && !identity) {
+          ws.close(1008, 'Authentication required');
+          return;
+        }
         const tenantId = identity?.tenantId;
+        const headers = normalizeHeaders(request.headers);
+        delete headers['x-internal-secret'];
         const connectionLogger = server.log.child({
           pluginId: manifest.id,
           requestId,
@@ -170,13 +189,14 @@ export async function mountWebSocketChannels(
           channelPath: channel.path,
           connectionId,
           clientIp: request.ip,
-          headers: normalizeHeaders(request.headers),
+          headers,
           query: request.query as Record<string, string> | undefined,
           params: request.params as Record<string, string> | undefined,
           requestId,
           traceId,
           tenantId,
-          // TODO: Extract user from auth token if auth is enabled
+          ...(identity?.userId ? { userId: identity.userId } : {}),
+          ...(isSecuredMode ? { securedMode: true } : {}),
         };
 
         const descriptor: PluginContextDescriptor = {
@@ -185,6 +205,8 @@ export async function mountWebSocketChannels(
           pluginVersion: manifest.version,
           requestId,
           ...(identity ? { projectId: identity.projectId, tenantId: identity.tenantId } : {}),
+          ...(identity?.userId ? { userId: identity.userId } : {}),
+          mode: identity?.mode ?? (isSecuredMode ? 'secured' : 'local'),
           permissions: restrictAnalyticsReadPermissions(
             restrictActivityPermissions(channel.permissions || manifest.permissions || DEFAULT_PERMISSIONS, identity?.permissions),
             identity?.permissions,

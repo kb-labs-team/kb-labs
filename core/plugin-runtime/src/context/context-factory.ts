@@ -28,6 +28,7 @@ import {
 } from "../api/index.js";
 import { applyPluginGovernance } from "../platform/pipeline.js";
 import type { LoadedMiddleware } from "../platform/pipeline.js";
+import { normalizeExecutionScope } from "../platform/execution-scope.js";
 import { createStreamingLogger } from "./streaming-logger.js";
 import { createStreamingUI } from "./streaming-ui.js";
 
@@ -77,6 +78,9 @@ export interface CreateContextOptions {
 
   /** Enforce only the manifest's filesystem patterns, with no local defaults. */
   strictFilesystemPermissions?: boolean;
+
+  /** True when the host already applied ExecutionScope prefixing over IPC. */
+  alreadyGoverned?: boolean;
 
   /**
    * Resolved adapter middlewares from loaded adapter manifests.
@@ -193,11 +197,30 @@ export function createPluginContextV3<TConfig = unknown>(
       value: bindPluginActivity(platform.activityHost, descriptor.activityScope ?? ''), enumerable: true,
     });
   }
+  const hostSecured =
+    (descriptor.hostContext.host === 'rest' && descriptor.hostContext.securedMode === true) ||
+    (descriptor.hostContext.host === 'ws' && descriptor.hostContext.securedMode === true);
+  const mode =
+    descriptor.mode ??
+    (hostSecured || process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET)
+      ? 'secured'
+      : 'local');
+  const executionScope = normalizeExecutionScope({
+    mode,
+    tenantId: descriptor.tenantId,
+    projectId: descriptor.projectId,
+    userId: descriptor.userId ?? (typeof descriptorMeta.userId === 'string' ? descriptorMeta.userId : undefined),
+    actorType: 'plugin',
+    principalId: descriptor.pluginId,
+  });
   const governedPlatform = applyPluginGovernance(
     scopedPlatform,
     descriptor.permissions,
     descriptor.pluginId,
     adapterMiddlewares ?? [],
+    undefined,
+    undefined,
+    options.alreadyGoverned ? undefined : executionScope,
   );
 
   // 5.1. Enrich logger with host context (observability fields)
@@ -210,6 +233,8 @@ export function createPluginContextV3<TConfig = unknown>(
   })
     .with({
       ...loggerMeta,
+      tenantId: executionScope.tenantId,
+      projectId: executionScope.projectId,
       requestId,
       traceId,
       spanId,
@@ -255,10 +280,31 @@ export function createPluginContextV3<TConfig = unknown>(
     snapshotManager?: CreatePluginAPIOptions["snapshotManager"];
   };
 
+  const hasStateCacheAccess =
+    Boolean(descriptor.permissions.platform?.cache) ||
+    Boolean(descriptor.permissions.state?.namespaces?.length);
+  const stateCache =
+    hasStateCacheAccess && scopedPlatform.cache
+      ? {
+          get: <T>(key: string) => scopedPlatform.cache.get<T>(key),
+          set: <T>(key: string, value: T, ttl?: number) => scopedPlatform.cache.set(key, value, ttl),
+          delete: (key: string) => scopedPlatform.cache.delete(key),
+          clear: (pattern?: string) => scopedPlatform.cache.clear(pattern),
+          zadd: (key: string, score: number, member: string) => scopedPlatform.cache.zadd(key, score, member),
+          zrangebyscore: (key: string, min: number, max: number) => scopedPlatform.cache.zrangebyscore(key, min, max),
+          zrem: (key: string, member: string) => scopedPlatform.cache.zrem(key, member),
+          setIfNotExists: <T>(key: string, value: T, ttl?: number) => scopedPlatform.cache.setIfNotExists(key, value, ttl),
+        }
+      : enrichedPlatform.cache;
+
   const api = createPluginAPI({
     pluginId: descriptor.pluginId,
     handlerId: descriptor.handlerId,
-    tenantId: descriptor.tenantId,
+    tenantId: executionScope.tenantId,
+    projectId: executionScope.projectId,
+    userId: executionScope.userId,
+    scope: executionScope,
+    alreadyScopedCache: options.alreadyGoverned === true,
     cwd,
     outdir: finalOutdir,
     permissions: descriptor.permissions,
@@ -271,7 +317,7 @@ export function createPluginContextV3<TConfig = unknown>(
       tenantId: descriptor.tenantId,
     },
     signal,
-    cache: enrichedPlatform.cache, // Use governed cache, not raw
+    cache: stateCache,
     eventEmitter,
     pluginInvoker,
     // Access workflows from platform container (if available)
@@ -297,8 +343,8 @@ export function createPluginContextV3<TConfig = unknown>(
     requestId,
     pluginId: descriptor.pluginId,
     pluginVersion: descriptor.pluginVersion,
-    tenantId: descriptor.tenantId,
-    projectId: descriptor.projectId,
+    tenantId: executionScope.tenantId,
+    projectId: executionScope.projectId,
     cwd,
     outdir: finalOutdir,
     config: undefined, // Config comes from platform.config, not descriptor

@@ -10,6 +10,7 @@ import type { FileChange } from '../../history/index.js';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { agentSessionNotFound } from './session-errors.js';
+import { assertHumanOperator } from './operator-gate.js';
 
 interface RollbackRequest {
   runId?: string;
@@ -33,13 +34,14 @@ interface RollbackResponse {
 export default defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput<RollbackRequest>): Promise<RollbackResponse> {
     try {
+      assertHumanOperator(ctx);
       const params = input.params as Record<string, string> | undefined;
       const sessionId = params?.sessionId;
       if (!sessionId) {throw new Error('Session ID is required');}
 
       const body = (input.body ?? {}) as RollbackRequest;
 
-      const sessionManager = new SessionManager(ctx.cwd);
+      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
       const session = await sessionManager.loadSession(sessionId);
       if (!session) {
         throw agentSessionNotFound(sessionId);

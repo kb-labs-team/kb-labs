@@ -10,7 +10,7 @@
 import { WorkflowJobClaims } from "./workflow-job-claims.js";
 import type { JobQueueEntry, WorkflowEngine } from "@kb-labs/workflow-engine";
 import type { WorkflowService } from "@kb-labs/workflow-engine";
-import { createMissingSecretError } from "@kb-labs/workflow-engine";
+import { createMissingSecretError, redactSecretsDeep } from "@kb-labs/workflow-engine";
 import type { SecretProvider } from "@kb-labs/workflow-engine";
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
 import { isRetryableWorkflowAdmissionError } from './project-workflow-admission.js';
@@ -54,6 +54,53 @@ import { workspaceSourceRefMismatch } from './workspace-source-ref.js';
 
 const LIVE_LOG_PUBLICATION_DRAIN_TIMEOUT_MS = 2_000;
 const MAX_QUEUED_LIVE_LOG_PUBLICATIONS = 256;
+
+const BLOCKED_WORKFLOW_STEP_ENV_KEYS = new Set([
+  "NODE_OPTIONS",
+  "NODE_REPL_EXTERNAL_MODULE",
+  "LD_PRELOAD",
+  "LD_LIBRARY_PATH",
+  "DYLD_INSERT_LIBRARIES",
+  "DYLD_LIBRARY_PATH",
+  "DYLD_FRAMEWORK_PATH",
+  "BASH_ENV",
+  "ENV",
+  "PROMPT_COMMAND",
+  "SHELLOPTS",
+  "BASHOPTS",
+  "PS4",
+  "IFS",
+  "CDPATH",
+  "GIT_SSH_COMMAND",
+  "GIT_SSH",
+  "GIT_ASKPASS",
+  "GIT_EXEC_PATH",
+  "GIT_EXTERNAL_DIFF",
+  "LESSOPEN",
+  "LESSCLOSE",
+]);
+
+const PLATFORM_MASTER_SECRET_ENV_PATTERN =
+  /^(GATEWAY_INTERNAL_SECRET|KB_INTERNAL_SECRET|GATEWAY_JWT_SECRET|KB_AUTH_SECRET|KB_STATE_DAEMON_SECRET|KB_HOST_CONTROL_TOKEN|KB_REGISTRY_SIGNING_KEY|KB_PLATFORM_SOCKET_TOKEN|SOPS_AGE_KEY.*|.*_INTERNAL_SECRET)$/i;
+
+export function filterUnsafeWorkflowStepEnv(
+  env: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  if (!env) {
+    return undefined;
+  }
+  const filtered: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (
+      BLOCKED_WORKFLOW_STEP_ENV_KEYS.has(key.toUpperCase()) ||
+      PLATFORM_MASTER_SECRET_ENV_PATTERN.test(key)
+    ) {
+      continue;
+    }
+    filtered[key] = value;
+  }
+  return filtered;
+}
 
 interface StepSpecRaw {
   name: string;
@@ -723,11 +770,13 @@ export async function createWorkflowWorker(
             : undefined;
           const interpolatedEnv: Record<string, string> | undefined =
             interpolatedEnvRaw
-              ? Object.fromEntries(
-                  Object.entries(interpolatedEnvRaw).map(([k, v]) => [
-                    k,
-                    coerceToString(v),
-                  ]),
+              ? filterUnsafeWorkflowStepEnv(
+                  Object.fromEntries(
+                    Object.entries(interpolatedEnvRaw).map(([k, v]) => [
+                      k,
+                      coerceToString(v),
+                    ]),
+                  ),
                 )
               : undefined;
 
@@ -754,21 +803,28 @@ export async function createWorkflowWorker(
           if (unresolvedSecretName !== undefined) {
             throw createMissingSecretError(secretProvider, unresolvedSecretName);
           }
-          const stepEnvironment = projectStepEnvironment(buildWorkflowStepEnvironment({
-            platformRoot,
-            projectRoot,
-            projectId,
-            workspaceRoot: runWorkspace,
-            runEnv: { ...(freshRun?.env ?? {}), ...(interpolatedEnv ?? {}) },
-          }));
-          const executionInputForLogs = {
+          const stepEnvironment = filterUnsafeWorkflowStepEnv(
+            projectStepEnvironment(buildWorkflowStepEnvironment({
+              platformRoot,
+              projectRoot,
+              projectId,
+              workspaceRoot: runWorkspace,
+              runEnv: { ...(freshRun?.env ?? {}), ...(interpolatedEnv ?? {}) },
+            })),
+          ) ?? {};
+          const redactedSecretMarkers = Object.fromEntries(
+            stepSecretNames.map((name) => [name, "[REDACTED]"]),
+          );
+          const executionInputForLogs = redactSecretsDeep({
             ...(interpolatedWith ?? {}),
             env: {
-              ...((interpolatedWith?.env as Record<string, unknown> | undefined) ?? {}),
-              ...stepEnvironment,
-              ...stepSecrets,
+              ...(filterUnsafeWorkflowStepEnv(
+                interpolatedWith?.env as Record<string, string> | undefined,
+              ) ?? {}),
+              ...(filterUnsafeWorkflowStepEnv(stepEnvironment) ?? {}),
+              ...redactedSecretMarkers,
             },
-          };
+          }) as Record<string, unknown>;
           const safeStepLogger = stepLogger;
 
           // Debug input and expression records use the same secret-aware logger as
@@ -802,7 +858,7 @@ export async function createWorkflowWorker(
           if (interpolatedWith) {
             const stateStore = engine.getStateStore();
             await stateStore.updateStep(run.id, job.id, step.id, (draft) => {
-              draft.resolvedInputs = interpolatedWith;
+              draft.resolvedInputs = executionInputForLogs;
             });
           }
 
@@ -1011,9 +1067,13 @@ export async function createWorkflowWorker(
               ...(interpolatedWith ?? {}),
               // Runtime/workflow env wins over with.env; secret references win over both.
               env: {
-                ...((specWithEnv.with?.env as Record<string, string> | undefined) ?? {}),
-                ...((interpolatedWith?.env as Record<string, string> | undefined) ?? {}),
-                ...stepEnvironment,
+                ...(filterUnsafeWorkflowStepEnv(
+                  specWithEnv.with?.env as Record<string, string> | undefined,
+                ) ?? {}),
+                ...(filterUnsafeWorkflowStepEnv(
+                  interpolatedWith?.env as Record<string, string> | undefined,
+                ) ?? {}),
+                ...(filterUnsafeWorkflowStepEnv(stepEnvironment) ?? {}),
                 ...stepSecrets,
               },
             },
@@ -1242,7 +1302,7 @@ export async function createWorkflowWorker(
               stepName: step.name,
               uses: step.spec.uses,
               durationMs: stepDurationMs,
-              resolvedInputs: interpolatedWith,
+              resolvedInputs: summarizeWorkflowInput(executionInputForLogs, stepSecretNames),
               errorCode: result.error?.code,
             });
 

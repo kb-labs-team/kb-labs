@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   teardown:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     env:
       PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -38,12 +39,20 @@ jobs:
         if: steps.cfg.outputs.has_preview == 'true'
         env:
           DEPLOY_KEY_PEM: ${{ secrets.PREVIEW_SSH_KEY }}
-          PREVIEW_HOST: ${{ secrets.PREVIEW_SSH_HOST }}
+          KNOWN_HOSTS: ${{ secrets.PREVIEW_KNOWN_HOSTS }}
         run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "::error::Invalid PR_NUMBER: $PR_NUMBER"; exit 1; }
+          if [[ -z "$KNOWN_HOSTS" ]]; then
+            echo "::error::Configure PREVIEW_KNOWN_HOSTS secret (pinned SSH host keys required)"
+            exit 1
+          fi
           mkdir -p ~/.ssh
-          echo "$DEPLOY_KEY_PEM" > ~/.ssh/preview.key
-          chmod 0600 ~/.ssh/preview.key
-          ssh-keyscan -H "$PREVIEW_HOST" >> ~/.ssh/known_hosts
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY_PEM" > ~/.ssh/preview.key
+          chmod 600 ~/.ssh/preview.key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
 
       - name: Tear down compose stack
         if: steps.cfg.outputs.has_preview == 'true'
@@ -52,20 +61,17 @@ jobs:
           USER: ${{ secrets.PREVIEW_SSH_USER }}
         run: |
           set -euo pipefail
-          # We use an unquoted heredoc so ${PR_NUMBER} is expanded by the
-          # *outer* runner shell (i.e. the value from the env above). The
-          # remote shell only sees integers, no escape gymnastics needed.
-          ssh -i ~/.ssh/preview.key "$USER@$HOST" "bash -s" <<REMOTE
+          ssh -i ~/.ssh/preview.key -o StrictHostKeyChecking=yes "$USER@$HOST" bash -s -- "$USER" "$PR_NUMBER" <<'REMOTE'
           set -euo pipefail
-          PR_DIR="/home/${USER}/kb-previews/pr-${PR_NUMBER}"
-          if [ -d "\$PR_DIR" ]; then
-              # Use absolute paths throughout — avoids the cd .. trick (which
-              # could land somewhere unexpected if PR_DIR was unset).
-              (cd "\$PR_DIR" && docker compose down -v --remove-orphans 2>/dev/null) || true
-              rm -rf "\$PR_DIR"
-              echo "compose stack down for PR #${PR_NUMBER}"
+          REMOTE_USER="$1"
+          PR="$2"
+          PR_DIR="/home/${REMOTE_USER}/kb-previews/pr-${PR}"
+          if [ -d "$PR_DIR" ]; then
+              (cd "$PR_DIR" && docker compose down -v --remove-orphans 2>/dev/null) || true
+              rm -rf "$PR_DIR"
+              echo "compose stack down for PR #${PR}"
           else
-              echo "no preview stack for PR #${PR_NUMBER}, skipping compose down"
+              echo "no preview stack for PR #${PR}, skipping compose down"
           fi
           REMOTE
 
@@ -77,8 +83,12 @@ jobs:
         run: |
           set -euo pipefail
           # kb-preview-remove is idempotent — handles "nothing to remove" cleanly.
-          ssh -i ~/.ssh/preview.key "$USER@$HOST" \
+          ssh -i ~/.ssh/preview.key -o StrictHostKeyChecking=yes "$USER@$HOST" \
               "sudo /usr/local/sbin/kb-preview-remove '$PR_NUMBER'"
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/preview.key
 
       - name: Update PR comment
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3

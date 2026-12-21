@@ -25,7 +25,7 @@ export function parseStoreEntry(raw: string, filePath: string): StoreEntry {
   if (!isObject(data)) {
     throw new Error(`${filePath}: top-level value is not an object`);
   }
-  const { schema, name, version, kind, integrity, artifactSha256, sdkApiVersion, manifest, signature, installedAt } = data;
+  const { schema, name, version, kind, integrity, treeIntegrity, artifactSha256, sdkApiVersion, manifest, signature, installedAt } = data;
 
   if (schema !== STORE_ENTRY_SCHEMA) {
     throw new Error(`${filePath}: unsupported schema "${String(schema)}", expected "${STORE_ENTRY_SCHEMA}"`);
@@ -41,6 +41,9 @@ export function parseStoreEntry(raw: string, filePath: string): StoreEntry {
   }
   if (typeof integrity !== 'string' || integrity.length === 0) {
     throw new Error(`${filePath}: "integrity" is missing or not a string`);
+  }
+  if (treeIntegrity !== undefined && typeof treeIntegrity !== 'string') {
+    throw new Error(`${filePath}: "treeIntegrity" must be a string when present`);
   }
   if (artifactSha256 !== undefined && (typeof artifactSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(artifactSha256))) {
     throw new Error(`${filePath}: "artifactSha256" must be a lowercase SHA-256 hex digest when present`);
@@ -61,6 +64,7 @@ export function parseStoreEntry(raw: string, filePath: string): StoreEntry {
     version,
     kind: kind as StoreEntryKind,
     integrity,
+    ...(treeIntegrity !== undefined ? { treeIntegrity } : {}),
     artifactSha256: artifactSha256 as string | undefined,
     sdkApiVersion,
     manifest,

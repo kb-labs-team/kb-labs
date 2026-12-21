@@ -5,10 +5,11 @@ import { DEFAULT_MODEL_SETTINGS, resolveModelSettings } from '../model-routing.j
 import { describeSession } from '../session-organization.js';
 import { validSessionId } from './session-organization-handler.js';
 import { effortsForTier, modelCapabilities, validateEffort } from '../model-capabilities.js';
+import { assertHumanOperator } from './operator-gate.js';
 
 async function sessionFor(ctx: PluginContextV3, input: RestInput) {
   const id = validSessionId((input.params as Record<string, unknown> | undefined)?.sessionId);
-  const session = await new SessionManager(ctx.cwd).getSessionInfo(id);
+  const session = await new SessionManager(ctx.cwd, ctx.tenantId).getSessionInfo(id);
   if (!session) { throw new Error('Session not found'); }
   return session;
 }
@@ -20,6 +21,7 @@ export const getSettingsHandler = defineHandler({
 });
 export const saveSettingsHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
+    assertHumanOperator(ctx);
     const session = await sessionFor(ctx, input);
     const settings = resolveModelSettings((input.body ?? {}) as { tier?: unknown; effort?: unknown });
     if (settings.tier !== 'auto') { await validateEffort(settings.tier, settings.effort); }

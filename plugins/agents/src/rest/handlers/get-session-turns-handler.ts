@@ -33,7 +33,7 @@ export default defineHandler({
         throw new Error('Session ID is required');
       }
 
-      const sessionManager = new SessionManager(ctx.cwd);
+      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
 
       ctx.platform.logger.info(`[get-session-turns] cwd: ${ctx.cwd}, sessionId: ${sessionId}`);
       ctx.platform.logger.info(`[get-session-turns] turnsPath: ${sessionManager.getTurnsPath(sessionId)}`);

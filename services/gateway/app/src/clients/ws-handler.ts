@@ -29,7 +29,14 @@ import {
   CLIENT_PROTOCOL_VERSION,
   type ClientOutboundMessage,
 } from '@kb-labs/gateway-contracts';
-import { type JwtConfig } from '@kb-labs/gateway-auth';
+import { type AuthContext } from '@kb-labs/gateway-contracts';
+import {
+  verifyUserAccessToken,
+  type ApiTokensStore,
+  type JwtConfig,
+  type SessionsStore,
+  type UsersStore,
+} from '@kb-labs/gateway-auth';
 import { extractBearerToken, resolveToken } from '../auth/tokens.js';
 import { executionRegistry } from '../execute/execution-registry.js';
 import { subscriptionRegistry } from './subscription-registry.js';
@@ -42,12 +49,23 @@ function send(ws: WebSocket, msg: ClientOutboundMessage): void {
   }
 }
 
-export function createClientWsHandler(cache: ICache, jwtConfig: JwtConfig, logger: ILogger) {
+export interface ClientWsUserAuthDeps {
+  users: Pick<UsersStore, 'getById'>;
+  sessions: Pick<SessionsStore, 'hasActiveFamily'>;
+  apiTokens?: Pick<ApiTokensStore, 'findActive'>;
+}
+
+export function createClientWsHandler(
+  cache: ICache,
+  jwtConfig: JwtConfig,
+  logger: ILogger,
+  userAuth?: ClientWsUserAuthDeps,
+) {
   return async function clientWsHandler(
     socket: WebSocket,
     request: WsRequest,
   ): Promise<void> {
-    // 1. Auth — Bearer JWT required (user or machine token)
+    // 1. Auth — Bearer JWT, user session token, or active API token required
     const queryToken = new URL(request.url ?? '/', 'http://localhost').searchParams.get('access_token');
     const token = extractBearerToken(request.headers.authorization)
       ?? queryToken
@@ -58,12 +76,84 @@ export function createClientWsHandler(cache: ICache, jwtConfig: JwtConfig, logge
       return;
     }
 
-    const authContext = await resolveToken(token, cache, jwtConfig);
-    if (!authContext.ok) {
-      socket.close(1008, 'Invalid token');
+    if (token.startsWith('kbl_host_') || token.startsWith('kbl_app_')) {
+      socket.close(1008, 'Forbidden credential source');
       return;
     }
-    const authenticatedContext = authContext.payload;
+
+    let authenticatedContext: AuthContext | undefined;
+
+    if (userAuth?.apiTokens) {
+      const apiToken = await userAuth.apiTokens.findActive(token);
+      if (apiToken) {
+        const user = await userAuth.users.getById(apiToken.userId);
+        if (!user || user.status !== 'active') {
+          socket.close(1008, 'User inactive');
+          return;
+        }
+        authenticatedContext = {
+          type: 'user',
+          source: 'api-token',
+          userId: apiToken.userId,
+          tokenId: apiToken.tokenId,
+          namespaceId: apiToken.tenantId,
+          tier: 'free',
+          permissions: [],
+        };
+      }
+    }
+
+    if (!authenticatedContext) {
+      const userVerification = await verifyUserAccessToken(token, jwtConfig);
+      if (userVerification.ok) {
+        if (!userAuth) {
+          socket.close(1008, 'Invalid token');
+          return;
+        }
+        const payload = userVerification.payload;
+        const user = await userAuth.users.getById(payload.userId);
+        if (!user || user.status !== 'active') {
+          socket.close(1008, 'User inactive');
+          return;
+        }
+        if (!(await userAuth.sessions.hasActiveFamily(payload.familyId, payload.userId))) {
+          socket.close(1008, 'Session revoked');
+          return;
+        }
+        authenticatedContext = {
+          type: 'user',
+          userId: payload.userId,
+          tokenId: payload.jti,
+          namespaceId: payload.tenantId,
+          tier: 'free',
+          permissions: [],
+        };
+      }
+    }
+
+    if (!authenticatedContext) {
+      const authContext = await resolveToken(token, cache, jwtConfig);
+      if (!authContext.ok) {
+        socket.close(1008, 'Invalid token');
+        return;
+      }
+      authenticatedContext = authContext.payload;
+      if (
+        authenticatedContext.source === 'host-runner' ||
+        authenticatedContext.source === 'platform-app' ||
+        authenticatedContext.source === 'api-token'
+      ) {
+        socket.close(1008, 'Forbidden credential source');
+        return;
+      }
+      if (authenticatedContext.type === 'user' && userAuth) {
+        const user = await userAuth.users.getById(authenticatedContext.userId);
+        if (!user || user.status !== 'active') {
+          socket.close(1008, 'User inactive');
+          return;
+        }
+      }
+    }
 
     const connectionId = randomUUID();
 

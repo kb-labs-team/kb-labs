@@ -13,6 +13,7 @@ import { hostname } from 'node:os';
 import type { HistoricalMetricsCollector } from '../daemon/metrics';
 import type { SystemMetrics } from '../daemon/metrics';
 import { metricsCollector } from '../middleware/metrics.js';
+import { requireRestOperatorWhenSecured } from './operator-authorization.js';
 
 
 /**
@@ -37,7 +38,7 @@ export async function registerObservabilityRoutes(
   // GET /api/v1/observability/state-broker
   // Returns statistics from State Broker daemon (cache hits, namespaces, etc.)
   for (const path of stateBrokerPaths) {
-    fastify.get(path, { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ['Observability'], summary: 'State Broker statistics', querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { uptime: { type: 'number' }, totalEntries: { type: 'integer' }, totalSize: { type: 'integer' }, hitRate: { type: 'number' }, missRate: { type: 'number' }, evictions: { type: 'integer' }, namespaces: { type: 'object', additionalProperties: { type: 'object', properties: { entries: { type: 'integer' }, size: { type: 'integer' }, oldestEntry: { type: 'number' } }, required: ['entries', 'size', 'oldestEntry'], additionalProperties: false } }, byTenant: { type: 'object', additionalProperties: { type: 'object', properties: { entries: { type: 'integer' }, size: { type: 'integer' }, lastAccess: { type: 'number' } }, required: ['entries', 'size', 'lastAccess'], additionalProperties: false } } }, required: ['uptime', 'totalEntries', 'totalSize', 'hitRate', 'missRate', 'evictions', 'namespaces'], additionalProperties: false }, meta: { type: 'object', properties: { source: { const: 'state-broker' }, daemonUrl: { type: 'string', format: 'uri' } }, required: ['source', 'daemonUrl'], additionalProperties: false } }, required: ['ok', 'data', 'meta'], additionalProperties: false } }) } }, async (_request, reply) => {
+    fastify.get(path, { preHandler: requireRestOperatorWhenSecured, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ['Observability'], summary: 'State Broker statistics', querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { uptime: { type: 'number' }, totalEntries: { type: 'integer' }, totalSize: { type: 'integer' }, hitRate: { type: 'number' }, missRate: { type: 'number' }, evictions: { type: 'integer' }, namespaces: { type: 'object', additionalProperties: { type: 'object', properties: { entries: { type: 'integer' }, size: { type: 'integer' }, oldestEntry: { type: 'number' } }, required: ['entries', 'size', 'oldestEntry'], additionalProperties: false } }, byTenant: { type: 'object', additionalProperties: { type: 'object', properties: { entries: { type: 'integer' }, size: { type: 'integer' }, lastAccess: { type: 'number' } }, required: ['entries', 'size', 'lastAccess'], additionalProperties: false } } }, required: ['uptime', 'totalEntries', 'totalSize', 'hitRate', 'missRate', 'evictions', 'namespaces'], additionalProperties: false }, meta: { type: 'object', properties: { source: { const: 'state-broker' }, daemonUrl: { type: 'string', format: 'uri' } }, required: ['source', 'daemonUrl'], additionalProperties: false } }, required: ['ok', 'data', 'meta'], additionalProperties: false } }) } }, async (_request, reply) => {
       try {
         const stateBrokerUrl = getHostServiceAddress('state-broker');
 
@@ -106,7 +107,7 @@ export async function registerObservabilityRoutes(
   // GET /api/v1/observability/system-metrics
   // Returns system resource metrics (CPU, memory, uptime, load) from all REST API instances
   for (const path of systemMetricsPaths) {
-    fastify.get(path, { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ['Observability'], summary: 'System resource metrics', querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { instances: { type: 'array', items: { type: 'object', properties: { instanceId: { type: 'string' }, timestamp: { type: 'number' }, cpuPercent: { type: 'number' }, rssBytes: { type: 'number' }, heapUsedBytes: { type: 'number' }, eventLoopLagMs: { type: 'number' }, activeOperations: { type: 'number' } }, required: ['timestamp'], additionalProperties: false } }, summary: { type: 'object', properties: { totalInstances: { type: 'integer' }, activeInstances: { type: 'integer' }, staleInstances: { type: 'integer' }, deadInstances: { type: 'integer' }, avgCpu: { type: 'number' }, avgMemory: { type: 'number' }, avgHeap: { type: 'number' } }, required: ['totalInstances', 'activeInstances', 'staleInstances', 'deadInstances', 'avgCpu', 'avgMemory', 'avgHeap'], additionalProperties: false } }, required: ['instances', 'summary'], additionalProperties: false }, meta: { type: 'object', properties: { source: { const: 'platform-cache' }, timestamp: { type: 'number' } }, required: ['source', 'timestamp'], additionalProperties: false } }, required: ['ok', 'data', 'meta'], additionalProperties: false } }) } }, async (_request, reply) => {
+    fastify.get(path, { preHandler: requireRestOperatorWhenSecured, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ['Observability'], summary: 'System resource metrics', querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { instances: { type: 'array', items: { type: 'object', properties: { instanceId: { type: 'string' }, timestamp: { type: 'number' }, cpuPercent: { type: 'number' }, rssBytes: { type: 'number' }, heapUsedBytes: { type: 'number' }, eventLoopLagMs: { type: 'number' }, activeOperations: { type: 'number' } }, required: ['timestamp'], additionalProperties: false } }, summary: { type: 'object', properties: { totalInstances: { type: 'integer' }, activeInstances: { type: 'integer' }, staleInstances: { type: 'integer' }, deadInstances: { type: 'integer' }, avgCpu: { type: 'number' }, avgMemory: { type: 'number' }, avgHeap: { type: 'number' } }, required: ['totalInstances', 'activeInstances', 'staleInstances', 'deadInstances', 'avgCpu', 'avgMemory', 'avgHeap'], additionalProperties: false } }, required: ['instances', 'summary'], additionalProperties: false }, meta: { type: 'object', properties: { source: { const: 'platform-cache' }, timestamp: { type: 'number' } }, required: ['source', 'timestamp'], additionalProperties: false } }, required: ['ok', 'data', 'meta'], additionalProperties: false } }) } }, async (_request, reply) => {
       try {
         if (!platform?.cache) {
           return reply.code(503).send({
@@ -230,6 +231,7 @@ export async function registerObservabilityRoutes(
   // Returns historical time-series metrics data
   for (const path of metricsHistoryPaths) {
     fastify.get(path, {
+      preHandler: requireRestOperatorWhenSecured,
       schema: {
         tags: ['Observability'],
         summary: 'Historical time-series metrics',
@@ -342,6 +344,7 @@ export async function registerObservabilityRoutes(
   // Returns heatmap aggregated data (7 days × 24 hours)
   for (const path of metricsHeatmapPaths) {
     fastify.get(path, {
+      preHandler: requireRestOperatorWhenSecured,
       schema: {
         tags: ['Observability'],
         summary: 'Metrics heatmap data',
@@ -446,6 +449,7 @@ export async function registerObservabilityRoutes(
   // AI-powered insights chat using LLM with system metrics as context
   for (const path of insightsChatPaths) {
     fastify.post(path, {
+      preHandler: requireRestOperatorWhenSecured,
       config: { uxFixture: { validResult: 'error-envelope' } },
       schema: {
         tags: ['Observability'],

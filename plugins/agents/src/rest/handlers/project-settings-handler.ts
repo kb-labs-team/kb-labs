@@ -1,6 +1,7 @@
 import { defineHandler, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
 import { ProjectMcpService, type McpServerConfig } from '../../mcp/project-service.js';
 import { effectiveInstructions, listInstructionFiles, listSkillSettings, readInstructionFile, setSkillEnabled, writeInstructionFile } from '../../workspace/project-settings.js';
+import { assertHumanOperator, assertSafeMcpTarget, isSecuredMode } from './operator-gate.js';
 
 function stringValue(value: unknown, label: string): string {
   if (typeof value !== 'string' || !value) { throw new Error(`Provide ${label}.`); }
@@ -28,6 +29,7 @@ export const skillHandler = defineHandler({
 });
 export const setSkillHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
+    assertHumanOperator(ctx);
     const name = param(input, 'name');
     const enabled = body(input).enabled;
     if (typeof enabled !== 'boolean') { throw new Error('Provide enabled.'); }
@@ -47,6 +49,7 @@ export const instructionHandler = defineHandler({
 });
 export const saveInstructionHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
+    assertHumanOperator(ctx);
     const data = body(input);
     if (typeof data.content !== 'string') { throw new Error('Provide content.'); }
     return writeInstructionFile(ctx.cwd, stringValue(data.path, 'path'), data.content);
@@ -69,22 +72,38 @@ export const mcpServersHandler = defineHandler({
 });
 export const saveMcpServerHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
+    assertHumanOperator(ctx);
     const config = body(input).config as McpServerConfig;
     if (!config || typeof config !== 'object') { throw new Error('Provide server configuration.'); }
+    assertSafeMcpTarget(config, { securedMode: isSecuredMode(ctx) });
     return { server: await new ProjectMcpService(ctx.cwd).save(config) };
   },
 });
 export const removeMcpServerHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
+    assertHumanOperator(ctx);
     await new ProjectMcpService(ctx.cwd).remove(param(input, 'id'));
     return { removed: true };
   },
 });
 export const testMcpServerHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
+    assertHumanOperator(ctx);
+    const securedMode = isSecuredMode(ctx);
     const data = body(input);
     const service = new ProjectMcpService(ctx.cwd);
-    return { discovery: data.config ? await service.testConfig(data.config as McpServerConfig) : await service.test(stringValue(data.id, 'id')) };
+    if (data.config) {
+      const config = data.config as McpServerConfig;
+      if (typeof config !== 'object') { throw new Error('Provide server configuration.'); }
+      assertSafeMcpTarget(config, { securedMode });
+      return { discovery: await service.testConfig(config, { securedMode }) };
+    }
+    const id = stringValue(data.id, 'id');
+    const saved = (await service.list()).find(server => server.id === id);
+    if (saved) {
+      assertSafeMcpTarget(saved, { securedMode });
+    }
+    return { discovery: await service.test(id, { securedMode }) };
   },
 });
 export const mcpProposalsHandler = defineHandler({
@@ -92,11 +111,19 @@ export const mcpProposalsHandler = defineHandler({
 });
 export const approveMcpProposalHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
-    return { proposal: await new ProjectMcpService(ctx.cwd).approve(param(input, 'id')) };
+    assertHumanOperator(ctx);
+    const id = param(input, 'id');
+    const service = new ProjectMcpService(ctx.cwd);
+    const proposal = (await service.proposals()).find(item => item.id === id);
+    if (proposal?.config) {
+      assertSafeMcpTarget(proposal.config, { securedMode: isSecuredMode(ctx) });
+    }
+    return { proposal: await service.approve(id) };
   },
 });
 export const declineMcpProposalHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
+    assertHumanOperator(ctx);
     return { proposal: await new ProjectMcpService(ctx.cwd).decline(param(input, 'id')) };
   },
 });

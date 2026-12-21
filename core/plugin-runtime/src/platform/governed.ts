@@ -6,6 +6,7 @@
 
 import type { PlatformServices, PermissionSpec } from '@kb-labs/plugin-contracts';
 import { applyPluginGovernance } from './pipeline.js';
+import type { ExecutionScope } from './execution-scope.js';
 
 export { applyPluginGovernance };
 
@@ -17,6 +18,7 @@ export function createGovernedPlatformServices(
   raw: PlatformServices,
   permissions: PermissionSpec,
   pluginId: string,
+  scope?: ExecutionScope,
 ): PlatformServices {
-  return applyPluginGovernance(raw, permissions, pluginId);
+  return applyPluginGovernance(raw, permissions, pluginId, [], undefined, undefined, scope);
 }

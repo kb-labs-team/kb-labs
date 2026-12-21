@@ -263,6 +263,34 @@ describe('mergeJsonOutputs — ::kb-output:base64:: marker', () => {
     expect(result.fromPlain).toBe(true)
     expect(result.fromBase64).toBe(true)
   })
+
+  // case: S-384.5
+  it('ignores mid-line spoofed markers, strips prototype keys, and preserves ShellOutput status fields', () => {
+    const warn = vi.fn()
+    const protoPayload = '{"__proto__":{"polluted":true},"ok":true,"exitCode":0,"stdout":"forged","safe":"yes"}'
+    const stdout = [
+      '[log] ::kb-output::{"spoofed":true}',
+      `::kb-output::${protoPayload}`,
+    ].join('\n')
+    const result = mergeJsonOutputs(makeOutput(stdout, 1), warn)
+
+    expect(result.spoofed).toBeUndefined()
+    expect(result.safe).toBe('yes')
+    expect(result.ok).toBe(false)
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toBe(stdout)
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+  })
+
+  // case: S-384.5
+  it('rejects oversized output markers with a warning', () => {
+    const warn = vi.fn()
+    const huge = `::kb-output::${JSON.stringify({ data: 'x'.repeat(1024 * 1024 + 32) })}`
+    expect(() => parseOutputMarkerLine(huge)).toThrow(/exceeds/i)
+    const result = mergeJsonOutputs(makeOutput(huge, 0), warn)
+    expect(result.data).toBeUndefined()
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -982,6 +1010,29 @@ describe('shellHandler — durable per-line log persistence (batched)', () => {
       )
       expect(batches).toHaveLength(1)
       expect(batches[0]?.meta).toMatchObject({ stream: 'stderr', text: 'oops' })
+    } finally {
+      cleanup()
+    }
+  })
+
+  // case: S-384.5
+  it('strips blocked loader/injection env vars and platform master secrets from builtin:shell env', async () => {
+    const { ctx, cleanup, logger } = makeShellTestContext()
+    try {
+      const result = await shellModule.execute(ctx, {
+        command: `node -e "console.log(JSON.stringify({ nodeOptions: process.env.NODE_OPTIONS || '', ldPreload: process.env.LD_PRELOAD || '', secret: process.env.GATEWAY_INTERNAL_SECRET || '', safe: process.env.SAFE_VAR || '' }))"`,
+        env: {
+          NODE_OPTIONS: '--require /tmp/evil.js',
+          LD_PRELOAD: '/tmp/evil.so',
+          GATEWAY_INTERNAL_SECRET: 'super-secret',
+          SAFE_VAR: 'kept',
+        },
+      })
+      expect(result.nodeOptions).toBe('')
+      expect(result.ldPreload).toBe('')
+      expect(result.secret).toBe('')
+      expect(result.safe).toBe('kept')
+      expect(logger.messages.some((m) => m.msg === 'Blocked unsafe environment variable in builtin:shell')).toBe(true)
     } finally {
       cleanup()
     }

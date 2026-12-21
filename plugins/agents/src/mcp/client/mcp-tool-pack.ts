@@ -212,18 +212,20 @@ export class MCPToolPack implements ToolPack {
         throw new Error(`MCPToolPack "${this.config.name}": sse transport requires "url"`);
       }
       return new SSEClientTransport(new URL(this.config.url), {
-        requestInit: { headers: this.config.headers },
-        eventSourceInit: this.config.headers ? { fetch: (url, init) => fetch(url, {
-          ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), ...this.config.headers },
-        }) } : undefined,
+        requestInit: { headers: this.config.headers, redirect: 'error' as const },
+        eventSourceInit: { fetch: (url, init) => fetch(url, {
+          ...init,
+          redirect: 'error',
+          ...(this.config.headers ? { headers: { ...Object.fromEntries(new Headers(init?.headers)), ...this.config.headers } } : {}),
+        }) },
       });
     }
 
     if (this.config.transport === 'http') {
       if (!this.config.url) { throw new Error('HTTP transport requires url'); }
       return new StreamableHTTPClientTransport(new URL(this.config.url), {
-        requestInit: { headers: this.config.headers, ...(this.config.noRedirect ? { redirect: 'error' as const } : {}) },
-        ...(this.config.noRedirect ? { fetch: (url: string | URL, init?: RequestInit) => fetch(url, { ...init, redirect: 'error' }) } : {}),
+        requestInit: { headers: this.config.headers, redirect: 'error' as const },
+        fetch: (url: string | URL, init?: RequestInit) => fetch(url, { ...init, redirect: 'error' }),
       });
     }
 

@@ -175,6 +175,7 @@ export interface ExecuteMessage extends BaseWorkerMessage {
   requestId: string;
   request: ExecutionRequest;
   timeoutMs: number;
+  executionToken?: string;
 }
 
 /**

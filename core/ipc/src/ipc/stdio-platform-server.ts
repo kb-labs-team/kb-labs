@@ -1,6 +1,6 @@
 import type { IPlatformAdapters } from '@kb-labs/core-platform';
 import type { StdioChannel } from '../transport/stdio-channel';
-import { PlatformRPCDispatcher } from './platform-rpc-dispatcher';
+import { PlatformRPCDispatcher, type PlatformRPCDispatcherOptions } from './platform-rpc-dispatcher';
 
 /** Serves platform RPC over the child stdio control stream. */
 export class StdioPlatformServer {
@@ -12,7 +12,11 @@ export class StdioPlatformServer {
   private closed = false;
   private closePromise?: Promise<void>;
 
-  constructor(private readonly channel: StdioChannel, platform: IPlatformAdapters) {
+  constructor(
+    private readonly channel: StdioChannel,
+    platform: IPlatformAdapters,
+    options?: PlatformRPCDispatcherOptions,
+  ) {
     this.dispatcher = new PlatformRPCDispatcher(platform, async (message) => {
       if (typeof message !== 'object' || message === null || !('type' in message)) {
         throw new Error('Platform RPC dispatcher emitted an invalid message');
@@ -27,7 +31,7 @@ export class StdioPlatformServer {
         return;
       }
       throw new Error('Platform RPC dispatcher emitted an unsupported message');
-    });
+    }, options);
     this.unsubscribeRequest = channel.on('platform:request', (frame) => this.dispatch(frame.payload));
     this.unsubscribeMessage = channel.on('platform:message', (frame) => this.dispatch(frame.payload));
     this.unsubscribeCancel = channel.on('platform:cancel', (frame) => {

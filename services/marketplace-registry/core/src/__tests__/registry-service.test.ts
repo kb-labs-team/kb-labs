@@ -739,7 +739,7 @@ describe('RegistryService.publish', () => {
   });
 
   // case: S-268.22
-  it('allows an owner to append to an existing safe legacy handle and package name', async () => {
+  it('rejects appends to a non-canonical legacy author handle', async () => {
     const values = new Map<string, Buffer>();
     const legacyName = 'Legacy.Plugin_Name';
     const legacyHandle = 'Legacy.Author';
@@ -764,32 +764,30 @@ describe('RegistryService.publish', () => {
     };
     const svc = new RegistryService({ storage, cache: createMemoryCache(), logger: noopLogger,
       baseUrl: 'http://localhost:5071' });
-    expect((await svc.getTarball(legacyHandle, legacyName, '1.0.0')).tarball).toEqual(SMALL_TARBALL);
 
-    const result = await svc.publish(SMALL_TARBALL, makePkg({ name: legacyName, version: '1.1.0' }),
-      legacyHandle, 'ns-legacy');
-
-    expect(result.version).toBe('1.1.0');
+    await expect(
+      svc.publish(SMALL_TARBALL, makePkg({ name: legacyName, version: '1.1.0' }), legacyHandle, 'ns-legacy'),
+    ).rejects.toMatchObject({ code: 'INVALID_MANIFEST' });
     expect((await svc.getEntry(legacyHandle, legacyName))?.versions.map(version => version.version))
-      .toEqual(['1.0.0', '1.1.0']);
+      .toEqual(['1.0.0']);
   });
 
   // case: S-268.22
-  it('serializes concurrent case aliases of a legacy package on case-insensitive storage', async () => {
+  it('serializes concurrent case aliases of a canonical package on case-insensitive storage', async () => {
     const values = new Map<string, Buffer>();
-    const legacyName = 'Legacy.Plugin_Name';
-    const legacyHandle = 'Legacy.Author';
-    const legacyMeta = { ...makePkg({ name: legacyName }).meta, version: '1.0.0' };
-    const legacyEntry: RegistryEntry = {
-      name: legacyName, authorHandle: legacyHandle, authorNamespaceId: 'ns-legacy',
+    const pkgName = 'Canonical.Plugin_Name';
+    const canonicalHandle = 'canonical-author';
+    const initialMeta = { ...makePkg({ name: pkgName }).meta, version: '1.0.0' };
+    const initialEntry: RegistryEntry = {
+      name: pkgName, authorHandle: canonicalHandle, authorNamespaceId: 'ns-canonical',
       primaryKind: 'plugin', visibility: 'private', legacyStatsVisibility: 'private', trust: 'untrusted',
       allowlist: [], versions: [{ version: '1.0.0', publishedAt: '2024-01-01T00:00:00Z',
-        integrity: 'sha256-legacy', visibility: 'private', meta: legacyMeta, primaryKind: 'plugin' }],
-      deprecated: false, featured: false, badges: [], tags: [], meta: legacyMeta,
+        integrity: 'sha256-init', visibility: 'private', meta: initialMeta, primaryKind: 'plugin' }],
+      deprecated: false, featured: false, badges: [], tags: [], meta: initialMeta,
       createdAt: '2024-01-01T00:00:00Z', updatedAt: '2024-01-01T00:00:00Z',
     };
-    const base = `marketplace-registry/packages/${legacyHandle}/${legacyName}`;
-    values.set(`${base.toLowerCase()}/meta.json`, Buffer.from(JSON.stringify(legacyEntry)));
+    const base = `marketplace-registry/packages/${canonicalHandle}/${pkgName}`;
+    values.set(`${base.toLowerCase()}/meta.json`, Buffer.from(JSON.stringify(initialEntry)));
     values.set(`${base.toLowerCase()}/v-312e302e30.tgz`, SMALL_TARBALL);
     const storage: IStorage = {
       read: async (path) => values.get(path.toLowerCase()) ?? null,
@@ -803,31 +801,31 @@ describe('RegistryService.publish', () => {
       baseUrl: 'http://localhost:5071',
       signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() });
 
-    await svc.getEntry(legacyHandle, legacyName);
-    await svc.getEntry(legacyHandle.toLowerCase(), legacyName.toLowerCase());
+    await svc.getEntry(canonicalHandle, pkgName);
+    await svc.getEntry(canonicalHandle, pkgName.toLowerCase());
 
     await Promise.all([
-      svc.publish(Buffer.from('release upper alias'), makePkg({ name: legacyName, version: '1.1.0' }),
-        legacyHandle, 'ns-legacy'),
-      svc.publish(Buffer.from('release lower alias'), makePkg({ name: legacyName.toLowerCase(), version: '1.2.0' }),
-        legacyHandle.toLowerCase(), 'ns-legacy'),
+      svc.publish(Buffer.from('release upper alias'), makePkg({ name: pkgName, version: '1.1.0' }),
+        canonicalHandle, 'ns-canonical'),
+      svc.publish(Buffer.from('release lower alias'), makePkg({ name: pkgName.toLowerCase(), version: '1.2.0' }),
+        canonicalHandle, 'ns-canonical'),
     ]);
 
     const storedEntry = JSON.parse(values.get(`${base.toLowerCase()}/meta.json`)!.toString()) as RegistryEntry;
-    const entry = await svc.getEntry(legacyHandle, legacyName);
+    const entry = await svc.getEntry(canonicalHandle, pkgName);
     expect(storedEntry.versions.map(version => version.version)).toEqual(['1.0.0', '1.1.0', '1.2.0']);
     expect(entry?.versions.map(version => version.version)).toEqual(['1.0.0', '1.1.0', '1.2.0']);
-    expect((await svc.getEntry(legacyHandle.toLowerCase(), legacyName.toLowerCase()))?.versions.map(version => version.version))
+    expect((await svc.getEntry(canonicalHandle, pkgName.toLowerCase()))?.versions.map(version => version.version))
       .toEqual(['1.0.0', '1.1.0', '1.2.0']);
-    expect((await svc.getTarball(legacyHandle, legacyName, '1.1.0')).tarball).toEqual(Buffer.from('release upper alias'));
-    expect((await svc.getTarball(legacyHandle.toLowerCase(), legacyName.toLowerCase(), '1.2.0')).tarball)
+    expect((await svc.getTarball(canonicalHandle, pkgName, '1.1.0')).tarball).toEqual(Buffer.from('release upper alias'));
+    expect((await svc.getTarball(canonicalHandle, pkgName.toLowerCase(), '1.2.0')).tarball)
       .toEqual(Buffer.from('release lower alias'));
 
-    const resolved = await svc.resolveIdentity(legacyMeta.identity, 'ns-legacy', null, '1.2.0');
-    if (resolved.status !== 'found') { throw new Error('Legacy alias release did not resolve'); }
+    const resolved = await svc.resolveIdentity(initialMeta.identity, 'ns-canonical', null, '1.2.0');
+    if (resolved.status !== 'found') { throw new Error('Canonical alias release did not resolve'); }
     const { integrity, version, signatureSubject, signature } = resolved.package;
     if (!integrity || !version || !signatureSubject || !signature) {
-      throw new Error('Resolved legacy alias release is missing signature data');
+      throw new Error('Resolved canonical alias release is missing signature data');
     }
     const payload = Buffer.from(JSON.stringify({ integrity, pkg: `${signatureSubject}@${version}` }));
     expect(cryptoVerify(null, payload, publicKey, Buffer.from(signature.value, 'base64'))).toBe(true);
@@ -1231,5 +1229,139 @@ describe('RegistryService.listPublicPackages', () => {
     await expect(svc.searchPackages('my-plugin')).resolves.toEqual(expect.arrayContaining([
       expect.objectContaining({ description: 'after update' }),
     ]));
+  });
+});
+
+describe('S-380.4 — Registry handle ownership, metadata allowlist, address validation, bounded search & resolve cache', () => {
+  // case: S-380.4
+  it('binds an authorHandle to its first publishing namespace and blocks squatting', async () => {
+    const svc = makeService();
+    await svc.publish(SMALL_TARBALL, makePkg({ name: 'pkg-a', identity: '@acme/pkg-a' }), 'acme', 'ns-1');
+
+    // Same namespace can publish another package under the same handle.
+    await expect(
+      svc.publish(SMALL_TARBALL, makePkg({ name: 'pkg-b', identity: '@acme/pkg-b' }), 'acme', 'ns-1'),
+    ).resolves.toMatchObject({ handle: 'acme', name: 'pkg-b' });
+
+    // Different namespace cannot squat a new package under 'acme'.
+    await expect(
+      svc.publish(SMALL_TARBALL, makePkg({ name: 'pkg-c', identity: '@acme/pkg-c' }), 'acme', 'ns-2'),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  // case: S-380.4
+  it('rejects immutable manifest fields in updateMeta while allowing descriptive fields', async () => {
+    const svc = makeService();
+    await svc.publish(SMALL_TARBALL, makePkg({ name: 'pkg-a', identity: '@acme/pkg-a' }), 'acme', 'ns-1');
+
+    for (const forbidden of [
+      { identity: '@evil/hijack' },
+      { version: '9.9.9' },
+      { name: 'other-name' },
+    ]) {
+      await expect(svc.updateMeta('acme', 'pkg-a', forbidden)).rejects.toMatchObject({ code: 'INVALID_MANIFEST' });
+    }
+
+    await expect(
+      svc.updateMeta('acme', 'pkg-a', { description: 'updated desc', keywords: ['safe'], homepage: 'https://example.com' }),
+    ).resolves.toBeUndefined();
+    const entry = await svc.getEntry('acme', 'pkg-a');
+    expect(entry?.meta.description).toBe('updated desc');
+    expect(entry?.meta.identity).toBe('@acme/pkg-a');
+    expect(entry?.meta.version).toBe('1.0.0');
+  });
+
+  // case: S-380.4
+  it('validates address segments before touching storage on read and mutation methods', async () => {
+    const base = createMemoryStorage();
+    const readSpy = vi.spyOn(base, 'read');
+    const writeSpy = vi.spyOn(base, 'write');
+    const svc = makeService({ storage: base });
+
+    await expect(svc.getEntry('../etc', 'passwd')).rejects.toMatchObject({ code: 'INVALID_MANIFEST' });
+    await expect(svc.getTarball('acme', '../passwd', '1.0.0')).rejects.toMatchObject({ code: 'INVALID_MANIFEST' });
+    await expect(svc.updateMeta('../x', 'y', { description: 'bad' })).rejects.toMatchObject({ code: 'INVALID_MANIFEST' });
+    await expect(svc.yank('acme', 'pkg', '../1.0.0')).rejects.toMatchObject({ code: 'INVALID_MANIFEST' });
+    await expect(svc.deprecate('../x', 'pkg')).rejects.toMatchObject({ code: 'INVALID_MANIFEST' });
+    await expect(svc.addToAllowlist('acme', '../pkg', 'ns-2')).rejects.toMatchObject({ code: 'INVALID_MANIFEST' });
+    await expect(svc.createShareToken('../x', 'pkg')).rejects.toMatchObject({ code: 'INVALID_MANIFEST' });
+    await expect(svc.setFeatured('acme', '../pkg', true)).rejects.toMatchObject({ code: 'INVALID_MANIFEST' });
+    expect(readSpy).not.toHaveBeenCalled();
+    expect(writeSpy).not.toHaveBeenCalled();
+  });
+
+  // case: S-380.4
+  it('filters cached public catalog in memory without writing per-query cache keys', async () => {
+    const cache = createMemoryCache();
+    const setSpy = vi.spyOn(cache, 'set');
+    const svc = makeService({ cache });
+    await svc.publish(SMALL_TARBALL, makePkg({ name: 'search-me', description: 'unique keyword' }), 'acme', 'ns-1');
+    setSpy.mockClear();
+
+    const first = await svc.searchPackages('unique');
+    expect(first).toHaveLength(1);
+    const queryKeys = setSpy.mock.calls.map(([k]) => String(k)).filter(k => k.includes(':query:'));
+    expect(queryKeys).toEqual([]);
+  });
+
+  // case: S-380.4
+  it('caches resolveIdentity entries and invalidates on public and private mutations', async () => {
+    const storage = createMemoryStorage();
+    const listSpy = vi.spyOn(storage, 'list');
+    const svc = makeService({ storage });
+    await svc.publish(SMALL_TARBALL, { ...makePkg({ name: 'priv-a', identity: '@acme/priv-a' }), visibility: 'private' }, 'acme', 'ns-1');
+    listSpy.mockClear();
+
+    expect((await svc.resolveIdentity('@acme/priv-a', 'ns-1')).status).toBe('found');
+    expect((await svc.resolveIdentity('@acme/priv-a', 'ns-1')).status).toBe('found');
+    expect(listSpy).toHaveBeenCalledTimes(1);
+
+    // Private allowlist mutation must invalidate cached resolve entries.
+    await svc.addToAllowlist('acme', 'priv-a', 'ns-2');
+    expect((await svc.resolveIdentity('@acme/priv-a', 'ns-2')).status).toBe('found');
+    expect(listSpy).toHaveBeenCalledTimes(2);
+  });
+
+  // case: S-380.4
+  it('validates metadata field types and bounds on publish and updateMeta', async () => {
+    const svc = makeService();
+    await expect(
+      svc.publish(SMALL_TARBALL, { ...makePkg({ name: 'bad-desc' }), meta: { ...makePkg({ name: 'bad-desc' }).meta, description: 'x'.repeat(2001) } }, 'acme', 'ns-1'),
+    ).rejects.toMatchObject({ code: 'INVALID_METADATA' });
+    await expect(
+      svc.publish(SMALL_TARBALL, { ...makePkg({ name: 'bad-readme' }), meta: { ...makePkg({ name: 'bad-readme' }).meta, readme: 'r'.repeat(256_001) } }, 'acme', 'ns-1'),
+    ).rejects.toMatchObject({ code: 'INVALID_METADATA' });
+    await expect(
+      svc.publish(SMALL_TARBALL, { ...makePkg({ name: 'bad-kw' }), meta: { ...makePkg({ name: 'bad-kw' }).meta, keywords: Array.from({ length: 33 }, (_, i) => `k${i}`) } }, 'acme', 'ns-1'),
+    ).rejects.toMatchObject({ code: 'INVALID_METADATA' });
+    await expect(
+      svc.publish(SMALL_TARBALL, { ...makePkg({ name: 'bad-vis' }), visibility: 'internal' as 'public' }, 'acme', 'ns-1'),
+    ).rejects.toMatchObject({ code: 'INVALID_METADATA' });
+
+    await svc.publish(SMALL_TARBALL, makePkg({ name: 'good-pkg', identity: '@acme/good-pkg' }), 'acme', 'ns-1');
+    await expect(svc.updateMeta('acme', 'good-pkg', { description: 123 as unknown as string })).rejects.toMatchObject({ code: 'INVALID_METADATA' });
+    await expect(svc.updateMeta('acme', 'good-pkg', { keywords: ['a'.repeat(65)] })).rejects.toMatchObject({ code: 'INVALID_METADATA' });
+  });
+
+  // case: S-380.4
+  it('serializes concurrent handle ownership across different packages and folds handle case', async () => {
+    const svc = makeService();
+    const results = await Promise.allSettled([
+      svc.publish(SMALL_TARBALL, makePkg({ name: 'pkg-a', identity: '@team/pkg-a' }), 'team', 'ns-1'),
+      svc.publish(SMALL_TARBALL, makePkg({ name: 'pkg-b', identity: '@team/pkg-b' }), 'team', 'ns-2'),
+    ]);
+    const fulfilled = results.filter(r => r.status === 'fulfilled');
+    const rejected = results.filter(r => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({ code: 'FORBIDDEN' });
+
+    // Non-canonical handle is rejected unconditionally
+    await expect(
+      svc.publish(SMALL_TARBALL, makePkg({ name: 'pkg-a', identity: '@team/pkg-a' }), 'Team', 'ns-1'),
+    ).rejects.toMatchObject({ code: 'INVALID_MANIFEST' });
+
+    // resolveIdentity folds handle case consistently
+    await expect(svc.resolveIdentity('TEAM/missing')).resolves.toEqual({ status: 'not-found-owned' });
   });
 });

@@ -457,6 +457,17 @@ export interface PlatformTransportFactory {
    * E.g., unix-socket transport passes KB_PLATFORM_SOCKET_PATH.
    */
   getChildEnv?(): Record<string, string>;
+
+  /**
+   * Optional: register a per-execution governed session and return its opaque
+   * auth token to pass to the worker over IPC (never via env).
+   */
+  beginExecution?(descriptor: PluginContextDescriptor): string | undefined;
+
+  /**
+   * Optional: unregister a per-execution session created by beginExecution().
+   */
+  endExecution?(executionToken: string): void;
 }
 
 /**

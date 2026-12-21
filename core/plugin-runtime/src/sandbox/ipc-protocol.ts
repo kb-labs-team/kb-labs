@@ -11,4 +11,6 @@ export interface ExecuteMessage {
   /** Host-only root for runtime module resolution; excluded from plugin env. */
   platformRoot?: string;
   outdir?: string;
+  /** True when the host already applied ExecutionScope prefixing and IPC governance. */
+  alreadyGoverned?: boolean;
 }

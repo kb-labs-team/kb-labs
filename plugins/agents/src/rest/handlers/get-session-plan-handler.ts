@@ -44,14 +44,14 @@ export default defineHandler({
         throw new Error('Session ID is required');
       }
 
-      const sessionManager = new SessionManager(ctx.cwd);
+      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
       const session = await sessionManager.loadSession(sessionId);
       if (!session) {
         throw agentSessionNotFound(sessionId);
       }
 
       const workingDir = session.workingDir || ctx.cwd;
-      const manager = new SessionManager(workingDir);
+      const manager = new SessionManager(workingDir, ctx.tenantId);
       const planPath = manager.getSessionPlanPath(sessionId);
       const plan = await loadPlan(planPath);
 

@@ -41,6 +41,12 @@ on:
       DEPLOY_KEY:
         description: Private SSH key (PEM). Exposed to apply via DEPLOY_SSH_KEY env.
         required: true
+      DEPLOY_KNOWN_HOSTS:
+        description: Pinned SSH known_hosts entries for target hosts (preferred).
+        required: false
+      SSH_KNOWN_HOSTS:
+        description: Pinned SSH known_hosts entries fallback.
+        required: false
 
 jobs:
   plan:
@@ -50,10 +56,15 @@ jobs:
       has-drift:   ${{ steps.plan.outputs.has-drift }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
 
       - name: Install kb-deploy
+        env:
+          VERSION: ${{ inputs.kb-deploy-version }}
         run: |
-          VERSION="${{ inputs.kb-deploy-version }}"
+          set -euo pipefail
+          [[ "$VERSION" =~ ^(latest|v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]] || { echo "::error::Invalid kb-deploy-version: $VERSION"; exit 1; }
           if [ "$VERSION" = "latest" ]; then
             VERSION=$(curl -fsSL https://api.github.com/repos/kb-labs-team/kb-labs/releases/latest | jq -r .tag_name)
           fi
@@ -63,24 +74,40 @@ jobs:
           chmod +x /usr/local/bin/kb-deploy
           kb-deploy --version
 
-      - name: Write SSH key
+      - name: Write SSH key and pinned known_hosts
         env:
           DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
+          set -euo pipefail
+          KNOWN_HOSTS="${DEPLOY_KNOWN_HOSTS:-${SSH_KNOWN_HOSTS:-}}"
+          if [[ -z "$KNOWN_HOSTS" ]]; then
+            echo "::error::Configure DEPLOY_KNOWN_HOSTS or SSH_KNOWN_HOSTS secret (pinned SSH host keys required)"
+            exit 1
+          fi
           mkdir -p ~/.ssh
-          echo "$DEPLOY_KEY" > ~/.ssh/kb-deploy.key
-          chmod 0600 ~/.ssh/kb-deploy.key
+          chmod 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/kb-deploy.key"
+          chmod 0600 "$RUNNER_TEMP/kb-deploy.key"
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 0600 ~/.ssh/known_hosts
 
       - name: Plan
         id: plan
         env:
           # Surface the key path via env var name that deploy.yaml references
           # through key_path_env. Keep this name in sync with your manifest.
-          DEPLOY_SSH_KEY: ${{ github.workspace }}/.ssh-kb-deploy.key
+          DEPLOY_SSH_KEY: ${{ runner.temp }}/kb-deploy.key
+          MANIFEST: ${{ inputs.manifest }}
         run: |
-          cp ~/.ssh/kb-deploy.key "$DEPLOY_SSH_KEY"
+          set -euo pipefail
+          export SSH_KNOWN_HOSTS_FILE="$HOME/.ssh/known_hosts"
+          [[ "$MANIFEST" =~ ^[A-Za-z0-9._/-]+\.ya?ml$ && "$MANIFEST" != *..* ]] || { echo "::error::Invalid manifest path: $MANIFEST"; exit 1; }
+          test -s "$DEPLOY_SSH_KEY"
           set +e
-          kb-deploy plan --config "${{ inputs.manifest }}" --json > plan.json
+          kb-deploy plan --config "$MANIFEST" --json > plan.json
           EXIT=$?
           set -e
           cat plan.json
@@ -102,6 +129,10 @@ jobs:
           name: kb-deploy-plan
           path: plan.json
 
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/kb-deploy.key" ~/.ssh/kb-deploy.key
+
   apply:
     needs: plan
     # Require an explicit push (not PR) and actual changes.
@@ -112,8 +143,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Install kb-deploy
+        env:
+          VERSION: ${{ inputs.kb-deploy-version }}
         run: |
-          VERSION="${{ inputs.kb-deploy-version }}"
+          set -euo pipefail
+          [[ "$VERSION" =~ ^(latest|v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]] || { echo "::error::Invalid kb-deploy-version: $VERSION"; exit 1; }
           if [ "$VERSION" = "latest" ]; then
             VERSION=$(curl -fsSL https://api.github.com/repos/kb-labs-team/kb-labs/releases/latest | jq -r .tag_name)
           fi
@@ -122,24 +156,44 @@ jobs:
           curl -fsSL "$URL" -o /usr/local/bin/kb-deploy
           chmod +x /usr/local/bin/kb-deploy
 
-      - name: Write SSH key
+      - name: Write SSH key and pinned known_hosts
         env:
           DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
+          set -euo pipefail
+          KNOWN_HOSTS="${DEPLOY_KNOWN_HOSTS:-${SSH_KNOWN_HOSTS:-}}"
+          if [[ -z "$KNOWN_HOSTS" ]]; then
+            echo "::error::Configure DEPLOY_KNOWN_HOSTS or SSH_KNOWN_HOSTS secret (pinned SSH host keys required)"
+            exit 1
+          fi
           mkdir -p ~/.ssh
-          echo "$DEPLOY_KEY" > ~/.ssh/kb-deploy.key
-          chmod 0600 ~/.ssh/kb-deploy.key
+          chmod 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/kb-deploy.key"
+          chmod 0600 "$RUNNER_TEMP/kb-deploy.key"
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 0600 ~/.ssh/known_hosts
 
       - name: Apply
         env:
-          DEPLOY_SSH_KEY: ${{ github.workspace }}/.ssh-kb-deploy.key
+          DEPLOY_SSH_KEY: ${{ runner.temp }}/kb-deploy.key
+          MANIFEST: ${{ inputs.manifest }}
         run: |
-          cp ~/.ssh/kb-deploy.key "$DEPLOY_SSH_KEY"
-          kb-deploy apply --config "${{ inputs.manifest }}" --yes
+          set -euo pipefail
+          export SSH_KNOWN_HOSTS_FILE="$HOME/.ssh/known_hosts"
+          [[ "$MANIFEST" =~ ^[A-Za-z0-9._/-]+\.ya?ml$ && "$MANIFEST" != *..* ]] || { echo "::error::Invalid manifest path: $MANIFEST"; exit 1; }
+          test -s "$DEPLOY_SSH_KEY"
+          kb-deploy apply --config "$MANIFEST" --yes
 
       - name: Commit lock file (artifact mode)
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+          ENVIRONMENT: ${{ inputs.environment }}
         run: |
-          LOCK=$(dirname "${{ inputs.manifest }}")/deploy.lock.json
+          set -euo pipefail
+          LOCK=$(dirname "$MANIFEST")/deploy.lock.json
           if [ ! -f "$LOCK" ]; then
             echo "No lock file generated, skipping commit."
             exit 0
@@ -151,5 +205,9 @@ jobs:
             echo "Lock unchanged; nothing to commit."
             exit 0
           fi
-          git commit -m "chore(deploy): update lock after apply to ${{ inputs.environment }}"
+          git commit -m "chore(deploy): update lock after apply to ${ENVIRONMENT}"
           git push
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/kb-deploy.key" ~/.ssh/kb-deploy.key

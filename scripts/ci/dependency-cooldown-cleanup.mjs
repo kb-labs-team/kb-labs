@@ -36,6 +36,9 @@ export function removeYamlSequenceValue(source, section, value) {
   const updatedRange = sectionRange(lines, section);
   if (updatedRange && !lines.slice(updatedRange.start + 1, updatedRange.end).some((line) => /^\s*-\s*/.test(line))) {
     lines[updatedRange.start] = lines[updatedRange.start].replace(/:[ \t]*(?:#.*)?(?=\n|$)/, ': []');
+    if (updatedRange.start > 0 && /^\s*#\s*(?:TEMP\b|temporary\b|tracked temporary\b|expires?\b)/i.test(lines[updatedRange.start - 1])) {
+      lines.splice(updatedRange.start - 1, 1);
+    }
   }
   return lines.join('');
 }
@@ -54,6 +57,9 @@ export function removeYamlMapEntry(source, section, key) {
   const updatedRange = sectionRange(lines, section);
   if (updatedRange && !lines.slice(updatedRange.start + 1, updatedRange.end).some((line) => /^\s+[^\s#][^\n]*:\s*/.test(line))) {
     lines[updatedRange.start] = lines[updatedRange.start].replace(/:[ \t]*(?:#.*)?(?=\n|$)/, ': {}');
+    if (updatedRange.start > 0 && /^\s*#\s*(?:TEMP\b|temporary\b|tracked temporary\b|expires?\b|Removal is tracked in scripts\/ci\/dependency-cooldown\.json)/i.test(lines[updatedRange.start - 1])) {
+      lines.splice(updatedRange.start - 1, 1);
+    }
   }
   return lines.join('');
 }

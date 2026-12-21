@@ -5,17 +5,17 @@ updatedAt: "2026-10-01"
 order: 3
 ---
 
-KB Labs is designed to run untrusted plugin code. The platform's security model is built around that reality: every plugin declares its permissions up front, the runtime enforces them at every syscall, and the process boundaries between services limit blast radius when something goes wrong. This page covers the threat model, the sandbox layers, secret management, and hardening recommendations for production.
+KB Labs separates **cooperative capability governance** (`in-process` and `worker-pool` modes) from **OS-level container isolation** (`container` mode with `kb-sandbox-runner` and `IEnvironmentProvider`). Plugins declare their permissions up front and access platform resources through runtime shims (`ctx.runtime.*`), while multi-tenant or untrusted workloads require container isolation. This page covers the threat model, the layers, secret management, and hardening recommendations for production.
 
 ## Threat model
 
 KB Labs protects against these threats:
 
-1. **A plugin trying to read files or env vars it shouldn't.** The permissions system declares filesystem and env access up front; runtime shims refuse anything outside the allow-list.
-2. **A plugin trying to call a network endpoint it shouldn't.** Network permissions are allow-listed by host pattern.
+1. **A plugin trying to read files or env vars it shouldn't (via SDK APIs).** The permissions system declares filesystem and env access up front; `ctx.runtime.*` shims refuse anything outside the allow-list. In `in-process` and `worker-pool` modes this is cooperative governance, not a kernel boundary against arbitrary JavaScript calling raw Node built-ins; use `container` mode for untrusted code.
+2. **A plugin trying to call a network endpoint it shouldn't (via `ctx.runtime.fetch`).** Network permissions are allow-listed by host pattern. In `container` mode, networking is also disabled at the OS boundary (`--network=none`).
 3. **A plugin trying to exfiltrate data via stdout/stderr.** Output goes through the UI facade and analytics pipeline, which attribute every event to the source plugin.
-4. **A compromised plugin crashing the host process.** Plugin execution runs in worker threads or subprocesses by default; a plugin crash doesn't take down the service.
-5. **A compromised plugin consuming unbounded resources.** Quotas (`timeoutMs`, `memoryMb`, `cpuMs`) cap execution.
+4. **A compromised plugin crashing the host process.** In `worker-pool` mode handlers run in forked Node.js child processes (not worker threads); a worker crash doesn't take down the parent service.
+5. **A compromised plugin consuming unbounded resources.** Timeouts (`timeoutMs`) apply across modes; hard memory, CPU, PID, and ulimit caps are enforced at the OS level in `container` mode.
 6. **A stolen gateway JWT being used indefinitely.** JWTs are short-lived; refresh tokens rotate. A stolen access token expires within the hour.
 
 KB Labs **does not** protect against:
@@ -53,9 +53,9 @@ Source: `@kb-labs/plugin-runtime/src/runtime/*-shim.ts`. The shims are the same 
 
 Depending on `platform.execution.mode`, handlers run in:
 
-- **`in-process`** — the service's own Node process. No isolation. Only safe for first-party plugins in dev.
-- **`worker-pool`** — pooled worker threads. Each worker has its own V8 isolate. A crash takes down one worker, not the service. Default for single-node production.
-- **`container`** — Docker container per handler execution. Full OS-level isolation. Use for multi-tenant deployments or for running untrusted plugins.
+- **`in-process`** — the service's own Node process. Cooperative governance only, no OS isolation. Only safe for trusted first-party plugins in dev.
+- **`worker-pool`** — pooled **forked Node.js child processes** (separate OS processes, not worker threads). A crash takes down one worker process, not the parent service. Still cooperative capability governance — not an OS sandbox against hostile JavaScript. Default for single-node local/trusted production.
+- **`container`** — hardened OCI container (`kb-sandbox-runner`, UID `10001`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--network=none`, memory/CPU/PID/ulimit caps, package managers removed) provisioned through `IEnvironmentProvider`. Required for multi-tenant deployments or untrusted plugins. Operators needing kernel-level isolation can plug in `gVisor` or `Firecracker` behind `IEnvironmentProvider`.
 - **`remote`** — roadmap. Offload to a dedicated execution service.
 
 See [Concepts → Execution Model](/concepts/execution-model) and [Configuration → kb.config.json → execution](/configuration/kb-config#platformexecution).
@@ -72,7 +72,7 @@ quotas: {
 }
 ```
 
-The worker-pool and container execution backends enforce these via OS-level mechanisms (timeouts, memory limits, cgroup CPU limits). In-process execution respects the timeout only; memory and CPU limits are advisory.
+The `container` execution backend (`kb-sandbox-runner` via `IEnvironmentProvider`) enforces these via OS-level container limits (timeouts, memory/CPU/PID/ulimit caps, read-only rootfs, dropped capabilities, and `--network=none`). In `worker-pool` mode, wall-clock timeouts and process recycling apply, while memory and CPU quotas are **not** cgroup-enforced. In-process execution enforces the timeout only.
 
 ### 5. Audit trail
 

@@ -16,17 +16,27 @@ services:
     image: ghcr.io/kb-labs-team/kb-gateway:${IMAGE_TAG}
     container_name: kb-preview-pr-${PR_NUMBER}-gateway
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "127.0.0.1:${GATEWAY_PORT}:4000"
     environment:
       KB_LABS_ENV: preview
       KB_LABS_PR: "${PR_NUMBER}"
+      GATEWAY_JWT_SECRET: "${GATEWAY_JWT_SECRET:?set GATEWAY_JWT_SECRET in preview host env}"
+      GATEWAY_INTERNAL_SECRET: "${GATEWAY_INTERNAL_SECRET:?set GATEWAY_INTERNAL_SECRET in preview host env}"
     networks: [preview]
 
   web:
     image: ghcr.io/kb-labs-team/kb-site-web:${IMAGE_TAG}
     container_name: kb-preview-pr-${PR_NUMBER}-web
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "127.0.0.1:${WEB_PORT}:3000"
     environment:
@@ -40,6 +50,10 @@ services:
     image: ghcr.io/kb-labs-team/kb-site-docs:${IMAGE_TAG}
     container_name: kb-preview-pr-${PR_NUMBER}-docs
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "127.0.0.1:${DOCS_PORT}:3001"
     environment:

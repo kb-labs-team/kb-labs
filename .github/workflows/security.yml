@@ -5,6 +5,15 @@ on:
     - cron: '0 2 * * *'   # daily at 02:00 UTC
   push:
     branches: [master]
+  pull_request:
+    paths:
+      - 'pnpm-workspace.yaml'
+      - 'pnpm-lock.yaml'
+      - 'infra/docker/**'
+      - 'scripts/ci/**'
+      - '.github/workflows/security.yml'
+      - 'tools/kb-create/v2/artifacts/pnpm.go'
+      - 'tools/kb-create/v2/marketplace/lock.go'
   workflow_dispatch:
     inputs:
       publish_cleanup:
@@ -17,13 +26,35 @@ permissions:
   security-events: write   # required to upload SARIF results
 
 jobs:
+  # ── 0. Fast supply-chain & golden Dockerfile policy checks (PRs & pushes) ─
+  security-policy:
+    name: Security policy checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - name: Verify pnpm security policy consistency
+        run: node scripts/ci/sync-pnpm-security-policy.mjs --check
+      - name: Check dependency cooldown exception expiry
+        run: node scripts/ci/dependency-cooldown.mjs expiry
+      - name: Validate golden Dockerfiles
+        run: node scripts/ci/check-golden-dockerfiles.mjs
+
   # ── 1. npm / pnpm dependency CVEs ─────────────────────────────────────────
   audit-npm:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && github.event_name != 'pull_request'
     name: Dependency audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       # No `version:` here — pnpm/action-setup reads packageManager from
       # package.json; specifying both errors with ERR_PNPM_BAD_PM_VERSION.
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
@@ -33,13 +64,15 @@ jobs:
           cache: pnpm
       - id: install-npm
         run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify pnpm security policy consistency
+        run: node scripts/ci/sync-pnpm-security-policy.mjs --check
       - run: pnpm audit --audit-level moderate
       - name: Check dependency cooldown exception expiry
         if: ${{ !cancelled() && steps.install-npm.outcome == 'success' }}
         run: node scripts/ci/dependency-cooldown.mjs expiry
 
   prepare-cooldown-cleanup:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && github.event_name != 'pull_request'
     name: Prepare expired dependency exception cleanup
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -121,6 +154,7 @@ jobs:
 
   # ── 2. Go dependency CVEs ─────────────────────────────────────────────────
   audit-go:
+    if: github.event_name != 'pull_request'
     name: Go dependency audit
     runs-on: ubuntu-latest
     strategy:
@@ -134,8 +168,15 @@ jobs:
           - tools/kb-monitor
           - tools/kb-deploy
           - tools/clikit
+          - tools/kb-runner
+          - tools/kb-journey
+          - infra/devkit/cmd/kb-devkit
+          - e2e/delivery
+          - templates/go-binary
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           # Pin a patched toolchain so govulncheck checks against fixed stdlib
@@ -153,39 +194,52 @@ jobs:
           go-version: '1.26.12'
           cache-dependency-path: ${{ matrix.module }}/go.sum
       - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
       - name: Run govulncheck
         run: govulncheck ./...
         working-directory: ${{ matrix.module }}
 
   # ── 3. Secrets in code and git history ────────────────────────────────────
   secrets:
+    if: github.event_name != 'pull_request'
     name: Secret scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0   # full history — gitleaks scans all commits
+          persist-credentials: false
       # Use the OSS gitleaks binary directly: gitleaks-action@v2 demands a paid
       # GITLEAKS_LICENSE for organization repos; the binary does not. Scans with
       # .gitleaks.toml (default rules + path allowlist of known test fixtures).
       - name: Install gitleaks
         run: |
           VERSION=8.30.1
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin gitleaks
+          ARCHIVE="gitleaks_${VERSION}_linux_x64.tar.gz"
+          CHECKSUMS="gitleaks_${VERSION}_checksums.txt"
+          BASE_URL="https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}"
+          curl -sSfL "${BASE_URL}/${ARCHIVE}" -o "$RUNNER_TEMP/${ARCHIVE}"
+          curl -sSfL "${BASE_URL}/${CHECKSUMS}" -o "$RUNNER_TEMP/${CHECKSUMS}"
+          EXPECTED_SHA="$(grep " ${ARCHIVE}\$" "$RUNNER_TEMP/${CHECKSUMS}" | awk '{print $1}')"
+          test -n "$EXPECTED_SHA"
+          echo "${EXPECTED_SHA}  $RUNNER_TEMP/${ARCHIVE}" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/${ARCHIVE}" -C /usr/local/bin gitleaks
+          rm -f "$RUNNER_TEMP/${ARCHIVE}" "$RUNNER_TEMP/${CHECKSUMS}"
           gitleaks version
       - name: Run gitleaks
         run: gitleaks detect --source . --config .gitleaks.toml --redact --no-banner
 
   # ── 4. SAST — injections, path traversal, info disclosure ─────────────────
   sast:
+    if: github.event_name != 'pull_request'
     name: Static analysis
     runs-on: ubuntu-latest
     container:
-      image: semgrep/semgrep
+      image: semgrep/semgrep:1.119.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Run Semgrep
         run: |
           semgrep scan \

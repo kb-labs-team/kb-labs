@@ -139,6 +139,15 @@ export function evaluateExpression(
   return Boolean(value)
 }
 
+const FORBIDDEN_EXPR_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function getSafeOwnProperty(record: unknown, key: string): unknown {
+  if (!record || typeof record !== 'object' || FORBIDDEN_EXPR_KEYS.has(key) || !Object.hasOwn(record, key)) {
+    return undefined
+  }
+  return (record as Record<string, unknown>)[key]
+}
+
 /**
  * Resolve a value from context (e.g., "env.VAR", "steps.build.outputs.version")
  */
@@ -149,7 +158,7 @@ export function resolveValue(path: string, context: ExpressionContext): unknown 
   // env.VAR
   if (cleanPath.startsWith('env.')) {
     const key = cleanPath.slice('env.'.length)
-    return context.env[key] ?? ''
+    return getSafeOwnProperty(context.env, key) ?? ''
   }
 
   // trigger.type, trigger.actor, trigger.payload.*
@@ -163,7 +172,17 @@ export function resolveValue(path: string, context: ExpressionContext): unknown 
     }
     if (key.startsWith('payload.')) {
       const payloadKey = key.slice('payload.'.length)
-      return context.trigger.payload?.[payloadKey] ?? ''
+      const direct = getSafeOwnProperty(context.trigger.payload, payloadKey)
+      if (direct !== undefined) {
+        return direct
+      }
+      const parts = payloadKey.split('.')
+      let value: unknown = context.trigger.payload
+      for (const part of parts) {
+        value = getSafeOwnProperty(value, part)
+        if (value === undefined) {return ''}
+      }
+      return value !== undefined ? value : ''
     }
     return ''
   }
@@ -175,14 +194,15 @@ export function resolveValue(path: string, context: ExpressionContext): unknown 
     if (match) {
       const stepId = match[1]!
       const outputKey = match[2]!
-      const outputs = context.steps[stepId]?.outputs
+      const stepEntry = getSafeOwnProperty(context.steps, stepId)
+      const outputs = getSafeOwnProperty(stepEntry, 'outputs')
       if (outputs === undefined) {return ''}
       // Navigate nested path (e.g. "result.passed" → outputs.result.passed)
       const parts = outputKey.split('.')
       let value: unknown = outputs
       for (const part of parts) {
         if (value === undefined || value === null || typeof value !== 'object') {return ''}
-        value = (value as Record<string, unknown>)[part]
+        value = getSafeOwnProperty(value, part)
       }
       return value !== undefined ? value : ''
     }
@@ -192,13 +212,13 @@ export function resolveValue(path: string, context: ExpressionContext): unknown 
   // inputs.*
   if (cleanPath.startsWith('inputs.') && context.inputs) {
     const key = cleanPath.slice('inputs.'.length)
-    return context.inputs[key] ?? ''
+    return getSafeOwnProperty(context.inputs, key) ?? ''
   }
 
   // matrix.* (for future)
   if (cleanPath.startsWith('matrix.') && context.matrix) {
     const key = cleanPath.slice('matrix.'.length)
-    return context.matrix[key] ?? ''
+    return getSafeOwnProperty(context.matrix, key) ?? ''
   }
 
   // Try to parse as number
@@ -434,7 +454,15 @@ export function interpolateObject(
   const result: Record<string, unknown> = {}
 
   for (const [key, value] of Object.entries(obj)) {
-    result[key] = interpolateValue(value, context)
+    if (FORBIDDEN_EXPR_KEYS.has(key)) {
+      continue
+    }
+    Object.defineProperty(result, key, {
+      value: interpolateValue(value, context),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
   }
 
   return result

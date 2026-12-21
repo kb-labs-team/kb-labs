@@ -7,6 +7,7 @@
 
 import type { HeapAnalysisResult } from '../profiling/heap-analyzer';
 import type { OOMWarning } from '../profiling/pre-oom-detector';
+import { redactCrashText } from '../../diagnostics/crash-reporter.js';
 
 export interface CrashContext {
   pluginId: string;
@@ -62,7 +63,7 @@ export class CrashReporter {
 
     // Context
     lines.push(`║ Plugin: ${context.pluginId} v${context.pluginVersion}`.padEnd(63) + '║');
-    lines.push(`║ Command: ${context.command}`.padEnd(63) + '║');
+    lines.push(`║ Command: ${redactCrashText(context.command)}`.padEnd(63) + '║');
     lines.push(`║ Error: ${context.errorName} (FATAL)`.padEnd(63) + '║');
     lines.push(`║ Time: ${context.duration.toFixed(1)}s into execution`.padEnd(63) + '║');
     lines.push('╠══════════════════════════════════════════════════════════════╣');
@@ -130,7 +131,7 @@ export class CrashReporter {
     if (includeStackTrace && context.errorStack && context.errorStack.length > 0) {
       lines.push('║ 📋 STACK TRACE (top ' + Math.min(maxStackLines, context.errorStack.length) + ' lines)'.padEnd(47) + '║');
       for (let i = 0; i < Math.min(maxStackLines, context.errorStack.length); i++) {
-        const line = this.truncate(context.errorStack[i]!.trim(), 60);
+        const line = this.truncate(redactCrashText(context.errorStack[i]!.trim()), 60);
         lines.push(`║  ${line}`.padEnd(63) + '║');
       }
       lines.push('║                                                              ║');

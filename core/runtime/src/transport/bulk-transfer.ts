@@ -17,10 +17,56 @@
  * - Total: ~158ms per batch (vs 120s+ timeout)
  */
 
-import { writeFile, readFile, unlink } from 'fs/promises';
-import { unlinkSync } from 'fs';
+import { writeFile, readFile, unlink, lstat, realpath, mkdir, chmod } from 'fs/promises';
+import { unlinkSync, mkdirSync, chmodSync, lstatSync } from 'fs';
+import { randomBytes } from 'crypto';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { basename, dirname, join, resolve } from 'path';
+
+const BULK_FILENAME_RE = /^bulk-[0-9]+-[a-z0-9]{8,64}\.json$/;
+
+function getPrivateBulkTempDirSync(): string {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 'local';
+  const dir = join(tmpdir(), `kb-bulk-${uid}`);
+  try {
+    const existing = lstatSync(dir);
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      throw new Error(`Unsafe bulk transfer directory: ${dir}`);
+    }
+    if (typeof process.getuid === 'function' && existing.uid !== process.getuid()) {
+      throw new Error(`Bulk transfer directory owned by unexpected uid: ${dir}`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      throw error;
+    }
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  chmodSync(dir, 0o700);
+  return dir;
+}
+
+async function ensurePrivateBulkTempDir(dir?: string): Promise<string> {
+  const target = dir ? resolve(dir) : getPrivateBulkTempDirSync();
+  try {
+    const existing = await lstat(target);
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      throw new Error(`Unsafe bulk transfer directory: ${target}`);
+    }
+    if (typeof process.getuid === 'function' && existing.uid !== process.getuid()) {
+      throw new Error(`Bulk transfer directory owned by unexpected uid: ${target}`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      throw error;
+    }
+    await mkdir(target, { recursive: true, mode: 0o700 });
+  }
+  if (process.platform !== 'win32') {
+    await chmod(target, 0o700);
+  }
+  return target;
+}
 
 /**
  * Transfer protocol: inline JSON or temp file reference
@@ -36,8 +82,13 @@ export interface BulkTransfer {
 export interface BulkTransferOptions {
   /** Threshold: payloads larger than this use temp files (default: 1MB) */
   maxInlineSize: number;
-  /** Directory for temp files (default: os.tmpdir()) */
+  /** Directory for temp files (default: per-UID 0700 subdir under os.tmpdir()) */
   tempDir: string;
+}
+
+export interface BulkTransferDeserializeOptions {
+  /** Trusted directory from which `type: 'file'` transfers may be read and unlinked. */
+  allowedDir?: string;
 }
 
 /**
@@ -47,77 +98,94 @@ export class BulkTransferHelper {
   /** Map of temp file IDs to file paths (for cleanup) */
   private static tempFiles = new Map<string, string>();
 
-  /** Default options */
-  private static defaultOptions: BulkTransferOptions = {
-    maxInlineSize: 1_000_000, // 1MB
-    tempDir: tmpdir(),
-  };
+  /** Default max inline threshold (1MB) */
+  private static defaultMaxInlineSize = 1_000_000;
+
+  static getDefaultTempDir(): string {
+    return getPrivateBulkTempDirSync();
+  }
 
   /**
    * Serialize data: inline for small, temp file for large
-   *
-   * @example
-   * ```typescript
-   * const transfer = await BulkTransferHelper.serialize(vectors, {
-   *   maxInlineSize: 1_000_000,
-   *   tempDir: '/tmp'
-   * });
-   *
-   * if (transfer.type === 'inline') {
-   *   console.log('Using inline IPC');
-   * } else {
-   *   console.log('Using temp file:', transfer.payload); // Absolute path like '/tmp/bulk-123.json'
-   * }
-   * ```
    */
   static async serialize<T>(
     data: T,
     options: Partial<BulkTransferOptions> = {}
   ): Promise<BulkTransfer> {
-    const opts = { ...this.defaultOptions, ...options };
+    const maxInlineSize = options.maxInlineSize ?? this.defaultMaxInlineSize;
     const json = JSON.stringify(data);
 
     // Small payload: use inline IPC (fast path)
-    if (json.length < opts.maxInlineSize) {
+    if (json.length < maxInlineSize) {
       return { type: 'inline', payload: json };
     }
 
-    // Large payload: write to temp file (avoid IPC backpressure)
-    const tempId = `bulk-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const tempPath = join(opts.tempDir, `${tempId}.json`);
+    // Large payload: write to private 0700 dir with 0600 mode and random name
+    const tempDir = await ensurePrivateBulkTempDir(options.tempDir);
+    const tempId = `bulk-${Date.now()}-${randomBytes(16).toString('hex')}`;
+    const tempPath = join(tempDir, `${tempId}.json`);
 
-    await writeFile(tempPath, json, 'utf8');
-    this.tempFiles.set(tempPath, tempPath); // Store by path for cleanup
+    await writeFile(tempPath, json, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    this.tempFiles.set(tempPath, tempPath);
 
-    return { type: 'file', payload: tempPath }; // Return absolute path, not ID
+    return { type: 'file', payload: tempPath };
   }
 
   /**
-   * Deserialize from inline JSON or temp file
-   *
-   * @example
-   * ```typescript
-   * const transfer = { type: 'file', payload: '/tmp/bulk-123.json' };
-   * const data = await BulkTransferHelper.deserialize<VectorRecord[]>(transfer);
-   * ```
+   * Deserialize from inline JSON or validated temp file inside allowedDir
    */
-  static async deserialize<T>(transfer: BulkTransfer): Promise<T> {
+  static async deserialize<T>(
+    transfer: BulkTransfer,
+    options: BulkTransferDeserializeOptions = {},
+  ): Promise<T> {
     if (transfer.type === 'inline') {
       return JSON.parse(transfer.payload);
     }
 
-    // transfer.payload is now absolute temp file path (cross-process compatible)
     const tempPath = transfer.payload;
+    if (typeof tempPath !== 'string' || tempPath.length === 0 || tempPath.includes('\0')) {
+      throw new Error('Invalid bulk transfer file path');
+    }
+
+    const name = basename(tempPath);
+    if (!BULK_FILENAME_RE.test(name)) {
+      throw new Error('Rejected bulk transfer with disallowed filename');
+    }
+
+    const allowedDir = options.allowedDir ? resolve(options.allowedDir) : getPrivateBulkTempDirSync();
+    const allowedDirStat = await lstat(allowedDir);
+    if (allowedDirStat.isSymbolicLink() || !allowedDirStat.isDirectory()) {
+      throw new Error('Unsafe bulk transfer directory');
+    }
+    const allowedRoot = await realpath(allowedDir);
+
+    const candidate = resolve(tempPath);
+    if (dirname(candidate) !== allowedDir && dirname(candidate) !== allowedRoot) {
+      throw new Error('Rejected bulk transfer outside allowed temp directory');
+    }
+
+    const fileStat = await lstat(candidate);
+    if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+      throw new Error('Rejected non-regular or symlinked bulk transfer file');
+    }
+    if (typeof process.getuid === 'function' && fileStat.uid !== process.getuid()) {
+      throw new Error('Rejected bulk transfer file owned by another user');
+    }
+
+    const realCandidate = await realpath(candidate);
+    if (dirname(realCandidate) !== allowedRoot || basename(realCandidate) !== name) {
+      throw new Error('Rejected bulk transfer symlink escape');
+    }
 
     try {
-      const json = await readFile(tempPath, 'utf8');
+      const json = await readFile(realCandidate, 'utf8');
       return JSON.parse(json);
     } finally {
-      // Cleanup immediately after read
-      await unlink(tempPath).catch(() => {
+      await unlink(realCandidate).catch(() => {
         // Ignore errors (file might already be deleted)
       });
-      this.tempFiles.delete(tempPath); // Remove from cleanup map if exists
+      this.tempFiles.delete(tempPath);
+      this.tempFiles.delete(realCandidate);
     }
   }
 

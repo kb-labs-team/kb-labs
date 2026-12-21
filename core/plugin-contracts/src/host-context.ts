@@ -43,6 +43,10 @@ export interface RestHostContext {
   readonly traceId: string;
   /** Tenant ID for multi-tenancy (optional) */
   readonly tenantId?: string;
+  /** Authenticated user identity resolved by the host. */
+  readonly userId?: string;
+  /** Whether this request executed under secured host authentication mode. */
+  readonly securedMode?: boolean;
 }
 
 /**
@@ -126,6 +130,10 @@ export interface WebSocketHostContext {
   readonly traceId: string;
   /** Tenant ID for multi-tenancy (optional) */
   readonly tenantId?: string;
+  /** Authenticated user identity resolved by the host. */
+  readonly userId?: string;
+  /** Whether this connection executed under secured host authentication mode. */
+  readonly securedMode?: boolean;
   /** Authenticated user info (if auth enabled) */
   readonly user?: {
     id: string;

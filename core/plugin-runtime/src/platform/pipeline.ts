@@ -10,6 +10,7 @@ import type { PlatformServices, PluginServices, PermissionSpec } from '@kb-labs/
 import type { IResourceBroker } from '@kb-labs/core-resource-broker';
 import { ADAPTER_REGISTRY } from './adapter-registry.js';
 import type { AdapterLifecycle, AdapterMiddlewareFn } from './middleware.js';
+import type { ExecutionScope } from './execution-scope.js';
 import type { AdapterMiddlewareDecl } from './pipeline-slots.js';
 import { SLOT_ORDER } from './pipeline-slots.js';
 
@@ -161,8 +162,9 @@ export function applyPluginGovernance(
   adapterMiddlewares: LoadedMiddleware[] = [],
   lifecycle: AdapterLifecycle = NOOP_LIFECYCLE,
   diagLogger?: DiagLogger,
+  scope?: ExecutionScope,
 ): PluginServices {
-  const ctx = { permissions, pluginId, lifecycle };
+  const ctx = { permissions, pluginId, lifecycle, ...(scope ? { scope } : {}) };
   // Only keys in ADAPTER_REGISTRY are included — platform-only fields (not in the registry)
   // are automatically excluded, enforcing the PlatformServices → PluginServices boundary.
   const result = Object.fromEntries(

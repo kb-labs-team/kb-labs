@@ -16,7 +16,7 @@
 
 import path from 'node:path';
 import { executeCommandV3 } from '@kb-labs/cli-runtime';
-import { noopUI, restrictAnalyticsReadPermissions } from '@kb-labs/plugin-contracts';
+import { noopUI, restrictActivityPermissions, restrictAnalyticsReadPermissions } from '@kb-labs/plugin-contracts';
 import type { PlatformContainer } from '@kb-labs/core-runtime';
 import type { PlatformServices } from '@kb-labs/plugin-contracts';
 import type { ErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
@@ -94,9 +94,13 @@ export async function callTool(
   resolvePlatform: PlatformResolver,
   callerPermissions: readonly string[] = [],
   projectId?: string,
+  mode?: 'local' | 'secured',
+  userId?: string,
 ): Promise<ToolCallResult> {
   const output = { text: [] as string[], structured: [] as UIOutput[] };
-  const container = resolvePlatform(tenantId);
+  const effectiveMode = mode ?? 'secured';
+  const effectiveTenantId = effectiveMode === 'local' && (!tenantId || tenantId === 'anonymous') ? 'local' : tenantId;
+  const container = resolvePlatform(effectiveTenantId);
   let error: ErrorEnvelope | undefined;
   let normalizedResult: { ok: true; data: unknown; meta?: unknown } | undefined;
 
@@ -112,14 +116,19 @@ export async function callTool(
       handlerPath: resolveHandlerPath(tool.pluginRoot, tool.handlerPath),
       argv: [],
       flags: args,
-      tenantId,
+      tenantId: effectiveTenantId,
+      userId,
       projectId,
+      mode: effectiveMode,
       // The normalized result is captured through onResult; avoid writing the
       // executor's JSON renderer to the process terminal.
       ui: noopUI,
       platform: createPlatformServices(container),
       platformContainer: container,
-      permissions: restrictAnalyticsReadPermissions(tool.permissions, callerPermissions),
+      permissions: restrictAnalyticsReadPermissions(
+        restrictActivityPermissions(tool.permissions, callerPermissions),
+        callerPermissions,
+      ),
       quotas: tool.permissions?.quotas,
     }),
   );

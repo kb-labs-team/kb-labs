@@ -1,12 +1,24 @@
 /**
  * Cross-platform socket path generation.
  *
- * - Unix/macOS: /tmp/kb-{id}.sock (Unix domain socket)
+ * - Unix/macOS: <tmpdir>/kb-ipc-<uid>/kb-{id}.sock (0700 per-UID directory)
  * - Windows: \\?\pipe\kb-{id} (Named pipe — same net API, no code changes)
  *
  * Each path MUST be unique per process/execution to avoid collisions
  * between concurrent services (REST, workflow, CLI).
  */
+
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+function getPrivateSocketDir(): string {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 'local';
+  const dir = path.join(os.tmpdir(), `kb-ipc-${uid}`);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+  return dir;
+}
 
 /**
  * Generate a platform-appropriate socket/pipe path.
@@ -18,7 +30,7 @@ export function createSocketPath(id: string): string {
   if (process.platform === 'win32') {
     return `\\\\?\\pipe\\kb-${id}`;
   }
-  return `/tmp/kb-${id}.sock`;
+  return path.join(getPrivateSocketDir(), `kb-${id}.sock`);
 }
 
 /**

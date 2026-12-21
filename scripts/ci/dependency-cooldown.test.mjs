@@ -202,3 +202,76 @@ test('daily security workflow checks expiry independently of a failed strict aud
   assert.match(workflow, /id: install-npm[\s\S]*pnpm audit --audit-level moderate/);
   assert.match(workflow, /if: \$\{\{ !cancelled\(\) && steps\.install-npm\.outcome == 'success' \}\}\s*\n\s*run: node scripts\/ci\/dependency-cooldown\.mjs expiry/);
 });
+
+// case: S-386.2
+test('ignoredCves policy validates entries and fails closed on untracked or expired CVEs', async () => {
+  const trackedPolicy = loadPolicy(JSON.stringify({
+    deferrals: [],
+    temporaryOverrides: [],
+    ignoredCves: [{ cve: 'CVE-2026-14257', reason: 'Tracked exception', reviewBy: '2027-01-31' }],
+  }));
+
+  assert.deepEqual(
+    await expiryIssues({
+      workspace: { minimumReleaseAge: 10080, auditConfig: { ignoreCves: ['CVE-2026-14257'] } },
+      policy: trackedPolicy,
+      publication,
+      now: Date.parse('2027-01-31T12:00:00Z'),
+    }),
+    [],
+  );
+
+  const expired = await expiryIssues({
+    workspace: { minimumReleaseAge: 10080, auditConfig: { ignoreCves: ['CVE-2026-14257'] } },
+    policy: trackedPolicy,
+    publication,
+    now: Date.parse('2027-02-01T00:00:00Z'),
+  });
+  assert.equal(expired.length, 1);
+  assert.match(expired[0], /CVE-2026-14257.*2027-01-31.*expired/);
+
+  const untracked = await expiryIssues({
+    workspace: { minimumReleaseAge: 10080, auditConfig: { ignoreCves: ['CVE-2026-99999'] } },
+    policy: trackedPolicy,
+    publication,
+    now: Date.parse('2026-12-20T00:00:00Z'),
+  });
+  assert.equal(untracked.length, 1);
+  assert.match(untracked[0], /CVE-2026-99999.*not tracked/);
+
+  await assert.rejects(
+    expiryIssues({
+      workspace: { minimumReleaseAge: 10080, auditConfig: { ignoreCves: 'CVE-2026-14257' } },
+      policy: trackedPolicy,
+      publication,
+    }),
+    /auditConfig\.ignoreCves/,
+  );
+
+  assert.throws(() => loadPolicy(JSON.stringify({
+    deferrals: [],
+    temporaryOverrides: [],
+    ignoredCves: [{ cve: 'GHSA-1234', reason: 'bad', reviewBy: '2027-01-31' }],
+  })), /ignoredCve/);
+  assert.throws(() => loadPolicy(JSON.stringify({
+    deferrals: [],
+    temporaryOverrides: [],
+    ignoredCves: [{ cve: 'CVE-2026-14257', reason: ' ', reviewBy: '2027-01-31' }],
+  })), /ignoredCve/);
+  assert.throws(() => loadPolicy(JSON.stringify({
+    deferrals: [],
+    temporaryOverrides: [],
+    ignoredCves: [{ cve: 'CVE-2026-14257', reason: 'bad date', reviewBy: '2027-02-30' }],
+  })), /ignoredCve/);
+  assert.throws(() => loadPolicy(JSON.stringify({
+    deferrals: [],
+    temporaryOverrides: [],
+    ignoredCves: [
+      { cve: 'CVE-2026-14257', reason: 'first', reviewBy: '2027-01-31' },
+      { cve: 'CVE-2026-14257', reason: 'dup', reviewBy: '2027-02-28' },
+    ],
+  })), /ignoredCve/);
+
+  const repoPolicy = loadPolicy(readFileSync(new URL('./dependency-cooldown.json', import.meta.url), 'utf8'));
+  assert.ok(repoPolicy.ignoredCves.some((entry) => entry.cve === 'CVE-2026-14257'));
+});

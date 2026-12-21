@@ -10,6 +10,7 @@ import { createErrorEnvelope, getCatalogEntry } from '@kb-labs/core-platform';
 import { normalizeBasePath, resolvePaths } from './path-helpers';
 import { platform } from '@kb-labs/core-runtime';
 import { restDomainOperationMetrics } from '../middleware/metrics.js';
+import { requireRestOperatorWhenSecured } from './operator-authorization.js';
 import type {
   EventsQuery,
   EventsResponse,
@@ -70,7 +71,7 @@ export async function registerAnalyticsRoutes(
         limit?: string;
         offset?: string;
       };
-    }>(path, { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: analyticsQuerySchema, response: withUxErrorResponses({ 200: uxSuccess({ type: 'object', properties: { events: { type: 'array', items: eventItemSchema }, total: { type: 'integer' }, hasMore: { type: 'boolean' } }, required: ['events', 'total', 'hasMore'], additionalProperties: false }) }) } }, async (request, reply) => {
+    }>(path, { preHandler: requireRestOperatorWhenSecured, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: analyticsQuerySchema, response: withUxErrorResponses({ 200: uxSuccess({ type: 'object', properties: { events: { type: 'array', items: eventItemSchema }, total: { type: 'integer' }, hasMore: { type: 'boolean' } }, required: ['events', 'total', 'hasMore'], additionalProperties: false }) }) } }, async (request, reply) => {
       try {
         const analytics = platform.analytics;
 
@@ -153,7 +154,7 @@ export async function registerAnalyticsRoutes(
   // Get aggregated statistics
   const statsPaths = resolvePaths(basePath, '/analytics/stats');
   for (const path of statsPaths) {
-    fastify.get(path, { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: uxSuccess({ type: 'object', properties: { totalEvents: { type: 'integer' }, byType: { type: 'object', additionalProperties: { type: 'integer' } }, bySource: { type: 'object', additionalProperties: { type: 'integer' } }, byActor: { type: 'object', additionalProperties: { type: 'integer' } }, timeRange: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'], additionalProperties: false }, persistence: { oneOf: [{ type: 'object', properties: { kind: { const: 'durable' } }, required: ['kind'], additionalProperties: false }, { type: 'object', properties: { kind: { const: 'ephemeral' }, notice: { type: 'object', properties: { message: { type: 'string' }, hint: { type: 'string' } }, required: ['message', 'hint'], additionalProperties: false } }, required: ['kind', 'notice'], additionalProperties: false }] } }, required: ['totalEvents', 'byType', 'bySource', 'byActor', 'timeRange', 'persistence'], additionalProperties: false }) }) } }, async (_request, reply) => {
+    fastify.get(path, { preHandler: requireRestOperatorWhenSecured, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: uxSuccess({ type: 'object', properties: { totalEvents: { type: 'integer' }, byType: { type: 'object', additionalProperties: { type: 'integer' } }, bySource: { type: 'object', additionalProperties: { type: 'integer' } }, byActor: { type: 'object', additionalProperties: { type: 'integer' } }, timeRange: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'], additionalProperties: false }, persistence: { oneOf: [{ type: 'object', properties: { kind: { const: 'durable' } }, required: ['kind'], additionalProperties: false }, { type: 'object', properties: { kind: { const: 'ephemeral' }, notice: { type: 'object', properties: { message: { type: 'string' }, hint: { type: 'string' } }, required: ['message', 'hint'], additionalProperties: false } }, required: ['kind', 'notice'], additionalProperties: false }] } }, required: ['totalEvents', 'byType', 'bySource', 'byActor', 'timeRange', 'persistence'], additionalProperties: false }) }) } }, async (_request, reply) => {
       try {
         const analytics = platform.analytics;
 
@@ -213,7 +214,7 @@ export async function registerAnalyticsRoutes(
   // Get WAL buffer status (if applicable)
   const bufferPaths = resolvePaths(basePath, '/analytics/buffer/status');
   for (const path of bufferPaths) {
-    fastify.get(path, { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: uxSuccess({ type: 'object', properties: { segments: { type: 'integer' }, totalSizeBytes: { type: 'integer' }, oldestEventTs: { type: ['string', 'null'] }, newestEventTs: { type: ['string', 'null'] } }, required: ['segments', 'totalSizeBytes', 'oldestEventTs', 'newestEventTs'], additionalProperties: false }) }) } }, async (_request, reply) => {
+    fastify.get(path, { preHandler: requireRestOperatorWhenSecured, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: uxSuccess({ type: 'object', properties: { segments: { type: 'integer' }, totalSizeBytes: { type: 'integer' }, oldestEventTs: { type: ['string', 'null'] }, newestEventTs: { type: ['string', 'null'] } }, required: ['segments', 'totalSizeBytes', 'oldestEventTs', 'newestEventTs'], additionalProperties: false }) }) } }, async (_request, reply) => {
       try {
         const analytics = platform.analytics;
 
@@ -283,7 +284,7 @@ export async function registerAnalyticsRoutes(
   // Get Dead-Letter Queue status (if applicable)
   const dlqPaths = resolvePaths(basePath, '/analytics/dlq/status');
   for (const path of dlqPaths) {
-    fastify.get(path, { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: uxSuccess({ type: 'object', properties: { failedEvents: { type: 'integer' }, oldestFailureTs: { type: ['string', 'null'] } }, required: ['failedEvents', 'oldestFailureTs'], additionalProperties: false }) }) } }, async (_request, reply) => {
+    fastify.get(path, { preHandler: requireRestOperatorWhenSecured, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: uxSuccess({ type: 'object', properties: { failedEvents: { type: 'integer' }, oldestFailureTs: { type: ['string', 'null'] } }, required: ['failedEvents', 'oldestFailureTs'], additionalProperties: false }) }) } }, async (_request, reply) => {
       try {
         const analytics = platform.analytics;
 

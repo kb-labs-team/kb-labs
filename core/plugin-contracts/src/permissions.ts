@@ -72,6 +72,8 @@ export interface PermissionSpec {
     embeddings?: boolean;
     /** Event bus access */
     events?: boolean | { publish?: string[]; subscribe?: string[] };
+    /** Log reader access (true = unrestricted across plugins) */
+    logs?: boolean;
     /**
      * Notifier access — emit and/or subscribe to the notification stream.
      *

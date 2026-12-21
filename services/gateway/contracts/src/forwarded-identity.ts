@@ -11,10 +11,21 @@ export const FORWARDED_IDENTITY_HEADER_NAMES = [
   'x-kb-auth-tier',
   'x-kb-auth-permissions',
   'x-kb-auth-source',
+  'x-kb-auth-project-id',
+  'x-kb-auth-app-id',
 ] as const;
 
-const [TYPE_HEADER, USER_ID_HEADER, TOKEN_ID_HEADER, NAMESPACE_ID_HEADER, TIER_HEADER, PERMISSIONS_HEADER, SOURCE_HEADER] =
-  FORWARDED_IDENTITY_HEADER_NAMES;
+const [
+  TYPE_HEADER,
+  USER_ID_HEADER,
+  TOKEN_ID_HEADER,
+  NAMESPACE_ID_HEADER,
+  TIER_HEADER,
+  PERMISSIONS_HEADER,
+  SOURCE_HEADER,
+  PROJECT_ID_HEADER,
+  APP_ID_HEADER,
+] = FORWARDED_IDENTITY_HEADER_NAMES;
 
 export type ForwardedIdentityHeaders = Readonly<
   Record<string, string | string[] | undefined>
@@ -50,6 +61,8 @@ export function forwardedIdentityHeaders(
   headers[USER_ID_HEADER] = auth.userId;
   if (auth.tokenId) { headers[TOKEN_ID_HEADER] = auth.tokenId; }
   headers[NAMESPACE_ID_HEADER] = auth.namespaceId;
+  if (auth.projectId) { headers[PROJECT_ID_HEADER] = auth.projectId; }
+  if (auth.appId) { headers[APP_ID_HEADER] = auth.appId; }
   headers[TIER_HEADER] = auth.tier;
   headers[PERMISSIONS_HEADER] = JSON.stringify(auth.permissions);
   return headers;
@@ -89,6 +102,8 @@ export function readForwardedIdentity(
     userId: header(headers, USER_ID_HEADER),
     tokenId: header(headers, TOKEN_ID_HEADER),
     namespaceId: header(headers, NAMESPACE_ID_HEADER),
+    projectId: header(headers, PROJECT_ID_HEADER),
+    appId: header(headers, APP_ID_HEADER),
     tier: header(headers, TIER_HEADER),
     permissions,
   });

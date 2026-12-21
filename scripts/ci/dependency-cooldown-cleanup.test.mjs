@@ -16,6 +16,22 @@ test('removing the final release age exception leaves a valid empty sequence', (
     'minimumReleaseAgeExclude: []\n');
 });
 
+test('removing the final release age exception removes a pre-header TEMP comment', () => {
+  const input = 'minimumReleaseAge: 10080\n# TEMP: critical advisory fix; remove after 2026-12-06.\nminimumReleaseAgeExclude:\n  - example@1.2.3\nstrictDepBuilds: true\n';
+  assert.equal(
+    removeYamlSequenceValue(input, 'minimumReleaseAgeExclude', 'example@1.2.3'),
+    'minimumReleaseAge: 10080\nminimumReleaseAgeExclude: []\nstrictDepBuilds: true\n',
+  );
+});
+
+test('removing the final map entry removes a pre-header TEMP comment', () => {
+  const input = 'minimumReleaseAge: 10080\n# TEMP: tracked temporary override.\noverrides:\n  example: 1.0.1\n';
+  assert.equal(
+    removeYamlMapEntry(input, 'overrides', 'example'),
+    'minimumReleaseAge: 10080\noverrides: {}\n',
+  );
+});
+
 function vulnerableFinding(version = '1.0.0', severity = 'moderate') {
   return { id: 'GHSA-abcd-efgh-ijkl', label: 'GHSA-abcd-efgh-ijkl', name: 'example', severity,
     exposures: new Set([JSON.stringify([version, 'root>example'])]) };

@@ -10,7 +10,7 @@ export const TokenPairSchema = z.object({
 
 /** Execution configuration for Workspace Agent */
 export const ExecutionConfigSchema = z.object({
-  /** Execution mode: in-process (fast, trust) or subprocess (sandboxed) */
+  /** Execution mode: in-process (fast, trust) or subprocess (fault-isolated child process; not an OS sandbox) */
   mode: z.enum(['in-process', 'subprocess']).default('in-process'),
   /** Overall execution timeout in ms */
   timeoutMs: z.number().positive().default(120_000),

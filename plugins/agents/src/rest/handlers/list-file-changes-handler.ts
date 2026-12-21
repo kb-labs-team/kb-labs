@@ -26,7 +26,7 @@ export default defineHandler({
       const query = input.query as Record<string, string> | undefined;
       const runId = query?.runId;
 
-      const sessionManager = new SessionManager(ctx.cwd);
+      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
       const session = await sessionManager.loadSession(sessionId);
       if (!session) {
         throw agentSessionNotFound(sessionId);

@@ -43,14 +43,21 @@ jobs:
   deploy:
     name: Deploy
     runs-on: ubuntu-latest
+    environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0  # full history for multi-commit push diff
+          persist-credentials: false
 
       - name: Pin to rollback SHA
         if: inputs.rollback-sha != ''
-        run: git checkout ${{ inputs.rollback-sha }}
+        env:
+          ROLLBACK_SHA: ${{ inputs.rollback-sha }}
+        run: |
+          set -euo pipefail
+          [[ "$ROLLBACK_SHA" =~ ^[0-9a-fA-F]{7,40}$ ]] || { echo "::error::Invalid rollback-sha: $ROLLBACK_SHA"; exit 1; }
+          git checkout -- "$ROLLBACK_SHA"
 
       - name: Restore deploy state
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -98,6 +105,20 @@ jobs:
       - name: Deploy marketplace-registry-app (pnpm deploy)
         run: pnpm deploy --filter @kb-labs/marketplace-registry-app --prod --legacy .kb/deploy/marketplace-registry-app
 
+      - name: Setup pinned SSH host key
+        env:
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SSH_KNOWN_HOSTS" ]]; then
+            echo "::error::Configure SSH_KNOWN_HOSTS secret (pinned SSH host keys required)"
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
       - name: Capture pre-deploy images (for rollback)
         id: pre_deploy
         env:
@@ -105,21 +126,35 @@ jobs:
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_KEY: ${{ secrets.SSH_KEY }}
         run: |
-          echo "$SSH_KEY" > /tmp/deploy_key && chmod 600 /tmp/deploy_key
-          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=no ${SSH_USER}@${SSH_HOST}"
-          WEB=$($SSH         "docker inspect kb-labs-web                  --format '{{.Config.Image}}' 2>/dev/null || true")
-          DOCS=$($SSH        "docker inspect kb-labs-docs                 --format '{{.Config.Image}}' 2>/dev/null || true")
-          GATEWAY=$($SSH     "docker inspect kb-gateway                   --format '{{.Config.Image}}' 2>/dev/null || true")
-          MARKETPLACE=$($SSH "docker inspect kb-marketplace-registry      --format '{{.Config.Image}}' 2>/dev/null || true")
-          echo "web=${WEB}"               >> "$GITHUB_OUTPUT"
-          echo "docs=${DOCS}"             >> "$GITHUB_OUTPUT"
-          echo "gateway=${GATEWAY}"       >> "$GITHUB_OUTPUT"
-          echo "marketplace=${MARKETPLACE}" >> "$GITHUB_OUTPUT"
-          echo "Pre-deploy: web=${WEB} docs=${DOCS} gateway=${GATEWAY} marketplace=${MARKETPLACE}"
-          rm -f /tmp/deploy_key
+          set -euo pipefail
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/deploy_key" && chmod 600 "$RUNNER_TEMP/deploy_key"
+          SSH="ssh -i $RUNNER_TEMP/deploy_key -o StrictHostKeyChecking=yes ${SSH_USER}@${SSH_HOST}"
+          capture_service() {
+            local key=$1 container=$2
+            local img workdir cfg service
+            img=$($SSH     "docker inspect '${container}' --format '{{.Config.Image}}' 2>/dev/null || true")
+            workdir=$($SSH "docker inspect '${container}' --format '{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}' 2>/dev/null || true")
+            cfg=$($SSH     "docker inspect '${container}' --format '{{index .Config.Labels \"com.docker.compose.project.config_files\"}}' 2>/dev/null || true")
+            service=$($SSH "docker inspect '${container}' --format '{{index .Config.Labels \"com.docker.compose.service\"}}' 2>/dev/null || true")
+            {
+              echo "${key}_image=${img}"
+              echo "${key}_workdir=${workdir}"
+              echo "${key}_cfg=${cfg}"
+              echo "${key}_service=${service}"
+            } >> "$GITHUB_OUTPUT"
+            echo "Pre-deploy ${key}: image=${img} service=${service} workdir=${workdir}"
+          }
+          capture_service "web"         "kb-labs-web"
+          capture_service "docs"        "kb-labs-docs"
+          capture_service "gateway"     "kb-gateway"
+          capture_service "marketplace" "kb-marketplace-registry"
+          rm -f "$RUNNER_TEMP/deploy_key"
 
       - name: Login to GHCR
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
 
       - name: Deploy
         env:
@@ -128,9 +163,12 @@ jobs:
           SSH_KEY: ${{ secrets.SSH_KEY }}
           KB_DEPLOY_BASE_REF: ${{ github.event.before }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ inputs.target }}
         run: |
-          if [ -n "${{ inputs.target }}" ]; then
-            ./tools/kb-deploy/kb-deploy run ${{ inputs.target }}
+          set -euo pipefail
+          if [ -n "$TARGET" ]; then
+            [[ "$TARGET" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "::error::Invalid target: $TARGET"; exit 1; }
+            ./tools/kb-deploy/kb-deploy run "$TARGET"
           else
             ./tools/kb-deploy/kb-deploy run
           fi
@@ -150,8 +188,9 @@ jobs:
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_KEY: ${{ secrets.SSH_KEY }}
         run: |
-          echo "$SSH_KEY" > /tmp/deploy_key && chmod 600 /tmp/deploy_key
-          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=no ${SSH_USER}@${SSH_HOST}"
+          set -euo pipefail
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/deploy_key" && chmod 600 "$RUNNER_TEMP/deploy_key"
+          SSH="ssh -i $RUNNER_TEMP/deploy_key -o StrictHostKeyChecking=yes ${SSH_USER}@${SSH_HOST}"
 
           echo "Waiting 30s for containers to be ready..."
           sleep 30
@@ -169,11 +208,11 @@ jobs:
           }
 
           FAILED=0
-          check "web"         "http://localhost:3000/"        || FAILED=1
-          check "docs"        "http://localhost:3001/"        || FAILED=1
-          check "gateway"     "http://localhost:4000/health"  || FAILED=1
-          check "marketplace" "http://localhost:5071/health"  || FAILED=1
-          rm -f /tmp/deploy_key
+          check "web"           "http://127.0.0.1:3000/"       || FAILED=1
+          check "docs"          "http://127.0.0.1:3001/"       || FAILED=1
+          check "gateway"       "http://127.0.0.1:4000/health" || FAILED=1
+          check "gateway-ready" "http://127.0.0.1:4000/ready"  || FAILED=1
+          rm -f "$RUNNER_TEMP/deploy_key"
           exit $FAILED
 
       - name: Cleanup unused images on server
@@ -183,10 +222,11 @@ jobs:
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_KEY: ${{ secrets.SSH_KEY }}
         run: |
-          echo "$SSH_KEY" > /tmp/deploy_key && chmod 600 /tmp/deploy_key
-          ssh -i /tmp/deploy_key -o StrictHostKeyChecking=no "${SSH_USER}@${SSH_HOST}" \
+          set -euo pipefail
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/deploy_key" && chmod 600 "$RUNNER_TEMP/deploy_key"
+          ssh -i "$RUNNER_TEMP/deploy_key" -o StrictHostKeyChecking=yes "${SSH_USER}@${SSH_HOST}" \
             "docker image prune -af"
-          rm -f /tmp/deploy_key
+          rm -f "$RUNNER_TEMP/deploy_key"
 
       - name: Rollback on smoke failure
         if: steps.smoke.outcome == 'failure'
@@ -194,39 +234,71 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_KEY: ${{ secrets.SSH_KEY }}
-          WEB_IMAGE:         ${{ steps.pre_deploy.outputs.web }}
-          DOCS_IMAGE:        ${{ steps.pre_deploy.outputs.docs }}
-          GATEWAY_IMAGE:     ${{ steps.pre_deploy.outputs.gateway }}
-          MARKETPLACE_IMAGE: ${{ steps.pre_deploy.outputs.marketplace }}
+          WEB_IMAGE:           ${{ steps.pre_deploy.outputs.web_image }}
+          WEB_WORKDIR:         ${{ steps.pre_deploy.outputs.web_workdir }}
+          WEB_CFG:             ${{ steps.pre_deploy.outputs.web_cfg }}
+          WEB_SERVICE:         ${{ steps.pre_deploy.outputs.web_service }}
+          DOCS_IMAGE:          ${{ steps.pre_deploy.outputs.docs_image }}
+          DOCS_WORKDIR:        ${{ steps.pre_deploy.outputs.docs_workdir }}
+          DOCS_CFG:            ${{ steps.pre_deploy.outputs.docs_cfg }}
+          DOCS_SERVICE:        ${{ steps.pre_deploy.outputs.docs_service }}
+          GATEWAY_IMAGE:       ${{ steps.pre_deploy.outputs.gateway_image }}
+          GATEWAY_WORKDIR:     ${{ steps.pre_deploy.outputs.gateway_workdir }}
+          GATEWAY_CFG:         ${{ steps.pre_deploy.outputs.gateway_cfg }}
+          GATEWAY_SERVICE:     ${{ steps.pre_deploy.outputs.gateway_service }}
+          MARKETPLACE_IMAGE:   ${{ steps.pre_deploy.outputs.marketplace_image }}
+          MARKETPLACE_WORKDIR: ${{ steps.pre_deploy.outputs.marketplace_workdir }}
+          MARKETPLACE_CFG:     ${{ steps.pre_deploy.outputs.marketplace_cfg }}
+          MARKETPLACE_SERVICE: ${{ steps.pre_deploy.outputs.marketplace_service }}
         run: |
-          echo "$SSH_KEY" > /tmp/deploy_key && chmod 600 /tmp/deploy_key
-          SSH="ssh -i /tmp/deploy_key -o StrictHostKeyChecking=no ${SSH_USER}@${SSH_HOST}"
+          set -euo pipefail
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/deploy_key" && chmod 600 "$RUNNER_TEMP/deploy_key"
+          SSH="ssh -i $RUNNER_TEMP/deploy_key -o StrictHostKeyChecking=yes ${SSH_USER}@${SSH_HOST}"
 
           rollback() {
-            local container=$1 image=$2 port=$3
+            local name=$1 image=$2 workdir=$3 cfg=$4 service=$5
             if [ -z "$image" ]; then
-              echo "No pre-deploy image for ${container}, skipping rollback"
+              echo "No pre-deploy image for ${name}, skipping rollback"
               return
             fi
-            echo "Rolling back ${container} → ${image}"
-            $SSH "docker pull '${image}' \
-              && docker stop '${container}' \
-              && docker rm   '${container}' \
-              && docker run -d \
-                   --name '${container}' \
-                   --restart unless-stopped \
-                   -p '${port}:${port}' \
-                   '${image}'"
+            if [ -z "$workdir" ] || [ -z "$cfg" ] || [ -z "$service" ]; then
+              echo "::warning::Missing Compose metadata for ${name}; refusing bare docker run rollback"
+              return
+            fi
+            echo "Rolling back ${name} (${service}) → ${image} via docker compose"
+            $SSH bash -s -- "$image" "$workdir" "$cfg" "$service" <<'REMOTE'
+          set -euo pipefail
+          IMAGE="$1"
+          WORKDIR="$2"
+          CFG_LIST="$3"
+          SERVICE="$4"
+          override="$(mktemp)"
+          trap 'rm -f "$override"' EXIT
+          printf 'services:\n  %s:\n    image: %s\n' "$SERVICE" "$IMAGE" > "$override"
+          compose_args=()
+          IFS=',' read -ra CFGS <<< "$CFG_LIST"
+          for f in "${CFGS[@]}"; do
+            compose_args+=(-f "$f")
+          done
+          compose_args+=(-f "$override")
+          cd "$WORKDIR"
+          docker pull "$IMAGE"
+          docker compose "${compose_args[@]}" up -d --no-deps --no-build "$SERVICE"
+          REMOTE
           }
 
-          rollback "kb-labs-web"             "$WEB_IMAGE"         3000
-          rollback "kb-labs-docs"            "$DOCS_IMAGE"        3001
-          rollback "kb-gateway"              "$GATEWAY_IMAGE"     4000
-          rollback "kb-marketplace-registry" "$MARKETPLACE_IMAGE" 5071
+          rollback "kb-labs-web"             "$WEB_IMAGE"         "$WEB_WORKDIR"         "$WEB_CFG"         "$WEB_SERVICE"
+          rollback "kb-labs-docs"            "$DOCS_IMAGE"        "$DOCS_WORKDIR"        "$DOCS_CFG"        "$DOCS_SERVICE"
+          rollback "kb-gateway"              "$GATEWAY_IMAGE"     "$GATEWAY_WORKDIR"     "$GATEWAY_CFG"     "$GATEWAY_SERVICE"
+          rollback "kb-marketplace-registry" "$MARKETPLACE_IMAGE" "$MARKETPLACE_WORKDIR" "$MARKETPLACE_CFG" "$MARKETPLACE_SERVICE"
 
-          rm -f /tmp/deploy_key
+          rm -f "$RUNNER_TEMP/deploy_key"
           echo "::error::Smoke test failed — rolled back all services to pre-deploy images"
           exit 1
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy_key"
 
       - name: Save deploy state
         if: always()

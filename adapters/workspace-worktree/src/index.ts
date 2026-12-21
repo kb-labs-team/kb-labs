@@ -1,4 +1,4 @@
-import { exec, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { readFile, realpath, writeFile } from 'node:fs/promises';
@@ -6,7 +6,6 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { exportGitPatch, metadataEnvironment } from './export-patch.js';
 
-const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 import type {
   IWorkspaceProvider,
@@ -62,6 +61,39 @@ interface WorktreeRecord {
   repoRoot: string;
   worktreeBaseDir: string;
   baseCommit?: string;
+}
+
+const SENSITIVE_INSTALL_ENV_KEYS = new Set([
+  'GATEWAY_INTERNAL_SECRET',
+  'GATEWAY_JWT_SECRET',
+  'KB_STATE_DAEMON_SECRET',
+  'KB_HOST_CONTROL_TOKEN',
+  'KB_REGISTRY_SIGNING_KEY',
+  'KB_INTERNAL_SECRET',
+  'KB_PLATFORM_SOCKET_TOKEN',
+  'NODE_OPTIONS',
+  'NODE_REPL_EXTERNAL_MODULE',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'DYLD_INSERT_LIBRARIES',
+  'DYLD_LIBRARY_PATH',
+  'DYLD_FRAMEWORK_PATH',
+  'BASH_ENV',
+  'ENV',
+  'PROMPT_COMMAND',
+]);
+
+function sanitizedInstallEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) { continue; }
+    const upper = key.toUpperCase();
+    if (SENSITIVE_INSTALL_ENV_KEYS.has(upper) || upper.endsWith('_INTERNAL_SECRET')) {
+      continue;
+    }
+    env[key] = value;
+  }
+  return env;
 }
 
 const TIMEOUTS = {
@@ -225,6 +257,24 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
     }
   }
 
+  private assertSafeBranchRef(branch: string): void {
+    if (
+      !branch
+      || branch.startsWith('-')
+      || /[\0\s]/.test(branch)
+      || !/^[a-zA-Z0-9_\-./]+$/.test(branch)
+      || branch.includes('..')
+    ) {
+      throw new Error(`Invalid branch name: ${branch}`);
+    }
+  }
+
+  private assertSafeGitRef(ref: string): void {
+    if (!ref || ref.startsWith('-') || /[\0\s]/.test(ref)) {
+      throw new Error(`Invalid git ref: ${ref}`);
+    }
+  }
+
   async materialize(request: MaterializeWorkspaceRequest): Promise<WorkspaceDescriptor> {
     const workspaceId = request.workspaceId ?? `wt_${randomUUID().slice(0, 8)}`;
     this.assertWorkspaceId(workspaceId);
@@ -232,10 +282,8 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
     const runId = request.ownerRunId ?? (request.metadata as Record<string, unknown>)?.runId as string | undefined;
     const onProgress = request.onProgress;
 
-    const safeBranch = branch.replace(/[^a-zA-Z0-9_\-./]/g, '');
-    if (!safeBranch || safeBranch !== branch) {
-      throw new Error(`Invalid branch name: ${branch}`);
-    }
+    this.assertSafeBranchRef(branch);
+    const safeBranch = branch;
 
     const projectRoot = request.projectRoot ?? this.configuredProjectRoot;
     const platformRoot = request.platformRoot ?? this.configuredPlatformRoot;
@@ -306,8 +354,9 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
       const baseCommitRef = requestedBaseCommit ?? await this.resolveSourceRef(branch, repoRoot);
       // Stage 1: Create worktree
       progress('worktree', `Creating worktree from ${safeBranch}...`, 10);
-      await this.exec(
-        `git worktree add --detach "${worktreePath}" ${baseCommitRef}`,
+      await this.execFile(
+        'git',
+        ['worktree', 'add', '--detach', worktreePath, baseCommitRef],
         repoRoot,
         TIMEOUTS.worktree,
       );
@@ -320,8 +369,9 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
       // Stage 2: Initialize submodules
       if (this.initSubmodules) {
         progress('submodules', 'Initializing submodules...', 30);
-        await this.exec(
-          'git submodule update --recursive',
+        await this.execFile(
+          'git',
+          ['submodule', 'update', '--recursive'],
           worktreePath,
           TIMEOUTS.submodules,
         );
@@ -331,10 +381,12 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
       // Stage 3: Install dependencies
       if (this.installDeps) {
         progress('dependencies', 'Installing dependencies (pnpm install)...', 65);
-        await this.exec(
-          'pnpm install --frozen-lockfile',
+        await this.execFile(
+          'pnpm',
+          ['install', '--frozen-lockfile', '--ignore-scripts'],
           worktreePath,
           TIMEOUTS.install,
+          sanitizedInstallEnv(),
         );
         progress('dependencies', 'Dependencies installed', 90);
       }
@@ -465,13 +517,13 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
     }
 
     try {
-      await this.exec(`git worktree remove "${record.worktreePath}" --force`, record.repoRoot, TIMEOUTS.cleanup);
+      await this.execFile('git', ['worktree', 'remove', '--force', record.worktreePath], record.repoRoot, TIMEOUTS.cleanup);
     } catch {
       if (existsSync(record.worktreePath)) {
         rmSync(record.worktreePath, { recursive: true, force: true });
       }
       try {
-        await this.exec('git worktree prune', record.repoRoot, TIMEOUTS.cleanup);
+        await this.execFile('git', ['worktree', 'prune'], record.repoRoot, TIMEOUTS.cleanup);
       } catch { /* ignore */ }
     }
 
@@ -513,7 +565,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
   private async inspectWorktree(worktreePath: string): Promise<WorkspaceCleanupResult['reason'] | 'not-worktree'> {
     let topLevel: string;
     try {
-      topLevel = (await this.exec('git rev-parse --show-toplevel', worktreePath, TIMEOUTS.cleanup)).trim();
+      topLevel = (await this.execFile('git', ['rev-parse', '--show-toplevel'], worktreePath, TIMEOUTS.cleanup)).trim();
     } catch {
       return 'status-unavailable';
     }
@@ -522,7 +574,12 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
     }
 
     try {
-      const status = await this.exec('git --no-optional-locks status --porcelain --untracked-files=all', worktreePath, TIMEOUTS.cleanup);
+      const status = await this.execFile(
+        'git',
+        ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all'],
+        worktreePath,
+        TIMEOUTS.cleanup,
+      );
       return status.trim() ? 'dirty' : 'ownership-unverified';
     } catch {
       return 'status-unavailable';
@@ -552,6 +609,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
   }
 
   async resolveSourceRef(sourceRef: string, projectRoot: string): Promise<string> {
+    this.assertSafeGitRef(sourceRef);
     const repoRoot = await this.resolveOwnerRoot(projectRoot);
     const commit = (await this.gitOutput(
       ['rev-parse', '--verify', '--end-of-options', `${sourceRef}^{commit}`],
@@ -602,8 +660,8 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
     }
   }
 
-  private async exec(command: string, cwd: string, timeout = 60_000): Promise<string> {
-    const { stdout } = await execAsync(command, { cwd, encoding: 'utf8', timeout });
+  private async execFile(file: string, args: string[], cwd: string, timeout = 60_000, env?: NodeJS.ProcessEnv): Promise<string> {
+    const { stdout } = await execFileAsync(file, args, { cwd, encoding: 'utf8', timeout, ...(env ? { env } : {}) });
     return stdout;
   }
 

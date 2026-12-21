@@ -9,6 +9,7 @@
 import '../types.js';
 import type { FastifyInstance } from 'fastify';
 import { parseMutatingScope, scopeBodySchemaFragment } from '../scope-parser.js';
+import { requireMarketplaceReadIdentity } from './auth-guard.js';
 
 export function registerDiagnosticsRoutes(app: FastifyInstance): void {
   app.get('/diagnostics', {
@@ -21,6 +22,7 @@ export function registerDiagnosticsRoutes(app: FastifyInstance): void {
       },
     },
   }, async (request, reply) => {
+    if (!requireMarketplaceReadIdentity(request.headers, reply)) { return; }
     const ctx = parseMutatingScope(request.query as Record<string, unknown>);
     const report = await app.observability.observeOperation(
       'marketplace.doctor',

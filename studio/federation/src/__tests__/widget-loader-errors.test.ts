@@ -115,12 +115,9 @@ describe('loadPageComponent — error scenarios', () => {
     expect(mockLoadRemote).toHaveBeenCalledWith('testPlugin/Dashboard');
   });
 
-  it('handles exposed module without ./ prefix', async () => {
-    const FakePage = () => null;
-    mockLoadRemote.mockResolvedValue({ default: FakePage });
-
-    await loadPageComponent('testPlugin', 'Settings', undefined, 0, 1);
-
-    expect(mockLoadRemote).toHaveBeenCalledWith('testPlugin/Settings');
+  // case: S-381.5
+  it('rejects exposed module without ./ prefix', async () => {
+    await expect(loadPageComponent('testPlugin', 'Settings', undefined, 0, 1)).rejects.toThrow(PageLoadError);
+    expect(mockLoadRemote).not.toHaveBeenCalled();
   });
 });

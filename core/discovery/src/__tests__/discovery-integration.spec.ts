@@ -16,6 +16,7 @@ import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 import type { IExtensionStore } from '@kb-labs/core-extension-store';
 import { DiscoveryManager } from '../discovery-manager.js';
+import { computePackageIntegrity } from '../integrity.js';
 import {
   writeMarketplaceLock,
   createEmptyLock,
@@ -71,7 +72,7 @@ describe('Discovery Integration: install → discover → available', () => {
 
     return {
       dir: pluginDir,
-      integrity: computeIntegrity(pkgJson),
+      integrity: await computePackageIntegrity(pluginDir),
       relPath: `./plugins/${opts.name}`,
     };
   }
@@ -133,7 +134,7 @@ describe('Discovery Integration: install → discover → available', () => {
       schema: 'kb.marketplace/3',
       plugins: {
         '@vendor/outside': {
-          version: '1.0.0', integrity: computeIntegrity(JSON.stringify({ name: '@vendor/outside', version: '1.0.0' })),
+          version: '1.0.0', integrity: await computePackageIntegrity(outsidePlugin),
           artifactSha256: 'a'.repeat(64),
           package: '@vendor/outside', resolvedPath: path.relative(projectRoot, outsidePlugin), enabled: true,
           source: 'marketplace', marketplaceSource: 'npm', signatureStatus: 'unsigned',

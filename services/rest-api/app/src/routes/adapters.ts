@@ -10,6 +10,7 @@ import { normalizeBasePath, resolvePaths } from './path-helpers';
 import { platform } from '@kb-labs/core-runtime';
 import { createErrorEnvelope, createProductErrorEnvelope, type IAnalytics } from '@kb-labs/core-platform';
 import type { AnalyticsEvent } from '@kb-labs/core-platform/adapters';
+import { requireRestOperatorWhenSecured } from './operator-authorization.js';
 
 /**
  * LLM usage statistics response
@@ -254,7 +255,7 @@ export async function registerAdaptersRoutes(
   // Returns aggregated LLM usage statistics
   const llmUsagePaths = resolvePaths(basePath, '/adapters/llm/usage');
   for (const path of llmUsagePaths) {
-    fastify.get(path, { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: adapterQuerySchema, response: withUxErrorResponses({ 200: adapterSuccessResponse }) } }, async (request, reply) => {
+    fastify.get(path, { preHandler: requireRestOperatorWhenSecured, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: adapterQuerySchema, response: withUxErrorResponses({ 200: adapterSuccessResponse }) } }, async (request, reply) => {
       const analytics = platform.analytics;
 
       // Check if analytics supports reading
@@ -489,7 +490,7 @@ export async function registerAdaptersRoutes(
   // Query params: from, to, groupBy (hour|day|week|month), breakdownBy (dot-path), metrics (csv), models (csv, legacy filter)
   const llmDailyStatsPaths = resolvePaths(basePath, '/adapters/llm/daily-stats');
   for (const path of llmDailyStatsPaths) {
-    fastify.get(path, { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: adapterQuerySchema, response: withUxErrorResponses({ 200: adapterSuccessResponse }) } }, async (request, reply) => {
+    fastify.get(path, { preHandler: requireRestOperatorWhenSecured, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: adapterQuerySchema, response: withUxErrorResponses({ 200: adapterSuccessResponse }) } }, async (request, reply) => {
       const analytics = platform.analytics;
 
       if (!analytics.getDailyStats) {
@@ -551,7 +552,7 @@ export async function registerAdaptersRoutes(
   // Query params: from, to, groupBy (hour|day|week|month), breakdownBy (dot-path), metrics (csv)
   const embeddingsDailyStatsPaths = resolvePaths(basePath, '/adapters/embeddings/daily-stats');
   for (const path of embeddingsDailyStatsPaths) {
-    fastify.get(path, { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: adapterQuerySchema, response: withUxErrorResponses({ 200: adapterSuccessResponse }) } }, async (request, reply) => {
+    fastify.get(path, { preHandler: requireRestOperatorWhenSecured, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: adapterQuerySchema, response: withUxErrorResponses({ 200: adapterSuccessResponse }) } }, async (request, reply) => {
       const analytics = platform.analytics;
 
       if (!analytics.getDailyStats) {
@@ -601,7 +602,7 @@ export async function registerAdaptersRoutes(
   // Returns aggregated Embeddings usage statistics
   const embeddingsUsagePaths = resolvePaths(basePath, '/adapters/embeddings/usage');
   for (const path of embeddingsUsagePaths) {
-    fastify.get(path, { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: adapterQuerySchema, response: withUxErrorResponses({ 200: adapterSuccessResponse }) } }, async (request, reply) => {
+    fastify.get(path, { preHandler: requireRestOperatorWhenSecured, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: adapterQuerySchema, response: withUxErrorResponses({ 200: adapterSuccessResponse }) } }, async (request, reply) => {
       const analytics = platform.analytics;
 
       if (!analytics.getEvents) {

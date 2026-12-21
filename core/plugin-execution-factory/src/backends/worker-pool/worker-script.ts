@@ -113,7 +113,9 @@ function createTransport(): ITransport {
       if (!socketPath) {
         throw new Error('unix-socket transport requires KB_PLATFORM_SOCKET_PATH env var');
       }
-      return new UnixSocketTransport({ socketPath });
+      const authToken = process.env.KB_PLATFORM_SOCKET_TOKEN;
+      delete process.env.KB_PLATFORM_SOCKET_TOKEN;
+      return new UnixSocketTransport({ socketPath, authToken });
     }
     default:
       throw new Error(`Unknown platform transport type: '${type}'. Set KB_PLATFORM_TRANSPORT to 'ipc' or 'unix-socket'.`);
@@ -174,6 +176,11 @@ async function handleExecute(message: ExecuteMessage): Promise<void> {
     ? request.context.sensitiveValues.filter((value): value is string => typeof value === 'string')
     : [];
   const startMs = Date.now();
+  const hasExecutionToken = typeof message.executionToken === 'string' && message.executionToken.length > 0;
+  const socketTransport = hasExecutionToken && transport instanceof UnixSocketTransport ? transport : undefined;
+  if (socketTransport) {
+    socketTransport.setAuthToken(message.executionToken);
+  }
   try {
     // Dynamic import to avoid loading at startup
     const { runInProcess, createStreamingUI } = await import('@kb-labs/plugin-runtime');
@@ -298,6 +305,7 @@ async function handleExecute(message: ExecuteMessage): Promise<void> {
         platformRoot: request.platformRoot,
         environment: request.env,
         adapterMiddlewares,
+        ...(hasExecutionToken ? { alreadyGoverned: true } : {}),
       })));
 
     const elapsedMs = Date.now() - startMs;
@@ -321,6 +329,7 @@ async function handleExecute(message: ExecuteMessage): Promise<void> {
   } catch (error) {
     sendError(requestId, normalizeExecutionFailure(error, request).error, sensitiveValues);
   } finally {
+    socketTransport?.setAuthToken(undefined);
     setJsonMode(false);
   }
 }

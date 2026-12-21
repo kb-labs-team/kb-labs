@@ -7,12 +7,20 @@
  * POST /internal/resolve-host  — resolve hostId for namespace + strategy
  */
 
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { globalDispatcher } from '../hosts/dispatcher.js';
 import type { HostRegistry } from '../hosts/registry.js';
 import { getClientByHandle } from '@kb-labs/gateway-auth';
 import { sendAuthError } from '../auth/error-response.js';
 import { uxErrorResponses } from '../route-schema.js';
+
+function internalSecretMatches(expected: string | undefined, provided: unknown): boolean {
+  if (!expected || typeof provided !== 'string') { return false; }
+  const expectedDigest = createHash('sha256').update(expected).digest();
+  const providedDigest = createHash('sha256').update(provided).digest();
+  return timingSafeEqual(expectedDigest, providedDigest);
+}
 
 export function registerInternalRoutes(
   scope: FastifyInstance,
@@ -37,8 +45,7 @@ export function registerInternalRoutes(
       response: { 200: { type: 'object', properties: { result: {} }, required: ['result'] }, ...uxErrorResponses([400, 403, 502, 503]) },
     },
   }, async (request, reply) => {
-    const provided = request.headers['x-internal-secret'];
-    if (!internalSecret || provided !== internalSecret) {
+    if (!internalSecretMatches(internalSecret, request.headers['x-internal-secret'])) {
       return sendAuthError(reply, 403);
     }
 
@@ -85,8 +92,7 @@ export function registerInternalRoutes(
   scope.get('/internal/auth/handle/:handle', { config: { uxFixture: { validResult: 'error-envelope' } },
     schema: { params: { type: 'object', properties: { handle: { type: 'string' } }, required: ['handle'] }, querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 200: { type: 'object', properties: { namespaceId: { type: 'string' }, name: { type: 'string' }, handle: { type: 'string' } }, required: ['namespaceId', 'name', 'handle'] }, ...uxErrorResponses([403, 404, 503]) } },
   }, async (request, reply) => {
-    const provided = request.headers['x-internal-secret'];
-    if (!internalSecret || provided !== internalSecret) {
+    if (!internalSecretMatches(internalSecret, request.headers['x-internal-secret'])) {
       return sendAuthError(reply, 403);
     }
     if (!cache) {
@@ -120,8 +126,7 @@ export function registerInternalRoutes(
       response: { 200: { type: 'object', properties: { hostId: { type: 'string' }, strategy: { type: 'string' }, namespaceId: { type: 'string' } }, required: ['hostId', 'strategy', 'namespaceId'] }, ...uxErrorResponses([403, 404]) },
     },
   }, async (request, reply) => {
-    const provided = request.headers['x-internal-secret'];
-    if (!internalSecret || provided !== internalSecret) {
+    if (!internalSecretMatches(internalSecret, request.headers['x-internal-secret'])) {
       return sendAuthError(reply, 403);
     }
 

@@ -18,6 +18,7 @@ import type { ICache, ILogger, ILLM, LLMResponse, LLMToolCallResponse } from '@k
 import type { JwtConfig } from '@kb-labs/gateway-auth';
 import { createAuthMiddleware } from '../auth/middleware.js';
 import { registerLLMGatewayRoutes } from '../llm/routes.js';
+import type { LlmBudgetGuard } from '../llm/budget-guard.js';
 
 // ── Mocks ─────────────────────────────────────────────────────────────────
 
@@ -357,5 +358,57 @@ describe('POST /api/v1/llm/chat/completions', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json().model).toBe(tier);
     }
+  });
+
+  it('commits budget reservation on mid-stream error, counts tools/tool_calls, and returns generic stream error message', async () => {
+    const commit = vi.fn(async () => {});
+    const release = vi.fn(async () => {});
+    const reserve = vi.fn(async () => ({
+      allowed: true as const,
+      reservation: { estimatedTokens: 100, estimatedMicroUsd: 100, commit, release },
+    }));
+    const budgetGuard: LlmBudgetGuard = { reserve };
+    const cache = makeCache();
+    await cache.set(`host:token:${TEST_TOKEN}`, { hostId: 'host-test', namespaceId: 'ns-test' });
+    const meteredApp = Fastify({ logger: false });
+    await meteredApp.register(async (s) => {
+      s.addHook('onRequest', createAuthMiddleware(cache, stubJwtConfig));
+      registerLLMGatewayRoutes(s as any, noopLogger, { authEnabled: true, budgetGuard });
+    });
+    await meteredApp.ready();
+
+    (mockLLM.stream as any).mockReturnValueOnce((async function* () {
+      yield 'hello world!';
+      throw new Error('secret upstream stack detail');
+    })());
+
+    const res = await meteredApp.inject({
+      method: 'POST',
+      url: '/api/v1/llm/chat/completions',
+      headers: { authorization: TEST_AUTH_HEADER },
+      payload: makeCompletionPayload({
+        stream: true,
+        messages: [
+          {
+            role: 'assistant',
+            content: 'Calling tool',
+            tool_calls: [{ id: 'c1', type: 'function', function: { name: 'fn', arguments: '{"a":"1234567890"}' } }],
+          },
+          { role: 'user', content: 'Hi' },
+        ],
+        tools: [{ type: 'function', function: { name: 'fn', description: 'desc', parameters: { type: 'object' } } }],
+      }),
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('Upstream LLM stream error');
+    expect(res.body).not.toContain('secret upstream stack detail');
+    expect(reserve).toHaveBeenCalledTimes(1);
+    const reserveInput = (reserve.mock.calls[0] as unknown as [{ estimatedInputTokens: number }])[0];
+    expect(reserveInput.estimatedInputTokens).toBeGreaterThan(20);
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(release).not.toHaveBeenCalled();
+
+    await meteredApp.close();
   });
 });
