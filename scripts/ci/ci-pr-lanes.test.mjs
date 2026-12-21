@@ -86,7 +86,7 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
     assert.equal(ciPr.jobs[removed], undefined, `${removed} must not run in PR CI`);
   }
 
-  for (const retained of ['preflight', 'build-tools', 'build', 'warm-build', 'checks', 'affected-tests', 'affected-cli-qa', 'qa-case-validation', 'internal-tool-tests',
+  for (const retained of ['preflight', 'build-tools', 'workspace-standards', 'build', 'warm-build', 'checks', 'affected-tests', 'affected-cli-qa', 'qa-case-validation', 'internal-tool-tests',
     'affected-lint', 'e2e-test-plan', 'affected-test-plan', 'affected-check-zone-plan', 'launcher-v2-contracts', 'launcher-e2e', 'affected-release-preflight', 'affected-gate', 'ci-evidence']) {
     assert.ok(ciPr.jobs[retained], `${retained} remains part of PR CI`);
   }
@@ -144,7 +144,7 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   assert.deepEqual(ciPr.jobs.build.permissions, { contents: 'read', actions: 'read', 'pull-requests': 'read' });
 
   const evidenceNeeds = ciPr.jobs['ci-evidence'].needs;
-  for (const id of ['preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'affected-test-plan', 'affected-check-zone-plan', 'internal-tool-tests', 'affected-lint', 'affected-release-preflight', 'affected-gate']) {
+  for (const id of ['preflight', 'workspace-standards', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'affected-test-plan', 'affected-check-zone-plan', 'internal-tool-tests', 'affected-lint', 'affected-release-preflight', 'affected-gate']) {
     assert.ok(evidenceNeeds.includes(id), `${id} must be represented in CI evidence`);
   }
   for (const removed of ['release-build-preflight', 'full-dist-for-devkit-build', 'full-unit-tests', 'devkit-checks']) {
@@ -240,12 +240,20 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.equal(gate.if, 'always()');
   assert.ok(ciPr.jobs['ci-evidence'].needs.includes('affected-gate'), 'the required gate stays in CI evidence');
   assert.deepEqual(gate.needs, [
-    'preflight', 'build-tools', 'affected-lint', 'affected-release-preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'qa-case-validation', 'internal-tool-tests', 'e2e-test-plan',
+    'preflight', 'build-tools', 'workspace-standards', 'affected-lint', 'affected-release-preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'qa-case-validation', 'internal-tool-tests', 'e2e-test-plan',
     'affected-test-plan',
     'affected-check-zone-plan',
     'affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth',
     'launcher-v2-contracts', 'launcher-e2e',
   ]);
+  const standards = ciPr.jobs['workspace-standards'];
+  assert.equal(standards.name, 'Quality / Workspace standards');
+  assert.deepEqual(standards.needs, ['preflight', 'build-tools']);
+  assert.equal(standards.if, "needs.preflight.outputs.docs_only != 'true'");
+  assert.equal(
+    standards.steps.find(step => step.name === 'Run fast workspace standards checks').run,
+    './tools/kb-devkit/kb-devkit check --exclude ci-clean-machine-lanes,go-module-suite,adapter-manifest,plugin-cli-test-policy,check-marketplace-lock',
+  );
   for (const shadow of ['full-unit-tests', 'full-dist-for-devkit-build', 'devkit-checks', 'baseline-delta']) {
     assert.ok(!gate.needs.includes(shadow), `${shadow} stays outside the independent gate`);
   }
@@ -361,15 +369,26 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
     'OpenAI provides the manifest-discovered local embeddings default used by the root workspace');
 });
 
-test('PR heavy suites are opt-in and nightly E2E retains uncovered affected suites', () => {
-  for (const id of ['affected-release-preflight', 'affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth', 'launcher-e2e']) {
+test('PR heavy suites stay opt-in except targeted perimeter E2E on pull_request', () => {
+  for (const id of ['affected-release-preflight', 'affected-e2e-oauth', 'launcher-e2e']) {
     assert.match(ciPr.jobs[id].if, /full-ci/, `${id} must not consume runners in ordinary PR or merge-group runs`);
+  }
+  for (const id of ['affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth']) {
+    assert.match(ciPr.jobs[id].if, /github\.event_name == 'pull_request'/, `${id} must never run on merge_group`);
+    assert.match(ciPr.jobs[id].if, /full-ci/, `${id} keeps full-ci selection`);
+    assert.match(ciPr.jobs[id].if, /perimeter_/, `${id} auto-runs for critical perimeter PRs`);
   }
   assert.match(ciPr.jobs['affected-gate'].steps.find(step => /Verify tested SHA/.test(step.name)).env.FULL_CI, /full-ci/);
   const gateEnv = ciPr.jobs['affected-gate'].steps.find(step => /Verify tested SHA/.test(step.name)).env;
   assert.match(gateEnv.FULL_EXECUTION, /merge_group/);
   assert.match(gateEnv.BUILD_TOOLS_RESULT, /needs.build-tools.result/);
+  assert.match(gateEnv.WORKSPACE_STANDARDS_RESULT, /needs.workspace-standards.result/);
   assert.match(gateEnv.LINT_RESULT, /needs.affected-lint.result/);
+  assert.equal(gateEnv.EVENT_NAME, '${{ github.event_name }}');
+  assert.equal(gateEnv.DOCS_ONLY, '${{ needs.preflight.outputs.docs_only }}');
+  assert.equal(gateEnv.PERIMETER_AUTO_E2E, '${{ needs.e2e-test-plan.outputs.perimeter_auto_e2e }}');
+  assert.equal(gateEnv.PERIMETER_GENERIC, '${{ needs.e2e-test-plan.outputs.perimeter_generic }}');
+  assert.equal(gateEnv.PERIMETER_HAS_AUTH, '${{ needs.e2e-test-plan.outputs.perimeter_has_auth }}');
   for (const id of ['build', 'checks', 'affected-tests']) {
     assert.match(ciPr.jobs[id].if, /merge_group/);
     assert.match(ciPr.jobs[id].if, /full-ci/);
@@ -488,10 +507,11 @@ test('verification-branch nightly creates evidence without writing GitHub issues
 });
 
 // case: S-262.25
-test('PR affected E2E stays available behind full-ci opt-in', () => {
+test('PR affected E2E supports full-ci opt-in and targeted perimeter auto-E2E', () => {
   const plan = ciPr.jobs['e2e-test-plan'];
-  assert.ok(plan.outputs?.generic && plan.outputs?.has_auth && plan.outputs?.has_oauth && plan.outputs?.has_launcher && plan.outputs?.launcher_contracts_required && plan.outputs?.release_preflight_required,
-    'the validated plan exposes its selected E2E scope');
+  assert.ok(plan.outputs?.generic && plan.outputs?.has_auth && plan.outputs?.has_oauth && plan.outputs?.has_launcher && plan.outputs?.launcher_contracts_required && plan.outputs?.release_preflight_required
+    && plan.outputs?.perimeter_auto_e2e && plan.outputs?.perimeter_generic && plan.outputs?.perimeter_has_auth,
+  'the validated plan exposes its selected and perimeter E2E scope');
   const launcherContracts = ciPr.jobs['launcher-v2-contracts'];
   assert.equal(launcherContracts.if, "needs.e2e-test-plan.outputs.launcher_contracts_required == 'true'");
   const matrixSelector = plan.steps.find(step => step.name === 'Create same-run E2E selection');
@@ -534,7 +554,9 @@ test('PR affected selector rejects malformed plans and retains auth, OAuth and l
       return spawnSync('bash', ['-e', '-c', script], { cwd: dir, env: { ...process.env, GITHUB_OUTPUT: output }, encoding: 'utf8' });
     };
     assert.equal(run([]).status, 0);
-    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nlauncher_changed=false\nqa_cases_changed=false\nlauncher_contracts_required=false\nrelease_preflight_required=false/);
+    assert.match(readFileSync(output, 'utf8'), /generic=\[\]\nhas_auth=false\nhas_oauth=false\nhas_launcher=false\nlauncher_changed=false\nqa_cases_changed=false\nlauncher_contracts_required=false\nrelease_preflight_required=false\nperimeter_auto_e2e=false\nperimeter_generic=\[\]\nperimeter_has_auth=false/);
+    assert.equal(run([], [{ paths: ['services/host/src/index.ts'] }]).status, 0);
+    assert.match(readFileSync(output, 'utf8'), /perimeter_auto_e2e=true\nperimeter_generic=\["gateway","services"\]\nperimeter_has_auth=true/);
     assert.equal(run([{ runner: 'docker', suites: ['e2e-auth', 'e2e-oauth'] }]).status, 0);
     assert.match(readFileSync(output, 'utf8'), /has_auth=true\nhas_oauth=true/);
     assert.equal(run([{ runner: 'launcher', suites: ['e2e-kb-create'] }]).status, 0);

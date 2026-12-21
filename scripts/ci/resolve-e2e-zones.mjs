@@ -14,6 +14,40 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MARKER = '<!-- kb-ci-test-plan -->';
+const SHARED_PERIMETER_PREFIXES = [
+  'services/host/',
+  'services/gateway/',
+  'services/state/',
+  'services/marketplace/core/',
+  'core/plugin-execution/',
+];
+const PERIMETER_DOCKER_ORDER = ['gateway', 'services'];
+
+export function resolvePerimeterE2E(changes) {
+  const generic = new Set();
+  let hasAuth = false;
+  for (const change of changes ?? []) {
+    if (!change || !Array.isArray(change.paths)) continue;
+    for (const file of change.paths) {
+      if (typeof file !== 'string') continue;
+      if (SHARED_PERIMETER_PREFIXES.some((prefix) => file.startsWith(prefix))) {
+        generic.add('gateway');
+        generic.add('services');
+        hasAuth = true;
+        continue;
+      }
+      if (file.startsWith('e2e/auth/')) hasAuth = true;
+      if (file.startsWith('e2e/gateway/')) generic.add('gateway');
+      if (file.startsWith('e2e/services/')) generic.add('services');
+    }
+  }
+  const perimeterGeneric = PERIMETER_DOCKER_ORDER.filter((suite) => generic.has(suite));
+  return {
+    perimeter_auto_e2e: perimeterGeneric.length > 0 || hasAuth,
+    perimeter_generic: perimeterGeneric,
+    perimeter_has_auth: hasAuth,
+  };
+}
 
 function args() {
   const value = (name, fallback = '') => {
@@ -125,6 +159,7 @@ export function buildPlan(changes, zones) {
     changes,
     selected: [...selected.values()].map((item) => ({ ...item, files: [...new Set(item.files)], reasons: [...item.reasons] })),
     warnings: [...new Map(warnings.map((warning) => [JSON.stringify(warning), warning])).values()],
+    perimeter: resolvePerimeterE2E(changes),
   };
 }
 
@@ -136,6 +171,13 @@ export function markdown(plan, baseRef) {
     for (const zone of plan.selected) {
       lines.push(`- **${zone.zone}** [${zone.runner}] → ${zone.suites.map((suite) => `\`${suite}\``).join(', ')} _(${zone.reasons.join('; ')})_`);
     }
+  }
+  if (plan.perimeter?.perimeter_auto_e2e) {
+    const suites = [
+      ...plan.perimeter.perimeter_generic.map((suite) => `\`e2e-${suite}\``),
+      ...(plan.perimeter.perimeter_has_auth ? ['`e2e-auth`'] : []),
+    ];
+    lines.push('', '### Automatic perimeter E2E (PR without `full-ci`)', '', `- Runs automatically on \`pull_request\`: ${suites.join(', ')}`);
   }
   if (plan.warnings.length > 0) {
     lines.push('', '### Coverage warnings', '');
