@@ -150,11 +150,34 @@ function isMissingExecutable(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT';
 }
 
+const PNPM_ERROR_CODE_RE = /ERR_PNPM_[A-Z0-9_]+/;
+
+function extractPnpmErrorCode(...streams: unknown[]): string | undefined {
+  for (const stream of streams) {
+    if (typeof stream !== 'string') { continue; }
+    const match = PNPM_ERROR_CODE_RE.exec(stream);
+    if (match) { return match[0]; }
+  }
+  return undefined;
+}
+
 function safeProcessFailure(err: unknown): string {
   if (!err || typeof err !== 'object') { return 'package manager process failed'; }
-  const failure = err as { timedOut?: unknown; exitCode?: unknown; signal?: unknown; code?: unknown };
+  const failure = err as {
+    timedOut?: unknown;
+    exitCode?: unknown;
+    signal?: unknown;
+    code?: unknown;
+    stdout?: unknown;
+    stderr?: unknown;
+  };
   if (failure.timedOut === true) { return 'package manager timed out'; }
-  if (typeof failure.exitCode === 'number') { return `package manager exited with code ${failure.exitCode}`; }
+  if (typeof failure.exitCode === 'number') {
+    const pnpmErrorCode = extractPnpmErrorCode(failure.stdout, failure.stderr);
+    return pnpmErrorCode
+      ? `package manager exited with code ${failure.exitCode} (${pnpmErrorCode})`
+      : `package manager exited with code ${failure.exitCode}`;
+  }
   if (typeof failure.signal === 'string' && /^[A-Z0-9]+$/.test(failure.signal)) {
     return `package manager was interrupted by ${failure.signal}`;
   }
@@ -265,6 +288,9 @@ async function writeSyntheticProject(projectDir: string, name: string, spec: str
   await fs.writeFile(path.join(projectDir, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`, 'utf-8');
   // autoInstallPeers: false — a store entry never resolves platform peers itself;
   // the host wires them at runtime with a resolve hook (ADR-0048 D5).
+  // Exclude fastq@1.20.5 (GitHub Actions OIDC SLSA v1 attested, 2026-12-14T20:01Z)
+  // so pnpm's trustPolicy: no-downgrade does not select fastq@1.20.4 (manual publish,
+  // no provenance, 2026-12-14T15:24Z) during the minimumReleaseAge window.
   await fs.writeFile(
     path.join(projectDir, 'pnpm-workspace.yaml'),
     [
@@ -274,6 +300,8 @@ async function writeSyntheticProject(projectDir: string, name: string, spec: str
       'blockExoticSubdeps: true',
       'trustPolicy: no-downgrade',
       'allowBuilds: {}',
+      'minimumReleaseAgeExclude:',
+      '  - fastq@1.20.5',
       '',
     ].join('\n'),
     'utf-8',
