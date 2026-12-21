@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProjectMcpService } from '../../src/mcp/project-service.js';
 import { createToolRegistry } from '../../src/tools/index.js';
-import { deserialize, serialize } from '@kb-labs/core-platform/serializable';
+import { deserialize, serialize } from '@kb-labs/sdk/testing';
 import { ToolManager } from '../../src/core/tools/tool-manager.js';
 import { ToolCatalog } from '../../src/core/tools/tool-catalog.js';
 import { resolveBuiltinMcpEndpoint } from '../../src/mcp/builtin-endpoint.js';

@@ -1,10 +1,16 @@
-import { serialize } from '@kb-labs/core-platform/serializable';
+import {
+  ActivityHost,
+  ActivityService,
+  InMemoryDocumentDatabase,
+  bindPluginActivity,
+  issueActivityScope,
+  serialize,
+  type ActivityContext,
+} from '@kb-labs/sdk/testing';
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ActivityHost, ActivityService, bindPluginActivity, issueActivityScope, type ActivityContext } from '@kb-labs/core-platform';
-import { InMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import { authorizeTool, type ToolAuthorityRequest } from '../../src/core/tools/tool-authority.js';
 import { createToolConfirmation } from '../../src/core/tools/tool-policy-runtime.js';
 import { createCoreToolPack } from '../../src/core/tools/core-tool-pack.js';

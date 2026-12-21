@@ -356,6 +356,9 @@ export type {
   WSSender,
   WSLifecycleEvent,
   WSInput,
+  // Workspace API types
+  WorkspaceInfo,
+  WorkspaceMaterializeRequest,
 } from "./contracts/index.js";
 
 // Re-export tool factory
