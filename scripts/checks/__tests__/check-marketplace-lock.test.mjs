@@ -33,7 +33,7 @@ async function runCheck(lock) {
 test('accepts a v3 project pin without machine paths', async () => {
   const result = await runCheck({
     schema: 'kb.marketplace/3',
-    plugins: { '@scope/plugin': { version: '1.2.3', integrity: 'sha512-abc', package: '@scope/plugin', enabled: true, source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'unsigned' } },
+    plugins: { '@scope/plugin': { version: '1.2.3', integrity: 'sha512-abc', artifactSha256: 'a'.repeat(64), package: '@scope/plugin', enabled: true, source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'unsigned' } },
   });
   try {
     assert.equal(result.status, 0, result.stderr);
@@ -86,7 +86,7 @@ test('reports a v2 lock with the regeneration command', async () => {
 test('rejects a machine path in a project pin', async () => {
   const result = await runCheck({
     schema: 'kb.marketplace/3',
-    plugins: { demo: { version: '1.0.0', integrity: 'sha512-abc', package: 'demo-entry', enabled: true, source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'unsigned', resolvedPath: '/machine/store/demo' } },
+    plugins: { demo: { version: '1.0.0', integrity: 'sha512-abc', artifactSha256: 'a'.repeat(64), package: 'demo-entry', enabled: true, source: 'marketplace', marketplaceSource: 'registry', signatureStatus: 'unsigned', resolvedPath: '/machine/store/demo' } },
   });
   try {
     assert.equal(result.status, 1);
