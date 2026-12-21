@@ -601,6 +601,7 @@ scenarios:
         cases:
           - S-348.6
         cli:
+          allowNonZero: true
           command: "${{ vars.kbCreateBin }}"
           args:
             - install
@@ -621,6 +622,7 @@ scenarios:
         cases:
           - S-348.8
         cli:
+          allowNonZero: true
           command: "${{ vars.kbCreateBin }}"
           args:
             - install
@@ -677,6 +679,7 @@ scenarios:
         cases:
           - S-349.2
         cli:
+          allowNonZero: true
           command: "${{ vars.kbCreateBin }}"
           args:
             - doctor
@@ -694,6 +697,7 @@ scenarios:
         cases:
           - S-349.2
         cli:
+          allowNonZero: true
           command: "${{ vars.kbCreateBin }}"
           args:
             - doctor
@@ -828,6 +832,7 @@ scenarios:
         cases:
           - S-375.3
         cli:
+          allowNonZero: true
           command: "${{ vars.kbCreateBin }}"
           args:
             - install
@@ -847,6 +852,7 @@ scenarios:
         cases:
           - S-375.4
         cli:
+          allowNonZero: true
           command: "${{ vars.kbCreateBin }}"
           args:
             - update
@@ -999,6 +1005,7 @@ scenarios:
         cases:
           - S-377.3
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - release

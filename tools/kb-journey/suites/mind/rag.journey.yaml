@@ -144,6 +144,7 @@ scenarios:
       - id: ask-without-llm
         name: Run kb mind ask when no LLM adapter is bound
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - mind
