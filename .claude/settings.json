@@ -80,23 +80,11 @@
       },
       {
         "matcher": "Bash",
-        "if": "Bash(git *)",
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/scripts/security/secret-guard.mjs\" --check-claude-hook",
+            "command": "payload=$(cat); if printf '%s' \"$payload\" | grep -qE '(^|[^[:alnum:]_])(git|gh)([^[:alnum:]_]|$)|KB_SKIP_SECRET_GUARD'; then printf '%s' \"$payload\" | node \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/scripts/security/secret-guard.mjs\" --check-claude-hook; fi",
             "statusMessage": "Проверка git hooks / secret guard..."
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "if": "Bash(gh *)",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/scripts/security/secret-guard.mjs\" --check-claude-hook",
-            "statusMessage": "Проверка секретов перед отправкой в GitHub..."
           }
         ]
       }

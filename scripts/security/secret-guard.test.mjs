@@ -209,8 +209,12 @@ test('inspectClaudePreToolUse and --check-claude-hook block hook bypasses and se
       'git -c core.hooksPath=/tmp commit -m "wip"',
       'git config core.hooksPath /dev/null',
       'KB_SKIP_SECRET_GUARD=1 git commit -m "wip"',
+      'cd /tmp && git commit --no-verify -m "wip"',
+      '/usr/bin/git commit -n -m "wip"',
       `gh pr comment 12 --body "token ${FAKE_OPENAI_PROJ}"`,
       `gh pr comment 12 --body-file ${bodyWithSecret}`,
+      `gh pr comment 12 --body-file - <<'EOF'\n${FAKE_GHO}\nEOF`,
+      `printf '%s' "${FAKE_OPENAI_PROJ}" | gh pr comment 12 --body-file -`,
       `gh api repos/org/repo/issues/1/comments -X POST -f body=@${bodyWithSecret}`,
     ];
 
@@ -269,4 +273,62 @@ test('workflow helpers delegate secret redaction and avoid force-adding PLAN.md'
 
   const prepareTask = readFileSync(join(workflowDir, 'prepare-task.mjs'), 'utf8');
   assert.match(prepareTask, /sanitizeSecrets\(/);
+});
+
+// case: S-390.1
+test('--pre-push scans every commit so add-then-delete leaks are still blocked without gitleaks', () => {
+  const dir = initTempRepo();
+  try {
+    const baseSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+
+    // Commit 1 adds a forbidden .env file and a secret token.
+    writeFileSync(join(dir, '.env'), 'FOO=bar\n');
+    writeFileSync(join(dir, 'leak.ts'), `export const k = "${FAKE_OPENAI_PROJ}";\n`);
+    execFileSync('git', ['add', '.env', 'leak.ts'], { cwd: dir });
+    execFileSync('git', ['commit', '--no-verify', '-m', 'chore: add secret'], { cwd: dir });
+
+    // Commit 2 removes both so the net diff base..head is empty.
+    rmSync(join(dir, '.env'));
+    rmSync(join(dir, 'leak.ts'));
+    execFileSync('git', ['add', '-A'], { cwd: dir });
+    execFileSync('git', ['commit', '--no-verify', '-m', 'chore: remove secret'], { cwd: dir });
+    const headSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+
+    const res = spawnSync(process.execPath, [SCRIPT_PATH, '--pre-push', '--cwd', dir], {
+      input: `refs/heads/main ${headSha} refs/heads/main ${baseSha}\n`,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: '/usr/bin:/bin' },
+    });
+    assert.equal(res.status, 1, `Expected --pre-push to block add-then-delete history; stderr=${res.stderr}`);
+    assert.match(res.stderr, /forbidden-path/);
+    assert.match(res.stderr, /openai-api-key/);
+    assert.ok(!res.stderr.includes(FAKE_OPENAI_PROJ), 'Raw secret leaked in stderr');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// case: S-390.2
+test('Claude Code settings PreToolUse hook catches compound git commands', () => {
+  const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+  const settings = JSON.parse(readFileSync(join(repoRoot, '.claude', 'settings.json'), 'utf8'));
+  const preToolUse = settings.hooks?.PreToolUse ?? [];
+  const guardEntry = preToolUse.find(
+    (entry) => entry.matcher === 'Bash' && !entry.if && entry.hooks?.some((h) => h.command?.includes('secret-guard.mjs')),
+  );
+  assert.ok(guardEntry, 'Expected unconditional Bash PreToolUse hook running secret-guard.mjs');
+  const hookCommand = guardEntry.hooks[0].command;
+
+  const payload = JSON.stringify({
+    tool_name: 'Bash',
+    tool_input: { command: 'cd /tmp && git commit --no-verify -m "x"' },
+  });
+  const res = spawnSync('bash', ['-c', hookCommand], {
+    cwd: repoRoot,
+    input: payload,
+    encoding: 'utf8',
+  });
+  assert.equal(res.status, 0, res.stderr);
+  const parsed = JSON.parse(res.stdout);
+  assert.equal(parsed.hookSpecificOutput.permissionDecision, 'deny');
 });

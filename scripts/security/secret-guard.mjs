@@ -16,6 +16,7 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ZERO_SHA = '0'.repeat(40);
+const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const MAX_SCAN_FILE_BYTES = 2 * 1024 * 1024;
 
 /** Path allowlist mirroring `.gitleaks.toml` for intentional test fixtures. */
@@ -577,7 +578,7 @@ function inspectGitSegment(tokens) {
   return null;
 }
 
-function inspectGhSegment(tokens, cwd) {
+function inspectGhSegment(tokens, cwd, fullCommand) {
   const area = tokens[1];
   if (!area) return null;
 
@@ -608,9 +609,9 @@ function inspectGhSegment(tokens, cwd) {
 
   if (!isMutating) return null;
 
-  // Scan inline arguments (skipping exact tokens that are not secret-bearing flags).
-  const joinedArgs = tokens.slice(1).join(' ');
-  const inlineFindings = scanTextForSecrets(joinedArgs, { filePath: 'gh-command' });
+  // Scan the entire shell command (covers inline args, multiline heredocs, and piped text).
+  const textToScan = typeof fullCommand === 'string' && fullCommand.length > 0 ? fullCommand : tokens.slice(1).join(' ');
+  const inlineFindings = scanTextForSecrets(textToScan, { filePath: 'gh-command' });
   if (inlineFindings.length > 0) {
     return `GitHub command blocked: detected ${inlineFindings[0].ruleId} in command arguments (${inlineFindings[0].redactedSnippet}).`;
   }
@@ -684,7 +685,7 @@ export function inspectClaudePreToolUse(payload, { cwd = process.cwd() } = {}) {
       const reason = inspectGitSegment(tokens);
       if (reason) return { denied: true, reason };
     } else if (bin === 'gh') {
-      const reason = inspectGhSegment(tokens, cwd);
+      const reason = inspectGhSegment(tokens, cwd, command);
       if (reason) return { denied: true, reason };
     }
   }
@@ -772,30 +773,36 @@ export function scanStaged(cwd) {
 
 export function scanRange(cwd, baseRef, headRef) {
   const findings = [];
-  const range = `${baseRef}..${headRef}`;
-  const namesRaw = runGit(cwd, ['diff', '--name-only', '--diff-filter=ACMR', range]);
-  const files = namesRaw.split(/\r?\n/).filter(Boolean);
+  const revSpec = baseRef === EMPTY_TREE_SHA ? headRef : `${baseRef}..${headRef}`;
+
+  // Inspect every commit in the range so secrets or forbidden files added in one
+  // commit and deleted in a later commit cannot slip past a net diff check.
+  const namesRaw = runGit(cwd, ['log', '--format=', '--name-only', '--diff-filter=ACMR', revSpec]);
+  const files = [...new Set(namesRaw.split(/\r?\n/).filter(Boolean))];
 
   for (const file of files) {
     const pathError = checkForbiddenPath(file);
     if (pathError) {
       findings.push({ ruleId: 'forbidden-path', filePath: normalizePath(file), line: 0, redactedSnippet: pathError });
     }
-    if (normalizePath(file) === '.claude/settings.json') {
-      try {
-        const content = runGit(cwd, ['show', `${headRef}:.claude/settings.json`]);
-        findings.push(...checkClaudeSettingsJson(content, file));
-      } catch {
-        // File may not exist at headRef.
-      }
+  }
+
+  const settingsCommitsRaw = runGit(cwd, ['log', '--format=%H', revSpec, '--', '.claude/settings.json']);
+  const settingsCommits = settingsCommitsRaw.split(/\r?\n/).filter(Boolean);
+  for (const commitSha of settingsCommits) {
+    try {
+      const content = runGit(cwd, ['show', `${commitSha}:.claude/settings.json`]);
+      findings.push(...checkClaudeSettingsJson(content, '.claude/settings.json'));
+    } catch {
+      // File may have been deleted in this commit.
     }
   }
 
-  const diffText = runGit(cwd, ['diff', '-U0', '--diff-filter=ACMR', range]);
+  const diffText = runGit(cwd, ['log', '-p', '-U0', '--diff-filter=ACMR', revSpec]);
   findings.push(...scanUnifiedDiff(diffText));
 
   if (findings.length === 0) {
-    findings.push(...runGitleaks(cwd, ['--log-opts', range]));
+    findings.push(...runGitleaks(cwd, ['--log-opts', revSpec]));
   }
   return findings;
 }
@@ -812,7 +819,7 @@ function resolveBaseForNewBranch(cwd, localSha) {
   try {
     return runGit(cwd, ['rev-parse', `${localSha}~1`]).trim();
   } catch {
-    return '4b825dc642cb6eb9a060e54bf8d69288fbee4904'; // git empty tree
+    return EMPTY_TREE_SHA; // git empty tree
   }
 }
 
