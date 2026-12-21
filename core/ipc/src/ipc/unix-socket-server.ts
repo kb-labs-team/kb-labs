@@ -23,7 +23,6 @@
 
 import * as net from 'net';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { withTransientEventBus } from '@kb-labs/core-platform';

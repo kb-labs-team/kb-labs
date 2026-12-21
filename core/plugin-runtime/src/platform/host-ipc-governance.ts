@@ -154,56 +154,54 @@ export function createHostGovernedIpcPlatform(
 
   const allowedAdapters = computeAllowedIpcAdapters(descriptor.permissions, descriptor);
 
-  const governed: IPlatformAdapters = {
-    ...governedServices,
-    processExecutor: undefined,
-    activityHost: undefined,
-    analyticsReadHost: undefined,
-    websocket: undefined,
-    config: {
-      getConfig: async () => {
-        throw new PermissionError('Config section access is not permitted over IPC', {
-          plugin: descriptor.pluginId,
-          permission: 'config',
-        });
-      },
-      getRawConfig: async () => {
-        throw new PermissionError('Raw config access is not permitted over IPC', {
-          plugin: descriptor.pluginId,
-          permission: 'config',
-        });
-      },
-    },
-  };
-
+  let activityHost: IPlatformAdapters['activityHost'];
   if (rawPlatform.activityHost && descriptor.permissions.platform?.activity && descriptor.activityScope) {
     const pinnedActivityScope = descriptor.activityScope;
     const rawActivityHost = rawPlatform.activityHost;
-    governed.activityHost = {
+    activityHost = {
       call: (_clientScope, operation, input) =>
         rawActivityHost.call(pinnedActivityScope, operation, input),
     };
   }
+
+  let analyticsReadHost: IPlatformAdapters['analyticsReadHost'];
   if (rawPlatform.analyticsReadHost && descriptor.permissions.platform?.analyticsRead && descriptor.analyticsReadScope) {
     const pinnedAnalyticsScope = descriptor.analyticsReadScope;
     const rawAnalyticsReadHost = rawPlatform.analyticsReadHost;
-    governed.analyticsReadHost = {
+    analyticsReadHost = {
       getDailyStats: (_s, q) => rawAnalyticsReadHost.getDailyStats(pinnedAnalyticsScope, q),
       getEvents: (_s, q) => rawAnalyticsReadHost.getEvents(pinnedAnalyticsScope, q),
       getStats: (_s) => rawAnalyticsReadHost.getStats(pinnedAnalyticsScope),
       getEventTypeStats: (_s, q) => rawAnalyticsReadHost.getEventTypeStats(pinnedAnalyticsScope, q),
     };
   }
+
+  let websocket: IPlatformAdapters['websocket'];
   if (rawPlatform.websocket && descriptor.hostType === 'ws') {
-    governed.websocket = rawPlatform.websocket;
+    websocket = rawPlatform.websocket;
     if (!allowedAdapters.includes('websocket')) {
       allowedAdapters.push('websocket');
     }
   }
+
+  let config: IPlatformAdapters['config'] = {
+    getConfig: async () => {
+      throw new PermissionError('Config section access is not permitted over IPC', {
+        plugin: descriptor.pluginId,
+        permission: 'config',
+      });
+    },
+    getRawConfig: async () => {
+      throw new PermissionError('Raw config access is not permitted over IPC', {
+        plugin: descriptor.pluginId,
+        permission: 'config',
+      });
+    },
+  };
   if (rawPlatform.config && descriptor.configSection) {
     const allowedSection = descriptor.configSection;
     const rawConfig = rawPlatform.config;
-    governed.config = {
+    config = {
       getConfig: async (productId, profileId) => {
         if (productId !== allowedSection) {
           throw new PermissionError(
@@ -224,6 +222,8 @@ export function createHostGovernedIpcPlatform(
       allowedAdapters.push('config');
     }
   }
+
+  let invoke: IPlatformAdapters['invoke'] = governedServices.invoke;
   if (rawPlatform.invoke && descriptor.permissions.invoke?.allow?.length) {
     const allowList = descriptor.permissions.invoke.allow;
     const rawInvoke = rawPlatform.invoke;
@@ -234,15 +234,15 @@ export function createHostGovernedIpcPlatform(
           ? targetPluginId.startsWith(pattern.slice(0, -1))
           : targetPluginId === pattern,
       );
-    governed.invoke = {
-      call: async (request) => {
+    invoke = {
+      call: async <T = unknown>(request: Parameters<IPlatformAdapters['invoke']['call']>[0]) => {
         if (!request || typeof request.pluginId !== 'string' || !isAllowedTarget(request.pluginId)) {
           throw new PermissionError(
             `Invoke target '${request?.pluginId}' is not permitted`,
             { plugin: descriptor.pluginId, permission: 'invoke' },
           );
         }
-        return rawInvoke.call(request);
+        return rawInvoke.call<T>(request);
       },
       isAvailable: async (pluginId, command) => {
         if (!isAllowedTarget(pluginId)) {
@@ -255,6 +255,16 @@ export function createHostGovernedIpcPlatform(
       },
     };
   }
+
+  const governed: IPlatformAdapters = {
+    ...governedServices,
+    processExecutor: undefined,
+    activityHost,
+    analyticsReadHost,
+    websocket,
+    config,
+    invoke,
+  };
 
   return { governed, allowedAdapters };
 }
