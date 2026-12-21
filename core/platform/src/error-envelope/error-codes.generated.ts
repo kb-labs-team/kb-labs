@@ -68,6 +68,7 @@ export type CatalogErrorCode =
   | "KB_DEVKIT_TASK_GRAPH_INVALID"
   | "KB_DEVKIT_TASK_LOG_UNAVAILABLE"
   | "KB_ENV_PROFILE_MISMATCH"
+  | "KB_GATEWAY_RECOVERY_FAILED"
   | "KB_HOST_ADAPTER_UNAVAILABLE"
   | "KB_HOST_ALREADY_RUNNING"
   | "KB_HOST_CONTROL_UNAUTHORIZED"
@@ -297,6 +298,7 @@ export type CatalogErrorCode =
   | "KB_UPDATE_NO_SNAPSHOT"
   | "KB_UPDATE_SECRET_REFUSED"
   | "KB_UPDATE_VERIFY_FAILED"
+  | "KB_WORKSPACE_PATCH_EXPORT_FAILED"
   | "QUEUE_FULL"
   | "WORKER_CRASHED"
   | "WORKER_START_FAILED"
@@ -369,6 +371,7 @@ export interface CatalogTemplateParameters {
   "KB_DEVKIT_TASK_GRAPH_INVALID": { "dependency": string; "dependencyTask": string; "task": string };
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": { "logDirectory": string; "package": string; "task": string };
   "KB_ENV_PROFILE_MISMATCH": Record<never, never>;
+  "KB_GATEWAY_RECOVERY_FAILED": Record<never, never>;
   "KB_HOST_ADAPTER_UNAVAILABLE": { "reason": string; "slot": string };
   "KB_HOST_ALREADY_RUNNING": { "nextCommand": string };
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<never, never>;
@@ -598,6 +601,7 @@ export interface CatalogTemplateParameters {
   "KB_UPDATE_NO_SNAPSHOT": Record<never, never>;
   "KB_UPDATE_SECRET_REFUSED": { "secret": string };
   "KB_UPDATE_VERIFY_FAILED": { "version": string };
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": Record<never, never>;
   "QUEUE_FULL": { "maxQueueSize": string; "queueSize": string };
   "WORKER_CRASHED": Record<never, never>;
   "WORKER_START_FAILED": { "failureCode": string };
@@ -670,6 +674,7 @@ export interface CatalogProducerInputFor {
   "KB_DEVKIT_TASK_GRAPH_INVALID": CatalogProducerCommon & ({ details: { "dependency": string; "dependencyTask": string; "task": string; "package"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "dependency"?: string; "dependencyTask"?: string; "task"?: string; "package"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "dependency": string; "dependencyTask": string; "task": string; "package"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "dependency"?: string; "dependencyTask"?: string; "task"?: string; "package"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": CatalogProducerCommon & ({ details: { "logDirectory": string; "package": string; "task": string; "logError"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "logDirectory"?: string; "package"?: string; "task"?: string; "logError"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "logDirectory": string; "package": string; "task": string; "logError"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "logDirectory"?: string; "package"?: string; "task"?: string; "logError"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_ENV_PROFILE_MISMATCH": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_GATEWAY_RECOVERY_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_ADAPTER_UNAVAILABLE": CatalogProducerCommon & ({ details: { "reason": string; "slot": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "reason": string; "slot": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "reason"?: string; "slot": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "reason"?: string; "slot"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_ALREADY_RUNNING": CatalogProducerCommon & ({ details: { "nextCommand": string; "pid"?: string; "platformRoot"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "nextCommand"?: string; "pid"?: string; "platformRoot"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "nextCommand": string; "pid"?: string; "platformRoot"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "nextCommand"?: string; "pid"?: string; "platformRoot"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_CONTROL_UNAUTHORIZED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -899,6 +904,7 @@ export interface CatalogProducerInputFor {
   "KB_UPDATE_NO_SNAPSHOT": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_UPDATE_SECRET_REFUSED": CatalogProducerCommon & ({ details: { "secret": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "secret": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "secret"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "secret"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_UPDATE_VERIFY_FAILED": CatalogProducerCommon & ({ details: { "version": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "version": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "version"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "version"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "QUEUE_FULL": CatalogProducerCommon & ({ details: { "maxQueueSize": string; "queueSize": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "maxQueueSize": string; "queueSize": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "maxQueueSize"?: string; "queueSize"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "maxQueueSize"?: string; "queueSize"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "WORKER_CRASHED": CatalogProducerCommon & ({ details?: { "exitCode"?: string; "signal"?: string; "workerId"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "exitCode"?: string; "signal"?: string; "workerId"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "exitCode"?: string; "signal"?: string; "workerId"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "exitCode"?: string; "signal"?: string; "workerId"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "WORKER_START_FAILED": CatalogProducerCommon & ({ details: { "failureCode": string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "failureCode"?: string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "failureCode": string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "failureCode"?: string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
@@ -973,6 +979,7 @@ export interface CatalogDetailsFor {
   "KB_DEVKIT_TASK_GRAPH_INVALID": { "dependency": string; "dependencyTask": string; "task": string; "package"?: string };
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": { "logDirectory": string; "package": string; "task": string; "logError"?: string; "logPath"?: string };
   "KB_ENV_PROFILE_MISMATCH": Record<string, never>;
+  "KB_GATEWAY_RECOVERY_FAILED": Record<string, never>;
   "KB_HOST_ADAPTER_UNAVAILABLE": { "reason": string; "slot": string };
   "KB_HOST_ALREADY_RUNNING": { "nextCommand": string; "pid"?: string; "platformRoot"?: string };
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<string, never>;
@@ -1202,6 +1209,7 @@ export interface CatalogDetailsFor {
   "KB_UPDATE_NO_SNAPSHOT": Record<string, never>;
   "KB_UPDATE_SECRET_REFUSED": { "secret": string };
   "KB_UPDATE_VERIFY_FAILED": { "version": string };
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": Record<string, never>;
   "QUEUE_FULL": { "maxQueueSize": string; "queueSize": string };
   "WORKER_CRASHED": { "exitCode"?: string; "signal"?: string; "workerId"?: string };
   "WORKER_START_FAILED": { "failureCode": string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string };
@@ -1330,6 +1338,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_DEVKIT_TASK_GRAPH_INVALID": ["dependency","dependencyTask","task"],
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": ["logDirectory","package","task"],
   "KB_ENV_PROFILE_MISMATCH": [],
+  "KB_GATEWAY_RECOVERY_FAILED": [],
   "KB_HOST_ADAPTER_UNAVAILABLE": ["reason","slot"],
   "KB_HOST_ALREADY_RUNNING": ["nextCommand"],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
@@ -1559,6 +1568,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": ["secret"],
   "KB_UPDATE_VERIFY_FAILED": ["version"],
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
   "QUEUE_FULL": ["maxQueueSize","queueSize"],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": ["failureCode"],
@@ -1631,6 +1641,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_DEVKIT_TASK_GRAPH_INVALID": [],
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": [],
   "KB_ENV_PROFILE_MISMATCH": [],
+  "KB_GATEWAY_RECOVERY_FAILED": [],
   "KB_HOST_ADAPTER_UNAVAILABLE": ["reason","slot"],
   "KB_HOST_ALREADY_RUNNING": [],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
@@ -1860,6 +1871,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": ["secret"],
   "KB_UPDATE_VERIFY_FAILED": ["version"],
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
   "QUEUE_FULL": ["maxQueueSize","queueSize"],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": [],
@@ -1932,6 +1944,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_DEVKIT_TASK_GRAPH_INVALID": ["dependency","dependencyTask","task"],
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": ["logDirectory","package","task"],
   "KB_ENV_PROFILE_MISMATCH": [],
+  "KB_GATEWAY_RECOVERY_FAILED": [],
   "KB_HOST_ADAPTER_UNAVAILABLE": ["slot"],
   "KB_HOST_ALREADY_RUNNING": ["nextCommand"],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
@@ -2161,6 +2174,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": [],
   "KB_UPDATE_VERIFY_FAILED": [],
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
   "QUEUE_FULL": [],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": ["failureCode"],
@@ -2233,6 +2247,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_DEVKIT_TASK_GRAPH_INVALID": ["dependency","dependencyTask","task"],
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": ["logDirectory","package","task"],
   "KB_ENV_PROFILE_MISMATCH": [],
+  "KB_GATEWAY_RECOVERY_FAILED": [],
   "KB_HOST_ADAPTER_UNAVAILABLE": ["reason","slot"],
   "KB_HOST_ALREADY_RUNNING": ["nextCommand"],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
@@ -2462,6 +2477,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": ["secret"],
   "KB_UPDATE_VERIFY_FAILED": ["version"],
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
   "QUEUE_FULL": ["maxQueueSize","queueSize"],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": ["failureCode"],
@@ -2534,6 +2550,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_DEVKIT_TASK_GRAPH_INVALID": [],
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": [],
   "KB_ENV_PROFILE_MISMATCH": [],
+  "KB_GATEWAY_RECOVERY_FAILED": [],
   "KB_HOST_ADAPTER_UNAVAILABLE": ["reason","slot"],
   "KB_HOST_ALREADY_RUNNING": [],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
@@ -2763,6 +2780,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": ["secret"],
   "KB_UPDATE_VERIFY_FAILED": ["version"],
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
   "QUEUE_FULL": ["maxQueueSize","queueSize"],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": [],
@@ -2835,6 +2853,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_DEVKIT_TASK_GRAPH_INVALID": ["dependency","dependencyTask","task"],
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": ["logDirectory","package","task"],
   "KB_ENV_PROFILE_MISMATCH": [],
+  "KB_GATEWAY_RECOVERY_FAILED": [],
   "KB_HOST_ADAPTER_UNAVAILABLE": ["slot"],
   "KB_HOST_ALREADY_RUNNING": ["nextCommand"],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
@@ -3064,6 +3083,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": [],
   "KB_UPDATE_VERIFY_FAILED": [],
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
   "QUEUE_FULL": [],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": ["failureCode"],
@@ -3136,6 +3156,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_DEVKIT_TASK_GRAPH_INVALID": ["package"],
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": ["logError","logPath"],
   "KB_ENV_PROFILE_MISMATCH": [],
+  "KB_GATEWAY_RECOVERY_FAILED": [],
   "KB_HOST_ADAPTER_UNAVAILABLE": [],
   "KB_HOST_ALREADY_RUNNING": ["pid","platformRoot"],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
@@ -3365,6 +3386,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": [],
   "KB_UPDATE_VERIFY_FAILED": [],
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
   "QUEUE_FULL": [],
   "WORKER_CRASHED": ["exitCode","signal","workerId"],
   "WORKER_START_FAILED": ["failedAt","failureAttempt","failureMessage","retryInMs"],
@@ -3437,6 +3459,7 @@ export interface CatalogMessageTemplateParameters {
   "KB_DEVKIT_TASK_GRAPH_INVALID": Record<never, never>;
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": Record<never, never>;
   "KB_ENV_PROFILE_MISMATCH": Record<never, never>;
+  "KB_GATEWAY_RECOVERY_FAILED": Record<never, never>;
   "KB_HOST_ADAPTER_UNAVAILABLE": { "reason": string; "slot": string };
   "KB_HOST_ALREADY_RUNNING": Record<never, never>;
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<never, never>;
@@ -3666,6 +3689,7 @@ export interface CatalogMessageTemplateParameters {
   "KB_UPDATE_NO_SNAPSHOT": Record<never, never>;
   "KB_UPDATE_SECRET_REFUSED": { "secret": string };
   "KB_UPDATE_VERIFY_FAILED": { "version": string };
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": Record<never, never>;
   "QUEUE_FULL": { "maxQueueSize": string; "queueSize": string };
   "WORKER_CRASHED": Record<never, never>;
   "WORKER_START_FAILED": Record<never, never>;
@@ -3738,6 +3762,7 @@ export interface CatalogHintTemplateParameters {
   "KB_DEVKIT_TASK_GRAPH_INVALID": { "dependency": string; "dependencyTask": string; "task": string };
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": { "logDirectory": string; "package": string; "task": string };
   "KB_ENV_PROFILE_MISMATCH": Record<never, never>;
+  "KB_GATEWAY_RECOVERY_FAILED": Record<never, never>;
   "KB_HOST_ADAPTER_UNAVAILABLE": { "slot": string };
   "KB_HOST_ALREADY_RUNNING": { "nextCommand": string };
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<never, never>;
@@ -3967,6 +3992,7 @@ export interface CatalogHintTemplateParameters {
   "KB_UPDATE_NO_SNAPSHOT": Record<never, never>;
   "KB_UPDATE_SECRET_REFUSED": Record<never, never>;
   "KB_UPDATE_VERIFY_FAILED": Record<never, never>;
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": Record<never, never>;
   "QUEUE_FULL": Record<never, never>;
   "WORKER_CRASHED": Record<never, never>;
   "WORKER_START_FAILED": { "failureCode": string };
@@ -4039,6 +4065,7 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_DEVKIT_TASK_GRAPH_INVALID": Record<never, never>;
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": Record<never, never>;
   "KB_ENV_PROFILE_MISMATCH": Record<never, never>;
+  "KB_GATEWAY_RECOVERY_FAILED": Record<never, never>;
   "KB_HOST_ADAPTER_UNAVAILABLE": Record<never, never>;
   "KB_HOST_ALREADY_RUNNING": Record<never, never>;
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<never, never>;
@@ -4268,6 +4295,7 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_UPDATE_NO_SNAPSHOT": Record<never, never>;
   "KB_UPDATE_SECRET_REFUSED": Record<never, never>;
   "KB_UPDATE_VERIFY_FAILED": Record<never, never>;
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": Record<never, never>;
   "QUEUE_FULL": Record<never, never>;
   "WORKER_CRASHED": Record<never, never>;
   "WORKER_START_FAILED": Record<never, never>;
