@@ -116,3 +116,14 @@ func TestExploreCorepackNormalizeConfigPrefersVersionedKBShim(t *testing.T) {
 		t.Fatalf("expected LauncherBin=%q, got %q", versionedBin, cfg.LauncherBin)
 	}
 }
+
+func TestAssertCommitHelpOutputAcceptsClackFormatAndRejectsEmpty(t *testing.T) {
+	homeDir := t.TempDir()
+	clackHelp := "◆  commit\n│\n│  Pipeline\n│    commit plan create    Generate commit plan from git changes.\n"
+	if err := assertCommitHelpOutput(0, clackHelp, "", homeDir); err != nil {
+		t.Fatalf("expected clack-formatted commit --help accepted, got: %v", err)
+	}
+	if err := assertCommitHelpOutput(0, "   \n", "", homeDir); err == nil {
+		t.Fatal("expected empty commit --help output rejected")
+	}
+}

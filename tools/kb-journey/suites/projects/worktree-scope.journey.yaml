@@ -14,14 +14,19 @@ vars:
   baseUrl: "http://127.0.0.1:5050"
   workRoot: worktree-scope-fixture
   projectAPath: worktree-scope-fixture/project-a
+  projectARel: project-a
   projectBPath: worktree-scope-fixture/project-b
+  projectBRel: project-b
   externalWorktreeDir: worktree-scope-fixture/external-worktrees
   worktreeAPath: worktree-scope-fixture/external-worktrees/project-a-wt
+  worktreeARelFromA: ../external-worktrees/project-a-wt
   unregisteredRepoPath: worktree-scope-fixture/unregistered-repo
   unregisteredWorktreePath: worktree-scope-fixture/external-worktrees/unregistered-wt
+  unregisteredWorktreeRelFromUnreg: ../external-worktrees/unregistered-wt
   nestedOuterRepoPath: worktree-scope-fixture/nested-repo
   nestedProjectPath: worktree-scope-fixture/nested-repo/registered
   nestedWorktreePath: worktree-scope-fixture/external-worktrees/nested-wt
+  nestedWorktreeRelFromOuter: ../external-worktrees/nested-wt
   bareRepoPath: worktree-scope-fixture/bare.git
 scenarios:
   - id: workflow-and-cron-project-isolation
@@ -74,7 +79,7 @@ scenarios:
           args:
             - project
             - add
-            - "${{ vars.projectAPath }}"
+            - "${{ vars.projectARel }}"
             - --json
           cwd: "${{ vars.workRoot }}"
         expect:
@@ -89,7 +94,7 @@ scenarios:
           args:
             - project
             - add
-            - "${{ vars.projectBPath }}"
+            - "${{ vars.projectBRel }}"
             - --json
           cwd: "${{ vars.workRoot }}"
         expect:
@@ -338,7 +343,7 @@ scenarios:
             - worktree
             - add
             - --detach
-            - "${{ vars.worktreeAPath }}"
+            - "${{ vars.worktreeARelFromA }}"
             - main
           cwd: "${{ vars.projectAPath }}"
         expect:
@@ -508,7 +513,7 @@ scenarios:
             - worktree
             - add
             - --detach
-            - "${{ vars.unregisteredWorktreePath }}"
+            - "${{ vars.unregisteredWorktreeRelFromUnreg }}"
             - main
           cwd: "${{ vars.unregisteredRepoPath }}"
         expect:
@@ -518,6 +523,7 @@ scenarios:
         cases:
           - S-198.7
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - project
@@ -561,7 +567,7 @@ scenarios:
             - worktree
             - add
             - --detach
-            - "${{ vars.nestedWorktreePath }}"
+            - "${{ vars.nestedWorktreeRelFromOuter }}"
             - main
           cwd: "${{ vars.nestedOuterRepoPath }}"
         expect:
@@ -573,7 +579,7 @@ scenarios:
           args:
             - project
             - add
-            - "${{ vars.nestedProjectPath }}"
+            - "."
             - --json
           cwd: "${{ vars.nestedProjectPath }}"
         expect:
@@ -632,6 +638,7 @@ scenarios:
         cases:
           - S-198.7
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - commit
@@ -661,6 +668,7 @@ scenarios:
         cases:
           - S-198.7
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - commit

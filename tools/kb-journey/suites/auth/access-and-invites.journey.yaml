@@ -269,6 +269,7 @@ scenarios:
           role: member
           mode: secured
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - auth

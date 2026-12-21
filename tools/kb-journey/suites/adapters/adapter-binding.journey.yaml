@@ -266,6 +266,7 @@ scenarios:
         cases:
           - S-051.2
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
@@ -284,6 +285,7 @@ scenarios:
         cases:
           - S-051.3
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - adapter
@@ -304,6 +306,7 @@ scenarios:
         cases:
           - S-051.4
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
@@ -321,6 +324,7 @@ scenarios:
         cases:
           - S-051.4
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - adapter

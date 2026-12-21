@@ -33,7 +33,8 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - "Usage:"
+            - "KB Labs CLI"
+            - "Commands"
           noSecret: true
       - id: kb-root-help-subcommand
         name: Run kb help and confirm usage output
@@ -46,13 +47,15 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - "Usage:"
+            - "KB Labs CLI"
+            - "Commands"
           noSecret: true
       - id: kb-unknown-command
         name: Run unknown kb command and confirm KB_RUNTIME_UNKNOWN_COMMAND with rendered kb hint
         cases:
           - S-258.1
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - "${{ vars.unknownCommand }}"
@@ -94,6 +97,7 @@ scenarios:
         cases:
           - S-258.1
         cli:
+          allowNonZero: true
           command: "${{ vars.kbCreateBin }}"
           args:
             - "${{ vars.unknownCommand }}"
@@ -167,6 +171,7 @@ scenarios:
         cases:
           - S-003.7
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - docs

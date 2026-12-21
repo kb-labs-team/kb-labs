@@ -99,6 +99,7 @@ scenarios:
         cases:
           - S-002.6
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - workflow

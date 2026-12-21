@@ -91,6 +91,7 @@ scenarios:
         cases:
           - S-003.8
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
@@ -252,6 +253,31 @@ scenarios:
       - S-003.10
       - S-003.11
     steps:
+      - id: init-local-plugin-repo
+        name: Initialize and register foreign repository for user-created local plugin
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# Local Plugin Loop Repository\n"
+          commitMessage: "chore: initialize local plugin fixture repo"
+      - id: register-local-plugin-repo
+        name: Register plugin author repository as a project
+        cases:
+          - S-003.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "."
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
       - id: write-local-plugin-config
         name: Configure marketplace.sync.include in project kb.config.jsonc
         cases:
