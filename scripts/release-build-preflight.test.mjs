@@ -10,8 +10,46 @@ import semver from 'semver';
 import { rewriteCanaryPlanVersions } from './release-preflight-version.mjs';
 
 const scriptPath = fileURLToPath(new URL('./release-build-preflight.sh', import.meta.url));
+const kbConfigPath = fileURLToPath(new URL('../.kb/kb.config.jsonc', import.meta.url));
 const candidateWorkflowPath = fileURLToPath(new URL('../.github/workflows/release-build-candidate.yml', import.meta.url));
 const candidateActionPath = fileURLToPath(new URL('../.github/actions/release-build-preflight/action.yml', import.meta.url));
+
+function parseJsonc(source) {
+  const withoutComments = source.replace(
+    /"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+    match => (match.startsWith('"') ? match : ''),
+  );
+  const withoutTrailingCommas = withoutComments.replace(
+    /"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g,
+    match => (match.startsWith('"') ? match : ''),
+  );
+  return JSON.parse(withoutTrailingCommas);
+}
+
+test('release preflight builds every configured workspace adapter package before release plan', () => {
+  const config = parseJsonc(readFileSync(kbConfigPath, 'utf8'));
+  const adapters = config?.platform?.adapters;
+  assert.ok(adapters && typeof adapters === 'object', '.kb/kb.config.jsonc must define platform.adapters');
+
+  const expectedAdapters = [...new Set(
+    Object.values(adapters)
+      .filter(value => typeof value === 'string' && value.startsWith('@kb-labs/adapters-'))
+      .map(value => value.split('/').slice(0, 2).join('/')),
+  )].sort();
+  assert.ok(expectedAdapters.length > 0, 'platform.adapters must contain at least one @kb-labs/adapters-* package');
+
+  const source = readFileSync(scriptPath, 'utf8');
+  const match = source.match(/^packages="([^"]+)"$/m);
+  assert.ok(match, 'release-build-preflight.sh must define packages="..."');
+  const configuredPackages = new Set(match[1].split(',').map(pkg => pkg.trim()).filter(Boolean));
+
+  const missing = expectedAdapters.filter(pkg => !configuredPackages.has(pkg));
+  assert.deepEqual(
+    missing,
+    [],
+    `release-build-preflight.sh packages="..." is missing workspace adapter(s): ${missing.join(', ')}`,
+  );
+});
 
 test('preflight canary versions keep an all-numeric leading-zero SHA prefix SemVer-valid', () => {
   const plan = {
