@@ -1717,6 +1717,59 @@ describe('MarketplaceService', () => {
     });
 
     // case: S-225.1
+    it('resolves marketplace entries with resolvedPath even when absent from extensionStore, while missing store-backed entries remain errors', async () => {
+      const { dir, integrity } = await createPluginDir(tmpDir, 'release-default-plugin', '@kb-labs/release-default-plugin');
+      const relativeResolvedPath = path.relative(tmpDir, dir);
+      const store: IExtensionStore = {
+        root: path.join(tmpDir, 'store'),
+        casDir: path.join(tmpDir, 'store', 'cas'),
+        entriesDir: path.join(tmpDir, 'store', 'entries'),
+        async lookup() { return undefined; },
+        async resolve() { throw new Error('unexpected resolve'); },
+        async listEntries() { return []; },
+      };
+      const service = makeMarketplaceService({ platformRoot: tmpDir, source: createMockSource(new Map()), extensionStore: store });
+      const lockRoot = path.join(tmpDir, '.kb');
+      await fs.mkdir(lockRoot, { recursive: true });
+      await fs.writeFile(path.join(lockRoot, 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          '@kb-labs/release-default-plugin': {
+            source: 'marketplace',
+            package: '@kb-labs/release-default-plugin',
+            version: '1.0.0',
+            integrity,
+            artifactSha256: 'a'.repeat(64),
+            marketplaceSource: 'npm',
+            signatureStatus: 'unsigned',
+            resolvedPath: relativeResolvedPath,
+            enabled: true,
+          },
+          '@kb-labs/missing-store-plugin': {
+            source: 'marketplace',
+            package: '@kb-labs/missing-store-plugin',
+            version: '1.0.0',
+            integrity: `sha512-${Buffer.from('missing').toString('base64')}`,
+            artifactSha256: 'b'.repeat(64),
+            marketplaceSource: 'registry',
+            signatureStatus: 'verified',
+            enabled: true,
+          },
+        },
+      }));
+
+      const report = await service.doctor({ scope: 'platform' });
+
+      expect(report.issues.some(issue => issue.packageId === '@kb-labs/release-default-plugin' && issue.diagnosticCode === 'PACKAGE_NOT_FOUND')).toBe(false);
+      expect(report.ok).toBe(false);
+      expect(report.issues).toContainEqual(expect.objectContaining({
+        severity: 'error',
+        packageId: '@kb-labs/missing-store-plugin',
+        diagnosticCode: 'PACKAGE_NOT_FOUND',
+      }));
+    });
+
+    // case: S-225.1
     it('reports a store pin mismatch with the reinstall remediation', async () => {
       const { dir } = await createPluginDir(tmpDir, 'marketplace-tampered', '@kb-labs/marketplace-tampered');
       const expected = `sha512-${Buffer.from('expected tarball').toString('base64')}`;
