@@ -98,7 +98,7 @@ export function evaluateAnomalies(input: EvaluateAnomaliesInput): OpsAnomaly[] {
           error: snap.sourceStatus.error,
           durationMs: snap.sourceStatus.durationMs,
         },
-        nextTools: [`kb ops collect --host ${snap.hostId} --mode fast --json`],
+        nextTools: [`kb ops run --host ${snap.hostId} --mode fast --json`],
       });
       continue;
     }
@@ -119,7 +119,7 @@ export function evaluateAnomalies(input: EvaluateAnomaliesInput): OpsAnomaly[] {
           evidence: { runtime: c.runtime, ownerUser: c.ownerUser, status: c.status },
           nextTools: [
             `kb ops container list --host ${snap.hostId} --json`,
-            `kb ops resources breakdown --host ${snap.hostId} --json`,
+            `kb ops resources show --host ${snap.hostId} --json`,
           ],
         });
       } else if (c.state !== 'running') {
@@ -169,7 +169,7 @@ export function evaluateAnomalies(input: EvaluateAnomaliesInput): OpsAnomaly[] {
         kind: 'host.disk_high',
         summary: `Disk usage on "${snap.hostId}" is ${snap.disk.usedPct}%`,
         evidence: { usedPct: snap.disk.usedPct, usedBytes: snap.disk.usedBytes, totalBytes: snap.disk.totalBytes, inodesPct: snap.disk.inodesPct },
-        nextTools: [`kb ops resources breakdown --host ${snap.hostId} --json`],
+        nextTools: [`kb ops resources show --host ${snap.hostId} --json`],
       });
     } else if (snap.disk.inodesPct !== undefined && snap.disk.inodesPct >= thresholds.inodeWarnPct) {
       anomalies.push({
@@ -178,7 +178,7 @@ export function evaluateAnomalies(input: EvaluateAnomaliesInput): OpsAnomaly[] {
         kind: 'host.inodes_high',
         summary: `Inode usage on "${snap.hostId}" is ${snap.disk.inodesPct}%`,
         evidence: { inodesPct: snap.disk.inodesPct, inodesUsed: snap.disk.inodesUsed, inodesTotal: snap.disk.inodesTotal },
-        nextTools: [`kb ops resources breakdown --host ${snap.hostId} --json`],
+        nextTools: [`kb ops resources show --host ${snap.hostId} --json`],
       });
     }
 
@@ -189,7 +189,7 @@ export function evaluateAnomalies(input: EvaluateAnomaliesInput): OpsAnomaly[] {
         kind: 'host.memory_high',
         summary: `Memory usage on "${snap.hostId}" is ${snap.memory.usedPct}%`,
         evidence: { usedPct: snap.memory.usedPct, availableBytes: snap.memory.availableBytes, totalBytes: snap.memory.totalBytes },
-        nextTools: [`kb ops resources breakdown --host ${snap.hostId} --json`],
+        nextTools: [`kb ops resources show --host ${snap.hostId} --json`],
       });
     }
 

@@ -90,7 +90,7 @@ export default function OverviewPage() {
         <UIAlert
           variant="error"
           message="Ops data unavailable"
-          description={error?.message ?? 'Check the ops section in kb.config.jsonc and run kb ops collect.'}
+          description={error?.message ?? 'Check the ops section in kb.config.jsonc and run kb ops run.'}
           action={<UIButton onClick={() => void refetch()}>Retry</UIButton>}
         />
       </UIPage>

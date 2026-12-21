@@ -1,4 +1,4 @@
-import { InMemoryEventBus } from '@kb-labs/core-platform/inmemory';
+import { InMemoryEventBus } from '@kb-labs/sdk/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

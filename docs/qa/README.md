@@ -9,7 +9,7 @@
 3. **Run:** execute the relevant journey or test suite and retain its result JSON. A claim alone does not prove a step passed.
 4. **Coverage:** use `kb qa cases` to compare the catalog, claims, and run results. Steps report PASS, FAIL, NOT RUN, or NOT COVERED; a case passes only when every step passes. Unknown case or step IDs are errors.
 
-Use `kb qa cases inventory --json` to review the current obligation and claim map before planning matrix work. It reports case-step metadata and source-backed claim owners, then marks profile dimensions that the current case schema does not declare. Release 1 requires local runs on macOS and Linux; secured runs are supplemental and non-gating. The inventory reports the existing execution-model policy, but the narrowed Release 1 scope does not require the full backend matrix. The inventory intentionally does not infer OS/runtime/backend coverage, selected components, request or config provenance, candidate identity, or run results from a source claim. Those remain explicit gaps until declared and linked to run evidence.
+Use `kb qa cases inventory show --json` to review the current obligation and claim map before planning matrix work. It reports case-step metadata and source-backed claim owners, then marks profile dimensions that the current case schema does not declare. Release 1 requires local runs on macOS and Linux; secured runs are supplemental and non-gating. The inventory reports the existing execution-model policy, but the narrowed Release 1 scope does not require the full backend matrix. The inventory intentionally does not infer OS/runtime/backend coverage, selected components, request or config provenance, candidate identity, or run results from a source claim. Those remain explicit gaps until declared and linked to run evidence.
 
 Cases may add a `## Profile applicability` table to declare execution models for specific steps. For example, `S-243.6` and `S-243.7` each list `in-process, subprocess, worker-pool`. The inventory reports these as declared expectations with evaluation `NOT EVALUATED`; this declaration does not report a run result or imply OS coverage. OS and runtime remain separate dimensions.
 
@@ -30,7 +30,7 @@ Each case uses `id`, `title`, `persona`, `area`, `priority` (`P0`/`P1`/`P2`), `s
 
 The authoritative catalog is the frontmatter and steps in the
 [`scenarios/`](./scenarios/) directory. Use `kb qa cases list --json` for a
-current machine-readable list and `kb qa cases inventory --json` for step
+current machine-readable list and `kb qa cases inventory show --json` for step
 claims. A static copy of the metadata is deliberately not maintained here.
 
 ## Manual run records

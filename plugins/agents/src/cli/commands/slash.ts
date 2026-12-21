@@ -22,7 +22,7 @@ export default defineCommand({
       } catch (error) {
         return { ok: false as const, error: { code: 'KB_RUNTIME_INPUT_INVALID',
           message: error instanceof Error ? error.message : 'Could not run the command.',
-          hint: 'Use `kb agent slash --command /help`. Review a compaction proposal before applying it.' } };
+          hint: 'Use `kb agent slash run --command /help`. Review a compaction proposal before applying it.' } };
       }
     },
   },

@@ -337,7 +337,7 @@ export async function inspectContainer(
   throw new OpsError(
     'OPS_CONTAINER_NOT_FOUND',
     `Container "${opts.name}" was not found in the latest snapshot${opts.hostId ? ` for host "${opts.hostId}"` : ''}.`,
-    'Run `kb ops container list` or `kb ops collect --mode fast` to refresh container discovery.',
+    'Run `kb ops container list` or `kb ops run --mode fast` to refresh container discovery.',
   );
 }
 

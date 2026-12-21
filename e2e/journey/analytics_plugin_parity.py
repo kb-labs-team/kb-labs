@@ -10,7 +10,7 @@ from kb_invocation import kb_command
 from mcp_project_steps import mcp_call
 from project_service_path import project_service_path
 
-TOOL = "kb-labs-analytics__analytics_report"
+TOOL = "kb-labs-analytics__analytics_report_show"
 
 
 def _mcp_data(body: object) -> object:
@@ -35,7 +35,7 @@ def installed_analytics_report_parity(project_id: str, project_root: str, token:
         request_rest = _request
     for selected_model in (None, model):
         flags = {"days": 7, "endDate": end_date}
-        args = ["analytics", "report", "--days", "7", "--end-date", end_date, "--json"]
+        args = ["analytics", "report", "show", "--days", "7", "--end-date", end_date, "--json"]
         if selected_model is not None:
             flags["model"] = selected_model
             args.extend(["--model", selected_model])

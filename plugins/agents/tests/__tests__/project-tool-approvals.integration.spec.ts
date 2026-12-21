@@ -2,9 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ActivityHost, ActivityService, bindPluginActivity, issueActivityScope, type ActivityContext } from '@kb-labs/core-platform';
-import { deserialize, serialize } from '@kb-labs/core-platform/serializable';
-import { InMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
+import {
+  ActivityHost,
+  ActivityService,
+  InMemoryDocumentDatabase,
+  bindPluginActivity,
+  deserialize,
+  issueActivityScope,
+  serialize,
+  type ActivityContext,
+} from '@kb-labs/sdk/testing';
 import type { PluginContextV3, RestInput } from '@kb-labs/sdk';
 import { authorizeTool, type ToolAuthorityRequest } from '../../src/core/tools/tool-authority.js';
 import { createToolConfirmation } from '../../src/core/tools/tool-policy-runtime.js';

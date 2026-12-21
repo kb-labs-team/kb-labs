@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import type { WorkspaceInfo, WorkspaceMaterializeRequest } from '@kb-labs/plugin-contracts';
+import type { WorkspaceInfo, WorkspaceMaterializeRequest } from '@kb-labs/sdk';
 
 const exec = promisify(execFile);
 type WorkspaceClient = { materialize(request: WorkspaceMaterializeRequest): Promise<WorkspaceInfo> };

@@ -3,11 +3,16 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { canonicalizeProjectPath, deriveProjectId } from '@kb-labs/core-project-registry';
-import { createEmptyLock, createMarketplaceEntry, writeMarketplaceLock } from '@kb-labs/core-discovery';
 import { createExtensionStore, PnpmInstaller } from '@kb-labs/core-extension-store';
 import { LocalPluginResolver } from '../handlers/local-plugin-resolver.js';
 
 const FIXTURE_ARTIFACT_SHA256 = 'a'.repeat(64);
+
+async function writeProjectLock(projectRoot: string, lock: unknown): Promise<void> {
+  const lockDir = path.join(projectRoot, '.kb');
+  await mkdir(lockDir, { recursive: true });
+  await writeFile(path.join(lockDir, 'marketplace.lock'), JSON.stringify(lock, null, 2) + '\n');
+}
 
 describe('Host Agent Marketplace command resolver', () => {
   let root: string | undefined;
@@ -59,19 +64,25 @@ describe('Host Agent Marketplace command resolver', () => {
       kind: 'plugin',
       spec: `file:${otherPackageRoot}`,
     });
-    const lock = createEmptyLock();
-    lock.plugins[pluginId] = createMarketplaceEntry({
-      version,
-      integrity: installed.entry.integrity,
-      artifactSha256: installed.entry.artifactSha256 ?? FIXTURE_ARTIFACT_SHA256,
-      source: 'marketplace',
-      package: pluginId,
-      primaryKind: 'plugin',
-      provides: ['plugin', 'cli-command'],
-      marketplaceSource: 'npm',
-      signatureStatus: 'unsigned',
-    });
-    await writeMarketplaceLock(projectRoot, lock, 'project');
+    const lock = {
+      schema: 'kb.marketplace/3' as const,
+      plugins: {
+        [pluginId]: {
+          version,
+          integrity: installed.entry.integrity,
+          artifactSha256: installed.entry.artifactSha256 ?? FIXTURE_ARTIFACT_SHA256,
+          source: 'marketplace' as const,
+          package: pluginId,
+          primaryKind: 'plugin' as const,
+          provides: ['plugin', 'cli-command'] as const,
+          marketplaceSource: 'npm' as const,
+          signatureStatus: 'unsigned' as const,
+          trust: 'untrusted' as const,
+          enabled: true,
+        },
+      },
+    };
+    await writeProjectLock(projectRoot, lock);
 
     const request = {
       projectId: deriveProjectId(await canonicalizeProjectPath(projectRoot)),
@@ -99,11 +110,11 @@ describe('Host Agent Marketplace command resolver', () => {
     }).resolveMarketplace(request)).rejects.toThrow(/not approved by Host Agent policy/);
 
     lock.plugins[pluginId]!.enabled = false;
-    await writeMarketplaceLock(projectRoot, lock, 'project');
+    await writeProjectLock(projectRoot, lock);
     await expect(resolver.resolveMarketplace(request)).rejects.toThrow(/not enabled and pinned/);
 
     lock.plugins[pluginId]!.enabled = true;
-    await writeMarketplaceLock(projectRoot, lock, 'project');
+    await writeProjectLock(projectRoot, lock);
     const externalHandler = path.join(root, 'outside-handler.js');
     await writeFile(externalHandler, `export const showPlan = { async execute() { return { source: 'outside' }; } };`);
     const storedHandler = path.join(installed.packageRoot, 'dist', 'commands', 'show-plan.js');
