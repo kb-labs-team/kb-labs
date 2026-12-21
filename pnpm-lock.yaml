@@ -4054,9 +4054,6 @@ importers:
 
   services/host-agent/app:
     dependencies:
-      '@kb-labs/core-discovery':
-        specifier: workspace:*
-        version: link:../../../core/discovery
       '@kb-labs/core-extension-store':
         specifier: workspace:*
         version: link:../../../core/extension-store
@@ -4066,6 +4063,9 @@ importers:
       '@kb-labs/core-project-registry':
         specifier: workspace:*
         version: link:../../../core/project-registry
+      '@kb-labs/core-registry':
+        specifier: workspace:*
+        version: link:../../../core/registry
       '@kb-labs/core-runtime':
         specifier: workspace:*
         version: link:../../../core/runtime

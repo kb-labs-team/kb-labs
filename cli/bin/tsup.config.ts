@@ -34,6 +34,6 @@ export default defineConfig([
     platform: 'node',
     bundle: false,
     clean: false,
-    dts: false,
+    dts: true,
   },
 ]);

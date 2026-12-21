@@ -22,6 +22,7 @@ export async function openCatalog(
     ...opts,
     root: scope.projectRoot ?? scope.platformRoot ?? process.cwd(),
     platformRoot: scope.platformRoot,
+    scope: !scope.platformRoot && scope.projectRoot ? 'project' : opts.scope,
   });
   await registry.initialize();
   return registry;
