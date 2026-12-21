@@ -165,4 +165,154 @@ describe('loadAdapterManifestStatic', () => {
     );
     expect(await loadAdapterManifestStatic(dir, 'real-adapter')).toEqual({ id: 'real-adapter', banner: 'ok' });
   });
+
+  // case: S-386.2
+  it('parses tsup var manifest = { ... }; export { ... } with multi-specifier and aliased exports', async () => {
+    const tsupDir = await makePackageDir();
+    await fs.mkdir(path.join(tsupDir, 'dist'), { recursive: true });
+    await fs.writeFile(
+      path.join(tsupDir, 'package.json'),
+      JSON.stringify({ name: '@kb-labs/adapters-fs', kb: { adapter: { manifest: './dist/manifest.js' } } }),
+    );
+    await fs.writeFile(
+      path.join(tsupDir, 'dist', 'manifest.js'),
+      [
+        '// src/manifest.ts',
+        'var manifest = {',
+        '  schema: "kb.adapter/1",',
+        '  id: "fs-storage",',
+        '  implements: "IStorage",',
+        '  networkRequired: false,',
+        '};',
+        '',
+        'export { manifest };',
+        '//# sourceMappingURL=manifest.js.map',
+      ].join('\n'),
+    );
+    expect(await loadAdapterManifestStatic(tsupDir, 'fs-storage')).toEqual({
+      schema: 'kb.adapter/1',
+      id: 'fs-storage',
+      implements: 'IStorage',
+      networkRequired: false,
+    });
+
+    const multiExportDir = await makePackageDir();
+    await fs.mkdir(path.join(multiExportDir, 'dist'), { recursive: true });
+    await fs.writeFile(
+      path.join(multiExportDir, 'dist', 'index.js'),
+      [
+        'var localManifest = { id: "aliased-adapter", implements: ["ILLM", "IEmbeddings"] };',
+        'function createAdapter() { return {}; }',
+        'export { createAdapter, localManifest as manifest };',
+      ].join('\n'),
+    );
+    expect(await loadAdapterManifestStatic(multiExportDir, 'aliased-adapter')).toEqual({
+      id: 'aliased-adapter',
+      implements: ['ILLM', 'IEmbeddings'],
+    });
+  });
+
+  // case: S-386.2
+  it('resolves top-level primitive constant bindings for values and computed string keys', async () => {
+    const openaiDir = await makePackageDir();
+    await fs.mkdir(path.join(openaiDir, 'dist'), { recursive: true });
+    await fs.writeFile(
+      path.join(openaiDir, 'package.json'),
+      JSON.stringify({ name: '@kb-labs/adapters-openai', kb: { adapter: { manifest: './dist/manifest.js' } } }),
+    );
+    await fs.writeFile(
+      path.join(openaiDir, 'dist', 'manifest.js'),
+      [
+        '// src/openai-defaults.ts',
+        'var DEFAULT_OPENAI_MODEL = "gpt-4o";',
+        '// src/manifest.ts',
+        'var manifest = {',
+        '  id: "openai-llm",',
+        '  implements: ["ILLM", "IEmbeddings"],',
+        '  configSchema: { model: { type: "string", default: DEFAULT_OPENAI_MODEL } },',
+        '};',
+        'export { manifest };',
+      ].join('\n'),
+    );
+    expect(await loadAdapterManifestStatic(openaiDir, 'openai-llm')).toEqual({
+      id: 'openai-llm',
+      implements: ['ILLM', 'IEmbeddings'],
+      configSchema: { model: { type: 'string', default: 'gpt-4o' } },
+    });
+
+    const vibeproxyDir = await makePackageDir();
+    await fs.mkdir(path.join(vibeproxyDir, 'dist'), { recursive: true });
+    await fs.writeFile(
+      path.join(vibeproxyDir, 'package.json'),
+      JSON.stringify({ name: '@kb-labs/adapters-vibeproxy', kb: { adapter: { manifest: './dist/manifest.js' } } }),
+    );
+    await fs.writeFile(
+      path.join(vibeproxyDir, 'dist', 'manifest.js'),
+      [
+        '// src/manifest.ts',
+        'var VIBEPROXY_MODEL_CONFIG_KEY = "model";',
+        'var manifest = {',
+        '  id: "@kb-labs/adapters-vibeproxy",',
+        '  implements: "ILLM",',
+        '  configSchema: {',
+        '    [VIBEPROXY_MODEL_CONFIG_KEY]: { type: "string", required: true },',
+        '    timeout: { type: "number", default: 12e4 },',
+        '  },',
+        '};',
+        'export { VIBEPROXY_MODEL_CONFIG_KEY, manifest };',
+      ].join('\n'),
+    );
+    expect(await loadAdapterManifestStatic(vibeproxyDir, '@kb-labs/adapters-vibeproxy')).toEqual({
+      id: '@kb-labs/adapters-vibeproxy',
+      implements: 'ILLM',
+      configSchema: {
+        model: { type: 'string', required: true },
+        timeout: { type: 'number', default: 120000 },
+      },
+    });
+  });
+
+  // case: S-386.2
+  it('fails closed for non-exported, re-exported, duplicate, mutated, or unsafe constant bindings', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const cases = [
+      'var manifest = { id: "not-exported" };\n',
+      'var manifest = { id: "wrong-export" }; export { manifest as other };\n',
+      'export { manifest } from "./other.js";\n',
+      'var manifest = { id: "a" }; var manifest = { id: "b" }; export { manifest };\n',
+      'export const manifest = { id: "a" }; export { manifest };\n',
+      'var M = "safe"; M = "evil"; var manifest = { id: M }; export { manifest };\n',
+      'var M = "safe"; function f() { M = "mutated"; } var manifest = { id: M }; export { manifest };\n',
+      'var N = 1; N += 2; var manifest = { id: "ok", n: N }; export { manifest };\n',
+      'var N = 1; N++; var manifest = { id: "ok", n: N }; export { manifest };\n',
+      'var K = "__proto__"; var manifest = { id: "ok", [K]: { polluted: true } }; export { manifest };\n',
+      'var K = "constructor"; var manifest = { id: "ok", [K]: {} }; export { manifest };\n',
+      'var K = 1; var manifest = { id: "ok", [K]: "v" }; export { manifest };\n',
+      'var M = "a"; var M = "b"; var manifest = { id: M }; export { manifest };\n',
+      'var M = compute(); var manifest = { id: M }; export { manifest };\n',
+      'var M = "a" + "b"; var manifest = { id: M }; export { manifest };\n',
+      'var manifest = Object.freeze({ id: "ok" }); export { manifest };\n',
+    ];
+    for (const source of cases) {
+      const dir = await makePackageDir();
+      await fs.mkdir(path.join(dir, 'dist'), { recursive: true });
+      await fs.writeFile(path.join(dir, 'dist', 'index.js'), source);
+      expect(await loadAdapterManifestStatic(dir, 'unsafe-adapter')).toBeNull();
+    }
+    expect(warnSpy).toHaveBeenCalled();
+  });
+
+  // case: S-386.2
+  it('blocks symlinks in dist/index.js that escape packageRoot', async () => {
+    const dir = await makePackageDir();
+    const outsideDir = await makePackageDir();
+    await fs.writeFile(
+      path.join(outsideDir, 'outside.js'),
+      'export const manifest = { id: "escaped-adapter" };\n',
+    );
+    await fs.mkdir(path.join(dir, 'dist'), { recursive: true });
+    await fs.symlink(path.join(outsideDir, 'outside.js'), path.join(dir, 'dist', 'index.js'));
+
+    expect(await loadAdapterManifestStatic(dir, 'symlink-escape')).toBeNull();
+  });
 });

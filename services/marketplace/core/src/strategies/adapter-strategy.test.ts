@@ -56,6 +56,25 @@ describe('AdapterStrategy', () => {
     await fs.writeFile(path.join(plainRoot, 'package.json'), JSON.stringify({ name: 'plain' }));
     expect(await strategy.detectKind(plainRoot)).toBeNull();
 
+    const tsupRoot = path.join(platformRoot, 'tsup-adapter');
+    await fs.mkdir(path.join(tsupRoot, 'dist'), { recursive: true });
+    await fs.writeFile(path.join(tsupRoot, 'package.json'), JSON.stringify({
+      name: '@kb-labs/adapters-tsup-fixture', type: 'module', kb: { adapter: { manifest: './dist/manifest.js' } },
+    }));
+    await fs.writeFile(path.join(tsupRoot, 'dist', 'manifest.js'), [
+      'var MODEL_KEY = "model";',
+      'var DEFAULT_MODEL = "gpt-4o";',
+      'var manifest = {',
+      '  schema: "kb.adapter/1",',
+      '  id: "tsup-fixture",',
+      '  implements: ["ILLM", "IEmbeddings"],',
+      '  configSchema: { [MODEL_KEY]: { type: "string", default: DEFAULT_MODEL } },',
+      '};',
+      'export { MODEL_KEY, manifest };',
+    ].join('\n'));
+    expect(await strategy.detectKind(tsupRoot)).toBe('adapter');
+    expect(await strategy.resolveId(tsupRoot)).toBe('tsup-fixture');
+
     const brokenRoot = path.join(platformRoot, 'broken');
     await fs.mkdir(brokenRoot);
     await fs.writeFile(path.join(brokenRoot, 'package.json'), JSON.stringify({
