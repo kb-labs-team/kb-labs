@@ -78,7 +78,8 @@ test -n "$packages"
 run_step ./tools/kb-devkit/kb-devkit run build --packages "$packages" --no-cache
 run_step node --test \
   .kb/workflows/scripts/registry-tag-transition.test.mjs \
-  .kb/workflows/scripts/promote-release-channel.test.mjs
+  .kb/workflows/scripts/promote-release-channel.test.mjs \
+  tools/kb-create/scripts/platform-release-config.test.mjs
 
 run_step node ./cli/bin/dist/bin.js release plan \
   --flow "$flow" --channel "$channel" --bump auto --json
