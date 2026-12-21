@@ -161,6 +161,7 @@ export async function mountRoutes(
             createUxFailureResult(
               createErrorEnvelope("KB_AUTH_REQUIRED", {
                 message: "Authentication required",
+                hint: "Provide a valid authenticated identity.",
                 correlationId: requestId,
               }),
             ),
