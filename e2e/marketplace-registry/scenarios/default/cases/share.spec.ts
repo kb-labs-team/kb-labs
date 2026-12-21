@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { REGISTRY } from '@kb-labs/e2e-shared/urls.js'
 import { getAccessToken, createRegistryIdentity } from '../../../fixtures/identity.js'
@@ -7,10 +8,14 @@ import { createTestTarball } from '../../../fixtures/create-test-tarball.js'
 // Requires: kb-dev start (gateway + marketplace-registry both running)
 // RG-S* = share / token-based access
 
-const TEST_HANDLE = 'e2e-share-author'
 const TEST_VERSION = '1.0.0'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+// Each fresh machine identity must claim its own canonical author handle (S-380.4).
+function uniqueHandle(prefix = 'e2e-sh'): string {
+  return `${prefix}-${randomBytes(4).toString('hex')}`
+}
 
 function uniquePkg(prefix: string): string {
   return `${prefix}-${Date.now()}`
@@ -19,6 +24,7 @@ function uniquePkg(prefix: string): string {
 async function publish(
   request: APIRequestContext,
   token: string,
+  handle: string,
   pkgName: string,
   visibility: 'public' | 'private' = 'private',
 ) {
@@ -28,7 +34,7 @@ async function publish(
     visibility,
   })
   return request.post(`${REGISTRY}/api/v1/packages/publish`, {
-    headers: { Authorization: `Bearer ${token}`, 'X-Author-Handle': TEST_HANDLE },
+    headers: { Authorization: `Bearer ${token}`, 'X-Author-Handle': handle },
     multipart: {
       tarball: { name: `${pkgName}-${TEST_VERSION}.tgz`, mimeType: 'application/octet-stream', buffer: tarball },
       meta,
@@ -40,12 +46,13 @@ async function publish(
 
 test('RG-S01: POST share/allowlist → 204 adds namespace to allowlist', async ({ request }) => {
   const token = await getAccessToken()
+  const handle = uniqueHandle()
   const pkgName = uniquePkg('e2e-allowlist')
 
-  expect((await publish(request, token, pkgName, 'private')).status()).toBe(201)
+  expect((await publish(request, token, handle, pkgName, 'private')).status()).toBe(201)
 
   const res = await request.post(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/share/allowlist`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/share/allowlist`,
     {
       headers: { Authorization: `Bearer ${token}` },
       data: { namespaceId: 'ns_other_user_123' },
@@ -56,12 +63,13 @@ test('RG-S01: POST share/allowlist → 204 adds namespace to allowlist', async (
 
 test('RG-S02: POST share/allowlist without auth → 401', async ({ request }) => {
   const token = await getAccessToken()
+  const handle = uniqueHandle()
   const pkgName = uniquePkg('e2e-allowlist-noauth')
 
-  expect((await publish(request, token, pkgName, 'private')).status()).toBe(201)
+  expect((await publish(request, token, handle, pkgName, 'private')).status()).toBe(201)
 
   const res = await request.post(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/share/allowlist`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/share/allowlist`,
     { data: { namespaceId: 'ns_other_user_123' } },
   )
   expect(res.status()).toBe(401)
@@ -71,12 +79,13 @@ test('RG-S02: POST share/allowlist without auth → 401', async ({ request }) =>
 
 test('RG-S03: POST share/token → 201 with token string', async ({ request }) => {
   const token = await getAccessToken()
+  const handle = uniqueHandle()
   const pkgName = uniquePkg('e2e-sharetoken')
 
-  expect((await publish(request, token, pkgName, 'private')).status()).toBe(201)
+  expect((await publish(request, token, handle, pkgName, 'private')).status()).toBe(201)
 
   const res = await request.post(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/share/token`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/share/token`,
     {
       headers: { Authorization: `Bearer ${token}` },
       data: { ttlDays: 7 },
@@ -91,12 +100,13 @@ test('RG-S03: POST share/token → 201 with token string', async ({ request }) =
 
 test('RG-S04: POST share/token without auth → 401', async ({ request }) => {
   const token = await getAccessToken()
+  const handle = uniqueHandle()
   const pkgName = uniquePkg('e2e-sharetoken-noauth')
 
-  expect((await publish(request, token, pkgName, 'private')).status()).toBe(201)
+  expect((await publish(request, token, handle, pkgName, 'private')).status()).toBe(201)
 
   const res = await request.post(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/share/token`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/share/token`,
     { data: { ttlDays: 1 } },
   )
   expect(res.status()).toBe(401)
@@ -106,12 +116,13 @@ test('RG-S04: POST share/token without auth → 401', async ({ request }) => {
 
 test('RG-S05: download private tarball with X-Share-Token header → 200', async ({ request }) => {
   const token = await getAccessToken()
+  const handle = uniqueHandle()
   const pkgName = uniquePkg('e2e-dl-header')
 
-  expect((await publish(request, token, pkgName, 'private')).status()).toBe(201)
+  expect((await publish(request, token, handle, pkgName, 'private')).status()).toBe(201)
 
   const tokenRes = await request.post(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/share/token`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/share/token`,
     { headers: { Authorization: `Bearer ${token}` }, data: { ttlDays: 1 } },
   )
   expect(tokenRes.status()).toBe(201)
@@ -119,7 +130,7 @@ test('RG-S05: download private tarball with X-Share-Token header → 200', async
 
   // Confirm private package is inaccessible without token
   const noAuth = await request.get(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/${TEST_VERSION}/tarball`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/${TEST_VERSION}/tarball`,
   )
   // case: S-268.21 — private versions are indistinguishable from missing ones.
   expect(noAuth.status()).toBe(404)
@@ -127,7 +138,7 @@ test('RG-S05: download private tarball with X-Share-Token header → 200', async
 
   // Access with share token via header
   const withToken = await request.get(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/${TEST_VERSION}/tarball`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/${TEST_VERSION}/tarball`,
     { headers: { 'X-Share-Token': shareToken } },
   )
   expect(withToken.status()).toBe(200)
@@ -136,19 +147,20 @@ test('RG-S05: download private tarball with X-Share-Token header → 200', async
 
 test('RG-S06: download private tarball with ?token= query param → 200', async ({ request }) => {
   const token = await getAccessToken()
+  const handle = uniqueHandle()
   const pkgName = uniquePkg('e2e-dl-query')
 
-  expect((await publish(request, token, pkgName, 'private')).status()).toBe(201)
+  expect((await publish(request, token, handle, pkgName, 'private')).status()).toBe(201)
 
   const tokenRes = await request.post(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/share/token`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/share/token`,
     { headers: { Authorization: `Bearer ${token}` }, data: { ttlDays: 1 } },
   )
   expect(tokenRes.status()).toBe(201)
   const shareToken: string = (await tokenRes.json()).token ?? (await tokenRes.json()).shareToken
 
   const withToken = await request.get(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/${TEST_VERSION}/tarball?token=${encodeURIComponent(shareToken)}`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/${TEST_VERSION}/tarball?token=${encodeURIComponent(shareToken)}`,
   )
   expect(withToken.status()).toBe(200)
   expect((await withToken.body()).length).toBeGreaterThan(0)
@@ -156,12 +168,13 @@ test('RG-S06: download private tarball with ?token= query param → 200', async 
 
 test('RG-S07: download private tarball with invalid token → 404', async ({ request }) => {
   const token = await getAccessToken()
+  const handle = uniqueHandle()
   const pkgName = uniquePkg('e2e-dl-badtoken')
 
-  expect((await publish(request, token, pkgName, 'private')).status()).toBe(201)
+  expect((await publish(request, token, handle, pkgName, 'private')).status()).toBe(201)
 
   const res = await request.get(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/${TEST_VERSION}/tarball`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/${TEST_VERSION}/tarball`,
     { headers: { 'X-Share-Token': 'kbrt_invalid_token_xyz' } },
   )
   expect(res.status()).toBe(404)
@@ -172,19 +185,20 @@ test('RG-S07: download private tarball with invalid token → 404', async ({ req
 
 test('RG-S08: GET package metadata with valid share token → 200', async ({ request }) => {
   const token = await getAccessToken()
+  const handle = uniqueHandle()
   const pkgName = uniquePkg('e2e-meta-token')
 
-  expect((await publish(request, token, pkgName, 'private')).status()).toBe(201)
+  expect((await publish(request, token, handle, pkgName, 'private')).status()).toBe(201)
 
   const tokenRes = await request.post(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/share/token`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/share/token`,
     { headers: { Authorization: `Bearer ${token}` }, data: {} },
   )
   expect(tokenRes.status()).toBe(201)
   const shareToken: string = (await tokenRes.json()).token ?? (await tokenRes.json()).shareToken
 
   const meta = await request.get(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}`,
     { headers: { 'X-Share-Token': shareToken } },
   )
   expect(meta.status()).toBe(200)
@@ -197,9 +211,10 @@ test('RG-S08: GET package metadata with valid share token → 200', async ({ req
 test('RG-S09: namespaceId added to allowlist can download private tarball', async ({ request }) => {
   const owner = await createRegistryIdentity()
   const ownerToken = owner.accessToken
+  const handle = uniqueHandle()
   const pkgName = uniquePkg('e2e-allowlist-dl')
 
-  expect((await publish(request, ownerToken, pkgName, 'private')).status()).toBe(201)
+  expect((await publish(request, ownerToken, handle, pkgName, 'private')).status()).toBe(201)
 
   // The Gateway generates independent machine namespaces for owner and guest.
   const guest = await createRegistryIdentity()
@@ -209,7 +224,7 @@ test('RG-S09: namespaceId added to allowlist can download private tarball', asyn
 
   // Confirm guest cannot access without allowlist
   const before = await request.get(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/${TEST_VERSION}/tarball`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/${TEST_VERSION}/tarball`,
     { headers: { Authorization: `Bearer ${guestToken}` } },
   )
   expect(before.status()).toBe(404)
@@ -217,7 +232,7 @@ test('RG-S09: namespaceId added to allowlist can download private tarball', asyn
 
   // Owner adds guest to allowlist
   const allow = await request.post(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/share/allowlist`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/share/allowlist`,
     {
       headers: { Authorization: `Bearer ${ownerToken}` },
       data: { namespaceId: guestNs },
@@ -227,7 +242,7 @@ test('RG-S09: namespaceId added to allowlist can download private tarball', asyn
 
   // Guest can now download
   const after = await request.get(
-    `${REGISTRY}/api/v1/packages/${TEST_HANDLE}/${pkgName}/${TEST_VERSION}/tarball`,
+    `${REGISTRY}/api/v1/packages/${handle}/${pkgName}/${TEST_VERSION}/tarball`,
     { headers: { Authorization: `Bearer ${guestToken}` } },
   )
   expect(after.status()).toBe(200)
