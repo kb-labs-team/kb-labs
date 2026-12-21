@@ -15,7 +15,7 @@ import * as crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { IntegrityMismatchError, type IExtensionStore } from '@kb-labs/core-extension-store';
 import type { ILogger } from '@kb-labs/core-platform';
-import { createErrorEnvelope, createUntrustedErrorEnvelope, ErrorEnvelopeError } from '@kb-labs/core-platform/error-envelope';
+import { createErrorEnvelope, createUntrustedErrorEnvelope, ErrorEnvelopeError, type DetailsFor } from '@kb-labs/core-platform/error-envelope';
 import { resolveMarketplaceLockScope } from '@kb-labs/core-discovery';
 import { glob } from 'glob';
 import semver from 'semver';
@@ -2042,10 +2042,16 @@ export class AdapterScopeError extends Error {
   }
 }
 
+type MarketplaceInstallFailureDetails = DetailsFor<'KB_MARKETPLACE_INSTALL_FAILED'>;
+type PackageManagerFailureDetails = Pick<
+  MarketplaceInstallFailureDetails,
+  'packageManagerDiagnostic' | 'packageManagerStage' | 'packageManagerErrno' | 'packageManagerSyscall' | 'packageManagerPathCategory'
+>;
+
 export class MarketplaceInstallRollbackError extends Error {
   readonly code = 'KB_MARKETPLACE_INSTALL_FAILED';
   readonly hint: string;
-  readonly details: Record<string, string>;
+  readonly details: MarketplaceInstallFailureDetails;
 
   constructor(readonly packageId: string, readonly scope: MarketplaceScope, readonly source: string, scopeRoot: string, cause: unknown, rollbackCause: unknown) {
     super(`Marketplace could not restore the platform after installing ${packageId}.`, {
@@ -2065,7 +2071,7 @@ export class MarketplaceInstallRollbackError extends Error {
 export class MarketplaceBootstrapInstallError extends Error {
   readonly code = 'KB_MARKETPLACE_INSTALL_FAILED';
   readonly hint = 'Inspect the correlated Marketplace log, correct the package-manager cause, then retry installation.';
-  readonly details: Record<string, string>;
+  readonly details: MarketplaceInstallFailureDetails;
 
   constructor(cause: unknown, restoreFailed = false) {
     super('Marketplace package-manager operation failed.', { cause: safePackageManagerCause(cause, restoreFailed) });
@@ -2124,10 +2130,10 @@ const SAFE_BOOTSTRAP_PACKAGE_MANAGER_DIAGNOSTICS = new Set([
   'PNPM_OBSERVED_HTTP_500', 'PNPM_OBSERVED_HTTP_502', 'PNPM_OBSERVED_HTTP_503', 'PNPM_OBSERVED_HTTP_504',
 ]);
 
-function packageManagerFailureEnvelopeDetails(error: unknown): Record<string, string> {
+function packageManagerFailureEnvelopeDetails(error: unknown): PackageManagerFailureDetails {
   const failure = findPackageManagerFailure(error);
   if (!failure) { return {}; }
-  const details: Record<string, string> = {};
+  const details: PackageManagerFailureDetails = {};
   const stage = failure.packageManagerStage;
   const errno = failure.packageManagerErrno;
   const syscall = failure.packageManagerSyscall;

@@ -68,6 +68,7 @@ export class EntityRegistry implements IEntityRegistry, IEntityRegistryWriter {
     this.discoveryManager = new DiscoveryManager({
       root: this.root,
       platformRoot: opts.platformRoot,
+      scope: opts.scope,
       verifyIntegrity: opts.verifyIntegrity,
     });
 

@@ -5,6 +5,7 @@ export interface RegistryOptions {
   healthContributors?: HealthContributor[];
   root?: string;
   platformRoot?: string;
+  scope?: 'project' | 'platform';
   cache?: { ttlMs?: number; adapter?: ICache; snapshotKey?: string };
   resolvePlatformVersion: () => Promise<string>;
   verifyIntegrity?: boolean;

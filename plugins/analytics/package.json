@@ -24,7 +24,10 @@
     "build:cli": "tsup --config tsup.config.ts",
     "build:studio": "rspack build --config rspack.studio.config.mjs",
     "clean": "rimraf dist",
+    "dev": "tsup --config tsup.config.ts --watch",
+    "lint": "eslint src --ext .ts,.tsx",
     "test": "vitest run",
+    "test:cli": "vitest run --config vitest.cli.config.ts",
     "type-check": "tsc --noEmit"
   },
   "devDependencies": {
