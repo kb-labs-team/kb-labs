@@ -980,7 +980,7 @@ custom_checks:
     run: env -u KB_DEVKIT_MODE node --test "scripts/**/*.test.mjs" "sites/web/apps/docs/scripts/**/*.test.mjs" "e2e/delivery/scripts/**/*.test.mjs" 1>&2 && TMPDIR=/tmp env -u KB_DEVKIT_MODE python3 scripts/local-gate.test.py 1>&2 && node scripts/checks/lib/check-result.mjs
     on: [check]
     scope: workspace
-    requires_build: ["@kb-labs/core-platform"]
+    requires_build: ["@kb-labs/core-platform", "@kb-labs/core-discovery", "@kb-labs/core-workspace"]
 
   - name: e2e-node-test-coverage
     run: node scripts/checks/e2e-node-tests.mjs

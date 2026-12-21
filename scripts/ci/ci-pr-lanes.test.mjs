@@ -255,11 +255,11 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.ok(standardsPrereqIndex >= 0 && standardsPrereqIndex < standardsRunIndex, 'prerequisite build runs before workspace standards checks');
   assert.equal(
     standards.steps[standardsPrereqIndex].run,
-    './tools/kb-devkit/kb-devkit run build --packages @kb-labs/core-platform,@kb-labs/studio-plugin-tools,@kb-labs/shared-http',
+    './tools/kb-devkit/kb-devkit run build --packages @kb-labs/core-platform,@kb-labs/core-discovery,@kb-labs/core-workspace,@kb-labs/plugin-contracts,@kb-labs/studio-plugin-tools,@kb-labs/shared-http',
   );
   assert.equal(
     standards.steps[standardsRunIndex].run,
-    './tools/kb-devkit/kb-devkit check --exclude ci-clean-machine-lanes,go-module-suite,adapter-manifest,plugin-cli-test-policy,check-marketplace-lock',
+    './tools/kb-devkit/kb-devkit check --exclude ci-clean-machine-lanes,go-module-suite,adapter-manifest,plugin-cli-test-policy',
   );
   for (const shadow of ['full-unit-tests', 'full-dist-for-devkit-build', 'devkit-checks', 'baseline-delta']) {
     assert.ok(!gate.needs.includes(shadow), `${shadow} stays outside the independent gate`);
