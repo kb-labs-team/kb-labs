@@ -69,7 +69,18 @@ func normalizeExploreCorepackConfig(cfg ExploreCorepackConfig) ExploreCorepackCo
 		out.RepoRoot = lookupEnv(out.Env, "KB_JOURNEY_REPO_ROOT")
 	}
 	if strings.TrimSpace(out.LauncherBin) == "" && strings.TrimSpace(out.PlatformRoot) != "" {
-		out.LauncherBin = filepath.Join(out.PlatformRoot, "bin", "kb")
+		candidates := []string{
+			filepath.Join(out.PlatformRoot, "current", ".kb", "v2", "bin", "kb"),
+			filepath.Join(out.PlatformRoot, ".kb", "v2", "bin", "kb"),
+			filepath.Join(out.PlatformRoot, "bin", "kb"),
+		}
+		out.LauncherBin = candidates[0]
+		for _, candidate := range candidates {
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				out.LauncherBin = candidate
+				break
+			}
+		}
 	}
 	if out.HelpTimeout <= 0 {
 		out.HelpTimeout = defaultHelpTimeout

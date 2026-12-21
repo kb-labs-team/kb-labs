@@ -149,3 +149,42 @@ func TestCLIShardsCommands(t *testing.T) {
 		t.Fatalf("expected validate with orphan spec to fail")
 	}
 }
+
+func TestCLIShardFailureSurfacesSpecErrorAndWritesShardErrorsJSON(t *testing.T) {
+	tmp := t.TempDir()
+	specPath := filepath.Join(tmp, "suites", "broken.journey.yaml")
+	if err := os.MkdirAll(filepath.Dir(specPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	specContent := "schema: kb.journey-spec/v1\nname: broken-spec\nvars:\n  missing: \"${{ env.KB_DEFINITELY_MISSING_JOURNEY_VAR }}\"\nscenarios:\n  - id: s1\n    name: s1\n    cases: [S-001.1]\n    steps:\n      - name: write\n        fs: {action: write, path: ok.txt, content: hi}\n"
+	if err := os.WriteFile(specPath, []byte(specContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(tmp, "shards.yaml")
+	if err := os.WriteFile(manifestPath, []byte("schema: kb.journey-shards/v1\nshards:\n  - name: broken\n    specs: [suites/broken.journey.yaml]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reportDir := filepath.Join(tmp, "reports")
+	var stdout, stderr bytes.Buffer
+	status := executeForTest([]string{
+		"run",
+		"--shards-file", manifestPath,
+		"--shard", "broken",
+		"--report-dir", reportDir,
+		"--json",
+	}, &stdout, &stderr)
+	if status.Code() == 0 {
+		t.Fatalf("expected run --shard broken to fail")
+	}
+	combined := stdout.String() + stderr.String()
+	if !strings.Contains(combined, "KB_DEFINITELY_MISSING_JOURNEY_VAR") {
+		t.Fatalf("expected shard failure output to include missing env var error, got: %s", combined)
+	}
+	raw, err := os.ReadFile(filepath.Join(reportDir, "shard-errors.json"))
+	if err != nil {
+		t.Fatalf("expected shard-errors.json written: %v", err)
+	}
+	if !strings.Contains(string(raw), "KB_DEFINITELY_MISSING_JOURNEY_VAR") {
+		t.Fatalf("expected shard-errors.json to include missing env var error, got: %s", string(raw))
+	}
+}

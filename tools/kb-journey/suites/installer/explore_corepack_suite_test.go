@@ -94,3 +94,25 @@ func TestExploreCorepackNormalizeConfigPrefersInjectedEnv(t *testing.T) {
 		t.Fatalf("expected injected env to take precedence, got PlatformRoot=%q RepoRoot=%q", cfg.PlatformRoot, cfg.RepoRoot)
 	}
 }
+
+func TestExploreCorepackNormalizeConfigPrefersVersionedKBShim(t *testing.T) {
+	platformRoot := t.TempDir()
+	legacyBin := filepath.Join(platformRoot, "bin", "kb")
+	versionedBin := filepath.Join(platformRoot, "current", ".kb", "v2", "bin", "kb")
+	if err := os.MkdirAll(filepath.Dir(legacyBin), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(versionedBin), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyBin, []byte("#!/bin/sh\n"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(versionedBin, []byte("#!/bin/sh\n"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	cfg := normalizeExploreCorepackConfig(ExploreCorepackConfig{PlatformRoot: platformRoot})
+	if cfg.LauncherBin != versionedBin {
+		t.Fatalf("expected LauncherBin=%q, got %q", versionedBin, cfg.LauncherBin)
+	}
+}

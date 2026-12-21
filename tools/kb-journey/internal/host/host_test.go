@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -213,5 +215,36 @@ func TestExecWithOptionsAllowNonZero(t *testing.T) {
 	defer cancel()
 	if _, err := sess.ExecWithOptions(ctx, ExecOptions{AllowNonZero: true}, "/bin/sh", "-c", "sleep 2"); err == nil {
 		t.Fatal("expected error when context times out even with AllowNonZero=true")
+	}
+}
+
+func TestExecWithOptionsResolvesBareCommandFromIsolatedPATH(t *testing.T) {
+	installRoot := t.TempDir()
+	binDir := filepath.Join(installRoot, "current", ".kb", "v2", "bin")
+	if err := os.MkdirAll(binDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	const cmdName = "kb-isolated-test-bin"
+	cmdPath := filepath.Join(binDir, cmdName)
+	if err := os.WriteFile(cmdPath, []byte("#!/bin/sh\necho isolated-bin-ok\n"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	// Ensure parent process PATH does not contain binDir.
+	t.Setenv("PATH", "/usr/bin:/bin")
+
+	sess, err := NewSession(Config{InstallRoot: installRoot})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	res, err := sess.ExecWithOptions(context.Background(), ExecOptions{ClaimID: "S-001.1"}, cmdName)
+	if err != nil {
+		t.Fatalf("ExecWithOptions failed to resolve bare command in isolated PATH: %v (stderr=%s)", err, res.Stderr)
+	}
+	if strings.TrimSpace(res.Stdout) != "isolated-bin-ok" {
+		t.Fatalf("unexpected stdout: %q", res.Stdout)
+	}
+	if res.Record.Command != cmdName {
+		t.Errorf("expected Record.Command=%q, got %q", cmdName, res.Record.Command)
 	}
 }

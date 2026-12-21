@@ -23,6 +23,7 @@ import (
 
 	"github.com/kb-labs/create/v2/contracts"
 	createhost "github.com/kb-labs/create/v2/host"
+	createshim "github.com/kb-labs/create/v2/shim"
 	"github.com/kb-labs/create/v2/versionroot"
 
 	"github.com/kb-labs/kb-journey/internal/diag"
@@ -317,6 +318,10 @@ func ProvisionManagedHost(ctx context.Context, cfg ManagedHostConfig) (*ManagedH
 		if err := rebindClonedGatewayURL(platformRoot, activePlatformRoot, baseURL, ports[0]); err != nil {
 			cleanupOnErr()
 			return nil, fmt.Errorf("rebind cloned gateway URL: %w", err)
+		}
+		if err := rebindClonedKBShim(installRoot, activePlatformRoot); err != nil {
+			cleanupOnErr()
+			return nil, fmt.Errorf("rebind cloned kb shim: %w", err)
 		}
 	}
 	installationID, err := readAndRebindInstallReceipt(activePlatformRoot, baseURL, snapDir != "")
@@ -864,6 +869,31 @@ func rebindClonedGatewayURL(platformRoot, activePlatformRoot, baseURL string, po
 		}
 	}
 	return nil
+}
+
+func rebindClonedKBShim(installRoot, activePlatformRoot string) error {
+	layout, err := versionroot.ForPlatformPath(installRoot)
+	if err != nil {
+		return nil
+	}
+	versionRoot, err := filepath.EvalSymlinks(activePlatformRoot)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("resolve active version root %s: %w", activePlatformRoot, err)
+	}
+	inside, err := contracts.PathWithin(layout.VersionsDir(), versionRoot)
+	if err != nil || !inside {
+		return nil
+	}
+	shimPath := filepath.Join(versionRoot, ".kb", "v2", "bin", "kb")
+	if _, err := os.Stat(shimPath); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("stat cloned kb shim %s: %w", shimPath, err)
+	}
+	return createshim.EnsureVersionTarget(layout.InstallRoot(), versionRoot)
 }
 
 func rebindClonedGatewayConfigFile(cfgPath, baseURL string, port int) error {

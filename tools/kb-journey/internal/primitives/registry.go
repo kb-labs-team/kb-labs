@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -533,6 +534,12 @@ func RunPlaywright(ctx context.Context, p PlaywrightParams, state *State) (*play
 	var envMap map[string]string
 	var secrets []string
 	runner := playwright.Run
+	mergedEnv := make(map[string]string)
+	for _, entry := range os.Environ() {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			mergedEnv[k] = v
+		}
+	}
 	if state != nil {
 		envMap = state.Env
 		secrets = state.allSecrets()
@@ -540,11 +547,45 @@ func RunPlaywright(ctx context.Context, p PlaywrightParams, state *State) (*play
 			runner = state.PlaywrightRunner
 		}
 		if state.Host != nil {
-			envSlice = state.Host.IsolatedEnv()
+			for _, entry := range state.Host.IsolatedEnv() {
+				if k, v, ok := strings.Cut(entry, "="); ok {
+					mergedEnv[k] = v
+				}
+			}
+		}
+		for k, v := range state.Env {
+			mergedEnv[k] = v
 		}
 		if state.ActiveAuth != nil {
-			envSlice = append(envSlice, state.ActiveAuth.EnvForCLI()...)
+			for _, entry := range state.ActiveAuth.EnvForCLI() {
+				if k, v, ok := strings.Cut(entry, "="); ok {
+					mergedEnv[k] = v
+				}
+			}
 		}
+	}
+	if gw := strings.TrimSpace(mergedEnv["GATEWAY_URL"]); gw == "" {
+		if kbGW := strings.TrimSpace(mergedEnv["KB_GATEWAY_URL"]); kbGW != "" {
+			mergedEnv["GATEWAY_URL"] = kbGW
+		} else if state != nil && strings.TrimSpace(state.BaseURL) != "" {
+			mergedEnv["GATEWAY_URL"] = strings.TrimSpace(state.BaseURL)
+		}
+	}
+	if strings.TrimSpace(mergedEnv["STUDIO_URL"]) == "" {
+		if kbStudio := strings.TrimSpace(mergedEnv["KB_STUDIO_URL"]); kbStudio != "" {
+			mergedEnv["STUDIO_URL"] = kbStudio
+		} else if gw := strings.TrimSpace(mergedEnv["GATEWAY_URL"]); gw != "" {
+			mergedEnv["STUDIO_URL"] = gw
+		}
+	}
+	keys := make([]string, 0, len(mergedEnv))
+	for k := range mergedEnv {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	envSlice = make([]string, 0, len(keys))
+	for _, k := range keys {
+		envSlice = append(envSlice, k+"="+mergedEnv[k])
 	}
 	return runner(ctx, playwright.RunConfig{
 		Command: p.Command,

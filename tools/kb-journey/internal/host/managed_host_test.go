@@ -925,3 +925,48 @@ func TestRewriteHealthURL(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedHostRebindsClonedKBShim(t *testing.T) {
+	src := t.TempDir()
+	versionDir := filepath.Join(src, "versions", "2.122.0")
+	shimPath := filepath.Join(versionDir, ".kb", "v2", "bin", "kb")
+	if err := os.MkdirAll(filepath.Dir(shimPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("versions", "2.122.0"), filepath.Join(src, "current")); err != nil {
+		t.Fatal(err)
+	}
+	staleShim := "#!/bin/sh\n# kb-create managed shim\nif [ -z \"${KB_HOME:-}\" ]; then KB_HOME='/stale/build/home'; export KB_HOME; fi\nif [ -z \"${KB_PLATFORM_ROOT:-}\" ]; then KB_PLATFORM_ROOT='/stale/build/current'; export KB_PLATFORM_ROOT; fi\nexec node '/stale/build/current/node_modules/@kb-labs/cli-bin/dist/bin.js' \"$@\"\n"
+	if err := os.WriteFile(shimPath, []byte(staleShim), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+		SnapshotDir: src,
+		PortCount:   2,
+	})
+	if err != nil {
+		t.Fatalf("ProvisionManagedHost: %v", err)
+	}
+	defer func() { _ = mh.Close(context.Background()) }()
+
+	clonedShimPath := filepath.Join(mh.PlatformRoot, "versions", "2.122.0", ".kb", "v2", "bin", "kb")
+	clonedShim, err := os.ReadFile(clonedShimPath)
+	if err != nil {
+		t.Fatalf("read cloned shim: %v", err)
+	}
+	if strings.Contains(string(clonedShim), "/stale/build/") {
+		t.Fatalf("cloned shim still references stale build root:\n%s", string(clonedShim))
+	}
+	if !strings.Contains(string(clonedShim), mh.PlatformRoot) {
+		t.Fatalf("cloned shim missing cloned platformRoot %q:\n%s", mh.PlatformRoot, string(clonedShim))
+	}
+
+	srcShimAfter, err := os.ReadFile(shimPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(srcShimAfter) != staleShim {
+		t.Fatalf("source snapshot shim was mutated:\n%s", string(srcShimAfter))
+	}
+}
