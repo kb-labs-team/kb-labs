@@ -36,8 +36,11 @@ COPY tools/kb-create/scripts/prepare-release-index.mjs /src/kb-create/scripts/pr
 COPY tools/kb-create/scripts/platform-release-config.mjs /src/kb-create/scripts/platform-release-config.mjs
 COPY tools/kb-create/scripts/marketplace-release-artifact.mjs tools/kb-create/scripts/marketplace-release-manifest.mjs /src/kb-create/scripts/
 COPY tools/kb-create/package.json /src/node_modules/kb-create/package.json
+COPY tools/kb-create/scripts/marketplace-release-artifact.mjs /src/node_modules/kb-create/scripts/marketplace-release-artifact.mjs
+COPY tools/kb-create/scripts/marketplace-release-manifest.mjs /src/node_modules/kb-create/scripts/marketplace-release-manifest.mjs
 COPY tools/kb-create/scripts/package-provenance.mjs /src/node_modules/kb-create/scripts/package-provenance.mjs
 COPY tools/kb-create/scripts/platform-release-config.mjs /src/node_modules/kb-create/scripts/platform-release-config.mjs
+COPY tools/kb-create/scripts/release-flow-roots.mjs /src/node_modules/kb-create/scripts/release-flow-roots.mjs
 COPY tools/kb-create/config/platform-release.jsonc /src/platform-release.jsonc
 COPY tools/kb-create/config/platform-release.jsonc /src/kb-create/config/platform-release.jsonc
 RUN cp /out/binaries/kb-create-release-index /usr/local/bin/kb-create-release-index && \

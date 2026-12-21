@@ -30,10 +30,12 @@
     "./core": {
       "types": "./dist/core/index.d.ts",
       "import": "./dist/core/index.js"
-    }
+    },
+    "./core/platform-flow-policy.mjs": "./src/core/platform-flow-policy.mjs"
   },
   "files": [
     "dist",
+    "src/core/platform-flow-policy.mjs",
     "README.md",
     "LICENSE"
   ],

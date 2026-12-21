@@ -3840,6 +3840,72 @@
       "processExitClass": "operation-failure",
       "message": "Git could not prepare the workspace patch.",
       "hint": "Check repository state, worktree cleanliness, and Git configuration, then retry."
+    },
+    {
+      "code": "KB_WORKSPACE_PATCH_BASE_MISMATCH",
+      "httpStatus": 409,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The workspace base commit does not match the requested source ref.",
+      "hint": "Reuse the existing workspace with its recorded source ref or create a new workspace for the requested source ref."
+    },
+    {
+      "code": "KB_WORKSPACE_PATCH_BASE_MISSING",
+      "httpStatus": 409,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Workspace base commit metadata is missing or invalid.",
+      "hint": "Recreate the workspace so its base commit metadata is recorded before exporting a patch."
+    },
+    {
+      "code": "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED",
+      "httpStatus": 403,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Workspace owner could not be verified.",
+      "hint": "Ensure the workspace belongs to the current run ID before accessing it or exporting its patch."
+    },
+    {
+      "code": "KB_WORKSPACE_PATCH_ROOT_MISMATCH",
+      "httpStatus": 409,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Workspace Git root does not match the requested workspace or owning project.",
+      "hint": "Verify the workspace ID, project root, and worktree directory configuration before retrying."
+    },
+    {
+      "code": "KB_WORKSPACE_PATCH_WORKSPACE_MISSING",
+      "httpStatus": 404,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Workspace directory does not exist.",
+      "hint": "Materialize the workspace before exporting a patch, or check whether it was cleaned up."
+    },
+    {
+      "code": "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED",
+      "httpStatus": 400,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "The configured workspace provider does not support Git source refs.",
+      "hint": "Configure a workspace provider that supports Git source refs, such as workspace-worktree, or omit target.sourceRef."
     }
   ]
 }

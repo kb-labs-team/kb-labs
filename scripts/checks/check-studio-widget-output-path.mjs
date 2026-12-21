@@ -145,7 +145,7 @@ async function main() {
     const expectedRemoteEntry = path.join(expectedBundleDir, 'remoteEntry.js');
     const expectedRemoteEntryIsBuilt = remoteEntries.some(remoteEntry => path.resolve(remoteEntry) === expectedRemoteEntry);
     if (expectedRemoteEntryIsBuilt) {
-      const expectedVersion = String(Math.floor((await stat(expectedRemoteEntry)).mtimeMs));
+      const expectedVersion = `${encodeURIComponent(manifest.version)}-${Math.floor((await stat(expectedRemoteEntry)).mtimeMs)}`;
       const registryVersion = registryRemoteEntryUrl.searchParams.get('v');
       if (registryVersion !== expectedVersion) {
         addIssue(pkg.name, manifestPath, `registry widget URL version is ${registryVersion ?? 'missing'}; expected ${expectedVersion} from ${expectedRemoteEntry}`);

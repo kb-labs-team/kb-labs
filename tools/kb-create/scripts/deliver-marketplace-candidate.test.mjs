@@ -9,7 +9,7 @@ import test from 'node:test';
 import { createMarketplaceReleaseManifest } from './marketplace-release-artifact.mjs';
 import { deliverMarketplaceCandidate, marketplacePromotionArtifacts, verifyMarketplaceCandidateRegistry } from './deliver-marketplace-candidate.mjs';
 import { transitionRegistryTags } from '../../../.kb/workflows/scripts/registry-tag-transition.mjs';
-import { platformFlowPolicies } from '../../../plugins/release/src/core/platform-flow-policy.mjs';
+import { platformFlowPolicies } from '@kb-labs/release/core/platform-flow-policy.mjs';
 
 const candidate = { id: 'candidate-abc', commitSha: 'a'.repeat(40), runId: '123456789', platformVersion: '2.0.0' };
 const packageName = '@kb-labs/adapters-fs';
