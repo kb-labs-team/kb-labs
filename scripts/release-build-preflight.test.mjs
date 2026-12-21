@@ -13,6 +13,8 @@ import {
   readConfiguredWorkspaceAdapters,
   resolveWorkspaceCliRoots,
 } from './resolve-workspace-cli-roots.mjs';
+import { readPlatformReleaseConfig } from '../tools/kb-create/scripts/platform-release-config.mjs';
+import { releaseFlowRoots } from '../tools/kb-create/scripts/release-flow-roots.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const scriptPath = fileURLToPath(new URL('./release-build-preflight.sh', import.meta.url));
@@ -182,6 +184,39 @@ test('release preflight runs registry transition regressions after building rele
   assert.ok(releaseBuild >= 0 && transitionTests > releaseBuild && plan > transitionTests,
     'promotion policy regressions run after release tooling is built and before candidate planning');
   assert.match(source.slice(transitionTests, plan), /promote-release-channel\.test\.mjs/);
+  assert.match(source.slice(transitionTests, plan), /tools\/kb-create\/scripts\/platform-release-config\.test\.mjs/);
+});
+
+test('platform release config keeps include closure aligned and disjoint from Marketplace roots', () => {
+  const developerConfigPath = path.join(repoRoot, '.kb', 'kb.config.jsonc');
+  const productionConfigPath = path.join(repoRoot, 'tools', 'kb-create', 'config', 'platform-release.jsonc');
+  const developerConfig = readPlatformReleaseConfig(developerConfigPath);
+  const productionConfig = readPlatformReleaseConfig(productionConfigPath);
+
+  for (const excluded of ['adapters/*', 'plugins/*', 'plugins/fixtures/*']) {
+    assert.ok(
+      developerConfig.releasePackages.exclude.includes(excluded),
+      `.kb/kb.config.jsonc platform release exclude must contain ${excluded}`,
+    );
+  }
+
+  const expectedInclude = releaseFlowRoots({ configPath: productionConfigPath, flow: 'platform' });
+  assert.deepEqual(
+    developerConfig.releasePackages.include,
+    expectedInclude,
+    '.kb/kb.config.jsonc platform release include must match generated platform closure',
+  );
+
+  const marketplaceRoots = new Set([
+    ...productionConfig.marketplacePackages,
+    ...productionConfig.marketplacePlugins,
+  ]);
+  const overlap = developerConfig.releasePackages.include.filter(pkg => marketplaceRoots.has(pkg));
+  assert.deepEqual(
+    overlap,
+    [],
+    `platform release include overlaps Marketplace roots: ${overlap.join(', ')}`,
+  );
 });
 
 test('platform image CI runs the release-index seam test after GoReleaser produces its input', () => {
