@@ -3,6 +3,11 @@ import { createInMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
 import type { BaseDocument, IDocumentDatabase } from '@kb-labs/core-platform/adapters';
 import { PlatformAppsStore } from '../platform-apps-store.js';
 
+interface RawPlatformAppDoc extends BaseDocument {
+  appId: string;
+  tokenHash?: string;
+}
+
 describe('PlatformAppsStore', () => {
   let docs: IDocumentDatabase;
   let store: PlatformAppsStore;
@@ -30,7 +35,7 @@ describe('PlatformAppsStore', () => {
     expect(created.record).not.toHaveProperty('tokenHash');
 
     // Verify raw document stores tokenHash and never plaintext token
-    const rawDocs = await docs.find<BaseDocument & { tokenHash?: string }>('platform_apps', { appId: { $eq: created.record.appId } });
+    const rawDocs = await docs.find<RawPlatformAppDoc>('platform_apps', { appId: { $eq: created.record.appId } });
     expect(rawDocs).toHaveLength(1);
     expect(typeof rawDocs[0]?.tokenHash).toBe('string');
     expect(rawDocs[0]?.tokenHash).not.toBe(created.token);
