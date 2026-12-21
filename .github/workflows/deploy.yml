@@ -212,6 +212,7 @@ jobs:
           check "docs"          "http://127.0.0.1:3001/"       || FAILED=1
           check "gateway"       "http://127.0.0.1:4000/health" || FAILED=1
           check "gateway-ready" "http://127.0.0.1:4000/ready"  || FAILED=1
+          check "marketplace"   "http://127.0.0.1:5071/health" || FAILED=1
           rm -f "$RUNNER_TEMP/deploy_key"
           exit $FAILED
 

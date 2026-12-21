@@ -63,7 +63,7 @@ export async function mountEventStreams(
           options.securedMode ??
           (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET));
         if (isSecuredMode && !identity) {
-          return reply.code(401).send({ ok: false, error: { code: "KB_AUTH_UNAUTHORIZED", message: "Authentication required" } });
+          return reply.code(401).send({ ok: false, error: { code: "KB_AUTH_REQUIRED", message: "Authentication required" } });
         }
         const headers = normalizeHeaders(request.headers);
         delete headers["x-internal-secret"];
