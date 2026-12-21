@@ -14,7 +14,7 @@ import {
   resolveWorkspaceCliRoots,
 } from './resolve-workspace-cli-roots.mjs';
 import { readPlatformReleaseConfig } from '../tools/kb-create/scripts/platform-release-config.mjs';
-import { releaseFlowRoots } from '../tools/kb-create/scripts/release-flow-roots.mjs';
+import { releaseFlowBuildDevDeps, releaseFlowRoots } from '../tools/kb-create/scripts/release-flow-roots.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const scriptPath = fileURLToPath(new URL('./release-build-preflight.sh', import.meta.url));
@@ -216,6 +216,27 @@ test('platform release config keeps include closure aligned and disjoint from Ma
     overlap,
     [],
     `platform release include overlaps Marketplace roots: ${overlap.join(', ')}`,
+  );
+});
+
+test('release preflight prebuilds workspace build-time devDependencies before release build run', () => {
+  const source = readFileSync(scriptPath, 'utf8');
+  const devDepsResolution = source.indexOf('--build-dev-deps');
+  const releaseBuildRun = source.indexOf('release build run --flow "$flow" --json');
+  assert.ok(
+    devDepsResolution >= 0 && releaseBuildRun > devDepsResolution,
+    'scripts/release-build-preflight.sh must prebuild --build-dev-deps before release build run',
+  );
+
+  const productionConfigPath = path.join(repoRoot, 'tools', 'kb-create', 'config', 'platform-release.jsonc');
+  const shipped = new Set(releaseFlowRoots({ configPath: productionConfigPath, flow: 'platform' }));
+  const buildDevDeps = releaseFlowBuildDevDeps({ configPath: productionConfigPath, flow: 'platform' });
+  assert.ok(buildDevDeps.includes('@kb-labs/studio-federation'));
+  assert.ok(buildDevDeps.includes('@kb-labs/studio-data-client'));
+  assert.deepEqual(
+    buildDevDeps.filter(pkg => shipped.has(pkg)),
+    [],
+    'build-only devDependencies must remain disjoint from the shipped platform closure',
   );
 });
 

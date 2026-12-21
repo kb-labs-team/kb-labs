@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { releaseFlowRoots } from './release-flow-roots.mjs';
+import { releaseFlowBuildDevDeps, releaseFlowRoots } from './release-flow-roots.mjs';
 import { readPlatformReleaseConfig, releaseFlowRootPackages } from './platform-release-config.mjs';
 
 const script = fileURLToPath(new URL('./release-flow-roots.mjs', import.meta.url));
@@ -59,4 +59,16 @@ test('the command prints the roots as one comma-separated line for --packages', 
   const names = result.stdout.trim().split(',');
   assert.ok(names.includes('@kb-labs/cli-bin'));
   assert.deepEqual(names, releaseFlowRoots({ configPath, flow: 'platform' }));
+});
+
+test('releaseFlowBuildDevDeps returns bundled workspace devDependencies outside the shipped closure', () => {
+  const shipped = new Set(releaseFlowRoots({ configPath, flow: 'platform' }));
+  const buildDevDeps = releaseFlowBuildDevDeps({ configPath, flow: 'platform' });
+  assert.ok(buildDevDeps.includes('@kb-labs/studio-federation'), 'studio-app bundles @kb-labs/studio-federation from devDependencies');
+  assert.ok(buildDevDeps.includes('@kb-labs/studio-data-client'), 'studio-app bundles @kb-labs/studio-data-client from devDependencies');
+  const overlap = buildDevDeps.filter(name => shipped.has(name));
+  assert.deepEqual(overlap, [], 'build-only devDependencies must be disjoint from the shipped platform closure');
+  const result = spawnSync(process.execPath, [script, 'platform', '--build-dev-deps'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split(','), buildDevDeps);
 });
