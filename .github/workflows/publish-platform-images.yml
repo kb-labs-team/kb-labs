@@ -1,18 +1,100 @@
 name: Publish platform images
 
-# Images and the compose distribution artifact are released from the same
-# GitHub Release as the npm platform packages. This keeps the image tag,
-# compose file, and published package version in lockstep.
+# Images, the digest-pinned platform-images.json manifest, and the compose
+# distribution artifact are built from a single 8-image matrix. Published
+# GitHub Releases (`platform-v*`) keep image tags, compose file, and npm
+# package versions in lockstep; workflow_dispatch / workflow_call support
+# canary and candidate-bound release promotion without overwriting :latest.
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref (branch, tag, or commit SHA) to build
+        type: string
+        required: false
+        default: ''
+      version:
+        description: Platform image version (semver, e.g. 1.2.3 or 1.2.3-canary.1)
+        type: string
+        required: true
+      channel:
+        description: Release channel (only stable or published release tags :latest)
+        type: choice
+        options:
+          - canary
+          - stable
+        default: canary
+      candidate_id:
+        description: Candidate identifier for platform-images.json manifest
+        type: string
+        required: false
+        default: ''
+      candidate_run_id:
+        description: Candidate workflow run ID (digits) for platform-images.json manifest
+        type: string
+        required: false
+        default: ''
+      bundle_digest:
+        description: Verified candidate bundle SHA-256 hex digest (64 lowercase hex)
+        type: string
+        required: false
+        default: ''
+      push_images:
+        description: Push built images to GHCR and record digests
+        type: boolean
+        required: false
+        default: true
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref (branch, tag, or commit SHA) to build
+        type: string
+        required: false
+        default: ''
+      version:
+        description: Platform image version (semver, e.g. 1.2.3 or 1.2.3-canary.1)
+        type: string
+        required: true
+      channel:
+        description: Release channel (only stable or published release tags :latest)
+        type: string
+        required: false
+        default: canary
+      candidate_id:
+        description: Candidate identifier for platform-images.json manifest
+        type: string
+        required: false
+        default: ''
+      candidate_run_id:
+        description: Candidate workflow run ID (digits) for platform-images.json manifest
+        type: string
+        required: false
+        default: ''
+      bundle_digest:
+        description: Verified candidate bundle SHA-256 hex digest (64 lowercase hex)
+        type: string
+        required: false
+        default: ''
+      push_images:
+        description: Push built images to GHCR and record digests
+        type: boolean
+        required: false
+        default: true
+    outputs:
+      manifest_artifact:
+        description: Name of the uploaded platform images manifest artifact
+        value: ${{ jobs.manifest.outputs.manifest_artifact }}
+      manifest_sha256:
+        description: SHA-256 hex digest of platform-images.json
+        value: ${{ jobs.manifest.outputs.manifest_sha256 }}
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 concurrency:
-  group: publish-platform-images-${{ github.event.release.tag_name }}
+  group: publish-platform-images-${{ github.event.release.tag_name || inputs.version || github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -21,15 +103,115 @@ env:
 jobs:
   prepare:
     name: Prepare deploy artifacts
-    if: startsWith(github.event.release.tag_name, 'platform-v')
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'platform-v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      version: ${{ steps.resolve.outputs.version }}
+      ref: ${{ steps.resolve.outputs.ref }}
+      commit: ${{ steps.commit.outputs.commit }}
+      channel: ${{ steps.resolve.outputs.channel }}
+      is_stable: ${{ steps.resolve.outputs.is_stable }}
+      push_images: ${{ steps.resolve.outputs.push_images }}
+      candidate_id: ${{ steps.resolve.outputs.candidate_id }}
+      candidate_run_id: ${{ steps.resolve.outputs.candidate_run_id }}
+      bundle_digest: ${{ steps.resolve.outputs.bundle_digest }}
+      has_candidate_metadata: ${{ steps.resolve.outputs.has_candidate_metadata }}
     steps:
+      - name: Resolve and validate build inputs
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_CANDIDATE_ID: ${{ inputs.candidate_id }}
+          INPUT_CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          INPUT_BUNDLE_DIGEST: ${{ inputs.bundle_digest }}
+          INPUT_PUSH_IMAGES: ${{ inputs.push_images }}
+          DEFAULT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "release" ]; then
+            version="${RELEASE_TAG#platform-v}"
+            ref="$RELEASE_TAG"
+            channel="stable"
+            is_stable="true"
+            push_images="true"
+          else
+            version="$INPUT_VERSION"
+            ref="${INPUT_REF:-$DEFAULT_SHA}"
+            channel="${INPUT_CHANNEL:-canary}"
+            if [ "$channel" != "canary" ] && [ "$channel" != "stable" ]; then
+              echo "Invalid channel: $channel (expected canary or stable)" >&2
+              exit 1
+            fi
+            if [ "$channel" = "stable" ]; then
+              is_stable="true"
+            else
+              is_stable="false"
+            fi
+            if [ "$INPUT_PUSH_IMAGES" = "false" ]; then
+              push_images="false"
+            else
+              push_images="true"
+            fi
+          fi
+
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
+            echo "Invalid semver version: $version" >&2
+            exit 1
+          fi
+
+          present_count=0
+          [ -n "$INPUT_CANDIDATE_ID" ] && present_count=$((present_count + 1))
+          [ -n "$INPUT_CANDIDATE_RUN_ID" ] && present_count=$((present_count + 1))
+          [ -n "$INPUT_BUNDLE_DIGEST" ] && present_count=$((present_count + 1))
+
+          if [ "$present_count" -ne 0 ] && [ "$present_count" -ne 3 ]; then
+            echo "candidate_id, candidate_run_id, and bundle_digest must all be set together" >&2
+            exit 1
+          fi
+
+          has_candidate_metadata="false"
+          if [ "$present_count" -eq 3 ]; then
+            if ! [[ "$INPUT_CANDIDATE_ID" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ ]]; then
+              echo "Invalid candidate_id: $INPUT_CANDIDATE_ID" >&2
+              exit 1
+            fi
+            if ! [[ "$INPUT_CANDIDATE_RUN_ID" =~ ^[0-9]+$ ]]; then
+              echo "Invalid candidate_run_id: $INPUT_CANDIDATE_RUN_ID" >&2
+              exit 1
+            fi
+            if ! [[ "$INPUT_BUNDLE_DIGEST" =~ ^[a-f0-9]{64}$ ]]; then
+              echo "Invalid bundle_digest: $INPUT_BUNDLE_DIGEST" >&2
+              exit 1
+            fi
+            has_candidate_metadata="true"
+          fi
+
+          {
+            echo "version=$version"
+            echo "ref=$ref"
+            echo "channel=$channel"
+            echo "is_stable=$is_stable"
+            echo "push_images=$push_images"
+            echo "candidate_id=$INPUT_CANDIDATE_ID"
+            echo "candidate_run_id=$INPUT_CANDIDATE_RUN_ID"
+            echo "bundle_digest=$INPUT_BUNDLE_DIGEST"
+            echo "has_candidate_metadata=$has_candidate_metadata"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ steps.resolve.outputs.ref }}
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Record resolved commit SHA
+        id: commit
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with:
@@ -45,10 +227,6 @@ jobs:
           # kb-deploy/kb-monitor, which require go 1.26 as of #435), not
           # just kb-devkit itself.
           go-version: '1.26.12'
-
-      - name: Resolve platform version
-        id: version
-        run: echo "version=${RELEASE_TAG#platform-v}" >> "$GITHUB_OUTPUT"
 
       - name: Build kb-devkit
         run: make build -C tools/kb-devkit
@@ -71,10 +249,16 @@ jobs:
   images:
     name: Publish ${{ matrix.image }}
     needs: prepare
-    if: startsWith(github.event.release.tag_name, 'platform-v')
+    if: needs.prepare.result == 'success'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     env:
       IMAGE_TAG: ${{ needs.prepare.outputs.version }}
+      IS_STABLE: ${{ needs.prepare.outputs.is_stable }}
+      PUSH_IMAGES: ${{ needs.prepare.outputs.push_images }}
+      SOURCE_COMMIT: ${{ needs.prepare.outputs.commit }}
     strategy:
       fail-fast: false
       matrix:
@@ -98,46 +282,159 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: platform-deploy-artifacts
           path: .kb/deploy/
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
       - name: Login to GHCR
+        if: needs.prepare.outputs.push_images == 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve image tags
+        id: tags
+        env:
+          IMAGE_NAME: ${{ matrix.image }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          {
+            echo "tags<<EOF"
+            echo "ghcr.io/kb-labs-team/${IMAGE_NAME}:${IMAGE_TAG}"
+            if [ "$EVENT_NAME" = "release" ] || [ "$IS_STABLE" = "true" ]; then
+              echo "ghcr.io/kb-labs-team/${IMAGE_NAME}:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
       - name: Build and push image
+        id: build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
         with:
           context: .
           file: ${{ matrix.dockerfile }}
-          push: true
-          tags: |
-            ghcr.io/kb-labs-team/${{ matrix.image }}:${{ env.IMAGE_TAG }}
-            ghcr.io/kb-labs-team/${{ matrix.image }}:latest
+          push: ${{ needs.prepare.outputs.push_images == 'true' }}
+          tags: ${{ steps.tags.outputs.tags }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ env.IMAGE_TAG }}
+            org.opencontainers.image.revision=${{ env.SOURCE_COMMIT }}
+      - name: Record image digest
+        if: needs.prepare.outputs.push_images == 'true'
+        env:
+          IMAGE_NAME: ${{ matrix.image }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "Missing or invalid image digest for $IMAGE_NAME: $IMAGE_DIGEST" >&2
+            exit 1
+          fi
+          mkdir -p .kb/image-digests
+          node -e '
+            const fs = require("node:fs");
+            const payload = { image: process.env.IMAGE_NAME, digest: process.env.IMAGE_DIGEST };
+            fs.writeFileSync(`.kb/image-digests/${payload.image}.json`, `${JSON.stringify(payload, null, 2)}\n`);
+          '
+      - name: Upload image digest
+        if: needs.prepare.outputs.push_images == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: platform-image-digest-${{ matrix.image }}
+          path: .kb/image-digests/${{ matrix.image }}.json
+          retention-days: 7
 
-  compose:
-    name: Publish compose artifact
-    needs: images
-    if: startsWith(github.event.release.tag_name, 'platform-v')
+  manifest:
+    name: Publish image manifest
+    needs: [prepare, images]
+    if: >-
+      needs.prepare.result == 'success' &&
+      needs.images.result == 'success' &&
+      needs.prepare.outputs.push_images == 'true' &&
+      needs.prepare.outputs.has_candidate_metadata == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    outputs:
+      manifest_artifact: platform-images-manifest
+      manifest_sha256: ${{ steps.generate.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.release.tag_name }}
-      - name: Render version-pinned compose file
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - name: Download image digests
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: platform-image-digest-*
+          merge-multiple: true
+          path: .kb/image-digests
+      - name: Generate platform image manifest
+        id: generate
         env:
-          VERSION: ${{ github.event.release.tag_name }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          CANDIDATE_ID: ${{ needs.prepare.outputs.candidate_id }}
+          CANDIDATE_RUN_ID: ${{ needs.prepare.outputs.candidate_run_id }}
+          BUNDLE_DIGEST: ${{ needs.prepare.outputs.bundle_digest }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          VERSION="${VERSION#platform-v}"
+          node tools/release/generate-platform-image-manifest.mjs \
+            --repository "$REPOSITORY" \
+            --commit "$COMMIT" \
+            --candidate-id "$CANDIDATE_ID" \
+            --candidate-run-id "$CANDIDATE_RUN_ID" \
+            --bundle-digest "$BUNDLE_DIGEST" \
+            --version "$VERSION" \
+            --digests-dir .kb/image-digests \
+            --out platform-images.json \
+            --sha256-out platform-images.sha256
+          echo "sha256=$(tr -d '[:space:]' < platform-images.sha256)" >> "$GITHUB_OUTPUT"
+      - name: Upload platform images manifest
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: platform-images-manifest
+          path: |
+            platform-images.json
+            platform-images.sha256
+          retention-days: 30
+      - name: Attest platform images manifest provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: platform-images.json
+      - name: Upload image manifest to GitHub Release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$RELEASE_TAG" platform-images.json platform-images.sha256 --clobber
+
+  compose:
+    name: Publish compose artifact
+    needs: [prepare, images]
+    if: needs.prepare.result == 'success' && needs.images.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - name: Render version-pinned compose file
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
           perl -0pi -e 's/\$\{BASE_IMAGE_TAG:\?[^}]+\}/$ENV{VERSION}/g' infra/docker-compose.backend.yml
           cp infra/docker-compose.backend.yml docker-compose.yml
           grep -q "kb-gateway" docker-compose.yml
@@ -145,7 +442,14 @@ jobs:
             echo 'compose artifact lost the consumer image tag contract' >&2
             exit 1
           fi
+      - name: Upload compose artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: platform-compose-artifact
+          path: docker-compose.yml
+          retention-days: 30
       - name: Upload compose file to GitHub Release
+        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$RELEASE_TAG" docker-compose.yml --clobber
