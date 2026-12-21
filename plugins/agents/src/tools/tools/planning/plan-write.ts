@@ -68,12 +68,74 @@ export function createPlanWriteTool(context: ToolContext): Tool {
         });
       }
 
-      const planDir = path.join(context.workingDir, '.kb', 'agents', 'sessions', sessionId);
+      if (
+        typeof sessionId !== 'string'
+        || sessionId.length === 0
+        || sessionId.length > 200
+        || sessionId === '.'
+        || sessionId === '..'
+        || /[/\\\0]/.test(sessionId)
+        || !/^[a-zA-Z0-9._-]+$/.test(sessionId)
+      ) {
+        return toolError({
+          code: 'INVALID_SESSION',
+          message: 'Invalid session ID.',
+          retryable: false,
+        });
+      }
+
+      const sessionsRoot = path.resolve(context.workingDir, '.kb', 'agents', 'sessions');
+      const planDir = path.resolve(sessionsRoot, sessionId);
+      const rel = path.relative(sessionsRoot, planDir);
+      if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) || rel.includes(path.sep)) {
+        return toolError({
+          code: 'INVALID_SESSION',
+          message: 'Invalid session ID.',
+          retryable: false,
+        });
+      }
       const planPath = path.join(planDir, 'plan.md');
 
-      // Ensure directory exists
-      if (!fs.existsSync(planDir)) {
-        fs.mkdirSync(planDir, { recursive: true });
+      // Ensure directory exists and is not a symlink
+      try {
+        const dirStat = fs.lstatSync(planDir);
+        if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+          return toolError({
+            code: 'INVALID_PATH',
+            message: 'Session directory must not be a symlink.',
+            retryable: false,
+          });
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          fs.mkdirSync(planDir, { recursive: true });
+        } else {
+          return toolError({
+            code: 'INVALID_PATH',
+            message: 'Failed to inspect session directory.',
+            retryable: false,
+          });
+        }
+      }
+
+      // Reject symlinked plan.md target before read or write
+      try {
+        const fileStat = fs.lstatSync(planPath);
+        if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+          return toolError({
+            code: 'INVALID_PATH',
+            message: 'Plan file must not be a symlink.',
+            retryable: false,
+          });
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          return toolError({
+            code: 'INVALID_PATH',
+            message: 'Failed to inspect plan file.',
+            retryable: false,
+          });
+        }
       }
 
       let finalContent: string;

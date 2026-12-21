@@ -267,8 +267,8 @@ export function createFsWriteTool(context: ToolContext): Tool {
       const filePath = input.path as string;
       const content = input.content as string;
 
-      // Validate path
-      const pathValidation = validatePath(context.workingDir, filePath);
+      // Validate path (block writes to internal agent state under .kb/agents/)
+      const pathValidation = validatePath(context.workingDir, filePath, { blockInternalKbState: true });
       if (!pathValidation.valid) {
         return toolError({
           code: 'PATH_VALIDATION_FAILED',
@@ -381,8 +381,8 @@ export function createFsPatchTool(context: ToolContext): Tool {
       const endLine = input.endLine as number;
       const newContent = input.newContent as string;
 
-      // Validate path
-      const pathValidation = validatePath(context.workingDir, filePath);
+      // Validate path (block writes to internal agent state under .kb/agents/)
+      const pathValidation = validatePath(context.workingDir, filePath, { blockInternalKbState: true });
       if (!pathValidation.valid) {
         return { success: false, error: pathValidation.error };
       }
@@ -567,7 +567,7 @@ export function createFsReplaceTool(context: ToolContext): Tool {
       const replaceAll = (input.replace_all as boolean) || false;
 
       // ── Validate path ──
-      const pathValidation = validatePath(context.workingDir, filePath);
+      const pathValidation = validatePath(context.workingDir, filePath, { blockInternalKbState: true });
       if (!pathValidation.valid) {
         return toolError({
           code: 'PATH_VALIDATION_FAILED',

@@ -103,6 +103,9 @@ async function buildApp(
     if (code === 'VERSION_ALREADY_EXISTS') {
       return reply.code(409).send({ error: 'Conflict', code, message: err.message });
     }
+    if (code === 'TARBALL_TOO_LARGE' || code === 'INVALID_MANIFEST' || code === 'INVALID_METADATA') {
+      return reply.code(422).send({ error: 'UnprocessableEntity', code, message: err.message });
+    }
     if (code === 'FORBIDDEN') {
       return reply.code(403).send({ error: 'Forbidden', code, message: err.message });
     }
@@ -714,5 +717,91 @@ describe('Admin route', () => {
     });
     expect(res.statusCode).toBe(204);
     await app.close();
+  });
+});
+
+describe('S-380.4 — API search query length limit and Content-Disposition sanitization', () => {
+  // case: S-380.4
+  it('rejects ?q= longer than 128 characters with 400', async () => {
+    const registry = makeMockRegistry();
+    const app = await buildApp(undefined, registry);
+    try {
+      const longQuery = 'a'.repeat(129);
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/packages?q=${longQuery}`,
+        headers: gatewayHeaders(),
+      });
+      expect(res.statusCode).toBe(400);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-380.4
+  it('validates /api/v1/resolve query schema, publish metadata, updateMeta, and share token ttlDays', async () => {
+    const registry = makeMockRegistry();
+    const app = await buildApp({ namespaceId: 'ns-kirill' }, registry);
+    try {
+      expect((await app.inject({ method: 'GET', url: '/api/v1/resolve', headers: gatewayHeaders() })).statusCode).toBe(400);
+      expect((await app.inject({ method: 'GET', url: '/api/v1/resolve?identity=ok&extra=1', headers: gatewayHeaders() })).statusCode).toBe(400);
+
+      const { boundary, payload } = publishMultipartBody(Buffer.from('tgz'), {
+        meta: { name: 'my-plugin', version: '1.0.0', identity: '@kirill/my-plugin', description: 'x'.repeat(2001) },
+        visibility: 'public',
+        primaryKind: 'plugin',
+      });
+      const badPublish = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        headers: { ...gatewayHeaders({ namespaceId: 'ns-kirill' }), 'x-author-handle': 'kirill', 'content-type': `multipart/form-data; boundary=${boundary}` },
+        payload,
+      });
+      expect(badPublish.statusCode).toBe(422);
+      expect(badPublish.json()).toMatchObject({ code: 'INVALID_METADATA' });
+
+      const badMeta = await app.inject({
+        method: 'PATCH',
+        url: '/api/v1/packages/kirill/my-plugin/meta',
+        headers: gatewayHeaders({ namespaceId: 'ns-kirill' }),
+        payload: { keywords: ['ok', 42] },
+      });
+      expect(badMeta.statusCode).toBe(422);
+
+      for (const badTtl of [0, -1, 366, 1.5, '7']) {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/v1/packages/kirill/my-plugin/share/token',
+          headers: gatewayHeaders({ namespaceId: 'ns-kirill' }),
+          payload: { ttlDays: badTtl },
+        });
+        expect(res.statusCode).toBe(400);
+      }
+
+      registry.getEntry.mockResolvedValueOnce(null);
+      const res404 = await app.inject({
+        method: 'PATCH',
+        url: '/api/v1/packages/kirill/missing/meta',
+        headers: gatewayHeaders({ namespaceId: 'ns-kirill' }),
+        payload: { description: 'ok' },
+      });
+      expect(res404.statusCode).toBe(404);
+      expect(res404.json()).toMatchObject({ code: 'PACKAGE_NOT_FOUND' });
+
+      registry.getEntry.mockResolvedValueOnce({
+        ...(await registry.getEntry('kirill', 'my-plugin')),
+        authorNamespaceId: 'ns-other',
+      });
+      const res403 = await app.inject({
+        method: 'PATCH',
+        url: '/api/v1/packages/kirill/my-plugin/meta',
+        headers: gatewayHeaders({ namespaceId: 'ns-kirill' }),
+        payload: { description: 'ok' },
+      });
+      expect(res403.statusCode).toBe(403);
+      expect(res403.json()).toMatchObject({ code: 'FORBIDDEN' });
+    } finally {
+      await app.close();
+    }
   });
 });

@@ -60,9 +60,9 @@ const retryAfterFor = async (kv: IKVStore, key: string, cfg: RateLimitConfig): P
 export const createRateLimiter = (kv: IKVStore): RateLimiter => ({
   async check(key: string, cfg: RateLimitConfig): Promise<RateLimitResult> {
     const count = await kv.incr(key, 1);
-    if (count === 1) {
-      // First hit in this window — set the TTL. Subsequent hits will
-      // just bump the counter without touching the TTL.
+    if (count === 1 || (count > 1 && (await kv.ttl(key)) === null)) {
+      // First hit in this window — set the TTL. Also self-heal orphan counters
+      // if a prior process crashed between incr() and expire().
       await kv.expire(key, cfg.windowMs);
     }
     if (count > cfg.max) {

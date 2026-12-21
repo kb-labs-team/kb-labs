@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import matter from 'gray-matter';
 import { NextRequest, NextResponse } from 'next/server';
+import { parseSearchLocale } from '@/lib/search-safety';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +14,7 @@ export type SearchRecord = {
 };
 
 const contentRoot = path.resolve(process.cwd(), 'content');
+const cachedIndexByLocale = new Map<string, SearchRecord[]>();
 
 function collectMdxFiles(dir: string, base = ''): string[] {
   if (!fs.existsSync(dir)) return [];
@@ -53,11 +55,26 @@ function stripMdx(content: string): string {
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const locale = searchParams.get('locale') ?? 'en';
+  const locale = parseSearchLocale(searchParams.get('locale'));
+  if (!locale) {
+    return NextResponse.json({ error: 'Invalid locale' }, { status: 400 });
+  }
 
-  // Try locale dir first, fall back to 'en' for pages without translation
-  const localeDir = path.join(contentRoot, locale);
-  const enDir = path.join(contentRoot, 'en');
+  const localeDir = path.resolve(contentRoot, locale);
+  const enDir = path.resolve(contentRoot, 'en');
+  const rootPrefix = `${contentRoot}${path.sep}`;
+  if (!localeDir.startsWith(rootPrefix) || !enDir.startsWith(rootPrefix)) {
+    return NextResponse.json({ error: 'Invalid locale' }, { status: 400 });
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    const cached = cachedIndexByLocale.get(locale);
+    if (cached) {
+      return NextResponse.json(cached, {
+        headers: { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400' },
+      });
+    }
+  }
 
   const enFiles = collectMdxFiles(enDir);
   const localeFiles = new Set(collectMdxFiles(localeDir));
@@ -81,6 +98,10 @@ export async function GET(req: NextRequest) {
       description: (data.description as string) ?? '',
       body,
     });
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    cachedIndexByLocale.set(locale, records);
   }
 
   return NextResponse.json(records, {

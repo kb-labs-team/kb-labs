@@ -24,6 +24,20 @@ export interface EnvSecretProviderOptions {
   allowPlain?: boolean
 }
 
+const PLATFORM_SECRET_ENV_KEYS = new Set([
+  'GATEWAY_INTERNAL_SECRET',
+  'GATEWAY_JWT_SECRET',
+  'KB_STATE_DAEMON_SECRET',
+  'KB_HOST_CONTROL_TOKEN',
+  'KB_REGISTRY_SIGNING_KEY',
+  'KB_RUNTIME_TOKEN',
+])
+
+function isBlockedPlatformSecretEnvKey(name: string): boolean {
+  const upper = name.toUpperCase()
+  return PLATFORM_SECRET_ENV_KEYS.has(upper) || upper.endsWith('_INTERNAL_SECRET')
+}
+
 export class EnvSecretProvider implements SecretProvider {
   private readonly prefix: string
   private readonly allowPlain: boolean
@@ -34,7 +48,7 @@ export class EnvSecretProvider implements SecretProvider {
   }
 
   sourceFor(name: string): string {
-    if (this.allowPlain && process.env[name] !== undefined) {return name}
+    if (this.allowPlain && !isBlockedPlatformSecretEnvKey(name) && process.env[name] !== undefined) {return name}
     return `${this.prefix}${name}`
   }
 
@@ -67,6 +81,9 @@ export class EnvSecretProvider implements SecretProvider {
 
   private lookup(name: string): string | undefined {
     const prefixed = `${this.prefix}${name}`
+    if (isBlockedPlatformSecretEnvKey(name)) {
+      return typeof process.env[prefixed] === 'string' ? process.env[prefixed] : undefined
+    }
     const candidates = this.allowPlain
       ? [process.env[name], process.env[prefixed]]
       : [process.env[prefixed]]
@@ -76,4 +93,86 @@ export class EnvSecretProvider implements SecretProvider {
 
 export function createDefaultSecretProvider(): SecretProvider {
   return new EnvSecretProvider()
+}
+
+export interface SecretRedactionRule {
+  name: string
+  pattern: RegExp
+  replacement: string
+}
+
+export const CANONICAL_SECRET_PATTERNS: readonly SecretRedactionRule[] = Object.freeze([
+  {
+    name: 'kbl-token',
+    pattern: /\bkbl_(?:pat|app|host|enroll)_[A-Za-z0-9_-]{16,}\b/g,
+    replacement: '[REDACTED:kbl-token]',
+  },
+  {
+    name: 'kbrt-token',
+    pattern: /\bkbrt_[A-Za-z0-9_-]{16,}\b/g,
+    replacement: '[REDACTED:kbrt-token]',
+  },
+  {
+    name: 'private-key',
+    pattern: /-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----[\s\S]{1,16384}?-----END [A-Z0-9 ]{0,32}PRIVATE KEY-----/g,
+    replacement: '[REDACTED:private-key]',
+  },
+  {
+    name: 'jwt',
+    pattern: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+    replacement: '[REDACTED:jwt]',
+  },
+  {
+    name: 'bearer-token',
+    pattern: /Bearer\s+[A-Za-z0-9._~+/=-]{16,}/gi,
+    replacement: 'Bearer [REDACTED]',
+  },
+])
+
+const SECRET_KEY_PATTERN = /(?:^|_)(?:token|secret|password|passwd|api_key|credential|credentials|authorization|private_key|cookie|cookies)(?:$|_)/i
+
+export function isSecretKeyName(key: string): boolean {
+  const normalized = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[^A-Za-z0-9]+/g, '_')
+    .toLowerCase()
+  return SECRET_KEY_PATTERN.test(normalized)
+}
+
+export function redactSecretString(value: string): string {
+  let result = value
+  for (const { pattern, replacement } of CANONICAL_SECRET_PATTERNS) {
+    result = result.replace(pattern, replacement)
+  }
+  return result
+}
+
+export function redactSecretsDeep(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === 'string') {
+    return redactSecretString(value)
+  }
+  if (value === null || typeof value !== 'object') {
+    return value
+  }
+  if (seen.has(value)) {
+    return value
+  }
+  if (Array.isArray(value)) {
+    seen.add(value)
+    return value.map((item) => redactSecretsDeep(item, seen))
+  }
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) {
+    return value
+  }
+  seen.add(value)
+  const redacted: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (isSecretKeyName(key) && entry !== null && entry !== undefined) {
+      redacted[key] = '[REDACTED]'
+    } else {
+      redacted[key] = redactSecretsDeep(entry, seen)
+    }
+  }
+  return redacted
 }

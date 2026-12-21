@@ -254,14 +254,25 @@ export class WorkflowEngine {
     sequence?: number,
   ): Promise<void> {
     if (sequence !== undefined) {
-      await this.events.publish({ ...event, sequence })
+      const run = event.tenantId === undefined ? await this.stateStore.getRun(event.runId) : null
+      const tenantId = event.tenantId ?? run?.activityTenantId ?? run?.tenantId
+      await this.events.publish({
+        ...event,
+        ...(tenantId !== undefined ? { tenantId } : {}),
+        sequence,
+      })
       return
     }
     const run = await this.stateStore.getRun(event.runId)
     if (!run) {
       throw new Error(`Cannot publish workflow event for missing run ${event.runId}`)
     }
-    await this.events.publish({ ...event, sequence: run.eventSequence })
+    const tenantId = event.tenantId ?? run.activityTenantId ?? run.tenantId
+    await this.events.publish({
+      ...event,
+      ...(tenantId !== undefined ? { tenantId } : {}),
+      sequence: run.eventSequence,
+    })
   }
 
   private ownsRun(run: WorkflowRun): boolean {

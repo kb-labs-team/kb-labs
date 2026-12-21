@@ -8,8 +8,10 @@
 
 import type { FastifyInstance } from 'fastify';
 import { mergeOpenAPISpecs, type OpenAPISpec } from '@kb-labs/plugin-contracts';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
 import type { ICache, IServiceTransport } from '@kb-labs/core-platform';
 import type { GatewayConfig } from '@kb-labs/gateway-contracts';
+import { sendAuthError } from '../auth/error-response.js';
 
 const MERGED_CACHE_KEY = '__gateway_merged_openapi';
 const MERGED_CACHE_TTL = 30_000; // 30 second cache
@@ -19,11 +21,21 @@ export function registerAggregatedDocsRoutes(
   config: GatewayConfig,
   serviceTransport: IServiceTransport,
   cache?: ICache,
+  options?: { authEnabled?: boolean },
 ): void {
   const upstreamServiceIds = Object.values(config.upstreams).map((u) => u.serviceId);
 
   // Merged OpenAPI spec from all upstreams
-  app.get('/openapi-merged.json', { config: { ux: 'raw' }, schema: { tags: ['Documentation'], summary: 'Merged OpenAPI document', querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 200: { type: 'object', properties: { openapi: { type: 'string' }, swagger: { type: 'string' }, info: { type: 'object', properties: { title: { type: 'string' }, version: { type: 'string' } }, required: ['title', 'version'] }, paths: { type: 'object', additionalProperties: { type: 'object' } }, components: { type: 'object' } }, required: ['info', 'paths'] } } } }, async (_req, reply) => {
+  app.get('/openapi-merged.json', { config: { ux: 'raw' }, schema: { tags: ['Documentation'], summary: 'Merged OpenAPI document', querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 200: { type: 'object', properties: { openapi: { type: 'string' }, swagger: { type: 'string' }, info: { type: 'object', properties: { title: { type: 'string' }, version: { type: 'string' } }, required: ['title', 'version'] }, paths: { type: 'object', additionalProperties: { type: 'object' } }, components: { type: 'object' } }, required: ['info', 'paths'] } } } }, async (request, reply) => {
+    if (options?.authEnabled !== false) {
+      const auth = request.authContext;
+      if (!auth) {
+        return sendAuthError(reply, 401);
+      }
+      if (!auth.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_READ)) {
+        return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_READ);
+      }
+    }
     // Try cache first
     if (cache) {
       try {

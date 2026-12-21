@@ -12,9 +12,18 @@ export class HTTPStateBroker implements StateBroker {
     this.baseURL = getHostServiceAddress('state-broker', environment);
   }
 
+  private getHeaders(extra?: Record<string, string>): Record<string, string> | undefined {
+    const secret = process.env.KB_STATE_DAEMON_SECRET;
+    if (!secret) {
+      return extra;
+    }
+    return { ...extra, 'x-state-secret': secret };
+  }
+
   async get<T>(key: string): Promise<T | null> {
     try {
-      const res = await fetch(`${this.baseURL}/state/${encodeURIComponent(key)}`);
+      const headers = this.getHeaders();
+      const res = await fetch(`${this.baseURL}/state/${encodeURIComponent(key)}`, headers ? { headers } : undefined);
 
       if (res.status === 404) {
         return null;
@@ -38,7 +47,7 @@ export class HTTPStateBroker implements StateBroker {
     try {
       const res = await fetch(`${this.baseURL}/state/${encodeURIComponent(key)}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ value, ttl }),
       });
 
@@ -56,8 +65,10 @@ export class HTTPStateBroker implements StateBroker {
 
   async delete(key: string): Promise<void> {
     try {
+      const headers = this.getHeaders();
       const res = await fetch(`${this.baseURL}/state/${encodeURIComponent(key)}`, {
         method: 'DELETE',
+        ...(headers ? { headers } : {}),
       });
 
       if (!res.ok && res.status !== 204) {
@@ -77,8 +88,12 @@ export class HTTPStateBroker implements StateBroker {
       const url = pattern
         ? `${this.baseURL}/state/clear?pattern=${encodeURIComponent(pattern)}`
         : `${this.baseURL}/state/clear`;
+      const headers = this.getHeaders();
 
-      const res = await fetch(url, { method: 'POST' });
+      const res = await fetch(url, {
+        method: 'POST',
+        ...(headers ? { headers } : {}),
+      });
 
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}: ${await res.text()}`);
@@ -94,7 +109,7 @@ export class HTTPStateBroker implements StateBroker {
   async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
     const res = await fetch(`${this.baseURL}/state/${encodeURIComponent(key)}/if-absent`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ value, ttl }),
     });
     if (!res.ok && res.status !== 409) {
@@ -108,7 +123,11 @@ export class HTTPStateBroker implements StateBroker {
   }
 
   async zrangebyscore(key: string, min: number, max: number): Promise<string[]> {
-    const res = await fetch(`${this.baseURL}/state/${encodeURIComponent(key)}/range?min=${min}&max=${max}`);
+    const headers = this.getHeaders();
+    const res = await fetch(
+      `${this.baseURL}/state/${encodeURIComponent(key)}/range?min=${min}&max=${max}`,
+      headers ? { headers } : undefined,
+    );
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: ${await res.text()}`);
     }
@@ -122,7 +141,7 @@ export class HTTPStateBroker implements StateBroker {
   private async zsetRequest(key: string, method: 'PUT' | 'DELETE', body: unknown): Promise<void> {
     const res = await fetch(`${this.baseURL}/state/${encodeURIComponent(key)}/zset`, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(body),
     });
     if (!res.ok) {
@@ -131,7 +150,8 @@ export class HTTPStateBroker implements StateBroker {
   }
 
   async getStats(): Promise<BrokerStats> {
-    const res = await fetch(`${this.baseURL}/stats`);
+    const headers = this.getHeaders();
+    const res = await fetch(`${this.baseURL}/stats`, headers ? { headers } : undefined);
 
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: ${await res.text()}`);
@@ -141,7 +161,8 @@ export class HTTPStateBroker implements StateBroker {
   }
 
   async getHealth(): Promise<HealthStatus> {
-    const res = await fetch(`${this.baseURL}/health`);
+    const headers = this.getHeaders();
+    const res = await fetch(`${this.baseURL}/health`, headers ? { headers } : undefined);
 
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: ${await res.text()}`);

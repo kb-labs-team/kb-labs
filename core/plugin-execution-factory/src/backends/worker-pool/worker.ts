@@ -23,7 +23,7 @@ import type {
   ProcessStartedMessage,
   ProcessStartedAckMessage,
 } from './types.js';
-import type { RawMiddlewareDecl } from '@kb-labs/plugin-runtime';
+import { sanitizeChildEnv, type RawMiddlewareDecl } from '@kb-labs/plugin-runtime';
 interface WithMiddlewareDecls {
   getAdapter(key: '_middlewareDecls'): RawMiddlewareDecl[] | undefined;
 }
@@ -189,19 +189,22 @@ export class Worker extends EventEmitter<WorkerEvents> {
       }, this.options.startupTimeoutMs);
 
       try {
-        // Build child env with transport type hint
+        // Build sanitized child env before attaching trusted host-internal vars
         const childEnv: Record<string, string | undefined> = {
-          ...process.env,
+          ...sanitizeChildEnv(process.env),
           KB_WORKER_ID: this.id,
         };
         // Defense in depth: this credential belongs only to the runtime guard
         // and must never cross the worker boundary, even if the launcher has
         // not yet removed it from its own environment.
         delete childEnv.KB_PROJECT_RUNTIME_TOKEN;
+        if (process.env.GATEWAY_INTERNAL_SECRET) {
+          childEnv.KB_SECURED_MODE = 'true';
+        }
         if (this.options.platformTransport) {
           childEnv.KB_PLATFORM_TRANSPORT = this.options.platformTransport.type;
           const extraEnv = this.options.platformTransport.getChildEnv?.();
-          if (extraEnv) {Object.assign(childEnv, extraEnv);}
+          if (extraEnv) { Object.assign(childEnv, extraEnv); }
         }
 
         // Fork the worker process with IPC on fd 4 instead of fd 3: the CLI
@@ -314,6 +317,22 @@ export class Worker extends EventEmitter<WorkerEvents> {
     const startedAt = Date.now();
 
     return new Promise<ExecutionResult>((resolve, reject) => {
+      let executionToken: string | undefined;
+      let sessionReleased = false;
+      const releaseExecution = () => {
+        if (sessionReleased || !executionToken) { return; }
+        sessionReleased = true;
+        this.options.platformTransport?.endExecution?.(executionToken);
+      };
+      try {
+        executionToken = this.options.platformTransport?.beginExecution?.(request.descriptor);
+      } catch (error) {
+        this._state = 'idle';
+        this._info.currentExecutionId = undefined;
+        reject(error);
+        return;
+      }
+
       // Setup timeout.
       //
       // Regression: this used to just abandon the pending promise — delete
@@ -396,6 +415,7 @@ export class Worker extends EventEmitter<WorkerEvents> {
           const pending = this.pendingRequests.get(executionId);
           if (pending?.abortHandler) { signal?.removeEventListener('abort', pending.abortHandler); }
           this.pendingRequests.delete(executionId);
+          releaseExecution();
           this._state = 'idle';
           this._info.currentExecutionId = undefined;
           this._info.requestCount++;
@@ -407,6 +427,7 @@ export class Worker extends EventEmitter<WorkerEvents> {
           const pending = this.pendingRequests.get(executionId);
           if (pending?.abortHandler) { signal?.removeEventListener('abort', pending.abortHandler); }
           this.pendingRequests.delete(executionId);
+          releaseExecution();
           this._state = 'idle';
           this._info.currentExecutionId = undefined;
           reject(error);
@@ -443,9 +464,14 @@ export class Worker extends EventEmitter<WorkerEvents> {
         requestId: executionId,
         request,
         timeoutMs,
+        ...(executionToken ? { executionToken } : {}),
       };
 
-      this.process!.send(message);
+      try {
+        this.process!.send(message);
+      } catch (error) {
+        this.pendingRequests.get(executionId)?.reject(error);
+      }
     });
   }
 

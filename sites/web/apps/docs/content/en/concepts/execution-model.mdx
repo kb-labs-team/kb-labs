@@ -17,9 +17,9 @@ Source of truth: [`ExecutionConfig` in `core-runtime/src/config.ts`](core/runtim
 mode?: 'auto' | 'in-process' | 'worker-pool' | 'remote' | 'container';
 ```
 
-- **`in-process`** — the plugin handler runs in the same Node process as the service (REST API, workflow daemon, CLI) that invoked it. Fastest path, no process boundary, no isolation. Use for dev and trusted first-party plugins.
-- **`worker-pool`** — plugins run in a pool of worker threads. Each worker has its own V8 isolate. A plugin crash takes down one worker, not the whole service. Default for single-node production.
-- **`container`** — plugins run inside Docker containers provisioned on demand. Full OS-level isolation, permission-derived mounts, and networking disabled at the OS boundary. Execution control, platform calls, and logs share the attached stdio stream; no Gateway URL or secret is required.
+- **`in-process`** — the plugin handler runs in the same Node process as the service (REST API, workflow daemon, CLI) that invoked it. Fastest path, cooperative governance only, no process boundary or OS isolation. Use for dev and trusted first-party plugins.
+- **`worker-pool`** — plugins run in a pool of **forked Node.js child processes** (separate OS processes, not worker threads). A plugin crash takes down one worker process, not the whole service. Provides fault isolation and cooperative capability governance — **not** an OS sandbox against hostile arbitrary JavaScript. Default for single-node trusted deployments.
+- **`container`** — plugins run inside hardened OCI containers (`kb-sandbox-runner`, UID `10001`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--network=none`, memory/CPU/PID/ulimit caps) provisioned via `IEnvironmentProvider`. Execution control, platform calls, and logs share the attached stdio stream; no Gateway URL or secret is required. Required for multi-tenant or untrusted plugins.
 - **`remote`** — type is defined in the config schema, but the adapters are not shipped. Roadmap for distributed fleets.
 - **`auto`** — default. Detects the mode from environment variables (`EXECUTION_MODE`, `KUBERNETES_SERVICE_HOST`). Picks `container` in Kubernetes, `worker-pool` elsewhere.
 
@@ -233,7 +233,7 @@ type IsolationProfile = 'strict' | 'balanced' | 'relaxed';
 This is separate from the execution mode. Isolation profile is a hint from the workflow author about how much isolation the job needs; the execution backend translates it into concrete choices (worker vs container, shared vs dedicated workspace, etc.).
 
 - **`strict`** — full isolation. Requires both workspace and environment adapters. Each job runs in a fresh container with a fresh workspace. No sharing with other jobs.
-- **`balanced`** — default. Requires a workspace adapter. Jobs run in their own workspace but may share worker threads or containers if the backend allows.
+- **`balanced`** — default. Requires a workspace adapter. Jobs run in their own workspace but may share worker processes or containers if the backend allows.
 - **`relaxed`** — no workspace required. Jobs run in-process against the shared cwd. Fastest, least isolated.
 
 The workflow daemon warns at startup if the workspace or environment adapters are missing for the isolation levels declared in workflow specs. See [Services → Workflow Daemon](/services/workflow-daemon) for the warning behavior.

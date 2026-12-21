@@ -121,23 +121,23 @@
     "sandboxLayers": [
       {
         "num": "1",
-        "title": "Manifest declaration",
-        "description": "Plugins declare required capabilities upfront. Runtime refuses undeclared access."
+        "title": "Manifest capability contract",
+        "description": "Plugins declare required capabilities upfront. The platform checks declared permissions before invoking governed APIs."
       },
       {
         "num": "2",
-        "title": "In-process isolation",
-        "description": "Default mode. Plugin runs in the same process with permission enforcement via middleware."
+        "title": "In-process cooperative governance",
+        "description": "Default mode for trusted local development. Runs in the host process with permission middleware — not an OS sandbox."
       },
       {
         "num": "3",
-        "title": "Subprocess isolation",
-        "description": "Plugin spawns in a child process. IPC-only communication, no shared memory."
+        "title": "Worker / subprocess fault isolation",
+        "description": "Runs the plugin in a separate worker or child process over IPC to contain crashes and memory pressure — not an OS sandbox."
       },
       {
         "num": "4",
-        "title": "Container isolation",
-        "description": "Plugin runs in an OCI container. Full filesystem and network isolation."
+        "title": "Hardened OCI container sandbox",
+        "description": "Runs untrusted code in a container with --network=none, --read-only, and --cap-drop=ALL, with pluggable gVisor or microVM runtimes via IEnvironmentProvider."
       }
     ],
     "heroTitleHighlight": "stay on your machine.",
@@ -164,7 +164,7 @@
     ],
     "complianceSubtitle": "Early stage — no lies about status.",
     "ctaEyebrow": "Questions?",
-    "sandboxTitle": "Four layers of sandbox isolation.",
+    "sandboxTitle": "Four layers of capability & runtime isolation.",
     "flowStatus": {
       "local": {
         "label": "On your machine"
@@ -179,7 +179,7 @@
     "sandboxEyebrow": "Plugin isolation",
     "authSubtitle": "Gateway uses no centralized auth service — keys are generated and stored locally.",
     "authEyebrow": "JWT authentication",
-    "sandboxSubtitle": "A plugin cannot access resources it didn't declare in its manifest — that's a contract, not a recommendation.",
+    "sandboxSubtitle": "In-process and subprocess modes provide governance and fault boundaries for trusted plugins; use the hardened OCI container layer for untrusted code.",
     "heroDescription": "KB Labs runs on-prem by default, open source end-to-end, and never sends data without your explicit action. Everything below is verifiable in source.",
     "pillars": [
       {

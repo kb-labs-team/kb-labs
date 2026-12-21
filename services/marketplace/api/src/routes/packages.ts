@@ -22,36 +22,15 @@
 import '../types.js';
 import type { FastifyInstance } from 'fastify';
 import type { EntityKind } from '@kb-labs/plugin-contracts';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
-import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
 import { RegistryCatalogClientError } from '@kb-labs/marketplace-npm';
+import { requireMarketplaceReadIdentity, requireMutatingScopeIdentity, requirePlatformSettingsWrite } from './auth-guard.js';
 import {
   parseMutatingScope,
   parseQueryScope,
   queryScopeBodySchemaFragment,
   scopeBodySchemaFragment,
 } from '../scope-parser.js';
-
-function requirePlatformSettingsWrite(
-  headers: Record<string, string | string[] | undefined>,
-  reply: import('fastify').FastifyReply,
-): boolean {
-  const permission = PERMISSIONS.PLATFORM_SETTINGS_WRITE;
-  const identity = readForwardedIdentity(headers, process.env.GATEWAY_INTERNAL_SECRET);
-  if (identity.kind === 'identity' && identity.auth.permissions.includes(permission)) { return true; }
-  const hint = identity.kind === 'identity'
-    ? undefined
-    : 'Send platform-scope Marketplace writes through Gateway. A direct Marketplace URL does not carry a verified user identity.';
-  reply.code(403).send({
-    ok: false,
-    error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
-      details: { permission },
-      ...(hint ? { hint } : {}),
-    }),
-  });
-  return false;
-}
 
 function isCatalogTransportError(error: unknown): error is RegistryCatalogClientError {
   return error instanceof RegistryCatalogClientError;
@@ -121,6 +100,7 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
       },
     },
   }, async (request, reply) => {
+    if (!requireMarketplaceReadIdentity(request.headers, reply)) { return; }
     const query = request.query as Record<string, unknown>;
     const ctx = parseQueryScope(query);
     const kind = typeof query.kind === 'string' ? (query.kind as EntityKind) : undefined;
@@ -150,7 +130,7 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     const body = request.body as { specs: string[]; dev?: boolean; token?: string } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (ctx.scope === 'platform' && !requirePlatformSettingsWrite(request.headers, reply)) { return; }
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
     const result = await app.observability.observeOperation(
       'marketplace.install',
       () => app.marketplace.install(ctx, body.specs, { dev: body.dev, shareToken: body.token }),
@@ -196,7 +176,7 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     const body = request.body as { packageIds: string[] } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (ctx.scope === 'platform' && !requirePlatformSettingsWrite(request.headers, reply)) { return; }
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
     await app.observability.observeOperation(
       'marketplace.uninstall',
       () => app.marketplace.uninstall(ctx, body.packageIds),
@@ -221,7 +201,7 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     const body = request.body as { packageId: string } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (ctx.scope === 'platform' && !requirePlatformSettingsWrite(request.headers, reply)) { return; }
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
     await app.observability.observeOperation(
       'marketplace.enable',
       () => app.marketplace.enable(ctx, body.packageId),
@@ -246,7 +226,7 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     const body = request.body as { packageId: string } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (ctx.scope === 'platform' && !requirePlatformSettingsWrite(request.headers, reply)) { return; }
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
     await app.observability.observeOperation(
       'marketplace.disable',
       () => app.marketplace.disable(ctx, body.packageId),
@@ -270,7 +250,7 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     const body = (request.body ?? {}) as { packageIds?: string[] } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (ctx.scope === 'platform' && !requirePlatformSettingsWrite(request.headers, reply)) { return; }
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
     const result = await app.observability.observeOperation(
       'marketplace.update',
       () => app.marketplace.update(ctx, body.packageIds),
@@ -296,7 +276,7 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     const body = request.body as { path: string; manifest?: unknown } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (ctx.scope === 'platform' && !requirePlatformSettingsWrite(request.headers, reply)) { return; }
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
     const result = await app.observability.observeOperation(
       'marketplace.link',
       () => app.marketplace.link(ctx, body.path, body.manifest),
@@ -321,7 +301,7 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     const body = request.body as { packageId: string } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
-    if (ctx.scope === 'platform' && !requirePlatformSettingsWrite(request.headers, reply)) { return; }
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
     await app.observability.observeOperation(
       'marketplace.unlink',
       () => app.marketplace.unlink(ctx, body.packageId),

@@ -227,3 +227,22 @@ describe('SessionManager — getProjection', () => {
     expect(projection.turns).toHaveLength(snapshot.completedTurns.length + snapshot.activeTurns.length);
   });
 });
+
+describe('SessionManager — path traversal and tenant isolation', () => {
+  it('rejects traversal and multi-segment sessionIds in getSessionDir', async () => {
+    const { manager } = await makeManager();
+    for (const bad of ['../escape', 'a/b', 'a\\b', '.', '..', '']) {
+      expect(() => manager.getSessionDir(bad), bad).toThrow(/Invalid session ID/);
+    }
+  });
+
+  it('fails closed in loadSession when a non-local tenant reads a session without tenantId', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'session-manager-tenant-'));
+    tempDirs.push(dir);
+    const localManager = new SessionManager(dir);
+    const { id: sessionId } = await localManager.createSession({ mode: 'execute', task: 'local', agentId: 'a' });
+
+    const tenantManager = new SessionManager(dir, 'tenant-b');
+    expect(await tenantManager.loadSession(sessionId)).toBeNull();
+  });
+});

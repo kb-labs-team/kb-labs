@@ -82,7 +82,7 @@ export async function createRegistryServer(opts: RegistryServerOptions): Promise
         if (code === 'VERSION_ALREADY_EXISTS') {
           return reply.code(409).send({ error: 'Conflict', code, message: err.message });
         }
-        if (code === 'TARBALL_TOO_LARGE' || code === 'INVALID_MANIFEST') {
+        if (code === 'TARBALL_TOO_LARGE' || code === 'INVALID_MANIFEST' || code === 'INVALID_METADATA') {
           return reply.code(422).send({ error: 'UnprocessableEntity', code, message: err.message });
         }
         if (code === 'FORBIDDEN' || code === 'VERSION_YANKED') {

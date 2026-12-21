@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import * as crypto from 'node:crypto';
+import { computePackageIntegrity } from '../integrity.js';
 import { DiscoveryManager } from '../discovery-manager.js';
 import { writeMarketplaceLock, createEmptyLock, createMarketplaceEntry } from '../marketplace-lock.js';
 
@@ -163,8 +163,7 @@ describe('DiscoveryManager', () => {
     }), 'utf-8');
 
     // Compute integrity
-    const pkgContent = await fs.readFile(path.join(pluginDir, 'package.json'));
-    const integrity = `sha256-${crypto.createHash('sha256').update(pkgContent).digest('base64')}`;
+    const integrity = await computePackageIntegrity(pluginDir);
 
     // Write lock
     const lock = createEmptyLock();
@@ -261,8 +260,7 @@ describe('DiscoveryManager', () => {
       schema: 'kb.plugin/3', id: '@kb-labs/unsigned', version: '1.0.0',
     }), 'utf-8');
 
-    const pkgContent = await fs.readFile(path.join(pluginDir, 'package.json'));
-    const integrity = `sha256-${crypto.createHash('sha256').update(pkgContent).digest('base64')}`;
+    const integrity = await computePackageIntegrity(pluginDir);
 
     const lock = createEmptyLock();
     lock.plugins['@kb-labs/unsigned'] = createMarketplaceEntry({
@@ -303,8 +301,7 @@ describe('DiscoveryManager', () => {
 
     const lock = createEmptyLock();
     for (const [name, dir] of [['dup1', dir1], ['dup2', dir2]] as const) {
-      const pkgContent = await fs.readFile(path.join(dir, 'package.json'));
-      const integrity = `sha256-${crypto.createHash('sha256').update(pkgContent).digest('base64')}`;
+      const integrity = await computePackageIntegrity(dir);
       lock.plugins[name] = createMarketplaceEntry({
         version: '1.0.0', integrity,
         resolvedPath: `./plugins/${name}`, source: 'local', primaryKind: 'plugin', provides: ['plugin'],

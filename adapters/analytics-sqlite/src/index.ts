@@ -72,14 +72,61 @@ const GROUP_BY_FORMAT: Record<string, string> = {
 
 // ─── dot-path to SQLite json_extract ─────────────────────────────────────────
 
-function dotPathToSQL(path: string): string {
-  // "payload.model" → json_extract(payload, '$.model')
-  // "payload.nested.key" → json_extract(payload, '$.nested.key')
-  const parts = path.split('.');
-  const column = parts[0] ?? 'payload';
+const DOT_PATH_RE = /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/;
+const METRIC_IDENTIFIER_RE = /^[A-Za-z0-9_]+$/;
+const MAX_DOT_PATH_SEGMENTS = 8;
+const MAX_DOT_PATH_SEGMENT_LENGTH = 64;
+
+const ALLOWED_EVENT_COLUMNS = new Set([
+  'id',
+  'schema',
+  'type',
+  'ts',
+  'ingest_ts',
+  'run_id',
+  'product',
+  'version',
+  'actor_type',
+  'actor_id',
+  'actor_name',
+  'ctx',
+  'payload',
+]);
+
+const ALLOWED_JSON_COLUMNS = new Set(['payload', 'ctx']);
+
+function validateDotPath(dotPath: string, label: string): string[] {
+  if (typeof dotPath !== 'string' || !DOT_PATH_RE.test(dotPath)) {
+    throw new Error(`Invalid ${label}: ${String(dotPath)}`);
+  }
+  const parts = dotPath.split('.');
+  if (parts.length > MAX_DOT_PATH_SEGMENTS) {
+    throw new Error(`Invalid ${label}: exceeds ${MAX_DOT_PATH_SEGMENTS} segments`);
+  }
+  for (const part of parts) {
+    if (part.length > MAX_DOT_PATH_SEGMENT_LENGTH) {
+      throw new Error(`Invalid ${label}: segment exceeds ${MAX_DOT_PATH_SEGMENT_LENGTH} characters`);
+    }
+  }
+  return parts;
+}
+
+function dotPathToSQL(path: string): { sql: string; params: string[] } {
+  // "payload.model" → json_extract(payload, ?) with param '$.model'
+  // "payload.nested.key" → json_extract(payload, ?) with param '$.nested.key'
+  const parts = validateDotPath(path, 'breakdownBy path');
+  const column = parts[0]!;
   const rest = parts.slice(1).join('.');
-  if (!rest) {return column;}
-  return `json_extract(${column}, '$.${rest}')`;
+  if (!rest) {
+    if (!ALLOWED_EVENT_COLUMNS.has(column)) {
+      throw new Error(`Invalid breakdownBy column: ${column}`);
+    }
+    return { sql: column, params: [] };
+  }
+  if (!ALLOWED_JSON_COLUMNS.has(column)) {
+    throw new Error(`Invalid breakdownBy JSON column: ${column}`);
+  }
+  return { sql: `json_extract(${column}, ?)`, params: [`$.${rest}`] };
 }
 
 // ─── metrics helpers ──────────────────────────────────────────────────────────
@@ -94,8 +141,25 @@ const KNOWN_METRICS: Record<string, string> = {
   textLength: `SUM(CAST(json_extract(payload, '$.textLength') AS REAL)) as textLength`,
 };
 
-function buildMetricsSelect(metrics: string[]): string[] {
-  return metrics.map((m) => KNOWN_METRICS[m] ?? `SUM(CAST(json_extract(payload, '$.${m}') AS REAL)) as ${m}`);
+function buildMetricsSelect(metrics: string[]): { expressions: string[]; params: string[] } {
+  const expressions: string[] = [];
+  const params: string[] = [];
+  for (const m of metrics) {
+    const known = Object.prototype.hasOwnProperty.call(KNOWN_METRICS, m)
+      ? KNOWN_METRICS[m]
+      : undefined;
+    if (known) {
+      expressions.push(known);
+      continue;
+    }
+    const parts = validateDotPath(m, 'metric identifier');
+    if (parts.length !== 1 || !METRIC_IDENTIFIER_RE.test(m)) {
+      throw new Error(`Invalid metric identifier: ${String(m)}`);
+    }
+    expressions.push(`SUM(CAST(json_extract(payload, ?) AS REAL)) as "${m}"`);
+    params.push(`$.${m}`);
+  }
+  return { expressions, params };
 }
 
 function getDefaultMetrics(typeFilter?: string | string[]): string[] {
@@ -324,8 +388,8 @@ export class SQLiteAnalytics implements IAnalytics, IDisposable {
 
   async getEvents(query?: EventsQuery): Promise<EventsResponse> {
     const { where, params } = buildWhereClause(query);
-    const limit = query?.limit ?? 100;
-    const offset = query?.offset ?? 0;
+    const limit = Math.min(Math.max(1, Math.trunc(query?.limit ?? 100)), 10_000);
+    const offset = Math.max(0, Math.trunc(query?.offset ?? 0));
     const whereClause = where ? ` WHERE ${where}` : '';
 
     const countRow = this.db.prepare(`SELECT COUNT(*) as total FROM events${whereClause}`).get(...params) as { total: number };
@@ -376,10 +440,12 @@ export class SQLiteAnalytics implements IAnalytics, IDisposable {
 
   async getDailyStats(query?: StatsQuery): Promise<DailyStats[]> {
     const groupBy = query?.groupBy ?? 'day';
-    const fmtStr = GROUP_BY_FORMAT[groupBy] ?? '%Y-%m-%d';
+    const fmtStr = Object.prototype.hasOwnProperty.call(GROUP_BY_FORMAT, groupBy)
+      ? GROUP_BY_FORMAT[groupBy]!
+      : '%Y-%m-%d';
 
     const breakdownBy = query?.breakdownBy;
-    const breakdownSQL = breakdownBy ? dotPathToSQL(breakdownBy) : null;
+    const breakdown = breakdownBy ? dotPathToSQL(breakdownBy) : null;
 
     const metricsFilter = query?.metrics ?? getDefaultMetrics(query?.type);
     const metricsSelect = buildMetricsSelect(metricsFilter);
@@ -395,22 +461,29 @@ export class SQLiteAnalytics implements IAnalytics, IDisposable {
     const selectParts = [
       `strftime('${fmtStr}', ts) as date`,
       `COUNT(*) as count`,
-      ...metricsSelect,
-      ...(breakdownSQL ? [`${breakdownSQL} as breakdown`] : []),
+      ...metricsSelect.expressions,
+      ...(breakdown ? [`${breakdown.sql} as breakdown`] : []),
     ];
 
     const groupByParts = [`strftime('${fmtStr}', ts)`];
-    if (breakdownSQL) {groupByParts.push(breakdownSQL);}
+    if (breakdown) {groupByParts.push(breakdown.sql);}
 
     const sql = `
       SELECT ${selectParts.join(', ')}
       FROM events
       ${whereClause}
       GROUP BY ${groupByParts.join(', ')}
-      ORDER BY strftime('${fmtStr}', ts) ASC${breakdownSQL ? ', breakdown ASC NULLS LAST' : ''}
+      ORDER BY strftime('${fmtStr}', ts) ASC${breakdown ? ', breakdown ASC NULLS LAST' : ''}
     `;
 
-    const rows = this.db.prepare(sql).all(...params) as Record<string, unknown>[];
+    const boundParams: unknown[] = [
+      ...metricsSelect.params,
+      ...(breakdown ? breakdown.params : []),
+      ...params,
+      ...(breakdown ? breakdown.params : []),
+    ];
+
+    const rows = this.db.prepare(sql).all(...boundParams) as Record<string, unknown>[];
 
     return rows.map((r): DailyStats => {
       const metrics: Record<string, number> = {};
@@ -426,7 +499,7 @@ export class SQLiteAnalytics implements IAnalytics, IDisposable {
         count: Number(r['count']),
       };
       if (Object.keys(metrics).length > 0) {stat.metrics = metrics;}
-      if (breakdownSQL && r['breakdown'] !== null && r['breakdown'] !== undefined) {
+      if (breakdown && r['breakdown'] !== null && r['breakdown'] !== undefined) {
         stat.breakdown = String(r['breakdown']);
       }
       return stat;

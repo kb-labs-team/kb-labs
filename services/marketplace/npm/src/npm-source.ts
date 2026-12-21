@@ -485,7 +485,8 @@ export class NpmPackageSource implements MarketplaceSource {
           `Installed tarball integrity did not match the Marketplace catalog pin for ${errorSpec}.`);
       }
       postAddStage = 'post-add-content-hash';
-      const integrity = lockIntegrity ?? verifiedOfflinePin ?? await computeIntegrity(packageRoot);
+      const treeIntegrity = await computeIntegrity(packageRoot);
+      const integrity = lockIntegrity ?? verifiedOfflinePin ?? treeIntegrity;
       postAddStage = undefined;
 
       this.pendingInstalls.set(installKey(root, pkg.id), { snapshot: state, ...(opts?.bootstrap ? { pnpm: opts.bootstrap.pnpm } : {}), ...(storeDir ? { storeDir } : {}) });
@@ -494,6 +495,7 @@ export class NpmPackageSource implements MarketplaceSource {
         version,
         packageRoot,
         integrity,
+        treeIntegrity,
         ...(artifactSha256 ? { artifactSha256 } : {}),
       };
     } catch (error) {
@@ -1723,10 +1725,71 @@ function extractVersion(spec: string): string | null {
   return atIndex > 0 ? spec.slice(atIndex + 1) : null;
 }
 
+const TREE_IGNORED_DIRS = new Set(['node_modules', '.git']);
+
+interface TreeEntry {
+  relPath: string;
+  kind: 'file' | 'symlink';
+  absPath: string;
+}
+
+function isTargetWithinRoot(rootReal: string, resolvedTarget: string): boolean {
+  const rel = path.relative(rootReal, resolvedTarget);
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+async function collectPackageTreeEntries(
+  dirPath: string,
+  relativePrefix: string,
+  rootReal: string,
+  output: TreeEntry[],
+): Promise<void> {
+  const entries = await fs.readdir(dirPath);
+  entries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const name of entries) {
+    if (TREE_IGNORED_DIRS.has(name)) { continue; }
+    const absPath = path.join(dirPath, name);
+    const relPath = relativePrefix ? path.posix.join(relativePrefix, name) : name;
+    const info = await fs.lstat(absPath);
+    if (info.isSymbolicLink()) {
+      const target = await fs.readlink(absPath);
+      const resolvedTarget = path.isAbsolute(target)
+        ? path.resolve(target)
+        : path.resolve(rootReal, relativePrefix, target);
+      if (!isTargetWithinRoot(rootReal, resolvedTarget)) {
+        throw new Error(`Package symlink "${relPath}" escapes package root: ${target}`);
+      }
+      output.push({ relPath, kind: 'symlink', absPath });
+    } else if (info.isDirectory()) {
+      await collectPackageTreeEntries(absPath, relPath, rootReal, output);
+    } else if (info.isFile()) {
+      output.push({ relPath, kind: 'file', absPath });
+    }
+  }
+}
+
 async function computeIntegrity(packageRoot: string): Promise<string> {
-  const content = await fs.readFile(path.join(packageRoot, 'package.json'));
-  const hash = crypto.createHash('sha256').update(content).digest('base64');
-  return `sha256-${hash}`;
+  const pkgJsonPath = path.join(packageRoot, 'package.json');
+  const pkgJsonStat = await fs.lstat(pkgJsonPath);
+  if (!pkgJsonStat.isFile() || pkgJsonStat.isSymbolicLink()) {
+    throw new Error(`Package root "${packageRoot}" is missing a regular package.json file`);
+  }
+  const rootReal = await fs.realpath(packageRoot);
+  const entries: TreeEntry[] = [];
+  await collectPackageTreeEntries(packageRoot, '', rootReal, entries);
+  entries.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
+  const outer = crypto.createHash('sha256');
+  for (const entry of entries) {
+    if (entry.kind === 'symlink') {
+      const target = await fs.readlink(entry.absPath);
+      outer.update(`symlink:${entry.relPath}\0${target}\n`);
+    } else {
+      const content = await fs.readFile(entry.absPath);
+      const fileDigest = crypto.createHash('sha256').update(content).digest('hex');
+      outer.update(`file:${entry.relPath}\0${fileDigest}\n`);
+    }
+  }
+  return `sha256-${outer.digest('base64')}`;
 }
 
 interface PackageManagerFileSnapshot {

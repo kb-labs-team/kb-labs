@@ -10,7 +10,9 @@ import type {
   JobSubmissionRequest,
   JobListFilter,
 } from '@kb-labs/workflow-contracts';
+import { redactSecretsDeep } from '@kb-labs/workflow-engine';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
+import { requireWorkflowIdentity } from './auth-guard.js';
 import { fail, ok } from './response.js';
 
 export interface JobsAPIOptions {
@@ -34,7 +36,11 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
     '/api/v1/jobs',
     { schema: { tags: ['Jobs'], summary: 'Submit a new job' } },
     async (request, reply) => {
-      const tenantId = (request.headers['x-tenant-id'] as string) ?? 'default';
+      const identity = requireWorkflowIdentity(request.headers, reply);
+      if (!identity) { return; }
+      const tenantId = identity.kind === 'identity'
+        ? identity.auth.namespaceId
+        : ((request.headers['x-tenant-id'] as string) ?? 'default');
 
       try {
         const data = await observability.observeOperation('workflow.job.submit', () => hostService.submitJob(tenantId, request.body));
@@ -59,12 +65,16 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
     '/api/v1/jobs/:jobId',
     { schema: { tags: ['Jobs'], summary: 'Get job status' } },
     async (request, reply) => {
+      const identity = requireWorkflowIdentity(request.headers, reply);
+      if (!identity) { return; }
       const { jobId } = request.params;
-      const tenantId = (request.headers['x-tenant-id'] as string) ?? 'default';
+      const tenantId = identity.kind === 'identity'
+        ? identity.auth.namespaceId
+        : ((request.headers['x-tenant-id'] as string) ?? 'default');
 
       try {
         const data = await observability.observeOperation('workflow.job.get', () => hostService.getJob(tenantId, jobId));
-        return ok(data);
+        return ok(redactSecretsDeep(data));
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to get job status';
         if (message === 'Job not found') {
@@ -84,8 +94,12 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
     '/api/v1/jobs/:jobId/cancel',
     { schema: { tags: ['Jobs'], summary: 'Cancel a job' } },
     async (request, reply) => {
+      const identity = requireWorkflowIdentity(request.headers, reply);
+      if (!identity) { return; }
       const { jobId } = request.params;
-      const tenantId = (request.headers['x-tenant-id'] as string) ?? 'default';
+      const tenantId = identity.kind === 'identity'
+        ? identity.auth.namespaceId
+        : ((request.headers['x-tenant-id'] as string) ?? 'default');
 
       try {
         const data = await observability.observeOperation('workflow.job.cancel', () => hostService.cancelJob(tenantId, jobId));
@@ -105,12 +119,16 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
     '/api/v1/jobs',
     { schema: { tags: ['Jobs'], summary: 'List jobs' } },
     async (request, reply) => {
-      const tenantId = (request.headers['x-tenant-id'] as string) ?? 'default';
+      const identity = requireWorkflowIdentity(request.headers, reply);
+      if (!identity) { return; }
+      const tenantId = identity.kind === 'identity'
+        ? identity.auth.namespaceId
+        : ((request.headers['x-tenant-id'] as string) ?? 'default');
       const filter = request.query;
 
       try {
         const data = await observability.observeOperation('workflow.job.list', () => hostService.listJobs(tenantId, filter));
-        return ok(data);
+        return ok(redactSecretsDeep(data));
       } catch (error) {
         logger.error('Failed to list jobs', error instanceof Error ? error : undefined);
         return fail(reply, { code: 'KB_RUNTIME_JOB_LIST_FAILED', message: error instanceof Error ? error.message : 'Failed to list jobs' });
@@ -121,10 +139,15 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
     '/api/v1/jobs/:jobId/steps',
     { schema: { tags: ['Jobs'], summary: 'Get job steps' } },
     async (request, reply) => {
+      const identity = requireWorkflowIdentity(request.headers, reply);
+      if (!identity) { return; }
+      const tenantId = identity.kind === 'identity'
+        ? identity.auth.namespaceId
+        : ((request.headers['x-tenant-id'] as string) ?? 'default');
       const { jobId } = request.params;
       try {
-        const steps = await observability.observeOperation('workflow.job.steps', () => hostService.getJobSteps(jobId));
-        return ok(steps);
+        const steps = await observability.observeOperation('workflow.job.steps', () => hostService.getJobSteps(jobId, tenantId));
+        return ok(redactSecretsDeep(steps));
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to get job steps';
         if (message === 'Job not found') {
@@ -139,6 +162,11 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
     '/api/v1/jobs/:jobId/logs',
     { schema: { tags: ['Jobs'], summary: 'Get job logs' } },
     async (request, reply) => {
+      const identity = requireWorkflowIdentity(request.headers, reply);
+      if (!identity) { return; }
+      const tenantId = identity.kind === 'identity'
+        ? identity.auth.namespaceId
+        : ((request.headers['x-tenant-id'] as string) ?? 'default');
       const { jobId } = request.params;
       const limit =
         typeof request.query === 'object' && request.query && 'limit' in request.query
@@ -155,9 +183,9 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
 
       try {
         const logs = await observability.observeOperation('workflow.job.logs', () =>
-          hostService.getJobLogs(jobId, { limit, offset, level }),
+          hostService.getJobLogs(jobId, { limit, offset, level }, tenantId),
         );
-        return ok({ logs });
+        return ok({ logs: redactSecretsDeep(logs) });
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to get job logs';
         if (message === 'Job not found') {

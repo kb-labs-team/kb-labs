@@ -4,8 +4,10 @@
  */
 
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { resolve, posix as posixPath } from 'node:path';
+import { resolve, dirname, basename, relative, posix as posixPath } from 'node:path';
+import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { EnvironmentProvisioningError, EnvironmentTeardownError } from '@kb-labs/sdk/adapters';
@@ -28,6 +30,71 @@ export { manifest } from './manifest.js';
 const execFileAsync = promisify(execFile);
 const CONTAINER_TEARDOWN_TIMEOUT_MS = 5_000;
 const CONTAINER_TEARDOWN_POLL_MS = 100;
+
+const BLOCKED_DOCKER_ENV_EXACT = new Set([
+  // Platform secrets
+  'GATEWAY_INTERNAL_SECRET',
+  'GATEWAY_JWT_SECRET',
+  'KB_STATE_DAEMON_SECRET',
+  'KB_HOST_CONTROL_TOKEN',
+  'KB_REGISTRY_SIGNING_KEY',
+  'KB_INTERNAL_SECRET',
+  'KB_PLATFORM_SOCKET_TOKEN',
+  'KB_PLATFORM_SOCKET_PATH',
+  'KB_AUTH_SECRET',
+  'KB_PROJECT_RUNTIME_TOKEN',
+  'KB_RUNTIME_TOKEN',
+  'GATEWAY_BOOTSTRAP_ADMIN_PASSWORD',
+  // Dynamic-loader / shell / Node injection variables
+  'NODE_OPTIONS',
+  'NODE_REPL_EXTERNAL_MODULE',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'DYLD_INSERT_LIBRARIES',
+  'DYLD_LIBRARY_PATH',
+  'DYLD_FRAMEWORK_PATH',
+  'BASH_ENV',
+  'ENV',
+  'PROMPT_COMMAND',
+]);
+
+function isBlockedDockerEnvKey(key: string): boolean {
+  const upper = key.toUpperCase();
+  return (
+    BLOCKED_DOCKER_ENV_EXACT.has(upper) ||
+    upper.startsWith('SOPS_AGE_KEY') ||
+    upper.endsWith('_INTERNAL_SECRET')
+  );
+}
+
+const SENSITIVE_HOST_MOUNT_ROOTS = [
+  '/etc',
+  '/private/etc',
+  '/proc',
+  '/sys',
+  '/dev',
+  '/boot',
+  '/root',
+  '/var/run/docker.sock',
+  '/run/docker.sock',
+  '/var/run',
+  '/private/var/run',
+  '/run',
+] as const;
+
+const SENSITIVE_PATH_SEGMENTS = new Set([
+  '.ssh',
+  '.gnupg',
+  '.docker',
+  '.colima',
+  '.orbstack',
+  '.aws',
+  '.kube',
+  '.env',
+  '.npmrc',
+  '.netrc',
+  '.git-credentials',
+]);
 
 interface WorkspaceContext {
   cwd?: string;
@@ -81,6 +148,20 @@ export interface DockerEnvironmentAdapterConfig {
    * where host.docker.internal is not automatically available.
    */
   extraHosts?: string[];
+  /** Optional container memory limit (default: '512m'). */
+  memoryLimit?: string;
+  /** Optional container memory+swap limit (default: matches memoryLimit). */
+  memorySwapLimit?: string;
+  /** Optional container CPU limit (default: '1'). */
+  cpuLimit?: string;
+  /** Optional container PID limit (default: 256). */
+  pidsLimit?: number;
+  /** Optional /tmp tmpfs mount spec (default: '/tmp:rw,noexec,nosuid,nodev,size=64m'). */
+  tmpfsSpec?: string;
+  /** Optional ulimit nofile spec (default: 'nofile=1024:1024'). */
+  ulimitNofile?: string;
+  /** Optional container user/group spec (default: '10001:10001'). */
+  user?: string;
 }
 
 /**
@@ -144,37 +225,60 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
 
     const { runId, ttlMs } = reservation;
     const image = request.image ?? this.defaultImage;
+    this.assertSafePositionalArg(image, 'image');
     const containerName = this.buildContainerName(runId);
     const args = ['run', '-i', '--rm'];
 
     args.push('--name', containerName);
-    args.push('--label', `kb.run_id=${runId}`);
-    args.push('--label', `kb.environment_id=${environmentId}`);
+    args.push('--label', `kb.run_id=${this.sanitizeLabelValue(runId)}`);
+    args.push('--label', `kb.environment_id=${this.sanitizeLabelValue(environmentId)}`);
 
-    args.push('--network', 'none');
+    args.push('--network=none');
+    this.appendHardenedRuntimeFlags(args);
 
     for (const host of this.extraHosts) {
       args.push('--add-host', host);
     }
 
     for (const [key, value] of Object.entries(request.executionPolicy.environment)) {
+      if (isBlockedDockerEnvKey(key)) {
+        continue;
+      }
       args.push('-e', `${key}=${value}`);
     }
     const workspacePath = request.workspacePath;
     for (const mount of request.executionPolicy.mounts) {
-      const source = mount.path.startsWith('/')
+      if (mount.path.includes('\0') || mount.path.includes(',')) {
+        throw new Error(`Disallowed host bind-mount path: ${mount.path}`);
+      }
+      const isContainerWorkspacePath =
+        mount.path === this.workspaceMountPath ||
+        mount.path.startsWith(`${this.workspaceMountPath}/`);
+      const relativeSubpath = isContainerWorkspacePath
+        ? mount.path.slice(this.workspaceMountPath.length).replace(/^\/+/, '')
+        : mount.path;
+      const source = !isContainerWorkspacePath && mount.path.startsWith('/')
         ? mount.path
-        : resolve(workspacePath, mount.path);
-      const target = mount.path.startsWith('/')
-        ? mount.path
-        : posixPath.join(this.workspaceMountPath, mount.path);
-      args.push('--mount', `type=bind,source=${source},target=${target}${mount.access === 'read-only' ? ',readonly' : ''}`);
+        : resolve(workspacePath, relativeSubpath || '.');
+      this.assertSafeHostMount(source, mount.path, workspacePath);
+      const normalizedTarget = isContainerWorkspacePath || mount.path.startsWith('/')
+        ? posixPath.normalize(mount.path)
+        : posixPath.normalize(posixPath.join(this.workspaceMountPath, mount.path));
+      if (
+        normalizedTarget.includes('\0') ||
+        normalizedTarget.includes(',') ||
+        (normalizedTarget !== this.workspaceMountPath &&
+          !normalizedTarget.startsWith(`${this.workspaceMountPath}/`))
+      ) {
+        throw new Error(`Disallowed container mount target path: ${mount.path}`);
+      }
+      args.push('--mount', `type=bind,source=${source},target=${normalizedTarget}${mount.access === 'read-only' ? ',readonly' : ''}`);
     }
     if (request.executionPolicy.mounts.some((mount) => mount.path === '.' || mount.path === './')) {
       args.push('-w', this.workspaceMountPath);
     }
 
-    args.push(image);
+    args.push('--', image);
 
     const command = this.runtimeCommand;
     if (command && command.length > 0) {
@@ -247,6 +351,7 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
    */
   async create(request: CreateEnvironmentRequest): Promise<EnvironmentDescriptor> {
     const image = request.image ?? this.defaultImage;
+    this.assertSafePositionalArg(image, 'image');
     const ttlMs = request.ttlMs ?? this.defaultTtlMs;
     const runId = request.runId ?? 'run';
 
@@ -258,28 +363,36 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
     }
 
     args.push('--name', containerName);
-    args.push('--label', `kb.run_id=${runId}`);
+    args.push('--label', `kb.run_id=${this.sanitizeLabelValue(runId)}`);
     if (request.templateId) {
-      args.push('--label', `kb.template_id=${request.templateId}`);
+      args.push('--label', `kb.template_id=${this.sanitizeLabelValue(request.templateId)}`);
     }
 
-    args.push('--network', 'none');
+    args.push('--network=none');
+    this.appendHardenedRuntimeFlags(args);
 
     for (const host of this.extraHosts) {
       args.push('--add-host', host);
     }
 
     for (const [key, value] of Object.entries(request.env ?? {})) {
+      if (isBlockedDockerEnvKey(key)) {
+        continue;
+      }
       args.push('-e', `${key}=${value}`);
     }
 
     const workspacePath = request.workspacePath ?? this.workspaceCwd;
     if (workspacePath && this.mountWorkspace) {
+      this.assertSafeHostMount(workspacePath, workspacePath);
+      if (workspacePath.includes(':') && !/^[A-Za-z]:[\\/]/.test(workspacePath)) {
+        throw new Error(`Disallowed host bind-mount path: ${workspacePath}`);
+      }
       args.push('-v', `${workspacePath}:${this.workspaceMountPath}`);
       args.push('-w', this.workspaceMountPath);
     }
 
-    args.push(image);
+    args.push('--', image);
 
     if (request.command && request.command.length > 0) {
       args.push(...request.command);
@@ -311,12 +424,14 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
     const now = new Date().toISOString();
     // Resolve logical environmentId → actual Docker container ID (from start())
     const dockerRef = this.active.get(environmentId)?.containerId ?? environmentId;
+    this.assertSafePositionalArg(dockerRef, 'container reference');
 
     try {
       const state = (await this.execDocker([
         'inspect',
         '-f',
         '{{.State.Status}}',
+        '--',
         dockerRef,
       ])).trim();
 
@@ -345,6 +460,7 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
     // Resolve logical environmentId → actual Docker container ID (from start())
     const active = this.active.get(environmentId);
     const dockerRef = active?.containerId ?? environmentId;
+    this.assertSafePositionalArg(dockerRef, 'container reference');
 
     // First let a cooperative runtime observe EOF, then ask the daemon to
     // force-remove the container. Docker --rm can race this request, so the
@@ -355,14 +471,14 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
 
     let daemonFailure: unknown;
     try {
-      await this.execDocker(['rm', '-f', dockerRef]);
+      await this.execDocker(['rm', '-f', '--', dockerRef]);
     } catch (error) {
       daemonFailure = error;
     }
     const deadline = Date.now() + CONTAINER_TEARDOWN_TIMEOUT_MS;
     const presenceFilter = active
-      ? ['--filter', `label=kb.environment_id=${environmentId}`]
-      : ['--filter', `id=${dockerRef}`];
+      ? ['--filter', `label=kb.environment_id=${this.sanitizeLabelValue(environmentId)}`]
+      : ['--filter', `id=${this.sanitizeLabelValue(dockerRef)}`];
     let present = true;
     while (Date.now() < deadline) {
       try {
@@ -488,6 +604,21 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
     return { containerId, process: child, readable, diagnostics: diagnosticStream, completion, ready };
   }
 
+  private redactDockerArgs(args: string[]): string[] {
+    const redacted: string[] = [];
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]!;
+      redacted.push(arg);
+      if ((arg === '-e' || arg === '--env') && i + 1 < args.length) {
+        const next = args[i + 1]!;
+        const eqIdx = next.indexOf('=');
+        redacted.push(eqIdx >= 0 ? `${next.slice(0, eqIdx)}=[REDACTED]` : next);
+        i += 1;
+      }
+    }
+    return redacted;
+  }
+
   private async defaultExecDocker(args: string[]): Promise<string> {
     try {
       const { stdout } = await execFileAsync(this.dockerBinary, args, {
@@ -495,9 +626,126 @@ export class DockerEnvironmentAdapter implements IEnvironmentProvider {
       });
       return stdout;
     } catch (error) {
-      const details = error instanceof Error ? error.message : String(error);
-      throw new Error(`Docker command failed: ${this.dockerBinary} ${args.join(' ')} :: ${details}`);
+      const stderr =
+        typeof error === 'object' && error !== null && 'stderr' in error && typeof error.stderr === 'string'
+          ? error.stderr.trim()
+          : '';
+      const rawMessage = error instanceof Error ? error.message : String(error);
+      const details = stderr || rawMessage.replace(/^Command failed:[^\n]*/i, 'Command failed: [REDACTED]');
+      throw new Error(`Docker command failed: ${this.dockerBinary} ${this.redactDockerArgs(args).join(' ')} :: ${details}`);
     }
+  }
+
+  private sanitizeLabelValue(value: string): string {
+    return value.replace(/[\r\n\0]/g, '');
+  }
+
+  private assertSafePositionalArg(value: string, label: string): void {
+    if (!value || value.startsWith('-') || value.includes('\0')) {
+      throw new Error(`Disallowed Docker ${label}: ${value}`);
+    }
+  }
+
+  private appendHardenedRuntimeFlags(args: string[]): void {
+    const memory = this.config.memoryLimit ?? '512m';
+    const memorySwap = this.config.memorySwapLimit ?? memory;
+    const cpus = this.config.cpuLimit ?? '1';
+    const pids = this.config.pidsLimit ?? 256;
+    const tmpfs = this.config.tmpfsSpec ?? '/tmp:rw,noexec,nosuid,nodev,size=64m';
+    const ulimit = this.config.ulimitNofile ?? 'nofile=1024:1024';
+    const user = this.config.user ?? '10001:10001';
+
+    const flags = [
+      '--read-only',
+      `--tmpfs=${tmpfs}`,
+      `--memory=${memory}`,
+      `--memory-swap=${memorySwap}`,
+      `--cpus=${cpus}`,
+      `--ulimit=${ulimit}`,
+      `--pids-limit=${pids}`,
+      '--cap-drop=ALL',
+      '--security-opt=no-new-privileges:true',
+      `--user=${user}`,
+    ];
+
+    for (const flag of flags) {
+      const prefix = `${flag.split('=')[0]}=`;
+      if (!args.some((arg) => arg === flag || arg.startsWith(prefix))) {
+        args.push(flag);
+      }
+    }
+    if (!args.some((arg) => arg === '--network=none' || arg.startsWith('--network='))) {
+      args.push('--network=none');
+    }
+  }
+
+  private canonicalizeHostPath(candidate: string): string {
+    let current = resolve(candidate);
+    const tail: string[] = [];
+    while (true) {
+      try {
+        const real = realpathSync(current);
+        return tail.length > 0 ? resolve(real, ...tail.reverse()) : real;
+      } catch {
+        const parent = dirname(current);
+        if (parent === current) {
+          return resolve(candidate);
+        }
+        tail.push(basename(current));
+        current = parent;
+      }
+    }
+  }
+
+  private assertSafeHostMount(resolvedSource: string, rawMountPath?: string, workspaceRoot?: string): void {
+    if (!resolvedSource || resolvedSource.includes('\0') || resolvedSource.includes(',')) {
+      throw new Error(`Disallowed host bind-mount path: ${rawMountPath ?? resolvedSource}`);
+    }
+    if (rawMountPath && (rawMountPath.startsWith('~') || rawMountPath.includes('\0'))) {
+      const expanded = rawMountPath === '~'
+        ? homedir()
+        : rawMountPath.startsWith('~/')
+          ? resolve(homedir(), rawMountPath.slice(2))
+          : rawMountPath;
+      if (this.isSensitiveHostPath(expanded)) {
+        throw new Error(`Disallowed host bind-mount path: ${rawMountPath}`);
+      }
+    }
+    const normalized = this.canonicalizeHostPath(resolvedSource);
+    if (this.isSensitiveHostPath(normalized)) {
+      throw new Error(`Disallowed host bind-mount path: ${rawMountPath ?? resolvedSource}`);
+    }
+    if (workspaceRoot) {
+      const canonicalWorkspace = this.canonicalizeHostPath(workspaceRoot);
+      const rel = relative(canonicalWorkspace, normalized);
+      if (rel.startsWith('..') || rel.startsWith('/')) {
+        throw new Error(`Disallowed host bind-mount path: ${rawMountPath ?? resolvedSource}`);
+      }
+    }
+  }
+
+  private isSensitiveHostPath(candidate: string): boolean {
+    const normalized = posixPath.normalize(candidate).replace(/\/+$/, '') || '/';
+    if (normalized === '/' || normalized.toLowerCase().endsWith('/docker.sock')) {
+      return true;
+    }
+    const homeNormalized = posixPath.normalize(homedir()).replace(/\/+$/, '');
+    if (homeNormalized && (normalized === homeNormalized || homeNormalized.startsWith(`${normalized}/`))) {
+      return true;
+    }
+    const lowerNormalized = normalized.toLowerCase();
+    for (const root of SENSITIVE_HOST_MOUNT_ROOTS) {
+      const lowerRoot = root.toLowerCase();
+      if (
+        lowerNormalized === lowerRoot ||
+        lowerNormalized.startsWith(`${lowerRoot}/`) ||
+        lowerRoot.startsWith(`${lowerNormalized}/`)
+      ) {
+        return true;
+      }
+    }
+    const segments = lowerNormalized.split('/');
+    return segments.some((segment) => SENSITIVE_PATH_SEGMENTS.has(segment) || segment.startsWith('.env.'));
   }
 
   private buildLease(now: Date, ttlMs: number, owner?: string): EnvironmentLease {

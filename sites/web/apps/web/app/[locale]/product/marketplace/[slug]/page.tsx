@@ -2,14 +2,13 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { setRequestLocale, getTranslations } from 'next-intl/server';
-import { compileMDX } from 'next-mdx-remote/rsc';
-import remarkGfm from 'remark-gfm';
 import { ChevronLeft, Puzzle, Plug, Monitor, LayoutGrid, ShieldCheck } from 'lucide-react';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { Container, CopyButton } from '@kb-labs/web-site-ui';
 import { fetchRegistryItems, fetchRegistryItem } from '@/lib/marketplace-data';
 import { buildPageMetadata } from '@/lib/page-metadata';
+import { renderSafeReadmeMarkdown } from '@/lib/sanitize-readme';
 import type { PluginType } from '@/lib/marketplace-data';
 
 type Props = { params: Promise<{ locale: string; slug: string }> };
@@ -55,18 +54,9 @@ export default async function PluginPage({ params }: Props) {
   const item = await fetchRegistryItem(slug);
   if (!item) notFound();
 
-  let readmeContent: React.ReactNode | null = null;
-  if (item.readme) {
-    try {
-      const { content } = await compileMDX({
-        source: item.readme,
-        options: { mdxOptions: { remarkPlugins: [remarkGfm] } },
-      });
-      readmeContent = content;
-    } catch {
-      // fall back to About section
-    }
-  }
+  const readmeContent: React.ReactNode | null = item.readme
+    ? renderSafeReadmeMarkdown(item.readme)
+    : null;
 
   const paragraphs = item.longDescription?.split('\n\n') ?? [];
   const hasRequirements =

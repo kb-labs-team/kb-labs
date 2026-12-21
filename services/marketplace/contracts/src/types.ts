@@ -31,6 +31,8 @@ export interface InstalledPackage {
   packageRoot: string;
   /** Computed integrity hash */
   integrity: string;
+  /** Deterministic whole-package tree SHA-256 SRI hash (`sha256-<base64>`). */
+  treeIntegrity?: string;
   /** SHA-256 of the installed archive bytes, when the source provides an archive. */
   artifactSha256?: string;
 }
@@ -409,6 +411,8 @@ export interface InstallResultEntry {
   scope: MarketplaceScope;
   source: MarketplaceSourceKind | 'local';
   signatureStatus: 'verified' | 'unsigned' | 'not-applicable';
+  /** Deterministic whole-package tree SHA-256 SRI hash (`sha256-<base64>`). */
+  treeIntegrity?: string;
 }
 
 export interface InstallResult {

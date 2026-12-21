@@ -232,12 +232,13 @@ func TestPnpmRestoreRepairsMissingTransitiveLinkWithRealPnpm(t *testing.T) {
 	pluginBytes := packageTarballWithBin(t, pluginName, "1.0.0", map[string]string{childName: "1.0.0"}, pluginName)
 	pluginItem := sealArtifactTarball(t, contracts.Artifact{Package: pluginName, Version: "1.0.0"}, pluginBytes)
 	childItem := sealArtifactTarball(t, contracts.Artifact{Package: childName, Version: "1.0.0"}, childBytes)
+	publishedAt := time.Now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339)
 	serve := func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/fixture-plugin":
-			writeRegistryPackument(w, pluginName, map[string]registryTarball{"1.0.0": {URL: serverURL(r) + "/fixture-plugin.tgz", Integrity: pluginItem.Provenance.Integrity}}, map[string]string{childName: "1.0.0"})
+			writeRegistryPackumentAt(w, pluginName, map[string]registryTarball{"1.0.0": {URL: serverURL(r) + "/fixture-plugin.tgz", Integrity: pluginItem.Provenance.Integrity}}, map[string]string{childName: "1.0.0"}, publishedAt)
 		case "/fixture-child":
-			writeRegistryPackument(w, childName, map[string]registryTarball{"1.0.0": {URL: serverURL(r) + "/fixture-child.tgz", Integrity: childItem.Provenance.Integrity}}, nil)
+			writeRegistryPackumentAt(w, childName, map[string]registryTarball{"1.0.0": {URL: serverURL(r) + "/fixture-child.tgz", Integrity: childItem.Provenance.Integrity}}, nil, publishedAt)
 		case "/fixture-plugin.tgz":
 			_, _ = w.Write(pluginBytes)
 		case "/fixture-child.tgz":
@@ -608,9 +609,12 @@ type registryTarball struct {
 }
 
 func writeRegistryPackument(w http.ResponseWriter, name string, tarballs map[string]registryTarball, dependencies map[string]string) {
+	writeRegistryPackumentAt(w, name, tarballs, dependencies, time.Now().UTC().Format(time.RFC3339))
+}
+
+func writeRegistryPackumentAt(w http.ResponseWriter, name string, tarballs map[string]registryTarball, dependencies map[string]string, publishedAt string) {
 	versions := make(map[string]any, len(tarballs))
 	times := make(map[string]string, len(tarballs))
-	now := time.Now().UTC().Format(time.RFC3339)
 	var latest string
 	for version, tarball := range tarballs {
 		metadata := map[string]any{
@@ -621,7 +625,7 @@ func writeRegistryPackument(w http.ResponseWriter, name string, tarballs map[str
 			metadata["dependencies"] = dependencies
 		}
 		versions[version] = metadata
-		times[version] = now
+		times[version] = publishedAt
 		latest = version
 	}
 	w.Header().Set("Content-Type", "application/vnd.npm.install-v1+json")
@@ -2630,7 +2634,7 @@ func TestPnpmRoutesScopedAndThirdPartyPackagesToSeparateRegistries(t *testing.T)
 			if name == scopedName {
 				dependencies = map[string]string{thirdName: "1.0.0"}
 			}
-			writeRegistryPackument(w, name, map[string]registryTarball{"1.0.0": {URL: serverURL(r) + "/fixture.tgz", Integrity: item.Provenance.Integrity}}, dependencies)
+			writeRegistryPackumentAt(w, name, map[string]registryTarball{"1.0.0": {URL: serverURL(r) + "/fixture.tgz", Integrity: item.Provenance.Integrity}}, dependencies, time.Now().Add(-30*24*time.Hour).UTC().Format(time.RFC3339))
 		}
 	}
 	scoped := httptest.NewServer(serve("scoped", scopedName, scopedData, scopedItem))
@@ -2664,5 +2668,38 @@ func TestPnpmRoutesScopedAndThirdPartyPackagesToSeparateRegistries(t *testing.T)
 	}
 	if err != nil {
 		t.Fatalf("pnpm routing fixture: %#v; transcript: %s", err, transcript.String())
+	}
+}
+
+// case: S-386.1
+func TestMergeNativeBuildPolicyBackfillsSupplyChainHardening(t *testing.T) {
+	dir := t.TempDir()
+	wsFile := filepath.Join(dir, "pnpm-workspace.yaml")
+	initial := "packages:\n  - .\nminimumReleaseAge: 0\nstrictDepBuilds: false\n"
+	if err := os.WriteFile(wsFile, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var pm Pnpm
+	if err := pm.mergeNativeBuildPolicy(wsFile); err != nil {
+		t.Fatalf("mergeNativeBuildPolicy: %v", err)
+	}
+
+	updated, err := os.ReadFile(wsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal(updated, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if got := parsed["minimumReleaseAge"]; got != 10080 {
+		t.Fatalf("minimumReleaseAge = %#v, want 10080", got)
+	}
+	if got := parsed["strictDepBuilds"]; got != true {
+		t.Fatalf("strictDepBuilds = %#v, want true", got)
+	}
+	if got := parsed["blockExoticSubdeps"]; got != true {
+		t.Fatalf("blockExoticSubdeps = %#v, want true", got)
 	}
 }

@@ -151,14 +151,14 @@ describe('node process backend', () => {
   });
 
   it('executes argv without invoking a shell', async () => {
-    const shell = createShellAPI({ pluginId: identity.pluginId, permissions: { shell: { allow: ['node'] } }, cwd: process.cwd(), processExecutor: createDefaultProcessExecutor(), processIdentity: identity });
+    const shell = createShellAPI({ pluginId: identity.pluginId, permissions: { shell: { allow: [process.execPath] } }, cwd: process.cwd(), processExecutor: createDefaultProcessExecutor(), processIdentity: identity });
     const result = await shell.exec(process.execPath, ['-e', 'process.stdout.write("hello")']);
     expect(result).toMatchObject({ ok: true, stdout: 'hello', stderr: '' });
     expect(result.usage?.processCount).toBeGreaterThanOrEqual(1);
   });
 
   it('returns a structured timeout and terminates the process group', async () => {
-    const shell = createShellAPI({ pluginId: identity.pluginId, permissions: { shell: { allow: ['node'] } }, cwd: process.cwd(), processExecutor: createDefaultProcessExecutor(), processIdentity: identity });
+    const shell = createShellAPI({ pluginId: identity.pluginId, permissions: { shell: { allow: [process.execPath] } }, cwd: process.cwd(), processExecutor: createDefaultProcessExecutor(), processIdentity: identity });
     const thrown = await shell.exec(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { timeout: 100 }).then(
       () => undefined,
       (error: unknown) => error,
@@ -167,7 +167,7 @@ describe('node process backend', () => {
   });
 
   it('enforces bounded output', async () => {
-    const shell = createShellAPI({ pluginId: identity.pluginId, permissions: { shell: { allow: ['node'] } }, cwd: process.cwd(), processExecutor: createDefaultProcessExecutor(), processIdentity: identity });
+    const shell = createShellAPI({ pluginId: identity.pluginId, permissions: { shell: { allow: [process.execPath] } }, cwd: process.cwd(), processExecutor: createDefaultProcessExecutor(), processIdentity: identity });
     const thrown = await shell.exec(process.execPath, ['-e', 'process.stdout.write("x".repeat(100000))'], { maxOutputBytes: 1024 }).then(
       () => undefined,
       (error: unknown) => error,
@@ -177,14 +177,14 @@ describe('node process backend', () => {
 
   it('cancels a running process', async () => {
     const controller = new AbortController();
-    const shell = createShellAPI({ pluginId: identity.pluginId, permissions: { shell: { allow: ['node'] } }, cwd: process.cwd(), processExecutor: createDefaultProcessExecutor(), processIdentity: identity });
+    const shell = createShellAPI({ pluginId: identity.pluginId, permissions: { shell: { allow: [process.execPath] } }, cwd: process.cwd(), processExecutor: createDefaultProcessExecutor(), processIdentity: identity });
     const promise = shell.exec(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { signal: controller.signal });
     setTimeout(() => controller.abort(), 50);
     await expect(promise).rejects.toMatchObject({ code: 'PROCESS_CANCELLED' });
   });
 
   it('rejects non-idempotent execution retry before spawning', async () => {
-    const shell = createShellAPI({ pluginId: identity.pluginId, permissions: { shell: { allow: ['node'] } }, cwd: process.cwd(), processExecutor: createDefaultProcessExecutor(), processIdentity: identity });
+    const shell = createShellAPI({ pluginId: identity.pluginId, permissions: { shell: { allow: [process.execPath] } }, cwd: process.cwd(), processExecutor: createDefaultProcessExecutor(), processIdentity: identity });
     await expect(shell.exec(process.execPath, ['-e', ''], { retry: { maxAttempts: 2 } })).rejects.toBeInstanceOf(GovernedProcessError);
   });
 });

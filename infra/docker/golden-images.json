@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "caseId": "S-386.3",
+  "bannedTags": ["latest"],
+  "digestPinningPolicy": {
+    "sourceDockerfiles": "explicit-version-tag-required",
+    "promotionInInfra": "sha256-digest-required",
+    "digestPattern": "^sha256:[0-9a-f]{64}$",
+    "notes": "Source Dockerfiles must specify an explicit version tag (never :latest or unversioned). When promoting images in kb-labs-infra, pin base image references to @sha256:<digest>."
+  },
+  "images": [
+    {
+      "name": "kb-runtime-base",
+      "dockerfile": "infra/docker/kb-runtime-base/Dockerfile",
+      "baseImage": "node:24.18.1-bookworm-slim",
+      "nonRoot": true,
+      "user": "node",
+      "uid": 1000,
+      "minUid": 1000,
+      "requireDigestPinOnPromotion": true,
+      "forbiddenBinaries": [],
+      "requiredRuntimeFlags": []
+    },
+    {
+      "name": "kb-sandbox-runner",
+      "dockerfile": "infra/docker/kb-sandbox-runner/Dockerfile",
+      "baseImage": "node:24.18.1-bookworm-slim",
+      "nonRoot": true,
+      "user": "10001:10001",
+      "uid": 10001,
+      "minUid": 10000,
+      "requireDigestPinOnPromotion": true,
+      "forbiddenBinaries": ["npm", "npx", "corepack", "yarn", "yarnpkg"],
+      "requiredRuntimeFlags": [
+        "--read-only",
+        "--tmpfs /tmp:rw,noexec,nosuid,size=64m",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges:true",
+        "--pids-limit=128",
+        "--network=none",
+        ":ro"
+      ]
+    }
+  ]
+}

@@ -24,13 +24,89 @@ import type {
   ObservabilityCheck,
   ServiceHealthStatus,
 } from "@kb-labs/core-contracts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 
 export interface StateDaemonConfig {
   port?: number;
   host?: string;
+  secret?: string;
+  allowedHosts?: string[];
   logger?: ILogger;
   publishListenAddress?: (address: { host: string; port: number }) => Promise<void>;
+}
+
+const DEFAULT_ALLOWED_HOSTS = [
+  "localhost",
+  "127.0.0.1",
+  "::1",
+  "::ffff:127.0.0.1",
+  "kb-state-daemon",
+  "state-daemon",
+  "state",
+] as const;
+
+function normalizeHostHeader(rawHost: string): string {
+  const trimmed = rawHost.trim().toLowerCase();
+  if (trimmed.startsWith("[")) {
+    const closeBracket = trimmed.indexOf("]");
+    return closeBracket >= 0 ? trimmed.slice(1, closeBracket) : trimmed;
+  }
+  const firstColon = trimmed.indexOf(":");
+  if (firstColon === -1) {
+    return trimmed;
+  }
+  // Leave bare IPv6 literals (multiple colons, no brackets) intact.
+  if (trimmed.indexOf(":", firstColon + 1) !== -1) {
+    return trimmed;
+  }
+  return trimmed.slice(0, firstColon);
+}
+
+function buildAllowedHosts(configuredHost: string, extraHosts?: string[]): Set<string> {
+  const allowed = new Set<string>(DEFAULT_ALLOWED_HOSTS);
+  const normalizedConfigured = normalizeHostHeader(configuredHost);
+  if (
+    normalizedConfigured.length > 0 &&
+    normalizedConfigured !== "0.0.0.0" &&
+    normalizedConfigured !== "::"
+  ) {
+    allowed.add(normalizedConfigured);
+  }
+  const envEntries = (process.env.KB_STATE_DAEMON_ALLOWED_HOSTS ?? "").split(",");
+  for (const entry of [...(extraHosts ?? []), ...envEntries]) {
+    for (const part of entry.split(",")) {
+      const normalized = normalizeHostHeader(part);
+      if (normalized.length > 0) {
+        allowed.add(normalized);
+      }
+    }
+  }
+  return allowed;
+}
+
+function isProtectedStateRoute(requestUrl: string, routeUrl?: string): boolean {
+  const pathname = requestUrl.split("?", 1)[0] ?? "";
+  return (
+    isStateRoute(requestUrl, routeUrl) ||
+    pathname === "/stats" ||
+    routeUrl === "/stats"
+  );
+}
+
+function isStateRoute(requestUrl: string, routeUrl?: string): boolean {
+  const pathname = requestUrl.split("?", 1)[0] ?? "";
+  return (
+    pathname === "/state" ||
+    pathname.startsWith("/state/") ||
+    routeUrl === "/state" ||
+    (routeUrl?.startsWith("/state/") ?? false)
+  );
+}
+
+function secretsMatch(provided: string, expected: string): boolean {
+  const providedDigest = createHash("sha256").update(provided).digest();
+  const expectedDigest = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(providedDigest, expectedDigest);
 }
 
 function createFallbackLogger(): IContextLogger {
@@ -103,6 +179,8 @@ class StateDaemonRuntime {
       server = instance;
       this.server = instance;
 
+      const allowedHosts = buildAllowedHosts(host, this.config.allowedHosts);
+
       instance.addHook("onRequest", async (request, reply) => {
         if (!this.acceptingRequests) {
           reply.code(503).send();
@@ -131,21 +209,74 @@ class StateDaemonRuntime {
         });
         request.kbLogger.debug("HTTP request started");
 
+        if (request.headers.origin !== undefined) {
+          reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              message: "Browser cross-origin access to State Daemon is forbidden.",
+            }),
+          });
+          return;
+        }
+
+        const rawHost = request.headers.host;
+        if (
+          typeof rawHost !== "string" ||
+          rawHost.trim().length === 0 ||
+          !allowedHosts.has(normalizeHostHeader(rawHost))
+        ) {
+          reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              message: "Untrusted Host header for State Daemon.",
+              hint: "Connect via localhost, loopback, or a host listed in KB_STATE_DAEMON_ALLOWED_HOSTS.",
+            }),
+          });
+          return;
+        }
+
+        const expectedSecret =
+          this.config.secret ?? process.env.KB_STATE_DAEMON_SECRET;
+        if (isProtectedStateRoute(request.url, request.routeOptions.url)) {
+          if (!expectedSecret) {
+            if (
+              process.env.KB_SECURED_MODE === "true" ||
+              Boolean(process.env.GATEWAY_INTERNAL_SECRET)
+            ) {
+              reply.code(503).send({
+                ok: false,
+                error: createErrorEnvelope("KB_AUTH_REQUIRED", {
+                  message: "State daemon authentication secret is not configured in secured mode.",
+                  hint: "Set KB_STATE_DAEMON_SECRET before handling protected state requests.",
+                }),
+              });
+              return;
+            }
+          } else {
+            const rawSecret =
+              request.headers["x-state-secret"] ??
+              request.headers["x-internal-secret"];
+            const providedSecret =
+              typeof rawSecret === "string" ? rawSecret : undefined;
+            if (!providedSecret || !secretsMatch(providedSecret, expectedSecret)) {
+              reply.code(401).send({
+                ok: false,
+                error: createErrorEnvelope("KB_AUTH_REQUIRED", {
+                  message: "State daemon authentication required.",
+                  hint: "Provide the matching x-state-secret or x-internal-secret header.",
+                }),
+              });
+              return;
+            }
+          }
+        }
+
         if (request.method === "OPTIONS") {
           reply.code(204).send();
         }
       });
       instance.addHook("onResponse", async (request, reply) => {
         logRequestCompleted(request, reply);
-      });
-      instance.addHook("onSend", async (_request, reply, payload) => {
-        reply.header("Access-Control-Allow-Origin", "*");
-        reply.header(
-          "Access-Control-Allow-Methods",
-          "GET, PUT, DELETE, POST, OPTIONS",
-        );
-        reply.header("Access-Control-Allow-Headers", "Content-Type");
-        return payload;
       });
 
       await registerOpenAPI(instance, {
@@ -214,7 +345,17 @@ class StateDaemonRuntime {
   }
 
   private registerRoutes(server: FastifyInstance): void {
-    server.get("/health", { config: { kbRequestKind: "probe" } }, async () => this.getBrokerHealth());
+    server.get("/health", { config: { kbRequestKind: "probe" } }, async (request) => {
+      const health = await this.getBrokerHealth();
+      const expectedSecret = this.config.secret ?? process.env.KB_STATE_DAEMON_SECRET;
+      const rawSecret = request.headers["x-state-secret"] ?? request.headers["x-internal-secret"];
+      const authenticated = Boolean(expectedSecret && typeof rawSecret === "string" && secretsMatch(rawSecret, expectedSecret));
+      if (authenticated || !expectedSecret) {
+        return health;
+      }
+      const { namespaces: _namespaces, byTenant: _byTenant, ...redacted } = health as unknown as Record<string, unknown>;
+      return redacted;
+    });
 
     server.get("/ready", { config: { kbRequestKind: "probe" } }, async () => {
       const health = await this.getBrokerHealth();

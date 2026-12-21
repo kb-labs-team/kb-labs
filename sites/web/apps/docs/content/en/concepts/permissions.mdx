@@ -5,7 +5,7 @@ updatedAt: "2026-04-07"
 order: 6
 ---
 
-KB Labs is designed to run untrusted code. Every plugin declares up front what it needs — which files it can read, which env vars it can see, which network hosts it can reach, which platform services it can touch — and the runtime enforces those declarations at every syscall. A plugin that tries to do something it didn't declare gets a permission error before the operation happens.
+KB Labs uses an allow-list capability model. Every plugin declares up front what it needs — which files it can read, which env vars it can see, which network hosts it can reach, which platform services it can touch — and the runtime shims (`ctx.runtime.*`) check those declarations on SDK calls. In `in-process` and `worker-pool` modes this is **cooperative capability governance** (it does not prevent hostile arbitrary JavaScript from calling raw Node built-ins). For untrusted or multi-tenant workloads, run plugins in `container` mode (`kb-sandbox-runner` via `IEnvironmentProvider`) so OS-level boundaries enforce isolation independently of JavaScript shims.
 
 This page is the conceptual picture. For the full schema and the builder API see [Plugins → Permissions](/plugins/permissions). For how the sandbox interacts with execution modes see [Concepts → Execution Model](/concepts/execution-model).
 
@@ -145,11 +145,11 @@ quotas: {
 }
 ```
 
-- **`timeoutMs`** — enforced in every execution mode. Plugins exceeding it are killed.
-- **`memoryMb`** — strictly enforced in worker-pool and container modes via cgroups. Advisory in-process.
-- **`cpuMs`** — enforced in container mode via cgroups. Not enforced elsewhere.
+- **`timeoutMs`** — enforced in every execution mode. Plugins exceeding it are killed (or timed out).
+- **`memoryMb`** — enforced at the OS level in `container` mode (`kb-sandbox-runner` via `IEnvironmentProvider`). Not cgroup-enforced in `worker-pool` or `in-process` modes (advisory / recycling only).
+- **`cpuMs`** — enforced in `container` mode via container limits. Not enforced elsewhere.
 
-The stricter mode you pick, the more quotas are hard limits. In-process mode respects timeouts but not memory or CPU; container mode enforces all three.
+The stricter mode you pick, the more quotas are hard limits. In-process and worker-pool modes do not apply cgroup quotas; container mode enforces OS-level memory, CPU, PID, and ulimit caps.
 
 ## Runtime behavior: what happens on denial
 
@@ -193,8 +193,8 @@ The full enforcement stack, from innermost to outermost:
 
 1. **Shim layer (runtime)** — the SDK shims intercept every call from plugin code and check against declared permissions. Same in every execution mode.
 2. **Wrapper layer (platform)** — `useLLM()`, `useCache()`, `useStorage()`, etc. enforce `platform.*` permissions and add analytics/rate-limiting.
-3. **Worker boundary (worker-pool mode)** — plugin code runs in a V8 isolate. A crash doesn't affect the service.
-4. **OS namespace (container mode)** — Docker cgroups and namespaces enforce resource limits and network/filesystem isolation at the kernel level.
+3. **Worker process boundary (worker-pool mode)** — plugin code runs in a forked Node.js child process. A crash doesn't affect the parent service, though it is still cooperative governance rather than an OS sandbox.
+4. **OS container boundary (container mode)** — hardened `kb-sandbox-runner` OCI containers (via `IEnvironmentProvider`) enforce memory/CPU/PID/ulimit caps, read-only rootfs, dropped capabilities, and `--network=none` at the kernel/container level.
 5. **Platform hardcoded rules** — files and env vars that no plugin can access regardless of declared permissions (e.g. `.env`).
 
 An attempt to read `/etc/passwd` from a plugin with `fs.allow: ['**']` is blocked by the shim (layer 1). If layer 1 were bypassed, container mode would block it at the OS level (layer 4). And even with both bypassed, `.env` is on the hardcoded blocklist (layer 5).

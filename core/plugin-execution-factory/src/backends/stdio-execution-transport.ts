@@ -8,17 +8,19 @@ import { createStdioChannel, StdioPlatformServer } from '@kb-labs/core-ipc';
 import type { ExecutionRequest } from '@kb-labs/core-platform';
 import type { EnvironmentExecutionStream } from '@kb-labs/core-platform/adapters';
 import type { PluginContextDescriptor } from '@kb-labs/plugin-contracts';
+import { createHostGovernedIpcPlatform } from '@kb-labs/plugin-runtime';
 
 /** Drives a runtime process using the shared stdio protocol and host-side platform RPC. */
 export class StdioExecutionTransport implements IExecutionTransport {
   private readonly channel;
-  private readonly platformServer: StdioPlatformServer;
+  private readonly rawPlatform: IPlatformAdapters;
+  private platformServer: StdioPlatformServer | null = null;
   private readonly writable: Writable;
 
   constructor(stream: EnvironmentExecutionStream, platform: IPlatformAdapters) {
     this.writable = stream.writable;
+    this.rawPlatform = platform;
     this.channel = createStdioChannel(stream.readable, stream.writable);
-    this.platformServer = new StdioPlatformServer(this.channel, platform);
     this.channel.on('log', (frame) => {
       platform.logger.info(frame.message, { level: frame.level, stream: frame.stream, ...frame.meta });
     });
@@ -50,7 +52,10 @@ export class StdioExecutionTransport implements IExecutionTransport {
         settled = true;
         for (const unsubscribe of unsubscribers) { unsubscribe(); }
         options?.signal?.removeEventListener('abort', abortHandler);
-        finishPromise = this.platformServer.close().catch(() => {}).then(() => this.channel.close());
+        const server = this.platformServer;
+        this.platformServer = null;
+        finishPromise = (server ? server.close().catch(() => {}) : Promise.resolve())
+          .then(() => this.channel.close());
         return finishPromise;
       };
       const fail = (error: Error) => {
@@ -75,15 +80,26 @@ export class StdioExecutionTransport implements IExecutionTransport {
       unsubscribers.push(this.channel.onClose(() => fail(new Error('Child control stream closed before execution completed'))));
       options?.signal?.addEventListener('abort', abortHandler, { once: true });
       if (options?.signal?.aborted) { abortHandler(); return; }
+      const descriptor = request.descriptor as PluginContextDescriptor;
+      let server: StdioPlatformServer;
+      try {
+        const { governed, allowedAdapters } = createHostGovernedIpcPlatform(this.rawPlatform, descriptor);
+        server = new StdioPlatformServer(this.channel, governed, { allowedAdapters });
+        this.platformServer = server;
+      } catch (error) {
+        fail(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
       const handlerRef = request.handlerRef.split('#', 1)[0] ?? request.handlerRef;
       const payload = {
         requestId,
-        descriptor: request.descriptor as PluginContextDescriptor,
+        descriptor,
         handlerPath: handlerRef.startsWith('/') ? handlerRef : resolve(request.pluginRoot, handlerRef),
         input: request.input,
         cwd: request.workspace?.cwd ?? '/workspace',
         strictFilesystemPermissions: true,
         outdir: request.artifacts?.outdir,
+        alreadyGoverned: true,
       };
       void this.channel.send({ type: 'execution:start', requestId, payload }).catch((error: unknown) => {
         fail(error instanceof Error ? error : new Error(String(error)));

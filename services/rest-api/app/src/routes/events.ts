@@ -8,6 +8,7 @@ import { metricsCollector } from '../middleware/metrics.js';
 import { buildRegistrySseAuthHook } from './sse-auth';
 import { createSseStream } from '@kb-labs/shared-http';
 import { platform } from '@kb-labs/core-runtime';
+import { requireRestIdentityWhenSecured } from './operator-authorization.js';
 
 export async function registerEventRoutes(
   server: FastifyInstance,
@@ -25,6 +26,7 @@ export async function registerEventRoutes(
     url: endpoint,
     config: { ux: 'raw' },
     onRequest: authHook ? [authHook] : undefined,
+    preHandler: requireRestIdentityWhenSecured,
     handler: async (request, reply) => {
       // Explicit CORS headers for EventSource (browser requires these before opening connection)
       const origin = request.headers.origin;

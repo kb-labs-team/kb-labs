@@ -602,6 +602,9 @@ export async function registerProjectRoutes(
             if (!request.authContext) {
               return reply.code(401).send({ ok: false, error: { code: "KB_AUTH_REQUIRED", message: "Authentication is required." } });
             }
+            if (request.authContext.source === "host-runner" || request.authContext.source === "platform-app") {
+              return reply.code(403).send({ ok: false, error: { code: "KB_AUTH_FORBIDDEN", message: "Credential source cannot open project WebSocket connections." } });
+            }
             const rawUrl = request.raw.url ?? request.url;
             if (!projectPluginWebSocketPath(rawUrl, request.params.projectId, request.params.serviceId)) {
               return reply.code(404).send({ ok: false, error: { code: "KB_PROJECT_SERVICE_NOT_FOUND", message: "Project WebSocket route was not found." } });

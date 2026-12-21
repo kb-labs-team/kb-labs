@@ -14,8 +14,8 @@ import fastifyCors from '@fastify/cors';
 import { WebSocket, type RawData } from 'ws';
 import type { ICache, ILogger } from '@kb-labs/core-platform';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
-import { AuthService } from '@kb-labs/gateway-auth';
-import { createClientWsHandler } from '../clients/ws-handler.js';
+import { AuthService, signUserAccessToken } from '@kb-labs/gateway-auth';
+import { createClientWsHandler, type ClientWsUserAuthDeps } from '../clients/ws-handler.js';
 import { executionRegistry } from '../execute/execution-registry.js';
 
 // ── In-memory ICache ─────────────────────────────────────────────────────────
@@ -378,4 +378,80 @@ describe('WebSocket /clients/connect: cancel', () => {
     ws.close(1000);
     executionRegistry.remove(execId);
   }, 8000);
+});
+
+describe('WebSocket /clients/connect: userAuth revocation checks', () => {
+  it('rejects revoked session, inactive user, and revoked PAT when userAuth deps are provided', async () => {
+    let userStatus: 'active' | 'disabled' = 'active';
+    let sessionActive = true;
+    let patActive = true;
+
+    const userAuth: ClientWsUserAuthDeps = {
+      users: {
+        getById: async (id) => ({ userId: id, status: userStatus, tenantId: 'ns-u', email: 'u@test.local', createdAt: 0, updatedAt: 0 } as any),
+      },
+      sessions: {
+        hasActiveFamily: async () => sessionActive,
+      },
+      apiTokens: {
+        findActive: async (tok) => (tok === 'kbl_pat_live' && patActive
+          ? { tokenId: 'pat-1', userId: 'u-1', tenantId: 'ns-u', name: 'ci', createdAt: 0 } as any
+          : null),
+      },
+    };
+
+    const revApp = Fastify({ logger: false });
+    await revApp.register(fastifyWebsocket);
+    revApp.get('/clients/connect', { websocket: true }, createClientWsHandler(cache, testJwtConfig, noopLogger, userAuth));
+    const addr = await revApp.listen({ port: 0, host: '127.0.0.1' });
+    const revWsUrl = addr.replace('http://', 'ws://');
+
+    const { token: userToken } = await signUserAccessToken(
+      { userId: 'u-1', tenantId: 'ns-u', familyId: 'fam-1', ttlSec: 600 },
+      testJwtConfig,
+    );
+
+    const expectClose1008 = async (token: string) => {
+      const ws = new WebSocket(`${revWsUrl}/clients/connect`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const code = await new Promise<number>((resolve) => {
+        ws.on('close', (c) => resolve(c));
+        ws.on('error', () => {});
+        setTimeout(() => resolve(-1), 3000);
+      });
+      expect(code).toBe(1008);
+    };
+
+    // Revoked session family
+    sessionActive = false;
+    await expectClose1008(userToken);
+
+    // Disabled user with active session
+    sessionActive = true;
+    userStatus = 'disabled';
+    await expectClose1008(userToken);
+
+    // Disabled user with active PAT
+    await expectClose1008('kbl_pat_live');
+
+    // Revoked PAT
+    userStatus = 'active';
+    patActive = false;
+    await expectClose1008('kbl_pat_live');
+
+    // Active PAT succeeds handshake
+    patActive = true;
+    const okWs = new WebSocket(`${revWsUrl}/clients/connect`, {
+      headers: { Authorization: 'Bearer kbl_pat_live' },
+    });
+    await waitForOpen(okWs);
+    const msgsP = collectMessages(okWs, 1);
+    okWs.send(JSON.stringify({ type: 'client:hello', clientVersion: '0.1.0' }));
+    const [connected] = await msgsP as [{ type: string }];
+    expect(connected.type).toBe('client:connected');
+    okWs.close(1000);
+
+    await revApp.close();
+  }, 10_000);
 });

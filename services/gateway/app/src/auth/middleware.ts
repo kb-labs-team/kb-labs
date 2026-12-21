@@ -1,5 +1,5 @@
 import type { FastifyRequest, FastifyReply } from 'fastify';
-import type { ICache } from '@kb-labs/core-platform';
+import { createErrorEnvelope, type ICache } from '@kb-labs/core-platform';
 import {
   forwardedIdentityHeaders,
   readForwardedIdentity,
@@ -27,12 +27,13 @@ const PUBLIC_ROUTES = new Map<string, ReadonlySet<string>>([
   ['/ready', new Set(['GET', 'HEAD'])],
   ['/', new Set(['GET', 'HEAD'])], ['/login', new Set(['GET', 'HEAD'])],
   ['/favicon.ico', new Set(['GET', 'HEAD'])], ['/mf-manifest.json', new Set(['GET', 'HEAD'])],
-  ['/studio', new Set(['GET', 'HEAD'])], ['/hosts/register', new Set(['POST'])],
+  ['/studio', new Set(['GET', 'HEAD'])],
   ['/auth/token', new Set(['POST'])], ['/auth/refresh', new Set(['POST'])],
   ['/auth/login', new Set(['POST'])], ['/auth/login/cli', new Set(['POST'])],
   ['/auth/refresh/cli', new Set(['POST'])], ['/auth/logout/cli', new Set(['POST'])],
   ['/auth/activate', new Set(['POST'])], ['/auth/password/reset', new Set(['POST'])],
   ['/auth/providers', new Set(['GET'])],
+  ['/.well-known/security.txt', new Set(['GET', 'HEAD'])],
 ]);
 
 type WebhookManifest = { pluginId: string; manifest: ManifestV3 };
@@ -46,8 +47,9 @@ export function isPlatformPublicRoute(method: string, routePath: string): boolea
   }
   if (['GET', 'HEAD'].includes(method)) {
     if (/^\/(?:assets|static|studio\/assets)\/[^/]+(?:\/[^/]+)*\.[a-z0-9]{1,8}$/i.test(routePath)) { return true; }
+    if (routePath.startsWith('/plugins/') && /\/widgets\/[^/]+\.[a-z0-9]{1,8}$/i.test(routePath)) { return true; }
   }
-  return routePath.startsWith('/plugins/') && /\/widgets\/[^/]+\.[a-z0-9]{1,8}$/i.test(routePath);
+  return false;
 }
 
 function isRegistryPublicReadRoute(routePath: string): boolean {
@@ -101,6 +103,35 @@ declare module 'fastify' {
   interface FastifyRequest { authContext?: AuthContext; }
 }
 
+function isPlatformAppAllowedRoute(routePath: string): boolean {
+  return routePath.startsWith('/platform/v1/') ||
+    routePath.startsWith('/telemetry/v1/');
+}
+
+function isHostRunnerAllowedRoute(method: string, routePath: string, hostId: string): boolean {
+  if (method === 'GET' && routePath === '/hosts') {
+    return true;
+  }
+  const ownHostPath = `/hosts/${encodeURIComponent(hostId)}`;
+  if ((method === 'GET' || method === 'DELETE') && routePath === ownHostPath) {
+    return true;
+  }
+  if (/^\/api\/v1\/projects\/[^/]+\/mcp(?:\/.*)?$/.test(routePath)) {
+    return true;
+  }
+  return false;
+}
+
+function sendForbidden(reply: FastifyReply, permission: string, cause: string): FastifyReply {
+  return reply.code(403).send({
+    ok: false,
+    error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+      details: { permission },
+      cause,
+    }),
+  });
+}
+
 /** Browser provenance is only meaningful on an unproxied loopback connection. */
 function isLocalStudioRequest(request: FastifyRequest): boolean {
   if (!isLocalOperatorRequest(request) || request.headers.authorization !== undefined ||
@@ -131,7 +162,9 @@ export function createAuthMiddleware(
     if (isCorsPreflight(request)) { sendCorsPreflight(request, reply); return; }
     // No registered route can dispatch this request; preserve the shared 404 instead of masking it as an auth failure.
     if (!request.routeOptions.url) { return; }
-    if (!request.url.startsWith('/internal/')) { stripForwardedIdentityHeaders(request.headers); }
+    const rawPath = new URL(request.url, 'http://localhost').pathname;
+    const routePath = rawPath.replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
+    if (!routePath.startsWith('/internal/')) { stripForwardedIdentityHeaders(request.headers); }
     if (!authEnabled) {
       // Local mode also replaces identity headers on internal paths.
       stripForwardedIdentityHeaders(request.headers);
@@ -140,14 +173,32 @@ export function createAuthMiddleware(
       Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
       return;
     }
-    const rawPath = new URL(request.url, 'http://localhost').pathname;
-    const routePath = rawPath.replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
     const registryPublicRead = request.method === 'GET' && isRegistryPublicReadRoute(routePath);
     if (isPlatformPublicRoute(request.method, routePath) && !registryPublicRead) { return; }
+    const isHostRegister = request.method === 'POST' && routePath === '/hosts/register';
+    const headerBearer = extractBearerToken(request.headers.authorization);
+    if (isHostRegister) {
+      if (headerBearer?.startsWith('kbl_enroll_')) { return; }
+      if (!headerBearer && !request.headers.cookie) {
+        if (
+          isLocalOperatorRequest(request) &&
+          request.headers.origin === undefined &&
+          request.headers['sec-fetch-site'] === undefined &&
+          request.headers['sec-fetch-mode'] === undefined &&
+          request.headers.referer === undefined &&
+          process.env.KB_REQUIRE_HOST_ENROLLMENT !== 'true'
+        ) {
+          return;
+        }
+        return unauthorized();
+      }
+      // Fall through to normal userAuth / resolveToken check for authenticated registration.
+    }
     if (options.studioPublicAsset && await options.studioPublicAsset(request.method, routePath)) { return; }
     if (!registryPublicRead && options.studioEnabled && ['GET', 'HEAD'].includes(request.method) && isStudioFallbackRoute(routePath)) { return; }
     const optionalRegistryToken = (request.query as Record<string, string | undefined>)['access_token'];
-    if (registryPublicRead && !extractBearerToken(request.headers.authorization) && !optionalRegistryToken && !request.headers.cookie) {
+    if (registryPublicRead && !headerBearer && !optionalRegistryToken && !request.headers.cookie) {
+      stripForwardedIdentityHeaders(request.headers);
       Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
       return;
     }
@@ -162,18 +213,28 @@ export function createAuthMiddleware(
     if (userAuth) {
       await userAuth(request, reply);
       if (reply.sent) { return; }
+      if (request.authContext?.source === 'platform-app') {
+        if (!isPlatformAppAllowedRoute(routePath)) {
+          return sendForbidden(reply, 'platform app route', `Platform app credentials cannot access "${routePath}".`);
+        }
+        stripForwardedIdentityHeaders(request.headers);
+        Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
+        return;
+      }
       if (request.userAuthContext?.source === 'cookie' || request.userAuthContext?.source === 'bearer' || request.userAuthContext?.source === 'api-token') {
+        stripForwardedIdentityHeaders(request.headers);
         Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
         return;
       }
     }
 
     const queryToken = (request.query as Record<string, string | undefined>)['access_token'];
-    const token = extractBearerToken(request.headers.authorization) ?? queryToken ?? null;
+    const token = headerBearer ?? queryToken ?? null;
     if (!token && request.userAuthContext) { return; }
     if (request.userAuthContext?.source === 'bearer' || request.userAuthContext?.source === 'api-token') { return; }
     if (!token) {
       if (registryPublicRead) {
+        stripForwardedIdentityHeaders(request.headers);
         Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
         return;
       }
@@ -189,6 +250,10 @@ export function createAuthMiddleware(
       return reply.code(401).send({ ok: false, error: authRejectionEnvelope(verification.reason, gatewayRequestUrl(request), String(request.id)) });
     }
     request.authContext = verification.payload;
+    if (request.authContext.source === 'host-runner' && !isHostRunnerAllowedRoute(request.method, routePath, request.authContext.userId)) {
+      return sendForbidden(reply, 'host runner route', `Host runner credentials cannot access "${routePath}".`);
+    }
+    stripForwardedIdentityHeaders(request.headers);
     Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
   };
 }

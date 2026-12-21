@@ -73,6 +73,8 @@ export class WorkflowHostService {
       handler: request.type,
       input: request.payload,
       priority: mapPriority(request.priority ?? 5),
+      tenantId,
+      activityTenantId: tenantId,
     });
 
     this.options.logger.info('Job submitted', {
@@ -90,7 +92,7 @@ export class WorkflowHostService {
   ): Promise<JobStatusInfo & { jobs?: Array<Record<string, unknown>> }> {
     this.assertTenantId(tenantId);
     const run = (await this.options.engine.getRun(jobId)) as WorkflowRun | null;
-    if (!run) {
+    if (!run || !this.belongsToTenant(run, tenantId)) {
       throw new Error('Job not found');
     }
     requireWorkflowId(run);
@@ -99,7 +101,7 @@ export class WorkflowHostService {
       id: run.id,
       type: run.name,
       status: run.status,
-      tenantId: run.tenantId ?? tenantId,
+      tenantId: run.activityTenantId ?? run.tenantId ?? tenantId,
       createdAt: run.createdAt,
       startedAt: run.startedAt,
       finishedAt: run.finishedAt,
@@ -128,9 +130,9 @@ export class WorkflowHostService {
     };
   }
 
-  async getJobSteps(jobId: string): Promise<Array<Record<string, unknown>>> {
+  async getJobSteps(jobId: string, tenantId?: string): Promise<Array<Record<string, unknown>>> {
     const run = (await this.options.engine.getRun(jobId)) as WorkflowRun | null;
-    if (!run) {
+    if (!run || (tenantId !== undefined && !this.belongsToTenant(run, tenantId))) {
       throw new Error('Job not found');
     }
     requireWorkflowId(run);
@@ -156,7 +158,14 @@ export class WorkflowHostService {
   async getJobLogs(
     jobId: string,
     options?: { limit?: number; offset?: number; level?: string },
+    tenantId?: string,
   ): Promise<Array<Record<string, unknown>>> {
+    if (tenantId !== undefined) {
+      const run = (await this.options.engine.getRun(jobId)) as WorkflowRun | null;
+      if (!run || !this.belongsToTenant(run, tenantId)) {
+        throw new Error('Job not found');
+      }
+    }
     const logs = await this.options.jobBroker.getJobLogs(jobId, options);
     return logs as Array<Record<string, unknown>>;
   }
@@ -164,14 +173,20 @@ export class WorkflowHostService {
   async getRunLogs(
     runId: string,
     options?: { stepId?: string; limit?: number; offset?: number; level?: string },
+    tenantId?: string,
   ): Promise<Array<Record<string, unknown>>> {
-    const resolved = await this.resolveRunId(runId);
+    const resolved = await this.resolveRunId(runId, tenantId);
     if (!resolved) { throw new Error('Run not found'); }
     const logs = await this.options.jobBroker.getRunLogs(resolved, options);
     return logs as Array<Record<string, unknown>>;
   }
 
   async cancelJob(tenantId: string, jobId: string): Promise<JobCancelResponse> {
+    this.assertTenantId(tenantId);
+    const run = (await this.options.engine.getRun(jobId)) as WorkflowRun | null;
+    if (!run || !this.belongsToTenant(run, tenantId)) {
+      throw new Error('Job not found');
+    }
     await this.options.engine.cancelRun(jobId);
     this.options.logger.info('Job cancelled', { jobId, tenantId });
     return { cancelled: true };
@@ -185,20 +200,22 @@ export class WorkflowHostService {
     const { type, status, limit, offset } = filter;
     const allRuns = (await this.options.engine.getAllRuns()) as WorkflowRun[];
 
-    let jobs: JobStatusInfo[] = allRuns.map((run: WorkflowRun) => {
-      requireWorkflowId(run);
-      return {
-        id: run.id,
-        type: run.name,
-        status: run.status,
-        tenantId: run.tenantId ?? tenantId,
-        createdAt: run.createdAt,
-        startedAt: run.startedAt,
-        finishedAt: run.finishedAt,
-        result: run.result,
-        error: run.result?.error?.message,
-      };
-    });
+    let jobs: JobStatusInfo[] = allRuns
+      .filter((run) => this.belongsToTenant(run, tenantId))
+      .map((run: WorkflowRun) => {
+        requireWorkflowId(run);
+        return {
+          id: run.id,
+          type: run.name,
+          status: run.status,
+          tenantId: run.activityTenantId ?? run.tenantId ?? tenantId,
+          createdAt: run.createdAt,
+          startedAt: run.startedAt,
+          finishedAt: run.finishedAt,
+          result: run.result,
+          error: run.result?.error?.message,
+        };
+      });
 
     if (type) {
       const escaped = type.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
@@ -216,8 +233,11 @@ export class WorkflowHostService {
     return { jobs: jobs.slice(start, end) };
   }
 
-  async listActiveExecutions(): Promise<Array<Record<string, unknown>>> {
-    const runs = (await this.options.engine.getActiveExecutions()) as WorkflowRun[];
+  async listActiveExecutions(tenantId?: string): Promise<Array<Record<string, unknown>>> {
+    const allRuns = (await this.options.engine.getActiveExecutions()) as WorkflowRun[];
+    const runs = tenantId !== undefined
+      ? allRuns.filter((run) => this.belongsToTenant(run, tenantId))
+      : allRuns;
     return runs.map((run: WorkflowRun) => {
       requireWorkflowId(run);
       return {
@@ -340,9 +360,10 @@ export class WorkflowHostService {
   async rerunWorkflow(
     runId: string,
     request: WorkflowRerunRequest,
+    tenantId?: string,
   ): Promise<{ runId: string; status: string }> {
-    const resolved = await this.resolveRunId(runId);
-    const sourceRun = resolved ? (await this.options.engine.getRun(resolved)) as WorkflowRun | null : null;
+    const resolved = await this.resolveRunId(runId, tenantId);
+    const sourceRun = resolved ? await this.getRun(resolved, tenantId) : null;
     if (!sourceRun) {
       throw new Error('Run not found');
     }
@@ -450,15 +471,16 @@ export class WorkflowHostService {
   async restartRun(
     runId: string,
     request: WorkflowRestartRequest,
+    tenantId?: string,
   ): Promise<WorkflowRestartResponse> {
-    const resolved = await this.resolveRunId(runId);
+    const resolved = await this.resolveRunId(runId, tenantId);
     if (!resolved) {
       throw new Error(`Run not found: ${runId}`);
     }
 
     // Guard: restarting an active run would race with the live worker over the
     // same run ID, corrupting step state. Caller must cancel the run first.
-    const currentRun = await this.options.engine.getRun(resolved);
+    const currentRun = await this.getRun(resolved, tenantId);
     if (!currentRun) {
       throw new Error(`Run not found: ${resolved}`);
     }
@@ -495,9 +517,12 @@ export class WorkflowHostService {
     };
   }
 
-  async listCron(): Promise<CronListResponse> {
+  async listCron(tenantId?: string): Promise<CronListResponse> {
     const scheduler = this.requireCronScheduler();
-    const runs = await this.options.engine.getAllRuns() as WorkflowRun[];
+    const allRuns = await this.options.engine.getAllRuns() as WorkflowRun[];
+    const runs = tenantId !== undefined
+      ? allRuns.filter((run) => this.belongsToTenant(run, tenantId))
+      : allRuns;
     const crons: CronInfo[] = scheduler.getRegisteredJobs().map((job) => {
       const lastRun = runs
         .filter((run) => {
@@ -545,6 +570,17 @@ export class WorkflowHostService {
     return { enabled };
   }
 
+  private belongsToTenant(run: WorkflowRun, tenantId: string): boolean {
+    const metadataTenant = typeof (run.metadata as Record<string, unknown> | undefined)?.tenantId === 'string'
+      ? (run.metadata as Record<string, unknown>).tenantId as string
+      : undefined;
+    const ownerTenant = run.activityTenantId ?? run.tenantId ?? metadataTenant;
+    if (ownerTenant === undefined) {
+      return tenantId === 'default';
+    }
+    return ownerTenant === tenantId;
+  }
+
   private assertTenantId(tenantId: string): void {
     if (!TENANT_ID_PATTERN.test(tenantId) || tenantId.length > 64) {
       throw new Error('Invalid tenant ID format or length (max 64 chars)');
@@ -554,10 +590,14 @@ export class WorkflowHostService {
   async listWorkflowRuns(
     workflowId: string,
     filters?: { limit?: number; offset?: number; status?: string },
+    tenantId?: string,
   ): Promise<WorkflowRunHistoryResponse> {
     const allRuns = (await this.options.engine.getAllRuns()) as WorkflowRun[];
 
-    let runs = allRuns.filter((run) => requireWorkflowId(run) === workflowId);
+    let runs = allRuns.filter((run) =>
+      requireWorkflowId(run) === workflowId
+      && (tenantId === undefined || this.belongsToTenant(run, tenantId)),
+    );
 
     if (filters?.status) {
       runs = runs.filter((run) => run.status === filters.status);
@@ -604,21 +644,29 @@ export class WorkflowHostService {
     };
   }
 
-  async resolveRunId(idOrPrefix: string): Promise<string | null> {
+  async resolveRunId(idOrPrefix: string, tenantId?: string): Promise<string | null> {
     const run = (await this.options.engine.getRun(idOrPrefix)) as WorkflowRun | null;
-    if (run) { return run.id; }
+    if (run) {
+      if (tenantId !== undefined && !this.belongsToTenant(run, tenantId)) {
+        return null;
+      }
+      return run.id;
+    }
     if (idOrPrefix.length <= 8 && !idOrPrefix.includes('-')) {
       const all = (await this.options.engine.getAllRuns()) as WorkflowRun[];
-      return all.find(r => r.id.startsWith(idOrPrefix))?.id ?? null;
+      const scoped = tenantId !== undefined
+        ? all.filter((r) => this.belongsToTenant(r, tenantId))
+        : all;
+      return scoped.find(r => r.id.startsWith(idOrPrefix))?.id ?? null;
     }
     return null;
   }
 
-  async getRun(runId: string): Promise<(WorkflowRun & { workflowId: string }) | null> {
-    const resolved = await this.resolveRunId(runId);
+  async getRun(runId: string, tenantId?: string): Promise<(WorkflowRun & { workflowId: string }) | null> {
+    const resolved = await this.resolveRunId(runId, tenantId);
     if (!resolved) { return null; }
     const run = (await this.options.engine.getRun(resolved)) as WorkflowRun | null;
-    if (!run) { return null; }
+    if (!run || (tenantId !== undefined && !this.belongsToTenant(run, tenantId))) { return null; }
     return { ...run, workflowId: requireWorkflowId(run) };
   }
 
@@ -627,10 +675,12 @@ export class WorkflowHostService {
     workflowId?: string;
     limit?: number;
     offset?: number;
-  }): Promise<{ runs: Array<WorkflowRun & { workflowId: string; hasPendingApproval: boolean; currentStepName?: string }>; total: number }> {
+  }, tenantId?: string): Promise<{ runs: Array<WorkflowRun & { workflowId: string; hasPendingApproval: boolean; currentStepName?: string }>; total: number }> {
     const allRuns = (await this.options.engine.getAllRuns()) as WorkflowRun[];
 
-    let runs = allRuns;
+    let runs = tenantId !== undefined
+      ? allRuns.filter((run) => this.belongsToTenant(run, tenantId))
+      : allRuns;
 
     if (filters?.status) {
       runs = runs.filter((run) => run.status === filters.status);
@@ -671,7 +721,27 @@ export class WorkflowHostService {
     return { runs: page, total };
   }
 
-  async cancelRun(runId: string): Promise<void> {
+  async cancelRun(runId: string, tenantId?: string): Promise<void> {
+    if (tenantId !== undefined) {
+      const resolved = await this.resolveRunId(runId, tenantId);
+      const run = resolved ? await this.options.engine.getRun(resolved) : null;
+      if (!run || !this.belongsToTenant(run as WorkflowRun, tenantId)) {
+        throw new Error('Run not found');
+      }
+      if (run.status !== 'running' && run.status !== 'queued') {
+        throw new Error(`Cannot cancel run with status "${run.status}"`);
+      }
+      this.options.engine.signalLocalShellCancellation(run.id);
+      await this.options.engine.cancelRun(run.id);
+      const finalRun = await this.options.engine.getRun(run.id);
+      if (!finalRun) {
+        throw new Error('Run not found');
+      }
+      if (finalRun.status !== 'cancelled') {
+        throw new Error(`Cannot cancel run with status "${finalRun.status}"`);
+      }
+      return;
+    }
     // Stop local shell work before resolving the run from storage. Identity
     // registration may be holding a serialized write for this same run.
     this.options.engine.signalLocalShellCancellation(runId);

@@ -55,13 +55,15 @@ describe('project thread delivery through REST', () => {
     const events: SessionBroadcastPayload[] = [];
     const listener = (event: SessionBroadcastPayload) => { events.push(event); };
     const unsubscribe = sessionTransport(originalContext.platform.eventBus).subscribe(sessionScope(originalContext), session.id, 'test', listener);
+    const subdir = join(original, 'packages', 'app');
+    await fs.mkdir(subdir, { recursive: true });
     try {
-      await run.execute(originalContext, { body: { sessionId: session.id, task: 'Continue', workingDir: other } } as Parameters<typeof run.execute>[1]);
+      await run.execute(originalContext, { body: { sessionId: session.id, task: 'Continue', workingDir: subdir } } as Parameters<typeof run.execute>[1]);
       await vi.waitFor(() => expect(provider.calls).toHaveLength(1));
       provider.calls[0]!.resolve(response('report', { answer: 'Done', confidence: 1 }));
       await vi.waitFor(() => expect(events.some(event => event.kind === 'run:completed')).toBe(true));
       expect((await manager.getTurns(session.id)).some(turn => turn.type === 'user')).toBe(true);
-      expect(existsSync(join(other, '.kb', 'agents', 'sessions', session.id))).toBe(false);
+      expect(existsSync(join(subdir, '.kb', 'agents', 'sessions', session.id))).toBe(false);
     } finally { unsubscribe(); }
   });
 

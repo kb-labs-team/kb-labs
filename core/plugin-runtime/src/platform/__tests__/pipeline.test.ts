@@ -100,8 +100,8 @@ describe('applyPluginGovernance', () => {
     expect(governed.analytics).not.toBe(raw.analytics);
     await governed.analytics.track('plugin.event', { count: 1 });
     expect(raw.analytics.track).toHaveBeenCalledWith('plugin.event', { count: 1 });
-    expect(governed.analytics.getEvents).toBeUndefined();
-    expect(governed.analytics.getDailyStats).toBeUndefined();
+    expect(() => governed.analytics.getEvents?.({} as never)).toThrow(PermissionError);
+    expect(() => governed.analytics.getDailyStats?.({} as never)).toThrow(PermissionError);
   });
 });
 

@@ -63,8 +63,17 @@ export interface MountRoutesOptions {
 
   /** Resolve identity from the host authentication boundary. */
   resolveIdentity?: (request: FastifyRequest) => {
-    projectId: string; tenantId: string; permissions: readonly string[]; canApprove?: boolean;
+    projectId: string;
+    tenantId: string;
+    permissions: readonly string[];
+    canApprove?: boolean;
+    userId?: string;
+    mode?: 'local' | 'secured';
+    securedMode?: boolean;
   } | undefined;
+
+  /** Enforce fail-closed authentication when enabled. */
+  securedMode?: boolean;
 
   /** Plugin root directory */
   pluginRoot: string;
@@ -142,7 +151,25 @@ export async function mountRoutes(
         const traceId =
           (req.headers["x-trace-id"] as string) || createExecutionId();
         const identity = options.resolveIdentity?.(req);
+        const isSecuredMode =
+          identity?.securedMode ??
+          (identity?.mode === 'secured' ? true : undefined) ??
+          options.securedMode ??
+          (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET));
+        if (isSecuredMode && !identity) {
+          return reply.code(401).send(
+            createUxFailureResult(
+              createErrorEnvelope("KB_AUTH_REQUIRED", {
+                message: "Authentication required",
+                hint: "Provide a valid authenticated identity.",
+                correlationId: requestId,
+              }),
+            ),
+          );
+        }
         const tenantId = identity?.tenantId;
+        const headers = normalizeHeaders(req.headers);
+        delete headers["x-internal-secret"];
         const handlerPermissions = getHandlerPermissions(manifest, 'rest', `${route.method} ${route.path}`);
         const declared = manifest.permissions ? handlerPermissions : { ...DEFAULT_PERMISSIONS, ...handlerPermissions };
         const permissions = restrictAnalyticsReadPermissions(restrictActivityPermissions(declared, identity?.permissions), identity?.permissions);
@@ -156,12 +183,14 @@ export async function mountRoutes(
             ...(identity?.canApprove ? { canApprove: true } : {}),
             method: req.method,
             path: req.url,
-            headers: normalizeHeaders(req.headers),
+            headers,
             query: req.query as Record<string, string> | undefined,
             body: req.body,
             requestId,
             traceId,
             ...(tenantId ? { tenantId } : {}),
+            ...(identity?.userId ? { userId: identity.userId } : {}),
+            ...(isSecuredMode ? { securedMode: true } : {}),
           };
 
           const descriptor: PluginContextDescriptor = {
@@ -170,6 +199,8 @@ export async function mountRoutes(
             pluginVersion: manifest.version,
             requestId,
             ...(identity ? { projectId: identity.projectId, tenantId: identity.tenantId } : {}),
+            ...(identity?.userId ? { userId: identity.userId } : {}),
+            mode: identity?.mode ?? (isSecuredMode ? "secured" : "local"),
             permissions,
             hostContext,
             configSection: manifest.configSection,

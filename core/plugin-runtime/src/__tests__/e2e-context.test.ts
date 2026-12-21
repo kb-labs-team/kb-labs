@@ -145,7 +145,7 @@ describe('E2E Context Tests', () => {
     writeFileSync(handlerPath, `
       export default {
         async execute(ctx) {
-          const result = await ctx.api.shell.exec(process.execPath, ['-e', 'process.stdout.write("governed")'], { timeout: 2000 });
+          const result = await ctx.api.shell.exec('node', ['-e', 'process.stdout.write("governed")'], { timeout: 2000 });
           return { ok: result.ok, stdout: result.stdout, processId: result.processId, usage: result.usage };
         }
       };

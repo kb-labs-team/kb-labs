@@ -4,13 +4,15 @@ import { SessionManager } from '../../core/index.js';
 import type { TaskPlan } from '../../contracts/index.js';
 import { planRevision, readPlanSpec, withPlanLock } from '../plan-revision.js';
 import { validSessionId } from './session-organization-handler.js';
+import { assertHumanOperator } from './operator-gate.js';
 
 export default defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
+    assertHumanOperator(ctx);
     const sessionId = validSessionId((input.params as Record<string, unknown> | undefined)?.sessionId);
-    const session = await new SessionManager(ctx.cwd).loadSession(sessionId);
+    const session = await new SessionManager(ctx.cwd, ctx.tenantId).loadSession(sessionId);
     if (!session) { throw new Error('Session not found'); }
-    const manager = new SessionManager(session.workingDir || ctx.cwd);
+    const manager = new SessionManager(session.workingDir || ctx.cwd, ctx.tenantId);
     const path = manager.getSessionPlanPath(sessionId);
     return withPlanLock(path, async () => {
       const plan = JSON.parse(await fs.readFile(path, 'utf8')) as TaskPlan;

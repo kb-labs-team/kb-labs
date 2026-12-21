@@ -596,4 +596,65 @@ describe('workflow:runs view', () => {
     expect(allText).toContain('[OUT] line 29');
     expect(allText).not.toContain('earlier lines');
   });
+
+  it('RV-20: redacts secret keys and token patterns in resolvedInputs, error.details, and outputs', async () => {
+    const runWithSecrets = {
+      ...baseRun,
+      status: 'failed' as const,
+      jobs: [{
+        id: 'job-1',
+        jobName: 'deploy',
+        status: 'failed' as const,
+        steps: [{
+          id: 'step-1',
+          name: 'push',
+          status: 'failed' as const,
+          resolvedInputs: {
+            apiKey: 'plain-api-key-value',
+            note: 'Bearer supersecrettokenvalue1234',
+          },
+          error: {
+            message: 'request failed',
+            code: 'ERR_HTTP',
+            details: {
+              password: 'my-secret-password',
+              tokenHint: 'kbl_pat_abcdefghijklmnop1234',
+              gh: 'ghp_1234567890abcdef1234',
+            },
+          },
+          outputs: {
+            authorization: 'Bearer anothersecrettoken999',
+            aws: 'AKIAIOSFODNN7EXAMPLE',
+            openai: 'sk-1234567890abcdef1234',
+            safe: 'ok',
+          },
+        }],
+      }],
+    };
+    MockedClient.mockImplementation(function MockedClientImplementation() {
+      return makeClient({
+        ...defaultWorkflowClient,
+        getRun: async () => runWithSecrets,
+      });
+    });
+
+    const { ui } = createCapturedUI();
+    const sideBoxSpy = vi.spyOn(ui, 'sideBox');
+    const ctx = createMockContext({ ui });
+    await runsViewCommand.execute(ctx, mockCLIInput({ argv: ['run-abc'], flags: {} }));
+
+    const allText = sideBoxSpy.mock.calls
+      .flatMap(([o]) => (o.sections ?? []).flatMap(sec => sec.items.map(item => typeof item === 'string' ? item : item.text)))
+      .join('\n');
+    expect(allText).not.toContain('plain-api-key-value');
+    expect(allText).not.toContain('supersecrettokenvalue1234');
+    expect(allText).not.toContain('my-secret-password');
+    expect(allText).not.toContain('kbl_pat_abcdefghijklmnop1234');
+    expect(allText).not.toContain('ghp_1234567890abcdef1234');
+    expect(allText).not.toContain('anothersecrettoken999');
+    expect(allText).not.toContain('AKIAIOSFODNN7EXAMPLE');
+    expect(allText).not.toContain('sk-1234567890abcdef1234');
+    expect(allText).toContain('[REDACTED]');
+    expect(allText).toContain('safe: ok');
+  });
 });

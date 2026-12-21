@@ -43,6 +43,7 @@ type Lock struct {
 type Item struct {
 	Version                         string                     `json:"version"`
 	Integrity                       string                     `json:"integrity"`
+	TreeIntegrity                   string                     `json:"treeIntegrity,omitempty"`
 	ResolvedPath                    string                     `json:"resolvedPath,omitempty"`
 	Package                         string                     `json:"package,omitempty"`
 	Source                          string                     `json:"source"`
@@ -70,7 +71,7 @@ func (item *Item) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &all); err != nil {
 		return err
 	}
-	known := map[string]bool{"version": true, "integrity": true, "resolvedPath": true, "package": true, "source": true, "marketplaceSource": true, "signatureStatus": true, "marketplaceSourceUrl": true, "marketplaceSourceChannel": true, "marketplaceSourceKeyFingerprint": true, "enabled": true, "link": true, "artifactSha256": true, "managedBy": true}
+	known := map[string]bool{"version": true, "integrity": true, "treeIntegrity": true, "resolvedPath": true, "package": true, "source": true, "marketplaceSource": true, "signatureStatus": true, "marketplaceSourceUrl": true, "marketplaceSourceChannel": true, "marketplaceSourceKeyFingerprint": true, "enabled": true, "link": true, "artifactSha256": true, "managedBy": true}
 	extra := make(map[string]json.RawMessage)
 	for key, value := range all {
 		if !known[key] {
@@ -455,12 +456,116 @@ func packageIntegrity(platformRoot, packageName string) (string, error) {
 	if packageName == "" {
 		return "", fmt.Errorf("package name is required")
 	}
-	packageJSON, err := os.ReadFile(filepath.Join(platformRoot, "node_modules", filepath.FromSlash(packageName), "package.json"))
+	pkgRoot := filepath.Join(platformRoot, "node_modules", filepath.FromSlash(packageName))
+	return packageTreeIntegrity(pkgRoot)
+}
+
+type treeEntry struct {
+	relPath string
+	kind    string
+	absPath string
+}
+
+func isWithinRoot(rootReal, resolvedTarget string) bool {
+	rel, err := filepath.Rel(rootReal, resolvedTarget)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// packageTreeIntegrity computes the exact same whole-package tree SHA-256 SRI
+// digest as core-discovery's computePackageIntegrity:
+//   - Requires package.json to exist as a regular file.
+//   - Walks pkgRoot recursively excluding node_modules and .git.
+//   - Rejects symlinks whose resolved target escapes pkgRoot.
+//   - Feeds "file:<relPath>\x00<sha256hex>\n" and "symlink:<relPath>\x00<target>\n"
+//     sorted by POSIX relPath into SHA-256, returning "sha256-<base64>".
+func packageTreeIntegrity(pkgRoot string) (string, error) {
+	pkgJSONInfo, err := os.Lstat(filepath.Join(pkgRoot, "package.json"))
 	if err != nil {
 		return "", err
 	}
-	digest := sha256.Sum256(packageJSON)
-	return "sha256-" + base64.StdEncoding.EncodeToString(digest[:]), nil
+	if !pkgJSONInfo.Mode().IsRegular() {
+		return "", fmt.Errorf("package root %q is missing a regular package.json file", pkgRoot)
+	}
+	rootReal, err := filepath.EvalSymlinks(pkgRoot)
+	if err != nil {
+		return "", err
+	}
+	var entries []treeEntry
+	var walk func(dir, relPrefix string) error
+	walk = func(dir, relPrefix string) error {
+		items, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		sort.Slice(items, func(i, j int) bool { return items[i].Name() < items[j].Name() })
+		for _, item := range items {
+			name := item.Name()
+			if name == "node_modules" || name == ".git" {
+				continue
+			}
+			absPath := filepath.Join(dir, name)
+			relPath := name
+			if relPrefix != "" {
+				relPath = relPrefix + "/" + name
+			}
+			info, err := os.Lstat(absPath)
+			if err != nil {
+				return err
+			}
+			switch {
+			case info.Mode()&os.ModeSymlink != 0:
+				target, err := os.Readlink(absPath)
+				if err != nil {
+					return err
+				}
+				resolvedTarget := target
+				if !filepath.IsAbs(resolvedTarget) {
+					baseDir := rootReal
+					if relPrefix != "" {
+						baseDir = filepath.Join(rootReal, filepath.FromSlash(relPrefix))
+					}
+					resolvedTarget = filepath.Join(baseDir, target)
+				}
+				resolvedTarget = filepath.Clean(resolvedTarget)
+				if !isWithinRoot(rootReal, resolvedTarget) {
+					return fmt.Errorf("package symlink %q escapes package root: %s", relPath, target)
+				}
+				entries = append(entries, treeEntry{relPath: relPath, kind: "symlink", absPath: absPath})
+			case info.IsDir():
+				if err := walk(absPath, relPath); err != nil {
+					return err
+				}
+			case info.Mode().IsRegular():
+				entries = append(entries, treeEntry{relPath: relPath, kind: "file", absPath: absPath})
+			}
+		}
+		return nil
+	}
+	if err := walk(pkgRoot, ""); err != nil {
+		return "", err
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].relPath < entries[j].relPath })
+	outer := sha256.New()
+	for _, entry := range entries {
+		if entry.kind == "symlink" {
+			target, err := os.Readlink(entry.absPath)
+			if err != nil {
+				return "", err
+			}
+			fmt.Fprintf(outer, "symlink:%s\x00%s\n", entry.relPath, target)
+		} else {
+			data, err := os.ReadFile(entry.absPath)
+			if err != nil {
+				return "", err
+			}
+			fileDigest := sha256.Sum256(data)
+			fmt.Fprintf(outer, "file:%s\x00%s\n", entry.relPath, hex.EncodeToString(fileDigest[:]))
+		}
+	}
+	return "sha256-" + base64.StdEncoding.EncodeToString(outer.Sum(nil)), nil
 }
 
 func readLock(platformRoot string) (*Lock, error) {

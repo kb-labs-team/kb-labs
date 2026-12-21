@@ -1,0 +1,5 @@
+Contact: mailto:kirillBaranovJob@yandex.ru
+Expires: 2027-12-31T23:59:59.000Z
+Preferred-Languages: en, ru
+Canonical: https://kblabs.ru/.well-known/security.txt
+Policy: https://github.com/KirillBaranov/kb-labs/blob/main/SECURITY.md

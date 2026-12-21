@@ -15,6 +15,37 @@ interface SortedSetMember {
   member: string;
 }
 
+function matchesWildcardPattern(rawPattern: string, value: string): boolean {
+  const pattern = rawPattern.replace(/\*+/g, '*');
+  let p = 0;
+  let v = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+
+  while (v < value.length) {
+    if (p < pattern.length && pattern[p] === value[v]) {
+      p += 1;
+      v += 1;
+    } else if (p < pattern.length && pattern[p] === '*') {
+      starIdx = p;
+      matchIdx = v;
+      p += 1;
+    } else if (starIdx !== -1) {
+      p = starIdx + 1;
+      matchIdx += 1;
+      v = matchIdx;
+    } else {
+      return false;
+    }
+  }
+
+  while (p < pattern.length && pattern[p] === '*') {
+    p += 1;
+  }
+
+  return p === pattern.length;
+}
+
 /**
  * In-memory cache with TTL support.
  * Useful for testing and local development.
@@ -54,15 +85,11 @@ export class InMemoryCache implements ICache {
       return;
     }
 
-    // Escape regex metacharacters in the literal parts of the pattern, then
-    // convert the glob wildcard (*) to a regex wildcard (.*). Without escaping
-    // first, a pattern like "user.session:*" would compile to "user.session:.*"
-    // where the unescaped dot matches any character, silently deleting keys like
-    // "user_session:abc".
-    const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp('^' + escaped.replace(/\*/g, '.*') + '$');
+    // Linear non-backtracking wildcard matcher supporting '*' without RegExp compilation
+    // so patterns with many wildcards cannot trigger ReDoS and regex metacharacters
+    // (like '.') are always matched literally.
     for (const key of this.store.keys()) {
-      if (regex.test(key)) {
+      if (matchesWildcardPattern(pattern, key)) {
         this.store.delete(key);
       }
     }

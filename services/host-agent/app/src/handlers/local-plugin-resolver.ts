@@ -180,6 +180,7 @@ export class LocalPluginResolver {
       handlerId: request.commandPath,
       requestId: request.requestId,
       executionId: request.executionId,
+      ...(request.projectId ? { projectId: request.projectId } : {}),
     };
     return {
       pluginRoot,

@@ -39,10 +39,17 @@ jobs:
       run: ${{ steps.check.outputs.run }}
     steps:
       - id: check
+        env:
+          IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: |
           set -euo pipefail
-          LABELS='${{ toJson(github.event.pull_request.labels.*.name) }}'
-          if echo "$LABELS" | jq -e 'index("preview")' >/dev/null; then
+          if [[ "$IS_SAME_REPO" != "true" ]]; then
+              echo "Skipping preview for fork pull request."
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+          fi
+          if printf '%s' "$LABELS_JSON" | jq -e 'index("preview")' >/dev/null; then
               echo "run=true" >> "$GITHUB_OUTPUT"
           else
               echo "PR does not have the 'preview' label — skipping."
@@ -61,6 +68,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Detect affected services from PR diff
         id: detect
@@ -116,8 +124,9 @@ jobs:
   deploy:
     name: deploy preview
     needs: affected
-    if: needs.affected.outputs.has-any == 'true'
+    if: needs.affected.outputs.has-any == 'true' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    environment: preview
     permissions:
       contents: read
       pull-requests: write   # to comment URLs back on the PR
@@ -129,19 +138,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Resource guard (max 2 concurrent previews)
         env:
           HOST: ${{ secrets.PREVIEW_SSH_HOST }}
           USER: ${{ secrets.PREVIEW_SSH_USER }}
+          SSH_KEY: ${{ secrets.PREVIEW_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PREVIEW_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "::error::Invalid PR_NUMBER: $PR_NUMBER"; exit 1; }
+          if [[ -z "$KNOWN_HOSTS" ]]; then
+              echo "::error::Configure PREVIEW_KNOWN_HOSTS secret (pinned SSH host keys required)"
+              exit 1
+          fi
           mkdir -p ~/.ssh
-          echo "${{ secrets.PREVIEW_SSH_KEY }}" > ~/.ssh/preview.key
-          chmod 0600 ~/.ssh/preview.key
-          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          chmod 700 ~/.ssh
+          guard_key="$(mktemp "$RUNNER_TEMP/preview-guard.XXXXXX")"
+          trap 'rm -f "$guard_key"' EXIT
+          umask 077
+          printf '%s\n' "$SSH_KEY" > "$guard_key"
+          chmod 600 "$guard_key"
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
           # Count existing preview dirs other than the one for *this* PR.
-          OTHERS=$(ssh -i ~/.ssh/preview.key "$USER@$HOST" \
+          OTHERS=$(ssh -i "$guard_key" -o StrictHostKeyChecking=yes "$USER@$HOST" \
               "ls ~/kb-previews/ 2>/dev/null | grep -v '^pr-${PR_NUMBER}\$' | wc -l")
           if [ "$OTHERS" -ge 2 ]; then
               echo "::error::Already $OTHERS other previews live on the VPS — refusing to start a third (4 GB RAM budget)."
@@ -153,10 +175,13 @@ jobs:
         id: ports
         run: |
           set -euo pipefail
-          BASE=$(( PR_NUMBER * 10 + 30000 ))
-          echo "web_port=$(( BASE + 0 ))"     >> "$GITHUB_OUTPUT"
-          echo "gateway_port=$(( BASE + 1 ))" >> "$GITHUB_OUTPUT"
-          echo "docs_port=$(( BASE + 2 ))"    >> "$GITHUB_OUTPUT"
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "::error::Invalid PR_NUMBER: $PR_NUMBER"; exit 1; }
+          BASE=$(( 30000 + (PR_NUMBER % 2000) * 10 ))
+          {
+            echo "web_port=$(( BASE + 0 ))"
+            echo "gateway_port=$(( BASE + 1 ))"
+            echo "docs_port=$(( BASE + 2 ))"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Install kb-deploy + yq
         run: |
@@ -174,22 +199,26 @@ jobs:
           sudo chmod +x /usr/local/bin/yq
           yq --version
 
-      - name: Render preview manifests (filtered to affected)
+      - name: Render preview manifests (from base SHA, filtered to affected)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SSH_HOST: ${{ secrets.PREVIEW_SSH_HOST }}
+          SSH_USER: ${{ secrets.PREVIEW_SSH_USER }}
+          WEB_PORT: ${{ steps.ports.outputs.web_port }}
+          GATEWAY_PORT: ${{ steps.ports.outputs.gateway_port }}
+          DOCS_PORT: ${{ steps.ports.outputs.docs_port }}
         run: |
           set -euo pipefail
-          export PR_NUMBER
-          export SSH_HOST="${{ secrets.PREVIEW_SSH_HOST }}"
-          export SSH_USER="${{ secrets.PREVIEW_SSH_USER }}"
-          export WEB_PORT="${{ steps.ports.outputs.web_port }}"
-          export GATEWAY_PORT="${{ steps.ports.outputs.gateway_port }}"
-          export DOCS_PORT="${{ steps.ports.outputs.docs_port }}"
+          [[ "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "::error::Invalid BASE_SHA: $BASE_SHA"; exit 1; }
+          git fetch --no-tags --depth=1 origin "$BASE_SHA" 2>/dev/null || true
 
+          export PR_NUMBER SSH_HOST SSH_USER WEB_PORT GATEWAY_PORT DOCS_PORT
           mkdir -p .kb/deploy/_rendered
-          envsubst '${PR_NUMBER} ${SSH_HOST} ${SSH_USER}' \
-              < infra/preview/deploy.yaml.tmpl \
+          git show "${BASE_SHA}:infra/preview/deploy.yaml.tmpl" \
+              | envsubst '${PR_NUMBER} ${SSH_HOST} ${SSH_USER}' \
               > .kb/deploy/_rendered/preview.yaml
-          envsubst '${PR_NUMBER} ${WEB_PORT} ${GATEWAY_PORT} ${DOCS_PORT}' \
-              < infra/preview/docker-compose.yml.tmpl \
+          git show "${BASE_SHA}:infra/preview/docker-compose.yml.tmpl" \
+              | envsubst '${PR_NUMBER} ${WEB_PORT} ${GATEWAY_PORT} ${DOCS_PORT}' \
               > .kb/deploy/_rendered/docker-compose.yml
 
           # Drop targets that aren't affected by this PR. The template ships
@@ -197,7 +226,14 @@ jobs:
           ALL=(kb-gateway kb-labs-web kb-labs-docs)
           IFS=',' read -ra KEEP <<< "$AFFECTED"
           for t in "${ALL[@]}"; do
-              if [[ ! " ${KEEP[*]} " =~ " ${t} " ]]; then
+              keep=0
+              for k in "${KEEP[@]}"; do
+                  if [[ "$k" == "$t" ]]; then
+                      keep=1
+                      break
+                  fi
+              done
+              if [[ "$keep" -eq 0 ]]; then
                   yq -i "del(.targets.\"${t}\")" .kb/deploy/_rendered/preview.yaml
               fi
           done
@@ -209,10 +245,28 @@ jobs:
           cat .kb/deploy/_rendered/docker-compose.yml
           echo "::endgroup::"
 
-      - name: Reuse SSH key from guard step
+          # Note: kb-deploy apply requires the SSH key to deploy after building/pushing;
+          # the guard step already removed its temporary key, so ~/.ssh/preview.key is
+          # only materialized right below for the remote deploy phase.
+          echo "Manifest rendered from base SHA ${BASE_SHA}"
+
+      - name: Materialize SSH key for remote deploy
+        env:
+          SSH_KEY: ${{ secrets.PREVIEW_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PREVIEW_KNOWN_HOSTS }}
         run: |
-          # Key was already written in "Resource guard". Just double-check it's there.
-          test -s ~/.ssh/preview.key
+          set -euo pipefail
+          if [[ -z "$KNOWN_HOSTS" ]]; then
+              echo "::error::Configure PREVIEW_KNOWN_HOSTS secret (pinned SSH host keys required)"
+              exit 1
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/preview.key
+          chmod 600 ~/.ssh/preview.key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
 
       - name: Stage compose file on VPS
         env:
@@ -220,20 +274,22 @@ jobs:
           USER: ${{ secrets.PREVIEW_SSH_USER }}
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/preview.key "$USER@$HOST" "mkdir -p ~/kb-previews/pr-${PR_NUMBER}"
-          scp -i ~/.ssh/preview.key \
+          ssh -i ~/.ssh/preview.key -o StrictHostKeyChecking=yes "$USER@$HOST" "mkdir -p ~/kb-previews/pr-${PR_NUMBER}"
+          scp -i ~/.ssh/preview.key -o StrictHostKeyChecking=yes \
               .kb/deploy/_rendered/docker-compose.yml \
               "$USER@$HOST:~/kb-previews/pr-${PR_NUMBER}/docker-compose.yml"
 
       - name: Apply (build, push, deploy)
         env:
-          DEPLOY_KEY: /home/runner/.ssh/preview.key
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
         run: |
           set -euo pipefail
+          export DEPLOY_KEY="$HOME/.ssh/preview.key"
+          export SSH_KNOWN_HOSTS_FILE="$HOME/.ssh/known_hosts"
           # GHCR auth for the LOCAL docker push.
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io \
-              -u "${{ github.actor }}" --password-stdin
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io \
+              -u "$GHCR_USER" --password-stdin
           # kb-deploy plan/apply still runs its own internal affected detection,
           # but our pre-filter has already pruned the manifest down to only the
           # targets we care about — so plan can only mark them dirty (always
@@ -244,14 +300,17 @@ jobs:
         env:
           HOST: ${{ secrets.PREVIEW_SSH_HOST }}
           USER: ${{ secrets.PREVIEW_SSH_USER }}
+          GATEWAY_PORT: ${{ steps.ports.outputs.gateway_port }}
+          WEB_PORT: ${{ steps.ports.outputs.web_port }}
+          DOCS_PORT: ${{ steps.ports.outputs.docs_port }}
         run: |
           set -euo pipefail
           # Map kb-deploy target names → preview service identifier + port.
           # Mirrors infra/preview/docker-compose.yml.tmpl.
           declare -A SERVICE_MAP=(
-              [kb-gateway]="gateway:${{ steps.ports.outputs.gateway_port }}"
-              [kb-labs-web]="web:${{ steps.ports.outputs.web_port }}"
-              [kb-labs-docs]="docs:${{ steps.ports.outputs.docs_port }}"
+              [kb-gateway]="gateway:${GATEWAY_PORT}"
+              [kb-labs-web]="web:${WEB_PORT}"
+              [kb-labs-docs]="docs:${DOCS_PORT}"
           )
           IFS=',' read -ra TARGETS <<< "$AFFECTED"
           for target in "${TARGETS[@]}"; do
@@ -263,9 +322,13 @@ jobs:
               svc="${spec%%:*}"
               port="${spec##*:}"
               echo "wiring nginx: PR=$PR_NUMBER service=$svc port=$port"
-              ssh -i ~/.ssh/preview.key "$USER@$HOST" \
+              ssh -i ~/.ssh/preview.key -o StrictHostKeyChecking=yes "$USER@$HOST" \
                   "sudo /usr/local/sbin/kb-preview-apply '$PR_NUMBER' '$svc' '$port'"
           done
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/preview.key
 
       - name: Comment URLs on PR
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3

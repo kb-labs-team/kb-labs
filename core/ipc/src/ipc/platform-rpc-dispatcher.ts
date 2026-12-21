@@ -15,15 +15,24 @@ function serializeError(error: unknown): SerializableError {
   return serialize(error) as SerializableError;
 }
 
+export interface PlatformRPCDispatcherOptions {
+  /** Host-side allowlist of adapter identifiers that may be called or subscribed to. */
+  allowedAdapters?: readonly string[];
+}
+
 /** Owns adapter authorization, dispatch, and event-bus message handling. */
 export class PlatformRPCDispatcher {
   private readonly eventBusSubs = new Map<string, () => void>();
   private readonly inFlight = new Map<string, AbortController>();
+  private readonly allowedAdapters?: readonly string[];
 
   constructor(
     private readonly platform: IPlatformAdapters,
     private readonly send: (message: Record<string, unknown>) => void | Promise<void>,
-  ) {}
+    options?: PlatformRPCDispatcherOptions,
+  ) {
+    this.allowedAdapters = options?.allowedAdapters ? [...options.allowedAdapters] : undefined;
+  }
 
   async dispatch(message: unknown): Promise<void> {
     if (typeof message === 'object' && message !== null
@@ -34,6 +43,7 @@ export class PlatformRPCDispatcher {
     }
 
     if (isEventBusSubscribe(message)) {
+      if (this.allowedAdapters && !this.allowedAdapters.includes('eventBus')) { return; }
       if (!this.platform.eventBus) { return; }
       const { subscriptionId, topic } = message;
       const unsubscribe = withTransientEventBus(this.platform.eventBus).subscribe(topic, async (payload) => {
@@ -99,6 +109,11 @@ export class PlatformRPCDispatcher {
   }
 
   private checkPermission(call: AdapterCall): Error | undefined {
+    if (this.allowedAdapters && !this.allowedAdapters.includes(call.adapter)) {
+      return new Error(
+        `Permission denied: adapter '${call.adapter}' not allowed by host. Allowed: ${this.allowedAdapters.join(', ')}`,
+      );
+    }
     const allowedAdapters = call.context?.permissions?.adapters;
     if (!allowedAdapters || allowedAdapters.includes(call.adapter)) { return undefined; }
     return new Error(

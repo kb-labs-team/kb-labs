@@ -12,6 +12,9 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { platform } from '@kb-labs/core-runtime';
 import type { ILogger } from '@kb-labs/core-platform';
+import { PermissionError, type PermissionSpec, type PlatformServices } from '@kb-labs/plugin-contracts';
+import { applyPluginGovernance, normalizeExecutionScope } from '@kb-labs/plugin-runtime';
+import type { PlatformAppsStore } from '@kb-labs/gateway-auth';
 import { sendAuthError } from '../auth/error-response.js';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { createErrorEnvelope, toErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
@@ -20,6 +23,12 @@ import {
   PlatformCallRequestJsonSchema,
   type PlatformCallRequest,
 } from '@kb-labs/gateway-contracts';
+import {
+  createLlmBudgetGuard,
+  estimateTextTokens,
+  type LlmBudgetGuard,
+  type LlmBudgetReservation,
+} from '../llm/budget-guard.js';
 
 // ── Method allowlist ──────────────────────────────────────────────────────
 // Only methods listed here are callable via the Platform API.
@@ -55,6 +64,22 @@ const ALLOWED_METHODS: Record<string, Set<string>> = {
 };
 
 const ADMIN_ONLY_ADAPTERS = new Set(['cache', 'storage', 'eventBus', 'documentDatabase', 'kvStore']);
+const MUTATING_ADMIN_METHODS: Record<string, ReadonlySet<string>> = {
+  cache: new Set(['set', 'delete', 'clear']),
+  storage: new Set(['write', 'delete']),
+  eventBus: new Set(['publish']),
+  documentDatabase: new Set([
+    'insertOne', 'insertMany',
+    'updateOne', 'updateMany', 'updateById',
+    'deleteMany', 'deleteById',
+    'bulkWrite',
+    'ensureCollection',
+  ]),
+  kvStore: new Set([
+    'set', 'setMany', 'setIfNotExists',
+    'delete', 'cas', 'incr', 'expire', 'persist',
+  ]),
+};
 const ADAPTER_CATALOG_PATH = '/platform/v1/adapters';
 
 function sendPlatformFailure(
@@ -139,9 +164,84 @@ function streamErrorEnvelope(
   });
 }
 
+export interface PlatformRouteOptions {
+  platformApps?: PlatformAppsStore;
+  authEnabled?: boolean;
+  budgetGuard?: LlmBudgetGuard;
+}
+
+function buildSecuredCallerPermissions(adapterName: string, methodName: string, args: unknown[]): PermissionSpec {
+  const isSystemSegment = (value: unknown): boolean =>
+    typeof value === 'string' && (value === 'sys' || value.startsWith('sys_') || value.startsWith('sys__') || value.startsWith('auth:') || value.includes('__'));
+
+  if (adapterName === 'cache') {
+    const key = methodName === 'clear' ? '*' : args[0];
+    if (methodName !== 'clear' && isSystemSegment(key)) {
+      return { platform: {} };
+    }
+    return { platform: { cache: true } };
+  }
+  if (adapterName === 'storage') {
+    return { platform: { storage: true } };
+  }
+  if (adapterName === 'documentDatabase') {
+    const collection = args[0];
+    if (methodName === 'ping') {
+      return { platform: { database: { document: { owns: [] } } } };
+    }
+    if (typeof collection === 'string' && collection.length > 0 && !isSystemSegment(collection)) {
+      return { platform: { database: { document: { owns: [collection], ddl: { ownCollections: methodName === 'ensureCollection' } } } } };
+    }
+    return { platform: { database: { document: { owns: [] } } } };
+  }
+  if (adapterName === 'kvStore') {
+    const key = args[0];
+    if (isSystemSegment(key)) {
+      return { platform: {} };
+    }
+    return { platform: { database: { kvStore: {} } } };
+  }
+  return {
+    platform: {
+      llm: true,
+      embeddings: true,
+      vectorStore: true,
+      analytics: true,
+      events: true,
+    },
+  };
+}
+
+function isPermissionDeniedError(err: unknown): err is Error {
+  return err instanceof PermissionError || (err instanceof Error && err.name === 'PermissionError');
+}
+
+function buildRawPlatformView(): PlatformServices {
+  return {
+    logger: platform.logger,
+    llm: platform.llm,
+    cache: platform.cache,
+    analytics: platform.analytics,
+    vectorStore: platform.vectorStore,
+    embeddings: platform.embeddings,
+    storage: platform.storage,
+    eventBus: platform.eventBus,
+    documentDatabase: platform.documentDatabase,
+    kvStore: platform.kvStore,
+  } as unknown as PlatformServices;
+}
+
 // ── Route registration ────────────────────────────────────────────────────
 
-export function registerPlatformRoutes(app: FastifyInstance, logger: ILogger): void {
+export function registerPlatformRoutes(
+  app: FastifyInstance,
+  logger: ILogger,
+  options?: PlatformRouteOptions,
+): void {
+  const securedMode = options?.authEnabled !== false;
+  const budgetGuard = securedMode
+    ? (options?.budgetGuard ?? createLlmBudgetGuard({ kv: (platform as { kvStore?: { incr: (k: string, d: number) => Promise<number>; expire: (k: string, ttl: number) => Promise<boolean>; ttl: (k: string) => Promise<number | null> } }).kvStore }))
+    : undefined;
   app.get(
     ADAPTER_CATALOG_PATH,
     {
@@ -169,6 +269,9 @@ export function registerPlatformRoutes(app: FastifyInstance, logger: ILogger): v
     async (request, reply) => {
       if (!request.authContext) {
         return sendAuthError(reply, 401);
+      }
+      if (request.authContext.source === 'host-runner') {
+        return sendAuthError(reply, 403, undefined, 'Host runner credentials cannot access platform adapters.');
       }
 
       const adapters = Object.fromEntries(
@@ -199,7 +302,31 @@ export function registerPlatformRoutes(app: FastifyInstance, logger: ILogger): v
         return sendAuthError(reply, 401);
       }
 
+      if (auth.source === 'host-runner') {
+        return sendAuthError(reply, 403, undefined, 'Host runner credentials cannot invoke platform adapters.');
+      }
+
       const { adapter: adapterName, method: methodName } = request.params;
+      const isMutatingAdmin = ADMIN_ONLY_ADAPTERS.has(adapterName) && Boolean(MUTATING_ADMIN_METHODS[adapterName]?.has(methodName));
+
+      if (securedMode && auth.source !== 'platform-app' && ADMIN_ONLY_ADAPTERS.has(adapterName)) {
+        if (auth.type === 'machine') {
+          return sendPlatformFailure(reply, 403, createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+            details: { permission: `platform.${adapterName}` },
+            cause: `Raw machine credentials cannot invoke admin-only adapter "${adapterName}" in secured mode.`,
+          }));
+        }
+        const requiredPermission = isMutatingAdmin
+          ? PERMISSIONS.PLATFORM_SETTINGS_WRITE
+          : PERMISSIONS.PLATFORM_SETTINGS_READ;
+        if (!auth.permissions.includes(requiredPermission)) {
+          return sendAuthError(reply, 403, requiredPermission, undefined, undefined, { durationMs: 0 });
+        }
+      }
+
+      if (auth.source === 'api-token' && ADMIN_ONLY_ADAPTERS.has(adapterName) && !auth.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+        return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE, undefined, undefined, { durationMs: 0 });
+      }
 
       if (auth.type === 'user' && ADMIN_ONLY_ADAPTERS.has(adapterName) && !auth.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_READ)) {
         return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_READ, undefined, undefined, { durationMs: 0 });
@@ -223,16 +350,105 @@ export function registerPlatformRoutes(app: FastifyInstance, logger: ILogger): v
         }));
       }
 
-      // 3. Resolve adapter instance
-      const adapter = resolveAdapter(adapterName);
-      if (!adapter) {
-        return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
-          details: { service: adapterName, adapter: adapterName, command: `kb adapter bind ${adapterName}` },
-        }));
+      const args = request.body?.args ?? [];
+
+      // 3. Resolve adapter instance (governed for platform-app and secured non-app callers)
+      let adapter: unknown | undefined;
+      let method: unknown;
+      if (auth.source === 'platform-app') {
+        const appId = auth.appId ?? auth.userId;
+        const appRecord = await options?.platformApps?.findActiveById(appId, auth.namespaceId);
+        if (!appRecord) {
+          return sendAuthError(reply, 401, undefined, 'Platform app credential is invalid or revoked.');
+        }
+        try {
+          const scope = normalizeExecutionScope({
+            mode: 'secured',
+            tenantId: appRecord.tenantId,
+            projectId: appRecord.projectId,
+            userId: '_system',
+            actorType: 'app',
+            principalId: appRecord.appId,
+          });
+          const governed = applyPluginGovernance(
+            buildRawPlatformView(),
+            appRecord.manifestPermissions as PermissionSpec,
+            appRecord.appId,
+            [],
+            undefined,
+            undefined,
+            scope,
+          );
+          adapter = (governed as unknown as Record<string, unknown>)[adapterName];
+          if (!adapter) {
+            return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
+              details: { service: adapterName, adapter: adapterName, command: `kb adapter bind ${adapterName}` },
+            }));
+          }
+          // Reading a property on createDeniedService() throws PermissionError synchronously.
+          method = (adapter as Record<string, unknown>)[methodName];
+        } catch (err) {
+          if (isPermissionDeniedError(err)) {
+            return sendPlatformFailure(reply, 403, createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: `platform.${adapterName}` },
+              cause: err.message,
+            }));
+          }
+          throw err;
+        }
+      } else if (securedMode) {
+        const rawAdapter = resolveAdapter(adapterName);
+        if (!rawAdapter) {
+          return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
+            details: { service: adapterName, adapter: adapterName, command: `kb adapter bind ${adapterName}` },
+          }));
+        }
+        try {
+          const scope = normalizeExecutionScope({
+            mode: 'secured',
+            tenantId: auth.namespaceId,
+            projectId: auth.projectId ?? '_platform',
+            userId: auth.type === 'user' ? auth.userId : '_system',
+            actorType: 'plugin',
+            principalId: `_principal_${auth.type}`,
+          });
+          const callerPermissions = buildSecuredCallerPermissions(adapterName, methodName, args);
+          const governed = applyPluginGovernance(
+            buildRawPlatformView(),
+            callerPermissions,
+            `_principal_${auth.type}`,
+            [],
+            undefined,
+            undefined,
+            scope,
+          );
+          adapter = (governed as unknown as Record<string, unknown>)[adapterName];
+          if (!adapter) {
+            return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
+              details: { service: adapterName, adapter: adapterName, command: `kb adapter bind ${adapterName}` },
+            }));
+          }
+          method = (adapter as Record<string, unknown>)[methodName];
+        } catch (err) {
+          if (isPermissionDeniedError(err)) {
+            return sendPlatformFailure(reply, 403, createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              details: { permission: `platform.${adapterName}` },
+              cause: err.message,
+            }));
+          }
+          throw err;
+        }
+      } else {
+        adapter = resolveAdapter(adapterName);
+        if (!adapter) {
+          return sendPlatformFailure(reply, 503, createErrorEnvelope('KB_ADAPTER_NOT_CONFIGURED', {
+            details: { service: adapterName, adapter: adapterName, command: `kb adapter bind ${adapterName}` },
+          }));
+        }
+        // 4. Check method exists on adapter
+        method = (adapter as Record<string, unknown>)[methodName];
       }
 
-      // 4. Check method exists on adapter
-      const method = (adapter as Record<string, unknown>)[methodName];
       if (typeof method !== 'function') {
         return sendPlatformFailure(reply, 501, createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
           message: `Method "${methodName}" is not implemented on adapter "${adapterName}".`,
@@ -240,7 +456,6 @@ export function registerPlatformRoutes(app: FastifyInstance, logger: ILogger): v
       }
 
       // 5. Parse args
-      const args = request.body?.args ?? [];
       if (adapterName === 'llm' && methodName === 'stream'
         && (typeof args[0] !== 'string' || args[0].trim().length === 0)) {
         return sendPlatformFailure(reply, 400, createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
@@ -248,6 +463,40 @@ export function registerPlatformRoutes(app: FastifyInstance, logger: ILogger): v
           hint: 'Pass a non-empty prompt as the first stream argument and retry.',
           correlationId: request.id,
         }));
+      }
+
+      // Atomic LLM/embeddings spend/token circuit-breaker in secured mode
+      let llmReservation: LlmBudgetReservation | undefined;
+      let estimatedInputTokens = 0;
+      let streamedChars = 0;
+      if ((adapterName === 'llm' || adapterName === 'embeddings') && budgetGuard) {
+        const promptArg = args[0];
+        const optsArg = args[1] && typeof args[1] === 'object'
+          ? args[1] as { maxTokens?: number; systemPrompt?: unknown; tools?: unknown }
+          : undefined;
+        const promptText = typeof promptArg === 'string' ? promptArg : JSON.stringify(promptArg ?? '');
+        const systemPromptText = typeof optsArg?.systemPrompt === 'string' ? optsArg.systemPrompt : '';
+        const toolsText = optsArg?.tools !== undefined ? JSON.stringify(optsArg.tools) : '';
+        estimatedInputTokens = estimateTextTokens(promptText + systemPromptText + toolsText);
+        const requestedMaxTokens = adapterName === 'embeddings'
+          ? 1
+          : (typeof optsArg?.maxTokens === 'number' ? optsArg.maxTokens : undefined);
+        const budgetResult = await budgetGuard.reserve({
+          tenantId: auth.namespaceId,
+          estimatedInputTokens,
+          requestedMaxTokens,
+        });
+        if (!budgetResult.allowed) {
+          return reply
+            .code(429)
+            .header('Retry-After', String(budgetResult.retryAfterSec))
+            .send(createUxFailureResult(createErrorEnvelope('KB_RUNTIME_RATE_LIMITED', {
+              details: { retryAfter: `${budgetResult.retryAfterSec} s` },
+              message: budgetResult.reason,
+              correlationId: request.id,
+            })));
+        }
+        llmReservation = budgetResult.reservation;
       }
 
       logger.info('Platform API call', {
@@ -273,6 +522,13 @@ export function registerPlatformRoutes(app: FastifyInstance, logger: ILogger): v
           try {
             first = await iterator.next();
           } catch (err) {
+            await llmReservation?.release();
+            if (isPermissionDeniedError(err)) {
+              return sendPlatformFailure(reply, 403, createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+                details: { permission: `platform.${adapterName}` },
+                cause: err.message,
+              }));
+            }
             const error = err instanceof Error ? err : new Error(String(err));
             logger.error('Platform API stream failed before its first chunk', error, {
               adapter: adapterName,
@@ -290,8 +546,9 @@ export function registerPlatformRoutes(app: FastifyInstance, logger: ILogger): v
           reply.raw.flushHeaders();
 
           const writeChunk = (chunk: unknown): void => {
+            const data = typeof chunk === 'string' ? chunk : JSON.stringify(chunk);
+            streamedChars += data.length;
             if (!reply.raw.writableEnded && !reply.raw.destroyed) {
-              const data = typeof chunk === 'string' ? chunk : JSON.stringify(chunk);
               reply.raw.write(`data: ${data}\n\n`);
             }
           };
@@ -304,6 +561,9 @@ export function registerPlatformRoutes(app: FastifyInstance, logger: ILogger): v
             try {
               first = await iterator.next();
             } catch (err) {
+              await llmReservation?.commit(
+                estimatedInputTokens + (streamedChars > 0 ? Math.ceil(streamedChars / 4) : 0),
+              );
               const error = err instanceof Error ? err : new Error(String(err));
               logger.error('Platform API stream failed after headers were sent', error, {
                 adapter: adapterName,
@@ -328,16 +588,41 @@ export function registerPlatformRoutes(app: FastifyInstance, logger: ILogger): v
             reply.raw.end();
           }
 
+          await llmReservation?.commit(
+            estimatedInputTokens + (streamedChars > 0 ? Math.ceil(streamedChars / 4) : 0),
+          );
           return reply;
         }
 
         // 8. Regular response
+        if (llmReservation) {
+          const usage = resolved && typeof resolved === 'object' && 'usage' in resolved
+            ? (resolved as { usage?: { promptTokens?: number; completionTokens?: number } }).usage
+            : undefined;
+          const actualTokens = usage
+            ? (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0)
+            : estimatedInputTokens;
+          await llmReservation.commit(actualTokens);
+        }
         const durationMs = Date.now() - startTime;
         return reply.code(200).send(createUxSuccessResult(
           resolved === undefined ? null : resolved,
           { durationMs },
         ));
       } catch (err) {
+        if (reply.raw.headersSent || streamedChars > 0) {
+          await llmReservation?.commit(
+            estimatedInputTokens + (streamedChars > 0 ? Math.ceil(streamedChars / 4) : 0),
+          );
+        } else {
+          await llmReservation?.release();
+        }
+        if (isPermissionDeniedError(err) && !reply.raw.headersSent) {
+          return sendPlatformFailure(reply, 403, createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+            details: { permission: `platform.${adapterName}` },
+            cause: err.message,
+          }));
+        }
         const error = err instanceof Error ? err : new Error(String(err));
         if (reply.raw.headersSent) {
           logger.error('Platform API stream failed after headers were sent', error, {

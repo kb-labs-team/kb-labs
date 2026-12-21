@@ -7,6 +7,7 @@ import { defineHandler, rethrowForRest, type RestInput, type PluginContextV3 } f
 import { SessionManager } from '../../core/index.js';
 import { SnapshotStorage } from '../../history/index.js';
 import { agentSessionNotFound } from './session-errors.js';
+import { assertHumanOperator } from './operator-gate.js';
 
 interface ApproveRequest {
   runId?: string;
@@ -25,6 +26,7 @@ export default defineHandler({
     input: RestInput<ApproveRequest>
   ): Promise<ApproveResponse> {
     try {
+      assertHumanOperator(ctx);
       const params = input.params as Record<string, string> | undefined;
       const sessionId = params?.sessionId;
 
@@ -32,7 +34,7 @@ export default defineHandler({
 
       const body = (input.body ?? {}) as ApproveRequest;
 
-      const sessionManager = new SessionManager(ctx.cwd);
+      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
       const session = await sessionManager.loadSession(sessionId);
       if (!session) {
         throw agentSessionNotFound(sessionId);

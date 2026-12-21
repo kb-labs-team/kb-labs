@@ -41,6 +41,7 @@ paths = [
   '''e2e/delivery/keys/.*''',
   # gateway auth unit tests — fake JWT secrets/passwords in assertions
   '''plugins/gateway/auth/src/__tests__/.*''',
+  '''services/gateway/auth/src/__tests__/.*''',
   # e2e / unit test specs — fake API tokens in test helpers
   '''e2e/rest-api/specs/internal\.spec\.ts''',
   '''e2e/tests/specs/studio/realtime\.spec\.ts''',

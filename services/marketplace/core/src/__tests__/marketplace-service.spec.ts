@@ -15,7 +15,7 @@ import { createProjectRegistry } from '../../../../../core/project-registry/src/
 import type { PackageSource, MarketplaceSource, InstalledPackage, ResolvedPackage, MarketplaceEntryWithId } from '@kb-labs/marketplace-contracts';
 import type { IExtensionStore, InstallPackageRequest, ResolvedStoreEntry } from '@kb-labs/core-extension-store';
 import { IntegrityMismatchError } from '@kb-labs/core-extension-store';
-import { readMarketplaceLock, DiagnosticCollector, createMarketplaceEntry } from '@kb-labs/core-discovery';
+import { readMarketplaceLock, DiagnosticCollector, createMarketplaceEntry, computePackageIntegrity } from '@kb-labs/core-discovery';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import { MarketplaceService, mergeScopedEntries, type MarketplaceServiceOptions } from '../marketplace-service.js';
@@ -92,7 +92,7 @@ async function createPluginDir(
     }),
   );
 
-  return { dir, integrity: computeIntegrity(pkgJson) };
+  return { dir, integrity: await computePackageIntegrity(dir) };
 }
 
 async function createAdapterDir(tmpDir: string, name: string, id: string, manifestId: string = id): Promise<string> {
@@ -126,7 +126,7 @@ async function createNonKbPackageDir(
   const pkgJson = JSON.stringify({ name: id, version });
   await fs.writeFile(path.join(dir, 'package.json'), pkgJson);
   // Intentionally NO kb.plugin.json / manifest.
-  return { dir, integrity: computeIntegrity(pkgJson) };
+  return { dir, integrity: await computePackageIntegrity(dir) };
 }
 
 function createMockSource(pluginDirs: Map<string, { dir: string; version: string; integrity: string }>): PackageSource {
@@ -1899,6 +1899,15 @@ describe('MarketplaceService', () => {
       }));
     });
 
+    // Helper: update pinned lock integrity after intentionally mutating a fixture directory
+    // so doctor proceeds past whole-package tree integrity verification to discovery diagnostics.
+    async function rehashPluginPin(root: string, id: string, dir: string): Promise<void> {
+      const lockPath = path.join(root, '.kb', 'marketplace.lock');
+      const lock = JSON.parse(await fs.readFile(lockPath, 'utf8'));
+      lock.plugins[id].integrity = await computePackageIntegrity(dir);
+      await fs.writeFile(lockPath, JSON.stringify(lock, null, 2));
+    }
+
     // case: S-203.21
     it('reports discovery failures for enabled plugin entries with their diagnostic code', async () => {
       const { dir, integrity } = await createPluginDir(tmpDir, 'id-mismatch', '@kb-labs/id-mismatch');
@@ -1908,6 +1917,7 @@ describe('MarketplaceService', () => {
       await fs.writeFile(path.join(dir, 'kb.plugin.json'), JSON.stringify({
         schema: 'kb.plugin/3', id: '@kb-labs/other-id', version: '1.0.0',
       }));
+      await rehashPluginPin(tmpDir, '@kb-labs/id-mismatch', dir);
 
       const report = await service.doctor({ scope: 'platform' });
       expect(report.ok).toBe(false);
@@ -1925,6 +1935,7 @@ describe('MarketplaceService', () => {
       const service = makeMarketplaceService({ platformRoot: tmpDir, source });
       await service.install({ scope: 'platform' }, ['@kb-labs/missing-handler']);
       await fs.rm(path.join(dir, 'dist', 'h.js'));
+      await rehashPluginPin(tmpDir, '@kb-labs/missing-handler', dir);
 
       const report = await service.doctor({ scope: 'platform' });
       expect(report.ok).toBe(false);
@@ -1948,6 +1959,7 @@ describe('MarketplaceService', () => {
         version: '1.0.0',
         cli: { commands: [{ path: 'invalid run', describe: 'Invalid flags', handler: './h.js', flags: [{ name: 'runId', type: 'string' }] }] },
       }));
+      await rehashPluginPin(tmpDir, '@kb-labs/invalid-command-schema', dir);
 
       const report = await service.doctor({ scope: 'platform' });
       expect(report.ok).toBe(false);
@@ -2205,7 +2217,7 @@ describe('MarketplaceService', () => {
       const manifestCache = JSON.parse(
         await fs.readFile(path.join(projectRoot, '.kb', 'marketplace.manifests.json'), 'utf8'),
       );
-      expect(manifestCache.entries['@acme/local-plugin']?.integrity).toBe(computeIntegrity(updatedPkgJson));
+      expect(manifestCache.entries['@acme/local-plugin']?.integrity).toBe(await computePackageIntegrity(pluginDir));
       expect(manifestCache.entries['@acme/local-plugin']?.integrity).not.toBe(initialIntegrity);
       expect(manifestCache.entries['@acme/local-plugin']?.manifest?.version).toBe('0.2.0');
       expect(manifestCache.entries['@acme/local-plugin']?.manifest?.cli?.commands).toHaveLength(2);

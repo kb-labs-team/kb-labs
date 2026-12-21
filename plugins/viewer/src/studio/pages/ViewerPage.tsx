@@ -33,6 +33,7 @@ import {
   type ViewerResponse,
   type ViewerSource,
 } from '../api.js';
+import { sanitizeDiagramSvg, sanitizeDownloadFilename } from '../sanitize-svg.js';
 import './ViewerPage.css';
 
 export default function ViewerPage() {
@@ -133,7 +134,7 @@ export default function ViewerPage() {
         return mermaid.render(`viewer-${Date.now()}`, diagramContent);
       })
       .then(({ svg }) => {
-        if (active) { setDiagramHtml(svg); }
+        if (active) { setDiagramHtml(sanitizeDiagramSvg(svg)); }
       })
       .catch((reason: unknown) => {
         if (active) { setError(reason instanceof Error ? reason.message : 'Unable to render diagram.'); }
@@ -165,7 +166,7 @@ export default function ViewerPage() {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = result.fileName;
+      anchor.download = sanitizeDownloadFilename(result.fileName);
       anchor.click();
       URL.revokeObjectURL(url);
       if (result.excludedFiles > 0) {
@@ -591,7 +592,7 @@ function PdfPreview({ converted }: { converted: ConvertedFile }) {
         <UIButton
           size="small"
           href={url}
-          download={converted.pdfName}
+          download={sanitizeDownloadFilename(converted.pdfName)}
           icon={<UIIcon name="DownloadOutlined" />}
         >
           Download PDF

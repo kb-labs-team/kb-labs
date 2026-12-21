@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createErrorEnvelope } from '@kb-labs/core-platform';
-import { access, cp, mkdtemp, mkdir, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, cp, lstat, mkdtemp, mkdir, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,6 +12,38 @@ import { createProjectRegistry } from '@kb-labs/core-project-registry';
 import { SessionManager } from '@kb-labs/sdk/gateway';
 
 const CLI_CHILD_PROCESS_TIMEOUT_MS = 60_000;
+
+async function computeFixturePackageIntegrity(pkgRoot: string): Promise<string> {
+  const entries: Array<{ relPath: string; kind: 'file' | 'symlink'; absPath: string }> = [];
+  const walk = async (dirPath: string, prefix: string): Promise<void> => {
+    const names = (await readdir(dirPath)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const name of names) {
+      if (name === 'node_modules' || name === '.git') {continue;}
+      const absPath = path.join(dirPath, name);
+      const relPath = prefix ? `${prefix}/${name}` : name;
+      const info = await lstat(absPath);
+      if (info.isSymbolicLink()) {
+        entries.push({ relPath, kind: 'symlink', absPath });
+      } else if (info.isDirectory()) {
+        await walk(absPath, relPath);
+      } else if (info.isFile()) {
+        entries.push({ relPath, kind: 'file', absPath });
+      }
+    }
+  };
+  await walk(pkgRoot, '');
+  entries.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
+  const outer = createHash('sha256');
+  for (const entry of entries) {
+    if (entry.kind === 'symlink') {
+      outer.update(`symlink:${entry.relPath}\0${await readlink(entry.absPath)}\n`);
+    } else {
+      const fileDigest = createHash('sha256').update(await readFile(entry.absPath)).digest('hex');
+      outer.update(`file:${entry.relPath}\0${fileDigest}\n`);
+    }
+  }
+  return `sha256-${outer.digest('base64')}`;
+}
 
 async function writeTestPlatformReceipt(platformRoot: string): Promise<void> {
   const receiptPath = path.join(platformRoot, '.kb', 'v2', 'receipt.json');
@@ -607,7 +639,7 @@ describe('installed platform adapter defaults', () => {
       plugins: {
         '@kb-labs/commit': {
           version: commitPackage.version,
-          integrity: `sha256-${createHash('sha256').update(commitPackageJSON).digest('base64')}`,
+          integrity: await computeFixturePackageIntegrity(installedCommitRoot),
           package: '@kb-labs/commit',
           resolvedPath: path.relative(versionRoot, installedCommitRoot),
           source: 'platform',
@@ -766,7 +798,7 @@ describe('installed platform adapter defaults', () => {
       plugins: {
         [mismatchedPluginId]: {
           version: commitPackage.version,
-          integrity: `sha256-${createHash('sha256').update(commitPackageJSON).digest('base64')}`,
+          integrity: await computeFixturePackageIntegrity(commitPackageRoot),
           package: commitPackage.name,
           resolvedPath: 'plugins/commit',
           source: 'platform',

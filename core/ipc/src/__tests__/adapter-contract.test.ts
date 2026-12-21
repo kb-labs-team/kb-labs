@@ -92,7 +92,6 @@ describe('IPC adapter routes', () => {
       artifacts: adapters.artifacts,
       documentDatabase: adapters['database.document'],
       kvStore: adapters['database.kv'],
-      processExecutor: adapters.processExecutor,
       websocket: adapters.websocket,
     } as unknown as IPlatformAdapters;
 
@@ -111,11 +110,16 @@ describe('IPC adapter routes', () => {
     expect(() => resolveIPCMethod('analyticsReadHost', analytics, 'setSource')).toThrow();
   });
 
-  it('fails explicitly when an optional adapter is not configured', () => {
+  it('refuses processExecutor over IPC because it is local-only', () => {
     const platform = { processExecutor: undefined } as unknown as IPlatformAdapters;
 
     expect(() => resolveIPCAdapter(platform, 'processExecutor')).toThrow(
-      "Adapter 'processExecutor' is not configured for IPC",
+      "Adapter 'processExecutor' is not exposed over IPC",
     );
+  });
+
+  it('omits processExecutor from createProxyPlatform', () => {
+    const platform = createProxyPlatform({ transport });
+    expect(platform.processExecutor).toBeUndefined();
   });
 });

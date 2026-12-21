@@ -159,6 +159,8 @@ export interface ResolveVisibleToolsArgs {
   permits: Permits | null;
   /** Raw Authorization header — only used to derive the per-token cache key. */
   authHeader: string | null | undefined;
+  /** Optional explicit cache key for authenticated identities without an Authorization header. */
+  identityCacheKey?: string;
   /** Unique project scope for cache isolation across project runtimes. */
   cacheScope?: string;
   registry: IEntityRegistry;
@@ -185,7 +187,10 @@ export async function resolveVisibleTools(args: ResolveVisibleToolsArgs): Promis
   const t0 = Date.now();
 
   // Anonymous identities share one bucket regardless of any (invalid) header.
-  const cacheKey = toolsCacheKey(permits ? authHeader : null, args.cacheScope ?? 'default');
+  const effectiveIdentityKey = permits
+    ? (args.identityCacheKey ?? authHeader ?? JSON.stringify({ t: tenantId, p: [...(args.callerPermissions ?? [])].sort() }))
+    : null;
+  const cacheKey = toolsCacheKey(effectiveIdentityKey, args.cacheScope ?? 'default');
 
   const cached = await cache.get<McpTool[]>(cacheKey).catch(() => null);
   if (cached) {
@@ -225,6 +230,8 @@ export interface ExecuteToolCallArgs {
   resolvePlatform: PlatformResolver;
   callerPermissions?: readonly string[];
   projectId?: string;
+  mode?: 'local' | 'secured';
+  userId?: string;
   /** Request logger receives unexpected stacks with their correlation ID. */
   logger: ILogger;
   /** Platform analytics — emits mcp.tool.call events. Optional for tests. */
@@ -277,7 +284,16 @@ export async function executeToolCall(args: ExecuteToolCallArgs): Promise<CallTo
 
   let result: Awaited<ReturnType<typeof callTool>>;
   try {
-    result = await callTool(tool, args.args, tenantId, resolvePlatform, args.callerPermissions, args.projectId);
+    result = await callTool(
+      tool,
+      args.args,
+      tenantId,
+      resolvePlatform,
+      args.callerPermissions,
+      args.projectId,
+      args.mode,
+      args.userId,
+    );
   } catch (error) {
     const durationMs = Date.now() - t0;
     collector?.recordOp('mcp.tool.call', durationMs, false);

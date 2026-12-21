@@ -1,0 +1,36 @@
+import { describe, it, expect } from 'vitest';
+import { isPlatformPublicRoute } from '../auth/middleware.js';
+import { resolveTrustProxy } from '../server.js';
+
+describe('S-380.1 — widget public route allowance restricted to GET/HEAD', () => {
+  // case: S-380.1
+  it('allows GET and HEAD for widget assets', () => {
+    expect(isPlatformPublicRoute('GET', '/plugins/foo/widgets/bar.js')).toBe(true);
+    expect(isPlatformPublicRoute('HEAD', '/plugins/foo/widgets/bar.js')).toBe(true);
+  });
+
+  // case: S-380.1
+  it('rejects non-read methods on widget asset paths', () => {
+    expect(isPlatformPublicRoute('POST', '/plugins/foo/widgets/bar.js')).toBe(false);
+    expect(isPlatformPublicRoute('PUT', '/plugins/foo/widgets/bar.js')).toBe(false);
+    expect(isPlatformPublicRoute('DELETE', '/plugins/foo/widgets/bar.js')).toBe(false);
+    expect(isPlatformPublicRoute('PATCH', '/plugins/foo/widgets/bar.js')).toBe(false);
+  });
+});
+
+describe('S-380.3 — Gateway trustProxy defaults to loopback', () => {
+  // case: S-380.3
+  it('defaults to loopback when GATEWAY_TRUST_PROXY is unset or empty', () => {
+    expect(resolveTrustProxy(undefined)).toBe('loopback');
+    expect(resolveTrustProxy('')).toBe('loopback');
+    expect(resolveTrustProxy('   ')).toBe('loopback');
+  });
+
+  // case: S-380.3
+  it('supports explicit boolean and CIDR list overrides', () => {
+    expect(resolveTrustProxy('true')).toBe(true);
+    expect(resolveTrustProxy('false')).toBe(false);
+    expect(resolveTrustProxy('127.0.0.1,10.0.0.0/8')).toEqual(['127.0.0.1', '10.0.0.0/8']);
+    expect(resolveTrustProxy('loopback')).toBe('loopback');
+  });
+});

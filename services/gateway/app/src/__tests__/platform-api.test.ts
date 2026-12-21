@@ -22,6 +22,7 @@ import type { ICache, ILogger, ILLM, IAnalytics } from '@kb-labs/core-platform';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
 import { createAuthMiddleware } from '../auth/middleware.js';
 import { registerPlatformRoutes } from '../platform/routes.js';
+import type { LlmBudgetGuard } from '../llm/budget-guard.js';
 
 // ── Mocks ─────────────────────────────────────────────────────────────────
 
@@ -95,7 +96,7 @@ async function buildApp(): Promise<{ app: FastifyInstance; cache: ICache }> {
   const app = Fastify({ logger: false });
   await app.register(async function scope(s) {
     s.addHook('onRequest', createAuthMiddleware(cache, stubJwtConfig));
-    registerPlatformRoutes(s as any, noopLogger);
+    registerPlatformRoutes(s as any, noopLogger, { authEnabled: false });
   });
   await app.ready();
   return { app, cache };
@@ -158,6 +159,21 @@ describe('Unified Platform API – POST /platform/v1/:adapter/:method', () => {
         },
       },
     });
+  });
+
+  it('rejects raw machine credentials on admin-only adapters in secured mode', async () => {
+    const securedApp = Fastify({ logger: false });
+    await securedApp.register(async (scope) => {
+      scope.addHook('onRequest', async (request) => {
+        request.authContext = { type: 'machine', userId: 'mach-1', namespaceId: 'tenant-1', tier: 'free', permissions: ['*'] };
+      });
+      registerPlatformRoutes(scope, noopLogger, { authEnabled: true });
+    });
+    await securedApp.ready();
+    const response = await securedApp.inject({ method: 'POST', url: '/platform/v1/cache/get', payload: { args: ['secret'] } });
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error.code).toBe('KB_AUTH_FORBIDDEN');
+    await securedApp.close();
   });
 
   it('denies members direct access to machine storage adapters', async () => {
@@ -460,5 +476,45 @@ describe('Unified Platform API – POST /platform/v1/:adapter/:method', () => {
       error: { code: 'KB_RUNTIME_INPUT_INVALID', message: expect.any(String), hint: expect.any(String) },
     });
     expect(mockLLM.stream).not.toHaveBeenCalled();
+  });
+
+  it('commits budget reservation on mid-stream error after first chunk and includes systemPrompt/tools', async () => {
+    const commit = vi.fn(async () => {});
+    const release = vi.fn(async () => {});
+    const reserve = vi.fn(async () => ({
+      allowed: true as const,
+      reservation: { estimatedTokens: 100, estimatedMicroUsd: 100, commit, release },
+    }));
+    const budgetGuard: LlmBudgetGuard = { reserve };
+    const meteredApp = Fastify({ logger: false });
+    await meteredApp.register(async (scope) => {
+      scope.addHook('onRequest', async (request) => {
+        request.authContext = { type: 'user', userId: 'u-1', namespaceId: 'tenant-1', tier: 'free', permissions: ['*'] };
+      });
+      registerPlatformRoutes(scope as any, noopLogger, { authEnabled: true, budgetGuard });
+    });
+    await meteredApp.ready();
+
+    mockLLM.stream = vi.fn().mockReturnValueOnce((async function* () {
+      yield '12345678';
+      throw new Error('mid-stream boom');
+    })());
+
+    const res = await meteredApp.inject({
+      method: 'POST',
+      url: '/platform/v1/llm/stream',
+      payload: {
+        args: ['hi', { systemPrompt: 'a'.repeat(40), tools: [{ name: 't', description: 'b'.repeat(40) }] }],
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(reserve).toHaveBeenCalledTimes(1);
+    const reserveInput = (reserve.mock.calls[0] as unknown as [{ estimatedInputTokens: number }])[0];
+    expect(reserveInput.estimatedInputTokens).toBeGreaterThan(20);
+    expect(commit).toHaveBeenCalledWith(reserveInput.estimatedInputTokens + 2);
+    expect(release).not.toHaveBeenCalled();
+
+    await meteredApp.close();
   });
 });

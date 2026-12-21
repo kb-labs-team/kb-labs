@@ -1,10 +1,32 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { ICache } from '@kb-labs/core-platform';
 import type { HostDescriptor, HostRegistration, IHostStore } from '@kb-labs/gateway-contracts';
 
 export interface HostRegisterResult {
   descriptor: HostDescriptor;
   machineToken: string;
+}
+
+export interface HostEnrollmentRecord {
+  namespaceId: string;
+  createdBy: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface HostEnrollmentResult {
+  token: string;
+  namespaceId: string;
+  expiresAt: number;
+}
+
+const DEFAULT_ENROLLMENT_TTL_MS = 15 * 60 * 1000;
+const MAX_ENROLLMENT_TTL_MS = 24 * 60 * 60 * 1000;
+const HOST_TOKEN_PREFIX = 'kbl_host_';
+const ENROLLMENT_TOKEN_PREFIX = 'kbl_enroll_';
+
+function sha256Hex(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
 }
 
 /**
@@ -20,6 +42,7 @@ const DEFAULT_RECONNECT_GRACE_MS = 10_000;
 
 export class HostRegistry {
   private readonly graceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly enrollmentLocks = new Set<string>();
   private readonly reconnectGraceMs: number;
 
   constructor(
@@ -76,7 +99,7 @@ export class HostRegistry {
 
   async register(reg: HostRegistration): Promise<HostRegisterResult> {
     const hostId = `host_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
-    const machineToken = randomUUID();
+    const machineToken = `${HOST_TOKEN_PREFIX}${randomBytes(24).toString('base64url')}`;
     const now = Date.now();
 
     const descriptor: HostDescriptor = {
@@ -100,10 +123,67 @@ export class HostRegistry {
 
     // Write to cache (hot)
     await this.cache.set(this.hostKey(reg.namespaceId, hostId), descriptor);
-    await this.cache.set(this.tokenKey(machineToken), { hostId, namespaceId: reg.namespaceId });
+    await this.cache.set(this.tokenKey(machineToken), {
+      hostId,
+      namespaceId: reg.namespaceId,
+      kind: 'host-runner' as const,
+    });
     await this.addToIndex(reg.namespaceId, hostId);
 
     return { descriptor, machineToken };
+  }
+
+  async createEnrollmentToken(input: {
+    namespaceId: string;
+    createdBy: string;
+    ttlMs?: number;
+  }): Promise<HostEnrollmentResult> {
+    const now = Date.now();
+    const rawTtl = input.ttlMs ?? DEFAULT_ENROLLMENT_TTL_MS;
+    const effectiveTtlMs = Math.min(Math.max(1, rawTtl), MAX_ENROLLMENT_TTL_MS);
+    const expiresAt = now + effectiveTtlMs;
+    const token = `${ENROLLMENT_TOKEN_PREFIX}${randomBytes(24).toString('base64url')}`;
+    const record: HostEnrollmentRecord = {
+      namespaceId: input.namespaceId,
+      createdBy: input.createdBy,
+      createdAt: now,
+      expiresAt,
+    };
+    await this.cache.set(this.enrollmentKey(token), record, effectiveTtlMs);
+    return { token, namespaceId: input.namespaceId, expiresAt };
+  }
+
+  async consumeEnrollmentToken(
+    token: string,
+    expectedNamespaceId?: string,
+  ): Promise<HostEnrollmentRecord | null> {
+    if (!token.startsWith(ENROLLMENT_TOKEN_PREFIX)) {return null;}
+    const key = this.enrollmentKey(token);
+    if (this.enrollmentLocks.has(key)) {return null;}
+    this.enrollmentLocks.add(key);
+    try {
+      const record = await this.cache.get<HostEnrollmentRecord>(key);
+      if (!record || record.expiresAt <= Date.now()) {
+        if (record) {
+          await this.cache.delete(key);
+        }
+        return null;
+      }
+      if (expectedNamespaceId !== undefined && record.namespaceId !== expectedNamespaceId) {
+        return null;
+      }
+      const remainingTtlMs = Math.max(1000, record.expiresAt - Date.now());
+      if (typeof this.cache.setIfNotExists === 'function') {
+        const claimed = await this.cache.setIfNotExists(`${key}:used`, true, remainingTtlMs);
+        if (!claimed) {
+          return null;
+        }
+      }
+      await this.cache.delete(key);
+      return record;
+    } finally {
+      this.enrollmentLocks.delete(key);
+    }
   }
 
   async setOnline(hostId: string, namespaceId: string, connectionId: string): Promise<void> {
@@ -280,6 +360,10 @@ export class HostRegistry {
 
   private tokenKey(token: string): string {
     return `host:token:${token}`;
+  }
+
+  private enrollmentKey(token: string): string {
+    return `host:enrollment:${sha256Hex(token)}`;
   }
 
   private async getFromCache(hostId: string, namespaceId: string): Promise<HostDescriptor | null> {

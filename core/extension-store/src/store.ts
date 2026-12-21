@@ -156,6 +156,7 @@ export function createExtensionStore(options: ExtensionStoreOptions = {}): IExte
         version,
         kind,
         integrity: result.integrity,
+        ...(result.treeIntegrity ? { treeIntegrity: result.treeIntegrity } : {}),
         artifactSha256: result.artifactSha256,
         manifest,
         installedAt: now().toISOString(),

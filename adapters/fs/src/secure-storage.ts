@@ -95,26 +95,104 @@ export class SecureStorageAdapter implements IStorage {
    */
   // eslint-disable-next-line sonarjs/cognitive-complexity -- Security-critical permission check with denylist/allowlist logic
   private checkPath(
-    path: string,
+    rawPath: string,
     operation: "read" | "write" | "delete",
   ): void {
+    if (typeof rawPath !== "string") {
+      throw new StoragePermissionError(
+        operation,
+        String(rawPath),
+        "path must be a string",
+      );
+    }
+
     // Check operation-level permissions
     const operationAllowed = this.permissions[operation] !== false;
     if (!operationAllowed) {
       throw new StoragePermissionError(
         operation,
-        path,
+        rawPath,
         `${operation} operations are disabled`,
       );
     }
 
+    // Reject traversal, null-byte, backslash, and unauthorized absolute paths
+    // before consulting denylist or allowlist prefixes.
+    if (rawPath.includes("\0")) {
+      throw new StoragePermissionError(
+        operation,
+        rawPath,
+        "path must not contain null bytes",
+      );
+    }
+
+    if (rawPath.includes("\\")) {
+      throw new StoragePermissionError(
+        operation,
+        rawPath,
+        "path must not contain backslashes",
+      );
+    }
+
+    if (rawPath.startsWith("/")) {
+      const allowAbsolute =
+        this.permissions.allowlist?.some((prefix) => prefix.startsWith("/")) ??
+        false;
+      if (!allowAbsolute) {
+        throw new StoragePermissionError(
+          operation,
+          rawPath,
+          "absolute paths are forbidden",
+        );
+      }
+    }
+
+    const segments = rawPath.split("/");
+    if (
+      segments.some((segment) => segment === ".." || segment === ".")
+    ) {
+      throw new StoragePermissionError(
+        operation,
+        rawPath,
+        "path traversal segments are forbidden",
+      );
+    }
+
+    // Reject empty middle segments (e.g. "docs//secret")
+    if (
+      segments.length > 2 &&
+      segments.slice(1, -1).some((segment) => segment === "")
+    ) {
+      throw new StoragePermissionError(
+        operation,
+        rawPath,
+        "empty path segments are forbidden",
+      );
+    }
+    if (rawPath.includes("//")) {
+      throw new StoragePermissionError(
+        operation,
+        rawPath,
+        "empty path segments are forbidden",
+      );
+    }
+
+    const matchesPrefix = (candidateRaw: string, prefixRaw: string): boolean => {
+      const norm = prefixRaw.replace(/^\/+|\/+$/g, "");
+      if (!norm) {
+        return true;
+      }
+      const candidate = candidateRaw.replace(/^\/+|\/+$/g, "");
+      return candidate === norm || candidate.startsWith(`${norm}/`);
+    };
+
     // Check denylist first (takes precedence)
     if (this.permissions.denylist) {
       for (const denied of this.permissions.denylist) {
-        if (path.startsWith(denied)) {
+        if (matchesPrefix(rawPath, denied)) {
           throw new StoragePermissionError(
             operation,
-            path,
+            rawPath,
             `path matches denylist: ${denied}`,
           );
         }
@@ -125,7 +203,7 @@ export class SecureStorageAdapter implements IStorage {
     if (this.permissions.allowlist && this.permissions.allowlist.length > 0) {
       let allowed = false;
       for (const prefix of this.permissions.allowlist) {
-        if (path.startsWith(prefix)) {
+        if (matchesPrefix(rawPath, prefix)) {
           allowed = true;
           break;
         }
@@ -134,7 +212,7 @@ export class SecureStorageAdapter implements IStorage {
       if (!allowed) {
         throw new StoragePermissionError(
           operation,
-          path,
+          rawPath,
           `path not in allowlist: [${this.permissions.allowlist.join(", ")}]`,
         );
       }

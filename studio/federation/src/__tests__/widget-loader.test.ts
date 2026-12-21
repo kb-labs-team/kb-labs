@@ -1,5 +1,10 @@
-import { describe, it, expect } from 'vitest';
-import { PageLoadError } from '../widget-loader';
+import { describe, it, expect, afterEach } from 'vitest';
+import {
+  PageLoadError,
+  loadPageComponent,
+  loadPluginModule,
+  resolveEntryUrl,
+} from '../widget-loader';
 
 describe('PageLoadError', () => {
   it('stores remote name and exposed module', () => {
@@ -20,5 +25,71 @@ describe('PageLoadError', () => {
     const err = new PageLoadError('msg', 'p', './M');
     expect(err).toBeInstanceOf(Error);
     expect(err).toBeInstanceOf(PageLoadError);
+  });
+});
+
+describe('S-381.5 — federation remote validation and origin allowlist', () => {
+  const originalWindow = (globalThis as { window?: unknown }).window;
+
+  afterEach(() => {
+    if (originalWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = originalWindow;
+    }
+  });
+
+  // case: S-381.5
+  it('rejects invalid remoteName and exposedModule in loadPageComponent and loadPluginModule', async () => {
+    await expect(loadPageComponent('../bad', './Page')).rejects.toThrow(PageLoadError);
+    await expect(loadPageComponent('goodName', 'Page')).rejects.toThrow(PageLoadError);
+    await expect(loadPageComponent('goodName', './../Secret')).rejects.toThrow(PageLoadError);
+    await expect(loadPluginModule('../bad', './Page', '/plugins/a/remoteEntry.js')).rejects.toThrow(PageLoadError);
+    await expect(loadPluginModule('goodName', 'Page', '/plugins/a/remoteEntry.js')).rejects.toThrow(PageLoadError);
+    await expect(loadPluginModule('goodName', './a/../b', '/plugins/a/remoteEntry.js')).rejects.toThrow(PageLoadError);
+  });
+
+  // case: S-381.5
+  it('rejects protocol-relative URLs, non-http(s) schemes, relative paths, and untrusted origins', () => {
+    (globalThis as { window?: unknown }).window = {
+      location: { origin: 'https://studio.example.com' },
+      __KB_STUDIO_CONFIG__: {
+        KB_API_BASE_URL: 'https://api.example.com/api/v1',
+        KB_ALLOWED_REMOTE_ORIGINS: 'https://cdn.example.com, https://plugins.example.com',
+      },
+    };
+
+    expect(() => resolveEntryUrl('//evil.example.com/remoteEntry.js')).toThrow();
+    expect(() => resolveEntryUrl('javascript:alert(1)')).toThrow();
+    expect(() => resolveEntryUrl('data:text/javascript,alert(1)')).toThrow();
+    expect(() => resolveEntryUrl('ftp://api.example.com/remoteEntry.js')).toThrow();
+    expect(() => resolveEntryUrl('relative/remoteEntry.js')).toThrow();
+    expect(() => resolveEntryUrl('https://evil.example.com/remoteEntry.js')).toThrow(
+      'Untrusted remoteEntryUrl origin: https://evil.example.com',
+    );
+  });
+
+  // case: S-381.5
+  it('allows root-relative paths, same origin, API origin, and configured allowlist origins', () => {
+    (globalThis as { window?: unknown }).window = {
+      location: { origin: 'https://studio.example.com' },
+      __KB_STUDIO_CONFIG__: {
+        KB_API_BASE_URL: 'https://api.example.com/api/v1',
+        KB_ALLOWED_REMOTE_ORIGINS: 'https://cdn.example.com, https://plugins.example.com',
+      },
+    };
+
+    expect(resolveEntryUrl('/plugins/demo/remoteEntry.js?v=1')).toBe(
+      'https://api.example.com/plugins/demo/remoteEntry.js?v=1',
+    );
+    expect(resolveEntryUrl('https://studio.example.com/plugins/demo/remoteEntry.js')).toBe(
+      'https://studio.example.com/plugins/demo/remoteEntry.js',
+    );
+    expect(resolveEntryUrl('https://api.example.com/plugins/demo/remoteEntry.js')).toBe(
+      'https://api.example.com/plugins/demo/remoteEntry.js',
+    );
+    expect(resolveEntryUrl('https://cdn.example.com/plugins/demo/remoteEntry.js')).toBe(
+      'https://cdn.example.com/plugins/demo/remoteEntry.js',
+    );
   });
 });

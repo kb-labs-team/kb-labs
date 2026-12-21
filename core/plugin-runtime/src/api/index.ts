@@ -29,6 +29,7 @@ import type { IProcessExecutor, ProcessExecutionIdentity } from '@kb-labs/core-p
 
 import { createLifecycleAPI } from './lifecycle.js';
 import { createStateAPI } from './state.js';
+import type { ExecutionScope } from '../platform/execution-scope.js';
 import { createArtifactsAPI } from './artifacts.js';
 import { createShellAPI } from './shell.js';
 import { createEventsAPI, createNoopEventsAPI, type EventEmitterFn } from './events.js';
@@ -44,6 +45,7 @@ import { emitTargetExecutionAudit } from './target-audit.js';
 // Re-export individual APIs
 export { createLifecycleAPI, executeCleanup } from './lifecycle.js';
 export { createStateAPI } from './state.js';
+export type { CreateStateAPIOptions, ScopedStateAPI, StateScopeOptions } from './state.js';
 export { createArtifactsAPI } from './artifacts.js';
 export { createShellAPI } from './shell.js';
 export { createEventsAPI, createNoopEventsAPI } from './events.js';
@@ -62,6 +64,10 @@ export interface CreatePluginAPIOptions {
   pluginId: string;
   handlerId?: string;
   tenantId?: string;
+  projectId?: string;
+  userId?: string;
+  scope?: ExecutionScope;
+  alreadyScopedCache?: boolean;
   cwd: string;
   outdir: string;
   permissions: PermissionSpec;
@@ -126,6 +132,10 @@ export function createPluginAPI(options: CreatePluginAPIOptions): PluginAPI {
     pluginId,
     handlerId,
     tenantId,
+    projectId,
+    userId,
+    scope,
+    alreadyScopedCache,
     cwd,
     outdir,
     permissions,
@@ -148,7 +158,7 @@ export function createPluginAPI(options: CreatePluginAPIOptions): PluginAPI {
 
   return {
     lifecycle: createLifecycleAPI(cleanupStack),
-    state: createStateAPI({ pluginId, tenantId, cache }),
+    state: createStateAPI({ pluginId, tenantId, projectId, userId, scope, alreadyScopedCache, cache }),
     artifacts: createArtifactsAPI({ outdir }),
     shell: createShellAPI({ permissions, pluginId, cwd, processExecutor, processIdentity, signal }),
     events: eventEmitter

@@ -8,7 +8,7 @@ import { execa } from 'execa';
 import type { Tool, ToolContext } from '../../types.js';
 import { toolError } from '../shared/tool-error.js';
 import { SEARCH_CONFIG, ALL_SOURCE_EXTENSIONS, toRgIncludesArgs, toFindNamesArgs } from '../../config.js';
-import { normalizeOffsetLimit as _normalizeOffsetLimit, suggestDirectory } from '../../utils.js';
+import { normalizeOffsetLimit as _normalizeOffsetLimit, sanitizeToolEnv, suggestDirectory, validatePath } from '../../utils.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Output trimming
@@ -137,7 +137,17 @@ export function createGlobSearchTool(context: ToolContext): Tool {
       const { offset, limit } = normalizeOffsetLimit(input);
 
       try {
-        const fullPath = path.resolve(context.workingDir, directory);
+        const pathValidation = validatePath(context.workingDir, directory);
+        if (!pathValidation.valid) {
+          return toolError({
+            code: 'PATH_VALIDATION_FAILED',
+            message: pathValidation.error || 'Invalid directory path',
+            retryable: false,
+            hint: 'Use a directory inside working directory.',
+            details: { directory, workingDir: context.workingDir },
+          });
+        }
+        const fullPath = pathValidation.resolved;
 
         const dirError = validateDirectory(context.workingDir, directory);
         if (dirError) {
@@ -155,6 +165,7 @@ export function createGlobSearchTool(context: ToolContext): Tool {
 
         const result = await execa('find', args, {
           cwd: context.workingDir,
+          env: sanitizeToolEnv(),
           reject: false,
           timeout: SEARCH_TIMEOUT_MS,
         });
@@ -286,7 +297,17 @@ export function createGrepSearchTool(context: ToolContext): Tool {
       const { offset, limit } = normalizeOffsetLimit(input);
 
       try {
-        const fullPath = path.resolve(context.workingDir, directory);
+        const pathValidation = validatePath(context.workingDir, directory);
+        if (!pathValidation.valid) {
+          return toolError({
+            code: 'PATH_VALIDATION_FAILED',
+            message: pathValidation.error || 'Invalid directory path',
+            retryable: false,
+            hint: 'Use a directory inside working directory.',
+            details: { directory, workingDir: context.workingDir },
+          });
+        }
+        const fullPath = pathValidation.resolved;
 
         const dirError = validateDirectory(context.workingDir, directory);
         if (dirError) {
@@ -311,6 +332,7 @@ export function createGrepSearchTool(context: ToolContext): Tool {
         const runGrep = async (literal: boolean): Promise<{ stdout: string; exitCode: number; stderr: string }> => {
           const res = await execa('grep', buildArgs(literal), {
             cwd: context.workingDir,
+            env: sanitizeToolEnv(),
             reject: false,
             timeout: SEARCH_TIMEOUT_MS,
           });
@@ -464,7 +486,17 @@ export function createListFilesTool(context: ToolContext): Tool {
       const { offset, limit } = normalizeOffsetLimit(input);
 
       try {
-        const fullPath = path.resolve(context.workingDir, directory);
+        const pathValidation = validatePath(context.workingDir, directory);
+        if (!pathValidation.valid) {
+          return toolError({
+            code: 'PATH_VALIDATION_FAILED',
+            message: pathValidation.error || 'Invalid directory path',
+            retryable: false,
+            hint: 'Use a directory inside working directory.',
+            details: { directory, workingDir: context.workingDir },
+          });
+        }
+        const fullPath = pathValidation.resolved;
 
         if (recursive) {
           const args = [
@@ -478,6 +510,7 @@ export function createListFilesTool(context: ToolContext): Tool {
 
           const result = await execa('find', args, {
             cwd: context.workingDir,
+            env: sanitizeToolEnv(),
             reject: false,
             timeout: SEARCH_TIMEOUT_MS,
           });
@@ -573,7 +606,17 @@ export function createFindDefinitionTool(context: ToolContext): Tool {
       const filePattern = input.filePattern as string | undefined;
 
       try {
-        const fullPath = path.resolve(context.workingDir, directory);
+        const pathValidation = validatePath(context.workingDir, directory);
+        if (!pathValidation.valid) {
+          return toolError({
+            code: 'PATH_VALIDATION_FAILED',
+            message: pathValidation.error || 'Invalid directory path',
+            retryable: false,
+            hint: 'Use a directory inside working directory.',
+            details: { directory, workingDir: context.workingDir },
+          });
+        }
+        const fullPath = pathValidation.resolved;
 
         const dirError = validateDirectory(context.workingDir, directory);
         if (dirError) {
@@ -633,6 +676,7 @@ export function createFindDefinitionTool(context: ToolContext): Tool {
 
         const result = await execa('grep', args, {
           cwd: context.workingDir,
+          env: sanitizeToolEnv(),
           reject: false,
           timeout: SEARCH_TIMEOUT_MS,
         });
@@ -706,13 +750,14 @@ export function createProjectStructureTool(context: ToolContext): Tool {
       const targetPath = (input.targetPath as string) || '.';
 
       // Resolve and validate target path
-      const resolvedPath = path.resolve(context.workingDir, targetPath);
-      if (!resolvedPath.startsWith(context.workingDir)) {
+      const pathValidation = validatePath(context.workingDir, targetPath);
+      if (!pathValidation.valid) {
         return {
           success: false,
-          error: 'Cannot access paths outside project directory.',
+          error: pathValidation.error || 'Cannot access paths outside project directory.',
         };
       }
+      const resolvedPath = pathValidation.resolved;
 
       if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isDirectory()) {
         return {
@@ -823,7 +868,17 @@ export function createCodeStatsTool(context: ToolContext): Tool {
       const { offset, limit } = normalizeOffsetLimit(input);
 
       try {
-        const fullPath = path.resolve(context.workingDir, directory);
+        const pathValidation = validatePath(context.workingDir, directory);
+        if (!pathValidation.valid) {
+          return toolError({
+            code: 'PATH_VALIDATION_FAILED',
+            message: pathValidation.error || 'Invalid directory path',
+            retryable: false,
+            hint: 'Use a directory inside working directory.',
+            details: { directory, workingDir: context.workingDir },
+          });
+        }
+        const fullPath = pathValidation.resolved;
 
         const dirError = validateDirectory(context.workingDir, directory);
         if (dirError) {
@@ -861,6 +916,7 @@ export function createCodeStatsTool(context: ToolContext): Tool {
 
         const findResult = await execa('find', findArgs, {
           cwd: context.workingDir,
+          env: sanitizeToolEnv(),
           reject: false,
           timeout: SEARCH_TIMEOUT_MS,
         });
@@ -886,6 +942,7 @@ export function createCodeStatsTool(context: ToolContext): Tool {
         if (filePaths.length > 0) {
           const wcResult = await execa('wc', ['-l', ...filePaths], {
             cwd: context.workingDir,
+            env: sanitizeToolEnv(),
             reject: false,
           });
           // wc -l outputs a total line at the end when given multiple files

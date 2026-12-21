@@ -84,6 +84,8 @@ describe('WorkflowHostService', () => {
       handler: 'mind:rag-query',
       input: { text: 'hello' },
       priority: 'high',
+      tenantId: 'tenant_1',
+      activityTenantId: 'tenant_1',
     });
   });
 
@@ -99,6 +101,7 @@ describe('WorkflowHostService', () => {
     const run: WorkflowRun = {
       id: 'run-1',
       name: 'job-mind:rag-query',
+      tenantId: 'tenant_1',
       metadata: { workflowId: 'job-mind:rag-query' },
       version: '1.0.0',
       status: 'success',
@@ -157,7 +160,7 @@ describe('WorkflowHostService', () => {
 
   it('rejects a run without workflowId when listing user-visible jobs', async () => {
     const service = createService({
-      engine: { getAllRuns: vi.fn(async () => [{ id: 'run-without-workflow-id', name: 'demo' }]) },
+      engine: { getAllRuns: vi.fn(async () => [{ id: 'run-without-workflow-id', name: 'demo', tenantId: 'tenant_1' }]) },
     });
 
     await expect(service.listJobs('tenant_1', {})).rejects.toMatchObject({

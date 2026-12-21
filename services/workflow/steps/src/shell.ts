@@ -238,18 +238,96 @@ const OUTPUT_MARKER = '::kb-output::';
  * The base64 string is decoded and JSON-parsed by the runtime.
  */
 const OUTPUT_MARKER_B64 = '::kb-output:base64::';
+const MAX_OUTPUT_MARKER_BYTES = 1024 * 1024;
+const FORBIDDEN_OUTPUT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const BLOCKED_SHELL_ENV_KEYS = new Set([
+  'NODE_OPTIONS',
+  'NODE_REPL_EXTERNAL_MODULE',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'DYLD_INSERT_LIBRARIES',
+  'DYLD_LIBRARY_PATH',
+  'DYLD_FRAMEWORK_PATH',
+  'BASH_ENV',
+  'ENV',
+  'PROMPT_COMMAND',
+  'SHELLOPTS',
+  'BASHOPTS',
+  'PS4',
+  'IFS',
+  'CDPATH',
+  'GIT_SSH_COMMAND',
+  'GIT_SSH',
+  'GIT_ASKPASS',
+  'GIT_EXEC_PATH',
+  'GIT_EXTERNAL_DIFF',
+  'LESSOPEN',
+  'LESSCLOSE',
+]);
+const PLATFORM_MASTER_SECRET_ENV_PATTERN =
+  /^(GATEWAY_INTERNAL_SECRET|KB_INTERNAL_SECRET|GATEWAY_JWT_SECRET|KB_AUTH_SECRET|KB_STATE_DAEMON_SECRET|KB_HOST_CONTROL_TOKEN|KB_REGISTRY_SIGNING_KEY|KB_PLATFORM_SOCKET_TOKEN|SOPS_AGE_KEY.*|.*_INTERNAL_SECRET)$/i;
+
+function isBlockedShellEnvKey(key: string): boolean {
+  return BLOCKED_SHELL_ENV_KEYS.has(key.toUpperCase()) || PLATFORM_MASTER_SECRET_ENV_PATTERN.test(key);
+}
+
+function stripDangerousObjectKeys(value: unknown, depth = 0): unknown {
+  if (depth > 16 || value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => stripDangerousObjectKeys(item, depth + 1));
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (FORBIDDEN_OUTPUT_KEYS.has(key)) {
+      continue;
+    }
+    Object.defineProperty(clean, key, {
+      value: stripDangerousObjectKeys(entry, depth + 1),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return clean;
+}
+
+function assignSafeOutputFields(
+  target: Record<string, unknown>,
+  source: Record<string, unknown>,
+): void {
+  for (const [key, value] of Object.entries(source)) {
+    if (FORBIDDEN_OUTPUT_KEYS.has(key)) {
+      continue;
+    }
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+}
 
 /**
  * Parse a single ::kb-output:: or ::kb-output:base64:: marker line into key-value pairs.
  *
- * Returns the parsed object, or null if the line is not a recognized marker.
- * Throws a descriptive error if the marker payload is malformed so callers can warn.
+ * Only line-anchored markers (at column 0, after stripping trailing CR) are accepted
+ * so arbitrary log lines containing marker substrings cannot spoof structured outputs.
  */
 export function parseOutputMarkerLine(line: string): Record<string, unknown> | null {
+  const cleanLine = line.endsWith('\r') ? line.slice(0, -1) : line;
+  if (!cleanLine.startsWith(OUTPUT_MARKER_B64) && !cleanLine.startsWith(OUTPUT_MARKER)) {
+    return null;
+  }
+  if (cleanLine.length > MAX_OUTPUT_MARKER_BYTES) {
+    throw new Error(`::kb-output:: marker exceeds ${MAX_OUTPUT_MARKER_BYTES} bytes`);
+  }
+
   // Base64-encoded variant — JSON-safe for any payload
-  const b64Idx = line.indexOf(OUTPUT_MARKER_B64);
-  if (b64Idx !== -1) {
-    const raw = line.slice(b64Idx + OUTPUT_MARKER_B64.length).trim();
+  if (cleanLine.startsWith(OUTPUT_MARKER_B64)) {
+    const raw = cleanLine.slice(OUTPUT_MARKER_B64.length).trim();
     let decoded: string;
     try {
       decoded = Buffer.from(raw, 'base64').toString('utf8');
@@ -264,29 +342,24 @@ export function parseOutputMarkerLine(line: string): Record<string, unknown> | n
       throw new Error(`::kb-output:base64:: malformed JSON payload after decode: ${detail}`);
     }
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
+      return stripDangerousObjectKeys(parsed) as Record<string, unknown>;
     }
     throw new Error(`::kb-output:base64:: JSON must be an object, got ${Array.isArray(parsed) ? 'array' : typeof parsed}`);
   }
 
   // Plain-JSON variant — only safe for simple scalar values
-  const idx = line.indexOf(OUTPUT_MARKER);
-  if (idx !== -1) {
-    const raw = line.slice(idx + OUTPUT_MARKER.length);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      throw new Error(`::kb-output:: malformed JSON payload: ${detail}`);
-    }
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-    throw new Error(`::kb-output:: JSON must be an object, got ${Array.isArray(parsed) ? 'array' : typeof parsed}`);
+  const raw = cleanLine.slice(OUTPUT_MARKER.length);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`::kb-output:: malformed JSON payload: ${detail}`);
   }
-
-  return null;
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    return stripDangerousObjectKeys(parsed) as Record<string, unknown>;
+  }
+  throw new Error(`::kb-output:: JSON must be an object, got ${Array.isArray(parsed) ? 'array' : typeof parsed}`);
 }
 
 /**
@@ -299,22 +372,25 @@ export function parseOutputMarkerLine(line: string): Record<string, unknown> | n
  *
  * Malformed markers emit a warning instead of silently dropping the output.
  * Logs and other stdout content are ignored for output purposes.
+ * Reserved ShellOutput status fields (stdout, stderr, exitCode, ok) are never
+ * overwritten by command stdout.
  */
 export function mergeJsonOutputs(output: ShellOutput, warn?: (msg: string) => void): Record<string, unknown> {
   const base: Record<string, unknown> = { ...output };
   const trimmed = output.stdout.trim();
   if (!trimmed) {return base;}
 
-  // Priority 1 + 2: Look for ::kb-output:: or ::kb-output:base64:: marker lines
+  // Priority 1 + 2: Look for line-anchored ::kb-output:: or ::kb-output:base64:: marker lines
   const lines = output.stdout.split('\n');
   let foundMarker = false;
   for (const line of lines) {
-    if (!line.includes('::kb-output')) {continue;}
+    const cleanLine = line.endsWith('\r') ? line.slice(0, -1) : line;
+    if (!cleanLine.startsWith('::kb-output')) {continue;}
     foundMarker = true;
     try {
-      const parsed = parseOutputMarkerLine(line);
+      const parsed = parseOutputMarkerLine(cleanLine);
       if (parsed) {
-        Object.assign(base, parsed);
+        assignSafeOutputFields(base, parsed);
       }
     } catch (err) {
       // Malformed marker — warn instead of silently dropping
@@ -323,18 +399,28 @@ export function mergeJsonOutputs(output: ShellOutput, warn?: (msg: string) => vo
     }
   }
 
-  if (foundMarker) {return base;}
+  if (foundMarker) {
+    base.stdout = output.stdout;
+    base.stderr = output.stderr;
+    base.exitCode = output.exitCode;
+    base.ok = output.ok;
+    return base;
+  }
 
   // Priority 3: Fallback — entire stdout as JSON (backward compat)
   try {
     const parsed: unknown = JSON.parse(trimmed);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      Object.assign(base, parsed as Record<string, unknown>);
+      assignSafeOutputFields(base, stripDangerousObjectKeys(parsed) as Record<string, unknown>);
     }
   } catch {
     // Not JSON — return as-is
   }
 
+  base.stdout = output.stdout;
+  base.stderr = output.stderr;
+  base.exitCode = output.exitCode;
+  base.ok = output.ok;
   return base;
 }
 
@@ -367,10 +453,15 @@ async function shellHandler(
   // Get working directory from context (workflow workspace)
   const cwd = ctx.cwd;
 
-  // Merge environment variables
-  const mergedEnv = {
-    ...env,
-  };
+  // Strip dangerous loader/shell-injection env vars and platform master secrets
+  const mergedEnv: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (isBlockedShellEnvKey(key)) {
+      ctx.platform.logger.warn('Blocked unsafe environment variable in builtin:shell', { key });
+      continue;
+    }
+    mergedEnv[key] = value;
+  }
 
   ctx.platform.logger.info('Executing shell command', {
     command: command.slice(0, 200),

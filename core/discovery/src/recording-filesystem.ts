@@ -34,7 +34,7 @@ function uniqueObservations(observations: readonly FilesystemObservation[]): Fil
 function record(filePath: string, kind: FilesystemObservation['kind'], value: string | Buffer): void {
   let session = sessions.getStore();
   if (!session) {return;}
-  const locator = ['stat:', 'directory:', 'glob:', 'read:', 'access:', 'exists:', 'realpath:'].some((prefix) => filePath.startsWith(prefix));
+  const locator = ['stat:', 'lstat:', 'readlink:', 'directory:', 'glob:', 'read:', 'access:', 'exists:', 'realpath:'].some((prefix) => filePath.startsWith(prefix));
   const absolute = locator ? filePath : path.resolve(filePath);
   const observation = { path: absolute, kind, digest: digest(value) };
   while (session) {
@@ -103,6 +103,30 @@ export async function stat(filePath: string): Promise<Awaited<ReturnType<typeof 
   } catch (error) {
     if (missing(error)) {record(`stat:${path.resolve(filePath)}`, 'absent', '');}
     else {record(`stat:${path.resolve(filePath)}`, 'present', failure(error));}
+    throw error;
+  }
+}
+
+export async function lstat(filePath: string): Promise<Awaited<ReturnType<typeof nativeFs.lstat>>> {
+  try {
+    const value = await nativeFs.lstat(filePath);
+    record(`lstat:${path.resolve(filePath)}`, 'present', JSON.stringify({ size: value.size, mode: value.mode, mtimeMs: value.mtimeMs, file: value.isFile(), directory: value.isDirectory(), symlink: value.isSymbolicLink() }));
+    return value;
+  } catch (error) {
+    if (missing(error)) {record(`lstat:${path.resolve(filePath)}`, 'absent', '');}
+    else {record(`lstat:${path.resolve(filePath)}`, 'present', failure(error));}
+    throw error;
+  }
+}
+
+export async function readlink(filePath: string): Promise<string> {
+  try {
+    const target = await nativeFs.readlink(filePath);
+    record(`readlink:${path.resolve(filePath)}`, 'present', target);
+    return target;
+  } catch (error) {
+    if (missing(error)) {record(`readlink:${path.resolve(filePath)}`, 'absent', '');}
+    else {record(`readlink:${path.resolve(filePath)}`, 'present', failure(error));}
     throw error;
   }
 }
@@ -210,6 +234,10 @@ export async function replayFilesystemObservationSet(observations: readonly File
         }
         if (observation.path.startsWith('stat:')) {
           try { await stat(observation.path.slice('stat:'.length)); } catch { /* the facade records the current stat failure */ }
+        } else if (observation.path.startsWith('lstat:')) {
+          try { await lstat(observation.path.slice('lstat:'.length)); } catch { /* the facade records the current lstat failure */ }
+        } else if (observation.path.startsWith('readlink:')) {
+          try { await readlink(observation.path.slice('readlink:'.length)); } catch { /* the facade records the current readlink failure */ }
         } else {
           await exists(observation.path);
         }
@@ -248,6 +276,8 @@ export function filesystemObservationsEqual(
 export const fs = {
   access,
   stat,
+  lstat,
+  readlink,
   listDirectory,
   readFile,
   realpath,

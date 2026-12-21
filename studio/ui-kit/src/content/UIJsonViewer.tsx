@@ -108,51 +108,71 @@ export function UIJsonViewer({
     marginRight: token.marginSM,
   };
 
-  // Syntax highlighting
-  const highlightedJson = highlightJson(jsonString, token);
-
   return (
     <UIBox className={className} style={style}>
       <pre style={codeStyle}>
-        {showLineNumbers ? (
-          lines.map((line, index) => (
-            <div key={index}>
-              <span style={lineNumberStyle}>{index + 1}</span>
-              <span dangerouslySetInnerHTML={{ __html: highlightJson(line, token) }} />
-            </div>
-          ))
-        ) : (
-          <span
-            dangerouslySetInnerHTML={{ __html: highlightedJson }}
-          />
-        )}
+        {showLineNumbers
+          ? lines.map((line, index) => (
+              <div key={index}>
+                <span style={lineNumberStyle}>{index + 1}</span>
+                <span>{renderJsonLineTokens(line, token)}</span>
+              </div>
+            ))
+          : lines.map((line, index) => (
+              <React.Fragment key={index}>
+                {index > 0 ? '\n' : null}
+                {renderJsonLineTokens(line, token)}
+              </React.Fragment>
+            ))}
       </pre>
     </UIBox>
   );
 }
 
+type JsonViewerTokenPalette = ReturnType<typeof useToken>['token'];
+
+const JSON_TOKEN_PATTERN =
+  /"(?:\\.|[^"\\])*"(?=\s*:)|"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\b(?:true|false|null)\b/g;
+
 /**
- * Basic JSON syntax highlighting
+ * Pure React JSON syntax highlighter — never uses dangerouslySetInnerHTML.
  */
-function highlightJson(json: string, token: any): string {
-  // JSON values can contain arbitrary user text. Escape HTML before adding
-  // highlighting spans so the viewer never turns data into markup.
-  json = json.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function renderJsonLineTokens(line: string, token: JsonViewerTokenPalette): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  JSON_TOKEN_PATTERN.lastIndex = 0;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
 
-  // String values
-  json = json.replace(/"([^"]+)":/g, `<span style="color: ${token.colorPrimary}">"$1"</span>:`);
+  while ((match = JSON_TOKEN_PATTERN.exec(line)) !== null) {
+    const start = match.index;
+    const text = match[0];
+    if (start > lastIndex) {
+      nodes.push(line.slice(lastIndex, start));
+    }
 
-  // String literals
-  json = json.replace(/: "([^"]*)"/g, `: <span style="color: ${token.colorSuccess}">"$1"</span>`);
+    let color: string;
+    if (text.startsWith('"')) {
+      const rest = line.slice(start + text.length);
+      color = /^\s*:/.test(rest) ? token.colorPrimary : token.colorSuccess;
+    } else if (text === 'true' || text === 'false') {
+      color = token.colorInfo;
+    } else if (text === 'null') {
+      color = token.colorTextSecondary;
+    } else {
+      color = token.colorWarning;
+    }
 
-  // Numbers
-  json = json.replace(/: (\d+)/g, `: <span style="color: ${token.colorWarning}">$1</span>`);
+    nodes.push(
+      <span key={`${start}-${text.length}`} style={{ color }}>
+        {text}
+      </span>,
+    );
+    lastIndex = start + text.length;
+  }
 
-  // Booleans
-  json = json.replace(/: (true|false)/g, `: <span style="color: ${token.colorInfo}">$1</span>`);
+  if (lastIndex < line.length) {
+    nodes.push(line.slice(lastIndex));
+  }
 
-  // Null
-  json = json.replace(/: (null)/g, `: <span style="color: ${token.colorTextSecondary}">$1</span>`);
-
-  return json;
+  return nodes;
 }

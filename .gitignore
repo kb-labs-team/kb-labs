@@ -101,6 +101,7 @@ deploy/docker/
 *.sqlite-wal
 *.sqlite-shm
 *.db
+:memory:
 .kb/analytics/
 .kb/database/
 .kb/commit/

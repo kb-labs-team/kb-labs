@@ -8,7 +8,7 @@ import { validSessionId } from './session-organization-handler.js';
 async function load(ctx: PluginContextV3, input: RestInput) {
   const params = input.params as Record<string, unknown> | undefined;
   const sessionId = validSessionId(params?.sessionId);
-  const manager = new SessionManager(ctx.cwd);
+  const manager = new SessionManager(ctx.cwd, ctx.tenantId);
   if (!await manager.loadSession(sessionId)) { throw new Error('Session not found'); }
   const events = await manager.getSessionEvents(sessionId);
   const controls = await SessionControls.read(ctx.cwd, sessionId);

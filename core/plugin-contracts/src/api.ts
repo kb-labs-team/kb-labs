@@ -59,9 +59,10 @@ export interface StateAPI {
    * Get value from state
    *
    * @param key State key
+   * @param opts Optional state scope (`project` or `user`)
    * @returns State value or undefined
    */
-  get<T = unknown>(key: string): Promise<T | undefined>;
+  get<T = unknown>(key: string, opts?: { scope?: 'project' | 'user' }): Promise<T | undefined>;
 
   /**
    * Set value in state
@@ -69,37 +70,46 @@ export interface StateAPI {
    * @param key State key
    * @param value Value to store
    * @param ttlMs Time to live in milliseconds (optional)
+   * @param opts Optional state scope (`project` or `user`)
    */
-  set<T = unknown>(key: string, value: T, ttlMs?: number): Promise<void>;
+  set<T = unknown>(key: string, value: T, ttlMs?: number, opts?: { scope?: 'project' | 'user' }): Promise<void>;
 
   /**
    * Delete value from state
    *
    * @param key State key
+   * @param opts Optional state scope (`project` or `user`)
    */
-  delete(key: string): Promise<void>;
+  delete(key: string, opts?: { scope?: 'project' | 'user' }): Promise<void>;
 
   /**
    * Check if key exists in state
    *
    * @param key State key
+   * @param opts Optional state scope (`project` or `user`)
    */
-  has(key: string): Promise<boolean>;
+  has(key: string, opts?: { scope?: 'project' | 'user' }): Promise<boolean>;
 
   /**
    * Get multiple values
    *
    * @param keys State keys
+   * @param opts Optional state scope (`project` or `user`)
    */
-  getMany<T = unknown>(keys: string[]): Promise<Map<string, T>>;
+  getMany<T = unknown>(keys: string[], opts?: { scope?: 'project' | 'user' }): Promise<Map<string, T>>;
 
   /**
    * Set multiple values
    *
    * @param entries Key-value pairs
    * @param ttlMs Time to live in milliseconds (optional)
+   * @param opts Optional state scope (`project` or `user`)
    */
-  setMany<T = unknown>(entries: Map<string, T> | Record<string, T>, ttlMs?: number): Promise<void>;
+  setMany<T = unknown>(
+    entries: Map<string, T> | Record<string, T>,
+    ttlMs?: number,
+    opts?: { scope?: 'project' | 'user' },
+  ): Promise<void>;
 }
 
 // ============================================================================

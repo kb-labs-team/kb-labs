@@ -8,21 +8,40 @@
 import type { FastifyInstance } from 'fastify';
 import { platform } from '@kb-labs/core-runtime';
 import type { ILogger } from '@kb-labs/core-platform';
+import type { PlatformAppsStore } from '@kb-labs/gateway-auth';
 import { sendAuthError } from '../auth/error-response.js';
 import {
   TelemetryIngestRequestSchema,
   type TelemetryIngestResponse,
 } from '@kb-labs/gateway-contracts';
 
+export interface TelemetryRouteOptions {
+  platformApps?: PlatformAppsStore;
+}
+
 /**
  * Register telemetry ingestion routes on the given Fastify scope.
  * The scope is expected to have the auth middleware already applied.
  */
-export function registerTelemetryRoutes(app: FastifyInstance, logger: ILogger): void {
+export function registerTelemetryRoutes(
+  app: FastifyInstance,
+  logger: ILogger,
+  options?: TelemetryRouteOptions,
+): void {
   app.post('/telemetry/v1/ingest', { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ['Telemetry'], summary: 'Ingest telemetry events', querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { events: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object', properties: { source: { type: 'string', minLength: 1, maxLength: 128 }, type: { type: 'string', minLength: 1, maxLength: 256 }, timestamp: { type: 'string', format: 'date-time' }, payload: { type: 'object', additionalProperties: {} }, tags: { type: 'object', additionalProperties: { type: 'string' } } }, required: ['source', 'type'], additionalProperties: false } } }, required: ['events'], additionalProperties: false }, response: { 200: { type: 'object', properties: { accepted: { type: 'integer' }, rejected: { type: 'integer' }, errors: { type: 'array', items: { type: 'object', properties: { index: { type: 'integer' }, message: { type: 'string' } }, required: ['index', 'message'] } } }, required: ['accepted', 'rejected'] }, 422: { type: 'object', properties: { accepted: { type: 'integer' }, rejected: { type: 'integer' }, errors: { type: 'array', items: { type: 'object', properties: { index: { type: 'integer' }, message: { type: 'string' } }, required: ['index', 'message'] } } }, required: ['accepted', 'rejected'] }, 400: { type: 'object' }, 401: { type: 'object' }, 503: { type: 'object' } } } }, async (request, reply) => {
     const auth = request.authContext;
     if (!auth) {
       return sendAuthError(reply, 401);
+    }
+    if (auth.source === 'platform-app') {
+      const appId = auth.appId ?? auth.userId;
+      const appRecord = await options?.platformApps?.findActiveById(appId, auth.namespaceId);
+      if (!appRecord) {
+        return sendAuthError(reply, 401, undefined, 'Platform app credential is invalid or revoked.');
+      }
+      if (!appRecord.manifestPermissions?.platform?.analytics) {
+        return sendAuthError(reply, 403, 'platform.analytics', 'Platform app does not have analytics permission.');
+      }
     }
 
     const parsed = TelemetryIngestRequestSchema.safeParse(request.body);
@@ -49,14 +68,14 @@ export function registerTelemetryRoutes(app: FastifyInstance, logger: ILogger): 
       const event = events[i]!;
       try {
         await analytics.track(event.type, {
-          // Source attribution — who sent this event
-          _source: event.source,
-          _tenantId: auth.namespaceId,
-          _ts: event.timestamp ?? new Date().toISOString(),
           // Tags as flat properties for indexing
           ...event.tags,
           // Free-form payload
           ...event.payload,
+          // Authenticated source attribution always overrides caller-supplied keys
+          _source: event.source,
+          _tenantId: auth.namespaceId,
+          _ts: event.timestamp ?? new Date().toISOString(),
         });
         accepted++;
       } catch (err) {

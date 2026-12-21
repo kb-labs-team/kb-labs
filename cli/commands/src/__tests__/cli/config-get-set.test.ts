@@ -10,7 +10,7 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createHash } from 'node:crypto';
+import { computePackageIntegrity } from '@kb-labs/core-discovery';
 import { noopUI, noopTraceContext } from '@kb-labs/plugin-contracts';
 import type { PluginContextV3 } from '@kb-labs/plugin-contracts';
 
@@ -107,7 +107,7 @@ async function writeCommitSettingsManifest(): Promise<void> {
       },
     },
   }));
-  const integrity = `sha256-${createHash('sha256').update(packageJson).digest('base64')}`;
+  const integrity = await computePackageIntegrity(pluginRoot);
   await write(platformRoot, '.kb/marketplace.lock', JSON.stringify({
     schema: 'kb.marketplace/3',
     plugins: {

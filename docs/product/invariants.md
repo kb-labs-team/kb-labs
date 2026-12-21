@@ -187,3 +187,31 @@ in `Owner`.
 **Owner:** [services/workflow](../../services/workflow), [core/plugin-contracts](../../core/plugin-contracts), and [core/plugin-runtime](../../core/plugin-runtime)
 
 **Status:** partial
+
+## INV-14 — Platform owns capability scoping and principal isolation
+
+**Rule:** Plugins and Platform Apps never construct or strip namespace prefixes; the platform enforces `ExecutionScope` (`tenantId`/`projectId`/`userId`/`principalId`) and the four principal boundaries across Gateway, daemons, and adapter wrappers.
+
+**Why:** Relying on callers for namespace isolation causes cross-tenant/cross-project bleed and confused-deputy escalation under a white-box threat model.
+
+**Enforcement:** Cooperative governance pipeline in [pipeline.ts](../../core/plugin-runtime/src/platform/pipeline.ts#L157) and Gateway deny-by-default auth middleware in [middleware.ts](../../services/gateway/app/src/auth/middleware.ts#L17); architecture recorded in [ADR-0061](../adr/0061-platform-trust-boundaries-and-capability-scoping.md).
+
+**Gap:** `ExecutionScope` is not yet wired transparently across `cache`, `storage`, `kvStore`, `documentDatabase`, `vectorStore`, and `eventBus`, and `Platform App` (`kbl_app_*`) registration plus `/hosts/register` enrollment remain planned for Waves 3–4.
+
+**Owner:** [core/plugin-runtime/src/platform/pipeline.ts](../../core/plugin-runtime/src/platform/pipeline.ts)
+
+**Status:** partial
+
+## INV-15 — Package installation honors release-age and provenance policy
+
+**Rule:** Every package installation path (workspace, `kb-create`, and `extension-store`) enforces the canonical 7-day release-age cooldown, strict dependency build allowlists, exotic subdependency blocking, and integrity/signature verification.
+
+**Why:** Supply-chain drift between workspace installs and runtime installers exposes users to 0-day malicious npm releases and tampered packages.
+
+**Enforcement:** Monorepo policy in [pnpm-workspace.yaml](../../pnpm-workspace.yaml#L24) and cooldown audit tooling in [dependency-cooldown.mjs](../../scripts/ci/dependency-cooldown.mjs).
+
+**Gap:** `tools/kb-create/v2/artifacts/pnpm.go` and `extension-store` do not yet generate/enforce the same `minimumReleaseAge: 10080`, `minimumReleaseAgeStrict: true`, `trustPolicy: no-downgrade`, and CVE `overrides` policy as the monorepo.
+
+**Owner:** [tools/kb-create/v2/artifacts/pnpm.go](../../tools/kb-create/v2/artifacts/pnpm.go)
+
+**Status:** partial

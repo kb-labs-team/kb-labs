@@ -10,19 +10,29 @@ export interface ContainerExecutionInputs {
 }
 
 function staticMountPrefix(pattern: string): string {
+  if (typeof pattern !== 'string' || pattern.length === 0 || pattern.includes('\0')) {
+    throw new Error(`Disallowed container mount pattern: ${String(pattern)}`);
+  }
   const normalized = pattern.replaceAll('\\', '/');
   const segments = normalized.split('/');
   const globSegment = segments.findIndex((segment) => segment.includes('*') || segment.includes('?'));
-  if (globSegment < 0) {
-    return pattern;
+  const prefixSegments = globSegment < 0 ? segments : segments.slice(0, globSegment);
+  const rawPrefix = prefixSegments.join('/');
+  const candidate = rawPrefix.length === 0
+    ? (normalized.startsWith('/') ? '/' : '.')
+    : path.posix.normalize(rawPrefix);
+
+  if (candidate.startsWith('/')) {
+    if (candidate !== '/workspace' && !candidate.startsWith('/workspace/')) {
+      throw new Error(`Disallowed container mount outside /workspace: ${pattern}`);
+    }
+    return candidate;
   }
 
-  const prefixSegments = segments.slice(0, globSegment);
-  const prefix = prefixSegments.join('/');
-  if (prefix.length === 0) {
-    return normalized.startsWith('/') ? '/' : '.';
+  if (candidate === '..' || candidate.startsWith('../') || candidate.split('/').includes('..')) {
+    throw new Error(`Disallowed container mount traversal: ${pattern}`);
   }
-  return path.normalize(prefix);
+  return candidate;
 }
 
 export function assertContainerNetworkPermissionsSupported(permissions: PermissionSpec): void {

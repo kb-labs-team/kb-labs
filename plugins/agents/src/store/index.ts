@@ -26,6 +26,21 @@ async function readJsonLines<T>(filePath: string): Promise<T[]> {
   }
 }
 
+function assertSafeArtifactSegment(value: string, label: string): string {
+  if (
+    !value ||
+    value.length > 128 ||
+    value === '.' ||
+    value === '..' ||
+    value.includes('/') ||
+    value.includes('\\') ||
+    value.includes('\0')
+  ) {
+    throw new Error(`Invalid agent session artifact ${label}`);
+  }
+  return value;
+}
+
 export class SessionArtifactStore {
   constructor(private readonly workingDir: string) {}
 
@@ -34,16 +49,32 @@ export class SessionArtifactStore {
   }
 
   getSessionDir(sessionId: string): string {
-    return path.join(this.getSessionsRoot(), sessionId);
+    const safeSessionId = assertSafeArtifactSegment(sessionId, 'sessionId');
+    const root = path.resolve(this.getSessionsRoot());
+    const resolved = path.resolve(root, safeSessionId);
+    if (!resolved.startsWith(`${root}${path.sep}`)) {
+      throw new Error('Agent session directory escapes sessions root');
+    }
+    return resolved;
   }
 
   getArtifactPath(sessionId: string, name: string): string {
-    return path.join(this.getSessionDir(sessionId), name);
+    const safeName = assertSafeArtifactSegment(name, 'name');
+    const sessionDir = this.getSessionDir(sessionId);
+    const resolved = path.resolve(sessionDir, safeName);
+    if (!resolved.startsWith(`${sessionDir}${path.sep}`)) {
+      throw new Error('Agent session artifact path escapes session directory');
+    }
+    return resolved;
   }
 
   async ensureSessionArtifacts(sessionId: string): Promise<void> {
     const dir = this.getSessionDir(sessionId);
     await fs.mkdir(dir, { recursive: true });
+    const dirInfo = await fs.lstat(dir);
+    if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) {
+      throw new Error('Agent session directory must not be a symbolic link');
+    }
     const emptyJsonFiles = [
       'memory.json',
       'memory-rollup.json',

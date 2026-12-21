@@ -44,6 +44,8 @@ jobs:
       PLATFORM_PATH: /home/deploy/kb-platform
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
 
       # ── Build kb-deploy and kb-create Go binaries ─────────────────────────
       # These are the only binaries needed — no monorepo build required.
@@ -65,11 +67,19 @@ jobs:
       - name: Write SSH key
         env:
           SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
+          set -euo pipefail
+          if [[ -z "$SSH_KNOWN_HOSTS" ]]; then
+            echo "::error::Configure SSH_KNOWN_HOSTS secret (pinned SSH host keys required)"
+            exit 1
+          fi
           mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy.key
           chmod 600 ~/.ssh/deploy.key
-          ssh-keyscan -H "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
 
       # ── Bootstrap: kb-create + kb-dev binaries only (no Verdaccio) ─────────
       - name: Bootstrap host
@@ -78,11 +88,14 @@ jobs:
           SSH_USER: ${{ secrets.SSH_USER }}
           RESET:    ${{ inputs.reset_platform }}
         run: |
-          SSHOPTS="-i $HOME/.ssh/deploy.key -o StrictHostKeyChecking=accept-new"
+          set -euo pipefail
+          [[ "$RESET" =~ ^(true|false)$ ]] || { echo "::error::Invalid reset_platform: $RESET"; exit 1; }
+          SSHOPTS="-i $HOME/.ssh/deploy.key -o StrictHostKeyChecking=yes"
           scp $SSHOPTS tools/kb-create/kb-create tools/kb-dev/kb-dev \
             "$SSH_USER@$SSH_HOST:/tmp/"
-          ssh $SSHOPTS "$SSH_USER@$SSH_HOST" "RESET='$RESET' bash -s" << 'REMOTE'
+          ssh $SSHOPTS "$SSH_USER@$SSH_HOST" bash -s -- "$RESET" << 'REMOTE'
           set -euo pipefail
+          RESET="$1"
           sudo install -m 0755 /tmp/kb-create /usr/local/bin/kb-create
           sudo install -m 0755 /tmp/kb-dev    /usr/local/bin/kb-dev
           rm -f /tmp/kb-create /tmp/kb-dev
@@ -102,12 +115,26 @@ jobs:
           REGISTRY: ${{ inputs.registry }}
           VERSION:  ${{ inputs.version }}
         run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Invalid version: $VERSION"; exit 1; }
           if [ -n "$REGISTRY" ]; then
-            sed -i "s|registry:.*|registry: \"$REGISTRY\"|" "$MANIFEST"
+            [[ "$REGISTRY" =~ ^https?://[A-Za-z0-9._:/-]+$ ]] || { echo "::error::Invalid registry URL: $REGISTRY"; exit 1; }
           fi
-          sed -i "s|version:.*|version: \"$VERSION\"|" "$MANIFEST"
-          echo "registry: $(grep 'registry:' $MANIFEST | head -1)"
-          echo "version:  $(grep 'version:'  $MANIFEST | head -1)"
+          python3 - "$MANIFEST" <<'PY'
+          import os, re, sys
+          path = sys.argv[1]
+          registry = os.environ.get("REGISTRY", "")
+          version = os.environ["VERSION"]
+          with open(path, "r", encoding="utf-8") as f:
+              text = f.read()
+          if registry:
+              text = re.sub(r"^registry:.*$", f'registry: "{registry}"', text, flags=re.M)
+          text = re.sub(r"^version:.*$", f'version: "{version}"', text, flags=re.M)
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(text)
+          PY
+          echo "registry: $(grep 'registry:' "$MANIFEST" | head -1)"
+          echo "version:  $(grep 'version:'  "$MANIFEST" | head -1)"
 
       # ── Apply ────────────────────────────────────────────────────────────────
       - name: kb-deploy apply
@@ -119,9 +146,11 @@ jobs:
           OPENAI_PROXY_URL:       ${{ secrets.OPENAI_PROXY_URL }}
           GATEWAY_JWT_SECRET:     ${{ secrets.GATEWAY_JWT_SECRET }}
           GATEWAY_INTERNAL_SECRET: ${{ secrets.GATEWAY_INTERNAL_SECRET }}
+          DRY_RUN:                ${{ inputs.dry_run }}
         run: |
+          set -euo pipefail
           FLAGS="--config $MANIFEST --yes"
-          [ "${{ inputs.dry_run }}" = "true" ] && FLAGS="$FLAGS --dry-run"
+          [ "$DRY_RUN" = "true" ] && FLAGS="$FLAGS --dry-run"
           ./tools/kb-deploy/kb-deploy apply $FLAGS
 
       # ── Smoke test ───────────────────────────────────────────────────────────
@@ -131,7 +160,8 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
         run: |
-          SSHOPTS="-i $HOME/.ssh/deploy.key -o StrictHostKeyChecking=accept-new"
+          set -euo pipefail
+          SSHOPTS="-i $HOME/.ssh/deploy.key -o StrictHostKeyChecking=yes"
           ssh $SSHOPTS "$SSH_USER@$SSH_HOST" 'bash -s' << 'REMOTE'
           set -uo pipefail
           check() { curl -sf -m 10 "$2" >/dev/null && echo "$1: OK" || { echo "::error::$1 failed ($2)"; return 1; }; }

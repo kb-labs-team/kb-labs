@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
+import { forwardedIdentityHeaders } from '@kb-labs/gateway-contracts'
 import type { RestApiConfig } from '@kb-labs/rest-api-core'
 import { registerWorkflowRoutes } from '../workflows'
 
@@ -19,8 +20,11 @@ const BASE_CONFIG: RestApiConfig = {
 type EventHandler = (event: unknown) => Promise<void>
 let capturedHandlers: EventHandler[] = []
 
-const { mockLogger, mockUnsubscribe, mockSubscribe } = vi.hoisted(() => {
+const { mockLogger, mockUnsubscribe, mockSubscribe, mockCache } = vi.hoisted(() => {
   const mockUnsubscribe = vi.fn()
+  const mockCache = {
+    zrangebyscore: vi.fn(async () => [] as string[]),
+  }
   const mockLogger = {
     trace: vi.fn(),
     debug: vi.fn(),
@@ -39,12 +43,13 @@ const { mockLogger, mockUnsubscribe, mockSubscribe } = vi.hoisted(() => {
     }, 10)
     return mockUnsubscribe
   })
-  return { mockLogger, mockUnsubscribe, mockSubscribe }
+  return { mockLogger, mockUnsubscribe, mockSubscribe, mockCache }
 })
 
 vi.mock('@kb-labs/core-runtime', () => ({
   platform: {
     logger: mockLogger,
+    cache: mockCache,
     eventBus: {
       subscribe: mockSubscribe,
     },
@@ -209,6 +214,86 @@ describe('registerWorkflowRoutes', () => {
       })
 
       expect(response.headers['content-type']).toBe('text/event-stream')
+    })
+  })
+
+  describe('cross-tenant SSE replay and live filtering', () => {
+    const previousSecret = process.env.GATEWAY_INTERNAL_SECRET
+    const secret = 'sse-tenant-secret'
+
+    beforeEach(() => {
+      process.env.GATEWAY_INTERNAL_SECRET = secret
+      mockCache.zrangebyscore.mockResolvedValue([])
+    })
+
+    afterEach(() => {
+      if (previousSecret === undefined) { delete process.env.GATEWAY_INTERNAL_SECRET }
+      else { process.env.GATEWAY_INTERNAL_SECRET = previousSecret }
+    })
+
+    const authHeaders = (tenantId: string) =>
+      forwardedIdentityHeaders(
+        {
+          type: 'user',
+          source: 'browser-session',
+          userId: `u-${tenantId}`,
+          namespaceId: tenantId,
+          tier: 'pro',
+          permissions: ['workflow:read'],
+        },
+        secret,
+      )
+
+    it('filters both replayHistory and live events by tenantId on /events', async () => {
+      mockCache.zrangebyscore.mockResolvedValueOnce([
+        JSON.stringify({ data: { type: 'step.started', runId: 'run-123', tenantId: 'tenant-b', payload: { secret: 'other-replay' }, timestamp: '2026-01-01T00:00:01.000Z' } }),
+        JSON.stringify({ data: { type: 'step.started', runId: 'run-123', tenantId: 'tenant-a', payload: { ok: 'mine-replay' }, timestamp: '2026-01-01T00:00:02.000Z' } }),
+      ])
+      mockSubscribe.mockImplementationOnce((_channel, handler: EventHandler) => {
+        setTimeout(async () => {
+          await handler({ type: 'step.succeeded', runId: 'run-123', tenantId: 'tenant-b', payload: { secret: 'other-live' }, timestamp: '2026-01-01T00:00:03.000Z' })
+          await handler({ type: 'run.finished', runId: 'run-123', tenantId: 'tenant-a', payload: { ok: 'mine-live' }, timestamp: '2026-01-01T00:00:04.000Z' })
+        }, 10)
+        return mockUnsubscribe
+      })
+
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/workflows/runs/run-123/events',
+        headers: authHeaders('tenant-a'),
+      })
+
+      expect(response.statusCode).toBe(200)
+      expect(response.body).not.toContain('other-replay')
+      expect(response.body).not.toContain('other-live')
+      expect(response.body).toContain('mine-replay')
+      expect(response.body).toContain('mine-live')
+    })
+
+    it('filters both replay and live events by tenantId on /logs', async () => {
+      mockCache.zrangebyscore.mockResolvedValueOnce([
+        JSON.stringify({ data: { type: 'log.appended', runId: 'run-123', payload: { tenantId: 'tenant-b', message: 'other-log-replay' }, timestamp: '2026-01-01T00:00:01.000Z' } }),
+        JSON.stringify({ data: { type: 'log.appended', runId: 'run-123', payload: { activityTenantId: 'tenant-a', message: 'mine-log-replay' }, timestamp: '2026-01-01T00:00:02.000Z' } }),
+      ])
+      mockSubscribe.mockImplementationOnce((_channel, handler: EventHandler) => {
+        setTimeout(async () => {
+          await handler({ type: 'log.appended', runId: 'run-123', tenantId: 'tenant-b', payload: { message: 'other-log-live' }, timestamp: '2026-01-01T00:00:03.000Z' })
+          await handler({ type: 'run.finished', runId: 'run-123', tenantId: 'tenant-a', payload: { message: 'mine-log-live' }, timestamp: '2026-01-01T00:00:04.000Z' })
+        }, 10)
+        return mockUnsubscribe
+      })
+
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/workflows/runs/run-123/logs',
+        headers: authHeaders('tenant-a'),
+      })
+
+      expect(response.statusCode).toBe(200)
+      expect(response.body).not.toContain('other-log-replay')
+      expect(response.body).not.toContain('other-log-live')
+      expect(response.body).toContain('mine-log-replay')
+      expect(response.body).toContain('mine-log-live')
     })
   })
 })

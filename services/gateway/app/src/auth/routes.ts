@@ -59,7 +59,10 @@ export function registerAuthRoutes(
     const machineCtx = request.authContext;
 
     if (userCtx && userExt?.pdp) {
-      // Cookie-authenticated user — check via PDP.
+      if (userCtx.source === 'api-token') {
+        return sendAuthError(reply, 403, PERMISSIONS.MACHINE_REGISTER, 'API tokens cannot register machine credentials.');
+      }
+      // Cookie- or CLI-bearer-authenticated human user — check via PDP.
       const decision = await userExt.pdp.check(
         { userId: userCtx.userId, tenantId: userCtx.tenantId, type: 'user' },
         PERMISSIONS.MACHINE_REGISTER,
@@ -68,6 +71,9 @@ export function registerAuthRoutes(
         return sendAuthError(reply, 403, PERMISSIONS.MACHINE_REGISTER);
       }
     } else if (machineCtx) {
+      if (machineCtx.source === 'api-token' || machineCtx.source === 'platform-app' || machineCtx.source === 'host-runner') {
+        return sendAuthError(reply, 403, PERMISSIONS.MACHINE_REGISTER, `Credential source "${machineCtx.source}" cannot register machine credentials.`);
+      }
       // Bearer-authenticated machine — check permissions embedded in JWT.
       if (!machineCtx.permissions.includes(PERMISSIONS.MACHINE_REGISTER)) {
         return sendAuthError(reply, 403, PERMISSIONS.MACHINE_REGISTER);

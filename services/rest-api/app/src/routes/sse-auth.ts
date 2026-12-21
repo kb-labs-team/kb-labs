@@ -3,9 +3,17 @@
  * Helpers for SSE token validation
  */
 
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyReply, FastifyRequest, HookHandlerDoneFunction } from 'fastify';
 import type { RestApiConfig } from '@kb-labs/rest-api-core';
 import { sendAuthError } from '@kb-labs/shared-http';
+
+function tokenMatches(provided: string | undefined, expected: string): boolean {
+  if (!provided) { return false; }
+  const a = createHash('sha256').update(provided).digest();
+  const b = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(a, b);
+}
 
 type RegistryAuthConfig = {
   token: string;
@@ -64,7 +72,7 @@ export function buildRegistrySseAuthHook(config: RestApiConfig) {
     done: HookHandlerDoneFunction
   ) {
     const provided = extractToken(request, authConfig);
-    if (provided === authConfig.token) {
+    if (tokenMatches(provided, authConfig.token)) {
       done();
       return;
     }

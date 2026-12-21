@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeOffsetLimit } from '../../src/tools/utils.js';
+import { normalizeOffsetLimit, sanitizeToolEnv, validatePath } from '../../src/tools/utils.js';
 
 const CONFIG = { defaultLimit: 100, maxLimit: 200 };
 
@@ -48,5 +48,42 @@ describe('normalizeOffsetLimit', () => {
     const custom = { defaultLimit: 25, maxLimit: 50 };
     expect(normalizeOffsetLimit({ limit: 999 }, custom)).toEqual({ offset: 0, limit: 50 });
     expect(normalizeOffsetLimit({}, custom)).toEqual({ offset: 0, limit: 25 });
+  });
+});
+
+describe('sanitizeToolEnv and validatePath hardening', () => {
+  it('strips MCP secrets, SOPS age keys, auth/runtime tokens, and git/shell injection vars', () => {
+    const env = sanitizeToolEnv({
+      PATH: '/usr/bin',
+      KB_MCP_GITHUB_TOKEN: 'secret-1',
+      SOPS_AGE_KEY: 'AGE-SECRET-KEY-1',
+      SOPS_AGE_KEY_FILE: '/root/.age',
+      KB_AUTH_SECRET: 's1',
+      KB_PROJECT_RUNTIME_TOKEN: 's2',
+      KB_RUNTIME_TOKEN: 's3',
+      KB_PLATFORM_SOCKET_PATH: '/tmp/sock',
+      GIT_SSH_COMMAND: 'evil',
+      GIT_ASKPASS: '/evil',
+      GIT_EXEC_PATH: '/evil',
+      SHELLOPTS: 'xtrace',
+      BASHOPTS: 'extdebug',
+      IFS: ':',
+    });
+    expect(env).toEqual({ PATH: '/usr/bin' });
+  });
+
+  it('blocks .kb/agents, .kb/kb.config.json, and .git/hooks case-insensitively when blockInternalKbState is enabled', () => {
+    const cwd = process.cwd();
+    for (const target of [
+      '.kb/agents/sessions/s1/session.json',
+      '.KB/Agents/state.json',
+      '.kb/kb.config.json',
+      '.KB/KB.CONFIG.JSON',
+      '.git/hooks/pre-commit',
+      '.GIT/HOOKS/post-checkout',
+    ]) {
+      expect(validatePath(cwd, target, { blockInternalKbState: true }).valid, target).toBe(false);
+    }
+    expect(validatePath(cwd, 'src/index.ts', { blockInternalKbState: true }).valid).toBe(true);
   });
 });

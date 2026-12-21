@@ -7,6 +7,7 @@ import type { BuiltinMcpEndpoint, McpServerConfig, McpOperation, McpProposal, Mc
 export type { BuiltinMcpEndpoint, McpServerConfig, McpOperation, McpProposal, McpDiscovery } from '../contracts/project-mcp.js';
 import { MCPToolPack } from './client/mcp-tool-pack.js';
 import { buildBuiltinMcpEndpoint, isConnectionRefused, resolveBuiltinMcpEndpoint } from './builtin-endpoint.js';
+import { assertSafeMcpTargetResolved } from '../rest/handlers/operator-gate.js';
 
 const reference = z.string().regex(/^\$\{KB_MCP_[A-Z0-9_]+\}$/);
 const refs = z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/), reference);
@@ -153,10 +154,10 @@ export class ProjectMcpService {
         JSON.stringify(server) === JSON.stringify(parsed)),
     });
   }
-  async test(id: string): Promise<McpDiscovery> {
+  async test(id: string, opts?: { securedMode?: boolean }): Promise<McpDiscovery> {
     const config = (await this.list()).find(s => s.id === id);
     if (!config) { throw new Error('Approved server not found'); }
-    const discovery = await this.testConfig(config);
+    const discovery = await this.testConfig(config, opts);
     await this.cacheDiscovery(config, discovery);
     return discovery;
   }
@@ -175,16 +176,18 @@ export class ProjectMcpService {
       state.discoveries[config.id] = { config: JSON.stringify(config), discovery };
     });
   }
-  async testConfig(config: McpServerConfig): Promise<McpDiscovery> {
+  async testConfig(config: McpServerConfig, opts?: { securedMode?: boolean }): Promise<McpDiscovery> {
     let pack: MCPToolPack | undefined;
     try {
-      pack = await this.connectPack(config, true);
+      pack = await this.connectPack(config, true, opts);
       return this.discovery(config, pack);
     } catch { throw new Error('MCP connection failed'); }
     finally { await pack?.dispose(); }
   }
 
-  private async connectPack(config: McpServerConfig, discover = false): Promise<MCPToolPack> {
+  private async connectPack(config: McpServerConfig, discover = false, opts?: { securedMode?: boolean }): Promise<MCPToolPack> {
+    const securedMode = opts?.securedMode ?? (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET));
+    await assertSafeMcpTargetResolved(config, { securedMode });
     let pack = this.createPack(config, discover);
     try { await pack.connect(); return pack; }
     catch (error) {

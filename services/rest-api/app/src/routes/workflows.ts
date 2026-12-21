@@ -14,16 +14,46 @@ import { WORKFLOW_REDIS_CHANNEL } from '@kb-labs/workflow-constants'
 import { platform } from '@kb-labs/core-runtime'
 import { normalizeBasePath } from './path-helpers'
 import { createSseStream } from '@kb-labs/shared-http'
+import { readForwardedIdentity } from '@kb-labs/gateway-contracts'
+import { requireRestIdentityWhenSecured } from './operator-authorization.js'
 
 interface HttpError extends Error {
   statusCode: number;
   code: string;
 }
 
+interface WorkflowBusEvent {
+  type: string;
+  runId: string;
+  tenantId?: string;
+  jobId?: string;
+  stepId?: string;
+  payload?: unknown;
+  timestamp?: string;
+}
+
 const TERMINAL_EVENT_TYPES = ['run.finished', 'run.failed', 'run.cancelled']
 const KEEP_ALIVE_MS = 30_000
 const IDLE_TIMEOUT_MS = 60_000
+const MIN_IDLE_TIMEOUT_MS = 1_000
+const MAX_IDLE_TIMEOUT_MS = 300_000
 const EVENT_BUS_KEY = `eventbus:${WORKFLOW_REDIS_CHANNEL}`
+
+function eventMatchesCallerTenant(
+  event: Pick<WorkflowBusEvent, 'tenantId' | 'payload'>,
+  callerTenantId: string | undefined,
+): boolean {
+  if (callerTenantId === undefined) { return true }
+  const payload = event.payload && typeof event.payload === 'object'
+    ? event.payload as Record<string, unknown>
+    : undefined
+  const eventTenant =
+    event.tenantId
+    ?? (typeof payload?.activityTenantId === 'string' ? payload.activityTenantId : undefined)
+    ?? (typeof payload?.tenantId === 'string' ? payload.tenantId : undefined)
+    ?? 'default'
+  return eventTenant === callerTenantId
+}
 
 /**
  * Replay past events for a runId from the Redis sorted set.
@@ -31,6 +61,7 @@ const EVENT_BUS_KEY = `eventbus:${WORKFLOW_REDIS_CHANNEL}`
  */
 async function replayHistory(
   runId: string,
+  callerTenantId: string | undefined,
   sendEvent: (type: string, payload: unknown, timestamp?: string) => void,
 ): Promise<boolean> {
   let hasTerminal = false
@@ -41,9 +72,10 @@ async function replayHistory(
     const stored = await cache.zrangebyscore(EVENT_BUS_KEY, 0, Date.now())
     for (const raw of stored) {
       try {
-        const wrapper = JSON.parse(raw) as { data: { type: string; runId: string; payload?: unknown; timestamp?: string } }
+        const wrapper = JSON.parse(raw) as { data: WorkflowBusEvent }
         const event = wrapper.data
         if (event.runId !== runId) {continue}
+        if (!eventMatchesCallerTenant(event, callerTenantId)) {continue}
         sendEvent(event.type, event.payload, event.timestamp)
         if (TERMINAL_EVENT_TYPES.includes(event.type)) {
           hasTerminal = true
@@ -66,12 +98,22 @@ export async function registerWorkflowRoutes(
   server.route({
     method: 'GET',
     url: `${basePath}/workflows/runs/:runId/events`,
+    preHandler: requireRestIdentityWhenSecured,
     config: { ux: 'raw' },
     schema: {
       params: { type: 'object', properties: { runId: { type: 'string', minLength: 1 } }, required: ['runId'], additionalProperties: false },
       querystring: { type: 'object', additionalProperties: false },
     },
     handler: async (request, reply) => {
+      const secret = process.env.GATEWAY_INTERNAL_SECRET
+      let callerTenantId: string | undefined
+      if (secret) {
+        const identity = readForwardedIdentity(request.headers, secret)
+        if (identity.kind !== 'identity') {
+          return reply.code(401).send({ error: 'Authenticated project identity is required.' })
+        }
+        callerTenantId = identity.auth.namespaceId
+      }
       const runId = getRunId(request.params)
 
       const origin = request.headers.origin
@@ -97,7 +139,7 @@ export async function registerWorkflowRoutes(
       }
 
       // Replay history — send past events for this run
-      const alreadyFinished = await replayHistory(runId, sendEvent)
+      const alreadyFinished = await replayHistory(runId, callerTenantId, sendEvent)
       if (alreadyFinished) {
         stream.close('run_already_finished')
         return
@@ -113,8 +155,9 @@ export async function registerWorkflowRoutes(
       }
 
       const unsubscribe = platform.eventBus.subscribe(WORKFLOW_REDIS_CHANNEL, async (rawEvent: unknown) => {
-        const event = rawEvent as { type: string; runId: string; payload?: unknown; timestamp?: string }
+        const event = rawEvent as WorkflowBusEvent
         if (event.runId !== runId) {return}
+        if (!eventMatchesCallerTenant(event, callerTenantId)) {return}
         sendEvent(event.type, event.payload, event.timestamp)
         resetIdle()
         if (TERMINAL_EVENT_TYPES.includes(event.type)) {
@@ -143,6 +186,7 @@ export async function registerWorkflowRoutes(
   server.route({
     method: 'GET',
     url: `${basePath}/workflows/runs/:runId/logs`,
+    preHandler: requireRestIdentityWhenSecured,
     config: { ux: 'raw' },
     schema: {
       params: { type: 'object', properties: { runId: { type: 'string', minLength: 1 } }, required: ['runId'], additionalProperties: false },
@@ -153,9 +197,22 @@ export async function registerWorkflowRoutes(
       },
     },
     handler: async (request, reply) => {
+      const secret = process.env.GATEWAY_INTERNAL_SECRET
+      let callerTenantId: string | undefined
+      if (secret) {
+        const identity = readForwardedIdentity(request.headers, secret)
+        if (identity.kind !== 'identity') {
+          return reply.code(401).send({ error: 'Authenticated project identity is required.' })
+        }
+        callerTenantId = identity.auth.namespaceId
+      }
       const runId = getRunId(request.params)
       const query = request.query as { idleTimeoutMs?: string }
-      const idleTimeout = query.idleTimeoutMs ? parseInt(query.idleTimeoutMs, 10) : IDLE_TIMEOUT_MS
+      const rawIdleTimeout = query.idleTimeoutMs ? parseInt(query.idleTimeoutMs, 10) : IDLE_TIMEOUT_MS
+      const idleTimeout = Math.min(
+        MAX_IDLE_TIMEOUT_MS,
+        Math.max(MIN_IDLE_TIMEOUT_MS, Number.isFinite(rawIdleTimeout) ? rawIdleTimeout : IDLE_TIMEOUT_MS),
+      )
 
       const origin = request.headers.origin
       const stream = createSseStream(request, reply, {
@@ -193,9 +250,10 @@ export async function registerWorkflowRoutes(
           const stored = await cache.zrangebyscore(EVENT_BUS_KEY, 0, Date.now())
           for (const rawStr of stored) {
             try {
-              const wrapper = JSON.parse(rawStr) as { data: { type: string; runId: string; jobId?: string; stepId?: string; payload?: unknown; timestamp?: string } }
+              const wrapper = JSON.parse(rawStr) as { data: WorkflowBusEvent }
               const ev = wrapper.data
               if (ev.runId !== runId) {continue}
+              if (!eventMatchesCallerTenant(ev, callerTenantId)) {continue}
               sendLog(ev)
               if (TERMINAL_EVENT_TYPES.includes(ev.type)) {logsAlreadyFinished = true}
             } catch { /* skip */ }
@@ -219,8 +277,9 @@ export async function registerWorkflowRoutes(
       }
 
       const unsubscribe = platform.eventBus.subscribe(WORKFLOW_REDIS_CHANNEL, async (rawEvent: unknown) => {
-        const event = rawEvent as { type: string; runId: string; jobId?: string; stepId?: string; payload?: unknown; timestamp?: string }
+        const event = rawEvent as WorkflowBusEvent
         if (event.runId !== runId) {return}
+        if (!eventMatchesCallerTenant(event, callerTenantId)) {return}
         sendLog(event)
         resetIdle()
         if (TERMINAL_EVENT_TYPES.includes(event.type)) {

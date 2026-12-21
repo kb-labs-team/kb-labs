@@ -18,6 +18,7 @@ import { setGlobalContext, clearGlobalContext } from './context-holder.js';
 import { connectToPlatform, disconnectFromPlatform } from './platform-client.js';
 import type { ExecuteMessage } from './ipc-protocol.js';
 import { installPlatformResolveHook } from '../platform-resolve/index.js';
+import { createDefaultProcessExecutor } from '../process/index.js';
 
 const rawStdout = process.stdout;
 const writeRawStdout = rawStdout.write.bind(rawStdout);
@@ -95,6 +96,11 @@ async function execute(requestId: string, message: ExecuteMessage): Promise<void
     // plugin, then keep it in this host-only local for module resolution.
     const platformRoot = message.platformRoot;
     platform = await connectToPlatform(channel);
+    if (message.alreadyGoverned && !platform.processExecutor) {
+      // Cooperative shell.allow executes locally inside the child/container
+      // boundary and is never proxied back to the host.
+      platform = { ...platform, processExecutor: createDefaultProcessExecutor(platform.logger) };
+    }
     const sandboxMode = (process.env.KB_SANDBOX_MODE || 'enforce') as SandboxMode;
     restoreSandbox = applySandboxPatches({ permissions: descriptor.permissions, mode: sandboxMode });
     const inputFlags = 'flags' in (input as object) ? (input as { flags: Record<string, unknown> }).flags : {};
@@ -122,6 +128,7 @@ async function execute(requestId: string, message: ExecuteMessage): Promise<void
       cwd,
       outdir,
       strictFilesystemPermissions,
+      alreadyGoverned: message.alreadyGoverned,
     });
     cleanupStack = contextResult.cleanupStack;
     setGlobalContext(contextResult.context);

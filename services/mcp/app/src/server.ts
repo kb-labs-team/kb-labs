@@ -243,6 +243,15 @@ export class McpDaemonServer {
         permits,
         callerPermissions,
         authHeader,
+        identityCacheKey: authCtx
+          ? JSON.stringify({
+              t: authCtx.namespaceId,
+              u: authCtx.userId,
+              ty: authCtx.type,
+              s: authCtx.source ?? '',
+              p: [...callerPermissions].sort(),
+            })
+          : (this.opts.authMode === 'local' ? 'local-operator' : undefined),
         cacheScope: this.opts.projectRoot,
         registry: this.registry!,
         cache,
@@ -367,14 +376,14 @@ export class McpDaemonServer {
                     result = operation
                       ? await callRegisteredServiceOperation(normalized.value, operation, serviceTool.servicePathPrefix,
                         this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
-                        this.opts.serviceTransport, reqLogger)
+                        this.opts.serviceTransport, reqLogger, authCtx)
                       : unexpectedMcpResult(new Error(`No trusted operation is registered for ${serviceTool.serviceId}:${serviceTool.invocation.operationId}.`), reqLogger);
                   }
                 } else {
                   const validationError = validateToolArguments(serviceTool.inputSchema, args);
                   result = validationError
                     ? invalidMcpToolArguments(validationError)
-                    : await callServiceTool(serviceTool, args, this.opts.serviceTransport, reqLogger);
+                    : await callServiceTool(serviceTool, args, this.opts.serviceTransport, reqLogger, authCtx);
                 }
               }
             } else {result = await executeToolCall({
@@ -384,7 +393,9 @@ export class McpDaemonServer {
               permits,
               callerPermissions,
               projectId: this.opts.projectId,
-              tenantId,
+              tenantId: this.opts.authMode === 'local' && !authCtx ? 'local' : tenantId,
+              mode: (this.opts.authMode ?? 'secured') === 'local' ? 'local' : 'secured',
+              userId: authCtx?.userId ?? (this.opts.authMode === 'local' ? 'local-admin' : undefined),
               resolvePlatform: this.resolvePlatform,
               analytics: this.opts.platform.analytics,
               collector: this.collector,

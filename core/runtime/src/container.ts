@@ -929,7 +929,7 @@ export class PlatformContainer {
  * Uses Symbol.for() which creates a GLOBAL symbol that works across:
  * - CJS (require('@kb-labs/core-runtime'))
  * - ESM (import '@kb-labs/core-runtime')
- * - Worker Threads (sandbox workers)
+ * - Worker Threads / forked child processes
  *
  * Symbol.for() is the standard way to create cross-realm symbols:
  * - React uses Symbol.for('react.element')

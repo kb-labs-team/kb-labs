@@ -15,7 +15,7 @@ import { IncrementalTraceWriter, resolveTraceDir } from '../../tracing/index.js'
 // Register SDKAgentRunner as the RunnerFactory (idempotent — runs once per process)
 bootstrapAgentSDK();
 import { AgentSDK } from '../../sdk/index.js';
-import { createToolRegistry } from '../../tools/index.js';
+import { createToolRegistry, validatePath } from '../../tools/index.js';
 import type { RunRequest, RunResponse, AgentsPluginConfig, KernelState } from '../../contracts/index.js';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -184,9 +184,16 @@ const runHandler = defineHandler({
 
     // Get or create session
     let sessionId = body.sessionId;
-    let workingDir = body.workingDir || ctx.cwd;
+    let workingDir = ctx.cwd;
+    if (body.workingDir) {
+      const wdCheck = validatePath(ctx.cwd, body.workingDir);
+      if (!wdCheck.valid) {
+        throw new Error(wdCheck.error ?? 'Invalid working directory: outside project root.');
+      }
+      workingDir = wdCheck.resolved;
+    }
     const sessionStorageDir = ctx.cwd;
-    const sessionManager = new SessionManager(ctx.cwd);
+    const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
     if (!sessionId) {
       // Create new session
       const session = await sessionManager.createSession({
@@ -216,7 +223,7 @@ const runHandler = defineHandler({
       }
 
       // Session workingDir is primary source of truth for follow-up runs
-      workingDir = body.workingDir || resolvedSession.workingDir || workingDir;
+      workingDir = body.workingDir ? workingDir : (resolvedSession.workingDir || workingDir);
 
       // Smart follow-up anchoring: keep depth requests in the same repo/module as previous run
       if (!isolatedWorkspace && !body.workingDir && isLikelyFollowUpScopeTask(body.task)) {

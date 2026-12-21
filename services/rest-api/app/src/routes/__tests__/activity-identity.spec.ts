@@ -11,9 +11,21 @@ describe('Activity identity resolution', () => {
     const headers = forwardedIdentityHeaders({ type: 'machine', userId: 'publisher', namespaceId: 'tenant', tier: 'free', permissions: ['activity:read'] }, 'secret');
     expect(resolveActivityIdentity(headers, 'project', false, 'wrong')).toBeUndefined();
     expect(resolveActivityIdentity(headers, 'project', false, 'secret')).toEqual({
-      projectId: 'project', tenantId: 'tenant', permissions: ['activity:read'],
+      projectId: 'project',
+      tenantId: 'tenant',
+      userId: 'publisher',
+      mode: 'secured',
+      securedMode: true,
+      permissions: ['activity:read'],
     });
-    expect(resolveActivityIdentity(headers, undefined, true, 'secret')).toBeUndefined();
+    expect(resolveActivityIdentity(headers, undefined, true, 'secret')).toEqual({
+      projectId: '_platform',
+      tenantId: 'tenant',
+      userId: 'publisher',
+      mode: 'local',
+      securedMode: false,
+      permissions: ['activity:read'],
+    });
   });
 });
 
@@ -25,5 +37,5 @@ it('grants operator decisions only to authenticated sessions with answer permiss
   expect(resolve(user)).toBeFalsy();
   expect(resolve({ ...user, source: 'browser-session' })).toBe(true);
   expect(resolve({ ...user, source: 'browser-session', permissions: [] })).toBeFalsy();
-  expect(resolveActivityIdentity({}, 'project', true, undefined)?.canApprove).toBeFalsy();
+  expect(resolveActivityIdentity({}, 'project', true, undefined)?.canApprove).toBe(true);
 });

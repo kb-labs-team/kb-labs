@@ -2,7 +2,7 @@
  * Session manager - handles agent session persistence
  */
 
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { AgentSession, AgentSessionInfo, AgentMode, AgentEvent, Turn, TurnDelta, FileChangeSummary } from '../../contracts/index.js';
@@ -30,6 +30,7 @@ interface StoredSession extends AgentSession {
   workspaceOwnerRunId?: string;
   agentId: string;
   name?: string;
+  tenantId?: string;
 }
 
 /**
@@ -111,6 +112,7 @@ export interface SessionKpiBaseline {
  */
 export class SessionManager {
   private workingDir: string;
+  private readonly tenantId?: string;
   private readonly artifactStore: SessionArtifactStore;
 
   /**
@@ -142,8 +144,9 @@ export class SessionManager {
   /** Write queue per session for KPI baseline updates */
   private kpiWriteQueues = new Map<string, Promise<void>>();
 
-  constructor(workingDir: string) {
+  constructor(workingDir: string, tenantId?: string) {
     this.workingDir = workingDir;
+    this.tenantId = tenantId;
     this.artifactStore = new SessionArtifactStore(workingDir);
   }
 
@@ -160,7 +163,7 @@ export class SessionManager {
     workspaceOwnerRunId?: string;
     branchSource?: { sessionId: string; turnId: string };
   }): Promise<AgentSessionInfo> {
-    const sessionId = config.sessionId || `session-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    const sessionId = config.sessionId || `session-${Date.now()}-${randomBytes(8).toString('hex')}`;
     const now = new Date().toISOString();
 
     const session: StoredSession = {
@@ -172,6 +175,7 @@ export class SessionManager {
       planId: config.planId,
       branchSource: config.branchSource,
       workspaceOwnerRunId: config.workspaceOwnerRunId,
+      ...(this.tenantId ? { tenantId: this.tenantId } : {}),
       workingDir: this.workingDir,
       createdAt: now,
       updatedAt: now,
@@ -233,7 +237,11 @@ export class SessionManager {
     try {
       const sessionFile = path.join(this.getSessionDir(sessionId), 'session.json');
       const content = await fs.readFile(sessionFile, 'utf-8');
-      return JSON.parse(content);
+      const session = JSON.parse(content) as StoredSession;
+      if (this.tenantId && this.tenantId !== 'local' && (session.tenantId ?? 'local') !== this.tenantId) {
+        return null;
+      }
+      return session;
     } catch {
       return null;
     }
@@ -301,6 +309,12 @@ export class SessionManager {
         .filter((info): info is AgentSessionInfo => {
           if (!info) {
             return false;
+          }
+          if (this.tenantId && this.tenantId !== 'local') {
+            const sessionTenantId = (info as StoredSession).tenantId;
+            if (sessionTenantId !== this.tenantId) {
+              return false;
+            }
           }
           // Apply filters
           if (options?.agentId && info.agentId !== options.agentId) {
@@ -1246,7 +1260,24 @@ export class SessionManager {
    * Get session directory path
    */
   getSessionDir(sessionId: string): string {
-    return path.join(this.workingDir, '.kb', 'agents', 'sessions', sessionId);
+    if (
+      typeof sessionId !== 'string'
+      || sessionId.length === 0
+      || sessionId.length > 200
+      || sessionId === '.'
+      || sessionId === '..'
+      || /[/\\\0]/.test(sessionId)
+      || !/^[a-zA-Z0-9._-]+$/.test(sessionId)
+    ) {
+      throw new Error('Invalid session ID');
+    }
+    const sessionsRoot = path.resolve(this.workingDir, '.kb', 'agents', 'sessions');
+    const resolved = path.resolve(sessionsRoot, sessionId);
+    const rel = path.relative(sessionsRoot, resolved);
+    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) || rel.includes(path.sep)) {
+      throw new Error('Invalid session ID');
+    }
+    return resolved;
   }
 
   /**

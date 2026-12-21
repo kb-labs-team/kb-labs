@@ -4,10 +4,68 @@ import type { PublishRequest } from '@kb-labs/marketplace-registry-contracts';
 import { requireRegistryAuth } from '../auth-middleware.js';
 import { parseMultipart } from '../multipart.js';
 
+const MAX_META_DESCRIPTION_LENGTH = 2000;
+const MAX_META_README_LENGTH = 256_000;
+const MAX_META_KEYWORDS_COUNT = 32;
+const MAX_META_KEYWORD_LENGTH = 64;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validateMetaFieldValues(meta: Record<string, unknown>): string | null {
+  if (meta.description !== undefined && (typeof meta.description !== 'string' || meta.description.length > MAX_META_DESCRIPTION_LENGTH)) {
+    return `Metadata field description must be a string <= ${MAX_META_DESCRIPTION_LENGTH} chars`;
+  }
+  if (meta.readme !== undefined && (typeof meta.readme !== 'string' || meta.readme.length > MAX_META_README_LENGTH)) {
+    return `Metadata field readme must be a string <= ${MAX_META_README_LENGTH} chars`;
+  }
+  if (meta.keywords !== undefined) {
+    if (!Array.isArray(meta.keywords) || meta.keywords.length > MAX_META_KEYWORDS_COUNT) {
+      return `Metadata field keywords must be an array of <= ${MAX_META_KEYWORDS_COUNT} strings`;
+    }
+    for (const kw of meta.keywords) {
+      if (typeof kw !== 'string' || kw.length > MAX_META_KEYWORD_LENGTH) {
+        return `Each keyword must be a string <= ${MAX_META_KEYWORD_LENGTH} chars`;
+      }
+    }
+  }
+  return null;
+}
+
 export function registerPackageRoutes(app: FastifyInstance, registry: RegistryService): void {
-  app.get<{ Querystring: { identity: string; version?: string } }>(
+  app.get<{ Querystring: { identity: string; version?: string; token?: string } }>(
     '/api/v1/resolve',
-    { config: { registryAccess: 'public' } },
+    {
+      config: { registryAccess: 'public' },
+      schema: {
+        querystring: {
+          type: 'object',
+          required: ['identity'],
+          properties: {
+            identity: { type: 'string', minLength: 1, maxLength: 256 },
+            version: { type: 'string', minLength: 1, maxLength: 128 },
+            token: { type: 'string', minLength: 1, maxLength: 256 },
+          },
+          additionalProperties: false,
+        },
+      },
+      preValidation: async (req, reply) => {
+        const queryIdx = req.raw.url?.indexOf('?') ?? -1;
+        if (queryIdx !== -1) {
+          const hashIdx = req.raw.url!.indexOf('#', queryIdx);
+          const rawQuery = hashIdx === -1
+            ? req.raw.url!.slice(queryIdx + 1)
+            : req.raw.url!.slice(queryIdx + 1, hashIdx);
+          const allowedParams = new Set(['identity', 'version', 'token']);
+          for (const key of new URLSearchParams(rawQuery).keys()) {
+            if (!allowedParams.has(key)) {
+              return reply.code(400).send({ error: `Unexpected query parameter: ${key}` });
+            }
+          }
+        }
+      },
+    },
     async (req, reply) => {
       const identity = req.query.identity;
       const token = extractShareToken(req);
@@ -27,7 +85,14 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
 
   // ── Public: list or search public packages ───────────────────────────────
   app.get<{ Querystring: { q?: string } }>('/api/v1/packages', { config: { registryAccess: 'public' } }, async (req, reply) => {
-    const q = (req.query as any)?.q as string | undefined;
+    const rawQ = (req.query as { q?: unknown })?.q;
+    if (rawQ !== undefined && typeof rawQ !== 'string') {
+      return reply.code(400).send({ error: 'Invalid query parameter' });
+    }
+    if (typeof rawQ === 'string' && rawQ.length > 128) {
+      return reply.code(400).send({ error: 'Search query exceeds 128 characters' });
+    }
+    const q = typeof rawQ === 'string' ? rawQ : undefined;
     const packages = q?.trim()
       ? await registry.searchPackages(q)
       : await registry.listPublicPackages();
@@ -94,13 +159,28 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
     if (!tarball) { return reply.code(400).send({ error: 'Missing tarball file' }); }
     if (!fields.meta) { return reply.code(400).send({ error: 'Missing meta field' }); }
 
-    let publishReq: PublishRequest;
+    let parsedMeta: unknown;
     try {
-      publishReq = JSON.parse(fields.meta) as PublishRequest;
+      parsedMeta = JSON.parse(fields.meta);
     } catch {
       return reply.code(400).send({ error: 'Invalid meta JSON' });
     }
 
+    if (!isPlainObject(parsedMeta)) {
+      return reply.code(422).send({ error: 'UnprocessableEntity', code: 'INVALID_METADATA', message: 'Publish request must be a JSON object' });
+    }
+    if (parsedMeta.visibility !== 'public' && parsedMeta.visibility !== 'private') {
+      return reply.code(422).send({ error: 'UnprocessableEntity', code: 'INVALID_METADATA', message: "Publish visibility must be 'public' or 'private'" });
+    }
+    if (!isPlainObject(parsedMeta.meta)) {
+      return reply.code(422).send({ error: 'UnprocessableEntity', code: 'INVALID_METADATA', message: 'Publish request meta must be a JSON object' });
+    }
+    const metaErr = validateMetaFieldValues(parsedMeta.meta);
+    if (metaErr) {
+      return reply.code(422).send({ error: 'UnprocessableEntity', code: 'INVALID_METADATA', message: metaErr });
+    }
+
+    const publishReq = parsedMeta as unknown as PublishRequest;
     const result = await registry.publish(tarball, publishReq, handle, namespaceId);
     return reply.code(201).send(result);
   });
@@ -112,7 +192,15 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
     async (req, reply) => {
       const { handle, name } = req.params;
       await assertOwner(req, registry, handle, name);
-      await registry.updateMeta(handle, name, (req.body as any) ?? {});
+      if (req.body !== undefined && !isPlainObject(req.body)) {
+        return reply.code(422).send({ error: 'UnprocessableEntity', code: 'INVALID_METADATA', message: 'Metadata update body must be a JSON object' });
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const metaErr = validateMetaFieldValues(body);
+      if (metaErr) {
+        return reply.code(422).send({ error: 'UnprocessableEntity', code: 'INVALID_METADATA', message: metaErr });
+      }
+      await registry.updateMeta(handle, name, body);
       return reply.code(204).send();
     },
   );
@@ -164,8 +252,14 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
     async (req, reply) => {
       const { handle, name } = req.params;
       await assertOwner(req, registry, handle, name);
-      const { ttlDays } = (req.body as any) ?? {};
-      const ttlMs = ttlDays ? ttlDays * 24 * 60 * 60 * 1000 : undefined;
+      const body = isPlainObject(req.body) ? req.body : {};
+      let ttlMs: number | undefined;
+      if (body.ttlDays !== undefined) {
+        if (typeof body.ttlDays !== 'number' || !Number.isInteger(body.ttlDays) || body.ttlDays < 1 || body.ttlDays > 365) {
+          return reply.code(400).send({ error: 'Invalid ttlDays: must be an integer between 1 and 365' });
+        }
+        ttlMs = body.ttlDays * 24 * 60 * 60 * 1000;
+      }
       const shareToken = await registry.createShareToken(handle, name, ttlMs);
       return reply.code(201).send(shareToken);
     },
@@ -197,9 +291,10 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
       });
       await registry.incrementInstalls(handle, name, version);
 
+      const safeFilename = `${name}-${version}.tgz`.replace(/[^A-Za-z0-9._-]/g, '_');
       return reply
         .header('Content-Type', 'application/octet-stream')
-        .header('Content-Disposition', `attachment; filename="${name}-${version}.tgz"`)
+        .header('Content-Disposition', `attachment; filename="${safeFilename}"`)
         .header('X-Registry-Signature', signature ? JSON.stringify(signature) : '')
         .send(tarball);
     },
@@ -222,12 +317,19 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
 async function assertOwner(req: FastifyRequest, registry: RegistryService, handle: string, name: string): Promise<void> {
   const { namespaceId } = requireRegistryAuth(req).authContext;
   const entry = await registry.getEntry(handle, name);
-  if (!entry) { throw Object.assign(new Error('Package not found'), { statusCode: 404 }); }
+  if (!entry) {
+    throw Object.assign(new Error('Package not found'), { code: 'PACKAGE_NOT_FOUND', statusCode: 404 });
+  }
   if (entry.authorNamespaceId !== namespaceId) {
-    throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+    throw Object.assign(new Error('Forbidden'), { code: 'FORBIDDEN', statusCode: 403 });
   }
 }
 
 function extractShareToken(req: FastifyRequest): string | undefined {
-  return (req.query as any)?.token ?? req.headers['x-share-token'];
+  const query = req.query as { token?: unknown } | undefined;
+  if (typeof query?.token === 'string') {
+    return query.token;
+  }
+  const header = req.headers['x-share-token'];
+  return typeof header === 'string' ? header : undefined;
 }

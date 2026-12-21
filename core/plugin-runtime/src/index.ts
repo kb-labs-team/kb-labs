@@ -64,8 +64,14 @@ export {
 export {
   runInProcess,
   runInSubprocess,
+  sanitizeChildEnv,
+  assertSafeChildEnvOverrides,
+  PLATFORM_SECRET_ENV_KEYS,
+  DANGEROUS_INJECTION_ENV_KEYS,
+  DANGEROUS_OVERRIDE_ONLY_ENV_KEYS,
   type RunInProcessOptions,
   type RunInSubprocessOptions,
+  type AssertSafeChildEnvOverridesOptions,
 } from './sandbox/index.js';
 
 export {
@@ -78,6 +84,12 @@ export {
 
 // Platform governance
 export { createGovernedPlatformServices } from './platform/governed.js';
+export {
+  computeAllowedIpcAdapters,
+  createHostGovernedIpcPlatform,
+  type HostGovernedIpcPlatform,
+} from './platform/host-ipc-governance.js';
+export { applyPluginGovernance } from './platform/pipeline.js';
 export { createWSSender, rehydrateWSInput } from './ws/sender.js';
 export { resolveAdapterMiddlewares } from './platform/middleware-loader.js';
 export type { RawMiddlewareDecl } from './platform/middleware-loader.js';
@@ -90,6 +102,14 @@ export {
   validateDatabaseGrants,
 } from './platform/database-governance.js';
 export type { ManifestForGrantValidation } from './platform/database-governance.js';
+export {
+  normalizeExecutionScope,
+  encodeScopeSegment,
+  formatCacheScopePrefix,
+  formatStorageScopePrefix,
+  encodeSqlIdentifierToken,
+} from './platform/execution-scope.js';
+export type { ExecutionScope, ExecutionScopeInput } from './platform/execution-scope.js';
 
 // Host Wrappers
 export {

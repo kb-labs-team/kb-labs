@@ -15,7 +15,7 @@ import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
-import { DiscoveryManager } from '@kb-labs/core-discovery';
+import { computePackageIntegrity, DiscoveryManager } from '@kb-labs/core-discovery';
 import type { MarketplaceIdentityResolution } from '@kb-labs/plugin-contracts';
 import { createExtensionStore } from '@kb-labs/core-extension-store';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
@@ -98,7 +98,7 @@ describe('Marketplace → Discovery Integration', () => {
     const archivePath = path.join(tmpDir, `${name}.tgz`);
     execFileSync('tar', ['-czf', archivePath, '-C', path.dirname(dir), path.basename(dir)]);
     const artifactSha256 = crypto.createHash('sha256').update(await fs.readFile(archivePath)).digest('hex');
-    return { dir, integrity: computeIntegrity(pkgJson), artifactSha256 };
+    return { dir, integrity: await computePackageIntegrity(dir), artifactSha256 };
   }
 
   it('install → discover: plugin is available after marketplace install', async () => {

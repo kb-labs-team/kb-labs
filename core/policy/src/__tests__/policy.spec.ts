@@ -140,6 +140,51 @@ describe("Policy System", () => {
         true,
       );
     });
+
+    // case: S-381.3
+    it("should enforce deny-override when wildcard allow precedes specific deny", () => {
+      const denyAfterAllowPolicy: Policy = {
+        schemaVersion: "1.0",
+        rules: [
+          { action: "*", allow: ["*"] },
+          { action: "release.publish", deny: ["guest"] },
+        ],
+      };
+
+      expect(
+        can(
+          denyAfterAllowPolicy,
+          { roles: ["guest"] },
+          BASE_ACTIONS.RELEASE_PUBLISH,
+        ),
+      ).toBe(false);
+      expect(
+        can(
+          denyAfterAllowPolicy,
+          { roles: ["admin"] },
+          BASE_ACTIONS.RELEASE_PUBLISH,
+        ),
+      ).toBe(true);
+    });
+
+    // case: S-381.3
+    it("should enforce deny-override when specific deny precedes wildcard allow", () => {
+      const allowAfterDenyPolicy: Policy = {
+        schemaVersion: "1.0",
+        rules: [
+          { action: "release.publish", deny: ["guest"] },
+          { action: "*", allow: ["*"] },
+        ],
+      };
+
+      expect(
+        can(
+          allowAfterDenyPolicy,
+          { roles: ["guest"] },
+          BASE_ACTIONS.RELEASE_PUBLISH,
+        ),
+      ).toBe(false);
+    });
   });
 
   describe("Permits Function", () => {

@@ -287,9 +287,8 @@ export const platformAdapterTransportPolicy = {
     reason: 'Notifications are emitted by the host after worker execution.',
   },
   processExecutor: {
-    mode: 'migration',
-    adapter: 'processExecutor',
-    reason: 'Existing proxy must be moved to a checked operation inventory.',
+    mode: 'local-only',
+    reason: 'Process execution runs locally inside the child or container boundary and is never proxied to the host.',
   },
   websocket: {
     mode: 'ipc',

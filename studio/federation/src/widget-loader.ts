@@ -3,32 +3,106 @@ import type { StudioPluginEntryV2 } from './types.js';
 import type { ComponentType } from 'react';
 import { devToolsStore, GenericChannel } from '@kb-labs/studio-devtools';
 import type { MFEvent } from '@kb-labs/studio-devtools';
+const REMOTE_NAME_RE = /^[A-Za-z0-9_-]+$/;
+const EXPOSED_MODULE_RE = /^\.\/[A-Za-z0-9_/-]+$/;
+
+function validateRemoteEntry(remoteName: string, exposedModule: string): void {
+  if (!REMOTE_NAME_RE.test(remoteName) || !EXPOSED_MODULE_RE.test(exposedModule) || exposedModule.includes('..')) {
+    throw new PageLoadError('Invalid plugin module entry', remoteName, exposedModule);
+  }
+}
+
+function getAllowedRemoteOrigins(cfg?: Record<string, string>): Set<string> {
+  const allowed = new Set<string>();
+  if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
+    allowed.add(window.location.origin);
+  }
+  const apiBase = cfg?.KB_API_BASE_URL ?? '';
+  if (apiBase) {
+    try {
+      allowed.add(new URL(apiBase).origin);
+    } catch {
+      // ignore invalid configured base URL
+    }
+  }
+  const extraOrigins = cfg?.KB_ALLOWED_REMOTE_ORIGINS ?? '';
+  for (const raw of extraOrigins.split(',')) {
+    const trimmed = raw.trim();
+    if (!trimmed) { continue; }
+    try {
+      allowed.add(new URL(trimmed).origin);
+    } catch {
+      // ignore invalid allowlist entry
+    }
+  }
+  return allowed;
+}
+
 /**
- * Resolve a potentially path-absolute remoteEntryUrl against the API origin.
+ * Resolve and validate a remoteEntryUrl against trusted origins.
  * Needed when the SPA is served from a different origin than the API (e.g.
  * Studio on :3000, API gateway on :4000 / api.example.com).
  *
  * Reads the API origin from the runtime config injected by server.js into
  * index.html as window.__KB_STUDIO_CONFIG__.KB_API_BASE_URL.
  *
- * - Absolute URLs (http/https) → returned as-is
- * - Root-relative paths (/plugins/...) → prefixed with the API origin
+ * - Protocol-relative URLs (//...) → rejected
+ * - Root-relative paths (/plugins/...) → prefixed with the API origin when configured
+ * - Absolute http(s) URLs → allowed only for same-origin, API origin, or KB_ALLOWED_REMOTE_ORIGINS
+ * - All other schemes / relative paths → rejected
  */
-function resolveEntryUrl(url: string): string {
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    return url;
+export function resolveEntryUrl(url: string): string {
+  if (/[\u0000-\u0020\u007f\\]/.test(url)) {
+    throw new Error(`Invalid remoteEntryUrl: control characters, whitespace, or backslashes are not allowed (${url})`);
   }
+  if (url.startsWith('//')) {
+    throw new Error(`Untrusted remoteEntryUrl: protocol-relative URL is not allowed (${url})`);
+  }
+
+  const cfg = typeof window !== 'undefined'
+    ? (window as Window & { __KB_STUDIO_CONFIG__?: Record<string, string> }).__KB_STUDIO_CONFIG__
+    : undefined;
+
   if (url.startsWith('/')) {
-    try {
-      const cfg = (window as Window & { __KB_STUDIO_CONFIG__?: Record<string, string> }).__KB_STUDIO_CONFIG__;
-      const apiBase = cfg?.KB_API_BASE_URL ?? '';
-      if (apiBase) {
-        return new URL(apiBase).origin + url;
+    const apiBase = cfg?.KB_API_BASE_URL ?? '';
+    let baseOrigin = 'http://localhost';
+    if (apiBase) {
+      try {
+        baseOrigin = new URL(apiBase).origin;
+      } catch {
+        // fall through
       }
-    } catch {
-      // fall through
+    } else if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
+      baseOrigin = window.location.origin;
     }
+    let resolved: URL;
+    try {
+      resolved = new URL(url, baseOrigin);
+    } catch {
+      throw new Error(`Invalid remoteEntryUrl: ${url}`);
+    }
+    if (resolved.origin !== baseOrigin || resolved.pathname.startsWith('//')) {
+      throw new Error(`Untrusted remoteEntryUrl: resolved origin mismatch (${url})`);
+    }
+    return apiBase ? `${baseOrigin}${resolved.pathname}${resolved.search}${resolved.hash}` : `${resolved.pathname}${resolved.search}${resolved.hash}`;
   }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`Invalid remoteEntryUrl: ${url}`);
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Unsupported remoteEntryUrl scheme: ${parsed.protocol}`);
+  }
+
+  const allowedOrigins = getAllowedRemoteOrigins(cfg);
+  if (!allowedOrigins.has(parsed.origin)) {
+    throw new Error(`Untrusted remoteEntryUrl origin: ${parsed.origin}`);
+  }
+
   return url;
 }
 
@@ -57,10 +131,15 @@ export function initFederation(plugins: StudioPluginEntryV2[]): void {
 
   init({
     name: 'studioHost',
-    remotes: plugins.map((plugin) => ({
-      name: plugin.remoteName,
-      entry: resolveEntryUrl(plugin.remoteEntryUrl),
-    })),
+    remotes: plugins.map((plugin) => {
+      if (!REMOTE_NAME_RE.test(plugin.remoteName)) {
+        throw new Error(`Invalid remoteName: ${plugin.remoteName}`);
+      }
+      return {
+        name: plugin.remoteName,
+        entry: resolveEntryUrl(plugin.remoteEntryUrl),
+      };
+    }),
   });
 
   mfInitialized = true;
@@ -149,6 +228,7 @@ export async function loadPageComponent(
   retries = 2,
   retryDelay = 1000,
 ): Promise<{ default: ComponentType<unknown> }> {
+  validateRemoteEntry(remoteName, exposedModule);
   if (remoteEntryUrl) {
     syncRemoteEntry(remoteName, remoteEntryUrl);
   }
@@ -201,9 +281,7 @@ export async function loadPluginModule<T>(
   exposedModule: string,
   remoteEntryUrl: string,
 ): Promise<T> {
-  if (!/^\.\/[A-Za-z0-9_/-]+$/.test(exposedModule) || exposedModule.includes('..')) {
-    throw new PageLoadError('Invalid plugin module entry', remoteName, exposedModule);
-  }
+  validateRemoteEntry(remoteName, exposedModule);
   syncRemoteEntry(remoteName, remoteEntryUrl);
   const module = await loadRemote<T>(`${remoteName}/${exposedModule.slice(2)}`);
   if (!module) { throw new PageLoadError('Plugin module resolved to null', remoteName, exposedModule); }

@@ -10,6 +10,7 @@
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
 import type { ILogger } from '@kb-labs/core-platform';
 import type { ManifestV3 } from '@kb-labs/plugin-contracts';
 import type { IResourceBroker } from '@kb-labs/core-resource-broker';
@@ -62,7 +63,7 @@ function makeAuthContext(namespaceId = NS) {
     userId: 'admin-001',
     namespaceId,
     tier: 'free' as const,
-    permissions: ['webhooks:write', 'webhooks:read'],
+    permissions: [PERMISSIONS.PLUGINS_READ, PERMISSIONS.PLUGINS_WRITE, 'webhooks:write', 'webhooks:read'],
   };
 }
 

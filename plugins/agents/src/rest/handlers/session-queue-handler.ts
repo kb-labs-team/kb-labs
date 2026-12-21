@@ -1,8 +1,16 @@
 import { defineHandler, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
 import type { QueueMutationResult } from '../../contracts/index.js';
+import { SessionManager } from '../../core/index.js';
 import { publishSession } from '../session-transport.js';
 import { RunManager } from '../run-manager.js';
 import { SessionControls } from '../session-controls.js';
+
+async function assertSessionAccess(ctx: PluginContextV3, sessionId: string): Promise<void> {
+  const session = await new SessionManager(ctx.cwd, ctx.tenantId).loadSession(sessionId);
+  if (!session) {
+    throw new Error('Session not found');
+  }
+}
 
 function validateId(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(value)) {
@@ -24,6 +32,7 @@ function broadcast(ctx: PluginContextV3, sessionId: string, result: QueueMutatio
 export const enqueueHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput<{ id: string; text: string }>): Promise<QueueMutationResult> {
     const sessionId = validateId((input.params as Record<string, unknown> | undefined)?.sessionId);
+    await assertSessionAccess(ctx, sessionId);
     const id = validateId((input.body as { id?: unknown } | undefined)?.id);
     const text = validateText((input.body as { text?: unknown } | undefined)?.text);
     const runId = RunManager.getActiveRunId(sessionId, ctx.cwd);
@@ -38,6 +47,7 @@ export const enqueueHandler = defineHandler({
 export const editHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput<{ text: string }>): Promise<QueueMutationResult> {
     const sessionId = validateId((input.params as Record<string, unknown> | undefined)?.sessionId);
+    await assertSessionAccess(ctx, sessionId);
     const id = validateId((input.params as Record<string, unknown> | undefined)?.id);
     const text = validateText((input.body as { text?: unknown } | undefined)?.text);
     return broadcast(ctx, sessionId, await SessionControls.edit(ctx.cwd, sessionId, id, text));
@@ -47,6 +57,7 @@ export const editHandler = defineHandler({
 export const deleteHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput<void>): Promise<QueueMutationResult> {
     const sessionId = validateId((input.params as Record<string, unknown> | undefined)?.sessionId);
+    await assertSessionAccess(ctx, sessionId);
     const id = validateId((input.params as Record<string, unknown> | undefined)?.id);
     return broadcast(ctx, sessionId, await SessionControls.remove(ctx.cwd, sessionId, id));
   },

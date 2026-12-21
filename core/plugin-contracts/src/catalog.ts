@@ -197,6 +197,7 @@ export type InstallOwnedRelativePath = string & { readonly [installOwnedRelative
 interface MarketplaceEntryMetadata {
   trust?: 'trusted' | 'untrusted';
   signature?: EntitySignature;
+  treeIntegrity?: string;
   primaryKind?: EntityKind;
   provides?: EntityKind[];
   enabled?: boolean;

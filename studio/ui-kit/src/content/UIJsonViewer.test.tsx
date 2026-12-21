@@ -16,4 +16,23 @@ describe('UIJsonViewer', () => {
     const { container } = render(<UIJsonViewer data={{ value: 'sample' }} />);
     expect(container.querySelector('pre')?.style.whiteSpace).toBe('pre');
   });
+
+  // case: S-381.6
+  it('renders HTML, script, and escaped-quote payloads as inert text nodes with syntax spans', () => {
+    const payload = {
+      xss: '<script>alert(1)</script>',
+      img: '<img src=x onerror=alert(1)>',
+      quoted: 'foo" onload="alert(1)',
+      ok: true,
+      count: 42,
+      empty: null,
+    };
+    const { container } = render(<UIJsonViewer data={payload} showLineNumbers />);
+    expect(container.querySelector('script')).toBeNull();
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.textContent).toContain('<script>alert(1)</script>');
+    expect(container.textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(container.textContent).toContain('foo\\" onload=\\"alert(1)');
+    expect(container.querySelectorAll('pre span').length).toBeGreaterThan(5);
+  });
 });

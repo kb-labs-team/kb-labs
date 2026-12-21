@@ -26,6 +26,7 @@
  * another plugin's namespace.
  */
 
+import { createHash } from 'node:crypto';
 import { PermissionError } from '@kb-labs/plugin-contracts';
 import type {
   IDocumentDatabase,
@@ -43,6 +44,7 @@ import type {
   SetOpts,
 } from '@kb-labs/core-platform/adapters';
 import type { PermissionSpec } from '@kb-labs/plugin-contracts';
+import { encodeScopeSegment, encodeSqlIdentifierToken, type ExecutionScope } from './execution-scope.js';
 
 const NAMESPACE_SEPARATOR = '__';
 const KV_NAMESPACE_SEPARATOR = ':';
@@ -62,17 +64,10 @@ const validateName = (pluginId: string, kind: 'collection' | 'export', name: str
   if (name.includes(NAMESPACE_SEPARATOR)) {
     throw permissionDenied(pluginId, 'platform.database.document', `${kind} '${name}' contains reserved separator '${NAMESPACE_SEPARATOR}'`);
   }
+  if (name === 'sys' || name.startsWith('sys_')) {
+    throw permissionDenied(pluginId, 'platform.database.document', `${kind} '${name}' uses reserved system prefix`);
+  }
 };
-
-/**
- * Manifest plugin ids are scoped npm package names (`@kb-labs/steward`),
- * but the composed storage name reaches the adapter as a SQL identifier
- * (sqlite table name) — `@` and `/` aren't legal there. Sanitize only the
- * segment used for storage names; `pluginId` itself keeps its readable
- * form everywhere else (ACL lookups, error messages).
- */
-const sanitizeForIdentifier = (pluginId: string): string =>
-  pluginId.replace(/[^a-zA-Z0-9_]/g, '_');
 
 interface CollectionAcl {
   /** Plugin owns this collection — full CRUD. */
@@ -95,18 +90,35 @@ type Acl = CollectionAcl | AccessAcl;
  * wrap time — every per-call check is then an O(1) map lookup instead of
  * a linear scan over the permission spec.
  */
+function formatStorageName(
+  owner: string,
+  collection: string,
+  scope?: ExecutionScope,
+): string {
+  if (scope) {
+    const digest = createHash('sha256')
+      .update(`${scope.tenantId}\0${scope.projectId}\0${owner}\0${collection}`)
+      .digest('hex')
+      .slice(0, 32);
+    return `s_${digest}`;
+  }
+  const ownerToken = /^[a-zA-Z0-9]+$/.test(owner) ? owner : encodeSqlIdentifierToken(owner);
+  const safeOwner = /^\d/.test(ownerToken) ? `p_${ownerToken}` : ownerToken;
+  return `${safeOwner}${NAMESPACE_SEPARATOR}${collection}`;
+}
+
 function compileDocumentAcl(
   pluginId: string,
   perm: NonNullable<NonNullable<PermissionSpec['platform']>['database']>['document'],
+  scope?: ExecutionScope,
 ): { acl: Map<string, Acl>; allowDDL: boolean } {
   const acl = new Map<string, Acl>();
-  const storagePluginId = sanitizeForIdentifier(pluginId);
   for (const own of perm?.owns ?? []) {
     validateName(pluginId, 'collection', own);
     if (acl.has(own)) {
       throw permissionDenied(pluginId, 'platform.database.document', `Collection '${own}' declared twice in owns for plugin '${pluginId}'`);
     }
-    acl.set(own, { ownedBy: 'self', storageName: `${storagePluginId}${NAMESPACE_SEPARATOR}${own}` });
+    acl.set(own, { ownedBy: 'self', storageName: formatStorageName(pluginId, own, scope) });
   }
   for (const grant of perm?.access ?? []) {
     validateName(pluginId, 'collection', grant.collection);
@@ -122,7 +134,7 @@ function compileDocumentAcl(
     acl.set(grant.collection, {
       ownedBy: 'other',
       ops: new Set(grant.ops),
-      storageName: `${sanitizeForIdentifier(grant.owner)}${NAMESPACE_SEPARATOR}${grant.collection}`,
+      storageName: formatStorageName(grant.owner, grant.collection, scope),
     });
   }
   return { acl, allowDDL: perm?.ddl?.ownCollections === true };
@@ -173,12 +185,13 @@ export function wrapDocumentDatabase(
   raw: IDocumentDatabase,
   pluginId: string,
   permissions: PermissionSpec,
+  scope?: ExecutionScope,
 ): IDocumentDatabase {
   const docPerm = permissions.platform?.database?.document;
   if (!docPerm) {
     return createDocumentDenyStub(pluginId);
   }
-  const { acl, allowDDL } = compileDocumentAcl(pluginId, docPerm);
+  const { acl, allowDDL } = compileDocumentAcl(pluginId, docPerm, scope);
 
   const resolveRead = (c: string): string => resolveCollection(pluginId, acl, allowDDL, c, 'read');
   const resolveWrite = (c: string): string => resolveCollection(pluginId, acl, allowDDL, c, 'write');
@@ -247,7 +260,7 @@ export function wrapDocumentDatabase(
     },
 
     ping: () => raw.ping(),
-    close: (opts?: { drainTimeoutMs?: number }) => raw.close(opts),
+    close: async () => {},
   };
 
   return wrap;
@@ -311,19 +324,25 @@ export function wrapKVStore(
   raw: IKVStore,
   pluginId: string,
   permissions: PermissionSpec,
+  scope?: ExecutionScope,
 ): IKVStore {
   const kvPerm = permissions.platform?.database?.kvStore;
   if (!kvPerm) {
     return createKVDenyStub(pluginId);
   }
-  const ns = `${pluginId}${KV_NAMESPACE_SEPARATOR}`;
+  const ns = scope
+    ? `v1/t:${encodeScopeSegment(scope.tenantId)}/p:${encodeScopeSegment(scope.projectId)}/pl:${encodeScopeSegment(pluginId)}/`
+    : `${pluginId}${KV_NAMESPACE_SEPARATOR}`;
   const validateKey = (k: string): void => {
     if (!k || typeof k !== 'string') {
       throw permissionDenied(pluginId, 'platform.database.kvStore', 'KV key must be a non-empty string');
     }
+    if (k.startsWith('auth:') || k.startsWith('sys:')) {
+      throw permissionDenied(pluginId, 'platform.database.kvStore', `KV key '${k}' uses a reserved prefix`);
+    }
   };
   const prefix = (k: string): string => { validateKey(k); return ns + k; };
-  const strip = (k: string): string => k.startsWith(ns) ? k.slice(ns.length) : k;
+  const strip = (k: string): string => k.slice(ns.length);
 
   // Async wrappers convert sync `validateKey` throws into rejected promises,
   // matching the IKVStore contract (callers `await` every operation).
@@ -348,11 +367,12 @@ export function wrapKVStore(
     scan: async function* (prefixArg?: string, o?: { batchSize?: number } & SignalOpts) {
       const scanPrefix = prefixArg === undefined ? ns : ns + prefixArg;
       for await (const { key, value } of raw.scan(scanPrefix, o)) {
+        if (!key.startsWith(ns)) {continue;}
         yield { key: strip(key), value };
       }
     },
     ping: () => raw.ping(),
-    close: (opts?: { drainTimeoutMs?: number }) => raw.close(opts),
+    close: async () => {},
   };
 }
 

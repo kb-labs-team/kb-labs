@@ -65,7 +65,7 @@ describe('DockerEnvironmentAdapter', () => {
         workspacePath: '/repo', executionPolicy: { mounts: [], environment: {} },
       })).rejects.toMatchObject({ failureCause: 'daemon-error' });
       expect(execDocker.mock.calls.map(([args]) => args)).toContainEqual([
-        'rm', '-f', expect.stringMatching(/^kb-env-attached-run-no-ready-/),
+        'rm', '-f', '--', expect.stringMatching(/^kb-env-attached-run-no-ready-/),
       ]);
     } finally {
       await adapter.destroy(environmentId);
@@ -104,7 +104,7 @@ describe('DockerEnvironmentAdapter', () => {
       await teardown;
       expect(outcome).toBe('finished');
       await expect(stream.completion).resolves.toMatchObject({ code: 0, signal: null });
-      expect(execDocker).toHaveBeenCalledWith(['rm', '-f', expect.stringMatching(/^kb-env-attached-run-ready-/)]);
+      expect(execDocker).toHaveBeenCalledWith(['rm', '-f', '--', expect.stringMatching(/^kb-env-attached-run-ready-/)]);
       expect(execDocker.mock.calls.map(([args]) => args[0])).toEqual(['info', 'image', 'rm', 'ps']);
     } finally {
       await adapter.destroy(environmentId);
@@ -141,8 +141,8 @@ describe('DockerEnvironmentAdapter', () => {
       await adapter.destroy(environmentId);
       const rmCalls = execDocker.mock.calls.map(([args]) => args).filter(([command]) => command === 'rm');
       expect(rmCalls).toHaveLength(2);
-      expect(rmCalls[0]?.[2]).toMatch(/^kb-env-attached-run-remove-failure-/);
-      expect(rmCalls[1]?.[2]).toBe(rmCalls[0]?.[2]);
+      expect(rmCalls[0]?.[3]).toMatch(/^kb-env-attached-run-remove-failure-/);
+      expect(rmCalls[1]?.[3]).toBe(rmCalls[0]?.[3]);
     } finally {
       await adapter.destroy(environmentId);
       rmSync(directory, { recursive: true, force: true });
@@ -169,7 +169,7 @@ describe('DockerEnvironmentAdapter', () => {
         workspacePath: '/repo', executionPolicy: { mounts: [], environment: {} },
       });
       await expect(adapter.destroy(environmentId)).resolves.toBeUndefined();
-      expect(execDocker).toHaveBeenCalledWith(['rm', '-f', expect.stringMatching(/^kb-env-attached-run-rm-race-/)]);
+      expect(execDocker).toHaveBeenCalledWith(['rm', '-f', '--', expect.stringMatching(/^kb-env-attached-run-rm-race-/)]);
       expect(execDocker.mock.calls.filter(([args]) => args[0] === 'ps')).toHaveLength(2);
     } finally {
       await adapter.destroy(environmentId);
@@ -239,8 +239,7 @@ describe('DockerEnvironmentAdapter', () => {
     expect(runArgs[0]).toBe('run');
     expect(runArgs).toContain('-d');
     expect(runArgs).toContain('--rm');
-    expect(runArgs).toContain('--network');
-    expect(runArgs[runArgs.indexOf('--network') + 1]).toBe('none');
+    expect(runArgs).toContain('--network=none');
     expect(runArgs).toContain('-e');
     expect(runArgs).toContain('A=1');
     expect(runArgs).toContain('B=2');

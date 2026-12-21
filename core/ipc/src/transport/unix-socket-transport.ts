@@ -72,6 +72,10 @@ export class UnixSocketTransport implements ITransport {
 
   constructor(private config: UnixSocketConfig = {}) {}
 
+  setAuthToken(token: string | undefined): void {
+    this.config.authToken = token;
+  }
+
   /**
    * Connect to Unix socket server.
    * Called lazily on first send() or explicitly.

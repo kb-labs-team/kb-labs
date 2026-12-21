@@ -12,7 +12,7 @@ export function validSessionId(value: unknown): string {
 }
 async function requireSession(ctx: PluginContextV3, input: RestInput): Promise<AgentSessionInfo> {
   const id = validSessionId((input.params as Record<string, unknown> | undefined)?.sessionId);
-  const session = await new SessionManager(ctx.cwd).getSessionInfo(id);
+  const session = await new SessionManager(ctx.cwd, ctx.tenantId).getSessionInfo(id);
   if (!session) { throw new Error('Session not found'); }
   return session;
 }

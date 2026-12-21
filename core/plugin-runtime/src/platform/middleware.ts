@@ -1,5 +1,6 @@
 import type { PermissionSpec, AnalyticsAdapter as IAnalytics } from '@kb-labs/plugin-contracts';
 import type { ITransport } from '@kb-labs/core-ipc';
+import type { ExecutionScope } from './execution-scope.js';
 
 // ─── Middleware contract ────────────────────────────────────────────────────
 
@@ -10,6 +11,7 @@ export interface MiddlewareContext {
   readonly permissions: PermissionSpec;
   readonly pluginId: string;
   readonly lifecycle: AdapterLifecycle;
+  readonly scope?: ExecutionScope;
 }
 
 /** Lifecycle hooks available to middleware. Registered during wrap(), called by the platform. */

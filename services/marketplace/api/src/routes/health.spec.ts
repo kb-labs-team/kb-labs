@@ -101,7 +101,7 @@ describe('marketplace observability surfaces', () => {
       const syncResponse = await server.inject({
         method: 'POST',
         url: '/api/v1/marketplace/workspace/sync',
-        payload: { include: ['plugins/*'] },
+        payload: { include: ['plugins/*'], scope: 'project', projectRoot: '/tmp/project' },
       });
       expect(syncResponse.statusCode).toBe(200);
     }

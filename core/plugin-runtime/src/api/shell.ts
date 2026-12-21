@@ -1,11 +1,13 @@
 /** Governed ShellAPI facade. Native spawning belongs to IProcessExecutor. */
 
-import { basename } from 'node:path';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { createErrorEnvelope, ErrorEnvelopeError } from '@kb-labs/core-platform';
 import type { ShellAPI, ExecResult, ExecOptions, PermissionSpec } from '@kb-labs/plugin-contracts';
 import { matchesPermissionPattern, PermissionError } from '@kb-labs/plugin-contracts';
 import type { IProcessExecutor, ProcessExecutionIdentity, ProcessResult } from '@kb-labs/core-platform/adapters';
 import { GovernedProcessError } from '../process/errors.js';
+import { assertSafeChildEnvOverrides, sanitizeChildEnv } from '../sandbox/sanitize-env.js';
 
 const BLOCKED_COMMANDS = [
   'rm -rf /', 'rm -rf /*', 'mkfs', 'dd if=', ':(){:|:&};:',
@@ -24,6 +26,32 @@ export interface CreateShellAPIOptions {
 function processError(error: unknown): Error {
   if (error instanceof Error) { return error; }
   return new Error(String(error));
+}
+
+function isContainedPath(base: string, candidate: string): boolean {
+  return candidate === base || candidate.startsWith(base + path.sep);
+}
+
+function nearestExistingRealpath(targetPath: string): string {
+  let current = path.resolve(targetPath);
+  const missing: string[] = [];
+  while (true) {
+    try {
+      const real = fs.realpathSync(current);
+      return missing.length > 0 ? path.resolve(real, ...missing) : real;
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+        const parent = path.dirname(current);
+        if (parent === current) {
+          return path.resolve(targetPath);
+        }
+        missing.unshift(path.basename(current));
+        current = parent;
+        continue;
+      }
+      throw error;
+    }
+  }
 }
 
 export function createShellAPI(options: CreateShellAPIOptions): ShellAPI {
@@ -51,13 +79,49 @@ export function createShellAPI(options: CreateShellAPIOptions): ShellAPI {
           throw new PermissionError('Dangerous command blocked', permissionDetails);
         }
       }
-      if (!allowedCommands.some((pattern) => matchesPermissionPattern(command, pattern) || matchesPermissionPattern(basename(command), pattern))) {
+      const hasPathSeparator = command.includes('/') || command.includes('\\');
+      const isBareCommand = !hasPathSeparator && command !== '' && command !== '.' && command !== '..';
+      const isAllowed = allowedCommands.some((pattern) => {
+        if (hasPathSeparator) {
+          return matchesPermissionPattern(command, pattern);
+        }
+        return isBareCommand && matchesPermissionPattern(command, pattern);
+      });
+      if (!isAllowed) {
         throw new PermissionError('Command not in whitelist', permissionDetails);
       }
 
+      if (execOptions?.env) {
+        assertSafeChildEnvOverrides(execOptions.env, {
+          pluginId,
+          permission: 'plugin.shell.env',
+          blockPlatformSecrets: true,
+        });
+      }
+      const sanitizedEnv = sanitizeChildEnv(process.env, execOptions?.env);
+
       const requestedTimeout = execOptions?.timeout ?? quotas.timeoutMs ?? 30_000;
       const timeoutMs = Math.min(requestedTimeout, quotas.timeoutMs ?? requestedTimeout);
-      const processCwd = execOptions?.cwd ?? cwd;
+      const baseCwd = path.resolve(cwd);
+      const processCwd = execOptions?.cwd !== undefined
+        ? path.resolve(baseCwd, execOptions.cwd)
+        : cwd;
+      if (execOptions?.cwd !== undefined) {
+        if (!isContainedPath(baseCwd, processCwd)) {
+          throw new PermissionError(`Shell cwd '${execOptions.cwd}' escapes workspace directory`, {
+            plugin: pluginId,
+            permission: 'shell.cwd',
+          });
+        }
+        const realBase = nearestExistingRealpath(baseCwd);
+        const realTarget = nearestExistingRealpath(processCwd);
+        if (!isContainedPath(realBase, realTarget)) {
+          throw new PermissionError(`Shell cwd '${execOptions.cwd}' escapes workspace directory`, {
+            plugin: pluginId,
+            permission: 'shell.cwd',
+          });
+        }
+      }
       let result: ProcessResult;
       try {
         result = await executor.execute({
@@ -65,7 +129,7 @@ export function createShellAPI(options: CreateShellAPIOptions): ShellAPI {
           command,
           args,
           cwd: processCwd,
-          env: execOptions?.env,
+          env: sanitizedEnv,
           signal: execOptions?.signal ?? options.signal,
           retry: execOptions?.retry,
           limits: {

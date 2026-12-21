@@ -109,7 +109,7 @@ export function createMassReplaceTool(context: ToolContext): Tool {
 
       try {
         // Validate and resolve scope directory
-        const scopeValidation = validatePath(context.workingDir, scope);
+        const scopeValidation = validatePath(context.workingDir, scope, { blockInternalKbState: true });
         if (!scopeValidation.valid) {
           return {
             success: false,
@@ -137,7 +137,7 @@ export function createMassReplaceTool(context: ToolContext): Tool {
           cwd: scopePath,
           nodir: true,
           absolute: false,
-          ignore: ['**/node_modules/**', '**/dist/**', '**/.git/**'],
+          ignore: ['**/node_modules/**', '**/dist/**', '**/.git/**', '**/.kb/agents/**'],
         });
 
         if (matches.length === 0) {
@@ -194,7 +194,7 @@ export function createMassReplaceTool(context: ToolContext): Tool {
           const scopedPath = path.join(scope, relPath);
 
           // Validate path
-          const validation = validatePath(context.workingDir, scopedPath);
+          const validation = validatePath(context.workingDir, scopedPath, { blockInternalKbState: true });
           if (!validation.valid) {
             return {
               success: false,

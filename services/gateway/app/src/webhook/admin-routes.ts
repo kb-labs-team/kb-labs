@@ -18,7 +18,9 @@
  * duration of the operation, not just the guard check.
  */
 
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
+import type { AuthContext } from '@kb-labs/gateway-contracts';
 import { sendAuthError } from '../auth/error-response.js';
 import type { ICache, ILogger } from '@kb-labs/core-platform';
 import type { IResourceBroker } from '@kb-labs/core-resource-broker';
@@ -47,6 +49,26 @@ const RL_LIST = 'webhook-admin:list';
 const RL_REVOKE = 'webhook-admin:revoke';
 const RL_HISTORY = 'webhook-admin:history';
 
+function requireWebhookAdminAuth(
+  auth: AuthContext | undefined,
+  reply: FastifyReply,
+  permission: string,
+): auth is AuthContext {
+  if (!auth) {
+    void sendAuthError(reply, 401);
+    return false;
+  }
+  if (auth.source === 'host-runner' || auth.source === 'platform-app') {
+    void sendAuthError(reply, 403, permission, `Credential source "${auth.source}" cannot manage webhooks.`);
+    return false;
+  }
+  if (!auth.permissions.includes(permission)) {
+    void sendAuthError(reply, 403, permission);
+    return false;
+  }
+  return true;
+}
+
 // ── Public API ────────────────────────────────────────────────────────────────
 
 export function registerWebhookAdminRoutes(
@@ -69,8 +91,8 @@ export function registerWebhookAdminRoutes(
     '/api/v1/webhooks/history/:webhookId',
     async (request, reply) => {
       const auth = request.authContext;
-      if (!auth) {
-        return sendAuthError(reply, 401);
+      if (!requireWebhookAdminAuth(auth, reply, PERMISSIONS.PLUGINS_READ)) {
+        return;
       }
 
       const acquired = await broker.tryAcquire(RL_HISTORY);
@@ -94,8 +116,8 @@ export function registerWebhookAdminRoutes(
 
   scope.post('/api/v1/webhooks/provision', async (request, reply) => {
     const auth = request.authContext;
-    if (!auth) {
-      return sendAuthError(reply, 401);
+    if (!requireWebhookAdminAuth(auth, reply, PERMISSIONS.PLUGINS_WRITE)) {
+      return;
     }
 
     // Acquire rate-limit token for the FULL duration of the handler so the
@@ -148,8 +170,8 @@ export function registerWebhookAdminRoutes(
 
   scope.get('/api/v1/webhooks', async (request, reply) => {
     const auth = request.authContext;
-    if (!auth) {
-      return sendAuthError(reply, 401);
+    if (!requireWebhookAdminAuth(auth, reply, PERMISSIONS.PLUGINS_READ)) {
+      return;
     }
 
     const acquired = await broker.tryAcquire(RL_LIST);
@@ -196,8 +218,8 @@ export function registerWebhookAdminRoutes(
     '/api/v1/webhooks/:pluginId/:event',
     async (request, reply) => {
       const auth = request.authContext;
-      if (!auth) {
-      return sendAuthError(reply, 401);
+      if (!requireWebhookAdminAuth(auth, reply, PERMISSIONS.PLUGINS_WRITE)) {
+        return;
       }
 
       const acquired = await broker.tryAcquire(RL_REVOKE);
@@ -222,8 +244,8 @@ export function registerWebhookAdminRoutes(
     '/api/v1/webhooks/:pluginId/:event/:instanceId',
     async (request, reply) => {
       const auth = request.authContext;
-      if (!auth) {
-      return sendAuthError(reply, 401);
+      if (!requireWebhookAdminAuth(auth, reply, PERMISSIONS.PLUGINS_WRITE)) {
+        return;
       }
 
       const acquired = await broker.tryAcquire(RL_REVOKE);

@@ -33,9 +33,10 @@
 
 import { randomBytes } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
-import type { PlatformServices } from '@kb-labs/plugin-contracts';
+import type { PlatformServices, PluginContextDescriptor } from '@kb-labs/plugin-contracts';
 import type { IPlatformAdapters } from '@kb-labs/core-platform';
 import { UnixSocketServer, createSocketPath } from '@kb-labs/core-ipc';
+import { createHostGovernedIpcPlatform } from '@kb-labs/plugin-runtime';
 import type { PlatformTransportFactory, PlatformTransportServer } from '../types.js';
 
 /**
@@ -48,6 +49,7 @@ export class UnixSocketPlatformTransportFactory implements PlatformTransportFact
   readonly type = 'unix-socket';
 
   private server: UnixSocketServer | null = null;
+  private hostPlatform?: IPlatformAdapters;
   private readonly socketPath: string;
 
   constructor() {
@@ -65,7 +67,12 @@ export class UnixSocketPlatformTransportFactory implements PlatformTransportFact
     if (this.server) {
       return; // Already started
     }
-    this.server = new UnixSocketServer(platform as unknown as IPlatformAdapters, { socketPath: this.socketPath });
+    this.hostPlatform = platform as unknown as IPlatformAdapters;
+    this.server = new UnixSocketServer(this.hostPlatform, {
+      socketPath: this.socketPath,
+      requireAuth: true,
+      requireExecutionSession: true,
+    });
     await this.server.start();
   }
 
@@ -78,17 +85,42 @@ export class UnixSocketPlatformTransportFactory implements PlatformTransportFact
       await this.server.close();
       this.server = null;
     }
+    this.hostPlatform = undefined;
   }
 
   /**
-   * Pass the socket path to each worker process via env.
-   * worker-script.ts reads KB_PLATFORM_SOCKET_PATH when
-   * KB_PLATFORM_TRANSPORT === 'unix-socket'.
+   * Pass only the socket path to each worker process via env.
+   * Per-execution session tokens are sent over IPC on each execute message,
+   * never placed in the child process environment.
    */
   getChildEnv(): Record<string, string> {
     return {
       KB_PLATFORM_SOCKET_PATH: this.socketPath,
     };
+  }
+
+  /**
+   * Register a host-governed IPC session for a single execution and return
+   * its opaque token.
+   */
+  beginExecution(descriptor: PluginContextDescriptor): string | undefined {
+    if (!this.server || !this.hostPlatform) {
+      return undefined;
+    }
+    const { governed, allowedAdapters } = createHostGovernedIpcPlatform(this.hostPlatform, descriptor);
+    const executionToken = randomBytes(32).toString('hex');
+    this.server.registerExecutionSession(executionToken, {
+      platform: governed,
+      allowedAdapters,
+    });
+    return executionToken;
+  }
+
+  /**
+   * Unregister a per-execution IPC session once the execution finishes.
+   */
+  endExecution(executionToken: string): void {
+    this.server?.unregisterExecutionSession(executionToken);
   }
 
   /**

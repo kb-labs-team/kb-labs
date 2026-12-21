@@ -14,9 +14,9 @@ Service planes use the initialized `platform.executionBackend`; backend construc
 
 | Backend | Description | Use case |
 |---------|-------------|----------|
-| `InProcessBackend` | Runs handler in same Node.js process | Development, trusted plugins |
-| `WorkerPoolBackend` | Runs in Node.js worker threads | CPU-bound handlers, isolation |
-| `SubprocessBackend` | Spawns child process per execution | Full isolation, untrusted plugins |
+| `InProcessBackend` | Runs handler in same Node.js process | Development, trusted plugins (no isolation) |
+| `WorkerPoolBackend` | Runs in pooled forked Node.js child processes | Fault isolation for trusted plugins (cooperative governance, not an OS sandbox) |
+| `SubprocessBackend` | Spawns child process per execution | Process-level fault isolation (not an OS sandbox; use `container` / `kb-sandbox-runner` for untrusted plugins) |
 
 ## Workspace Management
 

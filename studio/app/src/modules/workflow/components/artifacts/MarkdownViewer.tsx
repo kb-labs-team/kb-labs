@@ -27,7 +27,12 @@ const S = {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
 }
 
 function slugify(text: string): string {
@@ -35,7 +40,8 @@ function slugify(text: string): string {
 }
 
 function anchorLink(id: string, text: string): string {
-  return `<a href="#${id}" onclick="event.preventDefault();document.getElementById('${id}')?.scrollIntoView({behavior:'smooth'})" style="${S.link};cursor:pointer">${text}</a>`
+  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '')
+  return `<a href="#${escapeHtml(safeId)}" style="${S.link};cursor:pointer">${text}</a>`
 }
 
 function externalLink(url: string, text: string): string {
@@ -77,7 +83,20 @@ function mdToHtml(md: string): string {
   // 3. Inline code
   html = html.replace(/`([^`]+)`/g, (_, c) => `<code style="${S.code}">${c}</code>`)
 
-  // 4. Links (decode &amp; back in href, then route anchor vs external)
+  // 4. Images (block external zero-click image loads by default)
+  html = html.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, rawHref) => {
+    const url = rawHref.replace(/&amp;/g, '&').trim()
+    if (url.startsWith('/') && !url.startsWith('//') && !url.includes('\\') && !/[\x00-\x1f\x7f]/.test(url)) {
+      return `<img src="${escapeHtml(url)}" alt="${alt}" referrerpolicy="no-referrer"/>`
+    }
+    if (/^https?:\/\//i.test(url)) {
+      const label = alt ? `[Image: ${alt}]` : `[Image: ${escapeHtml(url)}]`
+      return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" style="${S.link}">${label}</a>`
+    }
+    return alt ? `[Image: ${alt}]` : '[Image]'
+  })
+
+  // 5. Links (decode &amp; back in href, then route anchor vs external)
   html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, rawHref) => {
     const url = rawHref.replace(/&amp;/g, '&')
     return url.startsWith('#') ? anchorLink(url.slice(1), text) : externalLink(url, text)
@@ -141,6 +160,35 @@ export function MarkdownViewer({ data, editable, onEdit }: Props) {
     )
   }
 
+  const sanitizeMarkdown = (raw: string): string => {
+    const wrapper = DOMPurify.sanitize(raw, {
+      FORBID_TAGS: [
+        'svg',
+        'math',
+        'iframe',
+        'object',
+        'embed',
+        'form',
+        'input',
+        'style',
+        'video',
+        'audio',
+        'source',
+        'track',
+        'picture',
+      ],
+      FORBID_ATTR: ['srcset', 'poster', 'ping', 'background'],
+      RETURN_DOM: true,
+    })
+    for (const el of Array.from(wrapper.querySelectorAll('[style]'))) {
+      const styleValue = el.getAttribute('style') ?? ''
+      if (/url\s*\(|@import\b|\\/i.test(styleValue)) {
+        el.removeAttribute('style')
+      }
+    }
+    return wrapper.innerHTML
+  }
+
   return (
     <div style={{ position: 'relative' }}>
       {editable && (
@@ -150,7 +198,9 @@ export function MarkdownViewer({ data, editable, onEdit }: Props) {
       )}
       <div
         style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--text-primary)' }}
-        dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(mdToHtml(text)) }}
+        dangerouslySetInnerHTML={{
+          __html: sanitizeMarkdown(mdToHtml(text)),
+        }}
       />
     </div>
   )

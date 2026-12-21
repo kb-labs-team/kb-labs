@@ -52,12 +52,19 @@ export async function resolveToken(
 
   // Fallback: host-registry opaque token (issued by /hosts/register).
   // Permissions default to ['host:connect'] for backward compatibility.
-  const hostEntry = await cache.get<{ hostId: string; namespaceId: string; permissions?: string[] }>(
+  const hostEntry = await cache.get<{
+    hostId: string;
+    namespaceId: string;
+    permissions?: string[];
+    kind?: string;
+  }>(
     `host:token:${token}`,
   );
   if (hostEntry) {
+    const isHostRunner = token.startsWith('kbl_host_') || hostEntry.kind === 'host-runner';
     return { ok: true, payload: {
       type: 'machine',
+      ...(isHostRunner ? { source: 'host-runner' as const } : {}),
       userId: hostEntry.hostId,
       namespaceId: hostEntry.namespaceId,
       tier: 'free',

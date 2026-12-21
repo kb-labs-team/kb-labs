@@ -11,6 +11,7 @@ import { normalizeBasePath, resolvePaths } from './path-helpers';
 import { loadEffectiveConfig } from '@kb-labs/core-config';
 import { platform } from '@kb-labs/core-runtime';
 import { restDomainOperationMetrics } from '../middleware/metrics.js';
+import { requireRestOperator } from './operator-authorization.js';
 
 /**
  * Sensitive keys to redact from adapterOptions
@@ -23,17 +24,48 @@ const SENSITIVE_KEYS = [
   'key',
   'credentials',
   'auth',
+  'dsn',
+  'connectionString',
+  'privateKey',
+  'cookie',
+  'bearer',
+  'webhook',
 ];
+
+/**
+ * Recursively redact sensitive keys from an array
+ */
+function redactArray(
+  items: unknown[],
+  redacted: string[],
+  path: string,
+  redactStrings: boolean,
+): unknown[] {
+  return items.map((item, index) => {
+    const itemPath = `${path}[${index}]`;
+    if (redactStrings && typeof item === 'string') {
+      redacted.push(itemPath);
+      return '***REDACTED***';
+    }
+    if (Array.isArray(item)) {
+      return redactArray(item, redacted, itemPath, redactStrings);
+    }
+    if (item !== null && typeof item === 'object') {
+      return redactSensitiveData(item as Record<string, unknown>, redacted, itemPath);
+    }
+    return item;
+  });
+}
 
 /**
  * Recursively redact sensitive keys from an object
  */
 function redactSensitiveData(
-  obj: Record<string, any>,
+  obj: Record<string, unknown>,
   redacted: string[] = [],
   path: string = ''
-): Record<string, any> {
-  const result: Record<string, any> = {};
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(obj)) {
     const currentPath = path ? `${path}.${key}` : key;
@@ -45,8 +77,10 @@ function redactSensitiveData(
     if (isSensitive && typeof value === 'string') {
       result[key] = '***REDACTED***';
       redacted.push(currentPath);
-    } else if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-      result[key] = redactSensitiveData(value, redacted, currentPath);
+    } else if (Array.isArray(value)) {
+      result[key] = redactArray(value, redacted, currentPath, isSensitive);
+    } else if (value !== null && typeof value === 'object') {
+      result[key] = redactSensitiveData(value as Record<string, unknown>, redacted, currentPath);
     } else {
       result[key] = value;
     }
@@ -109,8 +143,14 @@ export async function registerPlatformRoutes(
   for (const path of configPaths) {
     fastify.get(path, { schema: {
       querystring: { type: 'object', additionalProperties: false },
-      response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { schema: { const: 'kb.platform.config/1' }, ts: { type: 'string', format: 'date-time' }, adapters: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }, { type: 'null' }] } }, adapterOptions: { type: 'object' }, execution: { type: 'object', properties: { mode: { type: 'string' } }, required: ['mode'], additionalProperties: false }, redacted: { type: 'array', items: { type: 'string' } } }, required: ['schema', 'ts', 'adapters', 'adapterOptions', 'execution', 'redacted'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }),
-    } }, async (_request, reply) => {
+      response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { schema: { const: 'kb.platform.config/1' }, ts: { type: 'string', format: 'date-time' }, adapters: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }, { type: 'null' }] } }, adapterOptions: { type: 'object', additionalProperties: true }, execution: { type: 'object', properties: { mode: { type: 'string' } }, required: ['mode'], additionalProperties: false }, redacted: { type: 'array', items: { type: 'string' } } }, required: ['schema', 'ts', 'adapters', 'adapterOptions', 'execution', 'redacted'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }),
+    } }, async (request, reply) => {
+      if (process.env.GATEWAY_INTERNAL_SECRET) {
+        await requireRestOperator(request, reply);
+        if (reply.sent) {
+          return;
+        }
+      }
       try {
         const { adapters, adapterOptions, execution } = await restDomainOperationMetrics.observeOperation(
           'platform.config.get',
@@ -118,7 +158,7 @@ export async function registerPlatformRoutes(
         );
 
         const redacted: string[] = [];
-        const sanitizedOptions = redactSensitiveData(adapterOptions as Record<string, any>, redacted);
+        const sanitizedOptions = redactSensitiveData(adapterOptions as Record<string, unknown>, redacted);
 
         const payload: PlatformConfigPayload = {
           schema: 'kb.platform.config/1',

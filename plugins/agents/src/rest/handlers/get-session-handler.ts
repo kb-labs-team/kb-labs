@@ -26,7 +26,7 @@ export default defineHandler({
         throw new Error('Session ID is required');
       }
 
-      const sessionManager = new SessionManager(ctx.cwd);
+      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
       const session = await sessionManager.getSessionInfo(validSessionId(sessionId));
 
       if (!session) {

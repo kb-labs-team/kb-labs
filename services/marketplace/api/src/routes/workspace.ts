@@ -9,6 +9,7 @@
 
 import '../types.js';
 import type { FastifyInstance } from 'fastify';
+import { requireMutatingScopeIdentity } from './auth-guard.js';
 import { parseMutatingScope, scopeBodySchemaFragment } from '../scope-parser.js';
 
 export function registerWorkspaceRoutes(app: FastifyInstance): void {
@@ -46,6 +47,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance): void {
       autoEnable?: boolean;
     } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
+    if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
     const result = await app.observability.observeOperation(
       'marketplace.sync',
       () => app.marketplace.sync(ctx, {
