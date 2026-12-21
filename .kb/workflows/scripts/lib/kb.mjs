@@ -6,6 +6,7 @@ import { spawnSync, spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { sanitizeSecrets as guardSanitizeSecrets } from '../../../../scripts/security/secret-guard.mjs';
 
 export function workspaceRoot() {
   return process.env.KB_WORKSPACE_ROOT || process.cwd();
@@ -54,23 +55,9 @@ export function runOut(cmd, args = [], opts = {}) {
   return (res.stdout || '').trim();
 }
 
-/** Redact common secret shapes before posting text externally (PR/issue comments). */
+/** Redact common secret shapes before writing artifacts or posting text externally. */
 export function sanitizeSecrets(text) {
-  return text
-    .replace(/gho_[A-Za-z0-9]{10,}/g, '[REDACTED]')
-    .replace(/ghp_[A-Za-z0-9]{10,}/g, '[REDACTED]')
-    .replace(/ghs_[A-Za-z0-9]{10,}/g, '[REDACTED]')
-    .replace(/ghr_[A-Za-z0-9]{10,}/g, '[REDACTED]')
-    .replace(/github_pat_[A-Za-z0-9_]{10,}/g, '[REDACTED]')
-    .replace(/sk-ant-[A-Za-z0-9_-]{10,}/g, '[REDACTED]')
-    .replace(/sk-[A-Za-z0-9]{32,}/g, '[REDACTED]')
-    .replace(/AKIA[A-Z0-9]{16}/g, '[REDACTED]')
-    .replace(/ASIA[A-Z0-9]{16}/g, '[REDACTED]')
-    .replace(/[A-Za-z0-9/+]{40}([^A-Za-z0-9/+=]|$)/g, '[REDACTED]$1')
-    .replace(/:\/\/[^/:@]+:[^/:@]+@/g, '://[REDACTED]:[REDACTED]@')
-    .replace(/(password|passwd|secret|token|api_key|apikey|access_key|private_key)([ ]*[=:]["' ]*)[^ '">,\n]{6,}/gi, '$1$2[REDACTED]')
-    .replace(/-----BEGIN [A-Z ]+ PRIVATE KEY-----[^-]*-----END [A-Z ]+ PRIVATE KEY-----/g, '[REDACTED PRIVATE KEY]')
-    .replace(/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g, '[REDACTED JWT]');
+  return guardSanitizeSecrets(text);
 }
 
 /** Print the workflow engine's structured-output line. */

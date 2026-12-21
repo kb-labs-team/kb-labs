@@ -2,7 +2,7 @@
 // Step: Architect Review Re-run — re-check after agent fix, detect deadlock
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { workspaceRoot, runOut, readFileOrEmpty, callClaude, parseKbOutputLine, emitKbOutput } from './lib/kb.mjs';
+import { workspaceRoot, runOut, readFileOrEmpty, callClaude, parseKbOutputLine, emitKbOutput, sanitizeSecrets } from './lib/kb.mjs';
 
 process.chdir(workspaceRoot());
 
@@ -33,7 +33,7 @@ Be concise. End with exactly:
 ::kb-output::{"verdict":"APPROVED"|"NEEDS_FIXES","blockers_count":N,"summary":"<2-3 sentence summary>"}`;
 
 const res = callClaude({ prompt, outputFormat: 'text', noSessionPersistence: true });
-const reviewText = res.stdout;
+const reviewText = sanitizeSecrets(res.stdout);
 
 // Anchor to the final `::kb-output::` line rather than scanning the whole free-text
 // review, which may contain matching-looking substrings earlier in the model's prose.

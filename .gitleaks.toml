@@ -28,6 +28,16 @@ id = "aws-access-token"
   description = "AWS-shaped false positive in secret detection unit test"
   paths = ['''^core/config/src/__tests__/write-user-config\.spec\.ts$''']
 
+[[rules]]
+id = "sops-age-secret-key"
+description = "SOPS age private key"
+regex = '''AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}'''
+
+[[rules]]
+id = "kb-labs-token"
+description = "KB Labs platform/app secret token"
+regex = '''kb_(?:app|live|sec|pat)_[A-Za-z0-9_-]{24,}'''
+
 # Allowlist of intentional test fixtures, e2e certificates, fake test secrets,
 # and committed build artifacts — NOT real credentials. Path-based so it stays
 # stable across squash-merges (commit-fingerprint allowlists break when SHAs

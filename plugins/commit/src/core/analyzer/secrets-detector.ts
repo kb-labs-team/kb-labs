@@ -4,6 +4,7 @@
  */
 
 import { minimatch } from "minimatch";
+import { redactSecretLine } from "../applier/secret-guard.js";
 
 /**
  * Custom error class for secrets detection
@@ -133,6 +134,13 @@ const SECRET_CONTENT_PATTERNS: Array<{ pattern: RegExp; name: string }> = [
 
   // GitHub
   { pattern: /gh[pousr]_[A-Za-z0-9_]{36,}/, name: 'GitHub Token' },
+  { pattern: /github_pat_[A-Za-z0-9_]{20,}/, name: 'GitHub Fine-Grained PAT' },
+
+  // LLM providers & platform tokens
+  { pattern: /sk-(?:proj|svcacct|live|test)-[A-Za-z0-9_-]{20,}/, name: 'OpenAI Project Key' },
+  { pattern: /sk-ant-[A-Za-z0-9_-]{20,}/, name: 'Anthropic API Key' },
+  { pattern: /AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}/i, name: 'SOPS Age Secret Key' },
+  { pattern: /kb_(?:app|live|sec|pat)_[A-Za-z0-9_-]{24,}/, name: 'KB Labs Secret Token' },
 
   // Slack
   { pattern: /xox[baprs]-[0-9]{10,13}-[0-9]{10,13}-[A-Za-z0-9]{24,}/, name: 'Slack Token' },
@@ -247,10 +255,11 @@ export function detectSecretsWithLocation(
           const snippetEnd = Math.min(line.length, column + matchedText.length + 20);
           const snippet = line.substring(snippetStart, snippetEnd);
 
-          // Truncate matched text if very long (max 50 chars)
-          const displayText = matchedText.length > 50
-            ? matchedText.substring(0, 50) + '...'
-            : matchedText;
+          // Never echo raw secret values in reports or REST responses.
+          const redactedSnippet = redactSecretLine(snippet.trim()).replace(
+            matchedText,
+            '[REDACTED]',
+          );
 
           matches.push({
             file,
@@ -258,8 +267,8 @@ export function detectSecretsWithLocation(
             column: column + 1, // 1-based column numbers
             pattern: pattern.source,
             patternName: name,
-            snippet: snippet.trim(),
-            matchedText: displayText,
+            snippet: redactedSnippet,
+            matchedText: '[REDACTED]',
           });
         }
       }

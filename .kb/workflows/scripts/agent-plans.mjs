@@ -2,7 +2,7 @@
 // Step: Agent Plans
 // Env: ISSUE_NUMBER, ISSUE_TITLE, ISSUE_BODY, PLAN_FEEDBACK
 import { writeFileSync } from 'node:fs';
-import { workspaceRoot, callClaude, parseClaudeJson, emitKbOutput } from './lib/kb.mjs';
+import { workspaceRoot, callClaude, parseClaudeJson, emitKbOutput, sanitizeSecrets } from './lib/kb.mjs';
 
 process.chdir(workspaceRoot());
 
@@ -64,7 +64,8 @@ const { result: rawText, sessionId } = parseClaudeJson(res.stdout);
 const lines = rawText.split('\n');
 const first = lines[0] || '';
 const alreadyImplemented = first.includes('ALREADY_IMPLEMENTED');
-const planText = alreadyImplemented ? lines.slice(1).join('\n').replace(/^\n+/, '') : rawText;
+const rawPlanText = alreadyImplemented ? lines.slice(1).join('\n').replace(/^\n+/, '') : rawText;
+const planText = sanitizeSecrets(rawPlanText);
 
 writeFileSync('PLAN.md', planText);
 console.log('=== PLAN ===');

@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // Step: AI Review
 // Env: ISSUE_NUMBER, ISSUE_TITLE
-import { workspaceRoot, runOut, emitKbOutput } from './lib/kb.mjs';
+import { workspaceRoot, runOut, emitKbOutput, sanitizeSecrets } from './lib/kb.mjs';
 
 process.chdir(workspaceRoot());
 
 const { ISSUE_NUMBER, ISSUE_TITLE } = process.env;
 
-const raw = runOut('pnpm', ['kb', 'review', 'run', '--mode', 'full', '--scope', 'changed', '--task', `Issue #${ISSUE_NUMBER}: ${ISSUE_TITLE}`, '--json'])
-  || '{"passed":true,"issues":[],"summary":"review skipped"}';
+const raw = sanitizeSecrets(
+  runOut('pnpm', ['kb', 'review', 'run', '--mode', 'full', '--scope', 'changed', '--task', `Issue #${ISSUE_NUMBER}: ${ISSUE_TITLE}`, '--json'])
+    || '{"passed":true,"issues":[],"summary":"review skipped"}'
+);
 
 console.log(raw);
 
@@ -20,7 +22,7 @@ try {
 }
 
 const passed = reviewResult.passed !== false;
-const summary = reviewResult.summary || '';
+const summary = sanitizeSecrets(reviewResult.summary || '');
 const issues = reviewResult.issues || [];
 
 emitKbOutput({ passed, issues_count: issues.length, summary, issues });

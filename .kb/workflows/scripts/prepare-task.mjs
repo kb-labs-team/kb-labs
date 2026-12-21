@@ -4,7 +4,7 @@
 //
 // Idempotency: when CLICKUP_TASK_ID is given, search for an existing issue that references
 // it in the body before creating a new one. Prevents duplicate issues/branches/PRs on re-runs.
-import { run, runOut, emitKbOutput } from './lib/kb.mjs';
+import { run, runOut, emitKbOutput, sanitizeSecrets, writeTemp } from './lib/kb.mjs';
 
 const { OWNER, REPO, CLICKUP_TASK_ID } = process.env;
 let { ISSUE_NUMBER } = process.env;
@@ -47,8 +47,9 @@ if (CLICKUP_TASK_ID) {
     console.log(`Issue #${ISSUE_NUMBER} for ClickUp task ${CLICKUP_TASK_ID} is already closed — task done.`);
     alreadyDone = true;
   } else {
-    const issueBody = `${taskDesc}\n\n---\n_Source: [ClickUp ${CLICKUP_TASK_ID}](${taskUrl})_`;
-    const issueUrl = runOut('gh', ['issue', 'create', '--repo', `${OWNER}/${REPO}`, '--title', taskName, '--body', issueBody]);
+    const issueBody = sanitizeSecrets(`${taskDesc}\n\n---\n_Source: [ClickUp ${CLICKUP_TASK_ID}](${taskUrl})_`);
+    const bodyFile = writeTemp(issueBody);
+    const issueUrl = runOut('gh', ['issue', 'create', '--repo', `${OWNER}/${REPO}`, '--title', sanitizeSecrets(taskName || ''), '--body-file', bodyFile]);
 
     const match = issueUrl.match(/(\d+)$/);
     if (!match) {
