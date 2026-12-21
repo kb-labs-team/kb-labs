@@ -3818,6 +3818,28 @@
       "processExitClass": "operation-failure",
       "message": "The activity cursor is unavailable.",
       "hint": "Read a fresh activity snapshot."
+    },
+    {
+      "code": "KB_GATEWAY_RECOVERY_FAILED",
+      "httpStatus": 500,
+      "area": "host",
+      "stage": "recover",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Gateway recovery failed.",
+      "hint": "Inspect the recovery diagnostics and Gateway database state, then retry."
+    },
+    {
+      "code": "KB_WORKSPACE_PATCH_EXPORT_FAILED",
+      "httpStatus": 500,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Git could not prepare the workspace patch.",
+      "hint": "Check repository state, worktree cleanliness, and Git configuration, then retry."
     }
   ]
 }
