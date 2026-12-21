@@ -116,7 +116,7 @@ const wrapLlm: AdapterMiddlewareFn<LLMAdapter> = (adapter, ctx) => {
     ...(adapter.chatWithTools
       ? {
           chatWithTools: async (messages, options) => {
-            const effectiveOptions = enforceAndPinModel(options);
+            const effectiveOptions = enforceAndPinModel(options) ?? options;
             return adapter.chatWithTools!(messages, effectiveOptions);
           },
         }
@@ -699,7 +699,7 @@ export const ADAPTER_REGISTRY = {
           },
           identify: (userId: string, traits?: Record<string, unknown>) => adapter.identify(userId, traits),
           flush: () => adapter.flush(),
-          getEvents: (query: Parameters<NonNullable<typeof scoped.getEvents>>[0]) => {
+          getEvents: (query: Parameters<NonNullable<IPluginAnalytics['getEvents']>>[0]) => {
             if (!grant?.projectEvents || !scoped?.getEvents) {
               throw new PermissionError('Analytics getEvents access denied', {
                 plugin: ctx.pluginId,
