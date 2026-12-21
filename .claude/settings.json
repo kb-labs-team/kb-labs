@@ -77,6 +77,28 @@
             "statusMessage": "Проверка kb-dev config/net-offset..."
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "if": "Bash(git *)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/scripts/security/secret-guard.mjs\" --check-claude-hook",
+            "statusMessage": "Проверка git hooks / secret guard..."
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "if": "Bash(gh *)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/scripts/security/secret-guard.mjs\" --check-claude-hook",
+            "statusMessage": "Проверка секретов перед отправкой в GitHub..."
+          }
+        ]
       }
     ]
   }

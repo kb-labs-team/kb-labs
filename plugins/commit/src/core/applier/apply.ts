@@ -12,6 +12,7 @@ import type {
 } from "../../contracts/index.js";
 import type { ApplyOptions } from "../types";
 import { validatePlanIntegrity, checkPlanStaleness, groupFilesByRepo } from "../validator";
+import { findForbiddenPlanPaths, inspectStagedSecrets } from "./secret-guard.js";
 import { useLogger } from "@kb-labs/sdk";
 
 const GIT_HOOK_NAMES = [
@@ -82,6 +83,21 @@ export async function applyCommitPlan(
       success: false,
       appliedCommits: [],
       errors: integrityErrors,
+    };
+  }
+
+  // 0b. Reject forbidden paths before staleness checks (e.g. `.kb/run-artifacts/*`
+  // is filtered out by getGitStatus and would otherwise suggest `--force`).
+  const forbiddenPathErrors = findForbiddenPlanPaths(
+    plan.commits.flatMap((c) => c.files),
+  );
+  if (forbiddenPathErrors.length > 0) {
+    return {
+      success: false,
+      appliedCommits: [],
+      errors: [
+        `Secret guard blocked commit:\n${forbiddenPathErrors.map((v) => `  - ${v}`).join("\n")}`,
+      ],
     };
   }
 
@@ -194,6 +210,9 @@ async function applyCommit(cwd: string, commit: CommitGroup): Promise<string> {
       `Nothing staged for this commit — files may already be committed or have no changes`,
     );
   }
+
+  // Guard against staging secrets or forbidden runtime artifacts before committing.
+  await inspectStagedSecrets(git, Array.from(stagedSet));
 
   // Commit only the plan files (staging area contains exclusively those at this point)
   const message = formatCommitMessage(commit);

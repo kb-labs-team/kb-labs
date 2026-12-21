@@ -2,7 +2,7 @@
 // Step: Adversarial QA
 // Env: ISSUE_NUMBER, ISSUE_TITLE
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { workspaceRoot, runOut, readFileOrEmpty, callClaude } from './lib/kb.mjs';
+import { workspaceRoot, runOut, readFileOrEmpty, callClaude, sanitizeSecrets } from './lib/kb.mjs';
 
 process.chdir(workspaceRoot());
 
@@ -95,7 +95,7 @@ At the very end output exactly:
 ::kb-output::{"verdict":"PASSED"|"BUGS_FOUND","bugs_count":N,"report":"<2-3 sentence summary>"}`;
 
 const res = callClaude({ prompt, outputFormat: 'text', noSessionPersistence: true });
-const qaText = res.stdout;
+const qaText = sanitizeSecrets(res.stdout);
 
 // Save to artifacts dir (reliable) and /tmp (legacy compat)
 writeFileSync(`${artifactsDir}/qa-report-${ISSUE_NUMBER}.md`, qaText);

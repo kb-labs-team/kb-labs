@@ -2,7 +2,7 @@
 // Step: Functional Verification
 // Env: ISSUE_NUMBER, ISSUE_TITLE, ISSUE_BODY
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { workspaceRoot, runOut, readFileOrEmpty, callClaude, parseKbOutputLine, emitKbOutput } from './lib/kb.mjs';
+import { workspaceRoot, runOut, readFileOrEmpty, callClaude, parseKbOutputLine, emitKbOutput, sanitizeSecrets } from './lib/kb.mjs';
 
 process.chdir(workspaceRoot());
 
@@ -92,7 +92,7 @@ At the very end output exactly one line:
 ::kb-output::{"verdict":"PASSED"|"FAILED","criteria_total":N,"criteria_passed":N}`;
 
 const res = callClaude({ prompt, outputFormat: 'text', noSessionPersistence: true });
-const report = res.stdout;
+const report = sanitizeSecrets(res.stdout);
 
 writeFileSync(`${artifactsDir}/functional-verification-${ISSUE_NUMBER}.md`, report);
 // Print report without its embedded ::kb-output:: line — our own line below is authoritative

@@ -14,9 +14,14 @@ FILES=(
   bootstrap.sh
   scripts/config-mode.sh
   scripts/fix-perms.sh
+  scripts/security/secret-guard.mjs
   scripts/gates/check-dist-exports.sh
   scripts/gates/check-pack-install.sh
   scripts/merge-coverage.sh
+
+  # Git hooks
+  .githooks/pre-commit
+  .githooks/pre-push
 
   # E2E
   e2e/platform/entrypoint.sh

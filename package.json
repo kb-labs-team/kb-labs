@@ -42,7 +42,7 @@
     "monitor": "./tools/kb-monitor/kb-monitor status",
     "monitor:health": "./tools/kb-monitor/kb-monitor health",
     "monitor:logs": "./tools/kb-monitor/kb-monitor logs",
-    "postinstall": "[ -x tools/kb-devkit/kb-devkit ] || ./bootstrap.sh; [ -f scripts/fix-perms.sh ] && bash scripts/fix-perms.sh || true",
+    "postinstall": "[ -x tools/kb-devkit/kb-devkit ] || ./bootstrap.sh; [ -f scripts/fix-perms.sh ] && bash scripts/fix-perms.sh || true; [ -f scripts/security/secret-guard.mjs ] && node scripts/security/secret-guard.mjs --install-hooks || true",
     "release:platform": "node scripts/release-preflight.mjs && ./tools/kb-devkit/kb-devkit run build && node ./cli/bin/dist/bin.js release run --flow platform --skip-build --yes",
     "release:platform:dry": "./tools/kb-devkit/kb-devkit run build && node ./cli/bin/dist/bin.js release run --flow platform --skip-build --dry-run",
     "release:platform:prepare": "./tools/kb-devkit/kb-devkit run build && node ./cli/bin/dist/bin.js release run --flow platform --skip-build --skip-publish --yes",

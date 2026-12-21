@@ -2,7 +2,7 @@
 // Step: Adversarial QA Re-run — re-attack after agent fix, detect deadlock
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { workspaceRoot, runOut, callClaude, parseKbOutputLine, emitKbOutput } from './lib/kb.mjs';
+import { workspaceRoot, runOut, callClaude, parseKbOutputLine, emitKbOutput, sanitizeSecrets } from './lib/kb.mjs';
 
 process.chdir(workspaceRoot());
 
@@ -36,7 +36,7 @@ Be concise. End with exactly:
 ::kb-output::{"verdict":"PASSED"|"BUGS_FOUND","bugs_count":N,"summary":"<2-3 sentence summary>"}`;
 
 const res = callClaude({ prompt, outputFormat: 'text', noSessionPersistence: true });
-const qaText = res.stdout;
+const qaText = sanitizeSecrets(res.stdout);
 
 // Anchor to the final `::kb-output::` line rather than scanning the whole free-text
 // report, which may contain matching-looking substrings earlier in the model's prose.

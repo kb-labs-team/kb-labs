@@ -15,4 +15,7 @@ for tool in "${TOOLS[@]}"; do
   echo "ok"
 done
 
+echo "→ Installing repository Git hooks..."
+node scripts/security/secret-guard.mjs --install-hooks
+
 echo "→ Done. Tools available at tools/{kb-devkit,kb-dev,kb-deploy,kb-monitor}/"

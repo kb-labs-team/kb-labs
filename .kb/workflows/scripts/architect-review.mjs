@@ -2,7 +2,7 @@
 // Step: Architect Review
 // Env: ISSUE_NUMBER, ISSUE_TITLE
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { workspaceRoot, runOut, readFileOrEmpty, callClaude } from './lib/kb.mjs';
+import { workspaceRoot, runOut, readFileOrEmpty, callClaude, sanitizeSecrets } from './lib/kb.mjs';
 
 process.chdir(workspaceRoot());
 
@@ -56,7 +56,7 @@ At the very end output exactly:
 ::kb-output::{"verdict":"APPROVED"|"NEEDS_FIXES","blockers_count":N,"review":"<first 300 chars of summary>"}`;
 
 const res = callClaude({ prompt, outputFormat: 'text', noSessionPersistence: true });
-const reviewText = res.stdout;
+const reviewText = sanitizeSecrets(res.stdout);
 
 // Save to artifacts dir (reliable) and /tmp (legacy compat)
 writeFileSync(`${artifactsDir}/architect-review-${ISSUE_NUMBER}.md`, reviewText);

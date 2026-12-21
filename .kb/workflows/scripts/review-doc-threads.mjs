@@ -3,7 +3,7 @@
 // For each unresolved thread: agent reads the doc page + changed code,
 // decides if an update is needed, applies it, then resolves the thread.
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { workspaceRoot, runOut, callClaude, parseKbOutputLine, emitKbOutput } from './lib/kb.mjs';
+import { workspaceRoot, runOut, callClaude, parseKbOutputLine, emitKbOutput, sanitizeSecrets } from './lib/kb.mjs';
 
 process.chdir(workspaceRoot());
 
@@ -71,7 +71,7 @@ At the very end output exactly one line:
 ::kb-output::{"doc_threads_reviewed":N,"doc_threads_updated":N}`;
 
 const res = callClaude({ prompt, outputFormat: 'text', noSessionPersistence: true });
-const agentOutput = res.stdout;
+const agentOutput = sanitizeSecrets(res.stdout);
 
 writeFileSync(`${artifactsDir}/doc-review-${ISSUE_NUMBER}.md`, agentOutput);
 console.log(agentOutput.split('\n').filter((l) => !l.startsWith('::kb-output::')).join('\n'));
