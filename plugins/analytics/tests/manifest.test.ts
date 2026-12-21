@@ -22,8 +22,8 @@ describe('analytics plugin discovery', () => {
     }] };
     const tools = filterTools(snapshot, () => true);
     expect(tools).toEqual(expect.arrayContaining([expect.objectContaining({
-      name: 'kb-labs-analytics__analytics_report',
-      commandPath: 'analytics report',
+      name: 'kb-labs-analytics__analytics_report_show',
+      commandPath: 'analytics report show',
       operationType: 'read',
       inputSchema: expect.objectContaining({ type: 'object', properties: expect.objectContaining({
         resource: expect.objectContaining({ type: 'string' }),
@@ -33,20 +33,20 @@ describe('analytics plugin discovery', () => {
       }) }),
     })]));
     expect(tools).toEqual(expect.arrayContaining([
-      expect.objectContaining({ commandPath: 'analytics overview', operationType: 'read' }),
-      expect.objectContaining({ commandPath: 'analytics events', operationType: 'read' }),
+      expect.objectContaining({ commandPath: 'analytics overview show', operationType: 'read' }),
+      expect.objectContaining({ commandPath: 'analytics events list', operationType: 'read' }),
     ]));
     expect(filterTools(snapshot, () => false)).toEqual([]);
   });
 
   // case: S-121.14
   it('scopes event payload and project statistics permissions to the intended handlers', () => {
-    const events = manifest.cli.commands.find(command => command.path === 'analytics events');
+    const events = manifest.cli.commands.find(command => command.path === 'analytics events list');
     expect(events?.permissions?.platform?.analyticsRead).toMatchObject({ projectEvents: true });
     expect(events?.permissions?.platform?.analyticsRead).not.toHaveProperty('payload', true);
-    expect(getHandlerPermissions(manifest, 'cli', 'analytics events').platform?.analyticsRead)
+    expect(getHandlerPermissions(manifest, 'cli', 'analytics events list').platform?.analyticsRead)
       .toMatchObject({ projectEvents: true });
-    expect(getHandlerPermissions(manifest, 'cli', 'analytics events').platform?.analyticsRead?.payload).toBeUndefined();
+    expect(getHandlerPermissions(manifest, 'cli', 'analytics events list').platform?.analyticsRead?.payload).toBeUndefined();
     expect(getHandlerPermissions(manifest, 'rest', 'GET /events').platform?.analyticsRead)
       .toMatchObject({ projectEvents: true, payload: true });
     expect(getHandlerPermissions(manifest, 'rest', 'GET /overview').platform?.analyticsRead)

@@ -115,9 +115,9 @@ Replace `SESSION_ID` and `PROPOSAL_ID` with the session and the proposal ID
 returned by the preceding command.
 
 ```bash
-kb agent slash --command /help
-kb agent slash --command "/compact preserve file paths" --session-id SESSION_ID
-kb agent slash --command /compact --session-id SESSION_ID --proposal-id PROPOSAL_ID --decision apply
+kb agent slash run --command /help
+kb agent slash run --command "/compact preserve file paths" --session-id SESSION_ID
+kb agent slash run --command /compact --session-id SESSION_ID --proposal-id PROPOSAL_ID --decision apply
 ```
 
 Use `--decision decline` to discard a proposal. Compaction requires an idle

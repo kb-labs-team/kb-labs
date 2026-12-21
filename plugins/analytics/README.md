@@ -13,8 +13,8 @@ Overview compares the last seven UTC calendar days with the preceding seven days
 Show the project overview or browse event summaries.
 
 ```bash
-pnpm -s kb analytics overview --json
-pnpm -s kb analytics events --type llm.completion.completed --limit 50 --json
+pnpm -s kb analytics overview show --json
+pnpm -s kb analytics events list --type llm.completion.completed --limit 50 --json
 ```
 
 Events accepts type, source, actor, date and pagination filters. CLI and MCP return summaries without event payloads.
@@ -22,18 +22,18 @@ Events accepts type, source, actor, date and pagination filters. CLI and MCP ret
 Show the last seven UTC calendar days of LLM usage.
 
 ```bash
-pnpm -s kb analytics report --json
+pnpm -s kb analytics report show --json
 ```
 
 Select embeddings, a closed period and one model.
 
 ```bash
-pnpm -s kb analytics report --resource embeddings --days 7 --end-date 2026-12-15 --model journey-mock-model --json
+pnpm -s kb analytics report show --resource embeddings --days 7 --end-date 2026-12-15 --model journey-mock-model --json
 ```
 
 The resource is `llm` by default. Days must be between 1 and 31, and the end date is inclusive. Reports include current and previous totals, daily estimates, model breakdowns and pricing coverage. Calls without known pricing reduce coverage. Estimates may differ from invoices. Comparisons are unavailable when pricing is incomplete.
 
-MCP discovers read-only tools for overview, events and `kb-labs-analytics__analytics_report`. Report arguments include `resource`, `days`, `end-date` and `model`. The plugin must be enabled for the project and the caller must have analytics read access.
+MCP discovers read-only tools for overview, events and `kb-labs-analytics__analytics_report_show`. Report arguments include `resource`, `days`, `end-date` and `model`. The plugin must be enabled for the project and the caller must have analytics read access.
 
 ## REST
 

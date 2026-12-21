@@ -9,12 +9,6 @@
       "dts: false detected — type declarations must be generated"
     ],
     [
-      "@kb-labs/devkit",
-      "manifest-command-naming",
-      "plugins/qa/dist/manifest.js",
-      "plugins/qa: \"qa cases inventory\" — verb \"inventory\" is not in the closed vocabulary (list, show, add, remove, create, delete, install, uninstall, enable, disable, get, set, update, run, validate, status, doctor, start, stop, commit, search, diff, plan, apply, rollback, publish, send, ask)"
-    ],
-    [
       "@kb-labs/e2e-marketplace",
       "deps",
       "e2e/marketplace/scenarios/default/cases/adapter-seam.spec.mjs",

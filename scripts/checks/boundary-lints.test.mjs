@@ -327,6 +327,20 @@ describe('manifest-command-naming (0.5)', () => {
     assert.deepEqual(validateManifest(manifest([{ path: 'qa cases validate' }])), []);
   });
 
+  test('accepts approved auth and ops verbs', () => {
+    for (const path of [
+      'hub auth login',
+      'hub auth logout',
+      'ops container inspect',
+      'ops backup inspect',
+      'ops container logs',
+      'ops diagnose',
+      'ops history',
+    ]) {
+      assert.deepEqual(validateManifest(manifest([{ path }])), [], path);
+    }
+  });
+
   test('failing fixture: path segments must be lowercase kebab-case', () => {
     const rules = (p) => validateManifest(manifest([{ path: p }])).map((x) => x.rule);
     assert.ok(rules('foo Bar list').includes('command-path-case'));

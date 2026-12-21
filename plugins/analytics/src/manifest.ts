@@ -32,19 +32,19 @@ export const manifest = {
   cli: {
     groupMeta: [{ path: 'analytics', describe: 'Project analytics reports' }],
     commands: [{
-      path: 'analytics report', category: 'Analytics',
+      path: 'analytics report show', category: 'Analytics',
       describe: 'Show project AI spending and model breakdown',
       operationType: 'read' as const,
       handler: './cli/commands/report.js#default',
       flags: defineCommandFlags(reportFlags.schema),
       permissions,
-      examples: ['kb analytics report', 'kb analytics report --resource embeddings --days 7 --json'],
+      examples: ['kb analytics report show', 'kb analytics report show --resource embeddings --days 7 --json'],
     }, {
-      path: 'analytics overview', category: 'Analytics', describe: 'Show project analytics statistics',
+      path: 'analytics overview show', category: 'Analytics', describe: 'Show project analytics statistics',
       operationType: 'read' as const, handler: './cli/commands/overview.js#default',
       flags: defineCommandFlags(overviewFlags.schema), permissions: overviewPermissions,
     }, {
-      path: 'analytics events', category: 'Analytics', describe: 'Browse project event summaries',
+      path: 'analytics events list', category: 'Analytics', describe: 'Browse project event summaries',
       operationType: 'read' as const, handler: './cli/commands/events.js#default',
       flags: defineCommandFlags(eventsFlags.schema), permissions: eventSummaryPermissions,
     }],
