@@ -23,6 +23,7 @@ beforeEach(() => {
 });
 
 describe('workflow:runs approve', () => {
+  // case: S-145.2
   it('RAP-01: approves the single pending step and prints confirmation', async () => {
     const listPendingApprovals = vi.fn().mockResolvedValue({ runId: 'run-abc', pending: [PENDING_STEP] });
     const resolveApproval = vi.fn().mockResolvedValue({ runId: 'run-abc', jobId: 'job-001', stepId: 'step-review', action: 'approve', resolved: true });
@@ -43,6 +44,7 @@ describe('workflow:runs approve', () => {
     expect(captured.success[0]?.message).toContain('Approved');
   });
 
+  // case: S-145.3
   it('RAP-02: rejects step when --action=reject is passed', async () => {
     const listPendingApprovals = vi.fn().mockResolvedValue({ runId: 'run-abc', pending: [PENDING_STEP] });
     const resolveApproval = vi.fn().mockResolvedValue({ runId: 'run-abc', jobId: 'job-001', stepId: 'step-review', action: 'reject', resolved: true });
@@ -61,6 +63,7 @@ describe('workflow:runs approve', () => {
     expect(captured.success[0]?.message).toContain('Rejected');
   });
 
+  // case: S-145.2
   it('RAP-03: --json outputs { ok: true, data: { ... } }', async () => {
     const resolvedPayload = { runId: 'run-abc', jobId: 'job-001', stepId: 'step-review', action: 'approve', resolved: true };
     MockedClient.mockImplementation(function MockedClientImplementation() {
@@ -159,6 +162,7 @@ describe('workflow:runs approve', () => {
     expect(result).toMatchObject({ ok: false, error: { hint: expect.any(String) } });
   });
 
+  // case: S-145.5
   it('RAP-08: invalid action value returns exitCode 1', async () => {
     MockedClient.mockImplementation(function MockedClientImplementation() {
       return makeClient(defaultWorkflowClient);
@@ -175,6 +179,7 @@ describe('workflow:runs approve', () => {
     expect(result).toMatchObject({ ok: false, error: { hint: expect.any(String) } });
   });
 
+  // case: S-145.4
   it('RAP-09: daemon error on resolve returns exitCode 1', async () => {
     MockedClient.mockImplementation(function MockedClientImplementation() {
       return makeClient({

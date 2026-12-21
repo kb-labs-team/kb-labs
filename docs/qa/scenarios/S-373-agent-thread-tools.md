@@ -4,7 +4,7 @@ title: Agents — Inspect and coordinate project threads
 persona: solo-developer
 area: agents
 priority: P2
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [agent, api, studio]

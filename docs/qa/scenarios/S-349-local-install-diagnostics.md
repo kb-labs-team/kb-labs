@@ -4,7 +4,7 @@ title: Local install — diagnose a broken setup
 persona: solo-developer
 area: platform-core
 priority: P0
-status: planned
+status: active
 release: true
 modes: [local]
 surfaces: [cli]

@@ -4,7 +4,7 @@ title: Supply-chain pnpm cooldown sync, static adapter manifest discovery, full 
 persona: platform-operator
 area: platform
 priority: P0
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [cli, api]

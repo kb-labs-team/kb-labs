@@ -4,7 +4,7 @@ title: Agent operator gates, child environment sanitization, IPC socket auth, an
 persona: security-engineer
 area: security
 priority: P0
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [agent, api, cli]

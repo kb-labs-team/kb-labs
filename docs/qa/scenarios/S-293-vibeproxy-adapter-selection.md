@@ -4,7 +4,7 @@ title: Select the installed VibeProxy adapter for platform LLM calls
 persona: solo-developer
 area: platform-core
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli, agent]

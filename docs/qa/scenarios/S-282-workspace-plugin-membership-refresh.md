@@ -4,7 +4,7 @@ title: Workspace plugin commands refresh when package membership changes
 persona: plugin-author
 area: plugins
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

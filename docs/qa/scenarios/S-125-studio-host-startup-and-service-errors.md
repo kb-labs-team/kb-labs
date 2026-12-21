@@ -4,7 +4,7 @@ title: Studio — Navigate a fresh host and recover from unavailable services
 persona: solo-developer
 area: studio
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [studio]

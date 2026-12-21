@@ -4,7 +4,7 @@ title: Gateway — call an allowed adapter through the platform API
 persona: service-developer
 area: gateway
 priority: P0
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [api]

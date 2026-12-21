@@ -4,7 +4,7 @@ title: SQLite vector storage rejects invalid dimensions and values
 persona: plugin-author
 area: platform-core
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [api]

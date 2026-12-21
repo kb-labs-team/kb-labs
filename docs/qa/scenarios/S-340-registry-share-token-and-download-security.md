@@ -4,7 +4,7 @@ title: Registry — protect share credentials and private downloads
 persona: plugin-author
 area: marketplace
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [api]

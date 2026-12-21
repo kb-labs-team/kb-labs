@@ -8567,13 +8567,13 @@
 
 **`e2e/workflows/scenarios/default/cases/approvals.spec.ts`**
 
-- WA-01: approval run pauses at waiting_approval, approve resumes to success
-- WA-02: approval run pauses, reject transitions run to failed/completed
+- WA-01: approval run pauses at waiting_approval, approve resumes to success @S-145.1 @S-145.2
+- WA-02: approval run pauses, reject transitions run to failed/completed @S-145.3
 - WA-03: GET approvals for run with no pending steps returns empty array
 - WA-04: GET approvals for unknown run returns 404
 - WA-05: resolve approval for unknown run returns 404
-- WA-06: resolve approval with invalid action returns 400
-- WA-07: resolve already-resolved approval returns 409
+- WA-06: resolve approval with invalid action returns 400 @S-145.5
+- WA-07: resolve already-resolved approval returns 409 @S-145.4
 
 **`e2e/workflows/scenarios/default/cases/basic.spec.ts`**
 

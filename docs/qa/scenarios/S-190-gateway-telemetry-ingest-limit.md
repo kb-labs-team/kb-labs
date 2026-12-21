@@ -4,7 +4,7 @@ title: Gateway — ingest telemetry within the batch limit
 persona: service-developer
 area: gateway
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [api]

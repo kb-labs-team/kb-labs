@@ -414,6 +414,7 @@ describe('config set', () => {
       });
     });
 
+    // case: S-245.1
     it('rejects remote execution mode with supported modes and the exact next command without writing it', async () => {
       const { code, out } = await run(
         configSet,

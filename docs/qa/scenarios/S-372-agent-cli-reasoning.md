@@ -4,7 +4,7 @@ title: Agents — Select reasoning effort from the CLI
 persona: solo-developer
 area: agents
 priority: P2
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

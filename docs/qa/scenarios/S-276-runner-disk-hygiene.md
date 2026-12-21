@@ -4,7 +4,7 @@ title: Tooling — keep orchestration disk use bounded
 persona: developer
 area: tooling
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

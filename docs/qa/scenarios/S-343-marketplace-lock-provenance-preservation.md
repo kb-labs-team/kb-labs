@@ -4,7 +4,7 @@ title: Platform update — preserve Marketplace Registry provenance
 persona: platform-owner
 area: marketplace
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [cli]

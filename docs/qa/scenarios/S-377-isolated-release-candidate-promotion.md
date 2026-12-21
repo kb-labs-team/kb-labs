@@ -4,7 +4,7 @@ title: Promote an isolated release candidate without rebuilding artifacts
 persona: platform-release-engineer
 area: release
 priority: P0
-status: planned
+status: active
 release: true
 modes: [local]
 surfaces: [cli, studio]

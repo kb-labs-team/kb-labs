@@ -4,7 +4,7 @@ title: Adapters — scaffold, build, and bind a local adapter
 persona: plugin-author
 area: platform-core
 priority: P1
-status: planned
+status: active
 release: true
 modes: [local]
 surfaces: [cli]

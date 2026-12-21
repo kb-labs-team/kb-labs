@@ -4,7 +4,7 @@ title: Platform — rollback rebuilds the Marketplace extension graph
 persona: solo-developer
 area: platform-core
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [cli]

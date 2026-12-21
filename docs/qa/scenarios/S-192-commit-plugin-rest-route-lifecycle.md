@@ -4,7 +4,7 @@ title: Marketplace — call Commit REST routes after installation
 persona: platform-developer
 area: marketplace
 priority: P0
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [cli, api]

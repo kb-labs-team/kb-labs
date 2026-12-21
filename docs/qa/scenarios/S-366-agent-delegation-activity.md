@@ -4,7 +4,7 @@ title: Agents — Follow delegated work and limits
 persona: solo-developer
 area: agents
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [studio, api]

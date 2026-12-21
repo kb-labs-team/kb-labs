@@ -4,7 +4,7 @@ title: Projects — Commit in one repository and review another
 persona: solo-developer
 area: plugins
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [cli]

@@ -4,7 +4,7 @@ title: Internal daemon perimeter, MCP policy deny-override, WS upgrade, and Stud
 persona: security-engineer
 area: platform
 priority: P0
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [api, studio, agent]

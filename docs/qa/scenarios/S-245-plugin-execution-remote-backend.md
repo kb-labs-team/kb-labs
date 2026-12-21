@@ -4,7 +4,7 @@ title: Plugin execution — remote mode is rejected in the first release
 persona: team-admin
 area: plugin-execution
 priority: P1
-status: planned
+status: active
 release: false
 modes: [secured]
 surfaces: [cli]

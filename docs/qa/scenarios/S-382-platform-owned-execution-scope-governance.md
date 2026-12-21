@@ -4,7 +4,7 @@ title: Platform-owned transparent ExecutionScope governance across plugin adapte
 persona: security-engineer
 area: platform
 priority: P0
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [cli, api]

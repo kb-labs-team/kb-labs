@@ -4,7 +4,7 @@ title: Workflow routes plugin outcomes and permissions govern sidecar calls
 persona: plugin-author
 area: platform
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [api]

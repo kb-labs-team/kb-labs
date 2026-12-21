@@ -4,7 +4,7 @@ title: Studio — Find diagnostics for a failed workflow run
 persona: solo-developer
 area: studio
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [studio]

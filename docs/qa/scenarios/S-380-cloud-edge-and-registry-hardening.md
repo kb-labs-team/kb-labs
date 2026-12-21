@@ -4,7 +4,7 @@ title: Cloud edge, Registry, and public web endpoints enforce white-box input an
 persona: platform-operator
 area: security
 priority: P0
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [api]

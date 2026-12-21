@@ -4,7 +4,7 @@ title: Plugin discovery snapshots match their exact request and static manifest 
 persona: plugin-author
 area: plugins
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

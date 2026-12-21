@@ -4,7 +4,7 @@ title: Platform App registration (kbl_app_*) and single-use Host Runner enrollme
 persona: platform-operator
 area: auth
 priority: P0
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [api, cli]
