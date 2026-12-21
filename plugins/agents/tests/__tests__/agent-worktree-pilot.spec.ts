@@ -25,7 +25,7 @@ vi.mock('@kb-labs/sdk', async importOriginal => {
   };
 });
 
-import { WorktreeWorkspaceAdapter } from '@kb-labs/adapters-workspace-worktree';
+import { createTestWorktreeProvider } from '../helpers/test-worktree-provider.js';
 import { SDKAgentRunner } from '../../src/core/core/runner.js';
 import { createCoreToolPack } from '../../src/core/tools/core-tool-pack.js';
 import { AgentSDK } from '../../src/sdk/index.js';
@@ -51,9 +51,7 @@ describe('isolated agent pilot', () => {
     writeFileSync(join(root, 'AGENTS.md'), 'Use the checkout for edits.\n');
     git('add', 'value.json', 'AGENTS.md');
     git('commit', '-m', 'fixture');
-    const adapter = new WorktreeWorkspaceAdapter({
-      workspace: { projectRoot: root }, initSubmodules: false, installDeps: false, toolDistPaths: [],
-    });
+    const adapter = createTestWorktreeProvider(root);
     const workspace = await materializeAgentWorkspace(adapter, root, 'run-pilot');
     const command = 'node -e "require(\'node:assert\').strictEqual(require(\'./value.json\').value, 2)"';
     script.calls.push(

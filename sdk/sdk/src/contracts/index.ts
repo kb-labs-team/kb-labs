@@ -40,6 +40,8 @@ export type {
   WSSender,
   WSLifecycleEvent,
   WSInput,
+  WorkspaceInfo,
+  WorkspaceMaterializeRequest,
 } from '@kb-labs/plugin-contracts';
 
 export type {

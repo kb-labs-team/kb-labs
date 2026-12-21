@@ -25,7 +25,7 @@ test('Marketplace build roots are configured adapter and product plugin roots', 
   for (const name of platformReleaseConfig.marketplacePlugins) assert.ok(roots.includes(name), `${name} plugin root is included`);
   assert.ok(roots.includes('@kb-labs/adapters-fs'));
   assert.ok(roots.includes('@kb-labs/commit'));
-  assert.ok(roots.includes('@kb-labs/shared-http'), 'the adapter transport closure is included in the Marketplace stage');
+  assert.ok(!roots.includes('@kb-labs/shared-http'), 'adapters depend only on @kb-labs/sdk, not @kb-labs/shared-http');
   assert.ok(roots.includes('@kb-labs/core-runtime'), 'shared runtime dependencies may appear in both package sets');
   assert.ok(!roots.includes('@kb-labs/e2e-analytics-emitter'), 'Journey-only plugin fixtures are not Marketplace roots');
   assert.equal(new Set(roots).size, roots.length);

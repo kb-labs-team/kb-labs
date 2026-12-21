@@ -2,8 +2,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ActivityHost, ActivityService, bindPluginActivity, issueActivityScope, type ActivityContext } from '@kb-labs/core-platform';
-import { InMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
+import {
+  ActivityHost,
+  ActivityService,
+  InMemoryDocumentDatabase,
+  bindPluginActivity,
+  issueActivityScope,
+  type ActivityContext,
+} from '@kb-labs/sdk/testing';
 import type { PluginContextV3, RestInput } from '@kb-labs/sdk';
 import { authorizeTool, type ToolAuthorityRequest } from '../../src/core/tools/tool-authority.js';
 import { assessToolRisk, createToolConfirmation } from '../../src/core/tools/tool-policy-runtime.js';
