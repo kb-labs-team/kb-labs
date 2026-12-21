@@ -5,8 +5,13 @@ import { dirname, resolve } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import fastifyHttpProxy from "@fastify/http-proxy";
+import { PERMISSIONS } from "@kb-labs/core-contracts";
 import { createCatalogErrorEnvelope, type CatalogErrorRequest } from "@kb-labs/core-platform";
-import { registerProjectRoutes, rewriteStaticProxyRequestHeaders } from "../project-routing.js";
+import {
+  attachStateDaemonSecretHeader,
+  registerProjectRoutes,
+  rewriteStaticProxyRequestHeaders,
+} from "../project-routing.js";
 import type { ProjectOriginTrustOptions } from "../project-origin.js";
 
 const PROJECT_SERVICES = [{ serviceId: "rest", rewritePrefix: "/api/v1", healthCheck: "/health" }];
@@ -342,6 +347,126 @@ describe("registerProjectRoutes", () => {
     expect(rewritten["X-State-Secret"]).toBeUndefined();
     expect(rewritten["x-state-secret"]).toBeUndefined();
     expect(rewritten["x-other-header"]).toBe("keep-me");
+  });
+
+  // case: S-381.1
+  it("attaches x-state-secret for state-daemon only in local mode or for authorized secured requests", () => {
+    const rewrite = (options: {
+      serviceId: string;
+      stateDaemonSecret?: string;
+      authEnabled: boolean;
+      method: string;
+      authContext?: { permissions: readonly string[] };
+    }) => {
+      const stripped = rewriteStaticProxyRequestHeaders(
+        "/api/v1/state/namespace/key",
+        {},
+        "/api/v1/state",
+        "/state",
+        "http://127.0.0.1:7777",
+        {
+          "X-State-Secret": "spoofed-client-secret",
+          "x-other-header": "keep-me",
+        },
+      );
+      return attachStateDaemonSecretHeader(stripped, options);
+    };
+
+    const secret = "host-state-secret";
+
+    // Local mode always attaches the configured secret and drops the spoofed one.
+    const localResult = rewrite({
+      serviceId: "state-daemon",
+      stateDaemonSecret: secret,
+      authEnabled: false,
+      method: "GET",
+    });
+    expect(localResult["X-State-Secret"]).toBeUndefined();
+    expect(localResult["x-state-secret"]).toBe(secret);
+    expect(localResult["x-other-header"]).toBe("keep-me");
+
+    // Secured mode attaches for READ on GET/HEAD (case-insensitive).
+    for (const method of ["GET", "HEAD", "get", "head"]) {
+      const allowed = rewrite({
+        serviceId: "state-daemon",
+        stateDaemonSecret: secret,
+        authEnabled: true,
+        method,
+        authContext: { permissions: [PERMISSIONS.PLATFORM_SETTINGS_READ] },
+      });
+      expect(allowed["X-State-Secret"], method).toBeUndefined();
+      expect(allowed["x-state-secret"], method).toBe(secret);
+    }
+
+    // Secured mode attaches for WRITE on mutating methods (case-insensitive).
+    for (const method of ["PUT", "POST", "DELETE", "PATCH", "put"]) {
+      const allowed = rewrite({
+        serviceId: "state-daemon",
+        stateDaemonSecret: secret,
+        authEnabled: true,
+        method,
+        authContext: { permissions: [PERMISSIONS.PLATFORM_SETTINGS_WRITE] },
+      });
+      expect(allowed["X-State-Secret"], method).toBeUndefined();
+      expect(allowed["x-state-secret"], method).toBe(secret);
+    }
+
+    // Secured mode omits x-state-secret when authContext is missing.
+    const missingAuth = rewrite({
+      serviceId: "state-daemon",
+      stateDaemonSecret: secret,
+      authEnabled: true,
+      method: "GET",
+    });
+    expect(missingAuth["X-State-Secret"]).toBeUndefined();
+    expect(missingAuth["x-state-secret"]).toBeUndefined();
+
+    // Secured mode omits x-state-secret when caller lacks PLATFORM_SETTINGS_READ on GET/HEAD.
+    for (const method of ["GET", "HEAD"]) {
+      const deniedRead = rewrite({
+        serviceId: "state-daemon",
+        stateDaemonSecret: secret,
+        authEnabled: true,
+        method,
+        authContext: { permissions: [PERMISSIONS.PLATFORM_SETTINGS_WRITE] },
+      });
+      expect(deniedRead["X-State-Secret"], method).toBeUndefined();
+      expect(deniedRead["x-state-secret"], method).toBeUndefined();
+    }
+
+    // Secured mode omits x-state-secret when caller lacks PLATFORM_SETTINGS_WRITE on mutating methods.
+    for (const method of ["PUT", "POST", "DELETE", "PATCH"]) {
+      const deniedWrite = rewrite({
+        serviceId: "state-daemon",
+        stateDaemonSecret: secret,
+        authEnabled: true,
+        method,
+        authContext: { permissions: [PERMISSIONS.PLATFORM_SETTINGS_READ] },
+      });
+      expect(deniedWrite["X-State-Secret"], method).toBeUndefined();
+      expect(deniedWrite["x-state-secret"], method).toBeUndefined();
+    }
+
+    // Non-state-daemon upstreams never receive x-state-secret.
+    const otherUpstream = rewrite({
+      serviceId: "rest",
+      stateDaemonSecret: secret,
+      authEnabled: false,
+      method: "GET",
+      authContext: { permissions: [PERMISSIONS.PLATFORM_SETTINGS_READ] },
+    });
+    expect(otherUpstream["X-State-Secret"]).toBeUndefined();
+    expect(otherUpstream["x-state-secret"]).toBeUndefined();
+
+    // Unconfigured secret never attaches x-state-secret.
+    const unconfigured = rewrite({
+      serviceId: "state-daemon",
+      stateDaemonSecret: undefined,
+      authEnabled: false,
+      method: "GET",
+    });
+    expect(unconfigured["X-State-Secret"]).toBeUndefined();
+    expect(unconfigured["x-state-secret"]).toBeUndefined();
   });
 
   it("mounts a service-relative workflow operation under the declared API prefix exactly once", async () => {

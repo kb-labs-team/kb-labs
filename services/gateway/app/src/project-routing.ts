@@ -28,6 +28,7 @@ import WebSocket from "ws";
 import { FORWARDED_IDENTITY_HEADER_NAMES } from "@kb-labs/gateway-contracts";
 import { pumpBidirectional } from "./ws/pump.js";
 import { createErrorEnvelope, getCatalogEntry, isErrorCode, isErrorEnvelope, normalizeHttpFailure, type ErrorEnvelope } from "@kb-labs/core-platform";
+import { PERMISSIONS } from "@kb-labs/core-contracts";
 import type { IServiceTransport, ProjectServiceConnectionInfo } from "@kb-labs/core-platform";
 import { validateProjectServiceDeclarations, type ProjectServiceDeclaration } from "@kb-labs/plugin-contracts";
 import { createUxFailureResult, createUxSuccessResult } from "@kb-labs/core-platform/ux-result";
@@ -252,6 +253,43 @@ export function rewriteStaticProxyRequestHeaders(
     }
   }
   return forwarded;
+}
+
+export interface StateDaemonProxySecretOptions {
+  serviceId: string;
+  stateDaemonSecret?: string;
+  authEnabled: boolean;
+  method: string;
+  authContext?: { permissions: readonly string[] };
+}
+
+/**
+ * Attaches the host-managed `x-state-secret` header for `state-daemon` static
+ * proxy requests when authorized. Expects {@link rewriteStaticProxyRequestHeaders}
+ * to have already stripped any client-supplied `x-state-secret`.
+ */
+export function attachStateDaemonSecretHeader(
+  headers: Record<string, string | string[] | undefined>,
+  options: StateDaemonProxySecretOptions,
+): Record<string, string | string[] | undefined> {
+  if (options.serviceId !== "state-daemon" || !options.stateDaemonSecret) {
+    return headers;
+  }
+  const method = options.method.toUpperCase();
+  const requiredPermission =
+    method === "GET" || method === "HEAD"
+      ? PERMISSIONS.PLATFORM_SETTINGS_READ
+      : PERMISSIONS.PLATFORM_SETTINGS_WRITE;
+  const authorized =
+    !options.authEnabled ||
+    Boolean(options.authContext?.permissions.includes(requiredPermission));
+  if (!authorized) {
+    return headers;
+  }
+  return {
+    ...headers,
+    "x-state-secret": options.stateDaemonSecret,
+  };
 }
 
 function projectRoutingEnvelope(error: unknown): ErrorEnvelope | undefined {
