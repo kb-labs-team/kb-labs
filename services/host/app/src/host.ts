@@ -11,6 +11,7 @@
  * config. See ADR-0043 and docs/architecture/target/04-topology.md.
  */
 
+import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import type { HttpServiceTransport } from "@kb-labs/shared-http/service-transport";
@@ -95,7 +96,11 @@ interface InternalModuleSpec {
   upstreamName: string;
   prefix: string;
   rewritePrefix?: string;
-  setup: (ctx: ServiceContext, platformDataRoot: string) => Promise<Teardown>;
+  setup: (
+    ctx: ServiceContext,
+    platformDataRoot: string,
+    stateDaemonSecret?: string,
+  ) => Promise<Teardown>;
 }
 
 const INTERNAL_MODULES: readonly InternalModuleSpec[] = [
@@ -113,7 +118,8 @@ const INTERNAL_MODULES: readonly InternalModuleSpec[] = [
     prefix: "/api/v1/state",
     // The state daemon serves /state/* and /health at its root.
     rewritePrefix: "",
-    setup: setupState,
+    setup: (ctx, platformDataRoot, secret) =>
+      setupState(ctx, platformDataRoot, secret ? { secret } : undefined),
   },
 ];
 
@@ -353,8 +359,12 @@ export async function createHostConfig(
   options: HostOptions = {},
 ): Promise<HostConfig> {
   let stateDaemonUrl: string | undefined;
-  const hostServiceEnvironment = {
-    KB_STATE_DAEMON_URL: undefined as string | undefined,
+  let stateDaemonSecret: string | undefined;
+  const hostServiceEnvironment: {
+    KB_STATE_DAEMON_URL: string | undefined;
+    KB_STATE_DAEMON_SECRET?: string | undefined;
+  } = {
+    KB_STATE_DAEMON_URL: undefined,
   };
   const generated = createGeneratedTransport({});
 
@@ -438,6 +448,16 @@ export async function createHostConfig(
         const settings = parseHostSettings(
           (effective?.data as { host?: unknown } | undefined)?.host,
         );
+        stateDaemonSecret =
+          process.env.KB_STATE_DAEMON_SECRET ||
+          (settings.auth !== "off" ||
+          process.env.KB_SECURED_MODE === "true" ||
+          Boolean(process.env.GATEWAY_INTERNAL_SECRET)
+            ? randomBytes(32).toString("hex")
+            : undefined);
+        if (stateDaemonSecret) {
+          hostServiceEnvironment.KB_STATE_DAEMON_SECRET = stateDaemonSecret;
+        }
         const upstreams = generatedUpstreams(settings);
         let gatewayAddress: string | undefined;
         if (isSelected(settings, "gateway")) {
@@ -511,6 +531,7 @@ export async function createHostConfig(
                 spec.setup(
                   { ...ctx, logger: ctx.logger.forComponent(spec.id) },
                   platformDataRoot,
+                  stateDaemonSecret,
                 ),
               () => assertInternalAddress(ctx, spec.serviceId, generated),
               (teardownError) =>
@@ -564,6 +585,9 @@ export async function createHostConfig(
             KB_MCP_AUTH_MODE: settings.auth === "off" ? "local" : "secured",
             KB_STATE_DAEMON_URL: stateDaemonUrl!,
             KB_GATEWAY_URL: gatewayAddress,
+            ...(stateDaemonSecret
+              ? { KB_STATE_DAEMON_SECRET: stateDaemonSecret }
+              : {}),
             ...(settings.auth !== "off" && process.env.GATEWAY_INTERNAL_SECRET
               ? { GATEWAY_INTERNAL_SECRET: process.env.GATEWAY_INTERNAL_SECRET }
               : {}),
@@ -709,6 +733,7 @@ export async function createHostConfig(
           ...(activeWorkControl
             ? { readinessControlAddress: activeWorkControl.address }
             : {}),
+          ...(stateDaemonSecret ? { stateDaemonSecret } : {}),
         },
       );
       return releaseHookBeforeTeardown(async () => {

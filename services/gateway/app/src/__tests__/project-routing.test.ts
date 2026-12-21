@@ -327,6 +327,23 @@ describe("registerProjectRoutes", () => {
     }
   });
 
+  it("strips client-supplied x-state-secret headers on static proxy routes", () => {
+    const rewritten = rewriteStaticProxyRequestHeaders(
+      "/api/v1/rest/health",
+      {},
+      "/api/v1/rest",
+      "/api/v1",
+      "http://127.0.0.1:5050",
+      {
+        "X-State-Secret": "spoofed-state-secret",
+        "x-other-header": "keep-me",
+      },
+    );
+    expect(rewritten["X-State-Secret"]).toBeUndefined();
+    expect(rewritten["x-state-secret"]).toBeUndefined();
+    expect(rewritten["x-other-header"]).toBe("keep-me");
+  });
+
   it("mounts a service-relative workflow operation under the declared API prefix exactly once", async () => {
     const seen = await setup((port) => ({
       resolveProjectService: async () => ({

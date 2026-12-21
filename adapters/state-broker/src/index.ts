@@ -59,6 +59,9 @@ export class StateBrokerCacheAdapter implements ICache {
   private get broker(): Broker {
     this.brokerInstance ??= createBroker({
       url: getHostServiceAddress("state-broker", this.hostServiceEnvironment),
+      ...(this.hostServiceEnvironment?.KB_STATE_DAEMON_SECRET
+        ? { secret: this.hostServiceEnvironment.KB_STATE_DAEMON_SECRET }
+        : {}),
     });
     return this.brokerInstance;
   }

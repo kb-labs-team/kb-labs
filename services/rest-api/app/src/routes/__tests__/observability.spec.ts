@@ -148,6 +148,34 @@ describe('registerObservabilityRoutes', () => {
       delete process.env.KB_STATE_DAEMON_URL;
     });
 
+    it('forwards x-state-secret when KB_STATE_DAEMON_SECRET is configured', async () => {
+      process.env.KB_STATE_DAEMON_URL = 'http://127.0.0.1:7777';
+      process.env.KB_STATE_DAEMON_SECRET = 'rest-state-secret';
+      try {
+        mockFetch.mockResolvedValue({
+          ok: true,
+          json: vi.fn().mockResolvedValue({ uptime: 0, totalEntries: 0, totalSize: 0, hitRate: 0, missRate: 0, evictions: 0, namespaces: {} }),
+        });
+
+        const response = await app.inject({
+          method: 'GET',
+          url: '/api/v1/observability/state-broker',
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(mockFetch).toHaveBeenCalledWith(
+          'http://127.0.0.1:7777/stats',
+          expect.objectContaining({
+            headers: { 'x-state-secret': 'rest-state-secret' },
+            signal: expect.any(AbortSignal),
+          }),
+        );
+      } finally {
+        delete process.env.KB_STATE_DAEMON_SECRET;
+        delete process.env.KB_STATE_DAEMON_URL;
+      }
+    });
+
     it('does not fall back to a default URL when the host address is missing', async () => {
       delete process.env.KB_STATE_DAEMON_URL;
 

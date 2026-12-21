@@ -44,7 +44,9 @@ export async function registerObservabilityRoutes(
 
         fastify.log.debug({ url: stateBrokerUrl }, 'Fetching State Broker stats');
 
+        const stateSecret = process.env.KB_STATE_DAEMON_SECRET;
         const response = await fetch(`${stateBrokerUrl}/stats`, {
+          ...(stateSecret ? { headers: { 'x-state-secret': stateSecret } } : {}),
           signal: AbortSignal.timeout(5000), // 5s timeout
         });
 

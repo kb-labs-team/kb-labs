@@ -117,6 +117,8 @@ export interface GatewayEmbedOptions {
   hostRoutes?: HostRoutes;
   /** Private loopback control endpoint reported only through readiness. */
   readinessControlAddress?: string;
+  /** Host-managed secret for the internal loopback state-daemon upstream. */
+  stateDaemonSecret?: string;
 }
 
 /** Select the config root using the same scope contract for preflight and startup. */
@@ -520,6 +522,7 @@ export async function startGateway(
     options.projectServiceTransport,
     options.readinessControlAddress,
     (await loadEffectiveConfig({ platformRoot }))?.data,
+    options.stateDaemonSecret,
   );
 
   // 11. Listen
