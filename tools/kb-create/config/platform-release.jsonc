@@ -108,7 +108,7 @@
         "release": {
           "flows": {
             "platform": {
-              "platformRequires": ["llm"],
+              "platformRequires": ["llm", "embeddings"],
               "serviceSelection": {
                 "baselineServices": [
                   "gateway",
