@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { createGrepSearchTool } from '@kb-labs/agents/tools';
+import { createGrepSearchTool } from '@kb-labs/agents/tools/search';
 
 test('grep searches alternatives and literal leading dashes @S-364.30', async ({}, testInfo) => {
   const workingDir = testInfo.outputPath('grep-fixture');

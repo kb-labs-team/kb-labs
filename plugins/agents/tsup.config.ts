@@ -17,6 +17,7 @@ export default defineConfig({
     'src/sdk/testing.ts',
     'src/store/index.ts',
     'src/tools/index.ts',
+    'src/tools/tools/search/search.ts',
     'src/tracing/index.ts',
     // 'src/lifecycle/setup.ts', // TODO: Lifecycle SDK not available yet
     'src/cli/commands/**/*.ts',   // Auto-include all CLI commands
