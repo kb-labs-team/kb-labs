@@ -86,6 +86,7 @@ import {
   type WebhookManifestEntry,
 } from "./webhook/router.js";
 import {
+  attachStateDaemonSecretHeader,
   registerProjectRoutes,
   registerProjectWsRejectionCleanup,
   rewriteStaticProxyRequestHeaders,
@@ -351,8 +352,8 @@ export async function createServer(
         socketPath: conn.socketPath!,
       });
     }
-    const localStateDaemonSecret =
-      !access.authEnabled && upstream.serviceId === "state-daemon"
+    const stateUpstreamSecret =
+      upstream.serviceId === "state-daemon"
         ? (stateDaemonSecret ?? process.env.KB_STATE_DAEMON_SECRET)
         : undefined;
     await app.register(fastifyHttpProxy, {
@@ -370,13 +371,13 @@ export async function createServer(
             conn.baseUrl,
             headers,
           );
-          if (!localStateDaemonSecret) {
-            return rewritten;
-          }
-          return {
-            ...rewritten,
-            "x-state-secret": localStateDaemonSecret,
-          };
+          return attachStateDaemonSecretHeader(rewritten, {
+            serviceId: upstream.serviceId,
+            stateDaemonSecret: stateUpstreamSecret,
+            authEnabled: access.authEnabled,
+            method: request.method,
+            authContext: request.authContext,
+          });
         },
       },
       // Disable http-proxy WS for socket upstreams — the gateway dialer owns it.
