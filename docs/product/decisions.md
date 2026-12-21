@@ -1905,3 +1905,16 @@ Cases: S-364.27.
 ## KB Labs packages use the KB Labs npm registry
 
 Platform releases and Marketplace-owned `@kb-labs/*` packages publish to and resolve from `https://npm.kblabs.ru`. Fresh installed defaults use that registry. External packages use its npmjs uplink. Never fall back to npmjs for @kb-labs/* packages. Explicit registry overrides and historical sealed URLs remain supported. Cases: S-300.1, S-375.1, S-375.6, S-285.14.
+
+### 2026-12-21 · Test layer boundaries and legacy Python Journey freeze
+
+Every new or updated test goes into exactly one layer according to the boundary table below:
+
+| Layer | Where | What belongs here | What does NOT belong here |
+|---|---|---|---|
+| **Unit & In-Process Integration** | `<pkg>/__tests__`, Go `*_test.go`, `services/host/app/src/__tests__/secured-host-smoke.integration.test.ts` | Pure logic, parsers, schemas, security unit checks, single-service & in-process host perimeter smoke (<10s, runs on every PR). | Full browser UI flows, Docker compose stacks, `kb-create install` from tarball/registry. |
+| **Domain E2E** | `e2e/<domain>/` (Playwright against pre-booted secured Docker platform) | Single-domain HTTP/WS/SSE/MCP/UI **contracts, edge cases, status codes (`400`/`401`/`403`/`404`/`409`/`429`), RBAC/permissions, multi-tenant isolation, CSRF/OAuth/cookies, Studio widget rendering**. | `kb-create` install/upgrade/rollback, fresh-machine bootstrap, cross-release compatibility. |
+| **User Journeys (canonical)** | `tools/kb-journey/suites/**/*.journey.yaml` & Go suites | **End-to-end user lifecycle from a clean machine** (`S-###` release cases): `kb-create install` (local & secured), upgrade/rollback/doctor, `kb marketplace install/sync`, authoring/linking a local plugin, real CLI + Studio chains (`commit`, `workflow`, `mind`, `ops`) across Linux & macOS. | Exhaustive HTTP status-code matrices or low-level API edge cases (those live in Domain E2E or integration tests). |
+| **Legacy Python Journey** | `e2e/journey/` | **FROZEN** — keep existing cases passing until Stage 3 Go `kb-journey` cutover deletes it. | **NO new tests, fixtures, or step modules ever.** |
+
+New release-case claims go exclusively into `tools/kb-journey/suites/` (declarative YAML or binary-backed Go suites) or Studio E2E specs wired into the journey runner. Existing Domain E2E claims outside `tools/kb-journey` (for example `S-220.7`, `S-228.1–2`, `S-268.24`, `S-293.1–3/5`, `S-338.1–3/7–8`, `S-340.1`) stay in place until explicitly migrated without losing coverage. `e2e/journey/` accepts only maintenance fixes required to keep existing suites green until Stage 3 deletion. Affected cases: S-220.7, S-228, S-262, S-268, S-292, S-293, S-338, S-340, S-375.
