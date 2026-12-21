@@ -54,11 +54,12 @@ func runForPackages(ws *workspace.Workspace, packages []workspace.Package, cfg *
 	}
 
 	// Run circular detection once on the full workspace graph.
+	circularExcluded := registry.IsExcluded("circular")
 	var circularResult CircularResult
-	if includeWorkspaceRules && CircularEnabled(cfg) {
+	if includeWorkspaceRules && CircularEnabled(cfg) && !circularExcluded {
 		circularResult = DetectCircular(ws.Packages)
 	}
-	circularOnly := len(onlySet) == 1 && onlySet["circular"]
+	circularOnly := len(onlySet) == 1 && onlySet["circular"] && !circularExcluded
 
 	results := make(map[string]PackageResult, len(packages))
 	workspaceIssues := make([]Issue, 0)

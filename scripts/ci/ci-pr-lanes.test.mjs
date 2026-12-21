@@ -880,8 +880,12 @@ test('master checks its own snapshot and release candidate keeps strict workspac
   assert.match(sourceProof.run, /git rev-parse HEAD.*EXPECTED_SHA/s);
   assert.ok(steps.some((step) => step.if === "github.ref != 'refs/heads/master' && inputs.run-full != true" &&
     step.run === './tools/kb-devkit/kb-devkit check'));
-  assert.deepEqual(profile.stages['kb-devkit-check'].args, ['check']);
+  assert.deepEqual(profile.stages['kb-devkit-check'].args, ['check', '--exclude', 'ci-clean-machine-lanes,go-module-suite']);
+  assert.deepEqual(profile.stages['go-module-suite'].args, ['check', '--only', 'go-module-suite']);
   assert.ok(profile.buildDependentTestStages.candidate.includes('kb-devkit-check'));
+  assert.ok(profile.buildDependentTestStages.candidate.includes('go-module-suite'));
+  assert.ok(profile.buildDependentTestStages.candidate.includes('journey-unit-suite'));
+  assert.ok(profile.independentTestStages.candidate.includes('ci-script-suite'));
 });
 
 // case: S-334.2

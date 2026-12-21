@@ -19,6 +19,7 @@ var (
 	checkPackage             string
 	checkInternalToolPackage string
 	checkOnly                []string
+	checkExclude             []string
 	debugMode                bool
 )
 
@@ -30,6 +31,7 @@ var checkCmd = &cobra.Command{
 Checks include: package_json, tsconfig, tsup, eslint, structure, deps, circular.
 
 Use --only to run a subset of checks.
+Use --exclude to skip specific checks.
 Use --package to check a single package and retain workspace checks.
 Use --internal-tool-package to run package-scoped checks for a declared internal tool.`,
 	SilenceUsage: true,
@@ -62,10 +64,11 @@ Use --internal-tool-package to run package-scoped checks for a declared internal
 		} else {
 			packageTargets = selectedCheckPackages(ws, packageName)
 		}
-		if err := validateCheckSelection(ws, cfg, registry, checkOnly, packageName, includeWorkspaceRules); err != nil {
+		if err := validateCheckSelection(ws, cfg, registry, checkOnly, checkExclude, packageName, includeWorkspaceRules); err != nil {
 			return err
 		}
-		checksByCategory := selectedCheckCounts(ws, cfg, registry, checkOnly, packageName, includeWorkspaceRules)
+		effectiveRegistry := registry.Without(checkExclude)
+		checksByCategory := selectedCheckCounts(ws, cfg, effectiveRegistry, checkOnly, packageName, includeWorkspaceRules)
 		progressWriter := clikitcommand.FromCommand(cmd).ErrorWriter()
 		var progressMu sync.Mutex
 		progress := func(event checks.ProgressEvent) {
@@ -79,9 +82,9 @@ Use --internal-tool-package to run package-scoped checks for a declared internal
 		}
 		var results map[string]checks.PackageResult
 		if includeWorkspaceRules {
-			results = checks.RunAllForPackages(ws, packageTargets, cfg, registry, checkOnly, progress)
+			results = checks.RunAllForPackages(ws, packageTargets, cfg, effectiveRegistry, checkOnly, progress)
 		} else {
-			results = checks.RunPackageRulesForPackages(ws, packageTargets, cfg, registry, checkOnly, progress)
+			results = checks.RunPackageRulesForPackages(ws, packageTargets, cfg, effectiveRegistry, checkOnly, progress)
 		}
 		packagesChecked := checkedPackageCount(results)
 		if failures := checkExecutionFailures(results); len(failures) > 0 {
@@ -100,6 +103,7 @@ func init() {
 	checkCmd.Flags().StringVar(&checkPackage, "package", "", "check a single package by name")
 	checkCmd.Flags().StringVar(&checkInternalToolPackage, "internal-tool-package", "", "run package-scoped checks for a declared internal tool")
 	checkCmd.Flags().StringSliceVar(&checkOnly, "only", nil, "run only specific checks (comma-separated)")
+	checkCmd.Flags().StringSliceVar(&checkExclude, "exclude", nil, "skip specific checks (comma-separated)")
 	checkCmd.Flags().BoolVar(&debugMode, "debug", false, "include check execution details")
 	rootCmd.AddCommand(checkCmd)
 }
@@ -417,7 +421,11 @@ func checkExecutionFailures(results map[string]checks.PackageResult) []externalC
 	return result
 }
 
-func validateCheckSelection(ws *workspace.Workspace, cfg *config.DevkitConfig, registry *checks.Registry, only []string, packageName string, includeWorkspaceRules bool) error {
+func validateCheckSelection(ws *workspace.Workspace, cfg *config.DevkitConfig, registry *checks.Registry, only []string, exclude []string, packageName string, includeWorkspaceRules bool) error {
+	if len(only) > 0 && len(exclude) > 0 {
+		return diag.New("KB_RUNTIME_INPUT_INVALID", "Choose either --only or --exclude.",
+			diag.WithHint("Run `kb-devkit check --help` to review check filters."))
+	}
 	known := make(map[string]bool)
 	for _, rule := range registry.All() {
 		known[rule.Name()] = true
@@ -428,6 +436,12 @@ func validateCheckSelection(ws *workspace.Workspace, cfg *config.DevkitConfig, r
 	for _, name := range only {
 		if !known[name] {
 			return diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Unknown check %q in --only.", name),
+				diag.WithHint(fmt.Sprintf("Choose a check from: %s.", strings.Join(sortedKeys(known), ", "))))
+		}
+	}
+	for _, name := range exclude {
+		if !known[name] {
+			return diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Unknown check %q in --exclude.", name),
 				diag.WithHint(fmt.Sprintf("Choose a check from: %s.", strings.Join(sortedKeys(known), ", "))))
 		}
 	}
@@ -448,16 +462,17 @@ func validateCheckSelection(ws *workspace.Workspace, cfg *config.DevkitConfig, r
 				diag.WithHint("Run `kb-devkit deps` to list discovered packages, then rerun with one of those package names."))
 		}
 	}
+	effectiveRegistry := registry.Without(exclude)
 	count := 0
 	for _, pkg := range pkgs {
 		preset, err := config.ResolvePreset(pkg.Preset, cfg)
 		if err != nil {
 			continue
 		}
-		count += len(registry.ApplicableRulesFor(pkg, preset, only))
+		count += len(effectiveRegistry.ApplicableRulesFor(pkg, preset, only))
 	}
 	if includeWorkspaceRules {
-		count += len(registry.WorkspaceRules(only))
+		count += len(effectiveRegistry.WorkspaceRules(only))
 	}
 	if len(only) == 1 && only[0] == "circular" && checks.CircularEnabled(cfg) {
 		count++
@@ -466,7 +481,7 @@ func validateCheckSelection(ws *workspace.Workspace, cfg *config.DevkitConfig, r
 		if packageName != "" && len(pkgs) == 1 {
 			pkg := pkgs[0]
 			if preset, err := config.ResolvePreset(pkg.Preset, cfg); err == nil {
-				if checkName, categories := registry.PackageApplicabilityMismatch(pkg, preset, only); checkName != "" {
+				if checkName, categories := effectiveRegistry.PackageApplicabilityMismatch(pkg, preset, only); checkName != "" {
 					rerunCommand := "kb-devkit check"
 					if !includeWorkspaceRules {
 						rerunCommand = fmt.Sprintf("kb-devkit check --internal-tool-package %s", pkg.Name)
