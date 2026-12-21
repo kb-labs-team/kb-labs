@@ -7,7 +7,6 @@
  */
 
 import * as crypto from 'node:crypto';
-import * as nativeFs from 'node:fs/promises';
 import { fs } from './recording-filesystem.js';
 import * as path from 'node:path';
 
@@ -42,9 +41,9 @@ async function collectTreeEntries(
     }
     const absPath = path.join(dirPath, name);
     const relPath = relativePrefix ? path.posix.join(relativePrefix, name) : name;
-    const info = await nativeFs.lstat(absPath);
+    const info = await fs.lstat(absPath);
     if (info.isSymbolicLink()) {
-      const target = await nativeFs.readlink(absPath);
+      const target = await fs.readlink(absPath);
       const resolvedTarget = path.isAbsolute(target)
         ? path.resolve(target)
         : path.resolve(rootReal, relativePrefix, target);
@@ -84,12 +83,12 @@ export async function computeFileIntegrity(filePath: string): Promise<string> {
  */
 export async function computePackageIntegrity(pkgRoot: string): Promise<string> {
   const pkgJsonPath = path.join(pkgRoot, 'package.json');
-  const pkgJsonStat = await nativeFs.lstat(pkgJsonPath);
+  const pkgJsonStat = await fs.lstat(pkgJsonPath);
   if (!pkgJsonStat.isFile() || pkgJsonStat.isSymbolicLink()) {
     throw new Error(`Package root "${pkgRoot}" is missing a regular package.json file`);
   }
 
-  const rootReal = await nativeFs.realpath(pkgRoot);
+  const rootReal = await fs.realpath(pkgRoot);
   const entries: TreeEntry[] = [];
   await collectTreeEntries(pkgRoot, '', rootReal, entries);
   entries.sort((a, b) => comparePosixPaths(a.relPath, b.relPath));
@@ -97,7 +96,7 @@ export async function computePackageIntegrity(pkgRoot: string): Promise<string> 
   const outer = crypto.createHash('sha256');
   for (const entry of entries) {
     if (entry.kind === 'symlink') {
-      const target = await nativeFs.readlink(entry.absPath);
+      const target = await fs.readlink(entry.absPath);
       outer.update(`symlink:${entry.relPath}\0${target}\n`);
     } else {
       const bytes = await fs.readFile(entry.absPath);

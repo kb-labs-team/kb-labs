@@ -911,6 +911,7 @@ describe("kb-host project routing", () => {
                   KB_MCP_AUTH_MODE: "secured",
                   KB_GATEWAY_URL: `http://127.0.0.1:${running!.gatewayPort}`,
                   KB_STATE_DAEMON_URL: running!.internalUrl("state-daemon"),
+                  GATEWAY_INTERNAL_SECRET: process.env.GATEWAY_INTERNAL_SECRET!,
                 },
                 stopTimeoutMs: 1500,
               }).launch(runtimeProject);

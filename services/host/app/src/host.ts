@@ -564,6 +564,9 @@ export async function createHostConfig(
             KB_MCP_AUTH_MODE: settings.auth === "off" ? "local" : "secured",
             KB_STATE_DAEMON_URL: stateDaemonUrl!,
             KB_GATEWAY_URL: gatewayAddress,
+            ...(settings.auth !== "off" && process.env.GATEWAY_INTERNAL_SECRET
+              ? { GATEWAY_INTERNAL_SECRET: process.env.GATEWAY_INTERNAL_SECRET }
+              : {}),
           },
           ...(components !== undefined ? { components } : {}),
           ...(overrides.stopTimeoutMs !== undefined

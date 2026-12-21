@@ -103,7 +103,10 @@ export function createArtifactsAPI(options: CreateArtifactsAPIOptions): Artifact
       const resolvedWithSuffix = missingSuffix.length > 0
         ? path.resolve(realCurrent, ...missingSuffix)
         : realCurrent;
-      if (!isContainedPath(realOut, realCurrent) || !isContainedPath(realOut, resolvedWithSuffix)) {
+      if (!isContainedPath(realOut, resolvedWithSuffix)) {
+        throw escapeError();
+      }
+      if (!isContainedPath(realOut, realCurrent) && !isContainedPath(realCurrent, realOut)) {
         throw escapeError();
       }
       return;

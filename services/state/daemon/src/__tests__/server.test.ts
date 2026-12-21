@@ -351,21 +351,28 @@ describe('StateDaemonServer', () => {
   });
 
   describe('CORS Headers', () => {
-    it('should include CORS headers', async () => {
+    it('should omit wildcard CORS headers', async () => {
       const res = await fetch(`${baseURL}/health`);
 
-      expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
-      expect(res.headers.get('Access-Control-Allow-Methods')).toContain('GET');
-      expect(res.headers.get('Access-Control-Allow-Methods')).toContain('PUT');
+      expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
     });
 
-    it('should handle OPTIONS preflight', async () => {
+    it('should reject browser cross-origin requests with 403', async () => {
+      const res = await fetch(`${baseURL}/health`, {
+        headers: { Origin: 'https://evil.example' },
+      });
+
+      expect(res.status).toBe(403);
+      expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    });
+
+    it('should handle OPTIONS preflight without wildcard CORS', async () => {
       const res = await fetch(`${baseURL}/health`, {
         method: 'OPTIONS',
       });
 
       expect(res.status).toBe(204);
-      expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
+      expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
     });
   });
 

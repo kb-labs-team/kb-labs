@@ -448,7 +448,7 @@ describe('Subprocess Integration Tests', () => {
         cwd: testDir,
         onLog: (entry) => logs.push(entry.message),
       });
-      expect(result.data).toBe('host:fixture-key');
+      expect(result.data).toBe('host:v1/t:local/p:_platform/pl:%40kb-labs%2Ftest-stdio/fixture-key');
       expect(logs.join('')).toContain('stdio-log-marker');
     } finally {
       rmSync(testDir, { recursive: true, force: true });

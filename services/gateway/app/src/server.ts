@@ -883,7 +883,7 @@ export async function createServer(
     };
     scope.post(
       "/hosts/enrollments",
-      { schema: { tags: ["Hosts"], summary: "Issue a single-use host enrollment token", querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 201: { type: 'object', additionalProperties: true }, 400: { type: 'object', additionalProperties: true }, 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true } } } },
+      { schema: { tags: ["Hosts"], summary: "Issue a single-use host enrollment token", querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { namespaceId: { type: 'string', minLength: 1 }, ttlMs: { type: 'integer', minimum: 1, maximum: 24 * 60 * 60 * 1000 } }, additionalProperties: false }, response: { 201: { type: 'object', additionalProperties: true }, 400: { type: 'object', additionalProperties: true }, 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true } } } },
       async (request, reply) => {
         const auth = request.authContext;
         if (!auth) {

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import Fastify from 'fastify';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
 import type { ICache, IServiceTransport } from '@kb-labs/core-platform';
 import { platform } from '@kb-labs/core-runtime';
 import type { GatewayConfig } from '@kb-labs/gateway-contracts';
@@ -32,6 +33,15 @@ async function buildApp(transport: IServiceTransport, cache?: ICache) {
   // production that's done by registerOpenAPI (shared/http) before this runs.
   const swagger = await import('@fastify/swagger');
   await app.register(swagger.default ?? swagger, { openapi: { info: { title: 't', version: '1' } } });
+  app.addHook('preHandler', async (request) => {
+    request.authContext = {
+      type: 'machine',
+      userId: 'docs-reader',
+      namespaceId: 'ns-test',
+      tier: 'free',
+      permissions: [PERMISSIONS.PLATFORM_SETTINGS_READ],
+    };
+  });
   registerAggregatedDocsRoutes(app, config, transport, cache);
   await app.ready();
   return app;
