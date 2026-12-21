@@ -460,8 +460,8 @@ describe('S-382.4: EventBus, Logs, DocumentDB, and KVStore scope governance', ()
     await dbA.insertOne('items', { label: 'from-@a/b' });
     await dbB.insertOne('items', { label: 'from-_a_b' });
 
-    expect((await dbA.find('items', {})).map((d) => (d as { label: string }).label)).toEqual(['from-@a/b']);
-    expect((await dbB.find('items', {})).map((d) => (d as { label: string }).label)).toEqual(['from-_a_b']);
+    expect((await dbA.find('items', {})).map((d) => (d as unknown as { label: string }).label)).toEqual(['from-@a/b']);
+    expect((await dbB.find('items', {})).map((d) => (d as unknown as { label: string }).label)).toEqual(['from-_a_b']);
 
     // Cross-plugin grant stays inside same tenant+project
     const readerSameTenant = wrapDocumentDatabase(
@@ -470,7 +470,7 @@ describe('S-382.4: EventBus, Logs, DocumentDB, and KVStore scope governance', ()
       { platform: { database: { document: { access: [{ collection: 'items', owner: '@a/b', ops: ['read'] }] } } } },
       scopeA,
     );
-    expect((await readerSameTenant.find('items', {})).map((d) => (d as { label: string }).label)).toEqual(['from-@a/b']);
+    expect((await readerSameTenant.find('items', {})).map((d) => (d as unknown as { label: string }).label)).toEqual(['from-@a/b']);
 
     const readerOtherTenant = wrapDocumentDatabase(
       rawDb,
@@ -569,16 +569,18 @@ describe('S-382.5: StateAPI project/user scoping and context-factory wiring', ()
   // case: S-382.5
   it('propagates ExecutionScope through applyPluginGovernance and avoids cache.namespaces collision for api.state', async () => {
     const store = new Map<string, unknown>();
-    const platform = createMockPlatform();
-    platform.cache = {
-      async get<T>(k: string) { return (store.get(k) as T) ?? null; },
-      async set(k, v) { store.set(k, v); },
-      async delete(k) { store.delete(k); },
-      async clear() { store.clear(); },
-      async zadd() {},
-      async zrangebyscore() { return []; },
-      async zrem() {},
-      async setIfNotExists() { return false; },
+    const platform: PlatformServices = {
+      ...createMockPlatform(),
+      cache: {
+        async get<T>(k: string) { return (store.get(k) as T) ?? null; },
+        async set(k: string, v: unknown) { store.set(k, v); },
+        async delete(k: string) { store.delete(k); },
+        async clear() { store.clear(); },
+        async zadd() {},
+        async zrangebyscore() { return []; },
+        async zrem() {},
+        async setIfNotExists() { return false; },
+      },
     };
 
     const scope = normalizeExecutionScope({

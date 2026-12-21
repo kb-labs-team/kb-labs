@@ -94,6 +94,10 @@ export interface ExecuteCommandV3Options {
    * Tenant ID
    */
   tenantId?: string;
+  /** Authenticated user identity resolved by the host. */
+  userId?: string;
+  /** Execution security mode resolved by the host. */
+  mode?: 'local' | 'secured';
   /** Project identity resolved by the caller; never inferred from plugin env/cwd. */
   projectId?: string;
 
@@ -172,6 +176,8 @@ export async function executeCommandV3(
     cwd: _cwd = process.cwd(),
     outdir: _outdir,
     tenantId,
+    userId,
+    mode,
     projectId,
     ui,
     platform,
@@ -194,6 +200,8 @@ export async function executeCommandV3(
     pluginId,
     pluginVersion,
     tenantId,
+    ...(userId !== undefined ? { userId } : {}),
+    ...(mode !== undefined ? { mode } : {}),
     projectId,
     permissions,
     hostContext: { host: "cli", binaryName, argv, flags },

@@ -793,7 +793,7 @@ describe('S-380.2 — webhook raw-body preParsing enforces byte limit', () => {
       {
         event: EVENT,
         handler: './dist/webhooks/alert.js#default',
-        auth: { type: 'hmac', header: 'X-Hub-Signature-256', algorithm: 'sha256' },
+        auth: { type: 'hmac', header: 'X-Hub-Signature-256' },
       },
     ]);
     const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });

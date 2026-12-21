@@ -23,7 +23,7 @@ function createBasePlatform(cacheGet: (key: string) => Promise<unknown>): IPlatf
     llm: {} as IPlatformAdapters['llm'],
     embeddings: {} as IPlatformAdapters['embeddings'],
     cache: {
-      get: vi.fn(cacheGet),
+      get: vi.fn(cacheGet) as IPlatformAdapters['cache']['get'],
       set: vi.fn(async () => {}),
       delete: vi.fn(async () => {}),
       clear: vi.fn(async () => {}),

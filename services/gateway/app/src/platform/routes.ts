@@ -190,7 +190,7 @@ function buildSecuredCallerPermissions(adapterName: string, methodName: string, 
       return { platform: { database: { document: { owns: [] } } } };
     }
     if (typeof collection === 'string' && collection.length > 0 && !isSystemSegment(collection)) {
-      return { platform: { database: { document: { owns: [collection], allowDDL: methodName === 'ensureCollection' } } } };
+      return { platform: { database: { document: { owns: [collection], ddl: { ownCollections: methodName === 'ensureCollection' } } } } };
     }
     return { platform: { database: { document: { owns: [] } } } };
   }
@@ -199,7 +199,7 @@ function buildSecuredCallerPermissions(adapterName: string, methodName: string, 
     if (isSystemSegment(key)) {
       return { platform: {} };
     }
-    return { platform: { database: { kvStore: true } } };
+    return { platform: { database: { kvStore: {} } } };
   }
   return {
     platform: {
@@ -207,7 +207,7 @@ function buildSecuredCallerPermissions(adapterName: string, methodName: string, 
       embeddings: true,
       vectorStore: true,
       analytics: true,
-      eventBus: true,
+      events: true,
     },
   };
 }

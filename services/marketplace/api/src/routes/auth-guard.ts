@@ -71,6 +71,7 @@ export function requireMarketplaceReadIdentity(
     reply.code(403).send({
       ok: false,
       error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+        details: { permission: 'marketplace access' },
         cause: `Credential source "${identity.auth.source}" cannot access Marketplace routes.`,
       }),
     });

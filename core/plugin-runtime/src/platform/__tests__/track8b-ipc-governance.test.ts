@@ -38,7 +38,14 @@ describe('Track 8B IPC governance and env sanitization', () => {
     const activityCall = vi.fn(async () => ({ ok: true }));
     const getDailyStats = vi.fn(async () => []);
     const getEvents = vi.fn(async () => ({ events: [], total: 0, hasMore: false }));
-    const getStats = vi.fn(async () => ({ totalEvents: 0, byType: {}, bySource: {} }));
+    const getStats = vi.fn(async () => ({
+      totalEvents: 0,
+      byType: {},
+      bySource: {},
+      byActor: {},
+      timeRange: { from: '', to: '' },
+      persistence: { kind: 'durable' as const },
+    }));
     const getEventTypeStats = vi.fn(async () => []);
 
     const rawPlatform: IPlatformAdapters = {

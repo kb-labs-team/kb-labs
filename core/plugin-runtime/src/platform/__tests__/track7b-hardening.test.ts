@@ -60,7 +60,7 @@ describe('Track 7B governance precision and IPC hardening', () => {
   it('throws on empty LLM model allowlist and pins omitted model to allowedModels[0]', async () => {
     const adapter: LLMAdapter = {
       complete: vi.fn(async () => ({ content: 'ok', usage: { promptTokens: 1, completionTokens: 1 }, model: 'm' })),
-      stream: vi.fn(async function* () { yield { content: 'c', done: true }; }),
+      stream: vi.fn(async function* () { yield 'c'; }),
       chatWithTools: vi.fn(async () => ({ content: 'tool', usage: { promptTokens: 1, completionTokens: 1 }, model: 'm' })),
     };
 
@@ -190,9 +190,9 @@ describe('Track 7B governance precision and IPC hardening', () => {
     expect(seenByA).toHaveLength(1);
     expect((seenByA[0] as { title: string }).title).toBe('from-a');
 
-    const mockPlatform = createMockPlatform();
+    const basePlatform = createMockPlatform();
     const rawCacheSet = vi.fn(async () => {});
-    mockPlatform.cache = { ...mockPlatform.cache, set: rawCacheSet };
+    const mockPlatform: PlatformServices = { ...basePlatform, cache: { ...basePlatform.cache, set: rawCacheSet } };
     const governed = createGovernedPlatformServices(mockPlatform, { platform: { cache: true } }, 'plugin-a', scopeA);
     await governed.cache.set('k', 'v');
     expect(rawCacheSet).toHaveBeenCalledWith('v1/t:tenant-a/p:proj-a/pl:plugin-a/k', 'v', undefined);
@@ -250,16 +250,18 @@ describe('Track 7B governance precision and IPC hardening', () => {
     ]));
 
     const store = new Map<string, unknown>();
-    const rawPlatform = createMockPlatform();
-    rawPlatform.cache = {
-      async get<T>(k: string) { return (store.get(k) as T) ?? null; },
-      async set(k, v) { store.set(k, v); },
-      async delete(k) { store.delete(k); },
-      async clear() { store.clear(); },
-      async zadd() {},
-      async zrangebyscore() { return []; },
-      async zrem() {},
-      async setIfNotExists() { return true; },
+    const rawPlatform: PlatformServices = {
+      ...createMockPlatform(),
+      cache: {
+        async get<T>(k: string) { return (store.get(k) as T) ?? null; },
+        async set(k: string, v: unknown) { store.set(k, v); },
+        async delete(k: string) { store.delete(k); },
+        async clear() { store.clear(); },
+        async zadd() {},
+        async zrangebyscore() { return []; },
+        async zrem() {},
+        async setIfNotExists() { return true; },
+      },
     };
 
     const descriptor = {
@@ -328,8 +330,7 @@ describe('Track 7B governance precision and IPC hardening', () => {
     });
     await expect(stateNoUser.get('k', { scope: 'user' })).rejects.toThrow(PermissionError);
 
-    const platform = createMockPlatform();
-    platform.cache = mockCache;
+    const platform: PlatformServices = { ...createMockPlatform(), cache: mockCache };
     const { context } = createPluginContextV3({
       descriptor: {
         hostType: 'cli',

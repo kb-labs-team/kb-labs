@@ -11,8 +11,8 @@ import { PlatformRPCDispatcher } from '../ipc/platform-rpc-dispatcher';
 import { BulkTransferHelper } from '../transport/bulk-transfer';
 
 interface MockEventBus {
-  subscribe: ReturnType<typeof vi.fn>;
-  publish: ReturnType<typeof vi.fn>;
+  subscribe: ReturnType<typeof vi.fn<(topic: string, handler: (payload: unknown) => Promise<void> | void) => () => void>>;
+  publish: ReturnType<typeof vi.fn<(topic: string, payload: unknown) => Promise<void>>>;
 }
 
 function createMockPlatform() {

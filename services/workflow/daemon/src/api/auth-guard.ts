@@ -38,6 +38,7 @@ export function requireWorkflowIdentity(
     reply.code(403).send({
       ok: false,
       error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+        details: { permission: 'workflow access' },
         cause: `Credential source "${identity.auth.source}" cannot access Workflow routes.`,
       }),
     });

@@ -213,15 +213,15 @@ describe('UnixSocketServer', () => {
 
     it('should enforce allowedAdapters on adapter:call and eventbus:subscribe', async () => {
       const listeners: Array<() => void> = [];
-      mockPlatform.eventBus = {
-        subscribe: vi.fn((_topic, _cb) => {
+      const eventBus = {
+        subscribe: vi.fn((_topic: string, _cb: unknown) => {
           const unsub = vi.fn();
           listeners.push(unsub);
           return unsub;
         }),
         publish: vi.fn(async () => {}),
       };
-      server = new UnixSocketServer(mockPlatform, {
+      server = new UnixSocketServer({ ...mockPlatform, eventBus }, {
         socketPath: testSocketPath,
         allowedAdapters: ['logger'],
       });
@@ -254,7 +254,7 @@ describe('UnixSocketServer', () => {
       expect(response.error).toBeDefined();
       expect(response.error.message).toContain("not allowed by host");
       expect(mockPlatform.cache.get).not.toHaveBeenCalled();
-      expect(mockPlatform.eventBus.subscribe).not.toHaveBeenCalled();
+      expect(eventBus.subscribe).not.toHaveBeenCalled();
       client.end();
     });
 

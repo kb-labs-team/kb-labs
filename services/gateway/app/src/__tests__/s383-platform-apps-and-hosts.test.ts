@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { ICache, ILogger, IServiceTransport } from '@kb-labs/core-platform';
 import { PlatformAuditStore } from '@kb-labs/core-platform';
 import { createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
-import { GatewayConfigSchema } from '@kb-labs/gateway-contracts';
+import { GatewayConfigSchema, type HostRegistration } from '@kb-labs/gateway-contracts';
 import {
   ApiTokensStore,
   InvitesStore,
@@ -182,7 +182,7 @@ async function createHarness(): Promise<TestHarness> {
   };
 }
 
-const HOST_REG_BODY = {
+const HOST_REG_BODY: HostRegistration = {
   name: 'runner-1',
   namespaceId: 'tenant-a',
   capabilities: ['execution'],

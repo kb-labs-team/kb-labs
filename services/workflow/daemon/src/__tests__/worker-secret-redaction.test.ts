@@ -78,6 +78,7 @@ describe('workflow worker secret redaction and env filtering', () => {
       error: vi.fn((msg: string, _err?: Error, meta?: Record<string, unknown>) => {
         errorCalls.push({ msg, meta });
       }),
+      flush: vi.fn(async () => {}),
       child: () => logger,
     };
 
@@ -152,7 +153,7 @@ describe('workflow worker secret redaction and env filtering', () => {
       cliApi: {} as IEntityRegistry,
       logger,
       platform: {
-        executionBackend: createWorkflowExecutionBackendFixture(),
+        executionBackend: createWorkflowExecutionBackendFixture().backend,
         hasExecutionBackend: true,
         getAdapter: () => undefined,
       },
