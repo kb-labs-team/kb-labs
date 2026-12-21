@@ -173,6 +173,7 @@ export async function createServer(
   projectServiceTransport?: Pick<IServiceTransport, "resolveProjectService">,
   readinessControlAddress?: string,
   platformConfig?: Record<string, unknown>,
+  stateDaemonSecret?: string,
 ) {
   const gatewayLogger = createHttpLogger(logger, {
     serviceId: "gateway",
@@ -350,6 +351,10 @@ export async function createServer(
         socketPath: conn.socketPath!,
       });
     }
+    const localStateDaemonSecret =
+      !access.authEnabled && upstream.serviceId === "state-daemon"
+        ? (stateDaemonSecret ?? process.env.KB_STATE_DAEMON_SECRET)
+        : undefined;
     await app.register(fastifyHttpProxy, {
       upstream: conn.baseUrl,
       prefix: upstream.prefix,
@@ -357,7 +362,7 @@ export async function createServer(
       disableCache: true,
       replyOptions: {
         rewriteRequestHeaders: (request, headers) => {
-          return rewriteStaticProxyRequestHeaders(
+          const rewritten = rewriteStaticProxyRequestHeaders(
             request.raw.url ?? request.url,
             request.params as Record<string, string | undefined>,
             upstream.prefix,
@@ -365,6 +370,13 @@ export async function createServer(
             conn.baseUrl,
             headers,
           );
+          if (!localStateDaemonSecret) {
+            return rewritten;
+          }
+          return {
+            ...rewritten,
+            "x-state-secret": localStateDaemonSecret,
+          };
         },
       },
       // Disable http-proxy WS for socket upstreams — the gateway dialer owns it.

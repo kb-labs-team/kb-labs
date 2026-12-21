@@ -240,10 +240,16 @@ export function rewriteStaticProxyRequestHeaders(
   } catch {
     suppressSecret = true;
   }
-  if (!suppressSecret) {return headers;}
+  const hasStateSecret = Object.keys(headers).some(
+    (name) => name.toLowerCase() === "x-state-secret",
+  );
+  if (!suppressSecret && !hasStateSecret) {return headers;}
   const forwarded = { ...headers };
   for (const name of Object.keys(forwarded)) {
-    if (name.toLowerCase() === "x-internal-secret") {delete forwarded[name];}
+    const lower = name.toLowerCase();
+    if (lower === "x-state-secret" || (suppressSecret && lower === "x-internal-secret")) {
+      delete forwarded[name];
+    }
   }
   return forwarded;
 }

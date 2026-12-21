@@ -1,7 +1,7 @@
 export type HostServiceId = 'state-broker' | 'gateway';
 
 export type HostServiceEnvironment = Partial<Record<
-  'KB_STATE_DAEMON_URL' | 'KB_GATEWAY_URL',
+  'KB_STATE_DAEMON_URL' | 'KB_STATE_DAEMON_SECRET' | 'KB_GATEWAY_URL',
   string | undefined
 >>;
 

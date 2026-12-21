@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBroker } from '../broker.js';
+import { StateBrokerCacheAdapter } from '../index.js';
 
 describe('HttpBroker secret authentication header (S-381.1)', () => {
   const previousSecret = process.env.KB_STATE_DAEMON_SECRET;
@@ -64,5 +65,23 @@ describe('HttpBroker secret authentication header (S-381.1)', () => {
     const anonBroker = createBroker({ url: 'http://localhost:7777' });
     await anonBroker.get('k1');
     expect(capturedHeaders[1]?.has('x-state-secret')).toBe(false);
+  });
+
+  it('forwards hostServiceEnvironment.KB_STATE_DAEMON_SECRET from StateBrokerCacheAdapter', async () => {
+    const capturedHeaders: Headers[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      capturedHeaders.push(new Headers(init?.headers));
+      return new Response(null, { status: 404 });
+    }));
+
+    delete process.env.KB_STATE_DAEMON_SECRET;
+    const adapter = new StateBrokerCacheAdapter({
+      hostServiceEnvironment: {
+        KB_STATE_DAEMON_URL: 'http://127.0.0.1:41002',
+        KB_STATE_DAEMON_SECRET: 'host-ephemeral-secret',
+      },
+    });
+    await adapter.get('k1');
+    expect(capturedHeaders[0]?.get('x-state-secret')).toBe('host-ephemeral-secret');
   });
 });
