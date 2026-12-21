@@ -222,6 +222,23 @@ PY
   "$BIN_DIR/kb-create" "${install_args[@]}"
 
   test -f "$INSTALLED_ROOT/current/.kb/v2/receipt.json"
+  if [[ -n "${CANDIDATE_REG_TAR:-}" ]]; then
+    echo "Packaging compact candidate registry bundle into ${CANDIDATE_REG_TAR}"
+    reg_stage="$SNAP_WORK/candidate-registry-stage"
+    rm -rf "$reg_stage"
+    mkdir -p "$reg_stage/e2e" "$reg_stage/.journey/release"
+    if [[ -d "$CANDIDATE_ROOT/e2e/packages" ]]; then
+      cp -R "$CANDIDATE_ROOT/e2e/packages" "$reg_stage/e2e/packages"
+    fi
+    if [[ -d "$CANDIDATE_ROOT/.journey/release/journey-candidate" ]]; then
+      cp -R "$CANDIDATE_ROOT/.journey/release/journey-candidate" "$reg_stage/.journey/release/journey-candidate"
+    fi
+    cp "$INSTALL_CFG_JSON" "$reg_stage/candidate-install-config.json"
+    tar -C "$reg_stage" -cf "$CANDIDATE_REG_TAR" .
+    rm -rf "$reg_stage"
+    ls -lh "$CANDIDATE_REG_TAR"
+  fi
+
   SNAPSHOT_SRC="$INSTALLED_ROOT"
   cleanup_servers
   trap - EXIT
