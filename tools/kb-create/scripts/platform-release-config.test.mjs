@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configuredMarketplaceSources, readPlatformReleaseConfig, validatePlatformArtifactScope } from './platform-release-config.mjs';
 import { releaseFlowRoots } from './release-flow-roots.mjs';
@@ -28,9 +29,11 @@ test('the platform release config binds every persistent built-in used by a fres
     'mcp-daemon': '@kb-labs/mcp-app',
     studio: '@kb-labs/studio-app',
   });
-  assert.deepEqual(config.platformRequires, [...Object.keys(config.adapters), 'llm']);
-  assert.ok(config.platformRequires.includes('llm'), 'the default install must include the implicit OpenAI provider');
+  assert.deepEqual(config.platformRequires, [...Object.keys(config.adapters), 'llm', 'embeddings']);
+  assert.ok(config.platformRequires.includes('llm'), 'the default install must include the implicit OpenAI LLM provider');
+  assert.ok(config.platformRequires.includes('embeddings'), 'the default install must include the implicit OpenAI embeddings provider');
   assert.equal(config.adapters.llm, undefined, 'llm remains selected by its adapter manifest default');
+  assert.equal(config.adapters.embeddings, undefined, 'embeddings remains selected by its adapter manifest default');
   assert.equal(config.adapterOptions.storage, undefined,
     'the filesystem adapter manifest owns the implicit per-project storage path');
   const developerConfigPath = fileURLToPath(new URL('../../../.kb/kb.config.jsonc', import.meta.url));
@@ -107,4 +110,73 @@ test('Verdaccio keeps npmjs as the external uplink and serves KB Labs packages l
   assert.doesNotMatch(kbLabsRule, /^    proxy:/m, 'KB Labs packages must not fall through to npmjs');
   assert.match(config, /^  '\*\*':\n(?:    .*\n)*?    proxy: npmjs/m,
     'external package requests continue through the npmjs uplink');
+});
+
+test('every preferInstalledDefault slot is satisfied by platform.adapters or a required marketplace defaultFor provider', () => {
+  const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
+  const releaseConfigPath = fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url));
+  const config = readPlatformReleaseConfig(releaseConfigPath);
+
+  const defaultsSource = readFileSync(path.join(repoRoot, 'core', 'platform', 'src', 'adapter-defaults.ts'), 'utf8');
+  const requiredSlots = [];
+  for (const line of defaultsSource.split('\n')) {
+    const match = line.match(/^\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*\{.*\bpreferInstalledDefault\s*:\s*true\b/);
+    if (match) requiredSlots.push(match[1]);
+  }
+  assert.ok(requiredSlots.length > 0, 'core/platform/src/adapter-defaults.ts must declare preferInstalledDefault slots');
+
+  const adaptersDir = path.join(repoRoot, 'adapters');
+  const defaultForByPackage = new Map();
+  for (const entry of readdirSync(adaptersDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const adapterRoot = path.join(adaptersDir, entry.name);
+    const srcDir = path.join(adapterRoot, 'src');
+    let srcFiles;
+    try {
+      srcFiles = readdirSync(srcDir);
+    } catch {
+      continue;
+    }
+    const slots = new Set();
+    for (const file of srcFiles) {
+      if (!/manifest.*\.ts$/i.test(file) || /\.(?:test|spec)\.ts$/i.test(file)) continue;
+      const content = readFileSync(path.join(srcDir, file), 'utf8');
+      const blockMatch = content.match(/\bdefaultFor\s*:\s*\{([^}]*)\}/s);
+      if (!blockMatch) continue;
+      for (const match of blockMatch[1].matchAll(/(?:^|,)\s*(['"]?)([A-Za-z_$][A-Za-z0-9_$]*)\1\s*:/g)) {
+        slots.add(match[2]);
+      }
+    }
+    if (slots.size === 0) continue;
+    const pkg = JSON.parse(readFileSync(path.join(adapterRoot, 'package.json'), 'utf8'));
+    if (typeof pkg.name === 'string' && pkg.name.length > 0) {
+      defaultForByPackage.set(pkg.name, slots);
+    }
+  }
+
+  const boundSlots = new Set(Object.keys(config.adapters));
+  for (const value of Object.values(config.adapters)) {
+    if (typeof value !== 'string') continue;
+    const packageName = value.startsWith('@') ? value.split('/').slice(0, 2).join('/') : value;
+    for (const slot of defaultForByPackage.get(packageName) ?? []) boundSlots.add(slot);
+  }
+
+  const requiredMarketplaceDefaultSlots = new Set();
+  for (const packageName of config.marketplacePackages) {
+    for (const slot of defaultForByPackage.get(packageName) ?? []) {
+      if (config.platformRequires.includes(slot)) requiredMarketplaceDefaultSlots.add(slot);
+    }
+  }
+
+  const satisfiedSlots = new Set([...boundSlots, ...requiredMarketplaceDefaultSlots]);
+  const unsatisfied = requiredSlots.filter(slot => {
+    if (slot === 'logs') return !(satisfiedSlots.has('logRingBuffer') && satisfiedSlots.has('logPersistence'));
+    return !satisfiedSlots.has(slot);
+  });
+
+  assert.deepEqual(
+    unsatisfied,
+    [],
+    `preferInstalledDefault slot(s) not satisfied by platform.adapters or required marketplace defaultFor providers: ${unsatisfied.join(', ')}`,
+  );
 });

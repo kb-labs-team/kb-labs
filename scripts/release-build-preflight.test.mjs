@@ -8,46 +8,44 @@ import test from 'node:test';
 import { load as loadYaml } from 'js-yaml';
 import semver from 'semver';
 import { rewriteCanaryPlanVersions } from './release-preflight-version.mjs';
+import {
+  discoverDefaultForAdapters,
+  readConfiguredWorkspaceAdapters,
+  resolveWorkspaceCliRoots,
+} from './resolve-workspace-cli-roots.mjs';
 
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const scriptPath = fileURLToPath(new URL('./release-build-preflight.sh', import.meta.url));
-const kbConfigPath = fileURLToPath(new URL('../.kb/kb.config.jsonc', import.meta.url));
 const candidateWorkflowPath = fileURLToPath(new URL('../.github/workflows/release-build-candidate.yml', import.meta.url));
 const candidateActionPath = fileURLToPath(new URL('../.github/actions/release-build-preflight/action.yml', import.meta.url));
 
-function parseJsonc(source) {
-  const withoutComments = source.replace(
-    /"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
-    match => (match.startsWith('"') ? match : ''),
-  );
-  const withoutTrailingCommas = withoutComments.replace(
-    /"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g,
-    match => (match.startsWith('"') ? match : ''),
-  );
-  return JSON.parse(withoutTrailingCommas);
-}
-
-test('release preflight builds every configured workspace adapter package before release plan', () => {
-  const config = parseJsonc(readFileSync(kbConfigPath, 'utf8'));
-  const adapters = config?.platform?.adapters;
-  assert.ok(adapters && typeof adapters === 'object', '.kb/kb.config.jsonc must define platform.adapters');
-
-  const expectedAdapters = [...new Set(
-    Object.values(adapters)
-      .filter(value => typeof value === 'string' && value.startsWith('@kb-labs/adapters-'))
-      .map(value => value.split('/').slice(0, 2).join('/')),
-  )].sort();
-  assert.ok(expectedAdapters.length > 0, 'platform.adapters must contain at least one @kb-labs/adapters-* package');
-
+test('release preflight dynamically resolves workspace and defaultFor adapter roots before release plan', () => {
   const source = readFileSync(scriptPath, 'utf8');
-  const match = source.match(/^packages="([^"]+)"$/m);
-  assert.ok(match, 'release-build-preflight.sh must define packages="..."');
-  const configuredPackages = new Set(match[1].split(',').map(pkg => pkg.trim()).filter(Boolean));
+  assert.match(
+    source,
+    /^packages="\$\(node scripts\/resolve-workspace-cli-roots\.mjs @kb-labs\/cli-bin @kb-labs\/release\)"$/m,
+    'release-build-preflight.sh must delegate root resolution to scripts/resolve-workspace-cli-roots.mjs',
+  );
+  assert.match(source, /^test -n "\$packages"$/m, 'release-build-preflight.sh must fail closed on empty resolved roots');
+  assert.doesNotMatch(
+    source,
+    /@kb-labs\/adapters-/,
+    'release-build-preflight.sh must not hardcode @kb-labs/adapters-* package names',
+  );
 
-  const missing = expectedAdapters.filter(pkg => !configuredPackages.has(pkg));
+  const resolved = new Set(resolveWorkspaceCliRoots({
+    repoRoot,
+    seedPackages: ['@kb-labs/cli-bin', '@kb-labs/release'],
+  }));
+  const expected = new Set([
+    ...readConfiguredWorkspaceAdapters(repoRoot),
+    ...discoverDefaultForAdapters(repoRoot).keys(),
+  ]);
+  const missing = [...expected].filter(pkg => !resolved.has(pkg)).sort();
   assert.deepEqual(
     missing,
     [],
-    `release-build-preflight.sh packages="..." is missing workspace adapter(s): ${missing.join(', ')}`,
+    `resolveWorkspaceCliRoots is missing workspace/defaultFor adapter(s): ${missing.join(', ')}`,
   );
 });
 
@@ -219,6 +217,7 @@ if [[ "$*" == *"release build run"* ]]; then
   exit 1
 fi
 if [[ "$*" == *"release plan"* ]]; then printf '{"ok":true}\\n'; fi
+if [[ "$*" == *"resolve-workspace-cli-roots.mjs"* ]]; then printf '@kb-labs/cli-bin,@kb-labs/release\\n'; fi
 if [[ "$*" == *"release-flow-roots.mjs marketplace"* ]]; then printf '@kb-labs/test-adapter\\n'; fi
 if [[ "$*" == *"stage-marketplace-candidate.mjs"* ]]; then mkdir -p .kb/release/marketplace-artifacts; printf '[]\\n' > .kb/release/marketplace-artifacts/manifest.json; printf '{}\\n' > .kb/release/marketplace-artifacts/marketplace-release-manifest.json; fi
 exit 0
@@ -273,6 +272,7 @@ args="$*"
 printf '%s\\n' "$*" >> '${nodeArgsPath}'
 if [[ -n "$RELEASE_PREFLIGHT_ORDER_FILE" ]]; then printf 'node %s\\n' "$*" >> "$RELEASE_PREFLIGHT_ORDER_FILE"; fi
 if [[ "$args" == *"release plan"* ]]; then printf '{"ok":true}\\n'; fi
+if [[ "$args" == *"resolve-workspace-cli-roots.mjs"* ]]; then printf '@kb-labs/cli-bin,@kb-labs/release\\n'; fi
 if [[ "$args" == *"release-flow-roots.mjs marketplace"* ]]; then printf '@kb-labs/test-adapter\\n'; fi
 if [[ "$args" == *"stage-marketplace-candidate.mjs"* ]]; then mkdir -p .kb/release/marketplace-artifacts; printf '[]\\n' > .kb/release/marketplace-artifacts/manifest.json; printf '{}\\n' > .kb/release/marketplace-artifacts/marketplace-release-manifest.json; fi
 if [[ "$args" == *"release artifact create"* ]]; then mkdir -p .kb/release/artifacts; printf '[]\\n' > .kb/release/artifacts/manifest.json; fi
