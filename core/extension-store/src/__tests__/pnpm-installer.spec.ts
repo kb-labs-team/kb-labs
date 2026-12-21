@@ -81,6 +81,8 @@ it('uses the release-pinned Corepack pnpm when no standalone pnpm is on PATH', a
       'blockExoticSubdeps: true',
       'trustPolicy: no-downgrade',
       'allowBuilds: {}',
+      'minimumReleaseAgeExclude:',
+      '  - fastq@1.20.5',
       '',
     ].join('\n'),
   );
@@ -452,6 +454,35 @@ it('does not return registry credentials or pnpm diagnostics in install errors',
   expect(serialized).toContain('exited with code 1');
   expect(serialized).not.toContain(secretSentinel);
   expect(serialized).not.toContain('fixture-user');
+  expect(serialized).not.toContain('registry.invalid');
+});
+
+it('includes only the static ERR_PNPM code token from pnpm output on failure', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'extension-store-pnpm-code-'));
+  tempDirs.push(dir);
+  const pnpmPath = path.join(dir, 'pnpm.mjs');
+  const secretSentinel = 'fixture-secret-token-5678';
+  await fs.writeFile(
+    pnpmPath,
+    `#!${process.execPath}\nprocess.stderr.write('\\u001b[31mERR_PNPM_TRUST_DOWNGRADE\\u001b[0m: ${secretSentinel} https://registry.invalid/pkg.tgz\\n');\nprocess.exit(1);\n`,
+    { mode: 0o755 },
+  );
+  let caught: unknown;
+  try {
+    await new PnpmInstaller({ pnpmPath }).install({
+      name: '@fixture/plugin',
+      version: '1.0.0',
+      projectDir: path.join(dir, 'project'),
+      casDir: path.join(dir, 'store'),
+    });
+  } catch (error) {
+    caught = error;
+  }
+
+  expect(caught).toMatchObject({ code: 'KB_PLUGIN_INSTALL_FAILED' });
+  const serialized = JSON.stringify((caught as { envelope?: unknown }).envelope);
+  expect(serialized).toContain('exited with code 1 (ERR_PNPM_TRUST_DOWNGRADE)');
+  expect(serialized).not.toContain(secretSentinel);
   expect(serialized).not.toContain('registry.invalid');
 });
 
