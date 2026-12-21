@@ -175,9 +175,9 @@ export const manifest = {
         handler: './cli/commands/qa-cases-list.js#default', flags: defineCommandFlags(qaCasesListFlags.schema), permissions: pluginPermissions,
       },
       {
-        path: 'qa cases inventory', category: 'Cases', describe: 'Inventory case claims and runtime evidence matrix gaps', operationType: 'analyze' as const,
+        path: 'qa cases inventory show', category: 'Cases', describe: 'Inventory case claims and runtime evidence matrix gaps', operationType: 'analyze' as const,
         handler: './cli/commands/qa-cases-inventory.js#default', flags: defineCommandFlags(qaCasesInventoryFlags.schema), permissions: pluginPermissions,
-        examples: ['kb qa cases inventory --json'],
+        examples: ['kb qa cases inventory show --json'],
       },
       {
         path: 'qa cases validate', category: 'Cases', describe: 'Validate case catalog and test claims', operationType: 'analyze' as const,

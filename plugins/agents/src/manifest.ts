@@ -151,7 +151,7 @@ export const manifest = {
     ],
     commands: [
       {
-        path: 'agent slash', category: 'Run', describe: 'List chat commands or review session compaction',
+        path: 'agent slash run', category: 'Run', describe: 'List chat commands or review session compaction',
         operationType: 'execute' as const, handler: './cli/commands/slash.js#default',
         flags: defineCommandFlags({
           command: { type: 'string', description: 'Slash command, such as /help or /compact focus' },
@@ -160,7 +160,7 @@ export const manifest = {
           decision: { type: 'string', description: 'Apply or decline a reviewed proposal' },
           json: { type: 'boolean', description: 'Output JSON' },
         }),
-        examples: ['kb agent slash --command /help', 'kb agent slash --command "/compact preserve paths" --session-id <id>'],
+        examples: ['kb agent slash run --command /help', 'kb agent slash run --command "/compact preserve paths" --session-id <id>'],
       },
       {
         path: 'agent run',

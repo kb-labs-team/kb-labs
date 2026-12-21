@@ -60,7 +60,7 @@ export default function BackupsPage() {
       ) : (
         <UIStack spacing={5} align="stretch">
           {data.buckets.length === 0 ? (
-            <UIEmptyState title="No S3 buckets recorded" description="Configure ops.buckets and run kb ops collect --mode slow." />
+            <UIEmptyState title="No S3 buckets recorded" description="Configure ops.buckets and run kb ops run --mode slow." />
           ) : (
             data.buckets.map((bucket) => {
               const tone: StatusTone =
