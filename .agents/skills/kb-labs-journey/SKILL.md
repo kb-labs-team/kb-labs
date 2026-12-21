@@ -9,6 +9,15 @@ Use `tools/kb-journey` for KB Labs E2E and Journey verification. See [tools/kb-j
 
 ## Architectural boundaries
 
+### Test layer boundaries
+
+| Layer | Where | What belongs here | What does NOT belong here |
+|---|---|---|---|
+| **Unit & In-Process Integration** | `<pkg>/__tests__`, Go `*_test.go`, `services/host/app/src/__tests__/secured-host-smoke.integration.test.ts` | Pure logic, parsers, schemas, security unit checks, single-service & in-process host perimeter smoke (<10s, runs on every PR). | Full browser UI flows, Docker compose stacks, `kb-create install` from tarball/registry. |
+| **Domain E2E** | `e2e/<domain>/` (Playwright against pre-booted secured Docker platform) | Single-domain HTTP/WS/SSE/MCP/UI **contracts, edge cases, status codes (`400`/`401`/`403`/`404`/`409`/`429`), RBAC/permissions, multi-tenant isolation, CSRF/OAuth/cookies, Studio widget rendering**. | `kb-create` install/upgrade/rollback, fresh-machine bootstrap, cross-release compatibility. |
+| **User Journeys (canonical)** | `tools/kb-journey/suites/**/*.journey.yaml` & Go suites | **End-to-end user lifecycle from a clean machine** (`S-###` release cases): `kb-create install` (local & secured), upgrade/rollback/doctor, `kb marketplace install/sync`, authoring/linking a local plugin, real CLI + Studio chains (`commit`, `workflow`, `mind`, `ops`) across Linux & macOS. | Exhaustive HTTP status-code matrices or low-level API edge cases (those live in Domain E2E or integration tests). |
+| **Legacy Python Journey** | `e2e/journey/` | **FROZEN** — keep existing cases passing until Stage 3 Go `kb-journey` cutover deletes it. | **NO new tests, fixtures, or step modules ever.** |
+
 - **Keep YAML specs declarative.** Scenarios (`tools/kb-journey/suites/**/*.journey.yaml`, schema `kb.journey-spec/v1`) and composite steps (`tools/kb-journey/steps/*.step.yaml`, schema `kb.journey-step/v1`) must stay linear with strict known fields, a closed 10-primitive vocabulary (`cli`, `http`, `mcp`, `pty`, `auth`, `host`, `git`, `fs`, `logs`, `playwright`), and exact `${{ ... }}` references only. Never add conditionals, loops, expressions, sleeps, or raw shell binaries (`sh`, `bash`, `zsh`, etc.). Max `uses:` nesting depth is `1`.
 - **Escalate non-linear flows to real Go suites.** PTY edge cases, update/rollback flows, `SIGKILL`/crash recovery, concurrency, and fault injection belong in binary-backed Go suites under `tools/kb-journey/suites/` (for example `suites/installer/real_wizard_pty_test.go` and `suites/installer/real_update_rollback_test.go` using `KB_CREATE_BIN`). Fake or simulated platform state claiming product cases is forbidden and enforced by `tools/kb-journey/internal/guard/guard_test.go`.
 - **Use `clikit/proc/child` for Go process groups.** Go process-group/session attributes (`Setpgid`/`Setsid`) and Windows Job Object calls must go through `github.com/kb-labs/clikit/proc/child`. This is enforced by `tools/kb-devkit/internal/launchrail` (allowlisted owners: `tools/clikit/proc/child`, `tools/kb-journey/internal/primitives/pty`, `tools/kb-runner/internal/proc`; PR #924 is open to route `ManagedHost` through `clikit/proc/child`).
