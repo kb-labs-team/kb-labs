@@ -40,7 +40,7 @@ test('host-owned runtime packages use shared HTTP without a Marketplace adapter 
   }
 });
 
-test('Marketplace transport adapter declares the typed shared transport entry', () => {
+test('Marketplace transport adapter stays within the SDK-only adapter boundary', () => {
   const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
   const adapterPath = join(workspaceRoot, 'adapters/service-transport-http');
   const sharedHttpPath = join(workspaceRoot, 'shared/http');
@@ -50,12 +50,18 @@ test('Marketplace transport adapter declares the typed shared transport entry', 
 
   assert.equal(adapter.dependencies?.['@kb-labs/shared-http'], undefined,
     'extension package must not declare @kb-labs/shared-http as a runtime dependency (S-268.15)');
-  assert.equal(adapter.peerDependencies?.['@kb-labs/shared-http'], 'workspace:*',
-    'publishing must preserve a versioned peer dependency for the platform-provided transport implementation');
+  assert.equal(adapter.peerDependencies?.['@kb-labs/shared-http'], undefined,
+    'adapter must not declare forbidden @kb-labs/shared-http peer dependency');
+  assert.equal(adapter.devDependencies?.['@kb-labs/shared-http'], undefined,
+    'adapter must not declare forbidden @kb-labs/shared-http dev dependency');
+  assert.equal(adapter.peerDependencies?.['@kb-labs/sdk'], 'workspace:*',
+    'adapter must bind to the platform via @kb-labs/sdk peer dependency');
   assert.deepEqual(sharedHttp.exports?.['./service-transport'], {
     types: './dist/service-transport.d.ts',
     import: './dist/service-transport.js',
-  }, 'shared-http must publish the typed transport subpath as part of its package API');
-  assert.match(adapterTransport, /@kb-labs\/shared-http\/service-transport/,
-    'adapter compilation must bind to the transport subpath');
+  }, 'shared-http must keep publishing the typed transport subpath for platform services');
+  assert.match(adapterTransport, /from '@kb-labs\/sdk'/,
+    'adapter transport must import contracts from @kb-labs/sdk');
+  assert.doesNotMatch(adapterTransport, /@kb-labs\/shared-http/,
+    'adapter transport must not import @kb-labs/shared-http directly');
 });

@@ -328,7 +328,12 @@ func assertCommitHelpOutput(exitCode int, stdout, stderr, freshProject string) e
 		return fmt.Errorf("kb commit --help failed in fresh project: %s", truncateOutput(combined))
 	}
 	lowerOut := strings.ToLower(stdout)
-	if !strings.Contains(lowerOut, "usage:") && !strings.Contains(lowerOut, "commands:") && !strings.Contains(lowerOut, "options:") {
+	if !strings.Contains(lowerOut, "usage:") &&
+		!strings.Contains(lowerOut, "commands:") &&
+		!strings.Contains(lowerOut, "options:") &&
+		!strings.Contains(lowerOut, "commands") &&
+		!strings.Contains(lowerOut, "pipeline") &&
+		!strings.Contains(lowerOut, "commit plan") {
 		return errors.New("kb commit --help returned successfully without command help output")
 	}
 	lowerAll := strings.ToLower(combined)

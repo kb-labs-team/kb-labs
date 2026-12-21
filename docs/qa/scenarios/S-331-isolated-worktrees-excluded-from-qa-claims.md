@@ -24,4 +24,4 @@ mistaking files in isolated Git worktrees for additional project sources.
 
 | # | Action | Expected |
 |---|---|---|
-| S-331.1 | Run `kb qa cases inventory --json` from the project root when an isolated worktree contains an unknown case claim | The scan does not report the isolated worktree's claim or diagnose its unknown case. |
+| S-331.1 | Run `kb qa cases inventory show --json` from the project root when an isolated worktree contains an unknown case claim | The scan does not report the isolated worktree's claim or diagnose its unknown case. |

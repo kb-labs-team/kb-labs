@@ -4,7 +4,7 @@ vi.mock('@kb-labs/sdk', async importOriginal => ({
   defineWebSocket: (definition: unknown) => definition,
 }));
 import { SessionTransport } from '../../src/rest/session-transport.js';
-import { InMemoryEventBus } from '@kb-labs/core-platform/inmemory';
+import { InMemoryEventBus } from '@kb-labs/sdk/testing';
 
 describe('session transport across isolated workers', () => {
   // case: S-364.25

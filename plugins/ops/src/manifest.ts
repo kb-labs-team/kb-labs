@@ -77,7 +77,7 @@ export const manifest = {
         examples: ['kb ops diagnose --json', 'kb ops diagnose --host prod --fresh --json'],
       },
       {
-        path: 'ops collect',
+        path: 'ops run',
         category: 'Ops',
         operationType: 'mutate' as const,
         describe: 'Trigger an immediate collection run (fast: host+endpoints, slow: adds S3+Restic+prune)',
@@ -86,7 +86,7 @@ export const manifest = {
           { name: 'mode', type: 'string', description: 'fast | slow', default: 'fast' },
           HOST_FLAG, SSH_HOST_FLAG, SSH_USER_FLAG, SSH_KEY_FLAG, SSH_PORT_FLAG, JSON_FLAG,
         ],
-        examples: ['kb ops collect --mode fast --json', 'kb ops collect --mode slow --json'],
+        examples: ['kb ops run --mode fast --json', 'kb ops run --mode slow --json'],
       },
       {
         path: 'ops container list',
@@ -132,13 +132,13 @@ export const manifest = {
         examples: ['kb ops backup inspect --json', 'kb ops backup inspect --bucket prod-backups --json'],
       },
       {
-        path: 'ops resources breakdown',
+        path: 'ops resources show',
         category: 'Ops',
         operationType: 'read' as const,
         describe: 'Breakdown of disk/inodes, docker system df, volume sizes, top processes, CPU steal/iowait, and systemd units',
         handler: './cli/commands/resources-breakdown.js#default',
         flags: [HOST_FLAG, JSON_FLAG],
-        examples: ['kb ops resources breakdown --host prod --json'],
+        examples: ['kb ops resources show --host prod --json'],
       },
       {
         path: 'ops diff',

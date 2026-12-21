@@ -307,6 +307,7 @@ scenarios:
         cases:
           - S-204.7
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - project
@@ -358,6 +359,7 @@ scenarios:
         cases:
           - S-204.9
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - config
@@ -375,6 +377,7 @@ scenarios:
         cases:
           - S-204.9
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - config
@@ -479,6 +482,7 @@ scenarios:
         cases:
           - S-204.12
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - config

@@ -1,5 +1,5 @@
 import { sessionScope, sessionTransport } from '../../src/rest/session-transport.js';
-import { InMemoryEventBus } from '@kb-labs/core-platform/inmemory';
+import { InMemoryEventBus } from '@kb-labs/sdk/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { promises as fs, mkdtempSync, realpathSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';

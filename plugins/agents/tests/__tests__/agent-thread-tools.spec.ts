@@ -8,7 +8,7 @@ import { SessionManager } from '../../src/core/planning/session-manager.js';
 import { createToolRegistry } from '../../src/tools/index.js';
 import { createCoreToolPack } from '../../src/core/tools/core-tool-pack.js';
 import { createProjectThreadService } from '../../src/tools/tools/threads/thread-service.js';
-import { serialize } from '@kb-labs/core-platform/serializable';
+import { serialize } from '@kb-labs/sdk/testing';
 
 vi.mock('../../src/core/planning/context-summary.js', () => ({ summarizeContext: async () => 'Reviewed summary' }));
 

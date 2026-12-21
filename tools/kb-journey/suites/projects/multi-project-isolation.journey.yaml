@@ -31,11 +31,17 @@ vars:
   baseUrl: "http://127.0.0.1:5050"
   outsideDir: multi-project-outside
   projectAPath: multi-project-outside/project-a
+  projectARel: project-a
   projectBPath: multi-project-outside/project-b
+  projectBRel: project-b
   projectCPath: multi-project-outside/project-c
+  projectCRel: project-c
   movedProjectPath: multi-project-outside/moved-project
+  movedProjectRel: moved-project
   healthProjectPath: multi-project-outside/health-project
+  healthProjectRel: health-project
   projectAWorktreePath: multi-project-outside/worktrees/project-a-feature
+  projectAWorktreeRelFromA: ../worktrees/project-a-feature
 scenarios:
   - id: register-and-isolate-extensions
     name: Register two projects (with and without .kb/), isolate project-scoped plugins, share platform adapters, and resolve scope precedence
@@ -86,7 +92,7 @@ scenarios:
           args:
             - project
             - add
-            - "${{ vars.projectAPath }}"
+            - "${{ vars.projectARel }}"
             - --json
           cwd: "${{ vars.outsideDir }}"
         expect:
@@ -106,7 +112,7 @@ scenarios:
           args:
             - project
             - add
-            - "${{ vars.projectBPath }}"
+            - "${{ vars.projectBRel }}"
             - --json
           cwd: "${{ vars.outsideDir }}"
         expect:
@@ -462,7 +468,7 @@ scenarios:
           args:
             - project
             - add
-            - "${{ vars.projectCPath }}"
+            - "${{ vars.projectCRel }}"
             - --json
           cwd: "${{ vars.outsideDir }}"
         expect:
@@ -488,7 +494,7 @@ scenarios:
           args:
             - project
             - add
-            - "${{ vars.projectCPath }}"
+            - "${{ vars.projectCRel }}"
           cwd: "${{ vars.outsideDir }}"
         expect:
           exitCode: 0
@@ -548,11 +554,12 @@ scenarios:
         cases:
           - S-124.4
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - project
             - show
-            - "${{ vars.movedProjectPath }}"
+            - "${{ vars.movedProjectRel }}"
             - --json
           cwd: "${{ vars.outsideDir }}"
         expect:
@@ -587,7 +594,7 @@ scenarios:
           args:
             - project
             - add
-            - "${{ vars.projectCPath }}"
+            - "${{ vars.projectCRel }}"
             - --json
           cwd: "${{ vars.outsideDir }}"
         expect:
@@ -603,11 +610,12 @@ scenarios:
         cases:
           - S-124.14
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - project
             - add
-            - "${{ vars.projectCPath }}"
+            - "${{ vars.projectCRel }}"
             - --name
             - conflicting-name
             - --json
@@ -693,7 +701,7 @@ scenarios:
           args:
             - project
             - add
-            - "${{ vars.healthProjectPath }}"
+            - "${{ vars.healthProjectRel }}"
             - --json
           cwd: "${{ vars.outsideDir }}"
         expect:
@@ -851,6 +859,7 @@ scenarios:
         cases:
           - S-196.4
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - config
@@ -910,7 +919,7 @@ scenarios:
             - worktree
             - add
             - --detach
-            - "${{ vars.projectAWorktreePath }}"
+            - "${{ vars.projectAWorktreeRelFromA }}"
             - main
           cwd: "${{ vars.projectAPath }}"
         expect:

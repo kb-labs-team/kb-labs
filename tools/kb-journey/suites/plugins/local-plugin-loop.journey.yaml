@@ -66,6 +66,18 @@ scenarios:
           action: assert-contains
           path: "${{ vars.scaffoldPluginDir }}/package.json"
           content: "${{ vars.scaffoldPluginId }}"
+      - id: install-demo-deps
+        name: Install dependencies for scaffolded demo plugin
+        cases:
+          - S-003.2
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - install
+          cwd: "${{ vars.scaffoldPluginDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: build-demo
         name: Build scaffolded demo plugin
         cases:
@@ -91,6 +103,7 @@ scenarios:
         cases:
           - S-003.8
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
@@ -252,6 +265,31 @@ scenarios:
       - S-003.10
       - S-003.11
     steps:
+      - id: init-local-plugin-repo
+        name: Initialize and register foreign repository for user-created local plugin
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# Local Plugin Loop Repository\n"
+          commitMessage: "chore: initialize local plugin fixture repo"
+      - id: register-local-plugin-repo
+        name: Register plugin author repository as a project
+        cases:
+          - S-003.10
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - add
+            - "."
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
       - id: write-local-plugin-config
         name: Configure marketplace.sync.include in project kb.config.jsonc
         cases:
@@ -283,7 +321,7 @@ scenarios:
         fs:
           action: write
           path: "${{ vars.localPluginDir }}/dist/manifest.js"
-          content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/my-local-plugin', version: '0.1.0', cli: { commands: [{ id: 'my-local hello', describe: 'Initial local command', handler: './dist/hello.js' }] } };\nexport default manifest;\n"
+          content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/my-local-plugin', version: '0.1.0', cli: { commands: [{ path: 'my-local hello', describe: 'Initial local command', handler: './dist/hello.js' }] } };\nexport default manifest;\n"
       - id: write-local-plugin-manifest-json
         name: Write sibling static dist/manifest.json required by static manifest loader
         cases:
@@ -291,7 +329,7 @@ scenarios:
         fs:
           action: write
           path: "${{ vars.localPluginDir }}/dist/manifest.json"
-          content: '{"schema":"kb.plugin/3","id":"@acme/my-local-plugin","version":"0.1.0","cli":{"commands":[{"id":"my-local hello","describe":"Initial local command","handler":"./dist/hello.js"}]}}'
+          content: '{"schema":"kb.plugin/3","id":"@acme/my-local-plugin","version":"0.1.0","cli":{"commands":[{"path":"my-local hello","describe":"Initial local command","handler":"./dist/hello.js"}]}}'
       - id: link-local-plugin
         name: Link user-created local plugin through CLI without manually editing marketplace.lock
         cases:
@@ -374,7 +412,7 @@ scenarios:
         fs:
           action: write
           path: "${{ vars.localPluginDir }}/dist/manifest.js"
-          content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/my-local-plugin', version: '0.2.0', cli: { commands: [{ id: 'my-local hello', describe: 'Initial local command', handler: './dist/hello.js' }, { id: 'my-local ping', describe: 'Added local command', handler: './dist/ping.js' }] } };\nexport default manifest;\n"
+          content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/my-local-plugin', version: '0.2.0', cli: { commands: [{ path: 'my-local hello', describe: 'Initial local command', handler: './dist/hello.js' }, { path: 'my-local ping', describe: 'Added local command', handler: './dist/ping.js' }] } };\nexport default manifest;\n"
       - id: update-local-plugin-manifest-json
         name: Update sibling static dist/manifest.json with new CLI command
         cases:
@@ -382,7 +420,7 @@ scenarios:
         fs:
           action: write
           path: "${{ vars.localPluginDir }}/dist/manifest.json"
-          content: '{"schema":"kb.plugin/3","id":"@acme/my-local-plugin","version":"0.2.0","cli":{"commands":[{"id":"my-local hello","describe":"Initial local command","handler":"./dist/hello.js"},{"id":"my-local ping","describe":"Added local command","handler":"./dist/ping.js"}]}}'
+          content: '{"schema":"kb.plugin/3","id":"@acme/my-local-plugin","version":"0.2.0","cli":{"commands":[{"path":"my-local hello","describe":"Initial local command","handler":"./dist/hello.js"},{"path":"my-local ping","describe":"Added local command","handler":"./dist/ping.js"}]}}'
       - id: sync-local-plugin
         name: Run kb marketplace sync --scope project without manually editing marketplace.lock
         cases:

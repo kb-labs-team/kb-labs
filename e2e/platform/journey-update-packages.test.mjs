@@ -8,7 +8,7 @@ import test, { after } from 'node:test';
 import { deriveCandidateVersion, prepareJourneyUpdatePackages } from './journey-update-packages.mjs';
 import { prepareReleaseProvenance } from './release-provenance.mjs';
 import registryManifest from './registry-manifest.json' with { type: 'json' };
-import { releaseFlowRoots } from '../../tools/kb-create/scripts/release-flow-roots.mjs';
+import { releaseFlowRoots } from 'kb-create/scripts/release-flow-roots.mjs';
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const releaseConfigPath = join(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc');

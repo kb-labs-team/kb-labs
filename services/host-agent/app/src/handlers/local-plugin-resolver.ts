@@ -14,10 +14,10 @@
 
 import { resolve, normalize, join, sep, basename } from 'node:path';
 import { readdir, readFile, stat, lstat, realpath } from 'node:fs/promises';
-import { DiagnosticCollector, readMarketplaceLock } from '@kb-labs/core-discovery';
+import { openCatalog } from '@kb-labs/core-registry';
 import { createExtensionStore, resolveEntryDir } from '@kb-labs/core-extension-store';
 import { canonicalizeProjectPath, deriveProjectId } from '@kb-labs/core-project-registry';
-import { getHandlerPermissions, isManifestV3, type PluginContextDescriptor } from '@kb-labs/plugin-contracts';
+import { getHandlerPermissions, isManifestV3, type MarketplaceLock, type PluginContextDescriptor } from '@kb-labs/plugin-contracts';
 import { resolveCliHandlerPath } from '@kb-labs/core-platform';
 
 export interface ResolvedPlugin {
@@ -88,7 +88,16 @@ export class LocalPluginResolver {
         : 'Project binding is ambiguous on this Host Agent');
     }
     const projectRoot = uniqueRoots[0]!;
-    const lock = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
+    const catalog = await openCatalog(
+      { projectRoot },
+      { persistSnapshot: false, resolvePlatformVersion: async () => 'host-agent' },
+    );
+    let lock: MarketplaceLock | null;
+    try {
+      lock = (await catalog.marketplaceLocks()).get(projectRoot) ?? null;
+    } finally {
+      await catalog.dispose();
+    }
     const pin = lock?.plugins[request.pluginId];
     if (!pin || !pin.enabled || pin.source !== 'marketplace' || pin.package !== request.pluginId || !pin.integrity) {
       throw new Error(`Marketplace plugin is not enabled and pinned in the project: ${request.pluginId}`);

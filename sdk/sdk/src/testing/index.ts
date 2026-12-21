@@ -94,3 +94,14 @@ export {
   runKVStoreContract,
   type KVContractFactory,
 } from '@kb-labs/core-platform/adapters/contract';
+
+// Platform in-memory event bus, serialization, and activity test helpers
+export { InMemoryEventBus } from '@kb-labs/core-platform/inmemory';
+export { serialize, deserialize } from '@kb-labs/core-platform/serializable';
+export {
+  ActivityHost,
+  ActivityService,
+  bindPluginActivity,
+  issueActivityScope,
+  type ActivityContext,
+} from '@kb-labs/core-platform';

@@ -1,6 +1,13 @@
 import { sessionScope, sessionTransport } from '../../src/rest/session-transport.js';
-import { ActivityHost, ActivityService, bindPluginActivity, issueActivityScope, type ActivityContext } from '@kb-labs/core-platform';
-import { InMemoryDocumentDatabase, InMemoryEventBus } from '@kb-labs/core-platform/inmemory';
+import {
+  ActivityHost,
+  ActivityService,
+  InMemoryDocumentDatabase,
+  InMemoryEventBus,
+  bindPluginActivity,
+  issueActivityScope,
+  type ActivityContext,
+} from '@kb-labs/sdk/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -297,7 +304,7 @@ describe('real REST agent control and session stream', () => {
 // case: S-367.7
 // case: S-367.8
 it('keeps the same owned worktree through queue, plan approval, execution and loss of the checkout', async () => {
-  const { WorktreeWorkspaceAdapter } = await import('@kb-labs/adapters-workspace-worktree');
+  const { createTestWorktreeProvider } = await import('../helpers/test-worktree-provider.js');
   const { getAgentWorkspace } = await import('../../src/workspace/agent-workspace.js');
   const { SessionControls } = await import('../../src/rest/session-controls.js');
   const { default: executePlan } = await import('../../src/rest/handlers/execute-session-plan-handler.js');
@@ -308,7 +315,7 @@ it('keeps the same owned worktree through queue, plan approval, execution and lo
   writeFileSync(join(dir, 'src/value.ts'), 'original');
   git('add', 'src/value.ts');
   git('-c', 'user.email=fixture@example.test', '-c', 'user.name=Fixture', 'commit', '--quiet', '-m', 'fixture');
-  const adapter = new WorktreeWorkspaceAdapter({ workspace: { projectRoot: dir }, toolDistPaths: [], initSubmodules: false, installDeps: false });
+  const adapter = createTestWorktreeProvider(dir);
   const provision = vi.spyOn(adapter, 'materialize');
   const ctx = { ...context(dir), api: { workspace: adapter } } as unknown as Parameters<typeof run.execute>[0];
   const start = (body: Record<string, unknown>) => run.execute(ctx, { body } as Parameters<typeof run.execute>[1]);

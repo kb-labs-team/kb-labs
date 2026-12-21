@@ -93,12 +93,12 @@ For production hosts, prefer a dedicated SSH user with a restricted `ForceComman
 |---|---|
 | `kb ops status --json` | Compact triage summary (`overall`, `sourceStatus`, `freshnessSec`, anomalies) |
 | `kb ops diagnose --json` | Active anomalies with `entityId`, `evidence`, and suggested `nextTools` |
-| `kb ops collect --mode fast\|slow` | Run an immediate collection cycle |
+| `kb ops run --mode fast\|slow` | Run an immediate collection cycle |
 | `kb ops container list` | List all discovered and expected containers (root and rootless) |
 | `kb ops container inspect --name <name>` | Exit code, `OOMKilled`, restarts, last 5 healthcheck logs, image digest, 24h baseline |
 | `kb ops container logs --name <name> [--tail] [--since] [--grep]` | Filtered, secret-redacted container logs |
 | `kb ops backup inspect` | Backup service status, journal tail, Restic snapshots, S3 usage & quota forecast |
-| `kb ops resources breakdown` | Disk/inodes, `docker system df`, volumes, top processes, CPU `iowait`/`steal`, systemd |
+| `kb ops resources show` | Disk/inodes, `docker system df`, volumes, top processes, CPU `iowait`/`steal`, systemd |
 | `kb ops diff --since 24h` | Image digest changes, restart deltas, volume and bucket growth |
 | `kb ops history --since 24h [--entity]` | Chronological snapshots, S3 samples, and incidents |
 

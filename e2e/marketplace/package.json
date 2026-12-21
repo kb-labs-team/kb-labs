@@ -6,9 +6,17 @@
     "e2e": "kb-labs-e2e-runner"
   },
   "devDependencies": {
+    "@kb-labs/core-config": "workspace:*",
+    "@kb-labs/core-extension-store": "workspace:*",
+    "@kb-labs/core-platform": "workspace:*",
+    "@kb-labs/core-registry": "workspace:*",
+    "@kb-labs/core-resource-broker": "workspace:*",
+    "@kb-labs/core-runtime": "workspace:*",
     "@kb-labs/e2e-shared": "workspace:*",
+    "@kb-labs/llm-router": "workspace:*",
     "@kb-labs/marketplace-app": "workspace:*",
     "@kb-labs/marketplace-core": "workspace:*",
+    "@kb-labs/marketplace-npm": "workspace:*",
     "@playwright/test": "^1.52.0",
     "typescript": "^5.4.0"
   }

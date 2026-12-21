@@ -682,6 +682,10 @@ importers:
         version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@24.12.4)(@vitest/coverage-istanbul@4.1.11)(@vitest/coverage-v8@4.1.11)(@vitest/ui@4.1.11)(jsdom@27.4.0)(vite@7.3.7(@types/node@24.12.4)(jiti@2.6.1)(terser@5.51.3)(tsx@4.21.0)(yaml@2.9.1))
 
   adapters/service-transport-http:
+    dependencies:
+      undici:
+        specifier: 7.30.2
+        version: 7.30.2
     devDependencies:
       '@kb-labs/devkit':
         specifier: workspace:*
@@ -689,9 +693,6 @@ importers:
       '@kb-labs/sdk':
         specifier: workspace:*
         version: link:../../sdk/sdk
-      '@kb-labs/shared-http':
-        specifier: workspace:*
-        version: link:../../shared/http
       '@types/node':
         specifier: ^24.3.3
         version: 24.12.4
@@ -2372,15 +2373,39 @@ importers:
 
   e2e/marketplace:
     devDependencies:
+      '@kb-labs/core-config':
+        specifier: workspace:*
+        version: link:../../core/config
+      '@kb-labs/core-extension-store':
+        specifier: workspace:*
+        version: link:../../core/extension-store
+      '@kb-labs/core-platform':
+        specifier: workspace:*
+        version: link:../../core/platform
+      '@kb-labs/core-registry':
+        specifier: workspace:*
+        version: link:../../core/registry
+      '@kb-labs/core-resource-broker':
+        specifier: workspace:*
+        version: link:../../core/resource-broker
+      '@kb-labs/core-runtime':
+        specifier: workspace:*
+        version: link:../../core/runtime
       '@kb-labs/e2e-shared':
         specifier: workspace:*
         version: link:../shared
+      '@kb-labs/llm-router':
+        specifier: workspace:*
+        version: link:../../core/llm-router
       '@kb-labs/marketplace-app':
         specifier: workspace:*
         version: link:../../services/marketplace/app
       '@kb-labs/marketplace-core':
         specifier: workspace:*
         version: link:../../services/marketplace/core
+      '@kb-labs/marketplace-npm':
+        specifier: workspace:*
+        version: link:../../services/marketplace/npm
       '@playwright/test':
         specifier: ^1.52.0
         version: 1.59.1
@@ -2589,6 +2614,9 @@ importers:
 
   e2e/studio:
     devDependencies:
+      '@kb-labs/agents':
+        specifier: workspace:*
+        version: link:../../plugins/agents
       '@kb-labs/core-platform':
         specifier: workspace:*
         version: link:../../core/platform
@@ -2786,12 +2814,6 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
-      '@kb-labs/adapters-workspace-worktree':
-        specifier: workspace:*
-        version: link:../../adapters/workspace-worktree
-      '@kb-labs/core-platform':
-        specifier: workspace:*
-        version: link:../../core/platform
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../infra/devkit
@@ -4054,9 +4076,6 @@ importers:
 
   services/host-agent/app:
     dependencies:
-      '@kb-labs/core-discovery':
-        specifier: workspace:*
-        version: link:../../../core/discovery
       '@kb-labs/core-extension-store':
         specifier: workspace:*
         version: link:../../../core/extension-store
@@ -4066,6 +4085,9 @@ importers:
       '@kb-labs/core-project-registry':
         specifier: workspace:*
         version: link:../../../core/project-registry
+      '@kb-labs/core-registry':
+        specifier: workspace:*
+        version: link:../../../core/registry
       '@kb-labs/core-runtime':
         specifier: workspace:*
         version: link:../../../core/runtime
@@ -6752,6 +6774,9 @@ importers:
       '@kb-labs/plugin-runtime':
         specifier: workspace:*
         version: link:../../core/plugin-runtime
+      '@kb-labs/release':
+        specifier: workspace:*
+        version: link:../../plugins/release
 
 packages:
 

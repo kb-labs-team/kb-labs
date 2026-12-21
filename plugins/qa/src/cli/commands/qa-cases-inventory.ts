@@ -19,7 +19,7 @@ export default defineCommand<unknown, CLIInput<QaCasesInventoryFlags>, unknown>(
         error: {
           code: 'KB_RUNTIME_INPUT_INVALID',
           message: 'QA case evidence inventory inputs are invalid',
-          hint: 'Fix the listed case or claim inputs, then rerun `kb qa cases inventory --json`.',
+          hint: 'Fix the listed case or claim inputs, then rerun `kb qa cases inventory show --json`.',
           diagnostics: diagnostics.map(item => ({
             code: 'KB_QA_CASE_INVENTORY_INPUT_INVALID', severity: 'error' as const,
             path: item.file, line: item.line, message: item.message,

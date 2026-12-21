@@ -2,8 +2,13 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ActivityHost, bindPluginActivity, issueActivityScope } from '@kb-labs/core-platform';
-import { InMemoryDocumentDatabase, InMemoryEventBus } from '@kb-labs/core-platform/inmemory';
+import {
+  ActivityHost,
+  InMemoryDocumentDatabase,
+  InMemoryEventBus,
+  bindPluginActivity,
+  issueActivityScope,
+} from '@kb-labs/sdk/testing';
 import type { PluginContextV3, RestInput } from '@kb-labs/sdk';
 
 const llmControl = vi.hoisted(() => ({
