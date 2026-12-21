@@ -167,7 +167,17 @@ if [[ "$flow" == platform ]]; then
   fi
   marketplace_roots="$(node tools/kb-create/scripts/release-flow-roots.mjs marketplace)"
   test -n "$marketplace_roots"
-  run_step ./tools/kb-devkit/kb-devkit run build --packages "$marketplace_roots" --no-cache
+  platform_build_dev_deps="$(node tools/kb-create/scripts/release-flow-roots.mjs platform --build-dev-deps)"
+  prebuild_packages="$marketplace_roots"
+  if [[ -n "$platform_build_dev_deps" ]]; then
+    prebuild_packages="${prebuild_packages},${platform_build_dev_deps}"
+  fi
+  run_step ./tools/kb-devkit/kb-devkit run build --packages "$prebuild_packages" --no-cache
+else
+  flow_build_dev_deps="$(node tools/kb-create/scripts/release-flow-roots.mjs "$flow" --build-dev-deps)"
+  if [[ -n "$flow_build_dev_deps" ]]; then
+    run_step ./tools/kb-devkit/kb-devkit run build --packages "$flow_build_dev_deps" --no-cache
+  fi
 fi
 
 run_step node ./cli/bin/dist/bin.js release build run --flow "$flow" --json

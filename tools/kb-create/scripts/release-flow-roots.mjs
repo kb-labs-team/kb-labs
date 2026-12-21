@@ -22,6 +22,19 @@ export function releaseFlowRoots({ configPath = DEFAULT_CONFIG, flow, workspaceP
   throw new Error(`release flow "${flow}" is not declared; declared flows: marketplace, platform`);
 }
 
+export function releaseFlowBuildDevDeps({ configPath = DEFAULT_CONFIG, flow, workspacePackages }) {
+  const packageManifests = workspacePackages ?? discoverWorkspacePackages(repoRootFor(configPath));
+  const shipped = new Set(releaseFlowRoots({ configPath, flow, workspacePackages: packageManifests }));
+  const buildDevDeps = new Set();
+  for (const packageName of shipped) {
+    const manifest = packageManifests.get(packageName);
+    for (const dep of Object.keys(manifest?.devDependencies ?? {})) {
+      if (packageManifests.has(dep) && !shipped.has(dep)) buildDevDeps.add(dep);
+    }
+  }
+  return [...buildDevDeps].sort();
+}
+
 function repoRootFor(configPath) {
   return configPath === DEFAULT_CONFIG
     ? fileURLToPath(new URL('../../../', import.meta.url))
@@ -43,13 +56,16 @@ function discoverWorkspacePackages(repoRoot) {
 }
 
 function main(argv) {
-  const [flow, ...extra] = argv;
-  if (!flow || extra.length > 0) {
-    process.stderr.write('usage: release-flow-roots.mjs <platform|marketplace>\n');
+  const [flow, flag, ...extra] = argv;
+  if (!flow || extra.length > 0 || (flag !== undefined && flag !== '--build-dev-deps')) {
+    process.stderr.write('usage: release-flow-roots.mjs <platform|marketplace> [--build-dev-deps]\n');
     return 2;
   }
   try {
-    process.stdout.write(`${releaseFlowRoots({ flow }).join(',')}\n`);
+    const names = flag === '--build-dev-deps'
+      ? releaseFlowBuildDevDeps({ flow })
+      : releaseFlowRoots({ flow });
+    process.stdout.write(`${names.join(',')}\n`);
     return 0;
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
