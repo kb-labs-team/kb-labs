@@ -11,8 +11,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const script = path.join(root, 'scripts/ci/check-golden-dockerfiles.mjs');
 
 function runCli(args = []) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('KB_DEVKIT_')),
+  );
   return spawnSync(process.execPath, [script, ...args], {
     cwd: root,
+    env,
     encoding: 'utf8',
   });
 }

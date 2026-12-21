@@ -148,14 +148,15 @@ export function findDevservicesPortConflicts() {
 
 /**
  * Extract smoke-test targets from deploy.yml.
- * Matches lines like:  check "marketplace" "http://localhost:5071/health"
+ * Matches lines like:  check "marketplace" "http://127.0.0.1:5071/health"
+ *                      check "marketplace" "http://localhost:5071/health"
  * Returns: [{ name, port, path }]
  */
 export function loadDeploySmokeTests() {
   const out = [];
   if (!existsSync(PATHS.deploy)) return out;
   const text = readFileSync(PATHS.deploy, 'utf8');
-  const re = /check\s+"([^"]+)"\s+"https?:\/\/localhost:(\d+)(\/[^"]*)?"/g;
+  const re = /check\s+"([^"]+)"\s+"https?:\/\/(?:localhost|127\.0\.0\.1):(\d+)(\/[^"]*)?"/g;
   let m;
   while ((m = re.exec(text)) !== null) {
     out.push({ name: m[1], port: Number(m[2]), path: m[3] ?? '/' });
