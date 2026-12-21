@@ -1,35 +1,56 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { GATEWAY } from '@kb-labs/e2e-shared/urls.js'
-import { registerAgent, issueToken, unwrapGatewaySuccess } from '@kb-labs/e2e-shared/auth.js'
+import {
+  registerAgent,
+  issueToken,
+  getAdminAccessToken,
+  createHostEnrollmentToken,
+  unwrapGatewaySuccess,
+} from '@kb-labs/e2e-shared/auth.js'
 
-async function registerHostForAgent(
+async function registerHostWithEnrollment(
   request: APIRequestContext,
   name: string,
-): Promise<{ hostId: string; token: string }> {
-  const creds = await registerAgent(request, `e2e-agent-${name}`)
-  const namespaceId = creds.namespaceId
-  const tokens = await issueToken(request, creds)
+): Promise<{ hostId: string; machineToken: string; adminToken: string; namespaceId: string }> {
+  const adminToken = await getAdminAccessToken(request)
+  const enrollment = await createHostEnrollmentToken(request, { adminToken })
 
   const regRes = await request.post(`${GATEWAY}/hosts/register`, {
-    data: { name, namespaceId, capabilities: [], workspacePaths: [] },
+    headers: { Authorization: `Bearer ${enrollment.token}` },
+    data: { name, namespaceId: enrollment.namespaceId, capabilities: [], workspacePaths: [] },
   })
-  expect([200, 201]).toContain(regRes.status())
-  const { hostId } = unwrapGatewaySuccess<{ hostId: string }>(await regRes.json())
+  expect(regRes.status()).toBe(201)
+  const { hostId, machineToken } = unwrapGatewaySuccess<{ hostId: string; machineToken: string }>(await regRes.json())
   expect(hostId).toBeTruthy()
-  return { hostId, token: tokens.accessToken }
+  expect(machineToken).toBeTruthy()
+  return { hostId, machineToken, adminToken, namespaceId: enrollment.namespaceId }
 }
 
 test('GW-H-01: POST /hosts/register returns hostId and machineToken', async ({ request }) => {
-  const agent = await registerAgent(request, 'e2e-agent-h01')
-  const namespaceId = agent.namespaceId
+  // Hardened contract (S-383.1): unauthenticated remote registration is rejected.
+  const unauthRes = await request.post(`${GATEWAY}/hosts/register`, {
+    data: { name: 'e2e-host-unauth', namespaceId: 'e2e-unauth', capabilities: [], workspacePaths: [] },
+  })
+  expect(unauthRes.status()).toBe(401)
+
+  const enrollment = await createHostEnrollmentToken(request)
+  expect(enrollment.token).toMatch(/^kbl_enroll_/)
 
   const res = await request.post(`${GATEWAY}/hosts/register`, {
-    data: { name: 'e2e-host-reg', namespaceId, capabilities: [], workspacePaths: [] },
+    headers: { Authorization: `Bearer ${enrollment.token}` },
+    data: { name: 'e2e-host-reg', namespaceId: enrollment.namespaceId, capabilities: [], workspacePaths: [] },
   })
-  expect([200, 201]).toContain(res.status())
+  expect(res.status()).toBe(201)
   const { hostId, machineToken } = unwrapGatewaySuccess<{ hostId: string; machineToken: string }>(await res.json())
   expect(hostId).toBeTruthy()
-  expect(machineToken).toBeTruthy()
+  expect(machineToken).toMatch(/^kbl_host_/)
+
+  // Single-use enrollment token cannot be reused.
+  const reuseRes = await request.post(`${GATEWAY}/hosts/register`, {
+    headers: { Authorization: `Bearer ${enrollment.token}` },
+    data: { name: 'e2e-host-reg-reuse', namespaceId: enrollment.namespaceId, capabilities: [], workspacePaths: [] },
+  })
+  expect(reuseRes.status()).toBe(401)
 })
 
 test('GW-H-02: GET /hosts with token returns array', async ({ request }) => {
@@ -44,10 +65,10 @@ test('GW-H-02: GET /hosts with token returns array', async ({ request }) => {
 })
 
 test('GW-H-03: GET /hosts/:hostId returns registered host detail', async ({ request }) => {
-  const { hostId, token } = await registerHostForAgent(request, 'e2e-host-get')
+  const { hostId, adminToken } = await registerHostWithEnrollment(request, 'e2e-host-get')
 
   const res = await request.get(`${GATEWAY}/hosts/${encodeURIComponent(hostId)}`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${adminToken}` },
   })
   expect(res.status()).toBe(200)
   const host = unwrapGatewaySuccess<{ hostId: string }>(await res.json())
@@ -55,16 +76,15 @@ test('GW-H-03: GET /hosts/:hostId returns registered host detail', async ({ requ
 })
 
 test('GW-H-04: DELETE /hosts/:hostId removes the host', async ({ request }) => {
-  const { hostId, token } = await registerHostForAgent(request, 'e2e-host-del')
+  const { hostId, adminToken } = await registerHostWithEnrollment(request, 'e2e-host-del')
 
-  // DELETE may return 204 (with store) or 404 (cache-only — bug: removed from cache but returns false)
-  await request.delete(`${GATEWAY}/hosts/${encodeURIComponent(hostId)}`, {
-    headers: { Authorization: `Bearer ${token}` },
+  const delRes = await request.delete(`${GATEWAY}/hosts/${encodeURIComponent(hostId)}`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
   })
+  expect(delRes.status()).toBe(204)
 
-  // Verify host is actually gone regardless of DELETE status code
   const getRes = await request.get(`${GATEWAY}/hosts/${encodeURIComponent(hostId)}`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${adminToken}` },
   })
   expect(getRes.status()).toBe(404)
 })

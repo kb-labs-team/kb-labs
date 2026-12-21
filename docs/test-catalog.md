@@ -7560,11 +7560,11 @@
 
 - AUTH-25: missing X-CSRF-Token on mutating endpoint → 403
 - AUTH-26: mismatched X-CSRF-Token → 403
-- AUTH-27: rate limit per-IP — 11th failed login within 1m → 429
-- AUTH-28: rate limit per-email — 6th failed login for same email → 429
 - AUTH-29: cookie attributes — HttpOnly/Secure/SameSite=Strict/no-Domain
 - AUTH-30: Bearer auth (machine client) succeeds without CSRF header
 - AUTH-31: /api/auth/me response contains no role field (CD-3)
+- AUTH-28: rate limit per-email — 6th failed login for same email → 429
+- AUTH-27: rate limit per-IP — 11th failed login within 1m → 429
 
 **`e2e/auth/specs/08-register-authz.spec.ts`**
 

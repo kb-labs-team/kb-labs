@@ -55,61 +55,10 @@ test('AUTH-26: mismatched X-CSRF-Token → 403', async ({
   expect(res.status()).toBe(403)
 })
 
-// ── 27. Rate limit per-IP: 10 failed logins → 429 ────────────────────────────
-
-test('AUTH-27: rate limit per-IP — 11th failed login within 1m → 429', async ({
-  request,
-}) => {
-  // Requires: gateway configured with loginPerIp limit of 10/m.
-  // Use a unique spoofed X-Forwarded-For IP so this test's per-IP counter
-  // is isolated and does not exhaust the shared E2E IP limit for other tests.
-  // Fastify trustProxy: true takes the leftmost IP from X-Forwarded-For.
-  const ISOLATED_IP = '192.168.254.27'
-  const email = uniqueEmail('ratelimit27')
-
-  let lastStatus = 0
-  for (let i = 0; i < 12; i++) {
-    const res = await request.post(`${GATEWAY}/api/auth/login`, {
-      data: { email, password: 'WrongPass!' },
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Forwarded-For': ISOLATED_IP,
-      },
-    })
-    lastStatus = res.status()
-    if (lastStatus === 429) break
-  }
-  expect(lastStatus).toBe(429)
-})
-
-// ── 28. Rate limit per-email: 5 fails from different IPs → 429 ───────────────
-
-test('AUTH-28: rate limit per-email — 6th failed login for same email → 429', async ({
-  request,
-}) => {
-  // The gateway rate-limits by email regardless of source IP.
-  // Use a unique spoofed X-Forwarded-For IP so this test's per-IP counter
-  // is isolated and does not exhaust the shared E2E IP limit for other tests.
-  // Fastify trustProxy: true takes the leftmost IP from X-Forwarded-For.
-  const ISOLATED_IP = '192.168.254.28'
-  const email = uniqueEmail('ratelimit28')
-
-  let lastStatus = 0
-  for (let i = 0; i < 8; i++) {
-    const res = await request.post(`${GATEWAY}/api/auth/login`, {
-      data: { email, password: 'WrongPass!' },
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Forwarded-For': ISOLATED_IP,
-      },
-    })
-    lastStatus = res.status()
-    if (lastStatus === 429) break
-  }
-  expect(lastStatus).toBe(429)
-})
-
 // ── 29. Cookie attributes: HttpOnly, Secure, SameSite=Strict, no Domain ────────
+// Run AUTH-29, AUTH-30, and AUTH-31 before the rate-limit exhaustion tests
+// (AUTH-28, AUTH-27) so that even when this spec file is executed standalone,
+// login-dependent assertions finish before the per-IP bucket is exhausted.
 
 test('AUTH-29: cookie attributes — HttpOnly/Secure/SameSite=Strict/no-Domain', async ({
   page,
@@ -194,4 +143,56 @@ test('AUTH-31: /api/auth/me response contains no role field (CD-3)', async ({
   expect(body['role']).toBeUndefined()
 
   void cookieHeader
+})
+
+// ── 28. Rate limit per-email: 5 fails from different spoofed IPs → 429 ───────
+// Runs in the `security-rate-limit` project after all login-dependent tests
+// finish (and before AUTH-27). Under hardened `trustProxy: 'loopback'`,
+// spoofed X-Forwarded-For headers from a non-loopback proxy/Docker bridge are
+// intentionally ignored, so both rate-limit tests share the real client IP.
+
+test('AUTH-28: rate limit per-email — 6th failed login for same email → 429', async ({
+  request,
+}) => {
+  const email = uniqueEmail('ratelimit28')
+
+  let lastStatus = 0
+  for (let i = 0; i < 8; i++) {
+    const res = await request.post(`${GATEWAY}/api/auth/login`, {
+      data: { email, password: 'WrongPass!' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': `192.168.254.${100 + i}`,
+      },
+    })
+    lastStatus = res.status()
+    if (lastStatus === 429) break
+  }
+  expect(lastStatus).toBe(429)
+})
+
+// ── 27. Rate limit per-IP: 10 failed logins → 429 (spoofed XFF ignored) ──────
+// Runs LAST in the entire suite because exhausting the real client IP bucket
+// blocks subsequent /api/auth/login and /api/auth/login/cli requests for 1m.
+
+test('AUTH-27: rate limit per-IP — 11th failed login within 1m → 429', async ({
+  request,
+}) => {
+  // Requires: gateway configured with loginPerIp limit of 10/m and default
+  // `trustProxy: 'loopback'`. Rotate both email and spoofed X-Forwarded-For on
+  // every attempt to verify that spoofed headers cannot bypass the per-IP limit
+  // over a non-loopback proxy / Docker bridge.
+  let lastStatus = 0
+  for (let i = 0; i < 12; i++) {
+    const res = await request.post(`${GATEWAY}/api/auth/login`, {
+      data: { email: uniqueEmail(`ratelimit27-${i}`), password: 'WrongPass!' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': `192.168.254.${i + 1}`,
+      },
+    })
+    lastStatus = res.status()
+    if (lastStatus === 429) break
+  }
+  expect(lastStatus).toBe(429)
 })
