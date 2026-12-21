@@ -80,7 +80,7 @@ func TestCheckRejectsUnknownAndUnmatchedFilters(t *testing.T) {
 		{name: "known but unmatched", only: []string{"package_json"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			err := validateCheckSelection(ws, cfg, registry, test.only, "", true)
+			err := validateCheckSelection(ws, cfg, registry, test.only, nil, "", true)
 			var failure *diag.Diag
 			if !errors.As(err, &failure) || failure.Code != "KB_RUNTIME_INPUT_INVALID" {
 				t.Fatalf("error = %v, want typed KB_RUNTIME_INPUT_INVALID", err)
@@ -98,13 +98,13 @@ func TestCheckSelectionRecognizesWorkspaceCircularCheck(t *testing.T) {
 	}
 	ws := &workspace.Workspace{Packages: []workspace.Package{{Name: "@kb/a", Preset: "node-lib"}}}
 	registry := checks.Default()
-	if err := validateCheckSelection(ws, cfg, registry, []string{"circular"}, "", true); err != nil {
+	if err := validateCheckSelection(ws, cfg, registry, []string{"circular"}, nil, "", true); err != nil {
 		t.Fatalf("validate circular selection: %v", err)
 	}
 	if counts := selectedCheckCounts(ws, cfg, registry, []string{"circular"}, "", true); counts["circular"] != 1 {
 		t.Fatalf("check counts = %#v, want circular check count", counts)
 	}
-	err := validateCheckSelection(ws, cfg, registry, []string{"circular"}, "@kb/a", true)
+	err := validateCheckSelection(ws, cfg, registry, []string{"circular"}, nil, "@kb/a", true)
 	var failure *diag.Diag
 	if !errors.As(err, &failure) || failure.Code != "KB_RUNTIME_INPUT_INVALID" || !strings.Contains(failure.Hint, "kb-devkit check --only circular") {
 		t.Fatalf("package-scoped circular selection error = %v, want typed full-workspace instruction", err)
@@ -118,7 +118,7 @@ func TestCheckRejectsCategoryMismatchWithApplicableCategories(t *testing.T) {
 		Custom:  []config.CustomCheck{{Name: "cli-naming", Run: "true", On: []string{"check"}, Categories: []string{"plugin-entry"}}},
 	}
 	ws := &workspace.Workspace{Packages: []workspace.Package{{Name: "@kb-labs/viewer/core", Category: "ts-lib", Preset: "node-lib"}}}
-	err := validateCheckSelection(ws, cfg, checks.Build(cfg, ".", "check"), []string{"cli-naming"}, "@kb-labs/viewer/core", true)
+	err := validateCheckSelection(ws, cfg, checks.Build(cfg, ".", "check"), []string{"cli-naming"}, nil, "@kb-labs/viewer/core", true)
 	var failure *diag.Diag
 	if !errors.As(err, &failure) || failure.Code != "KB_RUNTIME_INPUT_INVALID" {
 		t.Fatalf("error = %v, want typed KB_RUNTIME_INPUT_INVALID", err)
@@ -585,7 +585,7 @@ func TestWorkspaceScopedCheckCountIsAnchoredOnce(t *testing.T) {
 	}
 	emptyWorkspace := &workspace.Workspace{Root: t.TempDir()}
 	registry := checks.Build(cfg, ".", "check")
-	if err := validateCheckSelection(emptyWorkspace, cfg, registry, []string{"workspace-audit"}, "", true); err != nil {
+	if err := validateCheckSelection(emptyWorkspace, cfg, registry, []string{"workspace-audit"}, nil, "", true); err != nil {
 		t.Fatalf("workspace-only check selection returned %v, want one real anchored check", err)
 	}
 	if counts := selectedCheckCounts(emptyWorkspace, cfg, registry, []string{"workspace-audit"}, "", true); counts["workspace"] != 1 {
@@ -725,5 +725,190 @@ func TestExternalToolTimeoutDiagnosticSurvivesCheckFailureAggregation(t *testing
 	var got *diag.Diag
 	if !errors.As(err, &got) || got.Code != "KB_TOOLCHAIN_EXTERNAL_TIMEOUT" {
 		t.Fatalf("aggregated timeout = %#v, want KB_TOOLCHAIN_EXTERNAL_TIMEOUT", err)
+	}
+}
+
+// case: S-179.28
+func TestCheckExcludeValidationAndCounts(t *testing.T) {
+	cfg := &config.DevkitConfig{
+		Presets: map[string]config.Preset{"node-lib": {Language: "typescript", Deps: config.DepsRules{CheckCircular: true}}},
+		Workspace: config.WorkspaceConfig{Categories: []config.NamedCategory{{
+			Name: "ts-lib", Category: config.CategoryConfig{Preset: "node-lib"},
+		}}},
+		Custom: []config.CustomCheck{
+			{Name: "ws-keep", Run: "true", On: []string{"check"}, Language: "any", Scope: "workspace"},
+			{Name: "ws-skip", Run: "true", On: []string{"check"}, Language: "any", Scope: "workspace"},
+		},
+	}
+	ws := &workspace.Workspace{
+		Root:     t.TempDir(),
+		Packages: []workspace.Package{{Name: "@acme/demo", Category: "ts-lib", Preset: "node-lib"}},
+	}
+	registry := checks.Build(cfg, ws.Root, "check")
+
+	// Combining --only and --exclude fails fast with KB_RUNTIME_INPUT_INVALID.
+	err := validateCheckSelection(ws, cfg, registry, []string{"ws-keep"}, []string{"ws-skip"}, "", true)
+	var failure *diag.Diag
+	if !errors.As(err, &failure) || failure.Code != "KB_RUNTIME_INPUT_INVALID" {
+		t.Fatalf("only+exclude error = %v, want typed KB_RUNTIME_INPUT_INVALID", err)
+	}
+
+	// Unknown check name in --exclude fails fast with KB_RUNTIME_INPUT_INVALID.
+	err = validateCheckSelection(ws, cfg, registry, nil, []string{"no-such-check"}, "", true)
+	if !errors.As(err, &failure) || failure.Code != "KB_RUNTIME_INPUT_INVALID" || !strings.Contains(failure.Message, "--exclude") {
+		t.Fatalf("unknown exclude error = %v, want typed KB_RUNTIME_INPUT_INVALID naming --exclude", err)
+	}
+
+	// Excluding circular is accepted when circular is enabled.
+	if err := validateCheckSelection(ws, cfg, registry, nil, []string{"circular"}, "", true); err != nil {
+		t.Fatalf("exclude circular returned %v, want nil", err)
+	}
+
+	// Excluding a workspace check and a package check reduces both counts.
+	baseCounts := selectedCheckCounts(ws, cfg, registry, nil, "", true)
+	exclude := []string{"ws-skip", "package_json"}
+	if err := validateCheckSelection(ws, cfg, registry, nil, exclude, "", true); err != nil {
+		t.Fatalf("validate exclude returned %v, want nil", err)
+	}
+	filteredCounts := selectedCheckCounts(ws, cfg, registry.Without(exclude), nil, "", true)
+	if filteredCounts["workspace"] != baseCounts["workspace"]-1 {
+		t.Fatalf("workspace count = %d, want %d", filteredCounts["workspace"], baseCounts["workspace"]-1)
+	}
+	if filteredCounts["ts-lib"] != baseCounts["ts-lib"]-1 {
+		t.Fatalf("ts-lib count = %d, want %d", filteredCounts["ts-lib"], baseCounts["ts-lib"]-1)
+	}
+
+	// Excluding every applicable check fails with KB_RUNTIME_INPUT_INVALID.
+	allNames := make([]string, 0, len(registry.All()))
+	for _, rule := range registry.All() {
+		allNames = append(allNames, rule.Name())
+	}
+	err = validateCheckSelection(ws, cfg, registry, nil, allNames, "", true)
+	if !errors.As(err, &failure) || failure.Code != "KB_RUNTIME_INPUT_INVALID" {
+		t.Fatalf("exclude-all error = %v, want typed KB_RUNTIME_INPUT_INVALID", err)
+	}
+}
+
+// case: S-179.27
+// case: S-179.28
+func TestCheckCLIExcludeFiltersChecksAndRejectsInvalidInput(t *testing.T) {
+	_, sourceFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("could not locate check test source")
+	}
+	moduleDir := filepath.Clean(filepath.Join(filepath.Dir(sourceFile), ".."))
+	tempDir := t.TempDir()
+	fixtureRoot := filepath.Join(tempDir, "workspace")
+	pkgDir := filepath.Join(fixtureRoot, "packages", "demo")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), []byte(`{"name":"@acme/demo"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgYAML := `schemaVersion: 2
+workspace:
+  discovery: ["packages/*"]
+  categories:
+    demo:
+      match: ["packages/*"]
+      language: javascript
+      preset: demo
+presets:
+  demo:
+    language: javascript
+checks:
+  timeout_ms: 5000
+custom_checks:
+  - name: keep-check
+    run: >-
+      printf 'keep-check\n' >> ran.log;
+      printf '{"issues":[]}' > "$KB_DEVKIT_CHECK_RESULT_FILE"
+    on: [check]
+    scope: workspace
+  - name: skip-check
+    run: >-
+      printf 'skip-check\n' >> ran.log;
+      printf '{"issues":[]}' > "$KB_DEVKIT_CHECK_RESULT_FILE"
+    on: [check]
+    scope: workspace
+`
+	configPath := filepath.Join(fixtureRoot, "devkit.yaml")
+	if err := os.WriteFile(configPath, []byte(cfgYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	binary := filepath.Join(tempDir, "kb-devkit")
+	build := exec.Command("go", "build", "-o", binary, ".")
+	build.Dir = moduleDir
+	build.Env = isolatedCheckEnv(t, tempDir)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build kb-devkit: %v\n%s", err, output)
+	}
+
+	runCLI := func(args ...string) ([]byte, []byte, error) {
+		c := exec.Command(binary, append([]string{"--config", configPath, "check"}, args...)...)
+		c.Dir = fixtureRoot
+		c.Env = isolatedCheckEnv(t, tempDir)
+		var stderr bytes.Buffer
+		c.Stderr = &stderr
+		stdout, err := c.Output()
+		return stdout, stderr.Bytes(), err
+	}
+
+	// Exclude skip-check and built-in checks (verify only keep-check runs among custom workspace checks).
+	out, stderr, err := runCLI("--exclude", "skip-check,package_json,tsconfig,tsup,eslint,structure,deps,release-boundary,aggregate-task-owner,type-check-project", "--json")
+	if err != nil {
+		t.Fatalf("check --exclude failed: %v\nstdout: %s\nstderr: %s", err, out, stderr)
+	}
+	var okResp struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			ChecksByCategory map[string]int `json:"checksByCategory"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &okResp); err != nil {
+		t.Fatalf("decode success response: %v\n%s", err, out)
+	}
+	if !okResp.OK || okResp.Data.ChecksByCategory["workspace"] != 1 || okResp.Data.ChecksByCategory["demo"] != 0 {
+		t.Fatalf("unexpected exclude response: %#v", okResp)
+	}
+	ranBytes, err := os.ReadFile(filepath.Join(fixtureRoot, "ran.log"))
+	if err != nil {
+		t.Fatalf("read ran.log: %v", err)
+	}
+	if strings.TrimSpace(string(ranBytes)) != "keep-check" {
+		t.Fatalf("ran.log = %q, want only keep-check", string(ranBytes))
+	}
+
+	// Unknown check in --exclude fails with KB_RUNTIME_INPUT_INVALID.
+	out, stderr, err = runCLI("--exclude", "missing-check", "--json")
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() == 0 {
+		t.Fatalf("unknown --exclude exit = %v, want nonzero\nstdout: %s\nstderr: %s", err, out, stderr)
+	}
+	var errResp struct {
+		OK    bool `json:"ok"`
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(out, &errResp); err != nil {
+		t.Fatalf("decode unknown exclude response: %v\n%s", err, out)
+	}
+	if errResp.OK || errResp.Error.Code != "KB_RUNTIME_INPUT_INVALID" {
+		t.Fatalf("unknown exclude response = %#v, want KB_RUNTIME_INPUT_INVALID", errResp)
+	}
+
+	// Combining --only and --exclude fails with KB_RUNTIME_INPUT_INVALID.
+	out, stderr, err = runCLI("--only", "keep-check", "--exclude", "skip-check", "--json")
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() == 0 {
+		t.Fatalf("only+exclude exit = %v, want nonzero\nstdout: %s\nstderr: %s", err, out, stderr)
+	}
+	if err := json.Unmarshal(out, &errResp); err != nil {
+		t.Fatalf("decode only+exclude response: %v\n%s", err, out)
+	}
+	if errResp.OK || errResp.Error.Code != "KB_RUNTIME_INPUT_INVALID" {
+		t.Fatalf("only+exclude response = %#v, want KB_RUNTIME_INPUT_INVALID", errResp)
 	}
 }

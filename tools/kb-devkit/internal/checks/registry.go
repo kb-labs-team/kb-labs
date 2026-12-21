@@ -24,7 +24,39 @@ func init() {
 
 // Registry holds registered rules.
 type Registry struct {
-	rules []Rule
+	rules    []Rule
+	excluded map[string]bool
+}
+
+// Without returns a copy of the registry excluding the named checks.
+// When exclude is empty, it returns the receiver unchanged.
+func (r *Registry) Without(exclude []string) *Registry {
+	if len(exclude) == 0 {
+		return r
+	}
+	excluded := make(map[string]bool, len(r.excluded)+len(exclude))
+	for name, skip := range r.excluded {
+		if skip {
+			excluded[name] = true
+		}
+	}
+	for _, name := range exclude {
+		excluded[name] = true
+	}
+	rules := make([]Rule, 0, len(r.rules))
+	for _, rule := range r.rules {
+		if excluded[rule.Name()] {
+			continue
+		}
+		rules = append(rules, rule)
+	}
+	return &Registry{rules: rules, excluded: excluded}
+}
+
+// IsExcluded reports whether a check name (including non-rule checks such as
+// circular) has been excluded from this registry.
+func (r *Registry) IsExcluded(name string) bool {
+	return r != nil && r.excluded[name]
 }
 
 // Default returns a Registry with all built-in rules registered.

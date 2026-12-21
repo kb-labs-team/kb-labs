@@ -225,6 +225,61 @@ func TestRunAllSkipsPackageWhenPresetResolutionFails(t *testing.T) {
 	}
 }
 
+// case: S-179.27
+func TestRegistryWithoutExcludesRulesAndCircular(t *testing.T) {
+	root := t.TempDir()
+	pkgA := workspace.Package{Name: "@kb/a", Dir: filepath.Join(root, "a"), Preset: "node-lib", Language: "typescript"}
+	pkgB := workspace.Package{Name: "@kb/b", Dir: filepath.Join(root, "b"), Preset: "node-lib", Language: "typescript"}
+	writePackageJSON(t, pkgA.Dir, `{"name":"@kb/a","dependencies":{"@kb/b":"workspace:*"}}`)
+	writePackageJSON(t, pkgB.Dir, `{"name":"@kb/b","dependencies":{"@kb/a":"workspace:*"}}`)
+
+	cfg := &config.DevkitConfig{
+		Presets: map[string]config.Preset{"node-lib": {Language: "typescript", Deps: config.DepsRules{CheckCircular: true}}},
+	}
+	ws := &workspace.Workspace{Root: root, Packages: []workspace.Package{pkgA, pkgB}}
+	base := &Registry{}
+	base.Register(fakeRule{name: "keep-pkg", issues: []Issue{{Check: "keep-pkg", Severity: SeverityInfo}}})
+	base.Register(fakeRule{name: "skip-pkg", issues: []Issue{{Check: "skip-pkg", Severity: SeverityError}}})
+	base.Register(workspaceFailureRule{})
+	keepWS := &workspaceCountRule{}
+	base.Register(keepWS)
+
+	if same := base.Without(nil); same != base {
+		t.Fatal("Without(nil) returned a new registry, want receiver unchanged")
+	}
+
+	filtered := base.Without([]string{"skip-pkg", "workspace-failure", "circular"})
+	if !filtered.IsExcluded("circular") || base.IsExcluded("circular") {
+		t.Fatal("Without must record exclusions without mutating base registry")
+	}
+
+	if got := filtered.WorkspaceRules(nil); len(got) != 1 || got[0].Name() != "workspace-count" {
+		t.Fatalf("WorkspaceRules = %#v, want only workspace-count", got)
+	}
+	if got := filtered.ApplicableRulesFor(pkgA, cfg.Presets["node-lib"], nil); len(got) != 1 || got[0].Name() != "keep-pkg" {
+		t.Fatalf("ApplicableRulesFor = %#v, want only keep-pkg", got)
+	}
+
+	results := RunAllForPackages(ws, ws.Packages, cfg, filtered, nil, nil)
+	if results["workspace"].ChecksRun != 1 || len(results["workspace"].Issues) != 0 {
+		t.Fatalf("workspace result = %#v, want 1 passing workspace check", results["workspace"])
+	}
+	for _, pkg := range ws.Packages {
+		res := results[pkg.Name]
+		if res.ChecksRun != 1 || len(res.Issues) != 1 || res.Issues[0].Check != "keep-pkg" {
+			t.Fatalf("result for %s = %#v, want only keep-pkg (no skip-pkg, no circular)", pkg.Name, res)
+		}
+	}
+
+	pkgOnly := RunPackageRulesForPackages(ws, ws.Packages, cfg, filtered, nil, nil)
+	if _, exists := pkgOnly["workspace"]; exists {
+		t.Fatalf("package-only results unexpectedly included workspace: %#v", pkgOnly["workspace"])
+	}
+	if pkgOnly[pkgA.Name].ChecksRun != 1 || pkgOnly[pkgA.Name].Issues[0].Check != "keep-pkg" {
+		t.Fatalf("package-only result for %s = %#v, want only keep-pkg", pkgA.Name, pkgOnly[pkgA.Name])
+	}
+}
+
 func writePackageJSON(t *testing.T, dir, content string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {

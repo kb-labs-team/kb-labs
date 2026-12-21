@@ -149,10 +149,16 @@ test('candidate profile separates output-dependent suites from independent suite
   ]);
 });
 
-test('candidate retains the complete kb-devkit check stage', () => {
+test('candidate retains complete kb-devkit check coverage across parallel stages', () => {
   const stage = profile.stages['kb-devkit-check'];
-  assert.deepEqual(stage.args, ['check']);
+  const goStage = profile.stages['go-module-suite'];
+  assert.deepEqual(stage.args, ['check', '--exclude', 'ci-clean-machine-lanes,go-module-suite']);
+  assert.deepEqual(goStage.args, ['check', '--only', 'go-module-suite']);
+  assert.equal(goStage.command, stage.command);
   assert.ok(profile.buildDependentTestStages.candidate.includes('kb-devkit-check'));
+  assert.ok(profile.buildDependentTestStages.candidate.includes('go-module-suite'));
+  assert.ok(profile.buildDependentTestStages.candidate.includes('journey-unit-suite'));
+  assert.ok(profile.independentTestStages.candidate.includes('ci-script-suite'));
 });
 
 // case: S-262.7
