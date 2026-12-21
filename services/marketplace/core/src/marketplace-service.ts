@@ -1664,15 +1664,399 @@ function isAdapterManifest(value: unknown): value is Record<string, unknown> {
   return true;
 }
 
+const DYNAMIC_CONTINUATION_CHARS = '+-*/%&|^?.([,';
+const COMPOUND_ASSIGN_OPS = [
+  '>>>=', '<<=', '>>=', '**=', '&&=', '||=', '??=',
+  '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=',
+] as const;
+
 class StaticObjectLiteralParser {
   private index = 0;
   private depth = 0;
+  private readonly constBindings = new Map<string, string | number | boolean | null>();
+  private readonly taintedBindings = new Set<string>();
+  private readonly declaredManifestStarts = new Map<string, number>();
+  private readonly duplicateDeclarations = new Set<string>();
+  private directManifestStart: number | null = null;
+  private exportedManifestLocalName: string | null = null;
+  private manifestExportError: string | null = null;
+  private scanned = false;
 
   constructor(private readonly source: string) {}
 
   findExportedManifestStart(): number | null {
+    this.ensureScanned();
+    if (this.manifestExportError) {
+      return null;
+    }
+    if (this.directManifestStart !== null) {
+      if (this.duplicateDeclarations.has('manifest')) {
+        return null;
+      }
+      return this.directManifestStart;
+    }
+    if (this.exportedManifestLocalName !== null) {
+      if (this.duplicateDeclarations.has(this.exportedManifestLocalName)) {
+        return null;
+      }
+      return this.declaredManifestStarts.get(this.exportedManifestLocalName) ?? null;
+    }
+    return null;
+  }
+
+  getManifestExportError(): string | null {
+    this.ensureScanned();
+    return this.manifestExportError;
+  }
+
+  parseObjectAt(startIndex: number): Record<string, unknown> {
+    this.ensureScanned();
+    this.index = startIndex;
+    this.skipTrivia();
+    if (this.source[this.index] !== '{') {
+      throw new StaticLiteralParseError('manifest initializer is not a static object literal');
+    }
+    const value = this.parseObject();
+    const hadNewline = this.skipTriviaWithNewline();
+    if (this.index < this.source.length) {
+      const next = this.source[this.index]!;
+      if (next !== ';' && !hadNewline) {
+        throw new StaticLiteralParseError(`unexpected token "${next}" after manifest object literal`);
+      }
+      if (next !== ';' && DYNAMIC_CONTINUATION_CHARS.includes(next)) {
+        throw new StaticLiteralParseError(`dynamic expression "${next}" after manifest object literal`);
+      }
+    }
+    return value;
+  }
+
+  private ensureScanned(): void {
+    if (this.scanned) { return; }
+    this.scanned = true;
+    const savedIndex = this.index;
+    this.index = 0;
+    this.scanTopLevel();
+    this.index = savedIndex;
+  }
+
+  private scanTopLevel(): void {
     const len = this.source.length;
+    let braceDepth = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let prevNonTrivia = '';
+    let prevWasUpdateOp = false;
+
     while (this.index < len) {
+      const ch = this.source[this.index]!;
+      if (ch === ' ' || ch === '\t' || ch === '\f' || ch === '\v' || ch === '\n' || ch === '\r') {
+        this.index += 1;
+        continue;
+      }
+      if (ch === '/' && this.source[this.index + 1] === '/') {
+        this.skipLineComment();
+        continue;
+      }
+      if (ch === '/' && this.source[this.index + 1] === '*') {
+        this.skipBlockComment();
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        this.skipQuotedToken(ch);
+        prevNonTrivia = ch;
+        prevWasUpdateOp = false;
+        continue;
+      }
+      if ((ch === '+' && this.source[this.index + 1] === '+') || (ch === '-' && this.source[this.index + 1] === '-')) {
+        this.index += 2;
+        prevNonTrivia = ch;
+        prevWasUpdateOp = true;
+        continue;
+      }
+
+      const atTopLevel = braceDepth === 0 && parenDepth === 0 && bracketDepth === 0;
+      if (atTopLevel && this.matchKeywordAt('export')) {
+        this.handleTopLevelExport();
+        prevNonTrivia = ';';
+        prevWasUpdateOp = false;
+        continue;
+      }
+      if (
+        atTopLevel &&
+        (this.matchKeywordAt('const') || this.matchKeywordAt('let') || this.matchKeywordAt('var'))
+      ) {
+        const kw = this.readIdentifier();
+        if (kw) {
+          this.handleTopLevelDeclarationList(false);
+          prevNonTrivia = ';';
+          prevWasUpdateOp = false;
+          continue;
+        }
+      }
+
+      if (this.isIdentStart(ch)) {
+        const ident = this.readIdentifier()!;
+        const saved = this.index;
+        this.skipTrivia();
+        const isPropertyAccess = prevNonTrivia === '.';
+        if (!isPropertyAccess && (prevWasUpdateOp || this.isAssignmentOrUpdateAt(this.index))) {
+          this.taintBinding(ident);
+        }
+        this.index = saved;
+        prevNonTrivia = ident[ident.length - 1] ?? '';
+        prevWasUpdateOp = false;
+        continue;
+      }
+
+      if (ch === '{') { braceDepth += 1; }
+      else if (ch === '}') { braceDepth = Math.max(0, braceDepth - 1); }
+      else if (ch === '(') { parenDepth += 1; }
+      else if (ch === ')') { parenDepth = Math.max(0, parenDepth - 1); }
+      else if (ch === '[') { bracketDepth += 1; }
+      else if (ch === ']') { bracketDepth = Math.max(0, bracketDepth - 1); }
+
+      prevNonTrivia = ch;
+      prevWasUpdateOp = false;
+      this.index += 1;
+    }
+  }
+
+  private handleTopLevelExport(): void {
+    this.index += 'export'.length;
+    this.skipTrivia();
+    if (this.matchKeywordAt('const') || this.matchKeywordAt('let') || this.matchKeywordAt('var')) {
+      this.readIdentifier();
+      this.handleTopLevelDeclarationList(true);
+      return;
+    }
+    if (this.source[this.index] === '{') {
+      this.handleExportClause();
+      return;
+    }
+    if (this.matchKeywordAt('type')) {
+      const saved = this.index;
+      this.index += 'type'.length;
+      this.skipTrivia();
+      if (this.source[this.index] === '{') {
+        this.skipBalancedBraces();
+        return;
+      }
+      this.index = saved;
+    }
+  }
+
+  private handleTopLevelDeclarationList(isExported: boolean): void {
+    while (this.index < this.source.length) {
+      this.skipTrivia();
+      const ch = this.source[this.index];
+      if (ch === undefined || !this.isIdentStart(ch)) {
+        return;
+      }
+      const name = this.readIdentifier()!;
+      this.skipTrivia();
+      if (this.source[this.index] !== '=') {
+        this.taintBinding(name);
+        if (this.source[this.index] === ',') {
+          this.index += 1;
+          continue;
+        }
+        return;
+      }
+      this.index += 1;
+      this.skipTrivia();
+      const valueStart = this.index;
+
+      if (this.declaredManifestStarts.has(name)) {
+        this.duplicateDeclarations.add(name);
+        this.taintBinding(name);
+      } else {
+        this.declaredManifestStarts.set(name, valueStart);
+      }
+
+      if (isExported && name === 'manifest') {
+        if (this.directManifestStart !== null || this.exportedManifestLocalName !== null) {
+          this.manifestExportError = 'duplicate manifest export';
+        } else {
+          this.directManifestStart = valueStart;
+        }
+      }
+
+      if (this.source[valueStart] === '{') {
+        this.skipBalancedBraces();
+        this.skipTrivia();
+        if (this.source[this.index] === ',') {
+          this.index += 1;
+          continue;
+        }
+        return;
+      }
+
+      const primitive = this.tryReadPrimitiveBinding();
+      if (primitive.ok) {
+        if (!this.taintedBindings.has(name) && !this.duplicateDeclarations.has(name)) {
+          this.constBindings.set(name, primitive.value);
+        }
+        if (this.source[this.index] === ',') {
+          this.index += 1;
+          continue;
+        }
+        return;
+      }
+
+      this.taintBinding(name);
+      return;
+    }
+  }
+
+  private handleExportClause(): void {
+    this.expectChar('{');
+    const specifiers: Array<{ local: string; exported: string }> = [];
+    while (this.index < this.source.length) {
+      this.skipTrivia();
+      if (this.source[this.index] === '}') {
+        this.index += 1;
+        break;
+      }
+      let isTypeSpecifier = false;
+      if (this.matchKeywordAt('type')) {
+        const saved = this.index;
+        this.index += 'type'.length;
+        this.skipTrivia();
+        const next = this.source[this.index];
+        if (next !== undefined && this.isIdentStart(next) && !this.matchKeywordAt('as')) {
+          isTypeSpecifier = true;
+        } else {
+          this.index = saved;
+        }
+      }
+      const local = this.readIdentifier();
+      if (!local) {
+        this.skipUntilChar('}');
+        if (this.source[this.index] === '}') { this.index += 1; }
+        return;
+      }
+      this.skipTrivia();
+      let exported = local;
+      if (this.matchKeywordAt('as')) {
+        this.index += 'as'.length;
+        this.skipTrivia();
+        const alias = this.readIdentifier();
+        if (!alias) {
+          this.skipUntilChar('}');
+          if (this.source[this.index] === '}') { this.index += 1; }
+          return;
+        }
+        exported = alias;
+        this.skipTrivia();
+      }
+      if (!isTypeSpecifier) {
+        specifiers.push({ local, exported });
+      }
+      if (this.source[this.index] === ',') {
+        this.index += 1;
+        continue;
+      }
+      if (this.source[this.index] === '}') {
+        this.index += 1;
+        break;
+      }
+      this.skipUntilChar('}');
+      if (this.source[this.index] === '}') { this.index += 1; }
+      return;
+    }
+
+    // Never follow module re-exports (`export { manifest } from './other.js'`).
+    const saved = this.index;
+    this.skipTrivia();
+    if (this.matchKeywordAt('from')) {
+      this.index = saved;
+      return;
+    }
+    this.index = saved;
+
+    for (const spec of specifiers) {
+      if (spec.exported === 'manifest') {
+        if (this.directManifestStart !== null || this.exportedManifestLocalName !== null) {
+          this.manifestExportError = 'duplicate manifest export';
+          return;
+        }
+        this.exportedManifestLocalName = spec.local;
+      }
+    }
+  }
+
+  private tryReadPrimitiveBinding(): { ok: true; value: string | number | boolean | null } | { ok: false } {
+    const saved = this.index;
+    try {
+      const ch = this.source[this.index];
+      let value: string | number | boolean | null;
+      if (ch === '"' || ch === "'") {
+        value = this.parseString(ch);
+      } else if (ch === '-' || (ch !== undefined && ch >= '0' && ch <= '9')) {
+        value = this.parseNumber();
+      } else if (this.matchKeywordAt('true')) {
+        this.index += 4;
+        value = true;
+      } else if (this.matchKeywordAt('false')) {
+        this.index += 5;
+        value = false;
+      } else if (this.matchKeywordAt('null')) {
+        this.index += 4;
+        value = null;
+      } else {
+        this.index = saved;
+        return { ok: false };
+      }
+
+      const afterValue = this.index;
+      const hadNewline = this.skipTriviaWithNewline();
+      if (this.index < this.source.length) {
+        const next = this.source[this.index]!;
+        if (next === ';' || next === ',') {
+          return { ok: true, value };
+        }
+        if (hadNewline && !DYNAMIC_CONTINUATION_CHARS.includes(next)) {
+          this.index = afterValue;
+          return { ok: true, value };
+        }
+        this.index = saved;
+        return { ok: false };
+      }
+      return { ok: true, value };
+    } catch {
+      this.index = saved;
+      return { ok: false };
+    }
+  }
+
+  private taintBinding(name: string): void {
+    this.taintedBindings.add(name);
+    this.constBindings.delete(name);
+  }
+
+  private isAssignmentOrUpdateAt(pos: number): boolean {
+    const ch = this.source[pos];
+    if (ch === undefined) { return false; }
+    if (ch === '=') {
+      const next = this.source[pos + 1];
+      return next !== '=' && next !== '>';
+    }
+    if ((ch === '+' && this.source[pos + 1] === '+') || (ch === '-' && this.source[pos + 1] === '-')) {
+      return true;
+    }
+    for (const op of COMPOUND_ASSIGN_OPS) {
+      if (this.source.startsWith(op, pos)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private skipBalancedBraces(): void {
+    if (this.source[this.index] !== '{') { return; }
+    let braceDepth = 1;
+    this.index += 1;
+    while (this.index < this.source.length && braceDepth > 0) {
       const ch = this.source[this.index]!;
       if (ch === '/' && this.source[this.index + 1] === '/') {
         this.skipLineComment();
@@ -1686,49 +2070,52 @@ class StaticObjectLiteralParser {
         this.skipQuotedToken(ch);
         continue;
       }
-      if (this.matchKeywordAt('export')) {
-        const saved = this.index;
-        this.index += 'export'.length;
-        this.skipTrivia();
-        if (this.matchKeywordAt('const')) {
-          this.index += 'const'.length;
-          this.skipTrivia();
-          if (this.matchKeywordAt('manifest')) {
-            this.index += 'manifest'.length;
-            this.skipTrivia();
-            if (this.source[this.index] === '=') {
-              this.index += 1;
-              this.skipTrivia();
-              return this.index;
-            }
-          }
-        }
-        this.index = saved + 1;
+      if (ch === '{') {
+        braceDepth += 1;
+      } else if (ch === '}') {
+        braceDepth -= 1;
+      }
+      this.index += 1;
+    }
+  }
+
+  private skipUntilChar(target: string): void {
+    while (this.index < this.source.length && this.source[this.index] !== target) {
+      const ch = this.source[this.index]!;
+      if (ch === '/' && this.source[this.index + 1] === '/') {
+        this.skipLineComment();
+        continue;
+      }
+      if (ch === '/' && this.source[this.index + 1] === '*') {
+        this.skipBlockComment();
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        this.skipQuotedToken(ch);
         continue;
       }
       this.index += 1;
     }
-    return null;
   }
 
-  parseObjectAt(startIndex: number): Record<string, unknown> {
-    this.index = startIndex;
-    this.skipTrivia();
-    if (this.source[this.index] !== '{') {
-      throw new StaticLiteralParseError('manifest initializer is not a static object literal');
+  private readIdentifier(): string | null {
+    const ch = this.source[this.index];
+    if (ch === undefined || !this.isIdentStart(ch)) {
+      return null;
     }
-    const value = this.parseObject();
-    const hadNewline = this.skipTriviaWithNewline();
-    if (this.index < this.source.length) {
-      const next = this.source[this.index]!;
-      if (next !== ';' && !hadNewline) {
-        throw new StaticLiteralParseError(`unexpected token "${next}" after manifest object literal`);
-      }
-      if (next !== ';' && '+-*/%&|^?.([,'.includes(next)) {
-        throw new StaticLiteralParseError(`dynamic expression "${next}" after manifest object literal`);
-      }
+    const start = this.index;
+    this.index += 1;
+    while (this.index < this.source.length && this.isIdentPart(this.source[this.index]!)) {
+      this.index += 1;
     }
-    return value;
+    return this.source.slice(start, this.index);
+  }
+
+  private resolveConstant(name: string): { found: true; value: string | number | boolean | null } | { found: false } {
+    if (this.taintedBindings.has(name) || !this.constBindings.has(name)) {
+      return { found: false };
+    }
+    return { found: true, value: this.constBindings.get(name)! };
   }
 
   private isIdentStart(ch: string): boolean {
@@ -1867,6 +2254,15 @@ class StaticObjectLiteralParser {
       this.index += 4;
       return null;
     }
+    if (this.isIdentStart(ch)) {
+      const saved = this.index;
+      const ident = this.readIdentifier()!;
+      const resolved = this.resolveConstant(ident);
+      if (resolved.found) {
+        return resolved.value;
+      }
+      this.index = saved;
+    }
     throw new StaticLiteralParseError(`unsupported dynamic expression near "${this.source.slice(this.index, this.index + 20)}"`);
   }
 
@@ -1914,18 +2310,28 @@ class StaticObjectLiteralParser {
       return this.parseString(ch);
     }
     if (ch === '[') {
+      const saved = this.index;
+      this.index += 1;
+      this.skipTrivia();
+      const ident = this.readIdentifier();
+      if (ident) {
+        this.skipTrivia();
+        if (this.source[this.index] === ']') {
+          const resolved = this.resolveConstant(ident);
+          if (resolved.found && typeof resolved.value === 'string') {
+            this.index += 1;
+            return resolved.value;
+          }
+        }
+      }
+      this.index = saved;
       throw new StaticLiteralParseError('computed property keys are not allowed in static manifest');
     }
     if (ch === '.' && this.source.startsWith('...', this.index)) {
       throw new StaticLiteralParseError('spread syntax is not allowed in static manifest');
     }
     if (ch !== undefined && this.isIdentStart(ch)) {
-      const start = this.index;
-      this.index += 1;
-      while (this.index < this.source.length && this.isIdentPart(this.source[this.index]!)) {
-        this.index += 1;
-      }
-      return this.source.slice(start, this.index);
+      return this.readIdentifier()!;
     }
     throw new StaticLiteralParseError(`invalid object key near "${this.source.slice(this.index, this.index + 20)}"`);
   }
@@ -2104,25 +2510,53 @@ async function readJsonFileIfPresent(filePath: string): Promise<unknown | undefi
   return safeJsonParse(raw);
 }
 
+async function resolveContainedFile(
+  packageRoot: string,
+  resolvedRoot: string,
+  relativePath: string,
+): Promise<string | undefined> {
+  const absRoot = path.resolve(packageRoot);
+  const resolvedCandidate = path.resolve(packageRoot, relativePath);
+  const rel = path.relative(absRoot, resolvedCandidate);
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return undefined;
+  }
+  const realCandidate = await fs.realpath(resolvedCandidate).catch(() => undefined);
+  if (!realCandidate) {
+    return undefined;
+  }
+  const realRel = path.relative(resolvedRoot, realCandidate);
+  if (realRel === '..' || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) {
+    return undefined;
+  }
+  return realCandidate;
+}
+
 /**
  * Extract an adapter manifest purely statically without executing package code.
  * Checks `kb.adapter.json`, `manifest.json`, `package.json` (`kbLabs.adapterManifest`
  * or `kb.adapterManifest`), `package.json` `kb.adapter.manifest` (contained inside
- * `packageRoot`), and finally `export const manifest = { ... };` in `dist/index.js`.
+ * `packageRoot`), and finally an exported `manifest` object literal in `dist/index.js`
+ * (`export const manifest = { ... };` or `var manifest = { ... }; export { manifest };`).
  */
 export async function loadAdapterManifestStatic(
   packageRoot: string,
   packageId = packageRoot,
 ): Promise<Record<string, unknown> | null> {
+  const resolvedRoot = await fs.realpath(packageRoot).catch(() => path.resolve(packageRoot));
+
   for (const filename of ADAPTER_STATIC_MANIFEST_FILES) {
-    const parsed = await readJsonFileIfPresent(path.join(packageRoot, filename));
+    const filePath = await resolveContainedFile(packageRoot, resolvedRoot, filename);
+    if (!filePath) { continue; }
+    const parsed = await readJsonFileIfPresent(filePath);
     if (isAdapterManifest(parsed)) {
       return parsed;
     }
   }
 
   let declaredManifestPath: string | undefined;
-  const pkg = await readJsonFileIfPresent(path.join(packageRoot, 'package.json'));
+  const packageJsonPath = await resolveContainedFile(packageRoot, resolvedRoot, 'package.json');
+  const pkg = packageJsonPath ? await readJsonFileIfPresent(packageJsonPath) : undefined;
   if (isPlainRecord(pkg)) {
     const kbLabs = isPlainRecord(pkg.kbLabs) ? pkg.kbLabs : undefined;
     if (kbLabs && isAdapterManifest(kbLabs.adapterManifest)) {
@@ -2140,20 +2574,15 @@ export async function loadAdapterManifestStatic(
 
   const candidatePaths: string[] = [];
   if (declaredManifestPath) {
-    const resolvedRoot = await fs.realpath(packageRoot).catch(() => path.resolve(packageRoot));
-    const resolvedManifest = path.resolve(packageRoot, declaredManifestPath);
-    const rel = path.relative(path.resolve(packageRoot), resolvedManifest);
-    if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
-      const realManifest = await fs.realpath(resolvedManifest).catch(() => undefined);
-      if (realManifest) {
-        const realRel = path.relative(resolvedRoot, realManifest);
-        if (!realRel.startsWith('..') && !path.isAbsolute(realRel)) {
-          candidatePaths.push(realManifest);
-        }
-      }
+    const realManifest = await resolveContainedFile(packageRoot, resolvedRoot, declaredManifestPath);
+    if (realManifest) {
+      candidatePaths.push(realManifest);
     }
   }
-  candidatePaths.push(path.join(packageRoot, 'dist', 'index.js'));
+  const realIndex = await resolveContainedFile(packageRoot, resolvedRoot, path.join('dist', 'index.js'));
+  if (realIndex && !candidatePaths.includes(realIndex)) {
+    candidatePaths.push(realIndex);
+  }
 
   for (const filePath of candidatePaths) {
     const source = await readFileBoundedIfPresent(filePath);
@@ -2170,6 +2599,13 @@ export async function loadAdapterManifestStatic(
     }
 
     const parser = new StaticObjectLiteralParser(source);
+    const exportError = parser.getManifestExportError();
+    if (exportError) {
+      console.warn(
+        `[marketplace] Skipping static manifest cache for adapter "${packageId}": ${exportError}`,
+      );
+      return null;
+    }
     const start = parser.findExportedManifestStart();
     if (start === null) {
       continue;
