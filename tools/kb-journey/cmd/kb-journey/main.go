@@ -477,8 +477,32 @@ func newRunCommand() *cobra.Command {
 					}
 				}
 				if failedCount > 0 {
-					return diag.New("KB_RUNTIME_UNEXPECTED",
-						fmt.Sprintf("Journey shard %q failed (%d/%d specs passed, %d failed).", shardName, passedCount, len(results), failedCount),
+					var details []string
+					for _, sr := range results {
+						if !sr.Passed {
+							msg := strings.TrimSpace(sr.Error)
+							if len(msg) > 500 {
+								msg = msg[:500] + "..."
+							}
+							if msg != "" {
+								msg = journeydiag.RedactText(msg, hostEnv)
+								details = append(details, fmt.Sprintf("%s: %s", sr.Name, msg))
+							} else {
+								details = append(details, sr.Name)
+							}
+						}
+					}
+					if reportDir != "" {
+						_ = os.MkdirAll(reportDir, 0o750)
+						if raw, mErr := json.MarshalIndent(results, "", "  "); mErr == nil {
+							_ = os.WriteFile(filepath.Join(reportDir, "shard-errors.json"), append(raw, '\n'), 0o600)
+						}
+					}
+					errMsg := fmt.Sprintf("Journey shard %q failed (%d/%d specs passed, %d failed).", shardName, passedCount, len(results), failedCount)
+					if len(details) > 0 {
+						errMsg += " " + strings.Join(details, " | ")
+					}
+					return diag.New("KB_RUNTIME_UNEXPECTED", errMsg,
 						diag.WithHint("Inspect the diagnostic bundles under <report-dir>/*/diag/."))
 				}
 				return result.Return(map[string]any{

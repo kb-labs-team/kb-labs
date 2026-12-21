@@ -313,11 +313,13 @@ func (s *Session) Exec(ctx context.Context, claimID, cwd, name string, args ...s
 // errors still fail.
 func (s *Session) ExecWithOptions(ctx context.Context, opts ExecOptions, name string, args ...string) (ExecResult, error) {
 	started := time.Now().UTC()
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmdEnv := mergeEnvSlice(s.IsolatedEnv(), opts.Env, opts.UnsetEnv)
+	resolvedName := resolveCommandInEnv(name, cmdEnv)
+	cmd := exec.CommandContext(ctx, resolvedName, args...)
 	if opts.Cwd != "" {
 		cmd.Dir = opts.Cwd
 	}
-	cmd.Env = mergeEnvSlice(s.IsolatedEnv(), opts.Env, opts.UnsetEnv)
+	cmd.Env = cmdEnv
 	redactEnv := mergeEnvMaps(s.cfg.Env, opts.Env)
 
 	var stdout, stderr bytes.Buffer
@@ -368,6 +370,32 @@ func (s *Session) ExecWithOptions(ctx context.Context, opts ExecOptions, name st
 		Stderr:   stderr.String(),
 		Record:   rec,
 	}, runErr
+}
+
+func resolveCommandInEnv(name string, env []string) string {
+	if name == "" || strings.ContainsAny(name, `/\`) {
+		return name
+	}
+	pathVal := ""
+	for _, entry := range env {
+		if k, v, ok := strings.Cut(entry, "="); ok && k == "PATH" {
+			pathVal = v
+		}
+	}
+	if pathVal == "" {
+		return name
+	}
+	for _, dir := range filepath.SplitList(pathVal) {
+		if dir == "" {
+			continue
+		}
+		candidate := filepath.Join(dir, name)
+		info, err := os.Stat(candidate)
+		if err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return candidate
+		}
+	}
+	return name
 }
 
 func mergeEnvSlice(base []string, overrides map[string]string, unset []string) []string {

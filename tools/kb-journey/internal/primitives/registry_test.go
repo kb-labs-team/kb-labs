@@ -476,3 +476,36 @@ func TestHTTPSecretScalarExtractionAndRedaction(t *testing.T) {
 		t.Errorf("unexpected MCP ExtractedSecrets: %#v", mcpRes.ExtractedSecrets)
 	}
 }
+
+func TestRunPlaywrightForwardsGatewayAndStudioURLFromStateEnv(t *testing.T) {
+	var gotEnv map[string]string
+	state := &State{
+		BaseURL: "http://127.0.0.1:45123",
+		Env: map[string]string{
+			"GATEWAY_URL": "http://127.0.0.1:45123",
+		},
+		PlaywrightRunner: func(_ context.Context, cfg playwright.RunConfig) (*playwright.ParsedReport, error) {
+			gotEnv = make(map[string]string, len(cfg.Env))
+			for _, e := range cfg.Env {
+				if k, v, ok := strings.Cut(e, "="); ok {
+					gotEnv[k] = v
+				}
+			}
+			return &playwright.ParsedReport{}, nil
+		},
+	}
+	t.Setenv("STUDIO_URL", "")
+	t.Setenv("KB_STUDIO_URL", "")
+	t.Setenv("GATEWAY_URL", "")
+	t.Setenv("KB_GATEWAY_URL", "")
+
+	if _, err := RunPlaywright(context.Background(), PlaywrightParams{Args: []string{"smoke.spec.ts"}}, state); err != nil {
+		t.Fatalf("RunPlaywright: %v", err)
+	}
+	if gotEnv["GATEWAY_URL"] != "http://127.0.0.1:45123" {
+		t.Fatalf("expected GATEWAY_URL forwarded, got %q", gotEnv["GATEWAY_URL"])
+	}
+	if gotEnv["STUDIO_URL"] != "http://127.0.0.1:45123" {
+		t.Fatalf("expected STUDIO_URL defaulted to GATEWAY_URL, got %q", gotEnv["STUDIO_URL"])
+	}
+}

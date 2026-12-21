@@ -1,8 +1,8 @@
 import { defineConfig } from '@playwright/test'
 
 // Use the existing local Studio server. Every API request is intercepted by the fixture.
-process.env.GATEWAY_URL = 'http://localhost:3020'
-process.env.KB_ACCESS_MODE = 'local'
+process.env.GATEWAY_URL ??= 'http://localhost:3020'
+process.env.KB_ACCESS_MODE ??= 'local'
 
 export default defineConfig({
   testDir: './fixture-cases',
