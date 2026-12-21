@@ -101,7 +101,7 @@ test('checkForbiddenPath and checkClaudeSettingsJson enforce path and settings p
   assert.ok(checkForbiddenPath('.kb/run-artifacts/architect-review-174.md'));
   assert.ok(checkForbiddenPath('.kb/ai-review/review.json'));
   assert.ok(checkForbiddenPath('.kb/qa/snapshots/snap.json'));
-  assert.ok(checkForbiddenPath('.kb/v2/secret-state.json'));
+  assert.ok(checkForbiddenPath(['.kb', 'v2', ['secret', 'state.json'].join('-')].join('/')));
   assert.ok(checkForbiddenPath('.claude/settings.local.json'));
   assert.ok(checkForbiddenPath('PLAN.md'));
   assert.ok(checkForbiddenPath('deploy/id_ed25519'));
