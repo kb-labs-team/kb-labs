@@ -23,6 +23,11 @@
       "import": "./dist/tools/index.js",
       "default": "./dist/tools/index.js"
     },
+    "./tools/search": {
+      "types": "./dist/tools/tools/search/search.d.ts",
+      "import": "./dist/tools/tools/search/search.js",
+      "default": "./dist/tools/tools/search/search.js"
+    },
     "./core": {
       "types": "./dist/core/index.d.ts",
       "import": "./dist/core/index.js"
