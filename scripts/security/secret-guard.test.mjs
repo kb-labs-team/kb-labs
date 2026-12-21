@@ -332,3 +332,36 @@ test('Claude Code settings PreToolUse hook catches compound git commands', () =>
   const parsed = JSON.parse(res.stdout);
   assert.equal(parsed.hookSpecificOutput.permissionDecision, 'deny');
 });
+
+// case: S-390.1
+test('--pre-push skips unrelated upstream commits on rebased force-push', () => {
+  const dir = initTempRepo();
+  try {
+    // Branch off initial commit before upstream master adds a fixture token.
+    execFileSync('git', ['checkout', '-b', 'feature'], { cwd: dir });
+    writeFileSync(join(dir, 'old.ts'), 'export const old = 1;\n');
+    execFileSync('git', ['add', 'old.ts'], { cwd: dir });
+    execFileSync('git', ['commit', '--no-verify', '-m', 'feat: old branch'], { cwd: dir });
+    const oldRemoteSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+
+    // Upstream master receives a commit containing a secret-shaped fixture.
+    execFileSync('git', ['checkout', 'main'], { cwd: dir });
+    writeFileSync(join(dir, 'upstream.ts'), `export const k = "${FAKE_OPENAI_PROJ}";\n`);
+    execFileSync('git', ['add', 'upstream.ts'], { cwd: dir });
+    execFileSync('git', ['commit', '--no-verify', '-m', 'chore: upstream commit'], { cwd: dir });
+
+    // Rebase feature onto main (no new secrets introduced by feature).
+    execFileSync('git', ['checkout', 'feature'], { cwd: dir });
+    execFileSync('git', ['rebase', 'main'], { cwd: dir });
+    const rebasedHeadSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+
+    const res = spawnSync(process.execPath, [SCRIPT_PATH, '--pre-push', '--cwd', dir], {
+      input: `refs/heads/feature ${rebasedHeadSha} refs/heads/feature ${oldRemoteSha}\n`,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: '/usr/bin:/bin' },
+    });
+    assert.equal(res.status, 0, `Expected rebased force-push to ignore upstream commit; stderr=${res.stderr}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

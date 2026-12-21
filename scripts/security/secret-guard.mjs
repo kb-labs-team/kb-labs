@@ -823,6 +823,15 @@ function resolveBaseForNewBranch(cwd, localSha) {
   }
 }
 
+function isAncestor(cwd, ancestorSha, descendantSha) {
+  try {
+    runGit(cwd, ['merge-base', '--is-ancestor', ancestorSha, descendantSha]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function scanPrePush(cwd, stdinText) {
   const findings = [];
   const lines = String(stdinText ?? '').split(/\r?\n/).filter(Boolean);
@@ -831,7 +840,11 @@ export function scanPrePush(cwd, stdinText) {
     if (parts.length < 4) continue;
     const [, localSha, , remoteSha] = parts;
     if (!localSha || localSha === ZERO_SHA) continue;
-    const baseSha = !remoteSha || remoteSha === ZERO_SHA ? resolveBaseForNewBranch(cwd, localSha) : remoteSha;
+    // After a rebase (force-push), remoteSha is not an ancestor of localSha; diffing
+    // remoteSha..localSha would re-scan unrelated upstream master commits.
+    const useBranchBase =
+      !remoteSha || remoteSha === ZERO_SHA || !isAncestor(cwd, remoteSha, localSha);
+    const baseSha = useBranchBase ? resolveBaseForNewBranch(cwd, localSha) : remoteSha;
     findings.push(...scanRange(cwd, baseSha, localSha));
   }
   return findings;
