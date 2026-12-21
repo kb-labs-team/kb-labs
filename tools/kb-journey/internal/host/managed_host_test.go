@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/kb-journey/internal/diag"
 )
 
@@ -651,6 +652,100 @@ func TestManagedHostVersionedLayoutPlatformRootAndGatewayRebind(t *testing.T) {
 	}
 	if !strings.Contains(string(srcAfter), `"http://127.0.0.1:4000"`) {
 		t.Fatalf("source snapshot config was mutated: %s", string(srcAfter))
+	}
+}
+
+func TestManagedHostRebindsGeneratedRuntimeConfig(t *testing.T) {
+	src := t.TempDir()
+	versionDir := filepath.Join(src, "versions", "1.0.0")
+	genPath := filepath.Join(versionDir, contracts.GeneratedRuntimeConfigPath())
+	if err := os.MkdirAll(filepath.Dir(genPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	origGen := `{
+  "platform": {
+    "deployment": { "topology": "local" },
+    "adapterOptions": {
+      "serviceTransport": {
+        "services": {
+          "gateway": { "url": "http://127.0.0.1:4000" }
+        }
+      }
+    }
+  },
+  "gateway": { "port": 4000, "url": "http://127.0.0.1:4000", "access": { "mode": "local" } }
+}
+`
+	if err := os.WriteFile(genPath, []byte(origGen), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "state"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	// Commented user .jsonc must be skipped safely without failing provisioning.
+	jsoncPath := filepath.Join(src, "state", "kb.config.jsonc")
+	if err := os.WriteFile(jsoncPath, []byte("// user comment\n{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("versions", "1.0.0"), filepath.Join(src, "current")); err != nil {
+		t.Fatal(err)
+	}
+
+	mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+		SnapshotDir: src,
+	})
+	if err != nil {
+		t.Fatalf("ProvisionManagedHost: %v", err)
+	}
+	defer func() { _ = mh.Close(context.Background()) }()
+
+	clonedRaw, err := os.ReadFile(filepath.Join(mh.PlatformRoot, "current", contracts.GeneratedRuntimeConfigPath()))
+	if err != nil {
+		t.Fatalf("read cloned generated config: %v", err)
+	}
+	var cloned struct {
+		Platform struct {
+			Deployment struct {
+				Topology string `json:"topology"`
+			} `json:"deployment"`
+			AdapterOptions struct {
+				ServiceTransport struct {
+					Services struct {
+						Gateway struct {
+							URL string `json:"url"`
+						} `json:"gateway"`
+					} `json:"services"`
+				} `json:"serviceTransport"`
+			} `json:"adapterOptions"`
+		} `json:"platform"`
+		Gateway struct {
+			Port int    `json:"port"`
+			URL  string `json:"url"`
+		} `json:"gateway"`
+	}
+	if err := json.Unmarshal(clonedRaw, &cloned); err != nil {
+		t.Fatalf("decode cloned generated config: %v", err)
+	}
+	if cloned.Platform.Deployment.Topology != "local" {
+		t.Errorf("cloned topology = %q, want local", cloned.Platform.Deployment.Topology)
+	}
+	if cloned.Platform.AdapterOptions.ServiceTransport.Services.Gateway.URL != mh.BaseURL {
+		t.Errorf("cloned serviceTransport gateway url = %q, want %q", cloned.Platform.AdapterOptions.ServiceTransport.Services.Gateway.URL, mh.BaseURL)
+	}
+	if cloned.Gateway.Port != mh.Ports[0] {
+		t.Errorf("cloned gateway port = %d, want %d", cloned.Gateway.Port, mh.Ports[0])
+	}
+	if cloned.Gateway.URL != mh.BaseURL {
+		t.Errorf("cloned gateway url = %q, want %q", cloned.Gateway.URL, mh.BaseURL)
+	}
+
+	// Source snapshot generated runtime config must remain untouched.
+	srcAfter, err := os.ReadFile(genPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(srcAfter), `"http://127.0.0.1:4000"`) {
+		t.Fatalf("source snapshot generated config was mutated: %s", string(srcAfter))
 	}
 }
 

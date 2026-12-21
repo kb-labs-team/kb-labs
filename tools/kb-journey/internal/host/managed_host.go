@@ -314,7 +314,7 @@ func ProvisionManagedHost(ctx context.Context, cfg ManagedHostConfig) (*ManagedH
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", ports[0])
 	gatewayURL := baseURL
 	if snapDir != "" {
-		if err := rebindClonedGatewayURL(platformRoot, baseURL, ports[0]); err != nil {
+		if err := rebindClonedGatewayURL(platformRoot, activePlatformRoot, baseURL, ports[0]); err != nil {
 			cleanupOnErr()
 			return nil, fmt.Errorf("rebind cloned gateway URL: %w", err)
 		}
@@ -839,13 +839,34 @@ func resolvePlatformPaths(platformRoot string) (installRoot, activePlatformRoot,
 }
 
 // rebindClonedGatewayURL updates only gateway listener address fields inside a
-// disposable snapshot clone's state/kb.config.json, preserving all other config
-// keys (including platform.deployment.topology, adapters, plugins, and sources).
-func rebindClonedGatewayURL(platformRoot, baseURL string, port int) error {
-	cfgPath := filepath.Join(platformRoot, "state", "kb.config.json")
+// disposable snapshot clone's generated runtime config (.kb/generated/platform.json)
+// and shared state config files, preserving all other config keys (including
+// platform.deployment.topology, adapters, plugins, and sources).
+func rebindClonedGatewayURL(platformRoot, activePlatformRoot, baseURL string, port int) error {
+	sharedStateDir := filepath.Join(platformRoot, "state")
 	if layout, err := versionroot.ForPlatformPath(platformRoot); err == nil {
-		cfgPath = filepath.Join(layout.SharedStateDir(), "kb.config.json")
+		sharedStateDir = layout.SharedStateDir()
 	}
+	candidates := []string{
+		filepath.Join(activePlatformRoot, contracts.GeneratedRuntimeConfigPath()),
+		filepath.Join(sharedStateDir, "kb.config.jsonc"),
+		filepath.Join(sharedStateDir, "kb.config.json"),
+	}
+	seen := make(map[string]bool, len(candidates))
+	for _, cfgPath := range candidates {
+		cleaned := filepath.Clean(cfgPath)
+		if seen[cleaned] {
+			continue
+		}
+		seen[cleaned] = true
+		if err := rebindClonedGatewayConfigFile(cleaned, baseURL, port); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func rebindClonedGatewayConfigFile(cfgPath, baseURL string, port int) error {
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -855,6 +876,9 @@ func rebindClonedGatewayURL(platformRoot, baseURL string, port int) error {
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
+		if strings.HasSuffix(strings.ToLower(cfgPath), ".jsonc") {
+			return nil
+		}
 		return fmt.Errorf("decode %s: %w", cfgPath, err)
 	}
 	changed := false
@@ -875,6 +899,10 @@ func rebindClonedGatewayURL(platformRoot, baseURL string, port int) error {
 			gatewayCfg["port"] = port
 			changed = true
 		}
+		if _, hasURL := gatewayCfg["url"]; hasURL {
+			gatewayCfg["url"] = baseURL
+			changed = true
+		}
 	}
 	if !changed {
 		return nil
@@ -884,27 +912,7 @@ func rebindClonedGatewayURL(platformRoot, baseURL string, port int) error {
 		return fmt.Errorf("encode %s: %w", cfgPath, err)
 	}
 	encoded = append(encoded, '\n')
-	tmpFile, err := os.CreateTemp(filepath.Dir(cfgPath), ".kb-config-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp config for %s: %w", cfgPath, err)
-	}
-	tmpPath := tmpFile.Name()
-	if _, err := tmpFile.Write(encoded); err != nil {
-		_ = tmpFile.Close()
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("write temp config for %s: %w", cfgPath, err)
-	}
-	if err := tmpFile.Chmod(0o600); err != nil {
-		_ = tmpFile.Close()
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("chmod temp config for %s: %w", cfgPath, err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("close temp config for %s: %w", cfgPath, err)
-	}
-	if err := os.Rename(tmpPath, cfgPath); err != nil {
-		_ = os.Remove(tmpPath)
+	if err := writeHostFileAtomic(cfgPath, encoded, 0o600); err != nil {
 		return fmt.Errorf("replace %s: %w", cfgPath, err)
 	}
 	return nil
