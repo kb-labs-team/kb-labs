@@ -3,9 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "e2e": "kb-labs-e2e-runner"
+    "e2e": "kb-labs-e2e-runner",
+    "test": "node --test kb-command.test.mjs scripts/check-live-specs-unmocked.test.mjs"
   },
   "devDependencies": {
+    "@kb-labs/agents": "workspace:*",
     "@kb-labs/core-platform": "workspace:*",
     "@kb-labs/e2e-shared": "workspace:*",
     "@kb-labs/gateway-app": "workspace:*",

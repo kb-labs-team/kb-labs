@@ -298,7 +298,13 @@ export type CatalogErrorCode =
   | "KB_UPDATE_NO_SNAPSHOT"
   | "KB_UPDATE_SECRET_REFUSED"
   | "KB_UPDATE_VERIFY_FAILED"
+  | "KB_WORKSPACE_PATCH_BASE_MISMATCH"
+  | "KB_WORKSPACE_PATCH_BASE_MISSING"
   | "KB_WORKSPACE_PATCH_EXPORT_FAILED"
+  | "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED"
+  | "KB_WORKSPACE_PATCH_ROOT_MISMATCH"
+  | "KB_WORKSPACE_PATCH_WORKSPACE_MISSING"
+  | "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED"
   | "QUEUE_FULL"
   | "WORKER_CRASHED"
   | "WORKER_START_FAILED"
@@ -601,7 +607,13 @@ export interface CatalogTemplateParameters {
   "KB_UPDATE_NO_SNAPSHOT": Record<never, never>;
   "KB_UPDATE_SECRET_REFUSED": { "secret": string };
   "KB_UPDATE_VERIFY_FAILED": { "version": string };
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": Record<never, never>;
+  "KB_WORKSPACE_PATCH_BASE_MISSING": Record<never, never>;
   "KB_WORKSPACE_PATCH_EXPORT_FAILED": Record<never, never>;
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": Record<never, never>;
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": Record<never, never>;
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": Record<never, never>;
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": Record<never, never>;
   "QUEUE_FULL": { "maxQueueSize": string; "queueSize": string };
   "WORKER_CRASHED": Record<never, never>;
   "WORKER_START_FAILED": { "failureCode": string };
@@ -904,7 +916,13 @@ export interface CatalogProducerInputFor {
   "KB_UPDATE_NO_SNAPSHOT": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_UPDATE_SECRET_REFUSED": CatalogProducerCommon & ({ details: { "secret": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "secret": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "secret"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "secret"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_UPDATE_VERIFY_FAILED": CatalogProducerCommon & ({ details: { "version": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "version": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "version"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "version"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_WORKSPACE_PATCH_BASE_MISSING": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_WORKSPACE_PATCH_EXPORT_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "QUEUE_FULL": CatalogProducerCommon & ({ details: { "maxQueueSize": string; "queueSize": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "maxQueueSize": string; "queueSize": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "maxQueueSize"?: string; "queueSize"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "maxQueueSize"?: string; "queueSize"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "WORKER_CRASHED": CatalogProducerCommon & ({ details?: { "exitCode"?: string; "signal"?: string; "workerId"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "exitCode"?: string; "signal"?: string; "workerId"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "exitCode"?: string; "signal"?: string; "workerId"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "exitCode"?: string; "signal"?: string; "workerId"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "WORKER_START_FAILED": CatalogProducerCommon & ({ details: { "failureCode": string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "failureCode"?: string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "failureCode": string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "failureCode"?: string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
@@ -1209,7 +1227,13 @@ export interface CatalogDetailsFor {
   "KB_UPDATE_NO_SNAPSHOT": Record<string, never>;
   "KB_UPDATE_SECRET_REFUSED": { "secret": string };
   "KB_UPDATE_VERIFY_FAILED": { "version": string };
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": Record<string, never>;
+  "KB_WORKSPACE_PATCH_BASE_MISSING": Record<string, never>;
   "KB_WORKSPACE_PATCH_EXPORT_FAILED": Record<string, never>;
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": Record<string, never>;
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": Record<string, never>;
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": Record<string, never>;
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": Record<string, never>;
   "QUEUE_FULL": { "maxQueueSize": string; "queueSize": string };
   "WORKER_CRASHED": { "exitCode"?: string; "signal"?: string; "workerId"?: string };
   "WORKER_START_FAILED": { "failureCode": string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string };
@@ -1568,7 +1592,13 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": ["secret"],
   "KB_UPDATE_VERIFY_FAILED": ["version"],
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_BASE_MISSING": [],
   "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": [],
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": [],
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": [],
   "QUEUE_FULL": ["maxQueueSize","queueSize"],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": ["failureCode"],
@@ -1871,7 +1901,13 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": ["secret"],
   "KB_UPDATE_VERIFY_FAILED": ["version"],
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_BASE_MISSING": [],
   "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": [],
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": [],
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": [],
   "QUEUE_FULL": ["maxQueueSize","queueSize"],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": [],
@@ -2174,7 +2210,13 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": [],
   "KB_UPDATE_VERIFY_FAILED": [],
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_BASE_MISSING": [],
   "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": [],
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": [],
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": [],
   "QUEUE_FULL": [],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": ["failureCode"],
@@ -2477,7 +2519,13 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": ["secret"],
   "KB_UPDATE_VERIFY_FAILED": ["version"],
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_BASE_MISSING": [],
   "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": [],
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": [],
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": [],
   "QUEUE_FULL": ["maxQueueSize","queueSize"],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": ["failureCode"],
@@ -2780,7 +2828,13 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": ["secret"],
   "KB_UPDATE_VERIFY_FAILED": ["version"],
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_BASE_MISSING": [],
   "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": [],
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": [],
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": [],
   "QUEUE_FULL": ["maxQueueSize","queueSize"],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": [],
@@ -3083,7 +3137,13 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": [],
   "KB_UPDATE_VERIFY_FAILED": [],
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_BASE_MISSING": [],
   "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": [],
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": [],
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": [],
   "QUEUE_FULL": [],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": ["failureCode"],
@@ -3386,7 +3446,13 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": [],
   "KB_UPDATE_VERIFY_FAILED": [],
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_BASE_MISSING": [],
   "KB_WORKSPACE_PATCH_EXPORT_FAILED": [],
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": [],
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": [],
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": [],
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": [],
   "QUEUE_FULL": [],
   "WORKER_CRASHED": ["exitCode","signal","workerId"],
   "WORKER_START_FAILED": ["failedAt","failureAttempt","failureMessage","retryInMs"],
@@ -3689,7 +3755,13 @@ export interface CatalogMessageTemplateParameters {
   "KB_UPDATE_NO_SNAPSHOT": Record<never, never>;
   "KB_UPDATE_SECRET_REFUSED": { "secret": string };
   "KB_UPDATE_VERIFY_FAILED": { "version": string };
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": Record<never, never>;
+  "KB_WORKSPACE_PATCH_BASE_MISSING": Record<never, never>;
   "KB_WORKSPACE_PATCH_EXPORT_FAILED": Record<never, never>;
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": Record<never, never>;
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": Record<never, never>;
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": Record<never, never>;
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": Record<never, never>;
   "QUEUE_FULL": { "maxQueueSize": string; "queueSize": string };
   "WORKER_CRASHED": Record<never, never>;
   "WORKER_START_FAILED": Record<never, never>;
@@ -3992,7 +4064,13 @@ export interface CatalogHintTemplateParameters {
   "KB_UPDATE_NO_SNAPSHOT": Record<never, never>;
   "KB_UPDATE_SECRET_REFUSED": Record<never, never>;
   "KB_UPDATE_VERIFY_FAILED": Record<never, never>;
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": Record<never, never>;
+  "KB_WORKSPACE_PATCH_BASE_MISSING": Record<never, never>;
   "KB_WORKSPACE_PATCH_EXPORT_FAILED": Record<never, never>;
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": Record<never, never>;
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": Record<never, never>;
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": Record<never, never>;
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": Record<never, never>;
   "QUEUE_FULL": Record<never, never>;
   "WORKER_CRASHED": Record<never, never>;
   "WORKER_START_FAILED": { "failureCode": string };
@@ -4295,7 +4373,13 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_UPDATE_NO_SNAPSHOT": Record<never, never>;
   "KB_UPDATE_SECRET_REFUSED": Record<never, never>;
   "KB_UPDATE_VERIFY_FAILED": Record<never, never>;
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": Record<never, never>;
+  "KB_WORKSPACE_PATCH_BASE_MISSING": Record<never, never>;
   "KB_WORKSPACE_PATCH_EXPORT_FAILED": Record<never, never>;
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": Record<never, never>;
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": Record<never, never>;
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": Record<never, never>;
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": Record<never, never>;
   "QUEUE_FULL": Record<never, never>;
   "WORKER_CRASHED": Record<never, never>;
   "WORKER_START_FAILED": Record<never, never>;

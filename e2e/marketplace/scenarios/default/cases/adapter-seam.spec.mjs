@@ -1,13 +1,13 @@
 import { test, expect } from '@playwright/test'
-import { setUserConfigValue, unsetUserConfigValue, resolveUserConfigFile, parseJsonc } from '../../../../../core/config/dist/index.js'
-import { loadCatalogAdapterEntries, resolvePlatformVersion, platform } from '../../../../../core/runtime/dist/index.js'
-import { openCatalog } from '../../../../../core/registry/dist/index.js'
-import { createErrorEnvelope } from '../../../../../core/platform/dist/index.js'
-import { MarketplaceService } from '../../../../../services/marketplace/core/dist/index.js'
-import { NpmPackageSource } from '../../../../../services/marketplace/npm/dist/index.js'
-import { LLMRouter } from '../../../../../core/llm-router/dist/index.js'
-import { ResourceBroker, InMemoryRateLimitBackend, createQueuedLLM } from '../../../../../core/resource-broker/dist/index.js'
-import { createExtensionStore } from '../../../../../core/extension-store/dist/index.js'
+import { setUserConfigValue, unsetUserConfigValue, resolveUserConfigFile, parseJsonc } from '@kb-labs/core-config'
+import { loadCatalogAdapterEntries, resolvePlatformVersion, platform } from '@kb-labs/core-runtime'
+import { openCatalog } from '@kb-labs/core-registry'
+import { createErrorEnvelope } from '@kb-labs/core-platform'
+import { MarketplaceService } from '@kb-labs/marketplace-core'
+import { NpmPackageSource } from '@kb-labs/marketplace-npm'
+import { LLMRouter } from '@kb-labs/llm-router'
+import { ResourceBroker, InMemoryRateLimitBackend, createQueuedLLM } from '@kb-labs/core-resource-broker'
+import { createExtensionStore } from '@kb-labs/core-extension-store'
 
 const { createHash } = process.getBuiltinModule('node:crypto')
 const { execFile } = process.getBuiltinModule('node:child_process')

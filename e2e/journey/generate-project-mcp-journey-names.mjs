@@ -1,11 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { buildServiceTools, mcpToolName } from '../dist/project-module.js';
-import { DEFAULT_PROJECT_MODULES } from '../../../project-runtime/app/dist/index.js';
-import { manifest as commit } from '../../../../plugins/commit/dist/manifest.js';
+import { buildServiceTools, mcpToolName } from '../../services/mcp/app/dist/project-module.js';
+import { DEFAULT_PROJECT_MODULES } from '../../services/project-runtime/app/dist/index.js';
+import { manifest as commit } from '../../plugins/commit/dist/manifest.js';
 
-const output = fileURLToPath(new URL('../../../../e2e/journey/generated/project_mcp_tool_names.json', import.meta.url));
-const caseFile = fileURLToPath(new URL('../../../../docs/qa/scenarios/S-045-project-mcp-tools.md', import.meta.url));
+const output = fileURLToPath(new URL('./generated/project_mcp_tool_names.json', import.meta.url));
+const caseFile = fileURLToPath(new URL('../../docs/qa/scenarios/S-045-project-mcp-tools.md', import.meta.url));
 const enabledManifests = DEFAULT_PROJECT_MODULES.map((module) => module.manifest);
 const serviceTools = buildServiceTools(enabledManifests);
 const generated = `${JSON.stringify({

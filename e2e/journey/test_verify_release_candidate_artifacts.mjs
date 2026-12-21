@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   verifyArtifactAPIRecords,
   buildS3531Evidence,
@@ -123,7 +124,8 @@ test('S-375.1 hosted evidence keeps both artifact identities and verified packag
 });
 
 test('S-375.1 hosted verifier precedes evidence upload and candidate delivery', () => {
-  const workflow = readFileSync(resolve('.github/workflows/release-build-candidate.yml'), 'utf8');
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const workflow = readFileSync(resolve(repoRoot, '.github/workflows/release-build-candidate.yml'), 'utf8');
   const verify = workflow.indexOf('name: Verify same-run candidate artifact API digests and contents');
   const evidenceUpload = workflow.indexOf('name: Upload S-375.1 hosted verification evidence');
   const canary = workflow.indexOf('name: Deliver canary');

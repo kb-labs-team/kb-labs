@@ -3,8 +3,11 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
+    "./scripts/marketplace-release-artifact.mjs": "./scripts/marketplace-release-artifact.mjs",
+    "./scripts/marketplace-release-manifest.mjs": "./scripts/marketplace-release-manifest.mjs",
     "./scripts/package-provenance.mjs": "./scripts/package-provenance.mjs",
-    "./scripts/platform-release-config.mjs": "./scripts/platform-release-config.mjs"
+    "./scripts/platform-release-config.mjs": "./scripts/platform-release-config.mjs",
+    "./scripts/release-flow-roots.mjs": "./scripts/release-flow-roots.mjs"
   },
   "description": "Standalone Go installer for the KB Labs platform",
   "private": true,
@@ -22,6 +25,7 @@
     "@kb-labs/host-app": "workspace:*",
     "@kb-labs/marketplace-app": "workspace:*",
     "@kb-labs/marketplace-npm": "workspace:*",
-    "@kb-labs/plugin-runtime": "workspace:*"
+    "@kb-labs/plugin-runtime": "workspace:*",
+    "@kb-labs/release": "workspace:*"
   }
 }

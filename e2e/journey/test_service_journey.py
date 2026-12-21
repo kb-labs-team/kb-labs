@@ -481,7 +481,7 @@ class ServiceJourneyTests(unittest.TestCase):
     def test_project_mcp_tool_name_artifact_matches_producer(self):
         root = Path(__file__).parents[2]
         result = subprocess.run(
-            ["node", str(root / "services/mcp/app/scripts/generate-project-mcp-journey-names.mjs"), "--check"],
+            ["node", str(root / "e2e/journey/generate-project-mcp-journey-names.mjs"), "--check"],
             cwd=root, capture_output=True, text=True, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)

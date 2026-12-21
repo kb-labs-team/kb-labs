@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import semver from 'semver';
 import { clearJourneyMarketplaceStages, formatMarketplaceCandidateVersion, prepareJourneyMarketplaceReleaseStage, prepareMarketplaceReleaseStage, rewriteMarketplaceCandidateManifest } from './marketplace-release-stage.mjs';
-import { readMarketplaceReleaseManifest } from '../../tools/kb-create/scripts/marketplace-release-manifest.mjs';
+import { readMarketplaceReleaseManifest } from 'kb-create/scripts/marketplace-release-manifest.mjs';
 
 const config = {
   marketplacePackages: ['@kb-labs/adapters-test'],

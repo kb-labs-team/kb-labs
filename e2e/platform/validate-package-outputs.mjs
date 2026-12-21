@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node
 import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { releaseFlowRoots } from '../../tools/kb-create/scripts/release-flow-roots.mjs';
+import { releaseFlowRoots } from 'kb-create/scripts/release-flow-roots.mjs';
 
 export function buildCommand(packageName) {
   return `corepack pnpm -r --filter "${packageName}..." --workspace-concurrency=2 build`;
