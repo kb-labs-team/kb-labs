@@ -255,7 +255,7 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.ok(standardsPrereqIndex >= 0 && standardsPrereqIndex < standardsRunIndex, 'prerequisite build runs before workspace standards checks');
   assert.equal(
     standards.steps[standardsPrereqIndex].run,
-    './tools/kb-devkit/kb-devkit run build --packages @kb-labs/core-platform,@kb-labs/core-discovery,@kb-labs/core-workspace,@kb-labs/plugin-contracts,@kb-labs/studio-plugin-tools,@kb-labs/shared-http',
+    './tools/kb-devkit/kb-devkit run build --packages @kb-labs/core-platform,@kb-labs/core-discovery,@kb-labs/core-workspace,@kb-labs/core-project-registry,@kb-labs/core-runtime,@kb-labs/plugin-contracts,@kb-labs/studio-plugin-tools,@kb-labs/shared-http,@kb-labs/adapters-fs',
   );
   assert.equal(
     standards.steps[standardsRunIndex].run,
