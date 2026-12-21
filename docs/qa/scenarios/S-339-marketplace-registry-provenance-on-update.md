@@ -4,7 +4,7 @@ title: Marketplace — preserve Registry trust when updating a plugin
 persona: platform-owner
 area: marketplace
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [api]

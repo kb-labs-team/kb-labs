@@ -4,7 +4,7 @@ title: CLI — preserve large JSON results through stdout backpressure
 persona: developer
 area: qa
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

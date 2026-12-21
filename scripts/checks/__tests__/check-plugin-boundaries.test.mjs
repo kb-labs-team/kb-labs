@@ -34,6 +34,7 @@ async function fixture(t) {
 
 const has = (issues, fragment) => issues.some(({ message }) => message.includes(fragment));
 
+// case: S-264.4
 test('plugin graph and SDK-only boundaries accept the canonical root package', async (t) => {
   const f = await fixture(t);
   assert.deepEqual(await collect(f.root, f.packages), []);
@@ -46,6 +47,7 @@ test('workspace registry packages without npm manifests are outside npm boundary
   assert.deepEqual(await collect(f.root, f.packages), []);
 });
 
+// case: S-264.4
 test('one-package rail rejects and then clears a nested workspace package', async (t) => {
   const f = await fixture(t);
   const nested = path.join(f.plugin, 'core');
@@ -58,6 +60,7 @@ test('one-package rail rejects and then clears a nested workspace package', asyn
   assert.deepEqual(await collect(f.root, f.packages), []);
 });
 
+// case: S-264.4
 test('plugin runtime rail rejects a platform package dependency and clears it', async (t) => {
   const f = await fixture(t);
   const file = path.join(f.plugin, 'package.json');
@@ -70,6 +73,7 @@ test('plugin runtime rail rejects a platform package dependency and clears it', 
   assert.deepEqual(await collect(f.root, f.packages), []);
 });
 
+// case: S-264.4
 test('plugin runtime rail rejects a platform package peer dependency and clears it', async (t) => {
   const f = await fixture(t);
   const file = path.join(f.plugin, 'package.json');
@@ -83,6 +87,7 @@ test('plugin runtime rail rejects a platform package peer dependency and clears 
   assert.deepEqual(await collect(f.root, f.packages), []);
 });
 
+// case: S-264.4
 test('platform graph rail rejects plugin package edges and clears them', async (t) => {
   const f = await fixture(t);
   const file = path.join(f.platform, 'package.json');
@@ -92,6 +97,7 @@ test('platform graph rail rejects plugin package edges and clears them', async (
   assert.deepEqual(await collect(f.root, f.packages), []);
 });
 
+// case: S-264.4
 test('source import rail rejects platform and plugin imports outside the SDK', async (t) => {
   const f = await fixture(t);
   const pluginSource = path.join(f.plugin, 'src/index.ts');

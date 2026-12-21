@@ -4,7 +4,7 @@ title: Studio Marketplace — find and install Commit in one project
 persona: solo-developer
 area: marketplace
 priority: P0
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [studio, api]

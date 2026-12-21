@@ -4,7 +4,7 @@ title: Studio — change a supported platform setting
 persona: team-admin
 area: studio
 priority: P1
-status: planned
+status: active
 release: false
 modes: [secured]
 surfaces: [studio, api]

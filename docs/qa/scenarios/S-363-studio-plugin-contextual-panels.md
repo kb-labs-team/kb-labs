@@ -4,7 +4,7 @@ title: Studio — Navigate plugin pages in the contextual panel
 persona: solo-developer
 area: studio
 priority: P1
-status: planned
+status: active
 release: true
 modes: [local, secured]
 surfaces: [studio]

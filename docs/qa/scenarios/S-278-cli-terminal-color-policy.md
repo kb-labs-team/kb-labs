@@ -4,7 +4,7 @@ title: CLI terminal color follows terminal capability and overrides
 persona: developer
 area: cli
 priority: P2
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

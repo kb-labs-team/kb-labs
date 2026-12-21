@@ -4,7 +4,7 @@ title: Monitor VPS hosts, containers, S3 backups, and endpoints via @kb-labs/ops
 persona: solo-developer
 area: plugins
 priority: P2
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli, api, studio, agent]

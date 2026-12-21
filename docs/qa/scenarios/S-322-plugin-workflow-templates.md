@@ -4,7 +4,7 @@ title: Workflow — discover installed plugin templates
 persona: solo-developer
 area: workflows
 priority: P1
-status: planned
+status: active
 release: true
 modes: [local, secured]
 surfaces: [api]

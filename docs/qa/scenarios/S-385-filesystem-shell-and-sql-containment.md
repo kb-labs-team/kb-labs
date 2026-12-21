@@ -4,7 +4,7 @@ title: Filesystem, symlink, shell argument, Docker bind-mount, and SQL identifie
 persona: security-engineer
 area: security
 priority: P0
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [cli, api]

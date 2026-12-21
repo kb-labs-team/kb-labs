@@ -4,7 +4,7 @@ title: Markdown plan draft PRs skip unrelated preparation
 persona: maintainer
 area: quality
 priority: P2
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [cli]

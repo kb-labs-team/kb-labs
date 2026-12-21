@@ -4,7 +4,7 @@ title: Agent quality report works in isolated execution modes
 persona: solo-developer
 area: agents
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

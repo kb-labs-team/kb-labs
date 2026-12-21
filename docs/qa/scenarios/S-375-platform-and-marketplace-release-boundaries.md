@@ -4,7 +4,7 @@ title: Platform and Marketplace releases stay separate
 persona: platform-release-engineer
 area: release
 priority: P0
-status: planned
+status: active
 release: true
 modes: [local]
 surfaces: [cli]

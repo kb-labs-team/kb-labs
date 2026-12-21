@@ -4,7 +4,7 @@ title: Security — project REST routing does not grant internal adapter access
 persona: team-member
 area: gateway
 priority: P0
-status: planned
+status: active
 release: false
 modes: [secured]
 surfaces: [api]

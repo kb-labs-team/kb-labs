@@ -4,10 +4,11 @@ title: Secured Studio — authenticate before empty-registry project onboarding
 persona: solo-developer
 area: studio
 priority: P1
-status: active
+status: historical
 release: false
 modes: [secured]
 surfaces: [studio]
+superseded_by: S-336
 ---
 
 ## Goal

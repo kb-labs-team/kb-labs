@@ -4,7 +4,7 @@ title: Agents — Observe work through project Activity
 persona: solo-developer
 area: agents
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli, studio, api]

@@ -4,7 +4,7 @@ title: Platform — report an unhealthy host with its catalogued module
 persona: solo-developer
 area: platform-core
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

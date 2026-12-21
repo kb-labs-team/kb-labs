@@ -4,7 +4,7 @@ title: Linux StateDaemon keeps one durable journal writer
 persona: platform-team
 area: platform
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

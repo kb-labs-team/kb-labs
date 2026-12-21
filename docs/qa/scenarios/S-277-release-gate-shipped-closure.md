@@ -4,7 +4,7 @@ title: Release verification gates every package except internal tools
 persona: release engineer
 area: quality
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

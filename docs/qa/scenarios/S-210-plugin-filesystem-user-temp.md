@@ -4,7 +4,7 @@ title: Plugin filesystem access works in a user's temporary project directory
 persona: plugin-author
 area: plugins
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local, secured]
 surfaces: [cli]

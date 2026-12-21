@@ -4,7 +4,7 @@ title: CLI — resolve installed plugins’ SDK peers without shell setup
 persona: solo-developer
 area: platform
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

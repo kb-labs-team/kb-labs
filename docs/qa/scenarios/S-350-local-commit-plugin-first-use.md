@@ -4,7 +4,7 @@ title: Commit plugin — install, preview a commit, and remove it locally
 persona: solo-developer
 area: plugins
 priority: P0
-status: planned
+status: active
 release: true
 modes: [local]
 surfaces: [cli]

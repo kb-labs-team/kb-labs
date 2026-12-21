@@ -4,7 +4,7 @@ title: UIBox catalog exposes shared padding tokens
 persona: solo-developer
 area: studio
 priority: P2
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [studio]

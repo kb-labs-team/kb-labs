@@ -4,7 +4,7 @@ title: Marketplace — use platform package manager config for plugin dependenci
 persona: solo-developer
 area: marketplace
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]

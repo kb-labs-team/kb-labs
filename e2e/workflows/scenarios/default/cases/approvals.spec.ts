@@ -15,7 +15,7 @@ async function pollRunStatus(
   return body.data?.run?.status ?? body.data?.status ?? body.status;
 }
 
-test('WA-01: approval run pauses at waiting_approval, approve resumes to success', async ({ request }) => {
+test('WA-01: approval run pauses at waiting_approval, approve resumes to success @S-145.1 @S-145.2', async ({ request }) => {
   test.setTimeout(60_000);
 
   const runId = await startWorkflowRun(request, 'e2e-approval');
@@ -50,7 +50,7 @@ test('WA-01: approval run pauses at waiting_approval, approve resumes to success
     .toMatch(/success|completed|failed/);
 });
 
-test('WA-02: approval run pauses, reject transitions run to failed/completed', async ({ request }) => {
+test('WA-02: approval run pauses, reject transitions run to failed/completed @S-145.3', async ({ request }) => {
   test.setTimeout(60_000);
 
   const runId = await startWorkflowRun(request, 'e2e-approval');
@@ -100,7 +100,7 @@ test('WA-05: resolve approval for unknown run returns 404', async ({ request }) 
   expect(res.status()).toBe(404);
 });
 
-test('WA-06: resolve approval with invalid action returns 400', async ({ request }) => {
+test('WA-06: resolve approval with invalid action returns 400 @S-145.5', async ({ request }) => {
   // Start a run just to get a valid runId (action validation should fire before run lookup)
   const runId = await startWorkflowRun(request, 'e2e-hello');
 
@@ -111,7 +111,7 @@ test('WA-06: resolve approval with invalid action returns 400', async ({ request
   expect([400, 404, 409]).toContain(res.status());
 });
 
-test('WA-07: resolve already-resolved approval returns 409', async ({ request }) => {
+test('WA-07: resolve already-resolved approval returns 409 @S-145.4', async ({ request }) => {
   test.setTimeout(60_000);
 
   const runId = await startWorkflowRun(request, 'e2e-approval');

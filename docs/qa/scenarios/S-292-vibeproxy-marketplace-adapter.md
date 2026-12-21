@@ -4,7 +4,7 @@ title: Install an adapter into the platform from the marketplace
 persona: solo-developer
 area: platform-core
 priority: P1
-status: planned
+status: active
 release: true
 modes: [local]
 surfaces: [cli, agent]

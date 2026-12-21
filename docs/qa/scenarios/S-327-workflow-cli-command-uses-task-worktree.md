@@ -4,7 +4,7 @@ title: Workflow plugin CLI steps use the selected workspace
 persona: solo-developer
 area: workflows
 priority: P1
-status: planned
+status: active
 release: false
 modes: [local]
 surfaces: [cli]
