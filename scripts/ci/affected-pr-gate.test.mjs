@@ -8,6 +8,8 @@ const baseInput = () => ({
   actualSha: sha,
   expectedBaseSha: 'b'.repeat(40),
   actualBaseSha: 'b'.repeat(40),
+  eventName: 'pull_request',
+  docsOnly: false,
   fullCi: false,
   fullExecution: false,
   qaCasesChanged: false,
@@ -18,8 +20,11 @@ const baseInput = () => ({
   selectedLauncherContracts: false,
   launcherChanged: false,
   releasePreflightRequired: false,
+  perimeterAutoE2e: false,
+  perimeterGeneric: [],
+  perimeterHasAuth: false,
   results: {
-    preflight: 'success', buildTools: 'success', lint: 'success', releasePreflight: 'skipped', build: 'skipped', checks: 'skipped', tests: 'skipped',
+    preflight: 'success', buildTools: 'success', workspaceStandards: 'success', lint: 'success', releasePreflight: 'skipped', build: 'skipped', checks: 'skipped', tests: 'skipped',
     internalTests: 'success', plan: 'success', testPlan: 'skipped', cliQa: 'skipped', qaCaseValidation: 'skipped', e2ePrepare: 'skipped', e2eDocker: 'skipped',
     e2eAuth: 'skipped', e2eOauth: 'skipped', launcherContracts: 'skipped', launcherE2e: 'skipped',
   },
@@ -219,7 +224,7 @@ test('affected lint is required in both fast PR and full merge-group gates, and 
   full.results.build = 'success';
   full.results.checks = 'success';
   full.results.tests = 'success';
-  assert.match(evaluateAffectedPrGate(full), /Full affected checks \(build, complete lint, type-check, unit\/CLI, and CLI build\/QA validation\)/);
+  assert.match(evaluateAffectedPrGate(full), /Full affected checks \(build, complete lint, type-check, unit\/CLI, and CLI build\/QA validation; fast no-build workspace standards\)/);
 });
 
 test('merge-group gate requires full affected build, checks, and tests', () => {
@@ -270,4 +275,74 @@ test('PR affected gate rejects missing and malformed selector outputs', () => {
   const malformed = baseInput();
   malformed.selectedDocker = 'gateway';
   assert.throws(() => evaluateAffectedPrGate(malformed), /Docker suite output is missing or malformed/);
+  const malformedPerimeter = baseInput();
+  malformedPerimeter.perimeterGeneric = 'gateway';
+  assert.throws(() => evaluateAffectedPrGate(malformedPerimeter), /perimeter generic suite output is missing or malformed/);
+  const missingEvent = baseInput();
+  delete missingEvent.eventName;
+  assert.throws(() => evaluateAffectedPrGate(missingEvent), /eventName is missing/);
+});
+
+// case: S-262.22
+test('workspace standards are required on PR and merge_group except draft-only diffs', () => {
+  const missingStandards = baseInput();
+  missingStandards.results.workspaceStandards = 'skipped';
+  assert.throws(() => evaluateAffectedPrGate(missingStandards), /workspaceStandards is skipped, expected success/);
+
+  const failedStandards = baseInput();
+  failedStandards.results.workspaceStandards = 'failure';
+  assert.throws(() => evaluateAffectedPrGate(failedStandards), /workspaceStandards is failure, expected success/);
+
+  const draftOnly = baseInput();
+  draftOnly.docsOnly = true;
+  draftOnly.results.workspaceStandards = 'skipped';
+  assert.match(evaluateAffectedPrGate(draftOnly), /workspace standards skipped for draft-only diff/);
+
+  const invalidDraftFull = baseInput();
+  invalidDraftFull.eventName = 'merge_group';
+  invalidDraftFull.docsOnly = true;
+  invalidDraftFull.fullExecution = true;
+  assert.throws(() => evaluateAffectedPrGate(invalidDraftFull), /docs-only draft route cannot bypass full execution/);
+});
+
+// case: S-262.23
+test('perimeter PRs require targeted Docker/auth E2E without full-ci while merge_group defers them', () => {
+  const perimeter = baseInput();
+  perimeter.perimeterAutoE2e = true;
+  perimeter.perimeterGeneric = ['gateway', 'services'];
+  perimeter.perimeterHasAuth = true;
+  assert.throws(() => evaluateAffectedPrGate(perimeter), /E2E preparation is skipped/);
+
+  perimeter.results.e2ePrepare = 'success';
+  assert.throws(() => evaluateAffectedPrGate(perimeter), /Docker E2E is skipped/);
+
+  perimeter.results.e2eDocker = 'success';
+  assert.throws(() => evaluateAffectedPrGate(perimeter), /Auth E2E is skipped/);
+
+  perimeter.results.e2eAuth = 'success';
+  const summary = evaluateAffectedPrGate(perimeter);
+  assert.match(summary, /Perimeter auto-E2E: enabled \(docker=\["gateway","services"\], auth=true\)/);
+
+  const authOnly = baseInput();
+  authOnly.perimeterAutoE2e = true;
+  authOnly.perimeterGeneric = [];
+  authOnly.perimeterHasAuth = true;
+  authOnly.results.e2ePrepare = 'success';
+  authOnly.results.e2eDocker = 'skipped';
+  authOnly.results.e2eAuth = 'success';
+  assert.doesNotThrow(() => evaluateAffectedPrGate(authOnly));
+
+  const mergeGroup = baseInput();
+  mergeGroup.eventName = 'merge_group';
+  mergeGroup.fullExecution = true;
+  mergeGroup.perimeterAutoE2e = true;
+  mergeGroup.perimeterGeneric = ['gateway', 'services'];
+  mergeGroup.perimeterHasAuth = true;
+  mergeGroup.results.lint = 'skipped';
+  mergeGroup.results.build = 'success';
+  mergeGroup.results.checks = 'success';
+  mergeGroup.results.tests = 'success';
+  mergeGroup.results.testPlan = 'success';
+  mergeGroup.results.cliQa = 'success';
+  assert.match(evaluateAffectedPrGate(mergeGroup), /Perimeter auto-E2E: not triggered/);
 });

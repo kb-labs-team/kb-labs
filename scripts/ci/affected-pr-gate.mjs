@@ -24,7 +24,20 @@ export function evaluateAffectedPrGate(input) {
   }
   if (typeof input.fullExecution !== 'boolean') throw new Error('fullExecution is missing or malformed');
   if (typeof input.qaCasesChanged !== 'boolean') throw new Error('qaCasesChanged is missing or malformed');
+  if (typeof input.docsOnly !== 'boolean') throw new Error('docsOnly is missing or malformed');
+  if (input.eventName !== 'pull_request' && input.eventName !== 'merge_group') {
+    throw new Error(`eventName is ${input.eventName || 'missing'}, expected pull_request or merge_group`);
+  }
   if (input.fullCi && !input.fullExecution) throw new Error('full-ci requires the full affected build and test gate');
+  if (input.docsOnly && (input.fullExecution || input.fullCi)) {
+    throw new Error('docs-only draft route cannot bypass full execution or full-ci');
+  }
+  const workspaceStandardsResult = input.results?.workspaceStandards;
+  if (input.docsOnly) {
+    requireSelectedResult('workspace standards', workspaceStandardsResult, false);
+  } else if (workspaceStandardsResult !== 'success') {
+    throw new Error(`required result workspaceStandards is ${workspaceStandardsResult || 'missing'}, expected success`);
+  }
   const expectedTestPlan = input.fullExecution ? 'success' : 'skipped';
   if (input.results?.testPlan !== expectedTestPlan) {
     throw new Error(`affected test plan result is ${input.results?.testPlan || 'missing'}, expected ${expectedTestPlan}`);
@@ -51,12 +64,16 @@ export function evaluateAffectedPrGate(input) {
   if (!Array.isArray(input.selectedDocker) || input.selectedDocker.some((suite) => typeof suite !== 'string' || !/^[a-z][a-z0-9-]*$/.test(suite))) {
     throw new Error('selected Docker suite output is missing or malformed');
   }
+  if (!Array.isArray(input.perimeterGeneric) || input.perimeterGeneric.some((suite) => typeof suite !== 'string' || !/^[a-z][a-z0-9-]*$/.test(suite))) {
+    throw new Error('perimeter generic suite output is missing or malformed');
+  }
   if (typeof input.fullCi !== 'boolean') throw new Error('fullCi is missing or malformed');
-  for (const name of ['selectedAuth', 'selectedOauth', 'selectedLauncher', 'selectedLauncherContracts', 'launcherChanged', 'qaCasesChanged', 'releasePreflightRequired']) {
+  for (const name of ['selectedAuth', 'selectedOauth', 'selectedLauncher', 'selectedLauncherContracts', 'launcherChanged', 'qaCasesChanged', 'releasePreflightRequired', 'perimeterAutoE2e', 'perimeterHasAuth']) {
     if (typeof input[name] !== 'boolean') throw new Error(`selector output ${name} is missing or malformed`);
   }
 
   const { results } = input;
+  const perimeterE2eActive = input.eventName === 'pull_request' && !input.fullCi && input.perimeterAutoE2e;
   if (input.fullCi) {
     const e2eSelected = input.selectedDocker.length > 0 || input.selectedAuth || input.selectedOauth;
     requireSelectedResult('E2E preparation', results.e2ePrepare, e2eSelected);
@@ -64,6 +81,14 @@ export function evaluateAffectedPrGate(input) {
     requireSelectedResult('Auth E2E', results.e2eAuth, input.selectedAuth);
     requireSelectedResult('OAuth E2E', results.e2eOauth, input.selectedOauth);
     requireSelectedResult('release build preflight', results.releasePreflight, input.releasePreflightRequired);
+  } else if (perimeterE2eActive) {
+    const e2eSelected = input.perimeterGeneric.length > 0 || input.perimeterHasAuth;
+    requireSelectedResult('E2E preparation', results.e2ePrepare, e2eSelected);
+    requireSelectedResult('Docker E2E', results.e2eDocker, input.perimeterGeneric.length > 0);
+    requireSelectedResult('Auth E2E', results.e2eAuth, input.perimeterHasAuth);
+    requireSelectedResult('OAuth E2E', results.e2eOauth, false);
+    requireSelectedResult('release build preflight', results.releasePreflight, false);
+    requireSelectedResult('launcher E2E', results.launcherE2e, false);
   } else {
     for (const [label, result] of [
       ['E2E preparation', results.e2ePrepare],
@@ -79,9 +104,12 @@ export function evaluateAffectedPrGate(input) {
   requireSelectedResult('launcher contracts', results.launcherContracts, launcherContractsSelected);
   if (input.fullCi) requireSelectedResult('launcher E2E', results.launcherE2e, input.launcherChanged || input.selectedLauncher);
 
+  const standardsNote = input.docsOnly
+    ? 'workspace standards skipped for draft-only diff'
+    : 'fast no-build workspace standards';
   const scope = input.fullExecution
-    ? `Full affected checks (build, complete lint, type-check, unit/CLI, and CLI build/QA validation)${input.fullCi ? ', plus selected E2E/release checks' : '; selected E2E/release checks remain deferred'}`
-    : `Fast PR checks (affected lint except exported-parameter rule pending cross-package declarations, dependency policy, Go control-plane tests, selector and SHA); full lint, affected build/type-check/unit/CLI and selected E2E/release checks are deferred${input.qaCasesChanged ? '; the lightweight QA case/claims validator runs for changed product cases' : ''}`;
+    ? `Full affected checks (build, complete lint, type-check, unit/CLI, and CLI build/QA validation; ${standardsNote})${input.fullCi ? ', plus selected E2E/release checks' : '; selected E2E/release checks remain deferred'}`
+    : `Fast PR checks (affected lint except exported-parameter rule pending cross-package declarations, ${standardsNote}, dependency policy, Go control-plane tests, selector and SHA); full lint, affected build/type-check/unit/CLI and non-perimeter E2E/release checks are deferred${perimeterE2eActive ? '; perimeter auto-E2E runs targeted Docker/auth suites' : ''}${input.qaCasesChanged ? '; the lightweight QA case/claims validator runs for changed product cases' : ''}`;
   return [
     `Tested merge SHA: ${actualSha}`,
     `Tested base SHA: ${actualBaseSha}`,
@@ -90,7 +118,8 @@ export function evaluateAffectedPrGate(input) {
     `Selected auth: ${input.selectedAuth}`,
     `Selected OAuth: ${input.selectedOauth}`,
     `Selected launcher: ${input.selectedLauncher || input.launcherChanged}`,
-    `Heavy PR validation: ${input.fullCi ? 'enabled' : 'deferred to nightly/release (use full-ci to opt in)'}`,
+    `Perimeter auto-E2E: ${perimeterE2eActive ? `enabled (docker=${JSON.stringify(input.perimeterGeneric)}, auth=${input.perimeterHasAuth})` : 'not triggered'}`,
+    `Heavy PR validation: ${input.fullCi ? 'enabled' : perimeterE2eActive ? 'perimeter E2E only (use full-ci for full suite)' : 'deferred to nightly/release (use full-ci to opt in)'}`,
     `Affected PR gate passed for ${actualSha}.`,
   ].join('\n');
 }
@@ -107,10 +136,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   try {
     const { sha: actualSha, base: actualBaseSha } = readAffectedSource();
     const selectedDocker = JSON.parse(process.env.SELECTED_DOCKER ?? 'null');
+    const perimeterGeneric = JSON.parse(process.env.PERIMETER_GENERIC ?? 'null');
     const flag = (name) => process.env[name] === 'true' ? true : process.env[name] === 'false' ? false : null;
     const summary = evaluateAffectedPrGate({
       expectedSha: process.env.EXPECTED_SHA,
       expectedBaseSha: process.env.EXPECTED_BASE_SHA,
+      eventName: process.env.EVENT_NAME,
+      docsOnly: flag('DOCS_ONLY'),
       fullCi: flag('FULL_CI'),
       fullExecution: flag('FULL_EXECUTION'),
       actualSha,
@@ -123,9 +155,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       launcherChanged: flag('LAUNCHER_CHANGED'),
       qaCasesChanged: flag('QA_CASES_CHANGED'),
       releasePreflightRequired: flag('RELEASE_PREFLIGHT_REQUIRED'),
+      perimeterAutoE2e: flag('PERIMETER_AUTO_E2E'),
+      perimeterGeneric,
+      perimeterHasAuth: flag('PERIMETER_HAS_AUTH'),
       results: {
         preflight: process.env.PREFLIGHT_RESULT,
         buildTools: process.env.BUILD_TOOLS_RESULT,
+        workspaceStandards: process.env.WORKSPACE_STANDARDS_RESULT,
         lint: process.env.LINT_RESULT,
         releasePreflight: process.env.RELEASE_PREFLIGHT_RESULT,
         build: process.env.BUILD_RESULT,

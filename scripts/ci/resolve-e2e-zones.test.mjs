@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { buildPlan, matchesGlob, parseNameStatus } from './resolve-e2e-zones.mjs';
+import { buildPlan, markdown, matchesGlob, parseNameStatus, resolvePerimeterE2E } from './resolve-e2e-zones.mjs';
 
 const zones = [
   { zone: 'mind', watch: ['plugins/mind/**', 'e2e/mind/**'], suites: ['e2e-mind'] },
@@ -64,4 +64,71 @@ test('legacy-only changes leave active suites out of the plan', () => {
   const activePlan = buildPlan(parseNameStatus(active), activeZones);
   assert.deepEqual(activePlan.selected.map(({ zone }) => zone), ['mind', 'launcher', 'auth']);
   assert.deepEqual(buildPlan(parseNameStatus(`${legacy}\n${active}`), activeZones).selected, activePlan.selected);
+});
+
+// case: S-262.23
+test('resolvePerimeterE2E escalates shared runtime/security prefixes to gateway, services, and auth', () => {
+  for (const file of [
+    'services/host/src/index.ts',
+    'services/gateway/src/server.ts',
+    'services/state/src/store.ts',
+    'services/marketplace/core/src/install.ts',
+    'core/plugin-execution/src/runtime.ts',
+  ]) {
+    assert.deepEqual(resolvePerimeterE2E([{ status: 'M', path: file, paths: [file] }]), {
+      perimeter_auto_e2e: true,
+      perimeter_generic: ['gateway', 'services'],
+      perimeter_has_auth: true,
+    }, `${file} must auto-run the perimeter trio`);
+  }
+});
+
+// case: S-262.23
+test('resolvePerimeterE2E maps suite-specific perimeter paths and unions renames cleanly', () => {
+  assert.deepEqual(resolvePerimeterE2E([{ status: 'M', path: 'e2e/auth/specs/login.spec.ts', paths: ['e2e/auth/specs/login.spec.ts'] }]), {
+    perimeter_auto_e2e: true,
+    perimeter_generic: [],
+    perimeter_has_auth: true,
+  });
+  assert.deepEqual(resolvePerimeterE2E([{ status: 'M', path: 'e2e/gateway/specs/proxy.spec.ts', paths: ['e2e/gateway/specs/proxy.spec.ts'] }]), {
+    perimeter_auto_e2e: true,
+    perimeter_generic: ['gateway'],
+    perimeter_has_auth: false,
+  });
+  assert.deepEqual(resolvePerimeterE2E([{ status: 'M', path: 'e2e/services/specs/health.spec.ts', paths: ['e2e/services/specs/health.spec.ts'] }]), {
+    perimeter_auto_e2e: true,
+    perimeter_generic: ['services'],
+    perimeter_has_auth: false,
+  });
+  assert.deepEqual(resolvePerimeterE2E([{
+    status: 'R100',
+    oldPath: 'e2e/services/specs/old.spec.ts',
+    newPath: 'e2e/auth/specs/new.spec.ts',
+    paths: ['e2e/services/specs/old.spec.ts', 'e2e/auth/specs/new.spec.ts'],
+  }]), {
+    perimeter_auto_e2e: true,
+    perimeter_generic: ['services'],
+    perimeter_has_auth: true,
+  });
+  assert.deepEqual(resolvePerimeterE2E([{ status: 'M', path: 'plugins/mind/src/index.ts', paths: ['plugins/mind/src/index.ts'] }]), {
+    perimeter_auto_e2e: false,
+    perimeter_generic: [],
+    perimeter_has_auth: false,
+  });
+  assert.deepEqual(resolvePerimeterE2E([{ status: 'M', path: 'services/marketplace/ui/src/App.tsx', paths: ['services/marketplace/ui/src/App.tsx'] }]), {
+    perimeter_auto_e2e: false,
+    perimeter_generic: [],
+    perimeter_has_auth: false,
+  });
+});
+
+// case: S-262.23
+test('buildPlan embeds perimeter escalation and markdown renders it', () => {
+  const plan = buildPlan(parseNameStatus('M\tservices/host/src/auth.ts\n'), zones);
+  assert.deepEqual(plan.perimeter, {
+    perimeter_auto_e2e: true,
+    perimeter_generic: ['gateway', 'services'],
+    perimeter_has_auth: true,
+  });
+  assert.match(markdown(plan, 'origin/master...HEAD'), /### Automatic perimeter E2E \(PR without `full-ci`\)/);
 });
