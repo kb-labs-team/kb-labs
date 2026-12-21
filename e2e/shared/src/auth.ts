@@ -75,6 +75,52 @@ export async function issueToken(
   return unwrapGatewaySuccess<AuthTokens>(await res.json())
 }
 
+export interface HostEnrollment {
+  token: string
+  namespaceId: string
+  expiresAt: number
+}
+
+/**
+ * Login as bootstrap admin via CLI Bearer flow (POST /auth/login/cli).
+ * Returns a human admin access token carrying full tenant-admin permissions
+ * (including PLATFORM_SETTINGS_READ, PLATFORM_SETTINGS_WRITE, PLUGINS_READ,
+ * and PLUGINS_WRITE) with no cookies and no CSRF requirement.
+ */
+export async function getAdminAccessToken(request: APIRequestContext): Promise<string> {
+  const res = await request.post(`${GATEWAY}/auth/login/cli`, {
+    data: { email: E2E_ADMIN_EMAIL, password: E2E_ADMIN_PASSWORD, tenantId: E2E_ADMIN_TENANT },
+  })
+  if (!res.ok()) {
+    throw new Error(`admin CLI login failed: ${res.status()} ${await res.text()}`)
+  }
+  const { accessToken } = unwrapGatewaySuccess<AuthTokens>(await res.json())
+  if (!accessToken) {
+    throw new Error('admin CLI login returned no accessToken')
+  }
+  return accessToken
+}
+
+/**
+ * Issue a single-use host enrollment token (`kbl_enroll_*`) via
+ * POST /hosts/enrollments as the bootstrap admin, scoped to `namespaceId`
+ * (or the admin's tenant namespace when omitted).
+ */
+export async function createHostEnrollmentToken(
+  request: APIRequestContext,
+  options?: { namespaceId?: string; adminToken?: string },
+): Promise<HostEnrollment> {
+  const adminToken = options?.adminToken ?? await getAdminAccessToken(request)
+  const res = await request.post(`${GATEWAY}/hosts/enrollments`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+    data: options?.namespaceId ? { namespaceId: options.namespaceId } : {},
+  })
+  if (!res.ok()) {
+    throw new Error(`host enrollment failed: ${res.status()} ${await res.text()}`)
+  }
+  return unwrapGatewaySuccess<HostEnrollment>(await res.json())
+}
+
 /** Register agent and immediately issue a token. Returns the access token string. */
 export async function getAccessToken(request: APIRequestContext): Promise<string> {
   const creds = await registerAgent(request)

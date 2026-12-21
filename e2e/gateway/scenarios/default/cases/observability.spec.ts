@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { GATEWAY } from '@kb-labs/e2e-shared/urls.js'
-import { getAccessToken } from '@kb-labs/e2e-shared/auth.js'
+import { getAccessToken, getAdminAccessToken } from '@kb-labs/e2e-shared/auth.js'
 
 test('GW-OB-01: GET /ready returns 200 or 503, not a crash', async ({ request }) => {
   const res = await request.get(`${GATEWAY}/ready`)
@@ -8,9 +8,13 @@ test('GW-OB-01: GET /ready returns 200 or 503, not a crash', async ({ request })
 })
 
 test('GW-OB-02: GET /metrics returns Prometheus text format', async ({ request }) => {
-  const token = await getAccessToken(request)
+  // Hardened contract (S-381.4): /metrics requires PLATFORM_SETTINGS_READ.
+  const unauthRes = await request.get(`${GATEWAY}/metrics`)
+  expect([401, 403]).toContain(unauthRes.status())
+
+  const adminToken = await getAdminAccessToken(request)
   const res = await request.get(`${GATEWAY}/metrics`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${adminToken}` },
   })
   expect(res.status()).toBe(200)
   const text = await res.text()

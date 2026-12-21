@@ -10,13 +10,14 @@
  *   2. Restart gateway
  *   3. WEBHOOK_ECHO_PLUGIN_INSTALLED=1 pnpm e2e --grep "WH-"
  *
- * Machine-token auth: registerAgent('e2e-webhook-test', 'e2e') → Bearer JWT.
- * All admin calls use Bearer JWT; delivery routes use plugin-specific secret.
+ * Admin-token auth: getAdminAccessToken() (POST /auth/login/cli) → Bearer JWT
+ * carrying PLUGINS_READ / PLUGINS_WRITE permissions.
+ * Delivery routes use plugin-specific secret.
  */
 
 import { test, expect } from '@playwright/test'
 import { GATEWAY } from '@kb-labs/e2e-shared/urls.js'
-import { getAccessToken, registerAgent, issueToken, unwrapGatewaySuccess } from '@kb-labs/e2e-shared/auth.js'
+import { getAdminAccessToken, unwrapGatewaySuccess } from '@kb-labs/e2e-shared/auth.js'
 
 // Whether the echo fixture plugin is installed in this environment.
 const ECHO_INSTALLED = !!process.env['WEBHOOK_ECHO_PLUGIN_INSTALLED']
@@ -43,7 +44,7 @@ test('WH-ADMIN-03: DELETE /api/v1/webhooks/x/y without auth → 401', async ({ r
 })
 
 test('WH-ADMIN-04: GET /api/v1/webhooks with valid token → 200 with webhooks array', async ({ request }) => {
-  const token = await getAccessToken(request)
+  const token = await getAdminAccessToken(request)
   const res = await request.get(`${GATEWAY}/api/v1/webhooks`, {
     headers: { Authorization: `Bearer ${token}` },
   })
@@ -54,7 +55,7 @@ test('WH-ADMIN-04: GET /api/v1/webhooks with valid token → 200 with webhooks a
 })
 
 test('WH-ADMIN-05: provision unknown plugin → 404', async ({ request }) => {
-  const token = await getAccessToken(request)
+  const token = await getAdminAccessToken(request)
   const res = await request.post(`${GATEWAY}/api/v1/webhooks/provision`, {
     headers: { Authorization: `Bearer ${token}` },
     data: { pluginId: '@nonexistent/plugin-xyz', event: 'no-such-event' },
@@ -63,7 +64,7 @@ test('WH-ADMIN-05: provision unknown plugin → 404', async ({ request }) => {
 })
 
 test('WH-ADMIN-06: DELETE non-provisioned webhook → 204 (idempotent)', async ({ request }) => {
-  const token = await getAccessToken(request)
+  const token = await getAdminAccessToken(request)
   // Even if this plugin/event was never provisioned, revoke must be idempotent.
   const res = await request.delete(
     `${GATEWAY}/api/v1/webhooks/${encodeURIComponent('@nonexistent/plugin-xyz')}/no-such-event`,
@@ -98,7 +99,7 @@ async function provisionEchoWebhook(
   event: string,
   instanceId?: string,
 ): Promise<{ secret: string; url: string }> {
-  const token = await getAccessToken(request)
+  const token = await getAdminAccessToken(request)
   const res = await request.post(`${GATEWAY}/api/v1/webhooks/provision`, {
     headers: { Authorization: `Bearer ${token}` },
     data: {
@@ -280,7 +281,7 @@ test('WH-07: revoke → subsequent delivery with old secret → 401', async ({ r
   test.skip(!ECHO_INSTALLED, 'requires WEBHOOK_ECHO_PLUGIN_INSTALLED=1')
 
   const { secret } = await provisionEchoWebhook(request, 'echo')
-  const token = await getAccessToken(request)
+  const token = await getAdminAccessToken(request)
 
   // Revoke the webhook
   const revokeRes = await request.delete(

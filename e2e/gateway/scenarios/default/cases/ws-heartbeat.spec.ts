@@ -1,12 +1,10 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type APIRequestContext } from '@playwright/test'
 import { GATEWAY } from '@kb-labs/e2e-shared/urls.js'
+import { createHostEnrollmentToken, unwrapGatewaySuccess } from '@kb-labs/e2e-shared/auth.js'
 import {
   connectWs,
-  withWs,
   expectWsMessage,
   expectWsClose,
-  registerHost,
-  httpClient,
 } from '@kb-labs/shared-testing-e2e'
 
 // Gateway WS base URL — derived from the HTTP gateway URL
@@ -16,12 +14,23 @@ const HOSTS_CONNECT = `${GATEWAY_WS}/hosts/connect`
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 /**
- * Register a host via /hosts/register and return its machine token.
- * Uses the shared registerHost helper which calls the Gateway REST API.
+ * Register a host using a single-use enrollment token (`kbl_enroll_*`) and
+ * return its host runner machine token (`kbl_host_*`).
  */
-async function getHostToken(name = 'e2e-ws-heartbeat-host'): Promise<string> {
-  const client = httpClient(GATEWAY)
-  const creds = await registerHost(client, { name, namespaceId: 'e2e-ws' })
+async function getHostToken(request: APIRequestContext, name = 'e2e-ws-heartbeat-host'): Promise<string> {
+  const enrollment = await createHostEnrollmentToken(request)
+  const res = await request.post(`${GATEWAY}/hosts/register`, {
+    headers: { Authorization: `Bearer ${enrollment.token}` },
+    data: {
+      name,
+      namespaceId: enrollment.namespaceId,
+      capabilities: ['filesystem'],
+      workspacePaths: [],
+    },
+  })
+  expect(res.status()).toBe(201)
+  const creds = unwrapGatewaySuccess<{ hostId: string; machineToken: string }>(await res.json())
+  expect(creds.machineToken).toMatch(/^kbl_host_/)
   return creds.machineToken
 }
 
@@ -64,10 +73,10 @@ async function completeHandshake(
  * The Gateway WS protocol: client → { type: 'heartbeat' }, server → { type: 'ack' }.
  * This test verifies the heartbeat round-trip works after a successful handshake.
  */
-test('WS-GH01: heartbeat round-trip — client ping receives server ack', async () => {
+test('WS-GH01: heartbeat round-trip — client ping receives server ack', async ({ request }) => {
   test.setTimeout(60_000)
 
-  const token = await getHostToken('e2e-ws-gh01')
+  const token = await getHostToken(request, 'e2e-ws-gh01')
   const { handle } = await completeHandshake(token)
 
   try {
@@ -145,10 +154,10 @@ test('WS-GH02: invalid token → connection rejected immediately', async () => {
  * The test verifies the close is acknowledged and the gateway /health
  * endpoint still returns 200 — confirming no crash occurred.
  */
-test('WS-GH03: clean disconnect — gateway remains healthy after client close', async () => {
+test('WS-GH03: clean disconnect — gateway remains healthy after client close', async ({ request }) => {
   test.setTimeout(20_000)
 
-  const token = await getHostToken('e2e-ws-gh03')
+  const token = await getHostToken(request, 'e2e-ws-gh03')
   const { handle } = await completeHandshake(token)
 
   // Register close expectation before triggering it

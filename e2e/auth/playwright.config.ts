@@ -35,6 +35,17 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      // Rate-limit exhaustion tests (AUTH-27/28) share the real client IP
+      // bucket under hardened `trustProxy: 'loopback'` and run after every
+      // login-dependent test in the suite finishes.
+      grepInvert: /AUTH-2[78]:/,
+      use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'security-rate-limit',
+      dependencies: ['chromium'],
+      testMatch: '**/07-security.spec.ts',
+      grep: /AUTH-2[78]:/,
       use: { ...devices['Desktop Chrome'] },
     },
   ],
