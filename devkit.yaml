@@ -1059,6 +1059,7 @@ custom_checks:
     run: node scripts/checks/check-browser-node-builtins.mjs
     on: [check]
     scope: workspace
+    requires_build: ["@kb-labs/workflow-contracts", "@kb-labs/studio-data-client", "@kb-labs/studio-federation"]
 
   - name: error-code-catalog
     run: node scripts/checks/check-error-code-catalog.mjs

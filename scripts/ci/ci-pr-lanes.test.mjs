@@ -255,11 +255,11 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.ok(standardsPrereqIndex >= 0 && standardsPrereqIndex < standardsRunIndex, 'prerequisite build runs before workspace standards checks');
   assert.equal(
     standards.steps[standardsPrereqIndex].run,
-    './tools/kb-devkit/kb-devkit run build --packages @kb-labs/core-platform,@kb-labs/core-discovery,@kb-labs/core-workspace,@kb-labs/core-project-registry,@kb-labs/core-runtime,@kb-labs/plugin-contracts,@kb-labs/studio-plugin-tools,@kb-labs/shared-http,@kb-labs/adapters-fs',
+    './tools/kb-devkit/kb-devkit run build --packages @kb-labs/core-platform,@kb-labs/core-discovery,@kb-labs/core-workspace,@kb-labs/core-project-registry,@kb-labs/core-runtime,@kb-labs/plugin-contracts,@kb-labs/studio-plugin-tools,@kb-labs/shared-http,@kb-labs/adapters-fs,@kb-labs/workflow-contracts,@kb-labs/studio-data-client,@kb-labs/studio-federation',
   );
   assert.equal(
     standards.steps[standardsRunIndex].run,
-    './tools/kb-devkit/kb-devkit check --exclude ci-clean-machine-lanes,go-module-suite,adapter-manifest,plugin-cli-test-policy',
+    './tools/kb-devkit/kb-devkit check --exclude ci-clean-machine-lanes,go-module-suite,adapter-manifest,plugin-cli-test-policy,plugin-package-exports,plugin-package-identity',
   );
   for (const shadow of ['full-unit-tests', 'full-dist-for-devkit-build', 'devkit-checks', 'baseline-delta']) {
     assert.ok(!gate.needs.includes(shadow), `${shadow} stays outside the independent gate`);
