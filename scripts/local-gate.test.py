@@ -22,8 +22,24 @@ class LocalGateExecutionTests(unittest.TestCase):
         self.root.mkdir()
         self.bin.mkdir()
         (self.root / "scripts/ci").mkdir(parents=True)
-        for name in ("dependency-cooldown.mjs", "dependency-cooldown.json"):
-            shutil.copyfile(SOURCE_ROOT / "scripts/ci" / name, self.root / "scripts/ci" / name)
+        shutil.copyfile(
+            SOURCE_ROOT / "scripts/ci/dependency-cooldown.mjs",
+            self.root / "scripts/ci/dependency-cooldown.real.mjs",
+        )
+        shutil.copyfile(
+            SOURCE_ROOT / "scripts/ci/dependency-cooldown.json",
+            self.root / "scripts/ci/dependency-cooldown.json",
+        )
+        (self.root / "scripts/ci/dependency-cooldown.mjs").write_text(
+            "import { spawnSync } from 'node:child_process';\n"
+            "import { fileURLToPath } from 'node:url';\n"
+            "if (process.argv[2] === 'expiry') process.exit(0);\n"
+            "const real = fileURLToPath(new URL('./dependency-cooldown.real.mjs', import.meta.url));\n"
+            "const result = spawnSync(process.execPath, [real, ...process.argv.slice(2)], { stdio: 'inherit' });\n"
+            "process.exit(result.status ?? 1);\n"
+        )
+        for name in ("sync-pnpm-security-policy.mjs", "check-golden-dockerfiles.mjs"):
+            (self.root / "scripts/ci" / name).write_text("// minimal CI check fixture\n")
         (self.root / "scripts/local-gate.sh").write_text(GATE_SOURCE.read_text())
         package_dir = self.root / "packages/fake"
         package_dir.mkdir(parents=True)
