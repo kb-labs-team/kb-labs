@@ -7,6 +7,8 @@ import { once } from 'node:events';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const candidateRegistryScript = fileURLToPath(new URL('./candidate-package-registry.mjs', import.meta.url));
 const hash = b => createHash('sha256').update(b).digest('hex');
 
 async function getFreePort() {
@@ -35,7 +37,7 @@ test('S-377.2 serves only the sealed binary source and pinned toolchain routes',
     await writeFile(join(dir,'manifest'),manifest);
     await writeFile(join(dir,'pnpm.json'),JSON.stringify({name:'pnpm',version:'11.4.0',dist:{integrity:'sha512-test',signatures:[{keyid:'test',sig:'test'}]}}));
     await writeFile(join(dir,'pnpm.tgz'),'pnpm bytes');
-    child=spawn(process.execPath,['e2e/journey/candidate-package-registry.mjs',join(dir,'packages'),candidate,'0'],{
+    child=spawn(process.execPath,[candidateRegistryScript,join(dir,'packages'),candidate,'0'],{
       env:{...process.env,KB_CANDIDATE_OFFLINE:'1',KB_OFFLINE_DIRECTORY:dir,
         KB_OFFLINE_LOCK:join(dir,'lock'),KB_OFFLINE_LOCK_SHA256:hash(lock),
         KB_OFFLINE_MANIFEST:join(dir,'manifest'),KB_OFFLINE_MANIFEST_SHA256:hash(manifest),
@@ -88,7 +90,7 @@ test('KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN rewrites advertised tarball origins an
 
     child = spawn(
       process.execPath,
-      ['e2e/journey/candidate-package-registry.mjs', join(dir, 'packages'), candidate, String(port)],
+      [candidateRegistryScript, join(dir, 'packages'), candidate, String(port)],
       { env: { ...baseEnv, KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN: publicOrigin }, stdio: ['ignore', 'pipe', 'inherit'] },
     );
     const [data] = await Promise.race([
@@ -105,7 +107,7 @@ test('KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN rewrites advertised tarball origins an
     // Port mismatch must exit non-zero.
     const mismatch = spawn(
       process.execPath,
-      ['e2e/journey/candidate-package-registry.mjs', join(dir, 'packages'), candidate, '0'],
+      [candidateRegistryScript, join(dir, 'packages'), candidate, '0'],
       { env: { ...baseEnv, KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN: 'http://verdaccio:4873' }, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const [mismatchCode] = await once(mismatch, 'exit');
@@ -114,7 +116,7 @@ test('KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN rewrites advertised tarball origins an
     // Invalid scheme / path must exit non-zero.
     const badOrigin = spawn(
       process.execPath,
-      ['e2e/journey/candidate-package-registry.mjs', join(dir, 'packages'), candidate, '0'],
+      [candidateRegistryScript, join(dir, 'packages'), candidate, '0'],
       { env: { ...baseEnv, KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN: 'https://verdaccio:4873/extra' }, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const [badCode] = await once(badOrigin, 'exit');
