@@ -1,18 +1,24 @@
 import { test, expect } from '@playwright/test'
 import { GATEWAY, REST, REST_API_PREFIX, WORKFLOW, WORKFLOW_API_PREFIX } from '@kb-labs/e2e-shared/urls.js'
-import { getAccessToken } from '@kb-labs/e2e-shared/auth.js'
+import { getAccessToken, getAdminAccessToken } from '@kb-labs/e2e-shared/auth.js'
 
 // Cross-service tests: verify that gateway auth integrates correctly with upstream services.
 // These tests exercise the full request path: client → gateway (auth) → upstream service.
 
 test('XS-01: authenticated request passes through gateway to REST upstream', async ({ request }) => {
-  const token = await getAccessToken(request)
-
-  // Platform config is proxied through gateway — requires valid token
-  const res = await request.get(`${REST}${REST_API_PREFIX}/platform/config`, {
-    headers: { Authorization: `Bearer ${token}` },
+  // Machine tokens lack PLATFORM_SETTINGS_READ and must be rejected
+  const machineToken = await getAccessToken(request)
+  const machineRes = await request.get(`${REST}${REST_API_PREFIX}/platform/config`, {
+    headers: { Authorization: `Bearer ${machineToken}` },
   })
-  // Must not be 401 — auth passed, upstream responded
+  expect(machineRes.status()).toBe(403)
+
+  // Admin token carries PLATFORM_SETTINGS_READ and succeeds through gateway
+  const adminToken = await getAdminAccessToken(request)
+  const res = await request.get(`${REST}${REST_API_PREFIX}/platform/config`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  })
+  // Must not be 401 or 403 — auth passed, upstream responded
   expect(res.status()).not.toBe(401)
   expect(res.status()).not.toBe(403)
   expect(res.status()).toBe(200)
