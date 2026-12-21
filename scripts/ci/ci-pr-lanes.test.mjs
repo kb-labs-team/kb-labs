@@ -250,8 +250,15 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.equal(standards.name, 'Quality / Workspace standards');
   assert.deepEqual(standards.needs, ['preflight', 'build-tools']);
   assert.equal(standards.if, "needs.preflight.outputs.docs_only != 'true'");
+  const standardsPrereqIndex = standards.steps.findIndex(step => step.name === 'Build standards check prerequisites');
+  const standardsRunIndex = standards.steps.findIndex(step => step.name === 'Run fast workspace standards checks');
+  assert.ok(standardsPrereqIndex >= 0 && standardsPrereqIndex < standardsRunIndex, 'prerequisite build runs before workspace standards checks');
   assert.equal(
-    standards.steps.find(step => step.name === 'Run fast workspace standards checks').run,
+    standards.steps[standardsPrereqIndex].run,
+    './tools/kb-devkit/kb-devkit run build --packages @kb-labs/core-platform,@kb-labs/studio-plugin-tools,@kb-labs/shared-http',
+  );
+  assert.equal(
+    standards.steps[standardsRunIndex].run,
     './tools/kb-devkit/kb-devkit check --exclude ci-clean-machine-lanes,go-module-suite,adapter-manifest,plugin-cli-test-policy,check-marketplace-lock',
   );
   for (const shadow of ['full-unit-tests', 'full-dist-for-devkit-build', 'devkit-checks', 'baseline-delta']) {

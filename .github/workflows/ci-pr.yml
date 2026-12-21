@@ -689,6 +689,8 @@ jobs:
           cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
           cp tools-bin/kb-dev tools/kb-dev/kb-dev
           pnpm install --frozen-lockfile
+      - name: Build standards check prerequisites
+        run: ./tools/kb-devkit/kb-devkit run build --packages @kb-labs/core-platform,@kb-labs/studio-plugin-tools,@kb-labs/shared-http
       - name: Run fast workspace standards checks
         run: ./tools/kb-devkit/kb-devkit check --exclude ci-clean-machine-lanes,go-module-suite,adapter-manifest,plugin-cli-test-policy,check-marketplace-lock
       - name: Upload devkit task logs

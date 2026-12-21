@@ -980,6 +980,7 @@ custom_checks:
     run: env -u KB_DEVKIT_MODE node --test "scripts/**/*.test.mjs" "sites/web/apps/docs/scripts/**/*.test.mjs" "e2e/delivery/scripts/**/*.test.mjs" 1>&2 && TMPDIR=/tmp env -u KB_DEVKIT_MODE python3 scripts/local-gate.test.py 1>&2 && node scripts/checks/lib/check-result.mjs
     on: [check]
     scope: workspace
+    requires_build: ["@kb-labs/core-platform"]
 
   - name: e2e-node-test-coverage
     run: node scripts/checks/e2e-node-tests.mjs
@@ -1079,6 +1080,7 @@ custom_checks:
     run: node scripts/checks/check-plugin-package-identity.mjs
     on: [check]
     scope: workspace
+    requires_build: ["@kb-labs/core-platform"]
 
   # A plugin declares whether it has CLI commands in its manifest. CLI plugins must
   # provide a non-empty test:cli suite; commandless plugins must not carry a dead script.
@@ -1119,6 +1121,7 @@ custom_checks:
     run: node scripts/checks/check-studio-widget-output-path.mjs
     on: [check]
     scope: workspace
+    requires_build: ["@kb-labs/studio-plugin-tools", "@kb-labs/shared-http", "@kb-labs/core-platform"]
 
   # i18n translation guard for @kb-labs/web-site.
   # Blocks CI on: EN↔RU key mismatch, missing keys, hardcoded Cyrillic in .tsx.
