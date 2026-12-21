@@ -165,7 +165,7 @@ jobs:
             /^e2e\//,
             /^plugins\/release\//,
             /^scripts\/release\//,
-            /^scripts\/(release-candidate-post-build|prepare-candidate-binaries)\.sh$/,
+            /^scripts\/(release-build-preflight|release-candidate-post-build|prepare-candidate-binaries)\.sh$/,
             /^scripts\/ci\/verification-profile\.json$/,
             /^tools\/(kb-create|kb-dev|kb-devkit)\//,
             /^\.goreleaser(?:[.-].*|\/.*)?$/,

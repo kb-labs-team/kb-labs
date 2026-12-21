@@ -73,7 +73,7 @@ if [[ ! "$commit_sha" =~ ^[0-9a-fA-F]{9,40}$ ]]; then
   exit 2
 fi
 
-packages="@kb-labs/cli-bin,@kb-labs/release"
+packages="@kb-labs/cli-bin,@kb-labs/release,@kb-labs/adapters-analytics-sqlite,@kb-labs/adapters-eventbus-cache,@kb-labs/adapters-fs,@kb-labs/adapters-log-document,@kb-labs/adapters-log-ringbuffer,@kb-labs/adapters-pino,@kb-labs/adapters-service-transport-http,@kb-labs/adapters-sqlite,@kb-labs/adapters-state-broker,@kb-labs/adapters-vibeproxy"
 run_step ./tools/kb-devkit/kb-devkit run build --packages "$packages" --no-cache
 run_step node --test \
   .kb/workflows/scripts/registry-tag-transition.test.mjs \

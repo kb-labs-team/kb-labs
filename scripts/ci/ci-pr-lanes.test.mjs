@@ -600,7 +600,7 @@ test('PR affected selector rejects malformed plans and retains auth, OAuth and l
     assert.match(readFileSync(output, 'utf8'), /release_preflight_required=false/);
     for (const path of [
       'plugins/example/package.json', 'pnpm-lock.yaml', 'e2e/auth/spec.ts', 'scripts/release/build.mjs',
-      'plugins/release/scripts/candidate-payload.mjs', 'scripts/release-candidate-post-build.sh',
+      'plugins/release/scripts/candidate-payload.mjs', 'scripts/release-build-preflight.sh', 'scripts/release-candidate-post-build.sh',
       'scripts/prepare-candidate-binaries.sh', '.goreleaser.yaml', '.github/actions/release-build-preflight/action.yml',
       '.github/workflows/release-build-candidate.yml',
     ]) {
