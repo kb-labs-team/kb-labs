@@ -353,7 +353,7 @@ class StateDaemonRuntime {
       if (authenticated || !expectedSecret) {
         return health;
       }
-      const { namespaces: _namespaces, byTenant: _byTenant, ...redacted } = health as Record<string, unknown>;
+      const { namespaces: _namespaces, byTenant: _byTenant, ...redacted } = health as unknown as Record<string, unknown>;
       return redacted;
     });
 

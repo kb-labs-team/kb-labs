@@ -159,7 +159,7 @@ export async function mountRoutes(
         if (isSecuredMode && !identity) {
           return reply.code(401).send(
             createUxFailureResult(
-              createErrorEnvelope("KB_AUTH_UNAUTHORIZED", {
+              createErrorEnvelope("KB_AUTH_REQUIRED", {
                 message: "Authentication required",
                 correlationId: requestId,
               }),
