@@ -19,8 +19,9 @@ test('keeps candidate and Marketplace verification before registry and binary ch
   const source = readFileSync(resolve(root, '.kb/workflows/scripts/promote-release-channel.mjs'), 'utf8');
   const steps = [
     'const verified = verifyCandidateBundle(bundle',
+    'verifyMarketplaceBundleBinding(bundle, marketplaceBundle)',
     'const marketplace = await verifyMarketplaceCandidateRegistry({',
-    'if (normalizeRegistry(marketplace.registry) !== normalizeRegistry(registry))',
+    'expectedRegistry: registry',
     'transitionRegistryTags({',
     "if (flow === 'platform') promoteBinaryChannel(bundle",
   ].map(marker => source.indexOf(marker));
@@ -37,6 +38,7 @@ function copyScratchRelease(temp, policyText) {
   mkdirSync(join(sourceRoot, 'core'), { recursive: true });
   mkdirSync(join(sourceRoot, 'shared'), { recursive: true });
   writeFileSync(join(sourceRoot, 'core/platform-flow-policy.mjs'), policyText);
+  cpSync(resolve(root, 'plugins/release/src/core/candidate-identity.ts'), join(sourceRoot, 'core/candidate-identity.ts'));
   cpSync(resolve(root, 'plugins/release/src/core/delivery-policy.ts'), join(sourceRoot, 'core/delivery-policy.ts'));
   cpSync(resolve(root, 'plugins/release/src/shared/candidate-bundle.ts'), join(sourceRoot, 'shared/candidate-bundle.ts'));
   const built = spawnSync(resolve(root, 'node_modules/.bin/tsup'), [
@@ -117,15 +119,15 @@ function spawnCapture(command, args, options, timeoutMs = 30_000) {
 test('delivery and promotion follow the scratch declaration for stable gate and target policy', async () => {
   const stableTargetName = platformFlowPolicies.platform.channelDeliveryTargets.stable;
   const stableTarget = platformFlowPolicies.platform.deliveryTargets[stableTargetName];
-  assert.equal(stableTargetName, 'kblabs');
-  assert.deepEqual(stableTarget, { registry: 'https://npm.kblabs.ru', kind: 'public' });
+  assert.equal(stableTargetName, 'npm');
+  assert.deepEqual(stableTarget, { registry: 'https://registry.npmjs.org', kind: 'public' });
 
   const temp = mkdtempSync(join(tmpdir(), 'x245-policy-mutation-'));
   try {
     const originalPolicy = readFileSync(resolve(root, 'plugins/release/src/core/platform-flow-policy.mjs'), 'utf8');
     const ungatedPolicy = originalPolicy
       .replace("stable: { policy: 'release-cases' }", "stable: { policy: 'none' }")
-      .replace("stable: 'kblabs'", "stable: 'local'");
+      .replace("stable: 'npm'", "stable: 'local'");
     assert.notEqual(ungatedPolicy, originalPolicy, 'scratch mutation must change stable gate and target declarations');
     assert.match(ungatedPolicy, /stable: 'local'/, 'scratch mutation must change the declared stable delivery target');
     const scratch = copyScratchRelease(temp, ungatedPolicy);
@@ -410,9 +412,9 @@ process.exit(2);
   ]);
 
   await t.test('rejects a Marketplace manifest that differs from the trusted candidate bundle before writes', async () => {
-    assert.equal(platformFlowPolicies.platform.channelDeliveryTargets.stable, 'kblabs');
-    assert.deepEqual(platformFlowPolicies.platform.deliveryTargets.kblabs,
-      { registry: 'https://npm.kblabs.ru', kind: 'public' });
+    assert.equal(platformFlowPolicies.platform.channelDeliveryTargets.stable, 'npm');
+    assert.deepEqual(platformFlowPolicies.platform.deliveryTargets.npm,
+      { registry: 'https://registry.npmjs.org', kind: 'public' });
     const priorTags = JSON.stringify([...packages].map(([name, record]) => [name, record.tags]));
     const mismatchRegistry = `${registry}/mismatch`;
     releaseConfig.marketplace.sources = [{ kind: 'npm', url: mismatchRegistry }];
