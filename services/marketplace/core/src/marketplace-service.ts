@@ -1548,11 +1548,11 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   }
 
   private async resolveEntryPath(scopeRoot: string, id: string, entry: MarketplaceLockEntry): Promise<string | undefined> {
+    if ('link' in entry && entry.link) {return path.resolve(scopeRoot, entry.link);}
+    if ('resolvedPath' in entry && entry.resolvedPath) {return path.resolve(scopeRoot, entry.resolvedPath);}
     if (entry.source === 'marketplace' && 'package' in entry && typeof entry.package === 'string' && this.extensionStore && entry.version) {
       return (await this.extensionStore.lookup({ name: entry.package, version: entry.version, expectedIntegrity: entry.integrity }))?.packageRoot;
     }
-    if ('link' in entry && entry.link) {return path.resolve(scopeRoot, entry.link);}
-    if ('resolvedPath' in entry && entry.resolvedPath) {return path.resolve(scopeRoot, entry.resolvedPath);}
     return undefined;
   }
 
