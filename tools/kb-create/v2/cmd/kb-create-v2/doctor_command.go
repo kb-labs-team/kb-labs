@@ -402,7 +402,7 @@ func gatewayIndexWriteDiag(registryPath string, err error) *diag.Diag {
 		failure := contracts.NewDiag(
 			contracts.CodeHostStateDirUnwritable,
 			fmt.Sprintf("Cannot write to the Gateway index directory %s.", dir),
-			fmt.Sprintf("Fix permissions on %s or set XDG_DATA_HOME to a writable directory, then rerun `kb-create doctor --fix`.", dir),
+			fmt.Sprintf("Fix permissions on %s or set XDG_DATA_HOME to a writable directory, then rerun `%s`.", dir, contracts.ShellCommand("kb-create", "doctor", "--fix")),
 			err,
 		)
 		failure.Meta = map[string]any{"path": dir}
