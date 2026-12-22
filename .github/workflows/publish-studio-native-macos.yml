@@ -1,0 +1,330 @@
+name: Publish Studio native macOS
+
+# Builds, tests, signs, and packages the KB Labs Studio Tauri v2 macOS app
+# (.app, .dmg, .tar.gz), emits a SHA-256 manifest, and attaches assets to a
+# GitHub Release only for published `platform-v*` releases or explicit
+# `upload_release: true` dispatch/call runs. Uses free built-in GitHub
+# actions/cache for Cargo and Rust build artifacts.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref (branch, tag, or commit SHA) to build
+        type: string
+        required: false
+        default: ''
+      version:
+        description: Studio native app version (semver, e.g. 1.2.3 or 1.2.3-canary.1)
+        type: string
+        required: true
+      channel:
+        description: Release channel recorded in studio-native-macos.json
+        type: choice
+        options:
+          - canary
+          - stable
+        default: canary
+      candidate_id:
+        description: Candidate identifier for studio-native-macos.json manifest
+        type: string
+        required: false
+        default: ''
+      candidate_run_id:
+        description: Candidate workflow run ID (digits) for studio-native-macos.json manifest
+        type: string
+        required: false
+        default: ''
+      bundle_digest:
+        description: Verified candidate bundle SHA-256 hex digest (64 lowercase hex)
+        type: string
+        required: false
+        default: ''
+      upload_release:
+        description: Attach built assets to the matching GitHub Release (platform-v<version>)
+        type: boolean
+        required: false
+        default: false
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref (branch, tag, or commit SHA) to build
+        type: string
+        required: false
+        default: ''
+      version:
+        description: Studio native app version (semver, e.g. 1.2.3 or 1.2.3-canary.1)
+        type: string
+        required: true
+      channel:
+        description: Release channel recorded in studio-native-macos.json
+        type: string
+        required: false
+        default: canary
+      candidate_id:
+        description: Candidate identifier for studio-native-macos.json manifest
+        type: string
+        required: false
+        default: ''
+      candidate_run_id:
+        description: Candidate workflow run ID (digits) for studio-native-macos.json manifest
+        type: string
+        required: false
+        default: ''
+      bundle_digest:
+        description: Verified candidate bundle SHA-256 hex digest (64 lowercase hex)
+        type: string
+        required: false
+        default: ''
+      upload_release:
+        description: Attach built assets to the matching GitHub Release (platform-v<version>)
+        type: boolean
+        required: false
+        default: false
+    outputs:
+      manifest_artifact:
+        description: Name of the uploaded macOS native Studio artifact
+        value: ${{ jobs.build.outputs.manifest_artifact }}
+      manifest_sha256:
+        description: SHA-256 hex digest of studio-native-macos.json
+        value: ${{ jobs.build.outputs.manifest_sha256 }}
+      version:
+        description: Resolved Studio native app version
+        value: ${{ jobs.build.outputs.version }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-studio-native-macos-${{ github.event.release.tag_name || inputs.version || github.run_id }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name }}
+
+jobs:
+  build:
+    name: Build macOS native Studio
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'platform-v')
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    outputs:
+      manifest_artifact: studio-native-macos
+      manifest_sha256: ${{ steps.verify.outputs.manifest_sha256 }}
+      version: ${{ steps.resolve.outputs.version }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      should_upload_release: ${{ steps.resolve.outputs.should_upload_release }}
+    steps:
+      - name: Resolve and validate build inputs
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_CANDIDATE_ID: ${{ inputs.candidate_id }}
+          INPUT_CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          INPUT_BUNDLE_DIGEST: ${{ inputs.bundle_digest }}
+          INPUT_UPLOAD_RELEASE: ${{ inputs.upload_release }}
+          DEFAULT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "release" ]]; then
+            version="${RELEASE_TAG#platform-v}"
+            ref="$RELEASE_TAG"
+            channel="stable"
+            release_tag="$RELEASE_TAG"
+            should_upload_release="true"
+          else
+            version="$INPUT_VERSION"
+            ref="${INPUT_REF:-$DEFAULT_SHA}"
+            channel="${INPUT_CHANNEL:-canary}"
+            release_tag="platform-v${version}"
+            if [[ "$channel" != "canary" && "$channel" != "stable" ]]; then
+              echo "Invalid channel: $channel (expected canary or stable)" >&2
+              exit 1
+            fi
+            if [[ "$INPUT_UPLOAD_RELEASE" == "true" ]]; then
+              should_upload_release="true"
+            else
+              should_upload_release="false"
+            fi
+          fi
+
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?$ ]]; then
+            echo "Invalid semver version: $version" >&2
+            exit 1
+          fi
+
+          present_count=0
+          [[ -n "$INPUT_CANDIDATE_ID" ]] && present_count=$((present_count + 1))
+          [[ -n "$INPUT_CANDIDATE_RUN_ID" ]] && present_count=$((present_count + 1))
+          [[ -n "$INPUT_BUNDLE_DIGEST" ]] && present_count=$((present_count + 1))
+
+          if [[ "$present_count" -ne 0 && "$present_count" -ne 3 ]]; then
+            echo "candidate_id, candidate_run_id, and bundle_digest must all be set together" >&2
+            exit 1
+          fi
+
+          has_candidate_metadata="false"
+          if [[ "$present_count" -eq 3 ]]; then
+            if ! [[ "$INPUT_CANDIDATE_ID" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ ]]; then
+              echo "Invalid candidate_id: $INPUT_CANDIDATE_ID" >&2
+              exit 1
+            fi
+            if ! [[ "$INPUT_CANDIDATE_RUN_ID" =~ ^[0-9]+$ ]]; then
+              echo "Invalid candidate_run_id: $INPUT_CANDIDATE_RUN_ID" >&2
+              exit 1
+            fi
+            if ! [[ "$INPUT_BUNDLE_DIGEST" =~ ^[a-f0-9]{64}$ ]]; then
+              echo "Invalid bundle_digest: $INPUT_BUNDLE_DIGEST" >&2
+              exit 1
+            fi
+            has_candidate_metadata="true"
+          fi
+
+          {
+            echo "version=$version"
+            echo "ref=$ref"
+            echo "channel=$channel"
+            echo "release_tag=$release_tag"
+            echo "should_upload_release=$should_upload_release"
+            echo "candidate_id=$INPUT_CANDIDATE_ID"
+            echo "candidate_run_id=$INPUT_CANDIDATE_RUN_ID"
+            echo "bundle_digest=$INPUT_BUNDLE_DIGEST"
+            echo "has_candidate_metadata=$has_candidate_metadata"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.resolve.outputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Record resolved commit SHA
+        id: commit
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Cargo registry and build target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            studio/native/src-tauri/target/
+          key: studio-native-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('studio/native/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            studio-native-macos-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run native Studio Rust tests
+        run: cargo test --manifest-path studio/native/src-tauri/Cargo.toml
+
+      - name: Build and package macOS native Studio
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          CHANNEL: ${{ steps.resolve.outputs.channel }}
+          COMMIT_SHA: ${{ steps.commit.outputs.commit }}
+          HAS_CANDIDATE_METADATA: ${{ steps.resolve.outputs.has_candidate_metadata }}
+          CANDIDATE_ID: ${{ steps.resolve.outputs.candidate_id }}
+          CANDIDATE_RUN_ID: ${{ steps.resolve.outputs.candidate_run_id }}
+          BUNDLE_DIGEST: ${{ steps.resolve.outputs.bundle_digest }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          args=(
+            --version "$VERSION"
+            --channel "$CHANNEL"
+            --commit-sha "$COMMIT_SHA"
+            --out-dir .kb/studio-native-macos
+            --dmg
+            --archive
+          )
+          if [[ "$HAS_CANDIDATE_METADATA" == "true" ]]; then
+            args+=(
+              --candidate-id "$CANDIDATE_ID"
+              --candidate-run-id "$CANDIDATE_RUN_ID"
+              --bundle-digest "$BUNDLE_DIGEST"
+            )
+          fi
+          bash studio/native/scripts/bundle-macos.sh "${args[@]}"
+
+      - name: Verify app bundle, codesign, manifest, and checksums
+        id: verify
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          out_dir=".kb/studio-native-macos"
+          app_dir="$out_dir/KB Labs Studio.app"
+          plist="$app_dir/Contents/Info.plist"
+          exec_path="$app_dir/Contents/MacOS/kb-labs-studio"
+
+          test -f "$plist"
+          plutil -lint "$plist"
+          short_ver="$(plutil -extract CFBundleShortVersionString raw -o - "$plist")"
+          bundle_ver="$(plutil -extract CFBundleVersion raw -o - "$plist")"
+          if [[ "$short_ver" != "$VERSION" || "$bundle_ver" != "$VERSION" ]]; then
+            echo "Info.plist version mismatch: short=$short_ver bundle=$bundle_ver expected=$VERSION" >&2
+            exit 1
+          fi
+
+          test -x "$exec_path"
+          codesign --verify --deep --strict "$app_dir"
+
+          (cd "$out_dir" && shasum -a 256 -c studio-native-macos.sha256)
+
+          compgen -G "$out_dir/*.dmg" >/dev/null
+          compgen -G "$out_dir/*.tar.gz" >/dev/null
+          test -f "$out_dir/studio-native-macos.json"
+
+          manifest_sha="$(shasum -a 256 "$out_dir/studio-native-macos.json" | awk '{print $1}')"
+          echo "manifest_sha256=$manifest_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Upload studio-native-macos artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: studio-native-macos
+          path: |
+            .kb/studio-native-macos/*.dmg
+            .kb/studio-native-macos/*.tar.gz
+            .kb/studio-native-macos/studio-native-macos.json
+            .kb/studio-native-macos/studio-native-macos.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+  upload-release:
+    name: Attach macOS Studio assets to GitHub Release
+    needs: build
+    if: >-
+      needs.build.result == 'success' &&
+      (github.event_name == 'release' || needs.build.outputs.should_upload_release == 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download studio-native-macos artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: studio-native-macos
+          path: dist/studio-native-macos
+
+      - name: Verify downloaded checksums
+        run: cd dist/studio-native-macos && sha256sum -c studio-native-macos.sha256
+
+      - name: Upload macOS Studio assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" \
+            dist/studio-native-macos/*.dmg \
+            dist/studio-native-macos/*.tar.gz \
+            dist/studio-native-macos/studio-native-macos.json \
+            dist/studio-native-macos/studio-native-macos.sha256 \
+            --repo "$REPOSITORY" \
+            --clobber
