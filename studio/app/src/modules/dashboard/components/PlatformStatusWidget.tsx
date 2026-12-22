@@ -22,7 +22,8 @@ export function PlatformStatusWidget() {
   const statusLabel = data?.status ?? 'unknown';
 
   const failedComponents = (data?.components ?? []).filter(c => c.lastError);
-  const registryDegraded = data?.registry.partial || data?.registry.stale;
+  const registry = data?.registry;
+  const registryDegraded = Boolean(registry?.partial || registry?.stale);
 
   const title = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -47,37 +48,39 @@ export function PlatformStatusWidget() {
         />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <UIRow gutter={[16, 16]}>
-            <UICol span={8}>
-              <UIStatistic
-                title="Total Plugins"
-                value={data.registry.total}
-                valueStyle={{ fontSize: 20 }}
-              />
-            </UICol>
-            <UICol span={8}>
-              <UIStatistic
-                title="With REST"
-                value={data.registry.withRest}
-                valueStyle={{ fontSize: 20 }}
-              />
-            </UICol>
-            <UICol span={8}>
-              <UIStatistic
-                title="With Studio"
-                value={data.registry.withStudio}
-                valueStyle={{ fontSize: 20 }}
-              />
-            </UICol>
-          </UIRow>
+          {registry && (
+            <UIRow gutter={[16, 16]}>
+              <UICol span={8}>
+                <UIStatistic
+                  title="Total Plugins"
+                  value={registry.total}
+                  valueStyle={{ fontSize: 20 }}
+                />
+              </UICol>
+              <UICol span={8}>
+                <UIStatistic
+                  title="With REST"
+                  value={registry.withRest}
+                  valueStyle={{ fontSize: 20 }}
+                />
+              </UICol>
+              <UICol span={8}>
+                <UIStatistic
+                  title="With Studio"
+                  value={registry.withStudio}
+                  valueStyle={{ fontSize: 20 }}
+                />
+              </UICol>
+            </UIRow>
+          )}
 
-          {registryDegraded && (
+          {registryDegraded && registry && (
             <UIAlert
               variant="warning"
               showIcon
               icon={<UIIcon name="alert-triangle" color="warning" />}
               message={
-                data.registry.stale
+                registry.stale
                   ? 'Registry snapshot is stale'
                   : 'Registry snapshot is partial'
               }

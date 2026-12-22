@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, isAbsolute, relative, resolve, sep, join } from 'node:path';
 import {
   computeSha256Integrity,
+  computeSha512Integrity,
   createMarketplaceReleaseManifest,
   computeMarketplaceArtifactClosure,
   readMarketplacePackageJSON,
@@ -139,7 +140,7 @@ export function readMarketplaceReleaseManifest({ path, artifactsDir, platformArt
       if (!allowSha512 || !stagedEntry) return pin;
       const tarballBytes = readFileSync(stageTarballPath(stageDir, stagedEntry.tarball, pin.package));
       if (!verifyIntegrity(tarballBytes, pin.integrity, { allowSha512: true })) return pin;
-      // Preserve verified historical sha512 npm integrity while comparing all other fields strictly.
+      // Accept verified sha256 or sha512 npm integrity while comparing all other fields strictly.
       return { ...pin, integrity: derivedPin.integrity };
     }
     return pin;
@@ -193,9 +194,11 @@ function deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsD
       destination.set(row.name, target);
     }
   };
-  const computeSha512Integrity = bytes => `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+  const marketplaceIntegrityFn = marketplaceSource?.kind === 'registry'
+    ? computeSha256Integrity
+    : computeSha512Integrity;
   readTargets(resolve(platformArtifactsDir), 'platform candidate', platformTargets, computeSha512Integrity);
-  readTargets(resolve(marketplaceArtifactsDir), 'Marketplace candidate', marketplaceTargets, computeSha256Integrity);
+  readTargets(resolve(marketplaceArtifactsDir), 'Marketplace candidate', marketplaceTargets, marketplaceIntegrityFn);
   for (const [name, platformTarget] of platformTargets) {
     const marketplaceTarget = marketplaceTargets.get(name);
     if (marketplaceTarget && platformTarget.version === marketplaceTarget.version &&

@@ -16,10 +16,15 @@ export function computeSha256Integrity(bytes) {
   return `sha256-${createHash('sha256').update(bytes).digest('base64')}`;
 }
 
+/** Compute canonical SHA-512 SRI matching pnpm-lock.yaml integrity for npm/Verdaccio sources. */
+export function computeSha512Integrity(bytes) {
+  return `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+}
+
 /**
  * Verify one or more whitespace-separated SRI tokens against exact tarball bytes.
- * Always accepts `sha256-<base64>`. Accepts historical `sha512-<base64>` only
- * when `allowSha512` is true (e.g. legacy sealed npm entries).
+ * Always accepts `sha256-<base64>`. Accepts `sha512-<base64>` only
+ * when `allowSha512` is true (e.g. npm/Verdaccio entries).
  */
 export function verifyIntegrity(bytes, integrity, { allowSha512 = true } = {}) {
   if (typeof integrity !== 'string' || integrity.trim().length === 0) return false;
@@ -151,7 +156,9 @@ export function createMarketplaceReleaseManifest({ artifactsDir, config, candida
         version: item.version,
         platformVersion: candidate.platformVersion,
         sha256,
-        integrity: computeSha256Integrity(tarballBytes),
+        integrity: source.kind === 'registry'
+          ? computeSha256Integrity(tarballBytes)
+          : computeSha512Integrity(tarballBytes),
         source,
       });
     }

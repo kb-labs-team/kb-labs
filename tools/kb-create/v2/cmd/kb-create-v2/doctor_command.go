@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kb-labs/clikit/command"
 	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/doctor"
@@ -44,6 +45,8 @@ type doctorCommandInput struct {
 	Executable   string
 	InputFile    string
 	Fix          bool
+	Yes          bool
+	JSON         bool
 	Recover      recoverRequest
 	Foreground   bool
 }
@@ -295,6 +298,13 @@ func otherInstallationShimHint(classification shim.Classification, platformRoot 
 }
 
 func executeDoctorFix(input doctorCommandInput, response doctor.Response) (doctorFixResult, *diag.Diag) {
+	if !input.Yes && !input.JSON && isTerminalReader(command.FromCommand(input.Command).Input()) {
+		prompt := formatDoctorFixConfirmation(input.PlatformRoot, response)
+		hint := "rerun `" + contracts.ShellCommand("kb-create", "doctor", "--fix", "--platform-root", input.PlatformRoot, "--yes") + "`"
+		if failure := confirmDestructive(false, prompt, hint, input.Command); failure != nil {
+			return doctorFixResult{}, failure
+		}
+	}
 	if len(response.Findings) > 0 && onlySelfHealActions(response.Findings) {
 		needsGateway := false
 		needsStaleState := false
@@ -432,4 +442,53 @@ func renderDoctorPlatformChecks(checks []doctor.Check) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+func formatDoctorFixConfirmation(root string, response doctor.Response) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Planned repair actions for %s:\n", root)
+	actions := 0
+	for _, finding := range response.Findings {
+		if !finding.SafeFix || (finding.Severity == doctor.SeverityWarning && finding.Action != doctor.ActionClearStaleLock) {
+			continue
+		}
+		actions++
+		fmt.Fprintf(&b, "  - %s\n", describeDoctorFixAction(finding))
+	}
+	if actions == 0 {
+		b.WriteString("  - Verify installation manifest projections and apply safe defaults under a recovery snapshot (restarting the host if running).\n")
+	}
+	for _, pending := range response.Repair.RequiredInput {
+		if pending.SafeFix {
+			continue
+		}
+		fmt.Fprintf(&b, "  - Requires manual input (not auto-fixed): %s", pending.Code)
+		if pending.Path != "" {
+			fmt.Fprintf(&b, " (%s)", pending.Path)
+		}
+		b.WriteByte('\n')
+	}
+	b.WriteString("Apply these repairs? [y/N] ")
+	return b.String()
+}
+
+func describeDoctorFixAction(finding doctor.Finding) string {
+	switch finding.Action {
+	case "gateway-registry-row-from-receipt":
+		return fmt.Sprintf("Restore Gateway registry entry at %s from the active receipt", finding.Path)
+	case doctor.ActionClearStaleHostPID:
+		return fmt.Sprintf("Remove stale host PID file at %s", finding.Path)
+	case doctor.ActionClearStaleLock:
+		return fmt.Sprintf("Clear stale operation lock metadata at %s", finding.Path)
+	}
+	if finding.Code == "KB_INSTALL_MANIFEST_PROJECTION_INVALID" {
+		return fmt.Sprintf("Restore manifest projection for %s at %s", finding.Component, finding.Path)
+	}
+	if finding.Component != "" && finding.Path != "" {
+		return fmt.Sprintf("Apply safe default for %s at %s (%s)", finding.Component, finding.Path, finding.Code)
+	}
+	if finding.Path != "" {
+		return fmt.Sprintf("Apply safe default at %s (%s)", finding.Path, finding.Code)
+	}
+	return fmt.Sprintf("Apply safe repair (%s)", finding.Code)
 }

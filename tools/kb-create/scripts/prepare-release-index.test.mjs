@@ -501,8 +501,11 @@ test('required platform peers must be provided by the platform package graph', (
 
   artifacts.push(packageArtifact(root, packageRoot, stage, '@kb-labs/cli-runtime', '2.0.0', ''));
   writeStageManifest(root, packageRoot, stage, artifacts);
-  args[args.indexOf('--platform-member-packages') + 1] = '@kb-labs/cli-bin,@kb-labs/workflow-entry,@kb-labs/cli-runtime';
-  const providedPeer = spawnSync(process.execPath, args, { encoding: 'utf8' });
+  const providedArgs = [unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage, ...provenanceArgs(stage),
+    '--binary-manifest', binaryManifest,
+    '--platform-member-packages', '@kb-labs/cli-bin,@kb-labs/workflow-entry,@kb-labs/cli-runtime',
+    '--output', join(root, 'release-index.json')];
+  const providedPeer = spawnSync(process.execPath, providedArgs, { encoding: 'utf8' });
   assert.equal(providedPeer.status, 0, `${providedPeer.stdout}\n${providedPeer.stderr}`);
 });
 

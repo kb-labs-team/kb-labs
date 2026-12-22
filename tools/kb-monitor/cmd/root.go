@@ -53,6 +53,7 @@ func Execute() diag.ExitStatus {
 	if clikitcommand.HandleCobraHelp(rootCmd, args, os.Stdout) {
 		return diag.SuccessStatus()
 	}
+	clikitcommand.InstallInputBoundary(rootCmd)
 	_, _, findErr := rootCmd.Find(args)
 	if status, handled := clikitcommand.HandleUnknownCommand(rootCmd, args, os.Stdout, os.Stderr, result.ResolveMode(jsonMode, false, ""), findErr == nil); handled {
 		return status
@@ -67,11 +68,9 @@ func Execute() diag.ExitStatus {
 		if diagnostic.Error() != "" {
 			_ = JSONOut(map[string]any{"ok": false, "hint": diagnostic.Error()})
 		}
-	} else {
-		out := newOutput()
-		out.Err(diagnostic.Error())
+		return diag.ExitCode(diagnostic)
 	}
-	return diag.ExitCode(diagnostic)
+	return result.RenderDiag(os.Stdout, os.Stderr, diagnostic, result.ModeHuman)
 }
 
 func init() {
