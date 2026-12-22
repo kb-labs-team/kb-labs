@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
-import { appendFileSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -13,7 +13,7 @@ import { readPlatformReleaseConfig, releaseFlowRootPackages, shippedPlatformPack
 
 const EXPECTED_PLUGINS = [
   '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/review', '@kb-labs/commit',
-  '@kb-labs/release',
+  '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/viewer',
 ];
 const EXPECTED_NPM_REGISTRY = 'https://registry.npmjs.org';
 
@@ -117,7 +117,7 @@ export function buildS3531Evidence({ candidate, artifactRecords, platformDigest,
       'candidate, commit, run, and platform version provenance',
       'release plan and platform package manifest membership',
       'sealed platform runtime inventory package versions and tarball digests',
-      'Marketplace package closure, configured adapter roots, and five product plugins',
+      'Marketplace package closure, configured adapter roots, and eight product plugins',
       'Marketplace default membership and platform-owned dependency identities',
       'downloaded sealed index accepted by the installer planner',
     ],
@@ -244,7 +244,7 @@ export function validateMarketplaceArtifact(marketplaceDir, bundleDir, candidate
   verifyCandidateRunIdentity({ platformProvenance, marketplaceCandidate: release.candidate, ...candidate });
   if (config.marketplacePlugins.length !== EXPECTED_PLUGINS.length
       || [...config.marketplacePlugins].sort().join('\0') !== [...EXPECTED_PLUGINS].sort().join('\0')) {
-    throw new Error('platform release config no longer contains exactly the five product plugin roots');
+    throw new Error('platform release config no longer contains exactly the eight product plugin roots');
   }
   const verified = readMarketplaceReleaseManifest({
     path: releasePath,
@@ -323,10 +323,12 @@ export async function verifyDownloadedArtifacts(options) {
     });
     const port = probe.address().port;
     await new Promise((resolvePromise, reject) => probe.close(error => error ? reject(error) : resolvePromise()));
-    const command = spawnSync('go', ['-C', 'tools/kb-create', 'run', './v2/cmd/kb-create-v2',
+    const channel = version.includes('-canary.') ? 'canary' : 'stable';
+    const command = spawnSync('go', ['-C', 'tools/kb-create', 'run', '.',
       'plan', '--json', '--index', join(platformBundleDir, 'release-index.json'),
+      '--platform-channel', channel,
       '--platform-root', join(temporary, 'platform'), '--gateway-url', `http://127.0.0.1:${port}`],
-    { cwd: workspaceRoot, encoding: 'utf8', timeout: 180000 });
+    { cwd: workspaceRoot, encoding: 'utf8', timeout: 180000, env: { ...process.env, XDG_DATA_HOME: temporary } });
     if (command.error || command.status !== 0) {
       throw new Error(`downloaded release index failed the installed launcher seal check: ${(command.stderr || command.stdout || command.error?.message || '').slice(-1200)}`);
     }
@@ -335,6 +337,10 @@ export async function verifyDownloadedArtifacts(options) {
   }
   return buildS3531Evidence({ candidate, artifactRecords, platformDigest, marketplaceDigest,
     platformData, marketplaceData, marketplaceSourceUrl: config.marketplaceSources?.[0]?.url });
+}
+
+export function writeEvidenceFile(evidencePath, result) {
+  writeFileSync(resolve(evidencePath), `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx' });
 }
 
 async function main() {
@@ -357,7 +363,7 @@ async function main() {
   });
   const line = JSON.stringify({ status: 'artifact-evidence-verified', ...result });
   if (args['evidence-path']) {
-    writeFileSync(resolve(args['evidence-path']), `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx' });
+    writeEvidenceFile(args['evidence-path'], result);
   }
   process.stdout.write(`${line}\n`);
   if (process.env.GITHUB_STEP_SUMMARY) {

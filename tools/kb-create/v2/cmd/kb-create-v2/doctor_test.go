@@ -11,6 +11,7 @@ import (
 
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/doctor"
+	"github.com/kb-labs/create/v2/installed"
 	"github.com/kb-labs/create/v2/shim"
 	"github.com/kb-labs/create/v2/versionroot"
 )
@@ -219,5 +220,31 @@ func TestDoctorHandlerReturnsTypedFindingsAndNextAction(t *testing.T) {
 	if finding.Code == "" || finding.Component != "@kb/plugin" || finding.Path != "/plugin/token" ||
 		finding.Action != "set PLUGIN_TOKEN" || finding.Hint != "Set PLUGIN_TOKEN and rerun doctor." {
 		t.Fatalf("doctor finding is missing its typed action: %#v", finding)
+	}
+}
+
+func TestProjectionFindingsOnlySuggestDoctorFixWhenRepairable(t *testing.T) {
+	findings := projectionFindings([]installed.ProjectionIssue{
+		{
+			ArtifactID: "workflow",
+			Package:    "@kb-labs/workflow-entry",
+			Reason:     "installed manifest projection is missing or does not match the receipt",
+			Repairable: true,
+		},
+		{
+			ArtifactID: "workflow",
+			Package:    "@kb-labs/workflow-daemon",
+			Reason:     "installed package identity @kb-labs/workflow-daemon@9.9.9 does not match receipt version 2.122.0",
+			Repairable: false,
+		},
+	})
+	if len(findings) != 2 {
+		t.Fatalf("expected 2 findings, got %d", len(findings))
+	}
+	if !findings[0].SafeFix || !strings.Contains(findings[0].Hint, "kb-create doctor --fix") {
+		t.Fatalf("repairable projection finding should set SafeFix=true and mention doctor --fix: %#v", findings[0])
+	}
+	if findings[1].SafeFix || strings.Contains(findings[1].Hint, "kb-create doctor --fix") {
+		t.Fatalf("non-repairable projection finding must have SafeFix=false and omit doctor --fix hint: %#v", findings[1])
 	}
 }

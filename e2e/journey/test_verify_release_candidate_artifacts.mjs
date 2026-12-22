@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   verifyArtifactAPIRecords,
   buildS3531Evidence,
   verifyCandidateRunIdentity,
   verifyPlanPackageSet,
+  writeEvidenceFile,
 } from './verify_release_candidate_artifacts.mjs';
 
 const candidateId = 'candidate-353';
@@ -158,4 +160,16 @@ test('S-375.1 hosted verifier precedes evidence upload and candidate delivery', 
     'post-upload integrity verification must gate evidence retention and canary delivery');
   assert.match(workflow.slice(verify, evidenceUpload), /--evidence-path/);
   assert.match(workflow.slice(evidenceUpload, canary), /if-no-files-found: error/);
+});
+
+test('S-375.1 writes valid JSON when --evidence-path is passed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 's375-1-evidence-'));
+  try {
+    const outPath = join(dir, 'evidence.json');
+    const payload = { schema: 'kb.journey.release-candidate-artifact-evidence/v1', status: 'PASS', candidateId };
+    writeEvidenceFile(outPath, payload);
+    assert.deepEqual(JSON.parse(readFileSync(outPath, 'utf8')), payload);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

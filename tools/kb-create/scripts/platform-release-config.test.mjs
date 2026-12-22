@@ -12,7 +12,7 @@ test('the platform release config binds every persistent built-in used by a fres
   assert.deepEqual(config.marketplaceSources, [{ kind: 'npm', url: 'https://registry.npmjs.org' }]);
   assert.deepEqual(config.marketplacePlugins, [
     '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/review', '@kb-labs/commit',
-    '@kb-labs/release',
+    '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/viewer',
   ]);
   assert.ok(!config.marketplacePlugins.some(name => /e2e|fixture/.test(name)),
     'test-only plugin packages are not Marketplace release roots');

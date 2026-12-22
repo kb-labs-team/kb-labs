@@ -349,6 +349,7 @@ func TestExecuteInstallThenStatusUsesTheInstallRootIdentity(t *testing.T) {
 	launcherBinary, fakehost := binaries(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv(host.KBHomeEnv, filepath.Join(home, ".kb"))
 	root := filepath.Join(home, "kb-platform")
 	registerTestHostProcessTreeCleanup(t, root)
@@ -792,6 +793,13 @@ func TestShimFailureNamesPathReasonAndRepairCommand(t *testing.T) {
 	}
 	if !strings.Contains(failure.Cause, path) || !strings.Contains(failure.Cause, "permission denied") {
 		t.Fatalf("shim failure omitted its path and filesystem reason: %#v", failure)
+	}
+	fields := make([]string, 0, len(failure.Meta))
+	for key := range failure.Meta {
+		fields = append(fields, key)
+	}
+	if undeclared := diag.UndeclaredDetailFields(failure.Code, fields); len(undeclared) != 0 {
+		t.Fatalf("shim failure emits undeclared detail fields for %s: %v", failure.Code, undeclared)
 	}
 }
 

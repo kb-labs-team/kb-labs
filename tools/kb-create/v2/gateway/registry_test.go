@@ -566,3 +566,46 @@ func TestRegistryRejectsMissingMutationCapability(t *testing.T) {
 		t.Fatalf("unauthorized writer changed registry: %v", err)
 	}
 }
+
+func TestReadSkipsStaleAndUnsupportedLayoutEntriesWithoutMutatingIndex(t *testing.T) {
+	base := t.TempDir()
+	validRoot, _, _ := installedRootSpellings(t, filepath.Join(base, "valid"))
+	brokenFile := filepath.Join(base, "not-a-dir")
+	if err := os.WriteFile(brokenFile, []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stalePlatformRoot := filepath.Join(brokenFile, "current")
+	path := filepath.Join(base, "gateway-roots.json")
+	registry := Registry{Path: path, canBindPort: func(string) bool { return true }}
+	if err := registry.Writer(Apply).Register(validRoot, "http://127.0.0.1:4000"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Inject a stale cross-version/corrupt-path entry into the schema-2 index.
+	staleRow := `,"platformRoot":` + strconv.Quote(stalePlatformRoot) + `,"installationId":"` + strings.Repeat("b", 32) + `","url":"http://127.0.0.1:4100"`
+	mutated := strings.Replace(string(raw), "\n  ]\n}", ",\n    {\n      "+strings.TrimPrefix(staleRow, ",")+"\n    }\n  ]\n}", 1)
+	if mutated == string(raw) {
+		t.Fatalf("failed to inject stale row into fixture: %s", raw)
+	}
+	if err := os.WriteFile(path, []byte(mutated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	roots, err := registry.Read()
+	if err != nil {
+		t.Fatalf("Read failed on stale/non-dir entry in schema-2 index: %v", err)
+	}
+	if len(roots) != 1 || roots[0].URL != "http://127.0.0.1:4000" {
+		t.Fatalf("Read roots = %#v, want only valid root", roots)
+	}
+	allocated, err := registry.Allocate(filepath.Join(base, "new"), "http://127.0.0.1:4000", "", gatewayOnlyGraph())
+	if err != nil || allocated != "http://127.0.0.1:4100" {
+		t.Fatalf("Allocate = %q, %v; want http://127.0.0.1:4100", allocated, err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != mutated {
+		t.Fatalf("Read/Allocate mutated gateway-roots.json: err=%v", err)
+	}
+}

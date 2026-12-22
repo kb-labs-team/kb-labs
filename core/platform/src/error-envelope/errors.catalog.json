@@ -1204,7 +1204,9 @@
         "diagnosticPath",
         "logPath",
         "packageManagerExitCode",
-        "packageManagerStderrTail"
+        "packageManagerStderrTail",
+        "path",
+        "reason"
       ],
       "httpStatus": 500
     },

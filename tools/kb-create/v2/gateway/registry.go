@@ -300,26 +300,22 @@ func (r Registry) ClaimantAmong(platformRoot, gatewayURL string, known []Root) (
 	return Root{}, false, nil
 }
 
-// removeMissingRoots filters allocations whose active receipt is absent without
-// mutating the index during planning.
+// removeMissingRoots filters allocations whose active receipt is absent or whose
+// recorded root path/layout cannot be resolved on this launcher without mutating
+// the index during planning.
 func (r Registry) removeMissingRoots(roots []Root) ([]Root, error) {
 	kept := make([]Root, 0, len(roots))
 	for _, root := range roots {
 		layout, err := versionroot.ForPlatformPath(root.PlatformRoot)
 		if err != nil {
-			return nil, err
+			continue
 		}
 		active, err := layout.ExistingPlatformRoot()
-		if errors.Is(err, versionroot.ErrPlatformNotInstalled) || errors.Is(err, os.ErrNotExist) {
-			continue
-		}
 		if err != nil {
-			return nil, err
-		}
-		if _, err := os.Stat(receipt.Path(active)); errors.Is(err, os.ErrNotExist) {
 			continue
-		} else if err != nil {
-			return nil, err
+		}
+		if _, err := os.Stat(receipt.Path(active)); err != nil {
+			continue
 		}
 		kept = append(kept, root)
 	}
