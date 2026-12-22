@@ -656,6 +656,7 @@ export async function registerPluginRegistryRoutes(
   server.get<{ Params: { scope: string; name: string; locale: string } }>(
     `${widgetsBasePath.replace(/\/$/, '')}/@:scope/:name/locales/:locale.json`,
     {
+      config: { uxFixture: { validResult: 'error-envelope' } },
       schema: {
         tags: ['Studio'],
         summary: 'Get sanitized kb.plugin-i18n/1 dictionary for a registered plugin',
