@@ -16,4 +16,11 @@ export class HttpMarketplaceInventorySource implements MarketplaceInventoryDataS
     });
     return result.entries;
   }
+
+  async listPlatformPlugins(): Promise<MarketplaceInstalledPackage[]> {
+    const result = await this.client.fetch<MarketplacePackagesResponse>('/marketplace/packages', {
+      params: { scope: 'platform', kind: 'plugin' },
+    });
+    return result.entries;
+  }
 }
