@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"syscall"
@@ -59,6 +60,10 @@ func startManaged(command *exec.Cmd, mode Mode, _ ProcessObserver) (*Started, er
 	return &Started{pid: command.Process.Pid, wait: func(ctx context.Context) error {
 		return waitCommand(ctx, command, job, pipeWaitDelay)
 	}}, nil
+}
+
+func startManagedPTY(_ *exec.Cmd, _ *os.File, _ ProcessObserver) (*Started, error) {
+	return nil, errors.New("start child pty: not supported on windows")
 }
 
 func waitCommand(ctx context.Context, command *exec.Cmd, job windows.Handle, waitDelay time.Duration) error {
