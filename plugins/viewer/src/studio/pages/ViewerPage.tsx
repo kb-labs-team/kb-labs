@@ -359,22 +359,26 @@ export default function ViewerPage() {
 
             {visibleFiles.length > 0 && (
               <div className="kb-viewer-doc-switcher">
-                {visibleFiles.map((item) => (
-                  <UIButton
-                    key={item.path}
-                    size="small"
-                    variant={selectedFile === item.path ? 'primary' : 'default'}
-                    icon={<UIIcon name={iconForEntry(item.kind)} />}
-                    onClick={() => updateParams({
-                      source,
-                      folder,
-                      node: selectedNodeId,
-                      file: item.path,
-                    })}
-                  >
-                    {item.name}
-                  </UIButton>
-                ))}
+                {visibleFiles.map((item) => {
+                  const isActive = selectedFile === item.path;
+                  return (
+                    <UIButton
+                      key={item.path}
+                      size="small"
+                      variant="default"
+                      className={isActive ? 'kb-viewer-file-chip-active' : undefined}
+                      icon={<UIIcon name={iconForEntry(item.kind)} />}
+                      onClick={() => updateParams({
+                        source,
+                        folder,
+                        node: selectedNodeId,
+                        file: item.path,
+                      })}
+                    >
+                      {item.name}
+                    </UIButton>
+                  );
+                })}
               </div>
             )}
           </div>

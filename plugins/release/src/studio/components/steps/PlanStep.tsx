@@ -7,17 +7,17 @@ import {
   UIButton,
   UICard,
   UIEmptyState,
-  UISpin,
+  UISkeleton,
   UITable,
   UITypographyText,
   UISpace,
   UITag,
-  UIMessage,
   UICheckbox,
   UIAccordion,
   UITimeline,
   UIIcon,
   UIAlert,
+  useAsyncAction,
 } from '@kb-labs/sdk/studio';
 import { useData, useMutateData } from '@kb-labs/sdk/studio';
 import type {
@@ -58,22 +58,29 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
     onPlanReady(hasPlan);
   }, [planData, onPlanReady]);
 
+  const generatePlanAction = useAsyncAction(
+    async () => generatePlan({ scope: selectedScope, scopePath: selectedScopePath, useLLM }),
+    {
+      successMessage: (result) => {
+        const confidencePercent = result.confidence ? Math.round(result.confidence * 100) : 0;
+        const tokensInfo = result.tokensUsed ? `, ${result.tokensUsed} tokens` : '';
+        const method = useLLM ? 'AI-powered' : 'Simple';
+        return `${method} plan generated (${confidencePercent}% confidence${tokensInfo})`;
+      },
+      errorMessage: (error) => `Failed to generate plan: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      onSuccess: () => {
+        void refetchStatus();
+        void refetchPlan();
+      },
+    },
+  );
+
   const handleGenerate = async () => {
-    try {
-      const result = await generatePlan({ scope: selectedScope, scopePath: selectedScopePath, useLLM });
-      refetchStatus();
-      refetchPlan();
-      const confidencePercent = result.confidence ? Math.round(result.confidence * 100) : 0;
-      const tokensInfo = result.tokensUsed ? `, ${result.tokensUsed} tokens` : '';
-      const method = useLLM ? 'AI-powered' : 'Simple';
-      UIMessage.success(`${method} plan generated (${confidencePercent}% confidence${tokensInfo})`);
-    } catch (error) {
-      UIMessage.error(`Failed to generate plan: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    }
+    await generatePlanAction.run();
   };
 
   if (statusLoading) {
-    return <UISpin size="large" style={{ display: 'block', margin: '48px auto' }} />;
+    return <UICard><UISkeleton active lines={5} /></UICard>;
   }
 
   if (!statusData?.hasPlan && !planData?.plan) {
@@ -119,7 +126,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
   }
 
   if (planLoading || !planData?.plan) {
-    return <UISpin size="large" style={{ display: 'block', margin: '48px auto' }} />;
+    return <UICard><UISkeleton active lines={5} /></UICard>;
   }
 
   const { plan } = planData;
@@ -170,7 +177,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
       width: 180,
       ellipsis: true,
       render: (version: string) => version ? (
-        <UITag color="blue" title={version} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <UITag variant="info" title={version} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           {version}
         </UITag>
       ) : '-',
@@ -182,7 +189,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
       width: 180,
       ellipsis: true,
       render: (version: string) => version ? (
-        <UITag color="green" title={version} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <UITag variant="success" title={version} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           {version}
         </UITag>
       ) : '-',
@@ -213,9 +220,8 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
     <UICard
       title={
         <UISpace>
-          <UIIcon name="CheckCircleOutlined" style={{ color: '#52c41a' }} />
           <span>Release Plan Ready</span>
-          <UITag color="blue">{plan.packages.length} package(s)</UITag>
+          <UITag variant="info">{plan.packages.length} package(s)</UITag>
         </UISpace>
       }
       extra={

@@ -117,10 +117,9 @@ export function ErrorGroupsPanel() {
     <UICard
       title={
         <UISpace>
-          <UIIcon name="BugOutlined" />
           <span>Issues by Type</span>
-          {totalErrors > 0 && <UITag color="error">{totalErrors} errors</UITag>}
-          {totalWarnings > 0 && <UITag color="warning">{totalWarnings} warnings</UITag>}
+          {totalErrors > 0 && <UITag variant="error">{totalErrors} errors</UITag>}
+          {totalWarnings > 0 && <UITag variant="warning">{totalWarnings} warnings</UITag>}
         </UISpace>
       }
     >

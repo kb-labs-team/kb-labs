@@ -2,11 +2,15 @@ import * as React from 'react';
 import {
   UIAlert,
   UIButton,
+  UIConfirmModal,
   UIEmptyState,
+  UIField,
   UIInput,
   UIPage,
   UIPageHeader,
+  UISelect,
   UIStatusMark,
+  UITimestamp,
 } from '@kb-labs/studio-ui-kit';
 import { authClient } from '../auth/shared-client.js';
 import styles from './account-pages.module.css';
@@ -29,6 +33,8 @@ export function ApiTokensPage() {
   const [expiresInDays, setExpiresInDays] = React.useState('');
   const [newToken, setNewToken] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [revokeTarget, setRevokeTarget] = React.useState<ApiToken | null>(null);
+  const [revoking, setRevoking] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
@@ -62,12 +68,19 @@ export function ApiTokensPage() {
     }
   };
 
-  const revoke = async (token: ApiToken) => {
+  const confirmRevoke = async () => {
+    if (!revokeTarget) {
+      return;
+    }
+    setRevoking(true);
     try {
-      await authClient.fetch(`/auth/tokens/${token.tokenId}/revoke`, { method: 'POST' });
+      await authClient.fetch(`/auth/tokens/${revokeTarget.tokenId}/revoke`, { method: 'POST' });
+      setRevokeTarget(null);
       await load();
     } catch {
-      setError(`Could not revoke ${token.name}. Refresh the list and try again.`);
+      setError(`Could not revoke ${revokeTarget.name}. Refresh the list and try again.`);
+    } finally {
+      setRevoking(false);
     }
   };
 
@@ -102,10 +115,7 @@ export function ApiTokensPage() {
       )}
 
       <div className={styles.tokenForm}>
-        <div className={styles.field} style={{ marginBottom: 0 }}>
-          <label htmlFor="api-token-name" className={styles.label}>
-            Token name
-          </label>
+        <UIField label="Token name" htmlFor="api-token-name">
           <UIInput
             id="api-token-name"
             value={name}
@@ -113,24 +123,22 @@ export function ApiTokensPage() {
             maxLength={80}
             placeholder="e.g. nightly CI"
           />
-        </div>
+        </UIField>
 
-        <div className={styles.field} style={{ marginBottom: 0 }}>
-          <label htmlFor="api-token-expiry" className={styles.label}>
-            Expiry
-          </label>
-          <select
+        <UIField label="Expiry" htmlFor="api-token-expiry">
+          <UISelect
             id="api-token-expiry"
-            className={styles.nativeSelect}
+            style={{ width: '100%', minWidth: 140 }}
             value={expiresInDays}
-            onChange={(event) => setExpiresInDays(event.target.value)}
-          >
-            <option value="">Never</option>
-            <option value="30">30 days</option>
-            <option value="90">90 days</option>
-            <option value="365">365 days</option>
-          </select>
-        </div>
+            onChange={(value) => setExpiresInDays(String(value ?? ''))}
+            options={[
+              { value: '', label: 'Never' },
+              { value: '30', label: '30 days' },
+              { value: '90', label: '90 days' },
+              { value: '365', label: '365 days' },
+            ]}
+          />
+        </UIField>
 
         <UIButton variant="primary" onClick={() => void create()}>
           Create token
@@ -148,12 +156,17 @@ export function ApiTokensPage() {
           {tokens.map((token) => (
             <li key={token.tokenId} className={styles.tokenRow}>
               <span>
-                {token.name} · {token.expiresAt ? `expires ${new Date(token.expiresAt).toLocaleDateString()}` : 'no expiry'}
+                {token.name} ·{' '}
+                {token.expiresAt ? (
+                  <>expires <UITimestamp value={token.expiresAt} mode="compact" /></>
+                ) : (
+                  'no expiry'
+                )}
               </span>
               {token.revokedAt ? (
-                <UIStatusMark tone="error" label="revoked" />
+                <UIStatusMark tone="error" label="Revoked" />
               ) : (
-                <UIButton size="small" danger onClick={() => void revoke(token)}>
+                <UIButton size="small" danger onClick={() => setRevokeTarget(token)}>
                   Revoke
                 </UIButton>
               )}
@@ -161,6 +174,17 @@ export function ApiTokensPage() {
           ))}
         </ul>
       )}
+
+      <UIConfirmModal
+        open={revokeTarget !== null}
+        title={revokeTarget ? `Revoke "${revokeTarget.name}"?` : 'Revoke token?'}
+        description="Agents or CI jobs using this token will immediately lose access."
+        confirmLabel="Revoke"
+        danger
+        loading={revoking}
+        onCancel={() => setRevokeTarget(null)}
+        onConfirm={confirmRevoke}
+      />
     </UIPage>
   );
 }

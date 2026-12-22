@@ -4,6 +4,7 @@ import {
   SECURITY_HEADERS,
   buildStudioRuntimeConfig,
   resolveDistPath,
+  resolveLocalPluginWidgetPath,
   serializeJsonForHtml,
   stripInternalHeaders,
 } from './server.js';
@@ -99,5 +100,73 @@ describe('S-381.5 — Studio server security helpers', () => {
       Authorization: 'Bearer ok',
       'Content-Type': 'application/json',
     });
+  });
+
+  // case: S-381.5
+  it('resolves local plugin widget paths safely and blocks traversal or invalid inputs', () => {
+    const pluginsDir = resolve('/srv/worktree/plugins');
+
+    expect(
+      resolveLocalPluginWidgetPath(
+        pluginsDir,
+        '/api/v1/projects/prj_123/rest/plugins/@kb-labs/commit/widgets/remoteEntry.js?v=1',
+      ),
+    ).toEqual({
+      widgetsDir: resolve(pluginsDir, 'commit', 'dist', 'widgets'),
+      path: resolve(pluginsDir, 'commit', 'dist', 'widgets', 'remoteEntry.js'),
+    });
+
+    expect(
+      resolveLocalPluginWidgetPath(
+        pluginsDir,
+        '/plugins/@kb-labs/quality/widgets/chunks/main.js',
+      ),
+    ).toEqual({
+      widgetsDir: resolve(pluginsDir, 'quality', 'dist', 'widgets'),
+      path: resolve(pluginsDir, 'quality', 'dist', 'widgets', 'chunks', 'main.js'),
+    });
+
+    expect(
+      resolveLocalPluginWidgetPath(
+        pluginsDir,
+        '/plugins/%40kb-labs%2Frelease/widgets/remoteEntry.js',
+      ),
+    ).toEqual({
+      widgetsDir: resolve(pluginsDir, 'release', 'dist', 'widgets'),
+      path: resolve(pluginsDir, 'release', 'dist', 'widgets', 'remoteEntry.js'),
+    });
+
+    expect(
+      resolveLocalPluginWidgetPath(
+        pluginsDir,
+        '/plugins/@kb-labs/commit/widgets/../package.json',
+      ),
+    ).toEqual({ status: 403 });
+
+    expect(
+      resolveLocalPluginWidgetPath(
+        pluginsDir,
+        '/plugins/@kb-labs/commit/widgets/%2e%2e/package.json',
+      ),
+    ).toEqual({ status: 403 });
+
+    expect(
+      resolveLocalPluginWidgetPath(
+        pluginsDir,
+        '/plugins/@kb-labs/commit/widgets/app%00.js',
+      ),
+    ).toEqual({ status: 400 });
+
+    expect(
+      resolveLocalPluginWidgetPath(
+        pluginsDir,
+        '/plugins/@kb-labs/commit/widgets/%E0%A4%A',
+      ),
+    ).toEqual({ status: 400 });
+
+    expect(resolveLocalPluginWidgetPath(pluginsDir, '/api/v1/projects')).toBeNull();
+    expect(resolveLocalPluginWidgetPath(pluginsDir, '/plugins/@kb-labs/../etc/widgets/a.js')).toBeNull();
+    expect(resolveLocalPluginWidgetPath(null, '/plugins/@kb-labs/commit/widgets/remoteEntry.js')).toBeNull();
+    expect(resolveLocalPluginWidgetPath('', '/plugins/@kb-labs/commit/widgets/remoteEntry.js')).toBeNull();
   });
 });

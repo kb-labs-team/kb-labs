@@ -40,7 +40,7 @@ export function DependenciesTab() {
       render: (versions: VersionInfo[]) => (
         <>
           {versions.map((v) => (
-            <UITag key={v.version} color="orange">
+            <UITag key={v.version} variant="warning">
               {v.version} ({v.count})
             </UITag>
           ))}

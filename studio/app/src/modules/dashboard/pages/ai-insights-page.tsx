@@ -3,6 +3,7 @@ import {
   UICard,
   UIInputTextArea,
   UIButton,
+  UIIcon,
   UITypographyText,
   UITypographyParagraph,
   UISpace,
@@ -15,17 +16,6 @@ import {
   UITooltip,
   UIMessage,
 } from '@kb-labs/studio-ui-kit';
-import {
-  SendOutlined,
-  RobotOutlined,
-  UserOutlined,
-  BulbOutlined,
-  CopyOutlined,
-  CheckOutlined,
-  ReloadOutlined,
-  SettingOutlined,
-  InfoCircleOutlined,
-} from '@ant-design/icons';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { usePrometheusMetrics, useIncidents } from '@kb-labs/studio-data-client';
 import { UIMarkdownViewer } from '@kb-labs/studio-ui-kit';
@@ -201,7 +191,7 @@ export function AIInsightsPage() {
         styles={{ body: { flex: 1, display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden' } }}
         title={
           <UISpace>
-            <RobotOutlined />
+            <UIIcon name="bot" />
             <span>AI Assistant</span>
             {metricsLoading && <UISpin size="small" />}
           </UISpace>
@@ -209,11 +199,11 @@ export function AIInsightsPage() {
         extra={
           <UISpace>
             <UITooltip title="Clear conversation">
-              <UIButton icon={<ReloadOutlined />} onClick={handleClear} disabled={messages.length === 0} />
+              <UIButton icon={<UIIcon name="refresh" />} onClick={handleClear} disabled={messages.length === 0} />
             </UITooltip>
             <UITooltip title="Configure context">
               <UIButton
-                icon={<SettingOutlined />}
+                icon={<UIIcon name="settings" />}
                 onClick={() => setShowConfig(!showConfig)}
                 variant={showConfig ? 'primary' : 'default'}
               />
@@ -225,7 +215,7 @@ export function AIInsightsPage() {
         <div style={{ flex: 1, overflow: 'auto', padding: 16 }}>
           {messages.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '48px 24px' }}>
-              <RobotOutlined style={{ fontSize: 48, color: '#bfbfbf', marginBottom: 16 }} />
+              <UIIcon name="bot" color="tertiary" style={{ fontSize: 48, marginBottom: 16 }} />
               <UITypographyText type="secondary" style={{ display: 'block', marginBottom: 24 }}>
                 Ask me anything about your system's performance, errors, or health.
                 I'll analyze real-time metrics and provide actionable insights.
@@ -233,13 +223,13 @@ export function AIInsightsPage() {
 
               <div style={{ marginTop: 24 }}>
                 <UITypographyText strong style={{ display: 'block', marginBottom: 12 }}>
-                  <BulbOutlined /> Suggested questions:
+                  <UIIcon name="lightbulb" /> Suggested questions:
                 </UITypographyText>
                 <UISpace wrap style={{ justifyContent: 'center' }}>
                   {SUGGESTED_QUESTIONS.map((q, i) => (
                     <UITag
                       key={i}
-                      color="blue"
+                      variant="info"
                       style={{ cursor: 'pointer', padding: '4px 12px' }}
                       onClick={() => handleSuggestion(q.text)}
                     >
@@ -271,7 +261,7 @@ export function AIInsightsPage() {
                   >
                     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                       {msg.role === 'assistant' && (
-                        <RobotOutlined style={{ marginTop: 4, color: 'var(--link)' }} />
+                        <UIIcon name="bot" color="accent" style={{ marginTop: 4 }} />
                       )}
                       <div style={{ flex: 1 }}>
                         {msg.thinking ? (
@@ -286,7 +276,7 @@ export function AIInsightsPage() {
                             style={{
                               margin: 0,
                               whiteSpace: 'pre-wrap',
-                              color: '#fff',
+                              color: 'var(--bg-primary)',
                             }}
                           >
                             {msg.content}
@@ -302,16 +292,16 @@ export function AIInsightsPage() {
                           </div>
                         )}
                       </div>
-                      {msg.role === 'user' && <UserOutlined style={{ marginTop: 4 }} />}
+                      {msg.role === 'user' && <UIIcon name="user" style={{ marginTop: 4 }} />}
                     </div>
                     {msg.role === 'assistant' && !msg.thinking && (
                       <div style={{ marginTop: 8, textAlign: 'right' }}>
                         <UIButton
                           variant="text"
                           size="small"
-                          icon={copiedId === msg.id ? <CheckOutlined /> : <CopyOutlined />}
+                          icon={copiedId === msg.id ? <UIIcon name="check" /> : <UIIcon name="copy" />}
                           onClick={() => handleCopy(msg.content, msg.id)}
-                          style={{ color: '#8c8c8c' }}
+                          style={{ color: 'var(--text-secondary)' }}
                         >
                           {copiedId === msg.id ? 'Copied' : 'Copy'}
                         </UIButton>
@@ -326,7 +316,7 @@ export function AIInsightsPage() {
         </div>
 
         {/* Input Area */}
-        <div style={{ padding: 16, borderTop: '1px solid #f0f0f0' }}>
+        <div style={{ padding: 16, borderTop: '1px solid var(--border-hairline, var(--border-primary))' }}>
           <UISpaceCompact style={{ width: '100%' }}>
             <UIInputTextArea
               ref={inputRef}
@@ -344,7 +334,7 @@ export function AIInsightsPage() {
             />
             <UIButton
               variant="primary"
-              icon={<SendOutlined />}
+              icon={<UIIcon name="arrow-up" />}
               onClick={handleSend}
               loading={isLoading}
               disabled={!input.trim()}
@@ -360,12 +350,7 @@ export function AIInsightsPage() {
 
       {/* Context Panel */}
       <UICard
-        title={
-          <UISpace>
-            <InfoCircleOutlined />
-            <span>Context</span>
-          </UISpace>
-        }
+        title="Context"
         style={{ width: 320, flexShrink: 0 }}
         styles={{ body: { padding: 16 } }}
       >
@@ -400,7 +385,7 @@ export function AIInsightsPage() {
                   key={incident.id}
                   style={{
                     padding: 8,
-                    background: '#fafafa',
+                    background: 'var(--bg-tertiary)',
                     borderRadius: 4,
                     borderLeft: `3px solid ${
                       incident.severity === 'critical' ? 'var(--error)' :
@@ -417,7 +402,7 @@ export function AIInsightsPage() {
 
         {/* Context Configuration */}
         {showConfig && (
-          <div style={{ borderTop: '1px solid #f0f0f0', paddingTop: 16 }}>
+          <div style={{ borderTop: '1px solid var(--border-hairline, var(--border-primary))', paddingTop: 16 }}>
             <UITypographyText strong style={{ display: 'block', marginBottom: 12 }}>Context Settings</UITypographyText>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -477,7 +462,7 @@ export function AIInsightsPage() {
         {/* Suggested Questions */}
         <div style={{ marginTop: 24 }}>
           <UITypographyText strong style={{ display: 'block', marginBottom: 12 }}>
-            <BulbOutlined /> Quick Questions
+            <UIIcon name="lightbulb" /> Quick Questions
           </UITypographyText>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {SUGGESTED_QUESTIONS.slice(0, 4).map((q, i) => (

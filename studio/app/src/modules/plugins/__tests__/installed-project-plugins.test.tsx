@@ -68,7 +68,7 @@ describe('InstalledProjectPlugins', () => {
     renderPanel({ projectPlugins: { listPlugins } as never });
 
     expect(await screen.findByText('Plugins unavailable')).toBeDefined();
-    expect(screen.getByLabelText('unavailable state')).toBeDefined();
+    expect(screen.getByRole('alert')).toBeDefined();
     expect(screen.queryByText('No plugins installed')).toBeNull();
     expect(listPlugins).toHaveBeenCalledTimes(1);
 

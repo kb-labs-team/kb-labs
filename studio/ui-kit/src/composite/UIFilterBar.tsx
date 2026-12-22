@@ -1,0 +1,124 @@
+/**
+ * UIFilterBar component - Responsive filter toolbar
+ *
+ * Shows search, primary filters, secondary filters, and actions inline on desktop.
+ * Below 768px collapses secondary filters into a bottom drawer so mobile toolbars
+ * stay compact and touch-friendly.
+ */
+
+import * as React from 'react';
+import { MEDIA_QUERIES } from '@kb-labs/studio-ui-core';
+import { UIButton } from '../core/UIButton';
+import { UIIcon } from '../core/UIIcon';
+import { UIDrawer } from '../overlay/UIDrawer';
+import { useUiKitMediaQuery } from '../internal/use-media-query';
+import styles from './UIFilterBar.module.css';
+
+export interface UIFilterBarProps {
+  /** Primary search input */
+  search?: React.ReactNode;
+  /** High-frequency filters kept visible on all viewports */
+  primary?: React.ReactNode;
+  /** Secondary filters moved into a bottom sheet on mobile */
+  secondary?: React.ReactNode;
+  /** Optional inline summary/count shown before actions (e.g. tabular-nums result count) */
+  meta?: React.ReactNode;
+  /** Right-aligned toolbar actions */
+  actions?: React.ReactNode;
+  /** Active count shown on the mobile Filters button */
+  activeFilterCount?: number;
+  /** Title for the mobile filters sheet */
+  drawerTitle?: string;
+  /** Optional reset handler rendered inside the mobile filters sheet */
+  onReset?: () => void;
+  /** Optional className */
+  className?: string;
+}
+
+export function UIFilterBar({
+  search,
+  primary,
+  secondary,
+  meta,
+  actions,
+  activeFilterCount = 0,
+  drawerTitle = 'Filters',
+  onReset,
+  className,
+}: UIFilterBarProps) {
+  const isMobile = useUiKitMediaQuery(MEDIA_QUERIES.mobile, false);
+  const [open, setOpen] = React.useState(false);
+
+  if (isMobile) {
+    const filterLabel = activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters';
+    return (
+      <div className={[styles.mobileRoot, className].filter(Boolean).join(' ')}>
+        {(search || secondary) && (
+          <div className={styles.mobileRow}>
+            {search && <div className={styles.mobileSearch}>{search}</div>}
+            {secondary && (
+              <UIButton
+                variant="default"
+                icon={<UIIcon name="FilterOutlined" />}
+                onClick={() => setOpen(true)}
+                className={styles.mobileFiltersButton}
+                aria-label={filterLabel}
+              >
+                {filterLabel}
+              </UIButton>
+            )}
+          </div>
+        )}
+        {(primary || meta || actions) && (
+          <div className={styles.group}>
+            {primary}
+            {(meta || actions) && (
+              <div className={styles.actions}>
+                {meta && <span className={styles.meta}>{meta}</span>}
+                {actions}
+              </div>
+            )}
+          </div>
+        )}
+        {secondary && (
+          <UIDrawer
+            title={drawerTitle}
+            placement="bottom"
+            height="auto"
+            open={open}
+            onClose={() => setOpen(false)}
+            mobileBottomSheet
+            footer={
+              <div className={styles.drawerFooter}>
+                {onReset && (
+                  <UIButton variant="default" onClick={onReset}>
+                    Reset
+                  </UIButton>
+                )}
+                <UIButton variant="primary" onClick={() => setOpen(false)}>
+                  Done
+                </UIButton>
+              </div>
+            }
+          >
+            <div className={styles.drawerBody}>{secondary}</div>
+          </UIDrawer>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className={[styles.root, className].filter(Boolean).join(' ')}>
+      {search && <div className={styles.search}>{search}</div>}
+      {primary && <div className={styles.group}>{primary}</div>}
+      {secondary && <div className={styles.group}>{secondary}</div>}
+      {(meta || actions) && (
+        <div className={styles.actions}>
+          {meta && <span className={styles.meta}>{meta}</span>}
+          {actions}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -799,22 +799,22 @@ function AgentsPage() {
   const canSend = (!!task.trim() || attachments.length > 0) && !startRunMutation.isLoading;
 
   return (
-    <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: token.colorBgLayout }}>
+    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--bg-primary)' }}>
       {contextHolder}
-      <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: currentSessionId || settingsView ? 'hidden' : 'auto' }}>
+      <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden' }}>
       <main style={{ display: 'flex', flexDirection: 'column', flex: '1 1 420px', minWidth: 'min(420px, 100%)',
-        minHeight: currentSessionId || settingsView ? 0 : 'min-content', overflowY: settingsView ? 'auto' : undefined, justifyContent: currentSessionId || settingsView ? undefined : 'safe center' }}>
+        minHeight: 0, overflowY: 'auto', justifyContent: currentSessionId || settingsView ? undefined : 'safe center' }}>
       {settingsView ? <AgentProjectSettings onBack={returnToChat}
         section={searchParams.get('section') ?? 'skills'} onSection={section => {
           const next = new URLSearchParams(searchParams);
           next.set('section', section);
           setSearchParams(next, { replace: true });
         }} /> : <>
-      {currentSessionId && <header style={{ width: '100%', maxWidth: 860, margin: '0 auto', padding: '16px 20px 10px',
+      {currentSessionId && <header style={{ width: '100%', maxWidth: 840, margin: '0 auto', padding: '12px 20px',
         display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexShrink: 0, boxSizing: 'border-box',
-        borderBottom: `1px solid ${token.colorBorderSecondary}` }}>
+        borderBottom: '1px solid var(--border-hairline, var(--border-primary))' }}>
         <h1 style={{ margin: 0, minWidth: 0, flex: '1 1 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-          color: token.colorText, fontSize: 16, lineHeight: '24px', fontWeight: 600 }}>{chatTitle}</h1>
+          color: 'var(--text-primary)', fontSize: 15, lineHeight: '22px', fontWeight: 600, letterSpacing: '-0.015em' }}>{chatTitle}</h1>
         <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0, gap: 4 }}>
           <PlanReview key={'plan-' + currentSessionId} sessionId={currentSessionId} disabled={isRunning} access={toolAccess} model={modelSettings} onStarted={runId => dispatchRun({ type: 'started', sessionId: currentSessionId, runId })} />
           <RunActivity key={currentSessionId} sessionId={currentSessionId} />
@@ -832,13 +832,19 @@ function AgentsPage() {
             <UIButton shape="circle" aria-label="Jump to latest" icon={<UIIcon name="ArrowDownOutlined" />} onClick={jumpToLatest} />
           </UITooltip>
         </div>}
-      </div> : <section aria-label="New conversation" style={{ width: '100%', maxWidth: 760,
+      </div> : <section aria-label="New conversation" style={{ width: '100%', maxWidth: 720,
         margin: '0 auto', padding: '24px 20px 16px', boxSizing: 'border-box', flexShrink: 0 }}>
-        <h1 style={{ margin: 0, color: token.colorText, fontSize: 30, lineHeight: '38px', fontWeight: 600,
-          fontFamily: 'var(--font-heading)', display: 'flex', alignItems: 'center', gap: 12 }}>
-          <UIIcon name="RobotOutlined" style={{ fontSize: 24, color: token.colorTextSecondary }} />
+        <div style={{ fontSize: 11, fontWeight: 600, lineHeight: '14px', letterSpacing: '0.06em',
+          textTransform: 'uppercase', color: 'var(--text-tertiary)', marginBottom: 8 }}>
+          Agent workspace
+        </div>
+        <h1 style={{ margin: 0, color: 'var(--text-primary)', fontSize: 24, lineHeight: '30px', fontWeight: 600,
+          letterSpacing: '-0.025em', fontFamily: 'var(--font-heading)' }}>
           What are we working on?
         </h1>
+        <p style={{ margin: '6px 0 0', fontSize: 13, lineHeight: '19px', color: 'var(--text-secondary)' }}>
+          Inspect code, plan changes, or run tasks in the selected project.
+        </p>
       </section>}
 
       {queue.pendingMessages.length > 0 && (
@@ -884,8 +890,8 @@ function AgentsPage() {
         onClose={() => setBranchOpen(false)} onBranch={id => { setBranchOpen(false); handleSessionChange(id); }} />}
       {/* Composer */}
       <div ref={composerRef} style={{ flexShrink: 0,
-        padding: currentSessionId ? `0 clamp(8px, 2vw, 20px) ${compactViewport ? 52 : 18}px` : '0 clamp(8px, 2vw, 20px)' }}>
-        <div style={{ maxWidth: currentSessionId ? 860 : 760, margin: '0 auto', width: '100%' }}>
+        padding: currentSessionId ? `0 clamp(12px, 2vw, 20px) ${compactViewport ? 52 : 18}px` : '0 clamp(12px, 2vw, 20px)' }}>
+        <div style={{ maxWidth: currentSessionId ? 840 : 720, margin: '0 auto', width: '100%' }}>
           <UIDropzone label="Drop files to attach" disabled={runStatus === 'stopping'}
             accept="text/plain,text/markdown,image/png,image/jpeg,image/webp" multiple
             onFiles={files => void addFiles(files)}>
@@ -893,13 +899,11 @@ function AgentsPage() {
             onFocus={() => setInputFocused(true)}
             onBlur={() => setInputFocused(false)}
             style={{
-              border: `1px solid ${inputFocused ? token.colorTextSecondary : token.colorBorderSecondary}`,
+              border: `1px solid ${inputFocused ? 'var(--border-control, var(--border-secondary))' : 'var(--border-hairline-strong, var(--border-primary))'}`,
               borderRadius: 12,
-              background: token.colorBgContainer,
-              boxShadow: inputFocused
-                ? `0 0 0 2px ${token.colorFillSecondary}`
-                : currentSessionId ? token.boxShadowTertiary : token.boxShadowSecondary,
-              transition: 'border-color 0.15s, box-shadow 0.15s',
+              background: 'var(--bg-secondary)',
+              boxShadow: inputFocused ? '0 0 0 3px var(--accent-pill-bg, rgba(148,163,184,0.12))' : 'none',
+              transition: 'border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out)',
               overflow: 'hidden',
             }}
           >
@@ -963,7 +967,8 @@ function AgentsPage() {
                 })}
               </div>)}
             </div>}
-            <div style={{ display: 'flex', alignItems: 'flex-end', flexWrap: 'wrap', gap: 6, padding: '6px 8px 10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, padding: '8px 10px',
+              borderTop: '1px solid var(--border-hairline, var(--border-primary))' }}>
               <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4,
                 flex: '1 1 140px', minWidth: 0, maxWidth: '100%' }}>
                 <UIDropdown trigger={['click']} placement="topLeft" menu={{
@@ -1040,23 +1045,35 @@ function AgentsPage() {
             </div>
           </div>}
           </UIDropzone>
-          {!currentSessionId && <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 8 }}>
+          {!currentSessionId && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingTop: 12 }}>
             <WorkspaceChoice workspace={workspace} onWorkspace={setWorkspace} disabled={isRunning}
               open={workspaceOpen} onOpenChange={setWorkspaceOpen} />
+            <span style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>Enter to send · / commands · $ skills</span>
           </div>}
         </div>
       </div>
       {!currentSessionId && turnsWithThinkingLoader.length === 0 && <section aria-label="Suggested starting prompts"
-        style={{ width: '100%', maxWidth: 760, margin: '0 auto', padding: '14px 20px 24px', boxSizing: 'border-box' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        style={{ width: '100%', maxWidth: 720, margin: '0 auto', padding: '14px 20px 24px', boxSizing: 'border-box' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {([
-            { label: 'Review recent changes', icon: 'SearchOutlined', prompt: 'Review the recent changes in this project and identify any risks.' },
-            { label: 'Explain the codebase', icon: 'CodeOutlined', prompt: 'Explain the structure of this codebase and its main components.' },
-            { label: 'Investigate a failing test', icon: 'ExperimentOutlined', prompt: 'Investigate a failing test in this project and suggest a fix.' },
-          ] as const).map(item => <UIButton key={item.label} variant="text" size="small"
-            style={{ color: token.colorTextSecondary, height: 'auto', padding: '6px 8px', display: 'inline-flex', gap: 6 }}
+            { label: 'Review recent changes', icon: 'search', prompt: 'Review the recent changes in this project and identify any risks.' },
+            { label: 'Explain the codebase', icon: 'code', prompt: 'Explain the structure of this codebase and its main components.' },
+            { label: 'Investigate a failing test', icon: 'flask', prompt: 'Investigate a failing test in this project and suggest a fix.' },
+          ] as const).map(item => <UIButton key={item.label} variant="default" size="small"
+            style={{
+              height: 30,
+              padding: '0 10px',
+              borderRadius: 8,
+              border: '1px solid var(--border-hairline-strong, var(--border-primary))',
+              background: 'var(--bg-secondary)',
+              color: 'var(--text-secondary)',
+              fontSize: 12.5,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+            }}
             onClick={() => startWith(item.prompt)}>
-            <UIIcon name={item.icon} style={{ fontSize: 15 }} />{item.label}
+            <UIIcon name={item.icon} size="xs" color="tertiary" />{item.label}
           </UIButton>)}
         </div>
       </section>}

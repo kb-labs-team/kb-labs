@@ -132,6 +132,7 @@ export function UIModal({
       confirmLoading={confirmLoading}
       onOk={onOk}
       onCancel={onCancel || onClose}
+      wrapClassName={styles.wrap}
       className={clsx(
         styles.modal,
         !title && !description && styles.titleless,

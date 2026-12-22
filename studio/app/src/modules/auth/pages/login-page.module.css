@@ -30,7 +30,7 @@
   align-items: center;
   justify-content: center;
   margin: 0 auto 16px;
-  color: #fff;
+  color: var(--text-inverse);
 }
 
 .title {

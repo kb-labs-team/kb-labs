@@ -29,7 +29,7 @@ export function ProjectSwitchLoading({ children }: { children: React.ReactNode }
   }, [client, fetching, finishProjectSwitch, isProjectQuery, isSwitchingProject]);
 
   return (
-    <div style={{ position: 'relative', minHeight: '100vh' }} aria-busy={loading}>
+    <div style={{ position: 'relative', flex: '1 1 auto', minHeight: '100%', display: 'flex', flexDirection: 'column' }} aria-busy={loading}>
       {loading && (
         <div role="status" aria-label="Loading project data" style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 72, background: 'var(--bg-primary)' }}>
           <div style={{ display: 'grid', justifyItems: 'center', gap: 8 }}>
@@ -38,7 +38,7 @@ export function ProjectSwitchLoading({ children }: { children: React.ReactNode }
           </div>
         </div>
       )}
-      <div aria-hidden={loading} style={{ visibility: loading ? 'hidden' : undefined }}>
+      <div aria-hidden={loading} style={{ flex: '1 1 auto', minHeight: 0, visibility: loading ? 'hidden' : undefined }}>
         {children}
       </div>
     </div>

@@ -12,3 +12,4 @@ export * from './UIPieChart';
 export * from './UIBarChart';
 export * from './UIStatisticsChart';
 export * from './useChartColors';
+export * from './UIChartCard';

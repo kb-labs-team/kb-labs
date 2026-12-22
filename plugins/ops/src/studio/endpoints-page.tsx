@@ -42,7 +42,7 @@ export default function EndpointsPage() {
   const hostCerts = data?.hostCerts ?? [];
 
   return (
-    <UIPage width="full">
+    <UIPage>
       <UIPageHeader
         title="Endpoints & TLS"
         description={

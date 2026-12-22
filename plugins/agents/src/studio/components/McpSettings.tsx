@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import {
   UIButton, UIInput, UIInputTextArea, UISwitch, UISelect, UICheckbox, UITypographyText,
   UISegmented, UIForm, UIFormItem, UIList, UIListItem, UIListItemMeta, UIEmptyState,
-  UISpin, UIAlert, UIAccordion, UIModal, UICard, UIStack, UIFlex, UITitle, useData, useMutateData,
+  UISkeleton, UIAlert, UIAccordion, UIModal, UICard, UIStack, UIFlex, UITitle, useData, useMutateData,
 } from '@kb-labs/sdk/studio';
 import type { BuiltinMcpEndpoint, McpServerConfig, McpDiscovery, McpProposal } from '../../contracts/index.js';
 
@@ -236,7 +236,7 @@ export function McpSettings() {
         <UIButton onClick={() => edit(emptyServer())}>Add server</UIButton>
       </UIFlex>}
     </UIFlex>
-    {servers.isLoading && <UISpin />}
+    {servers.isLoading && <UISkeleton active lines={3} />}
     {servers.isError && <UIAlert variant="error" message={errorText(servers.error)} action={<UIButton onClick={() => void servers.refetch()}>Retry</UIButton>} />}
     {!editing && !servers.isLoading && !servers.isError && !servers.data?.servers.length && <UIEmptyState title="No MCP servers configured" />}
     {!!servers.data?.servers.length && <UIList dataSource={servers.data.servers} renderItem={server =>

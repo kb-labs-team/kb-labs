@@ -51,10 +51,24 @@ export function UITag({
   onClick,
   ...rest
 }: UITagProps) {
-  const legacyPresetMap: Record<string, string> = {
+  const legacyPresetMap: Record<string, string | undefined> = {
     green: 'success',
+    lime: 'success',
     orange: 'warning',
+    gold: 'warning',
+    volcano: 'warning',
     red: 'error',
+    magenta: 'error',
+    blue: 'processing',
+    geekblue: 'processing',
+    cyan: 'processing',
+    purple: 'processing',
+    info: 'processing',
+    processing: 'processing',
+    default: undefined,
+    neutral: undefined,
+    gray: undefined,
+    grey: undefined,
   };
   // Preset *status* names (not raw hex/CSS-var values) — Ant Design resolves these
   // through the Tag component's own theme tokens (see theme-adapter.ts `Tag: {...}`),
@@ -78,7 +92,9 @@ export function UITag({
 
   const normalizedColor = color?.trim().toLowerCase();
   const resolvedColor = color
-    ? legacyPresetMap[normalizedColor ?? ''] ?? color
+    ? normalizedColor && Object.prototype.hasOwnProperty.call(legacyPresetMap, normalizedColor)
+      ? legacyPresetMap[normalizedColor]
+      : color
     : colorMap[variant];
 
   return (

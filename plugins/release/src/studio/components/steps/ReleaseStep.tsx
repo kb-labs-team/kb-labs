@@ -14,11 +14,12 @@ import {
   UIAccordion,
   UITag,
   UIBadge,
-  UIPopconfirm,
+  UIConfirmModal,
   UIDivider,
   UIMessage,
   UIIcon,
   UISkeleton,
+  useAsyncAction,
 } from '@kb-labs/sdk/studio';
 import { useData, useMutateData, useTheme } from '@kb-labs/sdk/studio';
 import type {
@@ -58,6 +59,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
   const [releaseStarted, setReleaseStarted] = React.useState(false);
   const [releaseComplete, setReleaseComplete] = React.useState(false);
   const [releaseError, setReleaseError] = React.useState<string | null>(null);
+  const [rollbackOpen, setRollbackOpen] = React.useState(false);
 
   const planUrl = selectedScope ? `/v1/plugins/release/plan?scope=${encodeURIComponent(selectedScope)}` : '';
   const checksUrl = selectedScope ? `/v1/plugins/release/checks?scope=${encodeURIComponent(selectedScope)}` : '';
@@ -140,18 +142,26 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
     }
   };
 
-  const handleRollback = async () => {
-    try {
+  const rollbackAction = useAsyncAction(
+    async () => {
       await rollback({ scope: selectedScope });
-      UIMessage.success('Rollback completed successfully');
-      setReleaseComplete(false);
-      setReleaseStarted(false);
-      setReleaseError(null);
-      setChecksComplete(false);
-      setChecks((prev) => prev.map((c) => ({ ...c, status: 'pending' as const, error: undefined, duration: undefined })));
-    } catch (error) {
-      UIMessage.error(`Rollback failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    }
+    },
+    {
+      successMessage: 'Rollback completed successfully',
+      errorMessage: (error) => `Rollback failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      onSuccess: () => {
+        setRollbackOpen(false);
+        setReleaseComplete(false);
+        setReleaseStarted(false);
+        setReleaseError(null);
+        setChecksComplete(false);
+        setChecks((prev) => prev.map((c) => ({ ...c, status: 'pending' as const, error: undefined, duration: undefined })));
+      },
+    },
+  );
+
+  const handleRollback = async () => {
+    await rollbackAction.run();
   };
 
   const resetChecks = () => {
@@ -182,21 +192,26 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
           title="Release Published!"
           subTitle={`${planData?.plan?.packages.length ?? 0} package(s) published to npm`}
           extra={[
-            <UIPopconfirm
+            <UIButton
               key="rollback"
-              title="Rollback Release"
-              description="This will unpublish the packages. Are you sure?"
-              icon={<UIIcon name="ExclamationCircleOutlined" style={{ color: '#ff4d4f' }} />}
-              onConfirm={() => void handleRollback()}
-              okText="Yes, Rollback"
-              okButtonProps={{ danger: true }}
-              cancelText="Cancel"
+              icon={<UIIcon name="RollbackOutlined" />}
+              loading={rollbackLoading || rollbackAction.isPending}
+              danger
+              onClick={() => setRollbackOpen(true)}
             >
-              <UIButton icon={<UIIcon name="RollbackOutlined" />} loading={rollbackLoading} danger>
-                Rollback
-              </UIButton>
-            </UIPopconfirm>,
+              Rollback
+            </UIButton>,
           ]}
+        />
+        <UIConfirmModal
+          open={rollbackOpen}
+          danger
+          title="Rollback release"
+          description="This will unpublish the packages. Are you sure?"
+          confirmLabel="Rollback"
+          loading={rollbackLoading || rollbackAction.isPending}
+          onConfirm={() => void handleRollback()}
+          onCancel={() => setRollbackOpen(false)}
         />
       </UICard>
     );
@@ -220,7 +235,15 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
             <UITypographyText type="secondary">No checks configured in kb.config.json release.checks</UITypographyText>
           )}
           {checks.map((check) => (
-            <UICard key={check.id} size="small" status={checkCardStatus(check.status)}>
+            <div
+              key={check.id}
+              style={{
+                padding: '10px 12px',
+                borderRadius: 8,
+                background: 'var(--bg-tertiary)',
+                border: `1px solid ${check.status === 'failed' ? 'var(--status-error-border, var(--border-primary))' : check.status === 'passed' ? 'var(--status-success-border, var(--border-primary))' : 'var(--border-hairline, var(--border-primary))'}`,
+              }}
+            >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <UISpace>
                   {getCheckStatusIcon(check.status)}
@@ -244,7 +267,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
                 </UISpace>
                 {check.duration && <UITag>{(check.duration / 1000).toFixed(1)}s</UITag>}
               </div>
-            </UICard>
+            </div>
           ))}
           <div style={{ display: 'flex', gap: 8 }}>
             <UIButton
@@ -291,14 +314,14 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
               items={[{
                 key: 'summary',
                 label: 'Release Summary',
-                extra: <UITag color="blue">{planData.plan.packages.length} package(s)</UITag>,
+                extra: <UITag variant="info">{planData.plan.packages.length} package(s)</UITag>,
                 children: (
                   <div>
                     {planData.plan.packages.map((pkg) => (
                       <div key={pkg.name} style={{ marginBottom: 4 }}>
                         <UITypographyText code>{pkg.name}</UITypographyText>
                         <UITypographyText type="secondary"> {pkg.currentVersion} → </UITypographyText>
-                        <UITypographyText strong style={{ color: '#52c41a' }}>{pkg.nextVersion}</UITypographyText>
+                        <UITypographyText strong style={{ color: 'var(--success-text)' }}>{pkg.nextVersion}</UITypographyText>
                       </div>
                     ))}
                   </div>

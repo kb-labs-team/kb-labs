@@ -1,26 +1,15 @@
-.page {
-  width: min(100%, 820px);
-  margin: 0 auto;
-  padding: 32px 24px 64px;
+.settingsBody {
   color: var(--text-primary);
   font-family: var(--font-body);
 }
 
-.header {
-  padding-bottom: 24px;
-  border-bottom: 1px solid var(--border-primary);
+.settingsBody > .section:first-child,
+.settingsBody > form > .section:first-child,
+.settingsBody > div > .section:first-child {
+  padding-top: 0;
 }
 
-.header h1 {
-  margin: 0;
-  font-family: var(--font-heading);
-  font-size: 24px;
-  line-height: 32px;
-  font-weight: 600;
-  letter-spacing: -.025em;
-}
-
-.header p, .section p {
+.section p {
   margin: 4px 0 0;
   color: var(--text-secondary);
   font-size: 14px;
@@ -66,21 +55,21 @@
   inset: 0;
   display: flex;
   background: var(--preview-bg);
-  --preview-bg: #f9fafb;
-  --preview-rail: #e8ebef;
-  --preview-panel: #f0f2f5;
-  --preview-line: #b6bdc7;
-  --preview-border: #d3d8df;
-  --preview-active: #cbd4e4;
+  --preview-bg: #f9fafb; /* studio-standards-ignore: theme preview swatch */
+  --preview-rail: #e8ebef; /* studio-standards-ignore: theme preview swatch */
+  --preview-panel: #f0f2f5; /* studio-standards-ignore: theme preview swatch */
+  --preview-line: #b6bdc7; /* studio-standards-ignore: theme preview swatch */
+  --preview-border: #d3d8df; /* studio-standards-ignore: theme preview swatch */
+  --preview-active: #cbd4e4; /* studio-standards-ignore: theme preview swatch */
 }
 
 .previewCanvas[data-theme="dark"], .previewDark {
-  --preview-bg: #191b20;
-  --preview-rail: #242730;
-  --preview-panel: #20232a;
-  --preview-line: #575e6b;
-  --preview-border: #343943;
-  --preview-active: #3a465e;
+  --preview-bg: #191b20; /* studio-standards-ignore: theme preview swatch */
+  --preview-rail: #242730; /* studio-standards-ignore: theme preview swatch */
+  --preview-panel: #20232a; /* studio-standards-ignore: theme preview swatch */
+  --preview-line: #575e6b; /* studio-standards-ignore: theme preview swatch */
+  --preview-border: #343943; /* studio-standards-ignore: theme preview swatch */
+  --preview-active: #3a465e; /* studio-standards-ignore: theme preview swatch */
 }
 
 .previewDark {
@@ -315,21 +304,28 @@
 }
 
 @media (max-width: 720px) {
+  .appRowHeader {
+    display: none;
+  }
   .appRow {
     grid-template-columns: 1fr;
-    gap: 8px;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--border-hairline-strong, var(--border-primary));
+    border-radius: 10px;
+    background: var(--bg-secondary);
+    margin-bottom: 8px;
   }
   .appRowControls {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: 10px 14px;
   }
   .appRowSelect { width: 100%; }
 }
 
 @media (max-width: 600px) {
-  .page { padding: 20px 16px 40px; }
   .row { flex-wrap: wrap; gap: 8px; }
 }
 

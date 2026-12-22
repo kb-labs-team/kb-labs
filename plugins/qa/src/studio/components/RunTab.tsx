@@ -64,14 +64,14 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
 
   return (
     <UICard
-      title={<UISpace><UIIcon name="PlayCircleOutlined" /><span>Run Tasks</span></UISpace>}
+      title="Run Tasks"
       extra={
         <UIButton
           variant="primary"
           loading={run.isLoading}
           disabled={selected.size === 0}
           onClick={handleRun}
-          icon={<UIIcon name="CaretRightOutlined" />}
+          icon={<UIIcon name="PlayCircleOutlined" />}
         >
           Run {selected.size > 0 ? `(${selected.size})` : ''}
         </UIButton>
@@ -86,15 +86,15 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
               onClick={() => toggle(task)}
               style={{
                 cursor: 'pointer',
-                padding: '2px 10px',
-                borderRadius: 4,
-                border: `1px solid ${isSelected ? token.colorPrimary : token.colorBorderSecondary}`,
-                background: isSelected ? token.colorPrimaryBg : 'transparent',
+                padding: '3px 10px',
+                borderRadius: 6,
+                border: `1px solid ${isSelected ? 'var(--text-primary)' : 'var(--border-hairline-strong, var(--border-primary))'}`,
+                background: isSelected ? 'var(--accent-pill-bg, var(--bg-tertiary))' : 'transparent',
                 fontSize: token.fontSizeSM,
                 fontWeight: isSelected ? 600 : 400,
-                color: isSelected ? token.colorPrimary : token.colorTextSecondary,
+                color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
                 userSelect: 'none',
-                transition: 'all 0.15s',
+                transition: 'border-color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)',
                 lineHeight: '22px',
               }}
             >
@@ -176,9 +176,9 @@ function CheckCard() {
 
   return (
     <UICard
-      title={<UISpace><UIIcon name="SafetyCertificateOutlined" /><span>Structural Check</span></UISpace>}
+      title="Structural Check"
       extra={
-        <UIButton loading={check.isLoading} icon={<UIIcon name="AuditOutlined" />}
+        <UIButton loading={check.isLoading} icon={<UIIcon name="CheckCircleOutlined" />}
           onClick={() => check.mutate({}, {
             onSuccess: (d) => setResult(d),
             onError: (err: unknown) => notify.error(`Check failed: ${err instanceof Error ? err.message : String(err)}`),
@@ -189,7 +189,7 @@ function CheckCard() {
       }
     >
       <div style={{ color: token.colorTextSecondary, fontSize: token.fontSizeSM, marginBottom: token.marginMD }}>
-        <code>kb-devkit check</code> — README, tsconfig, engines, dependencies и прочие структурные требования.
+        <code>kb-devkit check</code> — validates README, tsconfig, engines, dependencies, and package structure.
       </div>
       {result && (
         <>
@@ -225,7 +225,7 @@ function GateCard() {
 
   return (
     <UICard
-      title={<UISpace><UIIcon name="SecurityScanOutlined" /><span>Gate Check</span></UISpace>}
+      title="Gate Check"
       extra={
         <UIButton loading={gate.isLoading} icon={<UIIcon name="ThunderboltOutlined" />}
           onClick={() => gate.mutate({}, {
@@ -238,7 +238,7 @@ function GateCard() {
       }
     >
       <div style={{ color: token.colorTextSecondary, fontSize: token.fontSizeSM, marginBottom: token.marginMD }}>
-        <code>kb-devkit gate</code> — пре-коммит проверка staged файлов.
+        <code>kb-devkit gate</code> — pre-commit validation on staged files.
         {result ? ` Staged: ${result.raw.staged_files}` : ''}
       </div>
       {result && (
@@ -277,7 +277,7 @@ function BaselineCard() {
 
   return (
     <UICard
-      title={<UISpace><UIIcon name="AimOutlined" /><span>Baseline</span></UISpace>}
+      title="Baseline"
       extra={
         <UIButton loading={update.isLoading} icon={<UIIcon name="SaveOutlined" />}
           onClick={() => update.mutate({}, {
@@ -290,7 +290,7 @@ function BaselineCard() {
       }
     >
       <div style={{ color: token.colorTextSecondary, fontSize: token.fontSizeSM, marginBottom: token.marginMD }}>
-        <code>kb-devkit check</code> + <code>kb-devkit stats</code> → сохраняет текущее состояние как новый baseline для diff.
+        <code>kb-devkit check</code> + <code>kb-devkit stats</code> — saves current metrics as the new diff baseline.
       </div>
       {baseline && (
         <>

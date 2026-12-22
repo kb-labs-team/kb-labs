@@ -12,9 +12,6 @@ export type { CustomNavigationSection, NavigationPreferences };
 export interface UserSettings {
   appearance: {
     theme: 'light' | 'dark' | 'auto';
-    compactMode: boolean;
-    fontSize: 'small' | 'medium' | 'large';
-    pageTransition: 'none' | 'fade' | 'slide';
   };
   experimental: {
     /** Explicit per-feature overrides of the flag's defaultEnabled value */
@@ -25,10 +22,7 @@ export interface UserSettings {
 
 const DEFAULT_SETTINGS: UserSettings = {
   appearance: {
-    theme: 'light',
-    compactMode: false,
-    fontSize: 'medium',
-    pageTransition: 'none',
+    theme: 'auto',
   },
   experimental: {
     featurePreferences: {},
@@ -56,7 +50,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         const parsed = JSON.parse(stored);
         // Deep merge to ensure new fields are properly initialized
         return {
-          appearance: { ...DEFAULT_SETTINGS.appearance, ...(parsed.appearance || {}) },
+          appearance: {
+            theme: parsed.appearance?.theme === 'light' || parsed.appearance?.theme === 'dark' || parsed.appearance?.theme === 'auto'
+              ? parsed.appearance.theme
+              : DEFAULT_SETTINGS.appearance.theme,
+          },
           experimental: { ...DEFAULT_SETTINGS.experimental, ...(parsed.experimental || {}) },
           navigation: migrateNavigationSettings(parsed.navigation),
         };
@@ -74,22 +72,6 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     } catch (error) {
       console.error('Failed to save settings:', error);
     }
-  }, [settings]);
-
-  // Apply settings to document
-  React.useEffect(() => {
-    const { compactMode, fontSize } = settings.appearance;
-
-    // Apply compact mode class
-    if (compactMode) {
-      document.documentElement.classList.add('compact-mode');
-    } else {
-      document.documentElement.classList.remove('compact-mode');
-    }
-
-    // Apply font size class
-    document.documentElement.classList.remove('font-small', 'font-medium', 'font-large');
-    document.documentElement.classList.add(`font-${fontSize}`);
   }, [settings]);
 
   const updateSettings = React.useCallback((updates: Partial<UserSettings>) => {
@@ -135,7 +117,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       setSettings({
         ...DEFAULT_SETTINGS,
         ...parsed,
-        appearance: { ...DEFAULT_SETTINGS.appearance, ...(parsed.appearance || {}) },
+        appearance: {
+          theme: parsed.appearance?.theme === 'light' || parsed.appearance?.theme === 'dark' || parsed.appearance?.theme === 'auto'
+            ? parsed.appearance.theme
+            : DEFAULT_SETTINGS.appearance.theme,
+        },
         experimental: { ...DEFAULT_SETTINGS.experimental, ...(parsed.experimental || {}) },
         navigation: migrateNavigationSettings(parsed.navigation),
       });

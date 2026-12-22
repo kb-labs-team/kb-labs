@@ -2,10 +2,13 @@
   --card-inset: 16px;
   --card-heading-gap: 12px;
   background: var(--bg-secondary, transparent);
-  border-color: var(--border-primary, currentColor);
-  border-radius: 8px;
-  box-shadow: none;
-  transition: border-color 120ms ease;
+  border-color: var(--border-hairline-strong, var(--border-primary, currentColor));
+  border-radius: 10px;
+  box-shadow: var(--shadow-card-subtle, none);
+  transition:
+    border-color var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    background-color var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    box-shadow var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
 .card:global(.ant-card-borderless) {
@@ -96,14 +99,32 @@
   border-color: color-mix(in srgb, var(--card-accent) 32%, var(--border-primary));
 }
 
-.hoverable:hover {
-  border-color: var(--border-secondary, currentColor);
+@media (hover: hover) and (pointer: fine) {
+  .hoverable:hover {
+    border-color: var(--border-secondary, currentColor);
+  }
+}
+
+.hoverable:active {
+  background-color: var(--bg-tertiary);
 }
 
 .hoverable:focus-visible,
 .hoverable:focus-within {
   outline: 2px solid var(--link, currentColor);
   outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .card {
+    --card-inset: 14px;
+    border-radius: 12px;
+  }
+
+  .title {
+    font-size: 14.5px;
+    letter-spacing: -0.015em;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

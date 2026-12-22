@@ -36,7 +36,7 @@ export default function BackupsPage() {
   const hostCount = data?.hosts.filter((h) => Boolean(h.backup)).length ?? 0;
 
   return (
-    <UIPage width="full">
+    <UIPage>
       <UIPageHeader
         title="Backups & S3"
         description={

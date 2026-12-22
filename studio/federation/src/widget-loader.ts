@@ -5,6 +5,8 @@ import { devToolsStore, GenericChannel } from '@kb-labs/studio-devtools';
 import type { MFEvent } from '@kb-labs/studio-devtools';
 const REMOTE_NAME_RE = /^[A-Za-z0-9_-]+$/;
 const EXPOSED_MODULE_RE = /^\.\/[A-Za-z0-9_/-]+$/;
+const CHUNK_GLOBAL_RE = /^(?:rspack|webpack)Chunk/;
+const PLUGIN_URL_PKG_RE = /\/plugins\/((?:@[^/?#]+\/)?[^/?#]+)\//;
 
 function validateRemoteEntry(remoteName: string, exposedModule: string): void {
   if (!REMOTE_NAME_RE.test(remoteName) || !EXPOSED_MODULE_RE.test(exposedModule) || exposedModule.includes('..')) {
@@ -131,7 +133,102 @@ function getMFChannel(): ReturnType<typeof devToolsStore.getChannel<MFEvent>> {
  * Updated on init and on each loadPageComponent call (lazy, navigation-triggered).
  */
 const knownRemotes = new Map<string, string>();
+const remoteChunkGlobals = new Map<string, Set<string>>();
 let mfInitialized = false;
+
+function isChunkGlobalValue(value: unknown): boolean {
+  return (
+    Array.isArray(value) ||
+    (typeof value === 'object' &&
+      value !== null &&
+      typeof (value as { push?: unknown }).push === 'function')
+  );
+}
+
+function snapshotChunkGlobals(): Set<string> {
+  const result = new Set<string>();
+  const g = globalThis as Record<string, unknown>;
+  for (const key of Object.keys(g)) {
+    if (CHUNK_GLOBAL_RE.test(key) && isChunkGlobalValue(g[key])) {
+      result.add(key);
+    }
+  }
+  return result;
+}
+
+function recordNewChunkGlobals(remoteName: string, before: Set<string>): void {
+  const g = globalThis as Record<string, unknown>;
+  let tracked = remoteChunkGlobals.get(remoteName);
+  for (const key of Object.keys(g)) {
+    if (!before.has(key) && CHUNK_GLOBAL_RE.test(key) && isChunkGlobalValue(g[key])) {
+      if (!tracked) {
+        tracked = new Set<string>();
+        remoteChunkGlobals.set(remoteName, tracked);
+      }
+      tracked.add(key);
+    }
+  }
+}
+
+function deriveChunkGlobalCandidates(
+  remoteName: string,
+  urls: readonly (string | undefined)[],
+): Set<string> {
+  const candidates = new Set<string>();
+  const tracked = remoteChunkGlobals.get(remoteName);
+  if (tracked) {
+    for (const key of tracked) {
+      candidates.add(key);
+    }
+  }
+
+  for (const rawUrl of urls) {
+    if (!rawUrl) { continue; }
+    const match = PLUGIN_URL_PKG_RE.exec(rawUrl);
+    if (!match?.[1]) { continue; }
+    let pkg = match[1];
+    try {
+      pkg = decodeURIComponent(pkg);
+    } catch {
+      // Keep raw segment if URL decoding fails.
+    }
+    const id = pkg.replace(/[^A-Za-z0-9_]+/g, '_');
+    const trimmed = id.replace(/^_+/, '');
+    for (const prefix of ['rspackChunk', 'webpackChunk']) {
+      candidates.add(`${prefix}${id}`);
+      if (trimmed) {
+        candidates.add(`${prefix}_${trimmed}`);
+        candidates.add(`${prefix}${trimmed}`);
+      }
+    }
+  }
+
+  for (const prefix of ['rspackChunk', 'webpackChunk']) {
+    candidates.add(`${prefix}${remoteName}`);
+    candidates.add(`${prefix}_${remoteName}`);
+  }
+
+  return candidates;
+}
+
+function clearRemoteChunkGlobals(
+  remoteName: string,
+  urls: readonly (string | undefined)[],
+): void {
+  const g = globalThis as Record<string, unknown>;
+  const candidates = deriveChunkGlobalCandidates(remoteName, urls);
+  for (const key of candidates) {
+    if (!(key in g)) { continue; }
+    if (!isChunkGlobalValue(g[key])) { continue; }
+    const desc = Object.getOwnPropertyDescriptor(globalThis, key);
+    if (desc?.configurable) {
+      delete g[key];
+    } else {
+      g[key] = undefined;
+    }
+  }
+  remoteChunkGlobals.delete(remoteName);
+}
 
 /**
  * Initialize Module Federation runtime. Called once after registry is first loaded.
@@ -167,9 +264,14 @@ export function initFederation(plugins: StudioPluginEntryV2[]): void {
  * page is never disrupted mid-session.
  */
 export function syncRemoteEntry(remoteName: string, currentEntryUrl: string): void {
-  if (knownRemotes.get(remoteName) === currentEntryUrl) { return; }
+  const prevUrl = knownRemotes.get(remoteName);
+  if (prevUrl === currentEntryUrl) { return; }
 
-  registerRemotes([{ name: remoteName, entry: resolveEntryUrl(currentEntryUrl) }], { force: true });
+  const resolvedUrl = resolveEntryUrl(currentEntryUrl);
+  if (prevUrl !== undefined) {
+    clearRemoteChunkGlobals(remoteName, [prevUrl, currentEntryUrl]);
+  }
+  registerRemotes([{ name: remoteName, entry: resolvedUrl }], { force: true });
   knownRemotes.set(remoteName, currentEntryUrl);
 }
 
@@ -178,6 +280,7 @@ export function syncRemoteEntry(remoteName: string, currentEntryUrl: string): vo
  */
 export function resetFederation(): void {
   knownRemotes.clear();
+  remoteChunkGlobals.clear();
   mfInitialized = false;
 }
 
@@ -254,6 +357,7 @@ export async function loadPageComponent(
   pushMFEvent(ctx, { status: 'loading', attempt: 1 });
 
   for (let attempt = 0; attempt <= retries; attempt++) {
+    const chunkGlobalsBefore = snapshotChunkGlobals();
     try {
       const module = await loadRemote<{ default: ComponentType<unknown> }>(modulePath);
       if (!module) { throw new Error('Module resolved to null'); }
@@ -278,6 +382,8 @@ export async function loadPageComponent(
       }
       pushMFEvent(ctx, { status: 'loading', attempt: attempt + 2 });
       await new Promise<void>((resolve) => { setTimeout(resolve, retryDelay * (attempt + 1)); });
+    } finally {
+      recordNewChunkGlobals(remoteName, chunkGlobalsBefore);
     }
   }
 
@@ -293,7 +399,12 @@ export async function loadPluginModule<T>(
 ): Promise<T> {
   validateRemoteEntry(remoteName, exposedModule);
   syncRemoteEntry(remoteName, remoteEntryUrl);
-  const module = await loadRemote<T>(`${remoteName}/${exposedModule.slice(2)}`);
-  if (!module) { throw new PageLoadError('Plugin module resolved to null', remoteName, exposedModule); }
-  return module;
+  const chunkGlobalsBefore = snapshotChunkGlobals();
+  try {
+    const module = await loadRemote<T>(`${remoteName}/${exposedModule.slice(2)}`);
+    if (!module) { throw new PageLoadError('Plugin module resolved to null', remoteName, exposedModule); }
+    return module;
+  } finally {
+    recordNewChunkGlobals(remoteName, chunkGlobalsBefore);
+  }
 }

@@ -162,7 +162,7 @@ function deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsD
   const targets = new Map();
   const platformNames = new Set();
   const packageJSONByName = new Map();
-  const readTargets = (directory, label, destination) => {
+  const readTargets = (directory, label, destination, integrityFn) => {
     const manifestPath = join(directory, 'manifest.json');
     let rows;
     try { rows = JSON.parse(readFileSync(manifestPath, 'utf8')); }
@@ -183,7 +183,7 @@ function deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsD
       const target = {
         version: row.version,
         sha256,
-        integrity: computeSha256Integrity(bytes),
+        integrity: integrityFn(bytes),
         packageJSON,
       };
       const previous = destination.get(row.name);
@@ -193,12 +193,13 @@ function deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsD
       destination.set(row.name, target);
     }
   };
-  readTargets(resolve(platformArtifactsDir), 'platform candidate', platformTargets);
-  readTargets(resolve(marketplaceArtifactsDir), 'Marketplace candidate', marketplaceTargets);
+  const computeSha512Integrity = bytes => `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+  readTargets(resolve(platformArtifactsDir), 'platform candidate', platformTargets, computeSha512Integrity);
+  readTargets(resolve(marketplaceArtifactsDir), 'Marketplace candidate', marketplaceTargets, computeSha256Integrity);
   for (const [name, platformTarget] of platformTargets) {
     const marketplaceTarget = marketplaceTargets.get(name);
     if (marketplaceTarget && platformTarget.version === marketplaceTarget.version &&
-        (platformTarget.sha256 !== marketplaceTarget.sha256 || platformTarget.integrity !== marketplaceTarget.integrity)) {
+        platformTarget.sha256 !== marketplaceTarget.sha256) {
       throw new Error(`candidate package sets contain conflicting exact artifacts for ${name}`);
     }
     // Platform candidates intentionally version their shared runtime closure

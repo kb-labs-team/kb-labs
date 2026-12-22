@@ -1,18 +1,135 @@
-import { PluginMarkdownContent } from './plugin-markdown-content';
+import * as React from 'react';
+import {
+  UIButton,
+  UIEmptyState,
+  UIErrorState,
+  UIInput,
+  UIMarkdownViewer,
+  UISkeleton,
+} from '@kb-labs/studio-ui-kit';
+import { Search } from 'lucide-react';
+import { parseChangelogSections, type ChangelogSection } from './changelog-parser';
+import styles from './changelog-tab.module.css';
+
+const INITIAL_BATCH = 5;
+const LOAD_STEP = 10;
 
 export interface ChangelogTabProps {
   content: string | null;
   loading: boolean;
   error: string | null;
+  onRetry?: () => void;
 }
 
-export function ChangelogTab({ content, loading, error }: ChangelogTabProps) {
+const ChangelogSectionBlock = React.memo(function ChangelogSectionBlock({
+  section,
+}: {
+  section: ChangelogSection;
+}) {
   return (
-    <PluginMarkdownContent
-      content={content}
-      loading={loading}
-      error={error}
-      emptyText="This plugin has no CHANGELOG.md"
-    />
+    <article className={styles.section} data-testid="changelog-section">
+      <UIMarkdownViewer content={section.body} style={{ padding: 0 }} />
+    </article>
+  );
+});
+
+export function ChangelogTab({ content, loading, error, onRetry }: ChangelogTabProps) {
+  const [query, setQuery] = React.useState('');
+  const deferredQuery = React.useDeferredValue(query);
+  const [visibleCount, setVisibleCount] = React.useState(INITIAL_BATCH);
+
+  const sections = React.useMemo(
+    () => (content ? parseChangelogSections(content) : []),
+    [content],
+  );
+
+  React.useEffect(() => {
+    setVisibleCount(INITIAL_BATCH);
+  }, [content, deferredQuery]);
+
+  const normalizedQuery = deferredQuery.trim().toLowerCase();
+  const filtered = React.useMemo(() => {
+    if (!normalizedQuery) {
+      return sections;
+    }
+    return sections.filter((section) => section.searchText.includes(normalizedQuery));
+  }, [sections, normalizedQuery]);
+
+  if (loading) {
+    return <UISkeleton active lines={6} />;
+  }
+
+  if (error) {
+    return (
+      <UIErrorState
+        layout="panel"
+        title="Could not load changelog"
+        description={error}
+        showRetry={Boolean(onRetry)}
+        retryText="Retry"
+        onRetry={onRetry}
+      />
+    );
+  }
+
+  if (!content || !content.trim() || sections.length === 0) {
+    return (
+      <UIEmptyState
+        title="No changelog"
+        description="This plugin has no CHANGELOG.md."
+      />
+    );
+  }
+
+  const visibleSections = filtered.slice(0, visibleCount);
+  const remaining = filtered.length - visibleSections.length;
+  const showToolbar = sections.length > INITIAL_BATCH;
+
+  return (
+    <div className={styles.root}>
+      {showToolbar && (
+        <div className={styles.toolbar}>
+          <div className={styles.search}>
+            <UIInput
+              aria-label="Filter releases"
+              placeholder="Filter releases…"
+              allowClear
+              prefix={<Search size={14} strokeWidth={1.6} aria-hidden="true" />}
+              value={query}
+              onChange={(value) => setQuery(value)}
+            />
+          </div>
+          <span className={styles.count}>
+            {normalizedQuery
+              ? `${filtered.length} matching ${filtered.length === 1 ? 'release' : 'releases'}`
+              : `Showing ${visibleSections.length} of ${sections.length} releases`}
+          </span>
+        </div>
+      )}
+
+      {visibleSections.length === 0 ? (
+        <UIEmptyState
+          title="No matching releases"
+          description="Try a different version number or keyword."
+        />
+      ) : (
+        <div className={styles.sections}>
+          {visibleSections.map((section) => (
+            <ChangelogSectionBlock key={section.id} section={section} />
+          ))}
+        </div>
+      )}
+
+      {remaining > 0 && (
+        <div className={styles.footer}>
+          <UIButton onClick={() => setVisibleCount((prev) => prev + LOAD_STEP)}>
+            {`Show ${Math.min(LOAD_STEP, remaining)} more`}
+          </UIButton>
+          <UIButton variant="text" onClick={() => setVisibleCount(filtered.length)}>
+            {`Show all (${remaining} remaining)`}
+          </UIButton>
+        </div>
+      )}
+    </div>
   );
 }

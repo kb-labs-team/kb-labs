@@ -11,6 +11,7 @@ import * as React from 'react';
 import {
   UIAlert,
   UIButton,
+  UIConfirmModal,
   UIPage,
   UIPageHeader,
   UISelect,
@@ -39,6 +40,8 @@ function UsersList() {
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [resetMessage, setResetMessage] = React.useState<string | null>(null);
+  const [disableTarget, setDisableTarget] = React.useState<UserRecord | null>(null);
+  const [disabling, setDisabling] = React.useState(false);
 
   const loadUsers = React.useCallback(async () => {
     setLoading(true);
@@ -62,6 +65,19 @@ function UsersList() {
       await loadUsers();
     } catch {
       setError(`Failed to ${action} user`);
+    }
+  };
+
+  const confirmDisable = async () => {
+    if (!disableTarget) {
+      return;
+    }
+    setDisabling(true);
+    try {
+      await handleToggle(disableTarget);
+      setDisableTarget(null);
+    } finally {
+      setDisabling(false);
     }
   };
 
@@ -108,6 +124,38 @@ function UsersList() {
           dataSource={users}
           rowKey="userId"
           pagination={false}
+          scroll={{ x: 'max-content' }}
+          mobileCardRender={(user) => (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ fontWeight: 500, color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>{user.email}</span>
+                <UIStatusMark
+                  tone={user.status === 'active' ? 'success' : user.status === 'pending' ? 'warning' : 'default'}
+                  label={user.status}
+                  muted={user.status === 'disabled'}
+                />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <UISelect
+                  aria-label={`Role for ${user.email}`}
+                  value={user.role}
+                  style={{ minWidth: 112 }}
+                  options={[{ value: 'admin', label: 'Admin' }, { value: 'member', label: 'Member' }]}
+                  onChange={value => {
+                    if (value === 'admin' || value === 'member') { void handleRoleChange(user, value); }
+                  }}
+                />
+                <UIButton
+                  size="small"
+                  danger={user.status === 'active'}
+                  onClick={() => user.status === 'active' ? setDisableTarget(user) : void handleToggle(user)}
+                >
+                  {user.status === 'active' ? 'Disable' : 'Enable'}
+                </UIButton>
+                <UIButton size="small" onClick={() => void handleResetLink(user)}>Copy reset link</UIButton>
+              </div>
+            </div>
+          )}
           columns={[
             { key: 'email', title: 'Email', dataIndex: 'email' },
             {
@@ -142,7 +190,11 @@ function UsersList() {
               title: 'Actions',
               render: (_value, user) => (
                 <UISpace size="small" wrap>
-                  <UIButton size="small" danger={user.status === 'active'} onClick={() => void handleToggle(user)}>
+                  <UIButton
+                    size="small"
+                    danger={user.status === 'active'}
+                    onClick={() => user.status === 'active' ? setDisableTarget(user) : void handleToggle(user)}
+                  >
                     {user.status === 'active' ? 'Disable' : 'Enable'}
                   </UIButton>
                   <UIButton size="small" onClick={() => void handleResetLink(user)}>Copy reset link</UIButton>
@@ -155,6 +207,16 @@ function UsersList() {
       <div className={styles.embeddedSection}>
         <AdminInvitesPage embedded />
       </div>
+      <UIConfirmModal
+        open={disableTarget !== null}
+        title={disableTarget ? `Disable ${disableTarget.email}?` : 'Disable user?'}
+        description="This user will lose access until re-enabled."
+        confirmLabel="Disable"
+        danger
+        loading={disabling}
+        onCancel={() => setDisableTarget(null)}
+        onConfirm={confirmDisable}
+      />
     </UIPage>
   );
 }

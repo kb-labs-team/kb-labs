@@ -17,3 +17,35 @@
 .body label { font-weight: 500; }
 
 .declaration { color: var(--text-secondary); font-size: 12px; text-transform: capitalize; }
+
+.mobileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mobileCardHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mobileCardMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mobileCardFooter {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.mobileCardFooter .actions {
+  justify-content: space-between;
+}

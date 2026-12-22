@@ -133,8 +133,8 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
         <pre ref={logRef} style={{
           margin: 0,
           padding: '8px 12px',
-          background: '#0d1117',
-          color: '#c9d1d9',
+          background: 'var(--bg-secondary)',
+          color: 'var(--text-primary)',
           borderRadius: 4,
           overflow: 'auto',
           maxHeight: 500,
@@ -145,7 +145,7 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
           {lines.map((l, i) => (
             <span key={i}>
               {l.time && <span style={{ color: 'var(--text-tertiary)', userSelect: 'none', marginRight: 12 }}>{l.time}</span>}
-              <span style={l.stream === 'stderr' ? { color: '#f85149' } : undefined}>{l.text}</span>{'\n'}
+              <span style={l.stream === 'stderr' ? { color: 'var(--error-text)' } : undefined}>{l.text}</span>{'\n'}
             </span>
           ))}
         </pre>
@@ -193,6 +193,8 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
       }
       placement="right"
       width={520}
+      height="85dvh"
+      mobileBottomSheet
       footer={
         step?.status === 'waiting_approval' && onApprove ? (
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>

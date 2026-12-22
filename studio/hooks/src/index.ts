@@ -1,6 +1,12 @@
 // Page context
 export { PageContextProvider, usePageContext, type PageContext } from './page-context.js';
 export { ProjectScopeProvider, useProjectScope } from './project-scope-context.js';
+export {
+  ShellBackProvider,
+  useShellBack,
+  useActiveShellBack,
+  type ShellBackConfig,
+} from './shell-back-context.js';
 
 // Hooks
 export { usePage } from './use-page.js';
@@ -14,6 +20,16 @@ export { usePermissions, type UsePermissionsReturn } from './use-permissions.js'
 export { useNavigation, type UseNavigationReturn } from './use-navigation.js';
 export { useNotification, type UseNotificationReturn, type NotificationType } from './use-notification.js';
 export { useTheme, type UseThemeReturn, type SemanticTokens } from './use-theme.js';
+export { useMediaQuery } from './use-media-query.js';
+export { useViewport, type UseViewportReturn } from './use-viewport.js';
+export { useContainerSize, type UseContainerSizeReturn } from './use-container-size.js';
+export {
+  getStudioHostBridge,
+  useHostBridge,
+  type StudioHostBridge,
+  type StudioHostNotification,
+  type StudioHostPlatform,
+} from './use-host-bridge.js';
 
 // Ant Design theme adapter — for wrapping plugin pages with studio theme
 export { createStudioTheme, getAntDesignTokens, getAntDesignComponents, getThemeAlgorithm } from './theme-adapter.js';

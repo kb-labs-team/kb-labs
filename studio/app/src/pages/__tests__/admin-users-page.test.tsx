@@ -124,6 +124,8 @@ describe('AdminUsersPage', () => {
 
     const disableBtn = screen.getAllByRole('button', { name: /disable/i })[0]!;
     await act(async () => { fireEvent.click(disableBtn); });
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Disable' })); });
 
     const disableCalls = (mockF.mock.calls as Array<[unknown]>).filter(([u]) =>
       String(u).includes('/disable'),

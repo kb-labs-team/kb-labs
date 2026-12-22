@@ -1,0 +1,30 @@
+@keyframes copyPop {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.copied {
+  color: var(--success);
+  animation: copyPop var(--motion-fast, 140ms) var(--ease-spring, cubic-bezier(0.22, 1.12, 0.36, 1));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon,
+  .copied {
+    animation: none;
+    transition: none;
+  }
+}

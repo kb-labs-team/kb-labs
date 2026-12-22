@@ -29,4 +29,31 @@ describe('UIText', () => {
     const { container } = render(<UIText className="custom">Text</UIText>);
     expect(container.firstChild).toHaveClass('custom');
   });
+
+  it('supports semantic variants, spacing rhythm, tabular numbers, and truncation', () => {
+    const { rerender, container } = render(
+      <UIText variant="overline" mb={2} as="div">
+        Section
+      </UIText>,
+    );
+    expect(container.firstChild).toHaveStyle({
+      fontSize: '11px',
+      fontWeight: '600',
+      textTransform: 'uppercase',
+      marginBottom: '0.5rem',
+    });
+
+    rerender(
+      <UIText variant="metric" tabular truncate color="tertiary">
+        142
+      </UIText>,
+    );
+    expect(container.firstChild).toHaveStyle({
+      fontSize: '20px',
+      fontWeight: '600',
+      fontVariantNumeric: 'tabular-nums',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap',
+    });
+  });
 });

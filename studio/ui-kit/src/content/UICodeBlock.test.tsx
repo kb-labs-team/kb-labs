@@ -1,0 +1,20 @@
+import * as React from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { UICodeBlock } from './UICodeBlock';
+
+describe('UICodeBlock', () => {
+  it('renders header metadata, code content, copy button, and wrap toggle', () => {
+    render(<UICodeBlock title="Config" language="json" code='{"ok":true}' />);
+
+    expect(screen.getByText('Config')).toBeInTheDocument();
+    expect(screen.getByText('json')).toBeInTheDocument();
+    expect(screen.getByText('{"ok":true}')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy code' })).toBeInTheDocument();
+
+    const wrapButton = screen.getByRole('button', { name: 'Wrap' });
+    expect(wrapButton).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(wrapButton);
+    expect(screen.getByRole('button', { name: 'No wrap' })).toHaveAttribute('aria-pressed', 'true');
+  });
+});

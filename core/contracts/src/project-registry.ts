@@ -106,7 +106,7 @@ export interface ProjectSummary {
 }
 
 /** State of a project runtime as the host reports it; `stopped` means no runtime process exists. */
-export type ProjectRuntimeState = 'stopped' | 'starting' | 'ready' | 'restarting' | 'stopping' | 'failed';
+export type ProjectRuntimeState = 'stopped' | 'starting' | 'ready' | 'restarting' | 'reloading' | 'stopping' | 'failed';
 
 /** Runtime facts of one project (no pids, ports or failure causes: those are diagnostics, not API). */
 export interface ProjectRuntimeInfo {

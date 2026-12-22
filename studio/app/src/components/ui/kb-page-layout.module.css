@@ -1,7 +1,186 @@
+.layout {
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.mobileLayout {
+  min-height: 100dvh;
+  width: 100%;
+  min-width: 0;
+  background: var(--bg-primary);
+  --studio-bottom-inset: calc(var(--studio-bottombar-height, 60px) + var(--safe-bottom, 0px));
+}
+
+.mainShell {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.mobileMainShell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  background: var(--bg-primary);
+}
+
+.workspaceBar {
+  flex: 0 0 44px;
+  position: relative;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 44px;
+  padding: 0 24px;
+  background: var(--surface-glass, var(--bg-primary));
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  border-left: 1px solid var(--border-primary);
+  min-width: 0;
+}
+
+.workspaceBarLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.workspaceBackButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  text-decoration: none;
+  transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+
+.workspaceBackButton:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.workspaceBackButton:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+.workspaceBackDivider {
+  width: 1px;
+  height: 14px;
+  background: var(--border-hairline-strong, var(--border-primary));
+  flex-shrink: 0;
+}
+
+.workspaceBarSection {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.workspaceBarLeaf {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.workspaceBarSlash {
+  color: var(--text-tertiary);
+  opacity: 0.45;
+  font-size: 13px;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.workspaceSearchButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 6px 0 9px;
+  border: 1px solid var(--border-hairline-strong, var(--border-primary));
+  border-radius: 7px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
+}
+
+.workspaceSearchButton:hover {
+  border-color: var(--border-control, var(--border-secondary));
+  color: var(--text-primary);
+}
+
+.workspaceSearchKbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  color: var(--text-tertiary);
+  font-family: var(--font-body);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+}
+
 .content {
   position: relative;
-  min-height: 100vh;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
   background-color: var(--bg-primary);
   isolation: isolate;
   border-left: 1px solid var(--border-primary);
+}
+
+.mobileContent {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  background: var(--bg-primary);
+  padding-bottom: calc(var(--studio-bottombar-height, 60px) + var(--safe-bottom, 0px));
+}
+
+@media (max-width: 1023px) {
+  .workspaceBar {
+    padding: 0 20px;
+  }
 }

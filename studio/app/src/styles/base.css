@@ -1,10 +1,23 @@
 /* Base element styles and layout utilities */
 
+html,
+body {
+  overflow-x: clip;
+}
+
 body {
   background-color: var(--bg-sidebar);
   color: var(--text-primary);
   font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
+}
+
+@media (max-width: 767px) and (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']),
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 h1, h2, h3, h4, h5, h6 {
@@ -21,7 +34,7 @@ p {
 a {
   color: var(--link);
   text-decoration: none;
-  transition: color 0.15s ease-in-out;
+  transition: color var(--motion-fast) var(--ease-standard);
 }
 
 a:hover {

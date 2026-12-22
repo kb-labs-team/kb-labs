@@ -2,14 +2,10 @@
  * @module @kb-labs/studio-app/pages/change-password-page
  *
  * Password change page (ADR-0020, Phase 2.7).
- *
- * POST /api/auth/password/change with { currentPassword, newPassword }.
- * On success: shows confirmation message; user stays logged in
- * (other devices are signed out server-side by revoking their refresh families).
  */
 
 import * as React from 'react';
-import { UIAlert, UIButton, UIInputPassword, UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UIField, UIInputPassword, UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import { normalizeStudioFailure } from '@kb-labs/studio-federation';
 import { authClient } from '../auth/shared-client.js';
 import styles from './account-pages.module.css';
@@ -64,7 +60,7 @@ export function ChangePasswordPage() {
   return (
     <UIPage width="narrow">
       <UIPageHeader
-        title="Change Password"
+        title="Change password"
         description="Update your password. Other active devices will be signed out."
       />
 
@@ -82,12 +78,10 @@ export function ChangePasswordPage() {
         <form
           aria-label="change password form"
           onSubmit={(e) => { void handleSubmit(e); }}
+          style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
           noValidate
         >
-          <div className={styles.field}>
-            <label htmlFor="pwd-current" className={styles.label}>
-              Current password
-            </label>
+          <UIField label="Current password" htmlFor="pwd-current" required>
             <UIInputPassword
               id="pwd-current"
               autoComplete="current-password"
@@ -95,12 +89,9 @@ export function ChangePasswordPage() {
               value={current}
               onChange={(e) => setCurrent(e.target.value)}
             />
-          </div>
+          </UIField>
 
-          <div className={styles.field}>
-            <label htmlFor="pwd-new" className={styles.label}>
-              New password
-            </label>
+          <UIField label="New password" htmlFor="pwd-new" required hint="Minimum 8 characters.">
             <UIInputPassword
               id="pwd-new"
               autoComplete="new-password"
@@ -108,12 +99,9 @@ export function ChangePasswordPage() {
               value={newPwd}
               onChange={(e) => setNewPwd(e.target.value)}
             />
-          </div>
+          </UIField>
 
-          <div className={styles.field}>
-            <label htmlFor="pwd-confirm" className={styles.label}>
-              Confirm new password
-            </label>
+          <UIField label="Confirm new password" htmlFor="pwd-confirm" required>
             <UIInputPassword
               id="pwd-confirm"
               autoComplete="new-password"
@@ -121,7 +109,7 @@ export function ChangePasswordPage() {
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
             />
-          </div>
+          </UIField>
 
           {error && (
             <div className={styles.formError}>
@@ -134,14 +122,16 @@ export function ChangePasswordPage() {
             </div>
           )}
 
-          <UIButton
-            htmlType="submit"
-            variant="primary"
-            loading={loading}
-            disabled={loading}
-          >
-            {loading ? 'Changing…' : 'Change password'}
-          </UIButton>
+          <div>
+            <UIButton
+              htmlType="submit"
+              variant="primary"
+              loading={loading}
+              disabled={loading}
+            >
+              {loading ? 'Changing…' : 'Change password'}
+            </UIButton>
+          </div>
         </form>
       </div>
     </UIPage>

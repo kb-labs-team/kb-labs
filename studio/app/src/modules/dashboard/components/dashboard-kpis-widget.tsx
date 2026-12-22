@@ -1,5 +1,4 @@
-import { UICard, UIBadge, UIRow, UICol } from '@kb-labs/studio-ui-kit';
-import { HolderOutlined } from '@ant-design/icons';
+import { UICard, UIBadge, UIRow, UICol, UIIcon } from '@kb-labs/studio-ui-kit';
 import { useRegistryV2 } from '../../../providers/registry-v2-provider';
 import { KBStatCard } from '@/components/ui';
 
@@ -17,7 +16,7 @@ export function DashboardKpisWidget() {
     <UICard
       title={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <HolderOutlined className="drag-handle" style={{ cursor: 'grab', color: 'var(--text-tertiary)' }} />
+          <UIIcon name="grip-vertical" size="sm" color="tertiary" className="drag-handle" style={{ cursor: 'grab' }} />
           <span>System Status</span>
           <UIBadge variant={statusType as 'success' | 'error'} />
         </div>

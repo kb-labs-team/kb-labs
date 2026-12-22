@@ -112,18 +112,29 @@
   color: var(--text-tertiary);
 }
 
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .operationRow {
+    display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 4px 12px;
+    grid-template-rows: auto auto;
+    align-items: baseline;
+    gap: 2px 12px;
+    padding: 10px 0;
+  }
+
+  .operationName {
+    grid-column: 1 / -1;
   }
 
   .operationStat {
     width: auto;
+    text-align: left;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-tertiary);
   }
 
   .operationStat:last-child {
-    grid-column: 1 / -1;
-    text-align: left;
+    text-align: right;
   }
 }

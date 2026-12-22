@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { UIIcon } from './UIIcon';
+import { UIIcon, registerIconRenderer } from './UIIcon';
 
 const iconCss = readFileSync(resolve(process.cwd(), 'src/core/UIIcon.module.css'), 'utf8');
 
@@ -22,5 +22,17 @@ describe('UIIcon interactions', () => {
   it('marks continuous icon animation for reduced-motion styling', () => {
     render(<UIIcon icon={<svg aria-hidden="true" />} spin />);
     expect(iconCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.uiIcon\.spin\s*\{[^}]*animation:\s*none/);
+  });
+
+  it('supports monochrome semantic color tokens and icon registry resolution', () => {
+    registerIconRenderer((name) => <svg data-testid={`resolved-${name}`} aria-hidden="true" />);
+    const { container } = render(<UIIcon name="refresh" color="tertiary" />);
+    expect(screen.getByTestId('resolved-refresh')).toBeInTheDocument();
+    expect(container.firstChild).toHaveClass('anticon');
+    expect((container.firstChild as HTMLElement).className).toContain('color-tertiary');
+    expect(iconCss).toContain('.uiIcon.color-primary');
+    expect(iconCss).toContain('color: var(--text-primary);');
+    expect(iconCss).toContain('.uiIcon.color-accent');
+    expect(iconCss).toContain('.uiIcon.color-inverse');
   });
 });

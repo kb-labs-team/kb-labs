@@ -11,8 +11,8 @@ import type { UICompatibleSize } from '../core/UISize';
 export type UISpinSize = UICompatibleSize;
 
 function resolveSpinSize(size: UISpinSize): 'small' | 'default' | 'large' {
-  if (size === 'sm' || size === 'small') return 'small';
-  if (size === 'lg' || size === 'large') return 'large';
+  if (size === 'sm' || size === 'small') { return 'small'; }
+  if (size === 'lg' || size === 'large') { return 'large'; }
   return 'default';
 }
 

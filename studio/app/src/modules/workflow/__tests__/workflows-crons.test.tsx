@@ -10,6 +10,7 @@ const hooks = vi.hoisted(() => ({
 }));
 
 vi.mock('@kb-labs/studio-ui-kit', () => ({
+  formatCompactDateTime: (date?: string) => date ?? '—',
   UITable: hooks.component('table'), UITag: hooks.component('span'), UISpace: hooks.component('div'),
   UITypographyText: hooks.component('span'), UIBadge: hooks.component('span'), UIIcon: hooks.component('i'),
   UIButton: hooks.component('button'), UICard: hooks.component('section'), UIPage: hooks.component('main'),

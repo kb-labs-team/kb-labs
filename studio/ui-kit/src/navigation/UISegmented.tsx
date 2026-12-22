@@ -15,6 +15,10 @@ export interface UISegmentedProps extends Omit<AntSegmentedProps, 'size'> {
   size?: UICompatibleSize;
 }
 
-export function UISegmented({ size, ...props }: UISegmentedProps) {
-  return <AntSegmented {...props} size={toAntSize(size)} />;
+export function UISegmented({ size, style, ...props }: UISegmentedProps) {
+  return (
+    <div style={{ maxWidth: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+      <AntSegmented {...props} size={toAntSize(size)} style={style} />
+    </div>
+  );
 }

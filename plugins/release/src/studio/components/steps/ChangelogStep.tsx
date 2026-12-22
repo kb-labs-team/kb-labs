@@ -7,15 +7,15 @@ import {
   UIButton,
   UICard,
   UIEmptyState,
-  UISpin,
+  UISkeleton,
   UISpace,
-  UIMessage,
   UIMarkdownEditor,
   UITypographyText,
   UICheckbox,
   UITag,
   UIIcon,
   UIMarkdownViewer,
+  useAsyncAction,
 } from '@kb-labs/sdk/studio';
 import { useData, useMutateData } from '@kb-labs/sdk/studio';
 import type {
@@ -64,30 +64,40 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
     onChangelogReady(hasChangelog);
   }, [markdown, hasUnsavedChanges, onChangelogReady]);
 
+  const generateAction = useAsyncAction(
+    async () => generateChangelog({ scope: selectedScope, useLLM }),
+    {
+      successMessage: (result) => {
+        const parts: string[] = [];
+        if (result.commitsCount) { parts.push(`${result.commitsCount} commits`); }
+        if (result.tokensUsed) { parts.push(`${result.tokensUsed} tokens`); }
+        const method = result.usedLLM ? 'AI-enhanced' : useLLM ? 'Template' : 'Simple';
+        const details = parts.length > 0 ? ` (${parts.join(', ')})` : '';
+        return `${method} changelog generated${details}`;
+      },
+      errorMessage: (error) => `Failed to generate changelog: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      onSuccess: (result) => {
+        setMarkdown(result.markdown);
+        setHasUnsavedChanges(true);
+      },
+    },
+  );
+
+  const saveAction = useAsyncAction(
+    async () => saveChangelog({ scope: selectedScope, markdown }),
+    {
+      successMessage: 'Changelog saved',
+      errorMessage: (error) => `Failed to save: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      onSuccess: () => setHasUnsavedChanges(false),
+    },
+  );
+
   const handleGenerate = async () => {
-    try {
-      const result = await generateChangelog({ scope: selectedScope, useLLM });
-      setMarkdown(result.markdown);
-      setHasUnsavedChanges(true);
-      const parts: string[] = [];
-      if (result.commitsCount) { parts.push(`${result.commitsCount} commits`); }
-      if (result.tokensUsed) { parts.push(`${result.tokensUsed} tokens`); }
-      const method = result.usedLLM ? 'AI-enhanced' : useLLM ? 'Template' : 'Simple';
-      const details = parts.length > 0 ? ` (${parts.join(', ')})` : '';
-      UIMessage.success(`${method} changelog generated${details}`);
-    } catch (error) {
-      UIMessage.error(`Failed to generate changelog: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    }
+    await generateAction.run();
   };
 
   const handleSave = async () => {
-    try {
-      await saveChangelog({ scope: selectedScope, markdown });
-      setHasUnsavedChanges(false);
-      UIMessage.success('Changelog saved');
-    } catch (error) {
-      UIMessage.error(`Failed to save: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    }
+    await saveAction.run();
   };
 
   const handleMarkdownChange = (value: string) => {
@@ -96,7 +106,7 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
   };
 
   if (changelogLoading) {
-    return <UISpin size="large" style={{ display: 'block', margin: '48px auto' }} />;
+    return <UICard><UISkeleton active lines={5} /></UICard>;
   }
 
   if (!changelogData?.markdown && !markdown) {

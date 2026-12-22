@@ -87,7 +87,7 @@ export function UIErrorState({
       >
         <div className={styles.panelHead}>
           {icon && <span className={styles.panelIcon} aria-hidden="true">{icon}</span>}
-          <span>{title}</span>
+          <h2 className={styles.panelTitle}>{title}</h2>
         </div>
         {description && <p className={styles.panelMessage}>{description}</p>}
         {hint && <p className={styles.panelHint}>{hint}</p>}

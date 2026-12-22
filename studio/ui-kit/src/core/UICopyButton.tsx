@@ -3,13 +3,15 @@
  *
  * Shows a checkmark for 1.5s after copying, no toast required.
  * Accepts `value` to copy and optional `label` for accessibility.
-  * @demoArgs {"value":"pnpm kb gateway status","label":"Copy command"}
+ * @demoArgs {"value":"pnpm kb gateway status","label":"Copy command"}
  */
 
 import * as React from 'react';
+import clsx from 'clsx';
 import { UIButton } from './UIButton';
 import { UIIcon } from './UIIcon';
 import type { UIButtonProps } from './UIButton';
+import styles from './UICopyButton.module.css';
 
 export interface UICopyButtonProps
   extends Omit<UIButtonProps, 'onClick' | 'icon' | 'children' | 'variant'> {
@@ -19,14 +21,14 @@ export interface UICopyButtonProps
   label?: string;
 }
 
-export function UICopyButton({ value, size = 'small', label, style, ...rest }: UICopyButtonProps) {
+export function UICopyButton({ value, size = 'small', label, style, 'aria-label': ariaLabel, ...rest }: UICopyButtonProps) {
   const [copied, setCopied] = React.useState(false);
 
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation();
-    navigator.clipboard.writeText(value).then(() => {
+    void navigator.clipboard.writeText(value).then(() => {
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      window.setTimeout(() => setCopied(false), 1500);
     });
   };
 
@@ -34,14 +36,14 @@ export function UICopyButton({ value, size = 'small', label, style, ...rest }: U
     <UIButton
       variant="text"
       size={size}
+      aria-label={ariaLabel ?? (copied ? 'Copied' : (label || 'Copy'))}
       icon={
-        <UIIcon
-          name={copied ? 'CheckOutlined' : 'CopyOutlined'}
-          style={{ color: copied ? '#52c41a' : undefined, transition: 'color 150ms ease' }}
-        />
+        <span key={copied ? 'check' : 'copy'} className={clsx(styles.icon, copied && styles.copied)}>
+          <UIIcon name={copied ? 'CheckOutlined' : 'CopyOutlined'} />
+        </span>
       }
       onClick={handleCopy}
-      style={{ transition: 'opacity 150ms ease', ...style }}
+      style={style}
       {...rest}
     >
       {label}

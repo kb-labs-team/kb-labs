@@ -1,5 +1,13 @@
 .card {
   height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.card :global(.ant-card-body) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .header {
@@ -88,4 +96,45 @@
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.footer {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.toggleButton {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.toggleButton:hover {
+  color: var(--text-primary);
+}
+
+.footerLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.footerLink:hover {
+  color: var(--text-primary);
 }

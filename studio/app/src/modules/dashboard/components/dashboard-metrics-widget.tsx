@@ -1,5 +1,4 @@
-import { UICard, UIRow, UICol } from '@kb-labs/studio-ui-kit';
-import { HolderOutlined } from '@ant-design/icons';
+import { UICard, UIRow, UICol, UIIcon } from '@kb-labs/studio-ui-kit';
 import { usePrometheusMetrics } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { KBStatCard } from '@/components/ui';
@@ -28,7 +27,7 @@ export function DashboardMetricsWidget() {
     <UICard
       title={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <HolderOutlined className="drag-handle" style={{ cursor: 'grab', color: 'var(--text-tertiary)' }} />
+          <UIIcon name="grip-vertical" size="sm" color="tertiary" className="drag-handle" style={{ cursor: 'grab' }} />
           <span>Performance Metrics</span>
         </div>
       }

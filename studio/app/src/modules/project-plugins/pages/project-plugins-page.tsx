@@ -15,7 +15,7 @@ import {
   UIPage,
   UIPageHeader,
   UIAlert,
-  UISpin,
+  UISkeleton,
   UISwitch,
   UITable,
   UITag,
@@ -151,14 +151,26 @@ export function ProjectPluginsPage() {
         />
       )}
       {!projectId ? null : isLoading ? (
-        <UISpin />
+        <UISkeleton active lines={4} />
       ) : !plugins || plugins.length === 0 ? (
         <UIEmptyState
           title="No plugins found"
           description="This project has no plugins in its marketplace.lock yet."
         />
       ) : (
-        <UITable<ProjectPluginEntry> columns={columns} dataSource={plugins} rowKey="id" pagination={false} />
+        <UITable<ProjectPluginEntry>
+          columns={columns}
+          dataSource={plugins}
+          rowKey="id"
+          pagination={false}
+          scroll={{ x: 'max-content' }}
+          mobileCardRender={(plugin) => (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontWeight: 500, color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>{plugin.id}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{plugin.version}</div>
+            </div>
+          )}
+        />
       )}
     </UIPage>
   );

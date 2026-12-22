@@ -1,11 +1,4 @@
 import { UICard, UITag, UITooltip, UIButton, UIIcon } from '@kb-labs/studio-ui-kit';
-import {
-  ApiOutlined,
-  ClockCircleOutlined,
-  LayoutOutlined,
-  ThunderboltOutlined,
-  ToolOutlined,
-} from '@ant-design/icons';
 import type { PluginManifestEntry } from '@kb-labs/studio-data-client';
 
 interface MarketplaceCardProps {
@@ -14,11 +7,11 @@ interface MarketplaceCardProps {
 }
 
 const SURFACE_CONFIG = [
-  { key: 'cli', label: 'CLI', icon: <ToolOutlined />, getCount: (m: any) => m.cli?.commands?.length ?? 0 },
-  { key: 'studio', label: 'Studio', icon: <LayoutOutlined />, getCount: (m: any) => m.studio?.pages?.length ?? 0 },
-  { key: 'rest', label: 'REST', icon: <ApiOutlined />, getCount: (m: any) => m.rest?.routes?.length ?? 0 },
-  { key: 'workflows', label: 'Workflows', icon: <ThunderboltOutlined />, getCount: (m: any) => m.workflows?.handlers?.length ?? 0 },
-  { key: 'jobs', label: 'Jobs', icon: <ClockCircleOutlined />, getCount: (m: any) => m.jobs?.handlers?.length ?? 0 },
+  { key: 'cli', label: 'CLI', icon: <UIIcon name="wrench" size="xs" />, getCount: (m: any) => m.cli?.commands?.length ?? 0 },
+  { key: 'studio', label: 'Studio', icon: <UIIcon name="layout" size="xs" />, getCount: (m: any) => m.studio?.pages?.length ?? 0 },
+  { key: 'rest', label: 'REST', icon: <UIIcon name="plug" size="xs" />, getCount: (m: any) => m.rest?.routes?.length ?? 0 },
+  { key: 'workflows', label: 'Workflows', icon: <UIIcon name="zap" size="xs" />, getCount: (m: any) => m.workflows?.handlers?.length ?? 0 },
+  { key: 'jobs', label: 'Jobs', icon: <UIIcon name="clock" size="xs" />, getCount: (m: any) => m.jobs?.handlers?.length ?? 0 },
 ];
 
 export function MarketplaceCard({ plugin, onClick }: MarketplaceCardProps) {
@@ -99,7 +92,7 @@ export function MarketplaceCard({ plugin, onClick }: MarketplaceCardProps) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           {hasPermWarning && (
             <UITooltip title="Requires permissions">
-              <UIIcon name="WarningOutlined" style={{ fontSize: 13, color: 'var(--warning)' }} />
+              <UIIcon name="alert-triangle" size="xs" color="warning" />
             </UITooltip>
           )}
           <UIButton

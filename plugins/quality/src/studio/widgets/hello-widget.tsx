@@ -16,7 +16,7 @@ export const HelloWidget: FC<HelloWidgetProps> = ({ message, target }) => (
   >
     <h2 style={{ margin: 0 }}>Hello from Plugin Template</h2>
     <p style={{ margin: 0 }}>{message}</p>
-    {target ? <small style={{ color: '#666' }}>Target: {target}</small> : null}
+    {target ? <small style={{ color: 'var(--text-secondary)' }}>Target: {target}</small> : null}
   </section>
 );
 

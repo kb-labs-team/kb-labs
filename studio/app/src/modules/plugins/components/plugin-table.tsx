@@ -68,7 +68,7 @@ export function PluginTable({ plugins, onPluginClick }: PluginTableProps) {
         const count = record.manifest.cli?.commands.length ?? 0;
         return count > 0 ? (
           <UITooltip title={`${count} command${count > 1 ? 's' : ''}`}>
-            <UITag icon={<UIIcon name="CodeOutlined" />} color="blue">
+            <UITag icon={<UIIcon name="CodeOutlined" />} variant="info">
               {count}
             </UITag>
           </UITooltip>
@@ -104,7 +104,7 @@ export function PluginTable({ plugins, onPluginClick }: PluginTableProps) {
         const count = record.manifest.workflows?.handlers.length ?? 0;
         return count > 0 ? (
           <UITooltip title={`${count} handler${count > 1 ? 's' : ''}`}>
-            <UITag icon={<UIIcon name="NodeIndexOutlined" />} color="purple">
+            <UITag icon={<UIIcon name="NodeIndexOutlined" />} variant="default">
               {count}
             </UITag>
           </UITooltip>
@@ -139,14 +139,14 @@ export function PluginTable({ plugins, onPluginClick }: PluginTableProps) {
         <UISpace wrap size={4}>
           {record.manifest.permissions && (
             <UITooltip title="Requires permissions">
-              <UITag icon={<UIIcon name="WarningOutlined" />} color="gold" style={{ fontSize: 11 }}>
+              <UITag icon={<UIIcon name="WarningOutlined" />} variant="warning" style={{ fontSize: 11 }}>
                 Perms
               </UITag>
             </UITooltip>
           )}
           {record.manifest.platform?.requires && record.manifest.platform.requires.length > 0 && (
             <UITooltip title={`Requires: ${record.manifest.platform.requires.join(', ')}`}>
-              <UITag icon={<UIIcon name="CheckCircleOutlined" />} color="cyan" style={{ fontSize: 11 }}>
+              <UITag icon={<UIIcon name="CheckCircleOutlined" />} variant="info" style={{ fontSize: 11 }}>
                 Platform
               </UITag>
             </UITooltip>

@@ -11,8 +11,15 @@
     "sourceMap": true,
     "outDir": "dist",
     "rootDir": "src",
+<% if (it.blocks.includes('studio')) { %>
+    "jsx": "react-jsx",
+    "types": ["node", "vitest/globals"]
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+<% } else { %>
     "types": ["node", "vitest/globals"]
   },
   "include": ["src/**/*.ts"],
+<% } %>
   "exclude": ["node_modules", "dist"]
 }

@@ -77,7 +77,7 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
         <UISpace wrap size={4}>
           {cliCount > 0 && (
             <UITooltip title={`${cliCount} CLI command${cliCount > 1 ? 's' : ''}`}>
-              <UITag icon={<UIIcon name="CodeOutlined" />} color="blue">
+              <UITag icon={<UIIcon name="CodeOutlined" />} variant="info">
                 {cliCount}
               </UITag>
             </UITooltip>
@@ -91,7 +91,7 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
           )}
           {workflowCount > 0 && (
             <UITooltip title={`${workflowCount} workflow${workflowCount > 1 ? 's' : ''}`}>
-              <UITag icon={<UIIcon name="NodeIndexOutlined" />} color="purple">
+              <UITag icon={<UIIcon name="NodeIndexOutlined" />} variant="default">
                 {workflowCount}
               </UITag>
             </UITooltip>
@@ -114,12 +114,12 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
           )}
           {hasPermissions && (
             <UITooltip title="Requires permissions">
-              <UITag icon={<UIIcon name="WarningOutlined" />} color="gold">Permissions</UITag>
+              <UITag icon={<UIIcon name="WarningOutlined" />} variant="warning">Permissions</UITag>
             </UITooltip>
           )}
           {requiresPlatform && (
             <UITooltip title={`Requires: ${manifest.platform!.requires!.join(', ')}`}>
-              <UITag icon={<UIIcon name="CheckCircleOutlined" />} color="cyan">Platform</UITag>
+              <UITag icon={<UIIcon name="CheckCircleOutlined" />} variant="info">Platform</UITag>
             </UITooltip>
           )}
         </UISpace>

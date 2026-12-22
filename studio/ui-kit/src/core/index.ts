@@ -16,3 +16,4 @@ export * from './UIShimmerText';
 export * from './UICopyButton';
 export * from './UISize';
 export * from './UIStatusMark';
+export * from './UIKbd';

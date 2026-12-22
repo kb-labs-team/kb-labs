@@ -1,0 +1,18 @@
+studio:
+  version: 2
+  remoteName: "<%= it.name.replace(/[^a-zA-Z0-9]/g, '') %>Plugin"
+  navigation:
+    section: "general"
+  pages:
+    - id: "<%= it.name %>.overview"
+      title: "<%= it.name.charAt(0).toUpperCase() + it.name.slice(1) %>"
+      icon: "AppstoreOutlined"
+      route: "/p/<%= it.name %>"
+      entry: "./OverviewPage"
+      order: 1
+  menus:
+    - id: "<%= it.name %>"
+      label: "<%= it.name.charAt(0).toUpperCase() + it.name.slice(1) %>"
+      icon: "AppstoreOutlined"
+      target: "<%= it.name %>.overview"
+      order: 100

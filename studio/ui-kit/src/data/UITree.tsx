@@ -10,6 +10,7 @@ import clsx from 'clsx';
 import styles from './UITree.module.css';
 
 export type UITreeSize = 'sm' | 'md' | 'lg';
+export type UITreeDataNode = NonNullable<AntTreeProps['treeData']>[number];
 
 export interface UITreeProps extends Omit<AntTreeProps, 'size'> {
   /** Density and row height for the whole tree. */

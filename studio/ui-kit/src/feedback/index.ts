@@ -12,3 +12,4 @@ export * from './UISpin';
 export * from './UIResult';
 export * from './useUiMessage';
 export * from './useUiNotification';
+export * from './useAsyncAction';

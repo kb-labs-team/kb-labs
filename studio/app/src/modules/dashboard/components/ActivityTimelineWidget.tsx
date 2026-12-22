@@ -8,6 +8,7 @@ import {
   UISkeletonChart,
   useChartColors,
 } from '@kb-labs/studio-ui-kit';
+import { useTheme } from '@kb-labs/studio-hooks';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { useMetricsHistory } from '@kb-labs/studio-data-client';
 import { mergeMetricHistory } from './activity-timeline-data';
@@ -25,11 +26,15 @@ const TIME_RANGE_CONFIG: Record<TimeRange, { label: string }> = {
 export function ActivityTimelineWidget() {
   const sources = useDataSources();
   const palette = useChartColors();
+  const { mode } = useTheme();
   const [timeRange, setTimeRange] = useState<TimeRange>('10m');
 
-  const colorMap = palette.mapColors([{ type: 'Requests' }, { type: 'Errors' }], 'type');
-  const requestsColor = colorMap['Requests'];
-  const errorsColor = colorMap['Errors'];
+  const requestsColor = palette.getColor(0);
+  const errorsColor = 'var(--error-text)';
+  const colorMap: Record<string, string> = {
+    Requests: requestsColor,
+    Errors: errorsColor,
+  };
 
   const requestsQuery = useMetricsHistory(sources.observability, {
     metric: 'requests',
@@ -44,12 +49,28 @@ export function ActivityTimelineWidget() {
   });
 
   const chartData = React.useMemo(() => {
-    if (!requestsQuery.data || !errorsQuery.data) { return []; }
+    if (!Array.isArray(requestsQuery.data) || !Array.isArray(errorsQuery.data)) { return []; }
     return mergeMetricHistory(requestsQuery.data, errorsQuery.data);
   }, [requestsQuery.data, errorsQuery.data]);
 
-  const currentRequests = requestsQuery.data?.[requestsQuery.data.length - 1]?.value;
-  const currentErrors = errorsQuery.data?.[errorsQuery.data.length - 1]?.value;
+  const currentRequests = Array.isArray(requestsQuery.data)
+    ? requestsQuery.data[requestsQuery.data.length - 1]?.value
+    : undefined;
+  const currentErrors = Array.isArray(errorsQuery.data)
+    ? errorsQuery.data[errorsQuery.data.length - 1]?.value
+    : undefined;
+
+  const visibleXTicks = React.useMemo(() => {
+    const n = chartData.length;
+    if (n <= 5) { return new Set(chartData.map((p) => p.time)); }
+    const ticks = new Set<string>();
+    for (let i = 0; i < 5; i += 1) {
+      const idx = Math.round((i * (n - 1)) / 4);
+      const item = chartData[idx];
+      if (item) { ticks.add(item.time); }
+    }
+    return ticks;
+  }, [chartData]);
 
   const config = {
     xField: 'time',
@@ -57,6 +78,14 @@ export function ActivityTimelineWidget() {
     colorField: 'type',
     height: 250,
     axis: {
+      x: {
+        labelAutoRotate: false,
+        tick: false,
+        labelFormatter: (v: string) => {
+          if (!visibleXTicks.has(v)) { return ''; }
+          return typeof v === 'string' && v.length >= 8 ? v.slice(0, 5) : v;
+        },
+      },
       y: {
         label: {
           formatter: (v: string) => {
@@ -90,6 +119,7 @@ export function ActivityTimelineWidget() {
 
   return (
     <UICard
+      className={styles.card}
       title={(
         <div className={styles.header}>
           <span className={styles.title}>Project REST Request History</span>
@@ -132,7 +162,7 @@ export function ActivityTimelineWidget() {
               Errors (cumulative {currentErrors?.toLocaleString() ?? 'unavailable'})
             </span>
           </div>
-          <UIAreaChart {...config} data={multiSeriesData} />
+          <UIAreaChart {...config} colors={[requestsColor, errorsColor]} data={multiSeriesData} />
         </div>
       ) : (
         <div className={styles.placeholder}>

@@ -3,7 +3,7 @@
  */
 
 import { useState } from 'react';
-import { useData, useMutateData, useNotification, useTheme, UICard, UIButton, UIEmptyState, UISkeleton, UIAlert, UITag, UIBadge, UIIcon, UITypographyText, UIDiffViewer } from '@kb-labs/sdk/studio';
+import { useData, useMutateData, useNotification, useTheme, useAsyncAction, UICard, UIButton, UIEmptyState, UISkeleton, UIAlert, UITag, UIBadge, UIIcon, UITypographyText, UIDiffViewer } from '@kb-labs/sdk/studio';
 
 const Text = UITypographyText;
 
@@ -34,7 +34,6 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
   const [overallSummary, setOverallSummary] = useState<string | null>(null);
   const [fileSummaries, setFileSummaries] = useState<Record<string, string>>({});
   const [summarizingFile, setSummarizingFile] = useState<string | null>(null);
-  const [isSummarizingAll, setIsSummarizingAll] = useState(false);
 
   const { data: gitStatus, isLoading } = useData<{ rows?: FileEntry[]; summaries?: FileEntry[] }>(
     '/v1/plugins/commit/git-status', { params: { scope }, enabled: !!scope },
@@ -42,6 +41,30 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
 
   const summarize = useMutateData<{ scope: string; file?: string }, { summary: string }>(
     '/v1/plugins/commit/summarize',
+  );
+
+  const summarizeAllAction = useAsyncAction(
+    async () => summarize.mutateAsync({ scope }),
+    {
+      successMessage: 'Summary generated',
+      errorMessage: 'Failed to generate summary',
+      onSuccess: (result) => setOverallSummary(result.summary),
+    },
+  );
+
+  const summarizeFileAction = useAsyncAction(
+    async (file: string) => {
+      setSummarizingFile(file);
+      try {
+        return await summarize.mutateAsync({ scope, file });
+      } finally {
+        setSummarizingFile(null);
+      }
+    },
+    {
+      errorMessage: (_, file) => `Failed to summarize ${file}`,
+      onSuccess: (result, file) => setFileSummaries((prev) => ({ ...prev, [file]: result.summary })),
+    },
   );
 
   // Guards
@@ -80,48 +103,27 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
     return next;
   };
 
-  const handleSummarizeAll = async () => {
-    setIsSummarizingAll(true);
-    try {
-      const result = await summarize.mutateAsync({ scope });
-      setOverallSummary(result.summary);
-      notify.success('Summary generated');
-    } catch {
-      notify.error('Failed to generate summary');
-    } finally {
-      setIsSummarizingAll(false);
-    }
-  };
+  const handleSummarizeAll = () => { void summarizeAllAction.run(); };
 
-  const handleSummarizeFile = async (file: string) => {
-    setSummarizingFile(file);
-    try {
-      const result = await summarize.mutateAsync({ scope, file });
-      setFileSummaries((prev) => ({ ...prev, [file]: result.summary }));
-    } catch {
-      notify.error(`Failed to summarize ${file}`);
-    } finally {
-      setSummarizingFile(null);
-    }
-  };
+  const handleSummarizeFile = (file: string) => { void summarizeFileAction.run(file); };
 
   return (
     <div>
       {/* Toolbar */}
       <UICard size="small" style={{ marginBottom: 16 }} styles={{ body: { padding: '8px 14px' } }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
-            <Text type="secondary" style={{ fontSize: 13 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ display: 'flex', gap: '6px 10px', alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
+            <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
               <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>{files.length}</Text> file{files.length !== 1 ? 's' : ''} changed
             </Text>
             <span style={{ fontSize: 13, color: semantic.textTertiary }}>&middot;</span>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
               {groups.map((g) => (
                 <UITag key={g.key} color={g.tagColor} style={{ margin: 0 }}>{g.label}: {g.files.length}</UITag>
               ))}
             </div>
           </div>
-          <UIButton size="small" icon={<UIIcon name="RobotOutlined" />} onClick={handleSummarizeAll} loading={isSummarizingAll}>
+          <UIButton size="small" icon={<UIIcon name="RobotOutlined" />} onClick={handleSummarizeAll} loading={summarizeAllAction.isPending}>
             Summarize All
           </UIButton>
         </div>
@@ -151,7 +153,7 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
               style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', cursor: 'pointer', borderBottom: `2px solid ${group.color}`, marginBottom: 4 }}
               onClick={() => setCollapsedGroups(toggle(collapsedGroups, group.key))}
             >
-              <UIIcon name="RightOutlined" style={{ fontSize: 10, color: semantic.disabled, transform: isCollapsed ? undefined : 'rotate(90deg)', transition: 'transform 0.2s' }} />
+              <UIIcon name="RightOutlined" style={{ fontSize: 10, color: semantic.disabled, transform: isCollapsed ? undefined : 'rotate(90deg)', transition: 'transform var(--motion-normal) var(--ease-out)' }} />
               <UIIcon name={group.iconName} style={{ color: group.color }} />
               <Text strong>{group.label}</Text>
               <UIBadge count={group.files.length} style={{ backgroundColor: group.color }} size="small" />
@@ -169,7 +171,7 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
                     style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px', cursor: 'pointer', borderBottom: `1px solid ${semantic.borderPrimary}` }}
                     onClick={() => setExpandedFiles(toggle(expandedFiles, file.path))}
                   >
-                    <UIIcon name="RightOutlined" style={{ fontSize: 10, color: semantic.disabled, transform: isExpanded ? 'rotate(90deg)' : undefined, transition: 'transform 0.2s' }} />
+                    <UIIcon name="RightOutlined" style={{ fontSize: 10, color: semantic.disabled, transform: isExpanded ? 'rotate(90deg)' : undefined, transition: 'transform var(--motion-normal) var(--ease-out)' }} />
                     <UIIcon name="FileOutlined" style={{ fontSize: 13, color: semantic.disabled }} />
                     <Text style={{ flex: 1, fontFamily: 'monospace', fontSize: 13 }} ellipsis>{file.path}</Text>
                     <div style={{ display: 'flex', gap: 4 }} onClick={(e) => e.stopPropagation()}>

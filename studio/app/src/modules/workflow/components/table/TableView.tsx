@@ -9,6 +9,7 @@ import {
 import type { UITableColumn } from '@kb-labs/studio-ui-kit';
 import type { WorkflowRun } from '@kb-labs/workflow-contracts';
 import { WorkflowStatusBadge } from '../shared/WorkflowStatusBadge';
+import styles from '../../pages/workflow-collections.module.css';
 
 function formatDate(dateStr?: string) {
   if (!dateStr) { return '-'; }
@@ -116,6 +117,39 @@ export function TableView({ runs, loading, onRunClick }: TableViewProps) {
       loading={loading}
       scroll={{ x: 1160 }}
       pagination={{ pageSize: 20 }}
+      mobileCardRender={(record) => (
+        <div
+          className={`${styles.mobileCard} ${styles.mobileCardClickable}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => onRunClick(record.id)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onRunClick(record.id);
+            }
+          }}
+        >
+          <div className={styles.mobileCardHeader}>
+            <span className={styles.mobileCardTitle}>
+              {record.name}@{record.version}
+            </span>
+            <WorkflowStatusBadge status={record.status} />
+          </div>
+          <div className={styles.mobileCardCode}>{record.id.slice(0, 16)}…</div>
+          <div className={styles.mobileCardMeta}>
+            <span>{record.trigger.actor ?? 'unknown'}</span>
+            <span>·</span>
+            <span>{formatDuration(record)}</span>
+            {record.startedAt && (
+              <>
+                <span>·</span>
+                <span>{formatDate(record.startedAt)}</span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
       onRow={(record) => ({
         style: { cursor: 'pointer' },
         onClick: () => onRunClick(record.id),

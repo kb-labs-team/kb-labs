@@ -55,6 +55,7 @@ vi.mock('@kb-labs/studio-ui-kit', () => ({
 vi.mock('@kb-labs/studio-hooks', () => ({
   useData: hooks.useData,
   useMutateData: hooks.useMutateData,
+  useShellBack: vi.fn(),
 }));
 
 vi.mock('@/providers/project-context-provider', () => ({
