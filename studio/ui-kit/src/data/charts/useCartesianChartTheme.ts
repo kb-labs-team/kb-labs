@@ -14,9 +14,9 @@ interface ChartColors {
 function resolveColor(value: string): string {
   const match = /^var\((--[\w-]+)(?:,\s*(.+))?\)$/.exec(value);
   if (!match) { return value; }
-  const resolved = typeof document === 'undefined'
+  const resolved = typeof document === 'undefined' || typeof window === 'undefined'
     ? ''
-    : getComputedStyle(document.documentElement).getPropertyValue(match[1]!).trim();
+    : window.getComputedStyle(document.documentElement).getPropertyValue(match[1]!).trim();
   return resolved || match[2] || value;
 }
 
@@ -63,6 +63,7 @@ export function createCartesianChartTheme(colors: Pick<ChartColors, 'text' | 'gr
   };
 }
 
+/* eslint-disable @typescript-eslint/naming-convention -- G2 external CSS selector keys */
 export function createChartTooltipCss(colors: ChartColors) {
   return {
     '.g2-tooltip': {
@@ -76,6 +77,7 @@ export function createChartTooltipCss(colors: ChartColors) {
     '.g2-tooltip-crosshair-y': { 'background-color': colors.grid },
   };
 }
+/* eslint-enable @typescript-eslint/naming-convention */
 
 /** Preserve chart interaction settings and explicitly disabled tooltips. */
 export function withChartTooltipTheme<T extends Pick<ColumnConfig, 'interaction' | 'tooltip'>>(
@@ -103,6 +105,7 @@ export function useCartesianChartTheme() {
   const { token } = theme.useToken();
   const themeSnapshot = useSyncExternalStore(subscribeToTheme, getThemeSnapshot, () => '');
   return useMemo(() => {
+    void themeSnapshot;
     const colors: ChartColors = {
       text: resolveColor(token.colorTextSecondary),
       grid: resolveColor(token.colorBorderSecondary),

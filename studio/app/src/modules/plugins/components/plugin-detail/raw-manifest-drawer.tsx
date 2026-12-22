@@ -9,7 +9,7 @@ export interface RawManifestDrawerProps {
 
 export function RawManifestDrawer({ open, onClose, pluginRoot, manifest }: RawManifestDrawerProps) {
   return (
-    <UIDrawer title="Raw Manifest (JSON)" open={open} onClose={onClose} width={640}>
+    <UIDrawer title="Raw Manifest (JSON)" open={open} onClose={onClose} width={640} height="85dvh" mobileBottomSheet>
       <div style={{ marginBottom: 12 }}>
         <UITypographyText type="secondary" style={{ fontSize: 12 }}>Plugin root: </UITypographyText>
         <UITypographyText code copyable style={{ fontSize: 12 }}>{pluginRoot}</UITypographyText>

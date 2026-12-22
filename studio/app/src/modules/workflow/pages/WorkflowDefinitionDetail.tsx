@@ -4,11 +4,13 @@
  */
 
 import * as React from 'react';
-import { useMutateData } from '@kb-labs/studio-hooks';
+import { useMutateData, useData, useShellBack } from '@kb-labs/studio-hooks';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  UISkeleton, UITag, UISpace, UITypographyText, UITable, UIButton, UIIcon, UIEmptyState, useUIMessage } from '@kb-labs/studio-ui-kit';
-import { useData } from '@kb-labs/studio-hooks';
+  UISkeleton, UISpace, UITypographyText, UITable, UIButton, UIIcon, UIEmptyState, UIStatusMark,
+  formatCompactDateTime, formatDuration as formatDurationMs, useAsyncAction,
+  type UIStatusMarkTone, useUIMessage,
+} from '@kb-labs/studio-ui-kit';
 import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import type { WorkflowRunInfo, WorkflowInfo } from '@kb-labs/workflow-contracts';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
@@ -16,43 +18,51 @@ import { RunWorkflowModal } from '../components/RunWorkflowModal';
 import { useProjectContext } from '@/providers/project-context-provider';
 import styles from './workflow-collections.module.css';
 
-const STATUS_COLORS: Record<string, string> = {
+const STATUS_TONES: Record<string, UIStatusMarkTone> = {
   queued: 'default',
-  running: 'processing',
+  running: 'info',
   success: 'success',
   failed: 'error',
   cancelled: 'warning',
   skipped: 'default',
-  waiting_approval: 'gold',
+  waiting_approval: 'warning',
 };
 
+function formatStatusLabel(status: string): string {
+  return status
+    .split('_')
+    .map((part) => (part ? part.charAt(0).toUpperCase() + part.slice(1).toLowerCase() : part))
+    .join(' ');
+}
+
 function formatDate(dateStr?: string) {
-  if (!dateStr) {return '-';}
-  return new Date(dateStr).toLocaleString();
+  return dateStr ? formatCompactDateTime(dateStr) : '—';
 }
 
 function formatDuration(ms?: number) {
-  if (!ms) {return '-';}
-  const seconds = Math.floor(ms / 1000);
-  if (seconds < 60) {return `${seconds}s`;}
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) {return `${minutes}m ${seconds % 60}s`;}
-  const hours = Math.floor(minutes / 60);
-  return `${hours}h ${minutes % 60}m`;
+  return ms ? formatDurationMs(ms) : '—';
 }
 
 function CancelRunButton({ projectId, runId, onSuccess }: { projectId: string; runId: string; onSuccess: () => void }) {
   const cancel = useMutateData<void, void>(projectWorkflowEndpoint(projectId, `runs/${encodeURIComponent(runId)}/cancel`));
+  const cancelAction = useAsyncAction(
+    async () => { await cancel.mutateAsync(); },
+    {
+      successMessage: 'Run cancelled',
+      fallbackError: 'Failed to cancel run',
+      onSuccess,
+    },
+  );
   return (
     <UIButton
       variant="link"
       size="small"
       danger
       icon={<UIIcon name="StopOutlined" />}
-      loading={cancel.isLoading}
+      loading={cancelAction.isPending || cancel.isLoading}
       onClick={(e) => {
         e.stopPropagation();
-        cancel.mutateAsync().then(onSuccess).catch(() => {});
+        void cancelAction.run();
       }}
     >
       Cancel
@@ -61,6 +71,7 @@ function CancelRunButton({ projectId, runId, onSuccess }: { projectId: string; r
 }
 
 export default function WorkflowDefinitionDetail() {
+  useShellBack({ to: '/p/workflows/definitions', label: 'Back to Definitions' });
   const { workflowId: encodedId } = useParams<{ workflowId: string }>();
   const navigate = useNavigate();
   const [messageApi, contextHolder] = useUIMessage();
@@ -113,7 +124,7 @@ export default function WorkflowDefinitionDetail() {
       key: 'status',
       width: 140,
       render: (status: string) => (
-        <UITag color={STATUS_COLORS[status] ?? 'default'}>{status.toUpperCase()}</UITag>
+        <UIStatusMark tone={STATUS_TONES[status] ?? 'default'} label={formatStatusLabel(status)} />
       ),
     },
     {
@@ -129,9 +140,11 @@ export default function WorkflowDefinitionDetail() {
       title: 'Started At',
       dataIndex: 'startedAt',
       key: 'startedAt',
-      width: 180,
+      width: 160,
       render: (date?: string) => (
-        <UITypographyText className="typo-caption">{formatDate(date)}</UITypographyText>
+        <span className={styles.cellTabular} title={date ? new Date(date).toISOString() : undefined}>
+          {formatDate(date)}
+        </span>
       ),
     },
     {
@@ -140,7 +153,7 @@ export default function WorkflowDefinitionDetail() {
       key: 'durationMs',
       width: 100,
       render: (ms?: number) => (
-        <UITypographyText className="typo-caption">{formatDuration(ms)}</UITypographyText>
+        <span className={styles.cellTabular}>{formatDuration(ms)}</span>
       ),
     },
     {
@@ -204,9 +217,12 @@ export default function WorkflowDefinitionDetail() {
 
       <div className={styles.definitionMeta}>
         {workflowDef.status && (
-          <UITypographyText className="typo-caption text-secondary">{workflowDef.status.toUpperCase()}</UITypographyText>
+          <UIStatusMark
+            tone={workflowDef.status === 'active' ? 'success' : workflowDef.status === 'inactive' ? 'default' : 'warning'}
+            label={formatStatusLabel(String(workflowDef.status))}
+          />
         )}
-        <UITypographyText code className="typo-caption text-tertiary" title={workflowDef.id}>{workflowDef.id}</UITypographyText>
+        <UITypographyText code copyable className="typo-caption text-tertiary" title={workflowDef.id}>{workflowDef.id}</UITypographyText>
         <UITypographyText className="typo-caption text-secondary">{workflowDef.source === 'manifest' || workflowDef.source === 'plugin' ? 'Plugin' : 'Standalone'}</UITypographyText>
         {workflowDef.pluginId && (
           <UITypographyText className="typo-caption text-tertiary">{workflowDef.pluginId}</UITypographyText>
@@ -214,10 +230,10 @@ export default function WorkflowDefinitionDetail() {
         {workflowDef.version && <UITypographyText className="typo-caption text-tertiary">v{workflowDef.version}</UITypographyText>}
         {workflowDef.tags && workflowDef.tags.length > 0 && (
           <>
-            <span style={{ width: 1, alignSelf: 'stretch', background: 'var(--border-primary)' }} />
+            <span style={{ width: 1, height: 14, background: 'var(--border-hairline, var(--border-primary))' }} />
             <UISpace className="gap-tight">
               {workflowDef.tags.map((tag) => (
-            <UITypographyText key={tag} className="typo-caption text-secondary">{tag}</UITypographyText>
+                <UITypographyText key={tag} className="typo-caption text-secondary">{tag}</UITypographyText>
               ))}
             </UISpace>
           </>

@@ -105,6 +105,9 @@ describe('S-381.5 — federation remote validation and origin allowlist', () => 
     const resolved = resolveEntryUrl('/api/v1/projects/p1/plugins/demo/remoteEntry.js?v=1');
     expect(resolved).toBe('/api/v1/projects/p1/plugins/demo/remoteEntry.js?v=1');
     expect(resolved).not.toContain('http://localhost');
+    expect(
+      resolveEntryUrl('/api/v1/projects/p1/rest/plugins/@kb-labs/agents/widgets/remoteEntry.js?v=1'),
+    ).toBe('/api/v1/projects/p1/rest/plugins/@kb-labs/agents/widgets/remoteEntry.js?v=1');
 
     expect(() => resolveEntryUrl('//evil.com/remoteEntry.js')).toThrow();
     expect(() => resolveEntryUrl('https://evil.com/remoteEntry.js')).toThrow(

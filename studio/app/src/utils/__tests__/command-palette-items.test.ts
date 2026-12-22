@@ -30,7 +30,10 @@ describe('Command palette destinations', () => {
     const paths = commands.filter(command => !command.action).map(command => command.path);
     expect(new Set(paths).size).toBe(paths.length);
     expect(commands.every(command => !command.title.startsWith('Go to '))).toBe(true);
-    expect(commands.every(command => !command.shortcut)).toBe(true);
+    const shortcuts = commands.flatMap(command => command.shortcut ? [command.shortcut] : []);
+    expect(shortcuts.length).toBeGreaterThan(0);
+    expect(shortcuts.every(shortcut => shortcut.trim().length > 0)).toBe(true);
+    expect(new Set(shortcuts).size).toBe(shortcuts.length);
     expect(commands.some(command => /open quick search/i.test(command.title))).toBe(false);
     commands.find(command => command.id === 'action-toggle-theme')?.action?.();
     expect(config.toggleTheme).toHaveBeenCalled();

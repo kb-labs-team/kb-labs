@@ -1,0 +1,36 @@
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--text-primary);
+}
+
+.label[data-required="true"]::after {
+  content: ' *';
+  color: var(--error-text, var(--error));
+}
+
+.control {
+  min-width: 0;
+}
+
+.hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-tertiary);
+}
+
+.error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--error-text, var(--error));
+}

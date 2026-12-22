@@ -69,15 +69,15 @@ export function DebtTab() {
             { label: 'TypeScript Score', value: `${tsScore}/100`, tag: tsGrade },
             {
               label: 'Unused Files', value: unusedFileRows.length,
-              color: unusedFileRows.length > 0 ? '#ff4d4f' : '#52c41a',
+              color: unusedFileRows.length > 0 ? 'var(--error-text)' : 'var(--success-text)',
             },
             {
               label: 'Unused Exports', value: unusedExportRows.length,
-              color: unusedExportRows.length > 0 ? '#faad14' : '#52c41a',
+              color: unusedExportRows.length > 0 ? 'var(--warning-text)' : 'var(--success-text)',
             },
             {
               label: 'Dep Issues', value: unusedDepRows.length + unlistedDepRows.length,
-              color: (unusedDepRows.length + unlistedDepRows.length) > 0 ? '#faad14' : '#52c41a',
+              color: (unusedDepRows.length + unlistedDepRows.length) > 0 ? 'var(--warning-text)' : 'var(--success-text)',
             },
           ].map((metric, i) => (
             <div key={metric.label} style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
@@ -108,31 +108,31 @@ export function DebtTab() {
       )}
 
       {unusedFileRows.length > 0 && (
-        <UICard title={<UISpace><UIIcon name="FileUnknownOutlined" /><span>Unused Files</span>
-          <UITag color="red">{unusedFileRows.length}</UITag></UISpace>} style={{ marginBottom: 16 }}>
+        <UICard title={<UISpace><span>Unused Files</span>
+          <UITag variant="error">{unusedFileRows.length}</UITag></UISpace>} style={{ marginBottom: 16 }}>
           <UITable dataSource={unusedFileRows} columns={unusedFileColumns} size="small" pagination={{ pageSize: 20 }} />
         </UICard>
       )}
 
       {unusedExportRows.length > 0 && (
-        <UICard title={<UISpace><UIIcon name="ExportOutlined" /><span>Unused Exports</span>
-          <UITag color="orange">{unusedExportRows.length}</UITag></UISpace>} style={{ marginBottom: 16 }}>
+        <UICard title={<UISpace><span>Unused Exports</span>
+          <UITag variant="warning">{unusedExportRows.length}</UITag></UISpace>} style={{ marginBottom: 16 }}>
           <UITable<UnusedExportRow> dataSource={unusedExportRows} columns={unusedExportColumns}
             size="small" pagination={{ pageSize: 20 }} />
         </UICard>
       )}
 
       {unusedDepRows.length > 0 && (
-        <UICard title={<UISpace><UIIcon name="NodeCollapseOutlined" /><span>Unused Dependencies</span>
-          <UITag color="orange">{unusedDepRows.length}</UITag></UISpace>} style={{ marginBottom: 16 }}>
+        <UICard title={<UISpace><span>Unused Dependencies</span>
+          <UITag variant="warning">{unusedDepRows.length}</UITag></UISpace>} style={{ marginBottom: 16 }}>
           <UITable<UnusedDepRow> dataSource={unusedDepRows} columns={unusedDepColumns}
             size="small" pagination={{ pageSize: 20 }} />
         </UICard>
       )}
 
       {unlistedDepRows.length > 0 && (
-        <UICard title={<UISpace><UIIcon name="WarningOutlined" /><span>Unlisted Dependencies</span>
-          <UITag color="red">{unlistedDepRows.length}</UITag></UISpace>}>
+        <UICard title={<UISpace><span>Unlisted Dependencies</span>
+          <UITag variant="error">{unlistedDepRows.length}</UITag></UISpace>}>
           <UITable<UnusedDepRow> dataSource={unlistedDepRows} columns={unusedDepColumns}
             size="small" pagination={{ pageSize: 20 }} />
         </UICard>

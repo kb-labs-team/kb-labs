@@ -14,3 +14,7 @@ export * from './UITimeline';
 export * from './UITree';
 export * from './UIList';
 export * from './UIMetricBand';
+export * from './UIMetricStrip';
+export * from './UIKeyValueList';
+export * from './UIStatusBadge';
+export * from './UITimestamp';

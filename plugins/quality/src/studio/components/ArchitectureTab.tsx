@@ -9,20 +9,20 @@ import {
   UISpace,
   UIIcon,
 } from '@kb-labs/sdk/studio';
-import type { UITableColumn } from '@kb-labs/sdk/studio';
+import type { UITableColumn, UITagVariant } from '@kb-labs/sdk/studio';
 import type { LayeringResponse, CouplingResponse } from '../../contracts/index.js';
 import type { LayeringViolation, PackageCoupling } from '../../contracts/index.js';
 
-function instabilityColor(instability: number): string {
-  if (instability >= 0.8) return '#ff4d4f';
-  if (instability >= 0.6) return '#faad14';
-  if (instability >= 0.4) return '#1677ff';
-  return '#52c41a';
+function instabilityVariant(instability: number): UITagVariant {
+  if (instability >= 0.8) return 'error';
+  if (instability >= 0.6) return 'warning';
+  if (instability >= 0.4) return 'info';
+  return 'success';
 }
 
 function instabilityTag(instability: number): React.ReactNode {
   return (
-    <UITag color={instabilityColor(instability)}>
+    <UITag variant={instabilityVariant(instability)}>
       {instability.toFixed(2)}
     </UITag>
   );
@@ -76,7 +76,7 @@ const violationColumns: UITableColumn<LayeringViolation>[] = [
     render: (_, r) => (
       <UISpace size={4}>
         <UITag>{r.fromPackage}</UITag>
-        <span style={{ color: '#8c8c8c', fontSize: 11 }}>L{r.fromLayer}</span>
+        <span style={{ color: 'var(--text-secondary)', fontSize: 11 }}>L{r.fromLayer}</span>
       </UISpace>
     ),
   },
@@ -86,8 +86,8 @@ const violationColumns: UITableColumn<LayeringViolation>[] = [
     width: 180,
     render: (_, r) => (
       <UISpace size={4}>
-        <UITag color="red">{r.toPackage}</UITag>
-        <span style={{ color: '#8c8c8c', fontSize: 11 }}>L{r.toLayer}</span>
+        <UITag variant="error">{r.toPackage}</UITag>
+        <span style={{ color: 'var(--text-secondary)', fontSize: 11 }}>L{r.toLayer}</span>
       </UISpace>
     ),
   },
@@ -119,7 +119,7 @@ export function ArchitectureTab() {
             {
               label: 'Layering Violations',
               value: layersData?.totalViolations ?? 0,
-              color: hasViolations ? '#ff4d4f' : '#52c41a',
+              color: hasViolations ? 'var(--error-text)' : 'var(--success-text)',
             },
             { label: 'Avg Instability', value: (couplingData?.avgInstability ?? 0).toFixed(2) },
             { label: 'Affected Packages', value: layersData?.affectedPackages?.length ?? 0 },

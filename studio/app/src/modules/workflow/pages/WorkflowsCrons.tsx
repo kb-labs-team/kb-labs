@@ -5,9 +5,10 @@
 
 import * as React from 'react';
 import { useMutateData, useData } from '@kb-labs/studio-hooks';
-import { UITable, UITag, UISpace, UITypographyText, UIButton, UIIcon, UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
+import { formatCompactDateTime, UITable, UITypographyText, UIButton, UIIcon, UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
 import { useProjectContext } from '@/providers/project-context-provider';
+import styles from './workflow-collections.module.css';
 
 interface CronInfo {
   id: string;
@@ -41,22 +42,8 @@ function describeSchedule(expression: string): string {
 
 function formatDate(date?: string, timezone = 'UTC') {
   if (!date) return 'No run yet';
-  const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) return date;
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      dateStyle: 'medium', timeStyle: 'short', timeZone: timezone, timeZoneName: 'short',
-    }).format(parsed);
-  } catch {
-    return parsed.toLocaleString();
-  }
-}
-
-function runStatusColor(status: string) {
-  if (status === 'success') return 'success';
-  if (status === 'failed') return 'error';
-  if (status === 'running') return 'processing';
-  return 'default';
+  const formatted = formatCompactDateTime(date, timezone);
+  return formatted === '—' ? date : formatted;
 }
 
 export default function WorkflowsCrons() {
@@ -67,7 +54,7 @@ export default function WorkflowsCrons() {
   const crons = cronsData?.crons ?? [];
   const columns = [
     {
-      title: 'Schedule & target', dataIndex: 'id', key: 'id', width: '32%',
+      title: 'Schedule', dataIndex: 'id', key: 'id', width: '32%',
       render: (id: string, cron: CronInfo) => (
         <div>
           <UITypographyText className="typo-body" strong style={{ display: 'block' }}>{id}</UITypographyText>
@@ -78,49 +65,90 @@ export default function WorkflowsCrons() {
       ),
     },
     {
-      title: 'Cadence', dataIndex: 'schedule', key: 'schedule', width: '23%',
+      title: 'Cadence', dataIndex: 'schedule', key: 'schedule', width: '24%',
       render: (schedule: string, cron: CronInfo) => (
         <div>
           <UITypographyText className="typo-body" style={{ display: 'block' }}>{describeSchedule(schedule)}</UITypographyText>
-          <UITypographyText className="typo-caption text-tertiary" code style={{ display: 'block' }}>{schedule}</UITypographyText>
-          <UITypographyText className="typo-caption text-secondary" style={{ display: 'block' }}>{cron.timezone || 'UTC'}</UITypographyText>
+          <div className={styles.cellInlineMeta}>
+            <UITypographyText className="typo-caption text-tertiary" code>{schedule}</UITypographyText>
+            <UITypographyText className="typo-caption text-tertiary">{cron.timezone || 'UTC'}</UITypographyText>
+          </div>
         </div>
       ),
     },
     {
-      title: 'Execution', dataIndex: 'enabled', key: 'enabled', width: '28%',
+      title: 'Execution', dataIndex: 'enabled', key: 'enabled', width: '27%',
       render: (enabled: boolean, cron: CronInfo) => (
         <div>
-          <UITypographyText className="typo-caption" strong style={{ display: 'block' }}>{enabled ? 'Enabled' : 'Disabled'}</UITypographyText>
-          <UITypographyText className="typo-caption text-secondary" style={{ display: 'block' }}>
+          <UITypographyText className="typo-caption" strong style={{ display: 'block', color: enabled ? 'var(--success-text, var(--text-primary))' : 'var(--text-tertiary)' }}>
+            {enabled ? 'Enabled' : 'Disabled'}
+          </UITypographyText>
+          <UITypographyText className="typo-caption text-secondary" style={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>
             Last: {cron.lastRun ? `${cron.lastRun.status.toUpperCase()} · ${formatDate(cron.lastRun.time, cron.timezone || 'UTC')}` : 'No run yet'}
           </UITypographyText>
-          {cron.lastRun && <UITypographyText className="typo-caption text-tertiary" code style={{ display: 'block' }} title={cron.lastRun.id}>{cron.lastRun.id}</UITypographyText>}
-          <UITypographyText className="typo-caption text-secondary" style={{ display: 'block' }}>
+          <UITypographyText className="typo-caption text-tertiary" style={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>
             Next: {cron.nextFireAt ? formatDate(cron.nextFireAt, cron.timezone || 'UTC') : enabled ? 'Not available' : 'Not scheduled'}
           </UITypographyText>
         </div>
       ),
     },
     {
-      title: 'Source & action', key: 'action', width: '17%',
+      title: 'Owner', key: 'action', width: '17%',
       render: (_: unknown, cron: CronInfo) => (
         <div>
-          <UITypographyText className="typo-caption text-secondary" style={{ display: 'block' }}>{cron.source === 'plugin' ? 'Managed by plugin' : 'Project schedule'}</UITypographyText>
+          <UITypographyText className="typo-caption text-secondary" style={{ display: 'block' }}>{cron.source === 'plugin' ? 'Plugin' : 'Project'}</UITypographyText>
           {cron.source === 'user'
             ? <CronToggle projectId={projectId} cron={cron} onSuccess={() => void refetch()} />
-            : <UITypographyText className="typo-caption text-tertiary" title="Managed by the plugin that registered this schedule">Read only · owned by plugin</UITypographyText>}
+            : <UITypographyText className="typo-caption text-tertiary" title="Managed by the plugin that registered this schedule">Read only</UITypographyText>}
         </div>
       ),
     },
   ];
 
   return (
-    <UIPage width="full">
+    <UIPage>
       <UIPageHeader title="Workflow Crons" description="Schedules registered for the selected project"
         actions={<UIButton aria-label="Refresh schedules" icon={<UIIcon name="ReloadOutlined" spin={isLoading} />} onClick={() => void refetch()} />}
         breadcrumbs={[{ title: 'Home', href: '/' }, { title: 'Workflows', href: '/p/workflows/runs' }, { title: 'Crons' }]} />
-      <UITable dataSource={crons} columns={columns} loading={isLoading} rowKey="id" pagination={false} />
+      <UITable
+        dataSource={crons}
+        columns={columns}
+        loading={isLoading}
+        rowKey="id"
+        pagination={false}
+        mobileCardRender={(cron: CronInfo) => (
+          <div className={styles.mobileCard}>
+            <div className={styles.mobileCardHeader}>
+              <span className={styles.mobileCardTitle}>{cron.id}</span>
+              <UITypographyText className="typo-caption" strong style={{ color: cron.enabled ? 'var(--success-text, var(--text-primary))' : 'var(--text-tertiary)' }}>
+                {cron.enabled ? 'Enabled' : 'Disabled'}
+              </UITypographyText>
+            </div>
+            <div className={styles.mobileCardDesc}>
+              {'workflow' in cron.target ? `Workflow · ${cron.target.workflow}` : `Job · ${cron.target.handler}`}
+            </div>
+            <div className={styles.mobileCardMeta}>
+              <span>{describeSchedule(cron.schedule)}</span>
+              <span className={styles.mobileCardCode}>{cron.schedule}</span>
+              <span>· {cron.timezone || 'UTC'}</span>
+            </div>
+            <div className={styles.mobileCardMeta}>
+              <span>Last: {cron.lastRun ? `${cron.lastRun.status.toUpperCase()} · ${formatDate(cron.lastRun.time, cron.timezone || 'UTC')}` : 'No run yet'}</span>
+            </div>
+            <div className={styles.mobileCardMeta}>
+              <span>Next: {cron.nextFireAt ? formatDate(cron.nextFireAt, cron.timezone || 'UTC') : cron.enabled ? 'Not available' : 'Not scheduled'}</span>
+            </div>
+            <div className={styles.mobileCardFooter}>
+              <span className={styles.mobileCardMeta}>{cron.source === 'plugin' ? 'Plugin' : 'Project'}</span>
+              {cron.source === 'user' ? (
+                <CronToggle projectId={projectId} cron={cron} onSuccess={() => void refetch()} />
+              ) : (
+                <UITypographyText className="typo-caption text-tertiary">Read only</UITypographyText>
+              )}
+            </div>
+          </div>
+        )}
+      />
     </UIPage>
   );
 }

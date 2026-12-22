@@ -28,7 +28,7 @@ var checkCmd = &cobra.Command{
 	Short: "Check workspace packages against devkit rules",
 	Long: `Runs all configured rules against packages in the workspace.
 
-Checks include: package_json, tsconfig, tsup, eslint, structure, deps, circular.
+Checks include: package_json, tsconfig, tsup, eslint, structure, deps, circular, studio-standards.
 
 Use --only to run a subset of checks.
 Use --exclude to skip specific checks.

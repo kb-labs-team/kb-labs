@@ -1,4 +1,5 @@
-import { UISpace, UICard, UIText, UITag } from '@kb-labs/studio-ui-kit';
+import { UICard, UIText } from '@kb-labs/studio-ui-kit';
+import styles from './permissions.module.css';
 
 interface EnvPermissionsProps {
   permissions: {
@@ -8,22 +9,17 @@ interface EnvPermissionsProps {
 
 export function EnvPermissions({ permissions }: EnvPermissionsProps) {
   return (
-    <UICard title="Environment Variables">
-      <UIText color="secondary" style={{ marginBottom: 16, display: 'block' }}>
-        System environment variables that this plugin can access. Used for configuration and
-        secrets management.
-      </UIText>
-      <div>
-        <UIText weight="bold">Read Access:</UIText>
-        <div style={{ marginTop: 8 }}>
-          <UISpace wrap>
-            {permissions.read.map((env: string, idx: number) => (
-              <UITag key={idx} color="cyan">
-                {env}
-              </UITag>
-            ))}
-          </UISpace>
-        </div>
+    <UICard
+      title="Environment Variables"
+      subtitle="System environment variables that this plugin can access for configuration and secrets."
+    >
+      <span className={styles.sectionLabel}>Read access</span>
+      <div className={styles.codeList}>
+        {permissions.read.map((env: string, idx: number) => (
+          <UIText key={idx} as="code" className={styles.codeChip}>
+            {env}
+          </UIText>
+        ))}
       </div>
     </UICard>
   );

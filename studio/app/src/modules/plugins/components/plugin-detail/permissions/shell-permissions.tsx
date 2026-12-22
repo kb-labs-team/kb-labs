@@ -1,4 +1,5 @@
-import { UISpace, UIAlert, UICard, UIText, UIIcon, useUITheme } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UICard } from '@kb-labs/studio-ui-kit';
+import styles from './permissions.module.css';
 
 interface ShellPermissionsProps {
   permissions: {
@@ -7,39 +8,20 @@ interface ShellPermissionsProps {
 }
 
 export function ShellPermissions({ permissions }: ShellPermissionsProps) {
-  const { token } = useUITheme();
-
   return (
     <UICard
-      title={
-        <UISpace>
-          <UIIcon name="ConsoleSqlOutlined" />
-          <span>Shell Permissions</span>
-        </UISpace>
-      }
+      title="Shell Permissions"
+      subtitle="Shell commands that this plugin is allowed to execute."
     >
-      <UIText color="secondary" style={{ marginBottom: 16, display: 'block' }}>
-        Shell commands that this plugin is allowed to execute. Shell access is restricted by
-        default for security.
-      </UIText>
       {permissions.allow && permissions.allow.length > 0 ? (
         <div>
-          <UIText weight="semibold">Allowed Commands:</UIText>
-          <div style={{ marginTop: 8 }}>
-            <UISpace direction="vertical" style={{ width: '100%' }}>
-              {permissions.allow.map((cmd: string, idx: number) => (
-                <div key={idx} style={{ marginBottom: 4 }}>
-                  <UIText
-                    style={{
-                      fontSize: token.fontSizeSM,
-                      fontFamily: token.fontFamilyCode,
-                    }}
-                  >
-                    {cmd}
-                  </UIText>
-                </div>
-              ))}
-            </UISpace>
+          <span className={styles.sectionLabel}>Allowed commands</span>
+          <div className={styles.codeList}>
+            {permissions.allow.map((cmd: string, idx: number) => (
+              <code key={idx} className={styles.codeChip}>
+                {cmd}
+              </code>
+            ))}
           </div>
         </div>
       ) : (

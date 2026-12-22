@@ -51,7 +51,7 @@ export default function WorkflowsRuns() {
   const openRun = (id: string) => navigate(`/p/workflows/runs/${encodeURIComponent(id)}`, { state: { workflowName: runs.find(run => run.id === id)?.name } });
 
   return (
-    <UIPage width="full">
+    <UIPage>
       <UIPageHeader
         title="Workflow Runs"
         description={hasProjects ? 'Workflow executions for the selected project' : 'Register a project to view workflow executions'}
@@ -82,7 +82,7 @@ export default function WorkflowsRuns() {
       {/* Toolbar — one row, no labels, placeholders do the talking */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 'var(--spacing-section)' }}>
         <UISelect
-          style={{ width: 160 }}
+          style={{ flex: '1 1 140px', maxWidth: 220 }}
           placeholder="All statuses"
           allowClear
           value={filters.status}
@@ -97,7 +97,7 @@ export default function WorkflowsRuns() {
           ]}
         />
         <UISelect
-          style={{ width: 100 }}
+          style={{ width: 96 }}
           value={filters.limit}
           onChange={(limit) => setFilters({ ...filters, limit: limit as number })}
           options={[

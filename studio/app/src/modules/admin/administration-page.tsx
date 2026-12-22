@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { ArrowLeftOutlined } from '@ant-design/icons';
-import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
+import { UIIcon, UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import type { Permission } from '@kb-labs/core-contracts';
 import { useAuth } from '../../auth/auth-provider';
 import { ForbiddenPage, RequireAuth, RequirePermission } from '../../auth/guards';
@@ -12,7 +11,7 @@ import styles from './administration-page.module.css';
 function WorkspaceLink() {
   return (
     <Link className={styles.backLink} to="/">
-      <ArrowLeftOutlined aria-hidden /> Back to workspace
+      <UIIcon name="arrow-left" size="sm" /> Back to workspace
     </Link>
   );
 }

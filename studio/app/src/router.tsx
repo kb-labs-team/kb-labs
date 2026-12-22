@@ -30,6 +30,14 @@ import { createStudioLogger } from './utils/logger';
 import { ErrorBoundary } from './components/error-boundary';
 import { STUDIO_NAVIGATION_SECTIONS } from '@kb-labs/plugin-contracts/studio-navigation';
 import { useSettings } from './providers/settings-provider';
+import { useStudioTheme } from './hooks/use-studio-theme';
+import { ShortcutsHelpModal } from './components/shortcuts-help-modal';
+import {
+  canRunCoreShortcut,
+  GO_TO_SEQUENCE_MAP,
+  isHelpShortcut,
+  matchModifierShortcut,
+} from './utils/hotkeys';
 import { NavigationItemsProvider } from './providers/navigation-items-provider';
 import { buildAppsNavigation, getOrderedSections, resolveAppSection, type AppNavigationEntry } from './utils/build-apps-navigation';
 import { splitPinnedNavigation } from './utils/navigation-pins';
@@ -41,6 +49,7 @@ import { ProjectContextSelector } from './components/project-context-selector';
 import { ProjectBootstrapGate } from './providers/project-bootstrap-gate';
 import { useProjectContext } from './providers/project-context-provider';
 import { AVAILABLE_ICONS, KBPageLayout, PluginMonogram, type NavigationItem } from '@/components/ui';
+import { ShellBackProvider, useHostBridge } from '@kb-labs/studio-hooks';
 import sidebarStyles from '@/components/ui/kb-sidebar.module.css';
 
 // Module routes
@@ -108,7 +117,10 @@ function LayoutContent() {
   const { projectId } = useProjectContext();
   const sources = useDataSources();
   const { settings, updateSettings } = useSettings();
+  const { resolvedTheme, setTheme } = useStudioTheme();
   const commandPalette = useCommandPalette();
+  const hostBridge = useHostBridge();
+  const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
 
   // Notifications hook
   const {
@@ -271,6 +283,97 @@ function LayoutContent() {
     return best?.model;
   }, [pluginNavModel, location.pathname]);
   const activeContribution = registry.plugins.find(plugin => plugin.pluginId === activePlugin?.pluginId);
+  const isPluginPage = Boolean(activePlugin);
+
+  // Standardized, layout-independent, plugin-safe keyboard shortcuts + native shell menu commands.
+  React.useEffect(() => {
+    let pendingG = false;
+    let gTimer: number | undefined;
+    const clearG = () => {
+      pendingG = false;
+      if (gTimer !== undefined) {
+        window.clearTimeout(gTimer);
+        gTimer = undefined;
+      }
+    };
+
+    const dispatchCommand = (id: string) => {
+      if (id === 'open-settings') {
+        navigate('/settings');
+      } else if (id === 'open-shortcuts') {
+        setShortcutsOpen(true);
+      }
+    };
+
+    const onMenuCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string }>).detail;
+      if (detail?.id) {
+        dispatchCommand(detail.id);
+      }
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const modId = matchModifierShortcut(event);
+      if (modId && modId !== 'commandPalette') {
+        event.preventDefault();
+        clearG();
+        switch (modId) {
+          case 'settings':
+            navigate('/settings');
+            return;
+          case 'toggleSidebar':
+            window.dispatchEvent(new CustomEvent('kb-studio:command', { detail: { id: 'toggle-sidebar' } }));
+            return;
+          case 'navBack':
+            navigate(-1);
+            return;
+          case 'navForward':
+            navigate(1);
+            return;
+          case 'toggleTheme':
+            setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
+            return;
+          default:
+            return;
+        }
+      }
+
+      if (!canRunCoreShortcut(event, { isPluginPage, overlayOpen: commandPalette.isOpen || shortcutsOpen })) {
+        clearG();
+        return;
+      }
+
+      if (isHelpShortcut(event)) {
+        event.preventDefault();
+        clearG();
+        setShortcutsOpen(true);
+        return;
+      }
+
+      if (pendingG) {
+        const dest = GO_TO_SEQUENCE_MAP.get(event.code);
+        clearG();
+        if (dest?.path) {
+          event.preventDefault();
+          navigate(dest.path);
+        }
+        return;
+      }
+
+      if (!event.shiftKey && event.code === 'KeyG') {
+        pendingG = true;
+        gTimer = window.setTimeout(clearG, 800);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('kb-studio:command', onMenuCommand);
+    return () => {
+      clearG();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('kb-studio:command', onMenuCommand);
+    };
+  }, [navigate, resolvedTheme, setTheme, isPluginPage, commandPalette.isOpen, shortcutsOpen]);
 
   const availableNavItems = React.useMemo(
     () => appEntries.map(({ item, section }) => ({ key: item.key, label: item.label, section })),
@@ -284,7 +387,7 @@ function LayoutContent() {
 
   const allNavigationItems: NavigationItem[] = [...systemNavigation];
   const { pinned, remaining } = splitPinnedNavigation(appItems, settings.navigation.pinnedKeys);
-  allNavigationItems.push(...pinned);
+  allNavigationItems.push(...pinned.map((item) => ({ ...item, pinned: true })));
   if (remaining.length) {
     const remainingEntries = remaining.flatMap((item) => {
       const entry = appEntryByKey.get(item.key);
@@ -343,29 +446,56 @@ function LayoutContent() {
             : location.pathname.startsWith('/account/') ? 'settings'
             : location.pathname.startsWith('/admin/') && access.canAdminister ? 'admin'
             : activePlugin ? `plugin-${activePlugin.pluginId}` : undefined,
-          contextPanel: marketplaceActive ? <MarketplacePanel key={projectId} />
+          renderContextPanel: (closeOverlay) => marketplaceActive
+            ? <MarketplacePanel key={projectId} onAfterNavigate={closeOverlay} />
             : activePlugin && activeContribution?.panel
               ? <PluginContextPanel key={JSON.stringify([projectId, identityScope, activeContribution])}
-                  plugin={activeContribution} model={activePlugin} projectId={projectId} />
+                  plugin={activeContribution} model={activePlugin} projectId={projectId}
+                  onAfterNavigate={closeOverlay} />
               : undefined,
+          hasContextPanel: Boolean(marketplaceActive || (activePlugin && activeContribution?.panel)),
           expandedKeys: settings.navigation.expanded,
           onExpandedChange: (expanded) => updateSettings({ navigation: { ...settings.navigation, expanded } }),
+          onReorderPinned: (nextVisibleOrder) => {
+            const seen = new Set(nextVisibleOrder);
+            const preservedTail = settings.navigation.pinnedKeys.filter((key) => !seen.has(key));
+            updateSettings({
+              navigation: {
+                ...settings.navigation,
+                pinnedKeys: [...nextVisibleOrder, ...preservedTail],
+              },
+            });
+          },
           panelFooter: appsPanelFooter,
           currentPath: location.pathname,
           currentUrl: location.pathname + location.search + location.hash,
           scope: JSON.stringify([projectId, auth.status === 'authenticated' && auth.user.tenantId, auth.status === 'authenticated' && auth.user.userId]),
           onNavigate: (path) => navigate(path),
           onLogout: access.isMachine ? undefined : () => { void handleLogout(); },
-          profileMenuItems: access.isMachine ? undefined : [
-            { key: 'settings', label: 'Settings', onClick: () => navigate('/settings') },
-            { key: 'sessions', label: 'Sessions', onClick: () => navigate('/account/sessions') },
-            { key: 'password', label: 'Change password', onClick: () => navigate('/account/password') },
-            { key: 'tokens', label: 'API tokens', onClick: () => navigate('/account/tokens') },
-            { key: 'logout', label: 'Logout', danger: true, onClick: () => { void handleLogout(); } },
-          ],
+          profileMenuItems: access.isMachine
+            ? [
+                { key: 'shortcuts', label: 'Keyboard shortcuts', onClick: () => setShortcutsOpen(true) },
+                ...(hostBridge.openServerSwitcher
+                  ? [{ key: 'switch-server', label: 'Switch server…', onClick: () => hostBridge.openServerSwitcher?.() }]
+                  : []),
+                { key: 'settings', label: 'Settings', onClick: () => navigate('/settings') },
+              ]
+            : [
+                { key: 'settings', label: 'Settings', onClick: () => navigate('/settings') },
+                { key: 'sessions', label: 'Sessions', onClick: () => navigate('/account/sessions') },
+                { key: 'password', label: 'Change password', onClick: () => navigate('/account/password') },
+                { key: 'tokens', label: 'API tokens', onClick: () => navigate('/account/tokens') },
+                { key: 'shortcuts', label: 'Keyboard shortcuts', onClick: () => setShortcutsOpen(true) },
+                ...(hostBridge.openServerSwitcher
+                  ? [{ key: 'switch-server', label: 'Switch server…', onClick: () => hostBridge.openServerSwitcher?.() }]
+                  : []),
+                { key: 'logout', label: 'Logout', danger: true, onClick: () => { void handleLogout(); } },
+              ],
           userName: auth.status === 'authenticated' ? auth.user.email : '',
           onOpenSearch: commandPalette.open,
-          projectSelector: (collapsed) => <ProjectContextSelector collapsed={collapsed} />,
+          onOpenShortcuts: () => setShortcutsOpen(true),
+          mobileProjectSelector: () => <ProjectContextSelector variant="compact" />,
+          barProjectSelector: () => <ProjectContextSelector variant="bar" />,
           notifications,
           pendingRequests: projectId ? close => <PendingRequests key={activityScope} source={sources.activity}
             close={close} onDestination={activityNavigation.openDestination} /> : undefined,
@@ -380,6 +510,7 @@ function LayoutContent() {
         }}
       >
         {activityNavigation.dialog}
+        <ShortcutsHelpModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         <HealthBanner />
         <PageTransition>
           <ProjectSwitchLoading>
@@ -398,7 +529,9 @@ function Layout() {
   return (
     <RegistryV2Provider projectId={projectId}>
       <CommandPaletteProvider>
-        <LayoutContent />
+        <ShellBackProvider>
+          <LayoutContent />
+        </ShellBackProvider>
       </CommandPaletteProvider>
     </RegistryV2Provider>
   );

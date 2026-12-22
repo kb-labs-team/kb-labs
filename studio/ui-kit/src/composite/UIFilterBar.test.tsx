@@ -1,0 +1,81 @@
+import * as React from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { UIFilterBar } from './UIFilterBar';
+import { UIActionOverflow } from './UIActionOverflow';
+
+function stubMatchMedia(matches: boolean) {
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+    matches,
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })));
+}
+
+describe('UIFilterBar', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('renders secondary filters inline on desktop', () => {
+    stubMatchMedia(false);
+    render(
+      <UIFilterBar
+        search={<input aria-label="Search" />}
+        secondary={<button type="button">Level filter</button>}
+        meta="12 results"
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Level filter' })).toBeInTheDocument();
+    expect(screen.getByText('12 results')).toBeInTheDocument();
+  });
+
+  it('moves secondary filters into a mobile drawer with active count', () => {
+    stubMatchMedia(true);
+    render(
+      <UIFilterBar
+        search={<input aria-label="Search" />}
+        secondary={<button type="button">Level filter</button>}
+        activeFilterCount={2}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Level filter' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Filters (2)' }));
+    expect(screen.getByRole('button', { name: 'Level filter' })).toBeInTheDocument();
+  });
+});
+
+describe('UIActionOverflow', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('renders secondary actions inline on desktop', () => {
+    stubMatchMedia(false);
+    const onExport = vi.fn();
+    render(
+      <UIActionOverflow
+        primary={<button type="button">Save</button>}
+        items={[{ key: 'export', label: 'Export', onClick: onExport }]}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Export' })).toBeInTheDocument();
+  });
+
+  it('collapses secondary actions into an overflow trigger on narrow screens', () => {
+    stubMatchMedia(true);
+    render(
+      <UIActionOverflow
+        primary={<button type="button">Save</button>}
+        items={[{ key: 'export', label: 'Export', onClick: vi.fn() }]}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Export' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'More actions' })).toBeInTheDocument();
+  });
+});

@@ -178,6 +178,8 @@ export function CheckDetailDrawer({ open, onClose }: CheckDetailDrawerProps) {
       width={820}
       open={open}
       onClose={onClose}
+      mobileBottomSheet
+      height="88dvh"
     >
       {isLoading && (
         <UISkeleton active lines={5} />

@@ -5,9 +5,7 @@
 
 export type FeatureId =
   // Developer Tools
-  | 'devtools-panel'
-  // Settings visibility
-  | 'settings-system';
+  | 'devtools-panel';
 
 export type FeatureGroup = 'ui-ux' | 'performance';
 
@@ -38,28 +36,15 @@ export interface FeatureFlag {
 export const FEATURE_FLAGS: Record<FeatureId, FeatureFlag> = {
   'devtools-panel': {
     id: 'devtools-panel',
-    name: 'DevTools Panel',
-    description: 'Developer debug panel in Settings → Developer tab',
-    details: 'Captures Module Federation loading events (including missing default exports) and EventBus events. Only useful during plugin development.',
+    name: 'DevTools panel',
+    description: 'Show a floating DevTools drawer (Ctrl+Shift+D) for plugin and EventBus diagnostics.',
+    details: 'Captures Module Federation loading events and EventBus traffic. Useful when developing or debugging plugins.',
     group: 'performance',
     status: 'alpha',
     risk: 'low',
     enabled: false,
     defaultEnabled: false,
     addedAt: '2026-04-02',
-  },
-
-  'settings-system': {
-    id: 'settings-system',
-    name: 'System Settings Tab',
-    description: 'Show the System tab in Settings',
-    details: 'Advanced system-level settings (cache, registry, storage). Intended for admins; will move behind role-based access once roles are available.',
-    group: 'ui-ux',
-    status: 'stable',
-    risk: 'low',
-    enabled: false,
-    defaultEnabled: true,
-    addedAt: '2026-08-11',
   },
 };
 

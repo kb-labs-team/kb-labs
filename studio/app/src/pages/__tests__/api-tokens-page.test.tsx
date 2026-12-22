@@ -1,12 +1,22 @@
 /** @vitest-environment jsdom */
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ApiTokensPage } from '../api-tokens-page.js';
 import { _setAuthClientForTesting } from '../../auth/shared-client.js';
 import type { AuthHttpClient } from '../../auth/http-client.js';
 
 describe('ApiTokensPage', () => {
-  afterEach(() => _setAuthClientForTesting(null));
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
+      matches: false, media: query, onchange: null,
+      addListener: vi.fn(), removeListener: vi.fn(),
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+    })));
+  });
+  afterEach(() => {
+    _setAuthClientForTesting(null);
+    vi.unstubAllGlobals();
+  });
 
   // case: S-103.8
   it('creates a token, shows the secret once, and lists owner metadata', async () => {
@@ -32,7 +42,8 @@ describe('ApiTokensPage', () => {
     _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
     render(<ApiTokensPage />);
     fireEvent.change(screen.getByLabelText('Token name'), { target: { value: 'deploy bot' } });
-    fireEvent.change(screen.getByLabelText('Expiry'), { target: { value: '90' } });
+    await act(async () => { fireEvent.mouseDown(screen.getByLabelText('Expiry')); });
+    await act(async () => { fireEvent.click(screen.getByText('90 days', { selector: '.ant-select-item-option-content' })); });
     fireEvent.click(screen.getByRole('button', { name: 'Create token' }));
     await waitFor(() => expect(screen.getByText('kbl_pat_expiring')).toBeTruthy());
     expect(JSON.parse(fetch.mock.calls[1]?.[1]?.body as string)).toEqual({ name: 'deploy bot', expiresInDays: 90 });
@@ -47,6 +58,8 @@ describe('ApiTokensPage', () => {
     _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
     render(<ApiTokensPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Revoke' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }));
     await waitFor(() => expect(screen.getByText(/revoked/i)).toBeTruthy());
     expect(fetch).toHaveBeenCalledWith('/auth/tokens/tid-2/revoke', { method: 'POST' });
   });

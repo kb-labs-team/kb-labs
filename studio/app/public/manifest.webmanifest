@@ -1,0 +1,19 @@
+{
+  "name": "KB Labs Studio",
+  "short_name": "KB Studio",
+  "description": "Control plane for KB Labs projects, workflows, observability, and plugins.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0F1014",
+  "theme_color": "#F4F5F7",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

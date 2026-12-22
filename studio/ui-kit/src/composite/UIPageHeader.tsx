@@ -11,8 +11,8 @@ import { theme } from 'antd';
 import { UIButton } from '../core/UIButton';
 import { UIIcon } from '../core/UIIcon';
 import { UIBreadcrumb } from '../navigation/UIBreadcrumb';
-import { UIDivider } from '../layout/UIDivider';
 import { UIText } from '../primitives/UIText';
+import styles from './UIPageHeader.module.css';
 
 const { useToken } = theme;
 
@@ -26,7 +26,7 @@ export interface UIPageHeaderProps {
   title: string | React.ReactNode;
   /** Subtitle below title */
   description?: string | React.ReactNode;
-  /** Icon displayed left of title */
+  /** @deprecated Page headers are strictly typographic; icon is intentionally ignored for cross-plugin visual uniformity. */
   icon?: React.ReactNode;
   /** Breadcrumb trail above title */
   breadcrumbs?: UIPageBreadcrumbItem[];
@@ -42,27 +42,10 @@ export interface UIPageHeaderProps {
 
 /**
  * UIPageHeader - Standard page header for Studio and plugins
- *
- * @example
- * ```tsx
- * <UIPageHeader
- *   title="Release Manager"
- *   description="Manage deployments and releases"
- *   breadcrumbs={[{ title: 'Plugins' }, { title: 'Release Manager' }]}
- *   actions={<UIButton variant="primary">Deploy</UIButton>}
- *   onBack={() => navigate(-1)}
- * />
- *
- * <UIPageHeader
- *   title="Settings"
- *   tabs={<UITabs items={tabItems} />}
- * />
- * ```
  */
 export function UIPageHeader({
   title,
   description,
-  icon,
   breadcrumbs,
   actions,
   tabs,
@@ -74,24 +57,17 @@ export function UIPageHeader({
   const hasTabs = !!tabs;
 
   return (
-    <div style={{ marginBottom: hasTabs ? 0 : 24 }}>
-      {/* Back button + Breadcrumbs row */}
+    <div className={[styles.root, hasTabs && styles.rootWithTabs].filter(Boolean).join(' ')}>
       {(onBack || (breadcrumbs && breadcrumbs.length > 0)) && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: token.marginXS,
-            marginBottom: token.marginXS,
-          }}
-        >
+        <div className={styles.metaRow}>
           {onBack && (
             <UIButton
               variant="text"
               size="small"
+              aria-label="Go back"
               icon={<UIIcon name="ArrowLeftOutlined" />}
               onClick={onBack}
-              style={{ padding: '0 4px' }}
+              className={styles.backButton}
             />
           )}
           {breadcrumbs && breadcrumbs.length > 0 && (
@@ -105,50 +81,18 @@ export function UIPageHeader({
         </div>
       )}
 
-      {/* Title row: icon + title + actions */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'space-between',
-          gap: token.marginSM,
-          flexWrap: 'wrap',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: token.marginSM, minWidth: 0 }}>
-          {icon && (
-            <span
-              style={{
-                fontSize: 24,
-                color: token.colorPrimary,
-                flexShrink: 0,
-                display: 'flex',
-                alignItems: 'center',
-              }}
-            >
-              {icon}
-            </span>
-          )}
-          <div style={{ minWidth: 0 }}>
+      <div className={styles.titleRow}>
+        <div className={styles.headingGroup}>
+          <div className={styles.titleBlock}>
             {typeof title === 'string' ? (
-              <h2
-                style={{
-                  margin: 0,
-                  fontFamily: 'var(--font-heading)',
-                  fontSize: 20,
-                  fontWeight: 600,
-                  lineHeight: '28px',
-                  overflowWrap: 'anywhere',
-                  color: token.colorTextHeading,
-                }}
-              >
+              <h1 className={styles.title} style={{ color: token.colorTextHeading }}>
                 {title}
-              </h2>
+              </h1>
             ) : (
               title
             )}
             {description && (
-              <div style={{ marginTop: 4 }}>
+              <div className={styles.description}>
                 {typeof description === 'string' ? (
                   <UIText color="secondary" size="sm">
                     {description}
@@ -161,23 +105,12 @@ export function UIPageHeader({
           </div>
         </div>
 
-        {actions && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: token.marginXS, flexShrink: 1, flexWrap: 'wrap', maxWidth: '100%' }}>
-            {actions}
-          </div>
-        )}
+        {actions && <div className={styles.actions}>{actions}</div>}
       </div>
 
-      {/* Escape hatch children */}
-      {children && <div style={{ marginTop: token.marginSM }}>{children}</div>}
+      {children && <div className={styles.children}>{children}</div>}
 
-      {/* Tabs with divider */}
-      {hasTabs && (
-        <>
-          <UIDivider style={{ marginBottom: 0 }} />
-          {tabs}
-        </>
-      )}
+      {hasTabs && <div className={styles.tabsWrap}>{tabs}</div>}
     </div>
   );
 }

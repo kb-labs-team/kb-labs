@@ -1,8 +1,9 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { build, loadEntity } from '@kb-labs/scaffold-core';
 import { resolveTemplatesRoot } from './scaffold.js';
 
 const roots: string[] = [];
@@ -22,5 +23,45 @@ describe('scaffold template resolution', () => {
     await writeFile(join(templatesRoot, 'plugin', 'entity.yaml'), 'id: plugin\n');
 
     await expect(resolveTemplatesRoot(pathToFileURL(modulePath).href)).resolves.toBe(templatesRoot);
+  });
+
+  it('renders the plugin studio block with canonical UI Kit primitives', async () => {
+    const templatesRoot = join(fileURLToPath(new URL('../../templates', import.meta.url)));
+    const entity = await loadEntity(templatesRoot, 'plugin');
+    const result = await build({
+      entity,
+      selectedBlockIds: ['base', 'cli', 'studio'],
+      context: {
+        name: 'demo',
+        scope: '@kb-labs',
+        vars: { description: 'Demo plugin', license: 'MIT', mode: 'in-workspace' },
+        blocks: ['base', 'cli', 'studio'],
+        mode: 'in-workspace',
+        versions: { sdkSpec: 'workspace:*', devkitSpec: 'workspace:*' },
+      },
+    });
+
+    const paths = result.files.map((f) => f.path);
+    expect(paths).toContain('rspack.studio.config.mjs');
+    expect(paths).toContain('src/studio/pages/OverviewPage.tsx');
+    expect(paths).toContain('src/studio/pages/OverviewPage.module.css');
+
+    const pkgJson = JSON.parse(result.files.find((f) => f.path === 'package.json')!.contents);
+    expect(pkgJson.scripts['build:studio']).toContain('rspack');
+
+    const tsconfig = result.files.find((f) => f.path === 'tsconfig.json')!.contents;
+    expect(tsconfig).toContain('"jsx": "react-jsx"');
+
+    const manifest = result.files.find((f) => f.path === 'src/manifest.ts')!.contents;
+    expect(manifest).toContain('"remoteName": "demoPlugin"');
+    expect(manifest).toContain('"./OverviewPage"');
+
+    const page = result.files.find((f) => f.path === 'src/studio/pages/OverviewPage.tsx')!.contents;
+    expect(page).toContain('UIPageHeader');
+    expect(page).toContain('UIMetricStrip');
+    expect(page).toContain('UIKeyValueList');
+    expect(page).toContain('UIStatusBadge');
+    expect(page).toContain('useAsyncAction');
+    expect(page).not.toContain("from 'antd");
   });
 });

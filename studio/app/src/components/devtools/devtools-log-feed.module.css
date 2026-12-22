@@ -51,7 +51,7 @@
   border: none;
   padding: 2px 4px;
   border-radius: 3px;
-  transition: color 0.15s;
+  transition: color var(--motion-fast) var(--ease-out);
 }
 
 .clearBtn:hover {

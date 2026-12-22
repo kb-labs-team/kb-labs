@@ -29,9 +29,33 @@
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  height: 50px;
+  height: 44px;
   width: 49px;
   justify-content: center;
+}
+
+.brandButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    transform var(--motion-instant) var(--ease-spring);
+}
+
+.brandButton:hover {
+  background: var(--bg-hover);
+}
+
+.brandButton:active {
+  transform: scale(0.95);
 }
 
 .projectSelector {
@@ -58,15 +82,16 @@
 }
 
 .projectMark {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
   display: grid;
   place-items: center;
-  background: #5279ef;
-  color: #fff;
-  border: 1px solid #6b8bf5;
-  border-radius: 6px;
+  background: var(--text-primary);
+  color: var(--text-inverse);
+  border: 1px solid var(--border-hairline-strong, var(--border-primary));
+  border-radius: 7px;
+  box-shadow: var(--shadow-card-subtle, none);
 }
 
 .projectSelectorLabel {
@@ -105,6 +130,10 @@
   align-items: center;
   border-right: 1px solid var(--border-primary);
   padding: 0 0 8px;
+}
+
+.sider:global(.ant-layout-sider-collapsed) .rail {
+  border-right: 0;
 }
 
 .railButton,
@@ -238,6 +267,7 @@
 .helpLink {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 10px;
   width: 100%;
   min-height: 32px;
@@ -376,7 +406,10 @@
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+  transition:
+    opacity var(--motion-fast) var(--ease-out),
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
 }
 
 .linkRow:hover .rowActionsButton,
@@ -461,5 +494,231 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #d97706;
+  background: var(--warning-text);
+}
+
+.projectCompact {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 170px;
+  height: 32px;
+  padding: 0 8px 0 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--accent-pill-bg, var(--bg-tertiary));
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out);
+}
+
+.projectCompact:hover:not(:disabled),
+.projectCompact:active:not(:disabled) {
+  background: var(--accent-pill-hover, var(--bg-hover));
+  border-color: var(--border-hairline, var(--border-primary));
+}
+
+.projectCompact:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.projectCompactMark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-hairline-strong, var(--border-primary));
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.projectCompactLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.projectBar {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 260px;
+  height: 28px;
+  padding: 0 8px 0 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out);
+}
+
+.projectBar:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-hairline, var(--border-primary));
+}
+
+.projectBar:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.projectBarMark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-hairline-strong, var(--border-primary));
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.projectBarLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.projectSheetList {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-grouped, var(--bg-tertiary));
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.projectSheetItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.projectSheetItem + .projectSheetItem {
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.projectSheetItem:hover,
+.projectSheetItem:active {
+  background: var(--accent-pill-bg, var(--bg-hover));
+}
+
+.projectSheetItemActive {
+  background: var(--accent-pill-bg, var(--bg-tertiary));
+  font-weight: 600;
+}
+
+.projectSheetItemMain {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.projectSheetMark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-hairline-strong, var(--border-primary));
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.projectSheetCheck {
+  color: var(--link);
+  flex-shrink: 0;
+}
+
+.projectSheetItemLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .rowActionsButton {
+    opacity: 1;
+    pointer-events: auto;
+    width: 32px;
+    height: 32px;
+  }
+
+  .linkRow .panelLink {
+    padding-right: 40px;
+  }
+
+  .panelLink,
+  .helpLink {
+    min-height: 44px;
+  }
+}
+
+.overlayBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  background: rgba(0, 0, 0, 0.32);
+}
+
+.overlayPanel {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  z-index: calc(var(--z-sidebar) + 1);
+  height: 100dvh;
+  border-left: 1px solid var(--border-primary);
+  border-right: 1px solid var(--border-primary);
+  box-shadow: 0 12px 32px var(--shadow);
 }

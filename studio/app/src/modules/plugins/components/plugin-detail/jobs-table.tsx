@@ -57,8 +57,25 @@ export function JobsTable({ jobs }: JobsTableProps) {
   ];
 
   return (
-    <UICard>
-      <UITable columns={columns} dataSource={jobs} rowKey="id" pagination={false} />
+    <UICard styles={{ body: { padding: 0 } }}>
+      <UITable
+        columns={columns}
+        dataSource={jobs}
+        rowKey="id"
+        size="small"
+        scroll={{ x: 'max-content' }}
+        pagination={false}
+        mobileCardRender={(job: any) => (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <UIText weight="semibold" style={{ fontFamily: token.fontFamilyCode, fontSize: 12.5 }}>{job.id}</UIText>
+              <UITag variant={job.enabled !== false ? 'success' : 'error'}>{job.enabled !== false ? 'Yes' : 'No'}</UITag>
+            </div>
+            {job.describe && <UIText variant="body-sm" color="secondary">{String(job.describe)}</UIText>}
+            <UIText variant="caption" color="tertiary">{job.schedule ? job.schedule : 'Manual'}</UIText>
+          </div>
+        )}
+      />
     </UICard>
   );
 }

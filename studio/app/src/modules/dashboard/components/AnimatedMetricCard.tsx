@@ -70,7 +70,7 @@ export function AnimatedMetricCard({
       className={`animated-metric-card ${isAnimating ? 'animating' : ''}`}
       style={{
         borderLeft: `4px solid ${color}`,
-        transition: 'all 0.3s ease',
+        transition: 'all var(--motion-slow) var(--ease-out)',
       }}
       loading={loading}
     >
@@ -86,7 +86,7 @@ export function AnimatedMetricCard({
               fontSize: 32,
               fontWeight: 600,
               color,
-              transition: 'color 0.3s ease',
+              transition: 'color var(--motion-slow) var(--ease-out)',
             }}
           />
           {hasChange && (
@@ -112,7 +112,7 @@ export function AnimatedMetricCard({
               fontSize: 48,
               color,
               opacity: 0.2,
-              transition: 'opacity 0.3s ease',
+              transition: 'opacity var(--motion-slow) var(--ease-out)',
             }}
             className="metric-icon"
           >

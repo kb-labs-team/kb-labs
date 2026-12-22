@@ -1,0 +1,129 @@
+import * as React from 'react';
+import {
+  UIButton,
+  UICard,
+  UIConfirmModal,
+  UIFilterBar,
+  UIInput,
+  UIKbd,
+  UIKeyValueList,
+  UIMetricStrip,
+  UIPage,
+  UIPageHeader,
+  UIStatusBadge,
+  formatNumber,
+  formatRelativeTime,
+  useAsyncAction,
+  useScopedHotkey,
+} from '@kb-labs/sdk/studio';
+import styles from './OverviewPage.module.css';
+
+interface OverviewItem {
+  id: string;
+  name: string;
+  status: 'ready' | 'pending' | 'stopped';
+  updatedAt: string;
+}
+
+const INITIAL_ITEMS: OverviewItem[] = [
+  { id: 'item-1', name: 'Primary worker', status: 'ready', updatedAt: new Date().toISOString() },
+  { id: 'item-2', name: 'Sync job', status: 'pending', updatedAt: new Date(Date.now() - 5 * 60_000).toISOString() },
+];
+
+export default function OverviewPage() {
+  const [query, setQuery] = React.useState('');
+  const [items, setItems] = React.useState<OverviewItem[]>(INITIAL_ITEMS);
+  const [resetOpen, setResetOpen] = React.useState(false);
+
+  const resetAction = useAsyncAction(
+    async () => {
+      setItems(INITIAL_ITEMS);
+    },
+    {
+      successMessage: 'Plugin view reset',
+      onSuccess: () => setResetOpen(false),
+    },
+  );
+
+  useScopedHotkey('KeyR', () => {
+    setResetOpen(true);
+  });
+
+  const filtered = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) {
+      return items;
+    }
+    return items.filter((item) => item.name.toLowerCase().includes(q));
+  }, [items, query]);
+
+  return (
+    <UIPage>
+      <UIPageHeader
+        title="<%= it.name.charAt(0).toUpperCase() + it.name.slice(1) %>"
+        description="<%= it.vars.description %>"
+        actions={
+          <UIButton variant="default" onClick={() => setResetOpen(true)}>
+            Reset
+          </UIButton>
+        }
+      />
+
+      <div className={styles.stack}>
+        <UIMetricStrip
+          metrics={[
+            { label: 'items', value: filtered.length },
+            { label: 'running', value: filtered.filter((item) => item.status === 'ready').length, tone: 'success' },
+          ]}
+        />
+
+        <UICard title="Details">
+          <UIKeyValueList
+            items={[
+              { key: 'id', label: 'Plugin ID', value: '<%= it.pluginId %>', mono: true, copyText: '<%= it.pluginId %>' },
+              { key: 'total', label: 'Items', value: formatNumber(items.length) },
+            ]}
+          />
+        </UICard>
+
+        <UIFilterBar
+          search={
+            <UIInput
+              value={query}
+              onChange={setQuery}
+              placeholder="Filter items…"
+              aria-label="Filter items"
+            />
+          }
+          meta={`${formatNumber(filtered.length)} results`}
+          actions={<UIKbd>R</UIKbd>}
+        />
+
+        <UICard>
+          <div className={styles.list}>
+            {filtered.map((item) => (
+              <div key={item.id} className={styles.row}>
+                <div className={styles.rowMeta}>
+                  <span className={styles.rowTitle}>{item.name}</span>
+                  <span className={styles.rowTime}>{formatRelativeTime(item.updatedAt)}</span>
+                </div>
+                <UIStatusBadge status={item.status} />
+              </div>
+            ))}
+          </div>
+        </UICard>
+      </div>
+
+      <UIConfirmModal
+        open={resetOpen}
+        danger
+        title="Reset overview?"
+        description="This restores the default sample items."
+        confirmLabel="Reset"
+        loading={resetAction.isPending}
+        onConfirm={() => void resetAction.run()}
+        onCancel={() => setResetOpen(false)}
+      />
+    </UIPage>
+  );
+}

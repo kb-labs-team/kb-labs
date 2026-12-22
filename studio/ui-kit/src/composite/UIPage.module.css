@@ -1,7 +1,17 @@
 .page {
   --ui-page-padding: 24px;
+  container-type: inline-size;
+  container-name: ui-page;
+  width: 100%;
+  min-width: 0;
+  padding: var(--ui-page-padding, 24px);
+  padding-bottom: calc(var(--ui-page-padding, 24px) + var(--studio-bottom-inset, 0px));
 }
 
 @media (max-width: 767px) {
-  .page { --ui-page-padding: 16px; }
+  .page {
+    --ui-page-padding: 16px;
+    padding: 14px 16px;
+    padding-bottom: calc(var(--ui-page-padding, 16px) + var(--studio-bottom-inset, 0px));
+  }
 }

@@ -4,6 +4,7 @@ export { ThemeTransitionOverlay, type ThemeTransitionOverlayProps } from './them
 
 // Layout Components
 export { KBSidebar, PluginMonogram, type KBSidebarProps, type NavigationItem } from './kb-sidebar';
+export { KBMobileShell, type KBMobileShellProps } from './kb-mobile-shell';
 export { KBPageLayout, type KBPageLayoutProps } from './kb-page-layout';
 
 // Status & Notification Components

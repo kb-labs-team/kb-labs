@@ -6,7 +6,7 @@ import { useState } from 'react';
 import {
   UICard,
   UIEmptyState,
-  UISpin,
+  UISkeleton,
   UITimeline,
   UITypographyText,
   UITitle,
@@ -47,7 +47,7 @@ const PLAN_PACKAGE_COLUMNS = [
     width: 180,
     ellipsis: true,
     render: (version: string) => version ? (
-      <UITag color="blue" title={version} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+      <UITag variant="info" title={version} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
         {version}
       </UITag>
     ) : '-',
@@ -59,7 +59,7 @@ const PLAN_PACKAGE_COLUMNS = [
     width: 180,
     ellipsis: true,
     render: (version: string) => version ? (
-      <UITag color="green" title={version} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+      <UITag variant="success" title={version} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
         {version}
       </UITag>
     ) : '-',
@@ -118,7 +118,7 @@ function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps
             </UIDescriptionsItem>
           )}
         </UIDescriptions>
-      ) : <UISpin />,
+      ) : <UISkeleton active lines={4} />,
     },
     {
       key: 'plan',
@@ -142,12 +142,12 @@ function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps
             scroll={{ x: 'max-content' }}
           />
         </div>
-      ) : <UISpin />,
+      ) : <UISkeleton active lines={4} />,
     },
     {
       key: 'changelog',
       label: 'Changelog',
-      children: changelogData === undefined ? <UISpin /> : changelogData.markdown ? (
+      children: changelogData === undefined ? <UISkeleton active lines={4} /> : changelogData.markdown ? (
         <UIMarkdownViewer content={changelogData.markdown} />
       ) : (
         <UIEmptyState
@@ -184,7 +184,7 @@ export function HistoryTab({ selectedScope }: HistoryTabProps) {
   };
 
   if (historyLoading) {
-    return <UISpin size="large" style={{ display: 'block', margin: '48px auto' }} />;
+    return <UICard><UISkeleton active lines={5} /></UICard>;
   }
 
   if (historyError) {
@@ -222,9 +222,9 @@ export function HistoryTab({ selectedScope }: HistoryTabProps) {
     children: (
       <UICard size="small" style={{ marginBottom: 16 }}>
         <UISpace direction="vertical" style={{ width: '100%' }}>
-          <UISpace>
-            <UITag color="blue">{release.scope}</UITag>
-            <UITag color={release.success ? 'success' : 'error'}>{release.success ? 'Success' : 'Failed'}</UITag>
+          <UISpace wrap>
+            <UITag variant="info">{release.scope}</UITag>
+            <UITag variant={release.success ? 'success' : 'error'}>{release.success ? 'Success' : 'Failed'}</UITag>
             <UITypographyText type="secondary">{new Date(release.timestamp).toLocaleString()}</UITypographyText>
           </UISpace>
           <UITypographyText>Released {release.packages.length} package(s)</UITypographyText>

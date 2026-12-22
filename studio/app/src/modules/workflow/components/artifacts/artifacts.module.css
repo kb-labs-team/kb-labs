@@ -66,8 +66,8 @@
   font-size: 13px;
   line-height: 1.6;
   overflow: auto;
-  background: #0d1117;
-  color: #c9d1d9;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
   font-family: monospace;
   max-height: 400px;
   white-space: pre-wrap;
@@ -87,7 +87,7 @@
   color: var(--link);
   text-decoration: none;
   font-weight: 500;
-  transition: background 0.15s;
+  transition: background var(--motion-fast) var(--ease-out);
 }
 
 .link:hover {

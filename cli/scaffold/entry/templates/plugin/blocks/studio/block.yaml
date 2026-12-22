@@ -1,0 +1,6 @@
+id: studio
+describe: |
+  Adds a canonical KB Labs Studio UI remote page (`./OverviewPage`) with
+  Module Federation rspack config, built on `@kb-labs/sdk/studio` primitives.
+  Requires `base`.
+requires: [base]

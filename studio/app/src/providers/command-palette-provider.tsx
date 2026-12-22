@@ -12,6 +12,7 @@ import { useRegistryV2 } from './registry-v2-provider';
 import { useAuth } from '@/auth/auth-provider';
 import { getStudioAccess } from '@/auth/studio-access';
 import { getCommands, getPluginPaletteItems, saveRecentCommand, getRecentCommands } from '@/utils/commands';
+import { formatShortcut, matchModifierShortcut } from '@/utils/hotkeys';
 import { KBQuickSearch, type SearchableItem } from '@/components/ui';
 
 interface CommandPaletteContextValue {
@@ -59,6 +60,9 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
         access,
         canInvalidateCache: auth.status === 'authenticated' && auth.permissions.has('users:read'),
         copyRegistryUrl: registryUrl ? copyRegistryUrl : undefined,
+        onOpenShortcuts: () => {
+          window.dispatchEvent(new CustomEvent('kb-studio:command', { detail: { id: 'open-shortcuts' } }));
+        },
         navigate,
         resolvedTheme,
         toggleTheme: () => {
@@ -160,10 +164,10 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
     [allCommands, navigate, pluginItems]
   );
 
-  // Keyboard shortcut: Cmd+K / Ctrl+K
+  // Keyboard shortcut: Cmd+K / Ctrl+K (layout-independent via event.code, yields to plugins)
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if (matchModifierShortcut(e) === 'commandPalette') {
         e.preventDefault();
         setIsOpen((prev) => !prev);
       }

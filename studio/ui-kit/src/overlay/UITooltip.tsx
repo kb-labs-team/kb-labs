@@ -36,6 +36,10 @@ export interface UITooltipProps {
   trigger?: 'hover' | 'focus' | 'click' | Array<'hover' | 'focus' | 'click'>;
   /** Show/hide controlled */
   open?: boolean;
+  /** Delay before showing tooltip on hover (seconds). Default: 0.3 */
+  mouseEnterDelay?: number;
+  /** Delay before hiding tooltip after leave (seconds). Default: 0.08 */
+  mouseLeaveDelay?: number;
   /** Additional CSS class */
   className?: string;
 }
@@ -66,6 +70,8 @@ export const UITooltip = React.forwardRef<HTMLElement, UITooltipProps &
   arrow = true,
   trigger = 'hover',
   open,
+  mouseEnterDelay = 0.3,
+  mouseLeaveDelay = 0.08,
   className,
   ...triggerProps
 }, ref) {
@@ -79,6 +85,8 @@ export const UITooltip = React.forwardRef<HTMLElement, UITooltipProps &
       arrow={arrow}
       trigger={trigger}
       open={open}
+      mouseEnterDelay={mouseEnterDelay}
+      mouseLeaveDelay={mouseLeaveDelay}
       className={className}
     >
       {triggerChild}

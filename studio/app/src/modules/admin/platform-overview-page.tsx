@@ -1,8 +1,7 @@
 import { Navigate, useParams } from 'react-router-dom';
 import { useHealthStatus, usePlatformConfig } from '@kb-labs/studio-data-client';
-import { CheckCircleOutlined, CloseCircleOutlined, WarningOutlined } from '@ant-design/icons';
 import {
-  UIAlert, UIPage, UIPageHeader, UISkeleton, UITypographyText,
+  UIAlert, UIIcon, UIPage, UIPageHeader, UISkeleton, UITypographyText,
 } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { getConfigurationRows } from './platform-view-data';
@@ -38,8 +37,8 @@ function PlatformOverview({ mode, adapters }: {
               <li key={check.id}>
                 <span className={styles.checkName}>{check.id}</span>
                 <span className={styles.checkStatus} data-status={check.status}>
-                  {check.status === 'ok' ? <CheckCircleOutlined aria-hidden />
-                    : check.status === 'warn' ? <WarningOutlined aria-hidden /> : <CloseCircleOutlined aria-hidden />}
+                  {check.status === 'ok' ? <UIIcon name="check-circle" size="sm" color="success" />
+                    : check.status === 'warn' ? <UIIcon name="alert-triangle" size="sm" color="warning" /> : <UIIcon name="x-circle" size="sm" color="error" />}
                   {check.status}
                 </span>
                 {check.latencyMs !== undefined && <span className={styles.latency}>{check.latencyMs} ms</span>}

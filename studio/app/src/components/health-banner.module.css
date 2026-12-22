@@ -2,12 +2,14 @@
 
 .strip {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 6px 16px;
   font-size: 12px;
   line-height: 1.4;
   border-bottom: 1px solid transparent;
+  min-width: 0;
 }
 
 .stripError {
@@ -100,4 +102,17 @@
 
 .detailsList li {
   margin-bottom: 2px;
+}
+
+@media (max-width: 767px) {
+  .description {
+    white-space: normal;
+    flex: 1 1 100%;
+    order: 3;
+  }
+
+  .detailsBtn,
+  .retryBtn {
+    min-height: 32px;
+  }
 }

@@ -12,17 +12,17 @@ import {
   UIButton,
   useNotification,
 } from '@kb-labs/sdk/studio';
-import type { UITableColumn } from '@kb-labs/sdk/studio';
+import type { UITableColumn, UITagVariant } from '@kb-labs/sdk/studio';
 import type { HistoryResponse, QualitySnapshot } from '../../contracts/index.js';
 
-function gradeColor(grade?: string): string {
-  return ({ A: 'green', B: 'blue', C: 'orange', D: 'red', F: 'volcano' } as Record<string, string>)[grade ?? ''] ?? 'default';
+function gradeVariant(grade?: string): UITagVariant {
+  return ({ A: 'success', B: 'info', C: 'warning', D: 'error', F: 'error' } as Record<string, UITagVariant>)[grade ?? ''] ?? 'default';
 }
 
 function deltaCell(value: number, lowerIsBetter = true): React.ReactNode {
-  if (value === 0) return <span style={{ color: '#8c8c8c' }}>—</span>;
+  if (value === 0) return <span style={{ color: 'var(--text-secondary)' }}>—</span>;
   const good = lowerIsBetter ? value < 0 : value > 0;
-  const color = good ? '#52c41a' : '#ff4d4f';
+  const color = good ? 'var(--success-text)' : 'var(--error-text)';
   const arrow = value > 0 ? '▲' : '▼';
   return <span style={{ color }}>{arrow} {Math.abs(value)}</span>;
 }
@@ -33,37 +33,37 @@ const columns: UITableColumn<QualitySnapshot>[] = [
   { title: 'Score', dataIndex: 'score', key: 'score', width: 80,
     sorter: (a, b) => a.score - b.score },
   { title: 'Grade', dataIndex: 'grade', key: 'grade', width: 70,
-    render: (g: string) => <UITag color={gradeColor(g)}>{g}</UITag> },
+    render: (g: string) => <UITag variant={gradeVariant(g)}>{g}</UITag> },
   { title: 'Architecture', key: 'arch', width: 110,
     render: (_, r) => (
       <UISpace size={4}>
-        <UITag color={gradeColor(r.dimensions.architecture.grade)} style={{ fontSize: 11 }}>
+        <UITag variant={gradeVariant(r.dimensions.architecture.grade)} style={{ fontSize: 11 }}>
           {r.dimensions.architecture.grade}
         </UITag>
-        <span style={{ fontSize: 11, color: '#8c8c8c' }}>{r.dimensions.architecture.score}</span>
+        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.dimensions.architecture.score}</span>
       </UISpace>
     ) },
   { title: 'TypeScript', key: 'ts', width: 110,
     render: (_, r) => (
       <UISpace size={4}>
-        <UITag color={gradeColor(r.dimensions.typescript.grade)} style={{ fontSize: 11 }}>
+        <UITag variant={gradeVariant(r.dimensions.typescript.grade)} style={{ fontSize: 11 }}>
           {r.dimensions.typescript.grade}
         </UITag>
-        <span style={{ fontSize: 11, color: '#8c8c8c' }}>{r.dimensions.typescript.score}</span>
+        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.dimensions.typescript.score}</span>
       </UISpace>
     ) },
   { title: 'Dead Code', key: 'dc', width: 110,
     render: (_, r) => (
       <UISpace size={4}>
-        <UITag color={gradeColor(r.dimensions.deadCode.grade)} style={{ fontSize: 11 }}>
+        <UITag variant={gradeVariant(r.dimensions.deadCode.grade)} style={{ fontSize: 11 }}>
           {r.dimensions.deadCode.grade}
         </UITag>
-        <span style={{ fontSize: 11, color: '#8c8c8c' }}>{r.dimensions.deadCode.score}</span>
+        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.dimensions.deadCode.score}</span>
       </UISpace>
     ) },
   { title: 'Violations', key: 'violations', width: 95,
     render: (_, r) => (
-      <span style={{ color: r.counters.layeringViolations > 0 ? '#ff4d4f' : '#52c41a' }}>
+      <span style={{ color: r.counters.layeringViolations > 0 ? 'var(--error-text)' : 'var(--success-text)' }}>
         {r.counters.layeringViolations}
       </span>
     ) },
@@ -105,16 +105,16 @@ export function HistoryTab() {
       {delta && (
         <UICard title="Changes since last snapshot" style={{ marginBottom: 24 }}>
           {!hasAnyDelta ? (
-            <span style={{ color: '#8c8c8c', fontSize: 13 }}>No changes since last snapshot</span>
+            <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>No changes since last snapshot</span>
           ) : (
             <div style={{ display: 'flex', gap: 32, flexWrap: 'wrap' }}>
-              <div><span style={{ color: '#8c8c8c' }}>Score </span>{deltaCell(delta.score, false)}</div>
-              <div><span style={{ color: '#8c8c8c' }}>Violations </span>{deltaCell(delta.layeringViolations)}</div>
-              <div><span style={{ color: '#8c8c8c' }}>Any count </span>{deltaCell(delta.anyCount)}</div>
-              <div><span style={{ color: '#8c8c8c' }}>Ts-ignore </span>{deltaCell(delta.tsIgnoreCount)}</div>
-              <div><span style={{ color: '#8c8c8c' }}>Unused files </span>{deltaCell(delta.unusedFiles)}</div>
-              <div><span style={{ color: '#8c8c8c' }}>Unused deps </span>{deltaCell(delta.unusedDeps)}</div>
-              <div><span style={{ color: '#8c8c8c' }}>Avg instability </span>{deltaCell(parseFloat(delta.avgInstability.toFixed(2)))}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>Score </span>{deltaCell(delta.score, false)}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>Violations </span>{deltaCell(delta.layeringViolations)}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>Any count </span>{deltaCell(delta.anyCount)}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>Ts-ignore </span>{deltaCell(delta.tsIgnoreCount)}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>Unused files </span>{deltaCell(delta.unusedFiles)}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>Unused deps </span>{deltaCell(delta.unusedDeps)}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>Avg instability </span>{deltaCell(parseFloat(delta.avgInstability.toFixed(2)))}</div>
             </div>
           )}
         </UICard>
@@ -141,6 +141,26 @@ export function HistoryTab() {
             size="small"
             pagination={{ pageSize: 20 }}
             scroll={{ x: 1200 }}
+            mobileCardRender={(r) => (
+              <div style={{ padding: '12px 14px', border: '1px solid var(--border-primary)', borderRadius: 12, background: 'var(--bg-secondary)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                    {new Date(r.timestamp).toLocaleString()}
+                  </span>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{r.score}</strong>
+                    <UITag color={gradeColor(r.grade)} style={{ marginInlineEnd: 0 }}>{r.grade}</UITag>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                  <span>Arch: {r.dimensions.architecture.grade} ({r.dimensions.architecture.score})</span>
+                  <span>TS: {r.dimensions.typescript.grade} ({r.dimensions.typescript.score})</span>
+                  <span>Dead: {r.dimensions.deadCode.grade} ({r.dimensions.deadCode.score})</span>
+                  <span>Deps: {r.dimensions.depHygiene.grade} ({r.dimensions.depHygiene.score})</span>
+                  <span>Tests: {r.dimensions.testCoverage.grade} ({r.dimensions.testCoverage.score})</span>
+                </div>
+              </div>
+            )}
           />
         )}
       </UICard>

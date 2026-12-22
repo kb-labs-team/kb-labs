@@ -9,6 +9,7 @@ workspace:
     - plugins/fixtures/*   # test fixtures — not real packages, no build/lint/test tasks
     - templates/*          # scaffold templates — not compiled, only copied to new projects
     - e2e/tests            # legacy monolithic e2e bundle — superseded by per-domain packages
+    - studio/native        # Rust/Tauri v2 macOS & iOS native shell — built separately via cargo
   categories:
     # Plugin E2E suites — the per-plugin test matrix. Each domain's SUBJECT is a
     # specific plugin (it depends on that plugin's workspace:* packages), so

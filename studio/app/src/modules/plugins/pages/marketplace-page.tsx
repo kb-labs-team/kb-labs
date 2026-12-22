@@ -1,7 +1,6 @@
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { SearchOutlined } from '@ant-design/icons';
 import { useAuth } from '@/auth/auth-provider';
-import { UIButton, UIInput, UIPage, UIPageHeader, UISegmented, UISelect } from '@kb-labs/studio-ui-kit';
+import { UIButton, UIIcon, UIInput, UIPage, UIPageHeader, UISegmented, UISelect } from '@kb-labs/studio-ui-kit';
 import { MarketplaceInstalled } from '../components/marketplace-installed';
 import { MarketplaceDiscover } from '../components/marketplace-discover';
 import { getKindDescriptor, getKindFilterOptions, parseKindFilter, type SourceFilter } from '../model/marketplace-catalog';
@@ -36,7 +35,7 @@ export function PluginsPage() {
     return <>
       <div className={styles.toolbar}>
         <div className={styles.searchControl}>
-          <UIInput placeholder="Search packages" prefix={<SearchOutlined />} value={query} onChange={value => update({ q: value })} allowClear />
+          <UIInput placeholder="Search packages" prefix={<UIIcon name="search" size="sm" color="tertiary" />} value={query} onChange={value => update({ q: value })} allowClear />
         </div>
         <UISegmented aria-label="Package kind" value={kind}
           options={getKindFilterOptions()}
@@ -54,8 +53,10 @@ export function PluginsPage() {
   }
 
   return (
-    <UIPage style={{ maxWidth: 1120 }}>
-      <UIPageHeader title="Marketplace"
+    <UIPage>
+      <UIPageHeader
+        title="Marketplace"
+        description="Discover, inspect, and manage Studio plugins and adapters"
         actions={discover && canInstallPlugin ? (
           <Link className={styles.directInstall} to={`/plugins?returnTo=${encodeURIComponent(returnTo)}`}>Install by package spec</Link>
         ) : undefined} />

@@ -101,10 +101,19 @@ describe('ProjectsPage', () => {
     ]);
     renderPage({ projects: { listProjects } as never });
 
-    await waitFor(() => expect(screen.getByText('kept running: 2 schedules')).toBeDefined());
+    await waitFor(() => expect(screen.getByText('2 schedules keep it running')).toBeDefined());
   });
 
-  it('removes a project via the popconfirm action', async () => {
+  it('renders a human-readable label for reloading runtimes', async () => {
+    const listProjects = vi.fn().mockResolvedValue([
+      makeEntry({ runtime: { state: 'reloading', restarts: 0, keptRunningSchedules: 0 } }),
+    ]);
+    renderPage({ projects: { listProjects } as never });
+
+    await waitFor(() => expect(screen.getByText('Reloading')).toBeDefined());
+  });
+
+  it('removes a project via the actions menu and confirmation modal', async () => {
     const listProjects = vi.fn().mockResolvedValue([makeEntry({})]);
     const removeProject = vi.fn().mockResolvedValue({ id: 'prj_1' });
     renderPage({ projects: { listProjects, removeProject } as never });
@@ -112,9 +121,14 @@ describe('ProjectsPage', () => {
     await waitFor(() => expect(screen.getByText('demo')).toBeDefined());
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /remove/i }));
+      fireEvent.click(screen.getByRole('button', { name: /actions for demo/i }));
     });
-    await waitFor(() => expect(screen.getByText(/unregister this project/i)).toBeDefined());
+    await waitFor(() => expect(screen.getByText('Remove')).toBeDefined());
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Remove'));
+    });
+    await waitFor(() => expect(screen.getByText(/removes the project from studio/i)).toBeDefined());
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /unregister/i }));

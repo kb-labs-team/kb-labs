@@ -1,13 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { UIButton, UITypographyText, UITypographyParagraph, UITitle, UIAvatar, UISpin, UITag, UICard, UIInputTextArea } from '@kb-labs/studio-ui-kit';
-import {
-  RobotOutlined,
-  SendOutlined,
-  UserOutlined,
-  BulbOutlined,
-  CopyOutlined,
-  CheckOutlined,
-} from '@ant-design/icons';
+import { UIButton, UIIcon, UITypographyText, UITypographyParagraph, UITitle, UIAvatar, UISpin, UITag, UICard, UIInputTextArea } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { usePrometheusMetrics, useAdaptersLLMUsage } from '@kb-labs/studio-data-client';
 
@@ -223,9 +215,8 @@ export function AIInsightsWidget() {
     <UICard
       title={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <RobotOutlined />
           <span>AI Insights</span>
-          <UITag color="blue" style={{ marginLeft: 8 }}>Beta</UITag>
+          <UITag variant="info">Beta</UITag>
         </div>
       }
       style={{ height: '100%' }}
@@ -242,7 +233,7 @@ export function AIInsightsWidget() {
       }}>
         {messages.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '40px 20px' }}>
-            <BulbOutlined style={{ fontSize: 48, color: 'var(--border-primary)', marginBottom: 16 }} />
+            <UIIcon name="lightbulb" style={{ fontSize: 48, color: 'var(--border-primary)', marginBottom: 16 }} />
             <UITitle level={5}>Ask me anything about your system</UITitle>
             <UITypographyParagraph type="secondary" style={{ fontSize: 13 }}>
               I can analyze costs, performance, health metrics, and suggest optimizations.
@@ -272,7 +263,7 @@ export function AIInsightsWidget() {
             >
               <UIAvatar
                 size={32}
-                icon={msg.role === 'user' ? <UserOutlined /> : <RobotOutlined />}
+                icon={msg.role === 'user' ? <UIIcon name="user" /> : <UIIcon name="bot" />}
                 style={{
                   backgroundColor: msg.role === 'user' ? 'var(--info)' : 'var(--link)',
                   flexShrink: 0,
@@ -301,7 +292,7 @@ export function AIInsightsWidget() {
                   <UIButton
                     variant="text"
                     size="small"
-                    icon={copiedId === msg.id ? <CheckOutlined /> : <CopyOutlined />}
+                    icon={copiedId === msg.id ? <UIIcon name="check" /> : <UIIcon name="copy" />}
                     style={{ marginTop: 4, padding: '0 4px', height: 20 }}
                     onClick={() => copyToClipboard(msg.content, msg.id)}
                   />
@@ -313,7 +304,7 @@ export function AIInsightsWidget() {
 
         {isTyping && (
           <div style={{ display: 'flex', gap: 12 }}>
-            <UIAvatar size={32} icon={<RobotOutlined />} style={{ backgroundColor: 'var(--link)' }} />
+            <UIAvatar size={32} icon={<UIIcon name="bot" />} style={{ backgroundColor: 'var(--link)' }} />
             <div style={{
               padding: '10px 14px',
               borderRadius: 12,
@@ -348,7 +339,7 @@ export function AIInsightsWidget() {
         />
         <UIButton
           variant="primary"
-          icon={<SendOutlined />}
+          icon={<UIIcon name="arrow-up" />}
           onClick={() => sendMessage(input)}
           disabled={!input.trim() || isTyping}
         />

@@ -1,0 +1,21 @@
+[package]
+name = "kb-labs-studio"
+version = "0.1.0"
+description = "Tauri v2 native client shell for KB Labs Studio (macOS/iOS active, Windows/Linux ready)"
+edition = "2021"
+
+[lib]
+name = "kb_labs_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2 = "0.6"

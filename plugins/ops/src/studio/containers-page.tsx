@@ -88,7 +88,7 @@ export default function ContainersPage() {
   }, [data?.containers, filterMode, search]);
 
   return (
-    <UIPage width="full">
+    <UIPage>
       <UIPageHeader
         title="Containers"
         description={

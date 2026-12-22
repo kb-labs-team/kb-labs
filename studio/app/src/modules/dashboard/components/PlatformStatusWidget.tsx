@@ -4,17 +4,12 @@ import {
   UITag,
   UIAlert,
   UIEmptyState,
+  UIIcon,
   UISkeleton,
   UIStatistic,
   UIRow,
   UICol,
 } from '@kb-labs/studio-ui-kit';
-import {
-  CheckCircleOutlined,
-  WarningOutlined,
-  BugOutlined,
-  DashboardOutlined,
-} from '@ant-design/icons';
 import { usePlatformHealth } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 
@@ -31,7 +26,7 @@ export function PlatformStatusWidget() {
 
   const title = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      <DashboardOutlined />
+      <UIIcon name="dashboard" />
       <span>Platform Status</span>
       {data && (
         <UITag color={statusColor} style={{ marginLeft: 4 }}>
@@ -80,7 +75,7 @@ export function PlatformStatusWidget() {
             <UIAlert
               variant="warning"
               showIcon
-              icon={<WarningOutlined />}
+              icon={<UIIcon name="alert-triangle" color="warning" />}
               message={
                 data.registry.stale
                   ? 'Registry snapshot is stale'
@@ -93,7 +88,7 @@ export function PlatformStatusWidget() {
           {failedComponents.length > 0 && (
             <div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>
-                <BugOutlined style={{ marginRight: 4 }} />
+                <UIIcon name="bug" style={{ marginRight: 4 }} />
                 Plugin load errors
               </div>
               {failedComponents.map(c => (
@@ -129,7 +124,7 @@ export function PlatformStatusWidget() {
                 padding: '8px 0',
               }}
             >
-              <CheckCircleOutlined />
+              <UIIcon name="check-circle" color="success" />
               <span>All systems operational</span>
             </div>
           )}

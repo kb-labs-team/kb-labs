@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
-  UITag, UIAlert,
-  UISkeleton, UISpace, UIIcon,
+  UIAlert,
+  UISkeleton, UIIcon,
   useData, useTheme,
 } from '@kb-labs/sdk/studio';
 import { CheckDetailDrawer } from './CheckDetailDrawer';
@@ -65,41 +65,56 @@ export function OverviewTab() {
 
   return (
     <div>
-      {/* Status Banner */}
-      <UIAlert
-        variant={overallOk === true ? 'success' : overallOk === false ? 'error' : 'info'}
-        showIcon
-        icon={overallOk === true
-          ? <UIIcon name="CheckCircleOutlined" />
-          : <UIIcon name="CloseCircleOutlined" />}
-        message={
-          <UISpace>
-            <span style={{ fontWeight: 600 }}>
-              QA Status: {overallOk === true ? 'Passing' : overallOk === false ? 'Failing' : 'No data'}
+      {/* Monochrome hairline status header bar */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '8px 16px',
+          padding: '12px 16px',
+          marginBottom: token.marginLG,
+          borderRadius: token.borderRadius,
+          border: `1px solid ${overallOk === false ? 'var(--error)' : token.colorBorderSecondary}`,
+          background: overallOk === false ? 'var(--error-bg, transparent)' : 'var(--bg-secondary)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: '999px',
+              flexShrink: 0,
+              background: overallOk === true
+                ? 'var(--success)'
+                : overallOk === false
+                  ? 'var(--error)'
+                  : 'var(--text-tertiary)',
+            }}
+          />
+          <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-primary)' }}>
+            {overallOk === true ? 'Passing' : overallOk === false ? 'Failing' : 'No data'}
+          </span>
+          {(grade || score !== null) && (
+            <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+              {[grade ? `Grade ${grade}` : '', score !== null ? `Score ${score}` : ''].filter(Boolean).join(' · ')}
             </span>
-            {grade && (
-              <UITag color={grade.startsWith('A') ? 'success' : grade === 'B' ? 'warning' : 'error'}>
-                Grade: {grade}
-              </UITag>
+          )}
+        </div>
+
+        {latestRun && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+            {latestRun.git && (
+              <span style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)' }}>
+                {latestRun.git.branch} ({latestRun.git.commit.slice(0, 7)})
+              </span>
             )}
-            {score !== null && <UITag>Score: {score}</UITag>}
-          </UISpace>
-        }
-        description={
-          latestRun ? (
-            <UISpace split={<span style={{ color: token.colorBorderSecondary }}>|</span>}>
-              <span><UIIcon name="ClockCircleOutlined" /> {new Date(latestRun.timestamp).toLocaleString()}</span>
-              {latestRun.git && (
-                <span>
-                  <UIIcon name="BranchesOutlined" /> {latestRun.git.branch} ({latestRun.git.commit.slice(0, 7)})
-                </span>
-              )}
-              <span>tasks: {latestRun.tasks.join(', ')}</span>
-            </UISpace>
-          ) : undefined
-        }
-        style={{ marginBottom: token.marginLG }}
-      />
+            <span>{new Date(latestRun.timestamp).toLocaleString()}</span>
+          </div>
+        )}
+      </div>
 
       {/* Latest run task strip — compact clickable pills, not a grid of centered cards */}
       {taskGroups.size > 0 && (

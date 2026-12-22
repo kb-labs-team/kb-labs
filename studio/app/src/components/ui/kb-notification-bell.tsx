@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Bell, AlertTriangle, XCircle, X, CheckCheck } from 'lucide-react';
-import { UIBadge, UIButton, UIDropdown, UIEmptyState, UISpace, UITag, UITooltip, UITypographyText, UITypographyParagraph } from '@kb-labs/studio-ui-kit';
+import { useViewport } from '@kb-labs/studio-hooks';
+import { UIBadge, UIButton, UIDrawer, UIDropdown, UIEmptyState, UISpace, UITag, UITooltip, UITypographyText, UITypographyParagraph } from '@kb-labs/studio-ui-kit';
 import styles from './kb-notification-bell.module.css';
 
 export interface LogNotification {
@@ -39,6 +40,7 @@ export function KBNotificationBell({
   onNotificationClick,
 }: KBNotificationBellProps) {
   const [open, setOpen] = React.useState(false);
+  const { isMobile } = useViewport();
 
   const formatTimestamp = (timestamp: string) => {
     const date = new Date(timestamp);
@@ -63,39 +65,65 @@ export function KBNotificationBell({
 
   const notificationContent = (
     <div className={styles.panel}>
-      <div className={styles.panelHeader}>
-        <UISpace>
-          <UITypographyText strong>Notifications</UITypographyText>
-          {unreadCount > 0 && (
-            <UIBadge count={unreadCount} variant="error" />
-          )}
-        </UISpace>
-        <UISpace size="small">
-          {notifications.length > 0 && (
-            <>
-              <UITooltip title="Mark all logs as read">
-                <UIButton
-                  variant="text"
-                  size="small"
-                  aria-label="Mark all logs as read"
-                  icon={<CheckCheck size={14} />}
-                  onClick={(e) => { e.stopPropagation(); onMarkAllAsRead(); }}
-                />
-              </UITooltip>
-              <UITooltip title="Clear all logs">
-                <UIButton
-                  variant="text"
-                  size="small"
-                  danger
-                  aria-label="Clear all logs"
-                  icon={<X size={14} />}
-                  onClick={(e) => { e.stopPropagation(); onClearAll(); }}
-                />
-              </UITooltip>
-            </>
-          )}
-        </UISpace>
-      </div>
+      {isMobile ? (
+        notifications.length > 0 && (
+          <div className={styles.sheetActionsBar}>
+            <UIButton
+              variant="text"
+              size="small"
+              aria-label="Mark all logs as read"
+              icon={<CheckCheck size={14} />}
+              onClick={(e) => { e.stopPropagation(); onMarkAllAsRead(); }}
+            >
+              Mark all read
+            </UIButton>
+            <UIButton
+              variant="text"
+              size="small"
+              danger
+              aria-label="Clear all logs"
+              icon={<X size={14} />}
+              onClick={(e) => { e.stopPropagation(); onClearAll(); }}
+            >
+              Clear all
+            </UIButton>
+          </div>
+        )
+      ) : (
+        <div className={styles.panelHeader}>
+          <UISpace>
+            <UITypographyText strong>Notifications</UITypographyText>
+            {unreadCount > 0 && (
+              <UIBadge count={unreadCount} variant="error" />
+            )}
+          </UISpace>
+          <UISpace size="small">
+            {notifications.length > 0 && (
+              <>
+                <UITooltip title="Mark all logs as read">
+                  <UIButton
+                    variant="text"
+                    size="small"
+                    aria-label="Mark all logs as read"
+                    icon={<CheckCheck size={14} />}
+                    onClick={(e) => { e.stopPropagation(); onMarkAllAsRead(); }}
+                  />
+                </UITooltip>
+                <UITooltip title="Clear all logs">
+                  <UIButton
+                    variant="text"
+                    size="small"
+                    danger
+                    aria-label="Clear all logs"
+                    icon={<X size={14} />}
+                    onClick={(e) => { e.stopPropagation(); onClearAll(); }}
+                  />
+                </UITooltip>
+              </>
+            )}
+          </UISpace>
+        </div>
+      )}
 
       <div className={styles.panelList}>
         {open && pendingRequests?.(() => setOpen(false))}
@@ -174,6 +202,60 @@ export function KBNotificationBell({
     </div>
   );
 
+  const triggerButton = (
+    <button
+      type="button"
+      className={styles.railTrigger}
+      aria-label={`Notifications, ${unreadCount} unread logs`}
+      title="Notifications"
+      onClick={isMobile ? () => setOpen(true) : undefined}
+    >
+      <Bell size={17} strokeWidth={1.7} aria-hidden="true" />
+      {unreadCount > 0 && (
+        <span className={styles.railBadge} aria-hidden="true">
+          {unreadCount > 99 ? '99+' : unreadCount}
+        </span>
+      )}
+    </button>
+  );
+
+  if (isMobile) {
+    return (
+      <>
+        <button
+          type="button"
+          className={styles.mobileTrigger}
+          aria-label={`Notifications, ${unreadCount} unread logs`}
+          title="Notifications"
+          onClick={() => setOpen(true)}
+        >
+          <Bell size={17} strokeWidth={1.75} aria-hidden="true" />
+          {unreadCount > 0 && (
+            <span className={styles.mobileBadge} aria-hidden="true">
+              {unreadCount > 99 ? '99+' : unreadCount}
+            </span>
+          )}
+        </button>
+        <UIDrawer
+          title={
+            <UISpace size={8}>
+              <span>Notifications</span>
+              {unreadCount > 0 && <UIBadge count={unreadCount} variant="error" />}
+            </UISpace>
+          }
+          placement="bottom"
+          height="78dvh"
+          open={open}
+          onClose={() => setOpen(false)}
+          mobileBottomSheet
+          styles={{ body: { padding: 0 } }}
+        >
+          <div className={styles.sheetPanel}>{notificationContent}</div>
+        </UIDrawer>
+      </>
+    );
+  }
+
   return (
     <UIDropdown
       open={open}
@@ -182,16 +264,7 @@ export function KBNotificationBell({
       trigger={['click']}
       placement="bottomRight"
     >
-      <UIButton
-        variant="text"
-        aria-label={`Notifications, ${unreadCount} unread logs`}
-        title="Notifications"
-        icon={
-          <UIBadge count={unreadCount} variant="error" offset={[-2, 2]} size="small">
-            <Bell size={18} aria-hidden="true" />
-          </UIBadge>
-        }
-      />
+      {triggerButton}
     </UIDropdown>
   );
 }

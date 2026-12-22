@@ -118,12 +118,14 @@ export function ReleaseStepper({ selectedScope, selectedScopePath }: ReleaseStep
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: '8px 12px',
         marginBottom: 16,
         paddingBottom: 8,
         borderBottom: `1px solid ${token.colorBorderSecondary}`,
       }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 13 }}>
           {STEPS.map((step, index) => {
             const isCurrent = index === currentStep;
             const isDone = index < currentStep;

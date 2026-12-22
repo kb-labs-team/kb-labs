@@ -7,9 +7,11 @@
 
 import * as React from 'react';
 import {
+  formatRelativeTime,
   UIRow,
   UICol,
   UICard,
+  UICopyButton,
   UIMetricCard,
   UIBadge,
   UITag,
@@ -17,7 +19,7 @@ import {
   UIButton,
   UISpace,
   UIEmptyState,
-  UISpin,
+  UISkeleton,
   UITypographyText,
 } from '@kb-labs/sdk/studio';
 import { useData } from '@kb-labs/sdk/studio';
@@ -34,20 +36,13 @@ const UNSPECIFIED_CHANNEL = 'unspecified';
 interface OverviewTabProps {
   scope: ReleaseScopeInfo | undefined;
   selectedScope: string;
+  scopesLoading?: boolean;
   onStartRelease: () => void;
   onViewHistory: () => void;
 }
 
 function formatRelativeDate(dateStr?: string): string {
-  if (!dateStr) { return 'Never'; }
-  const diffMs = Date.now() - new Date(dateStr).getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  if (diffMins < 1) { return 'Just now'; }
-  if (diffMins < 60) { return `${diffMins}m ago`; }
-  const diffHours = Math.floor(diffMins / 60);
-  if (diffHours < 24) { return `${diffHours}h ago`; }
-  const diffDays = Math.floor(diffHours / 24);
-  return `${diffDays}d ago`;
+  return dateStr ? formatRelativeTime(dateStr) : 'Never';
 }
 
 /** Latest history entry per channel, grouping releases that predate the
@@ -64,7 +59,7 @@ function groupLatestByChannel(releases: ReleaseHistoryItem[]): Array<[string, Re
   return Array.from(latest.entries());
 }
 
-export function OverviewTab({ scope, selectedScope, onStartRelease, onViewHistory }: OverviewTabProps) {
+export function OverviewTab({ scope, selectedScope, scopesLoading, onStartRelease, onViewHistory }: OverviewTabProps) {
   const statusUrl = selectedScope ? `/v1/plugins/release/status?scope=${encodeURIComponent(selectedScope)}` : '';
   const timelineUrl = selectedScope ? `/v1/plugins/release/git-timeline?scope=${encodeURIComponent(selectedScope)}` : '';
   const historyUrl = selectedScope ? `/v1/plugins/release/history?scope=${encodeURIComponent(selectedScope)}` : '';
@@ -73,19 +68,21 @@ export function OverviewTab({ scope, selectedScope, onStartRelease, onViewHistor
   const { data: timelineData, isLoading: timelineLoading } = useData<GitTimelineResponse>(timelineUrl);
   const { data: historyData, isLoading: historyLoading } = useData<HistoryResponse>(historyUrl);
 
+  if (scopesLoading && !selectedScope) {
+    return <UISkeleton active lines={5} />;
+  }
+
   if (!selectedScope) {
     return (
-      <UICard>
-        <UIEmptyState
-          description="Select a scope to see its release status"
-          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
-        />
-      </UICard>
+      <UIEmptyState
+        description="Select a scope to see its release status"
+        image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+      />
     );
   }
 
   if (statusLoading || timelineLoading || historyLoading) {
-    return <UISpin size="large" style={{ display: 'block', margin: '48px auto' }} />;
+    return <UISkeleton active lines={6} />;
   }
 
   const releases = historyData?.releases ?? [];
@@ -98,21 +95,59 @@ export function OverviewTab({ scope, selectedScope, onStartRelease, onViewHistor
 
   return (
     <div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+        <UITypographyText type="secondary" style={{ fontSize: 13 }}>
+          {scope?.name ?? selectedScope}
+          {scope?.currentVersion ? ` · v${scope.currentVersion}` : ''}
+        </UITypographyText>
+        <UISpace wrap>
+          <UIButton onClick={onViewHistory}>View History</UIButton>
+          <UIButton variant="primary" onClick={onStartRelease}>Start New Release</UIButton>
+        </UISpace>
+      </div>
+
       {selectedScope === 'root' && statusData?.gitRc && (
-        <UIAlert
-          variant="info"
-          message="Platform RC (Git only)"
-          description={
-            <>
-              <div>Tag: <code>{statusData.gitRc.tag}</code></div>
-              <div>Commit: <code>{statusData.gitRc.commit ?? 'unknown'}</code></div>
-              <div>Validation: {statusData.gitRc.validation}</div>
-              <div>Stable decision: {statusData.gitRc.stableDecision}</div>
-            </>
-          }
-          showIcon
-          style={{ marginBottom: 16 }}
-        />
+        <UICard size="small" style={{ marginBottom: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)' }}>Platform RC</span>
+            <UITag>Git only</UITag>
+          </div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+              gap: '10px 16px',
+              marginTop: 12,
+              fontSize: 12.5,
+            }}
+          >
+            <div>
+              <div style={{ color: 'var(--text-secondary)', fontSize: 11.5, marginBottom: 2 }}>Tag</div>
+              <code style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 12, color: 'var(--text-primary)' }}>
+                {statusData.gitRc.tag}
+              </code>
+            </div>
+            <div>
+              <div style={{ color: 'var(--text-secondary)', fontSize: 11.5, marginBottom: 2 }}>Commit</div>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <code style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 12, color: 'var(--text-primary)' }}>
+                  {statusData.gitRc.commit ? statusData.gitRc.commit.slice(0, 7) : 'unknown'}
+                </code>
+                {statusData.gitRc.commit && (
+                  <UICopyButton text={statusData.gitRc.commit} size="small" />
+                )}
+              </span>
+            </div>
+            <div>
+              <div style={{ color: 'var(--text-secondary)', fontSize: 11.5, marginBottom: 2 }}>Validation</div>
+              <span style={{ color: 'var(--text-primary)' }}>{statusData.gitRc.validation}</span>
+            </div>
+            <div>
+              <div style={{ color: 'var(--text-secondary)', fontSize: 11.5, marginBottom: 2 }}>Stable decision</div>
+              <span style={{ color: 'var(--text-primary)' }}>{statusData.gitRc.stableDecision}</span>
+            </div>
+          </div>
+        </UICard>
       )}
       {hasInProgress && (
         <UIAlert
@@ -125,25 +160,25 @@ export function OverviewTab({ scope, selectedScope, onStartRelease, onViewHistor
         />
       )}
 
-      <UIRow gutter={16} style={{ marginBottom: 16 }}>
-        <UICol span={6}>
+      <UIRow gutter={[12, 12]} style={{ marginBottom: 16 }}>
+        <UICol xs={12} md={6}>
           <UIMetricCard label="Current Version" value={scope?.currentVersion ?? '—'} />
         </UICol>
-        <UICol span={6}>
+        <UICol xs={12} md={6}>
           <UIMetricCard
             label="Unreleased Changes"
             value={timelineData?.unreleased ?? 0}
             status={timelineData?.hasUnreleasedChanges ? 'warning' : 'success'}
           />
         </UICol>
-        <UICol span={6}>
+        <UICol xs={12} md={6}>
           <UIMetricCard
             label="Last Release"
             value={formatRelativeDate(lastRelease?.timestamp)}
             status={lastRelease ? (lastRelease.success ? 'success' : 'error') : 'default'}
           />
         </UICol>
-        <UICol span={6}>
+        <UICol xs={12} md={6}>
           <UIMetricCard label="Suggested Bump" value={suggestedBump ?? '—'} status="info" />
         </UICol>
       </UIRow>
@@ -152,16 +187,14 @@ export function OverviewTab({ scope, selectedScope, onStartRelease, onViewHistor
         Channels
       </UITypographyText>
       {channelEntries.length === 0 ? (
-        <UICard size="small" style={{ marginBottom: 16 }}>
-          <UIEmptyState
-            description="No releases yet for this scope"
-            image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
-          />
-        </UICard>
+        <UIEmptyState
+          description="No releases yet for this scope"
+          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+        />
       ) : (
-        <UIRow gutter={16} style={{ marginBottom: 16 }}>
+        <UIRow gutter={[12, 12]}>
           {channelEntries.map(([channel, release]) => (
-            <UICol span={8} key={channel}>
+            <UICol xs={24} sm={12} md={8} key={channel}>
               <UICard size="small" status={release.success ? 'success' : 'error'}>
                 <UITag>{channel}</UITag>
                 <div style={{ marginTop: 8 }}>
@@ -180,11 +213,6 @@ export function OverviewTab({ scope, selectedScope, onStartRelease, onViewHistor
           ))}
         </UIRow>
       )}
-
-      <UISpace>
-        <UIButton variant="primary" onClick={onStartRelease}>Start New Release</UIButton>
-        <UIButton onClick={onViewHistory}>View History</UIButton>
-      </UISpace>
     </div>
   );
 }

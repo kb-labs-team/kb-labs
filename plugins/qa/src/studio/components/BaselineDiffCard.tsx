@@ -59,10 +59,9 @@ function DiffContent({ diff }: { diff: BaselineCheckDiff }) {
     <UICard
       title={
         <UISpace>
-          <UIIcon name="WarningOutlined" style={{ color: hasNewIssues ? token.colorError : token.colorSuccess }} />
           <span>Baseline Diff</span>
-          {hasNewIssues && <UITag color="error">+{diff.newIssueCount} new issues</UITag>}
-          {hasFixed && <UITag color="success">{diff.fixedIssueCount} fixed</UITag>}
+          {hasNewIssues && <UITag variant="error">+{diff.newIssueCount} new issues</UITag>}
+          {hasFixed && <UITag variant="success">{diff.fixedIssueCount} fixed</UITag>}
           <span style={{ color: scoreDeltaColor, fontWeight: 600, fontSize: 13 }}>
             {diff.scoreDelta > 0 ? '▲' : diff.scoreDelta < 0 ? '▼' : '–'} {Math.abs(diff.scoreDelta)} score
             {diff.gradeDelta ? ` (${diff.gradeDelta})` : ''}

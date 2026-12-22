@@ -20,7 +20,7 @@ export function PermissionsView({ permissions }: PermissionsViewProps) {
   }
 
   return (
-    <UISpace direction="vertical" size="large" style={{ width: '100%' }}>
+    <UISpace direction="vertical" size={16} style={{ width: '100%' }}>
       {/* Filesystem Permissions */}
       {permissions.fs && <FilesystemPermissions permissions={permissions.fs} />}
 
