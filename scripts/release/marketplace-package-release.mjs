@@ -171,6 +171,7 @@ export function validateReleaseSelection({
   sourceSha,
   versions = {},
   releaseId,
+  allowEmpty = false,
   allowlist = loadOfficialAllowlist(),
 }) {
   if (!VALID_OPERATIONS.has(operation)) {
@@ -189,7 +190,7 @@ export function validateReleaseSelection({
   } else if (sourceSha !== undefined && sourceSha !== '' && !FULL_SHA.test(sourceSha)) {
     throw new Error('source_sha must be a full 40-character commit SHA when provided');
   }
-  if (!Array.isArray(packages) || packages.length === 0) {
+  if (!Array.isArray(packages) || (!allowEmpty && packages.length === 0)) {
     throw new Error('packages must be a non-empty JSON array of allowlisted Marketplace package names');
   }
   const seen = new Set();
@@ -290,6 +291,7 @@ export function planMarketplaceRelease({
   buildId,
   releaseId,
   dryRun = false,
+  allowEmpty = false,
   registryUrl = '',
   runId = '',
   authorHandle = DEFAULT_AUTHOR_HANDLE,
@@ -302,6 +304,7 @@ export function planMarketplaceRelease({
     sourceSha,
     versions,
     releaseId,
+    allowEmpty,
     allowlist,
   });
 
@@ -348,7 +351,8 @@ export function planMarketplaceRelease({
     runId: runId || null,
     registryUrl: registryUrl || null,
     dryRun: Boolean(dryRun),
-    zeroPublish: Boolean(dryRun),
+    zeroPublish: Boolean(dryRun) || entries.length === 0,
+    selectedCount: entries.length,
     signing: {
       mode: 'server-side-ed25519',
       keyInWorkflow: false,
@@ -438,6 +442,183 @@ export function buildAttestationManifest({
     },
     packages: normalized,
   };
+}
+
+function canonicalizeValue(value) {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeValue);
+  }
+  const out = {};
+  for (const key of Object.keys(value).sort((a, b) => a.localeCompare(b))) {
+    if (value[key] !== undefined) {
+      out[key] = canonicalizeValue(value[key]);
+    }
+  }
+  return out;
+}
+
+function stripTrainInjectedVersion(manifest) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return manifest ?? {};
+  }
+  const cloned = { ...manifest };
+  delete cloned.version;
+  if (cloned.publishConfig && typeof cloned.publishConfig === 'object' && !Array.isArray(cloned.publishConfig)) {
+    const nextPublishConfig = { ...cloned.publishConfig };
+    delete nextPublishConfig.canaryVersion;
+    cloned.publishConfig = nextPublishConfig;
+  }
+  return cloned;
+}
+
+export function computePackageInputFingerprint({
+  packageFiles = {},
+  manifest = {},
+  dependencyClosure = {},
+  packagingConfig = {},
+  lockfileResolutions = {},
+  ignoreManifestVersion = true,
+} = {}) {
+  const payload = {
+    packageFiles,
+    manifest: ignoreManifestVersion ? stripTrainInjectedVersion(manifest) : manifest,
+    dependencyClosure,
+    packagingConfig,
+    lockfileResolutions,
+  };
+  return createHash('sha256')
+    .update(JSON.stringify(canonicalizeValue(payload)))
+    .digest('hex');
+}
+
+function normalizeFingerprintEntry(entry) {
+  if (typeof entry === 'string' && entry.length > 0) return entry.toLowerCase();
+  if (entry && typeof entry === 'object') {
+    if (typeof entry.fingerprint === 'string' && entry.fingerprint.length > 0) {
+      return entry.fingerprint.toLowerCase();
+    }
+    if (typeof entry.inputFingerprint === 'string' && entry.inputFingerprint.length > 0) {
+      return entry.inputFingerprint.toLowerCase();
+    }
+    return computePackageInputFingerprint(entry);
+  }
+  return null;
+}
+
+export function selectChangedMarketplacePackages({
+  packages = [],
+  previousFingerprints = {},
+  currentFingerprints = {},
+  dependencyGraph = {},
+  allowlist = loadOfficialAllowlist(),
+}) {
+  if (!Array.isArray(packages)) {
+    throw new Error('packages must be an array of allowlisted Marketplace package names');
+  }
+  const seen = new Set();
+  for (const pkg of packages) {
+    if (typeof pkg !== 'string' || pkg.trim().length === 0) {
+      throw new Error('packages must contain only non-empty package name strings');
+    }
+    if (seen.has(pkg)) {
+      throw new Error(`Duplicate package in selection: ${pkg}`);
+    }
+    seen.add(pkg);
+    if (FIXTURE_NAME_PATTERN.test(pkg)) {
+      throw new Error(`Fixture/test package is forbidden in official Marketplace releases: ${pkg}`);
+    }
+    if (allowlist.excludedPlugins.has(pkg)) {
+      throw new Error(`Excluded plugin is forbidden in official Marketplace releases: ${pkg}`);
+    }
+    if (!allowlist.allOfficial.has(pkg)) {
+      throw new Error(`Package is not in the official Marketplace allowlist: ${pkg}`);
+    }
+  }
+
+  const changed = new Set();
+  const reasons = {};
+
+  for (const pkg of packages) {
+    const current = normalizeFingerprintEntry(currentFingerprints[pkg]);
+    if (!current) {
+      throw new Error(`Missing current input fingerprint for ${pkg}`);
+    }
+    const previous = normalizeFingerprintEntry(previousFingerprints[pkg]);
+    if (!previous) {
+      changed.add(pkg);
+      reasons[pkg] = 'no-previous-fingerprint';
+    } else if (previous !== current) {
+      changed.add(pkg);
+      reasons[pkg] = 'input-changed';
+    }
+  }
+
+  // Build reverse dependency map: dependency -> dependents inside this selection.
+  const reverseDeps = new Map();
+  for (const pkg of packages) {
+    const deps = Array.isArray(dependencyGraph[pkg]) ? dependencyGraph[pkg] : [];
+    for (const dep of deps) {
+      if (!reverseDeps.has(dep)) reverseDeps.set(dep, []);
+      reverseDeps.get(dep).push(pkg);
+    }
+  }
+
+  // Propagate changed dependencies transitively to affected Marketplace dependents.
+  const queue = [...changed];
+  while (queue.length > 0) {
+    const dep = queue.shift();
+    for (const dependent of reverseDeps.get(dep) ?? []) {
+      if (!changed.has(dependent)) {
+        changed.add(dependent);
+        reasons[dependent] = 'dependency-changed';
+        queue.push(dependent);
+      }
+    }
+  }
+
+  const selectedPackages = [...packages].filter((pkg) => changed.has(pkg)).sort((a, b) => a.localeCompare(b));
+  const reusedPackages = [...packages].filter((pkg) => !changed.has(pkg)).sort((a, b) => a.localeCompare(b));
+
+  return {
+    selectedPackages,
+    reusedPackages,
+    reasons,
+    zeroPublish: selectedPackages.length === 0,
+    publishCount: selectedPackages.length,
+  };
+}
+
+export function verifyPackedTarballIdentity({ expectedName, expectedVersion, packedManifest }) {
+  if (!packedManifest || typeof packedManifest !== 'object' || Array.isArray(packedManifest)) {
+    const err = new Error(`Packed tarball manifest is missing or invalid for ${expectedName}@${expectedVersion}`);
+    err.code = 'PACKED_IDENTITY_MISMATCH';
+    throw err;
+  }
+  const actualName = packedManifest.name;
+  const actualVersion = packedManifest.version;
+  if (typeof actualName !== 'string' || actualName.trim().length === 0) {
+    const err = new Error(`Packed tarball package.json is missing name (expected ${expectedName}@${expectedVersion})`);
+    err.code = 'PACKED_IDENTITY_MISMATCH';
+    throw err;
+  }
+  if (typeof actualVersion !== 'string' || actualVersion.trim().length === 0) {
+    const err = new Error(`Packed tarball package.json is missing version (expected ${expectedName}@${expectedVersion})`);
+    err.code = 'PACKED_IDENTITY_MISMATCH';
+    throw err;
+  }
+  if (actualName !== expectedName || actualVersion !== expectedVersion) {
+    const err = new Error(
+      `Packed tarball identity mismatch: expected ${expectedName}@${expectedVersion}, got ${actualName}@${actualVersion}`,
+    );
+    err.code = 'PACKED_IDENTITY_MISMATCH';
+    err.expected = { name: expectedName, version: expectedVersion };
+    err.actual = { name: actualName, version: actualVersion };
+    throw err;
+  }
+  return { name: actualName, version: actualVersion };
 }
 
 export function checkUnchangedDefaults({ previousDefaults = [], nextDefaults = [] }) {
@@ -534,6 +715,159 @@ export async function resolvePackageVersion({
   return body.package ?? null;
 }
 
+export async function preflightMarketplaceBatch({
+  registryUrl,
+  authToken,
+  packages,
+  fetchImpl = fetch,
+}) {
+  const baseUrl = normalizeRegistryBaseUrl(registryUrl);
+  if (!Array.isArray(packages)) {
+    throw new Error('packages must be an array for batch preflight');
+  }
+
+  const toPublish = [];
+  const reused = [];
+  const conflicts = [];
+
+  for (const pkg of packages) {
+    if (!pkg?.meta?.name || !pkg?.meta?.version || !pkg?.meta?.identity) {
+      throw new Error('Each batch package must include meta.name, meta.version, and meta.identity');
+    }
+    let expectedIntegrity = pkg.integrity;
+    if (pkg.tarballBytes) {
+      const computed = computeSha256Sri(pkg.tarballBytes);
+      if (expectedIntegrity && expectedIntegrity !== computed) {
+        const err = new Error(
+          `Tarball SRI mismatch during preflight for ${pkg.meta.identity}@${pkg.meta.version}`,
+        );
+        err.code = 'SRI_MISMATCH';
+        throw err;
+      }
+      expectedIntegrity = computed;
+    }
+    if (!expectedIntegrity || !SHA256_SRI.test(expectedIntegrity)) {
+      throw new Error(
+        `Package ${pkg.meta.identity}@${pkg.meta.version} requires a valid sha256-<base64> integrity for preflight`,
+      );
+    }
+
+    const existing = await resolvePackageVersion({
+      registryUrl: baseUrl,
+      identity: pkg.meta.identity,
+      version: pkg.meta.version,
+      authToken,
+      fetchImpl,
+    });
+    if (existing) {
+      if (existing.integrity === expectedIntegrity) {
+        reused.push({ pkg, existing, integrity: expectedIntegrity });
+      } else {
+        conflicts.push({
+          identity: pkg.meta.identity,
+          version: pkg.meta.version,
+          registryIntegrity: existing.integrity ?? null,
+          localIntegrity: expectedIntegrity,
+        });
+      }
+    } else {
+      toPublish.push({ pkg, integrity: expectedIntegrity });
+    }
+  }
+
+  if (conflicts.length > 0) {
+    const summary = conflicts
+      .map((c) => `${c.identity}@${c.version} (registry=${c.registryIntegrity}, local=${c.localIntegrity})`)
+      .join('; ');
+    const err = new Error(`Whole-batch preflight aborted due to immutable version conflict(s): ${summary}`);
+    err.code = 'VERSION_CONFLICT';
+    err.conflicts = conflicts;
+    throw err;
+  }
+
+  return {
+    checkedCount: packages.length,
+    toPublish,
+    reused,
+    conflicts: [],
+  };
+}
+
+export async function publishMarketplaceBatch({
+  registryUrl,
+  authToken,
+  authorHandle = DEFAULT_AUTHOR_HANDLE,
+  packages = [],
+  channel = 'candidate',
+  expectedOfficial = true,
+  fetchImpl = fetch,
+}) {
+  if (!REGISTRY_CHANNELS.has(channel)) {
+    throw new Error(`Invalid Registry publish channel '${String(channel)}'`);
+  }
+  if (packages.length === 0) {
+    return {
+      zeroPublish: true,
+      publishedCount: 0,
+      reusedCount: 0,
+      results: [],
+    };
+  }
+  for (const pkg of packages) {
+    if (channel === 'stable' && isPrereleaseVersion(pkg?.meta?.version)) {
+      throw new Error(`Prerelease version ${pkg.meta.version} cannot be published directly to stable`);
+    }
+  }
+
+  // Preflight EVERY package in the batch before issuing ANY publish POST.
+  const preflight = await preflightMarketplaceBatch({
+    registryUrl,
+    authToken,
+    packages,
+    fetchImpl,
+  });
+
+  const results = [];
+  for (const { pkg, existing, integrity } of preflight.reused) {
+    results.push({
+      status: 'already-published',
+      handle: pkg.authorHandle ?? authorHandle,
+      name: pkg.meta.name,
+      identity: pkg.meta.identity,
+      version: pkg.meta.version,
+      channel,
+      integrity,
+      trust: existing.trust ?? (expectedOfficial ? 'trusted' : 'untrusted'),
+    });
+  }
+
+  let publishedCount = 0;
+  for (const { pkg } of preflight.toPublish) {
+    const published = await publishPackageToRegistry({
+      registryUrl,
+      authToken,
+      authorHandle: pkg.authorHandle ?? authorHandle,
+      tarballBytes: pkg.tarballBytes,
+      meta: pkg.meta,
+      visibility: pkg.visibility ?? 'public',
+      primaryKind: pkg.primaryKind,
+      channel,
+      expectedOfficial,
+      skipPreflight: true,
+      fetchImpl,
+    });
+    publishedCount += 1;
+    results.push(published);
+  }
+
+  return {
+    zeroPublish: publishedCount === 0,
+    publishedCount,
+    reusedCount: preflight.reused.length,
+    results,
+  };
+}
+
 export async function publishPackageToRegistry({
   registryUrl,
   authToken,
@@ -544,6 +878,7 @@ export async function publishPackageToRegistry({
   primaryKind,
   channel = 'candidate',
   expectedOfficial = true,
+  skipPreflight = false,
   fetchImpl = fetch,
 }) {
   const baseUrl = normalizeRegistryBaseUrl(registryUrl);
@@ -565,32 +900,34 @@ export async function publishPackageToRegistry({
 
   const expectedIntegrity = computeSha256Sri(tarballBytes);
 
-  // Preflight existing immutable version before publishing.
-  const existing = await resolvePackageVersion({
-    registryUrl: baseUrl,
-    identity: meta.identity,
-    version: meta.version,
-    authToken,
-    fetchImpl,
-  });
-  if (existing) {
-    if (existing.integrity === expectedIntegrity) {
-      return {
-        status: 'already-published',
-        handle: authorHandle,
-        name: meta.name,
-        identity: meta.identity,
-        version: meta.version,
-        channel,
-        integrity: expectedIntegrity,
-        trust: existing.trust ?? (expectedOfficial ? 'trusted' : 'untrusted'),
-      };
+  // Preflight existing immutable version before publishing unless caller ran whole-batch preflight.
+  if (!skipPreflight) {
+    const existing = await resolvePackageVersion({
+      registryUrl: baseUrl,
+      identity: meta.identity,
+      version: meta.version,
+      authToken,
+      fetchImpl,
+    });
+    if (existing) {
+      if (existing.integrity === expectedIntegrity) {
+        return {
+          status: 'already-published',
+          handle: authorHandle,
+          name: meta.name,
+          identity: meta.identity,
+          version: meta.version,
+          channel,
+          integrity: expectedIntegrity,
+          trust: existing.trust ?? (expectedOfficial ? 'trusted' : 'untrusted'),
+        };
+      }
+      const err = new Error(
+        `Version conflict for ${meta.identity}@${meta.version}: Registry holds ${existing.integrity}, local tarball is ${expectedIntegrity}`,
+      );
+      err.code = 'VERSION_CONFLICT';
+      throw err;
     }
-    const err = new Error(
-      `Version conflict for ${meta.identity}@${meta.version}: Registry holds ${existing.integrity}, local tarball is ${expectedIntegrity}`,
-    );
-    err.code = 'VERSION_CONFLICT';
-    throw err;
   }
 
   const form = new FormData();
@@ -788,7 +1125,7 @@ async function runCli(argv) {
   const { command, flags } = parseCliArgs(argv);
   if (!command || command === '--help' || command === 'help') {
     process.stdout.write(
-      'Usage: marketplace-package-release.mjs <plan|attest|publish|promote|rollback|check-defaults> [flags]\n',
+      'Usage: marketplace-package-release.mjs <plan|select-changed|verify-packed|attest|publish|promote|rollback|check-defaults> [flags]\n',
     );
     return;
   }
@@ -825,12 +1162,41 @@ async function runCli(argv) {
       buildId: flags['build-id'],
       releaseId: flags['release-id'],
       dryRun: flags['dry-run'] === 'true',
+      allowEmpty: flags['allow-empty'] === 'true',
       registryUrl: flags['registry-url'] ?? '',
       runId: flags['run-id'] ?? '',
     });
     const output = `${JSON.stringify(plan, null, 2)}\n`;
     if (flags.output) writeFileSync(resolve(flags.output), output);
     process.stdout.write(output);
+    return;
+  }
+
+  if (command === 'select-changed') {
+    const packages = parseJsonFlag(flags.packages, 'packages', []);
+    const previousFingerprints = parseJsonFlag(flags['previous-fingerprints'], 'previous-fingerprints', {});
+    const currentFingerprints = parseJsonFlag(flags['current-fingerprints'], 'current-fingerprints', {});
+    const dependencyGraph = parseJsonFlag(flags['dependency-graph'], 'dependency-graph', {});
+    const result = selectChangedMarketplacePackages({
+      packages,
+      previousFingerprints,
+      currentFingerprints,
+      dependencyGraph,
+    });
+    const output = `${JSON.stringify(result, null, 2)}\n`;
+    if (flags.output) writeFileSync(resolve(flags.output), output);
+    process.stdout.write(output);
+    return;
+  }
+
+  if (command === 'verify-packed') {
+    const packedManifest = JSON.parse(readFileSync(resolve(flags['tarball-manifest']), 'utf8'));
+    const verified = verifyPackedTarballIdentity({
+      expectedName: flags['expected-name'],
+      expectedVersion: flags['expected-version'],
+      packedManifest,
+    });
+    process.stdout.write(`${JSON.stringify(verified, null, 2)}\n`);
     return;
   }
 
@@ -915,31 +1281,46 @@ async function runCli(argv) {
     const artifactsDir = resolve(flags['artifacts-dir']);
     const registryUrl = flags['registry-url'] ?? process.env.KB_MARKETPLACE_REGISTRY_URL;
     const authToken = process.env.KB_MARKETPLACE_PUBLISH_TOKEN;
-    if (!registryUrl) throw new Error('KB_MARKETPLACE_REGISTRY_URL or --registry-url is required');
-    const results = [];
-    for (const pkg of manifest.packages) {
-      const tarballBytes = readFileSync(resolve(artifactsDir, pkg.tarball));
-      if (!verifySha256Sri(tarballBytes, pkg.integrity)) {
-        throw new Error(`Tarball SRI mismatch before publish for ${pkg.name}@${pkg.version}`);
-      }
-      const published = await publishPackageToRegistry({
-        registryUrl,
-        authToken,
-        authorHandle: DEFAULT_AUTHOR_HANDLE,
-        tarballBytes,
-        meta: {
-          name: packageRegistryName(pkg.name),
-          version: pkg.version,
-          identity: pkg.identity,
-        },
-        visibility: 'public',
-        primaryKind: pkg.kind,
-        channel: manifest.channel,
-        expectedOfficial: true,
-      });
-      results.push(published);
+    if (!Array.isArray(manifest.packages) || manifest.packages.length === 0) {
+      process.stdout.write(`${JSON.stringify({
+        releaseId: manifest.releaseId,
+        operation: 'publish',
+        zeroPublish: true,
+        publishedCount: 0,
+        reusedCount: 0,
+        results: [],
+      }, null, 2)}\n`);
+      return;
     }
-    process.stdout.write(`${JSON.stringify({ releaseId: manifest.releaseId, operation: 'publish', results }, null, 2)}\n`);
+    if (!registryUrl) throw new Error('KB_MARKETPLACE_REGISTRY_URL or --registry-url is required');
+
+    // Read all tarballs first so preflight verifies every package before ANY write.
+    const batch = manifest.packages.map((pkg) => ({
+      authorHandle: DEFAULT_AUTHOR_HANDLE,
+      tarballBytes: readFileSync(resolve(artifactsDir, pkg.tarball)),
+      integrity: pkg.integrity,
+      meta: {
+        name: packageRegistryName(pkg.name),
+        version: pkg.version,
+        identity: pkg.identity,
+      },
+      visibility: 'public',
+      primaryKind: pkg.kind,
+    }));
+
+    const outcome = await publishMarketplaceBatch({
+      registryUrl,
+      authToken,
+      authorHandle: DEFAULT_AUTHOR_HANDLE,
+      packages: batch,
+      channel: manifest.channel,
+      expectedOfficial: true,
+    });
+    process.stdout.write(`${JSON.stringify({
+      releaseId: manifest.releaseId,
+      operation: 'publish',
+      ...outcome,
+    }, null, 2)}\n`);
     return;
   }
 
