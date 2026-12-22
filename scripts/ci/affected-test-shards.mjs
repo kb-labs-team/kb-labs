@@ -9,6 +9,19 @@ const DEFERRED_TEST_PACKAGES = new Map([
   ['kb-create', 'Full kb-create test suite runs on master CI and nightly full-workspace checks; launcher-v2-contracts remains required for launcher changes.'],
 ]);
 // Host app and CLI boundary integration fixtures symlink/spawn these packages and install Commit from a workspace tarball.
+const CLI_RUNTIME_ADAPTERS = [
+  '@kb-labs/adapters-analytics-sqlite',
+  '@kb-labs/adapters-eventbus-cache',
+  '@kb-labs/adapters-fs',
+  '@kb-labs/adapters-log-document',
+  '@kb-labs/adapters-log-ringbuffer',
+  '@kb-labs/adapters-openai',
+  '@kb-labs/adapters-pino',
+  '@kb-labs/adapters-service-transport-http',
+  '@kb-labs/adapters-sqlite',
+  '@kb-labs/adapters-state-broker',
+  '@kb-labs/adapters-vibeproxy',
+];
 const TEST_BUILD_PREREQUISITES = new Map([
   ['@kb-labs/host-app', [
     '@kb-labs/adapters-analytics-sqlite',
@@ -24,22 +37,13 @@ const TEST_BUILD_PREREQUISITES = new Map([
     '@kb-labs/commit',
   ]],
   ['@kb-labs/cli-bin', [
-    '@kb-labs/adapters-analytics-sqlite',
-    '@kb-labs/adapters-eventbus-cache',
-    '@kb-labs/adapters-fs',
-    '@kb-labs/adapters-log-document',
-    '@kb-labs/adapters-log-ringbuffer',
-    '@kb-labs/adapters-openai',
-    '@kb-labs/adapters-pino',
-    '@kb-labs/adapters-service-transport-http',
-    '@kb-labs/adapters-sqlite',
-    '@kb-labs/adapters-state-broker',
-    '@kb-labs/adapters-vibeproxy',
+    ...CLI_RUNTIME_ADAPTERS,
     '@kb-labs/commit',
     '@kb-labs/release',
   ]],
   ['@kb-labs/release', [
     '@kb-labs/cli-bin',
+    ...CLI_RUNTIME_ADAPTERS,
   ]],
 ]);
 const uniqueStrings = (value, label) => {
