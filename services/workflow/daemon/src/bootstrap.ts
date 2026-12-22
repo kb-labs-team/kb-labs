@@ -179,7 +179,7 @@ export async function setup({
   const engine = new WorkflowEngine({
     activityService,
     // Standalone local installations have a single trusted namespace.
-    ...(process.env.GATEWAY_INTERNAL_SECRET ? {} : { activityTenantId: "local" }),
+    ...(process.env.GATEWAY_INTERNAL_SECRET || process.env.KB_SECURED_MODE === "true" ? {} : { activityTenantId: "local" }),
     cache: platform.cache,
     storage: platform.storage,
     documentDatabase: platform.documentDatabase,

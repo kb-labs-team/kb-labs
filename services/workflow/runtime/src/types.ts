@@ -32,6 +32,8 @@ export interface StepContext {
   /** Trusted identity resolved by the project runtime. */
   projectId?: string
   tenantId?: string
+  /** Runtime execution mode propagated to plugin ExecutionScope governance. */
+  mode?: 'local' | 'secured'
   /** Explicit owning workflow activity, propagated to the execution host. */
   activityId?: string
   runId: string

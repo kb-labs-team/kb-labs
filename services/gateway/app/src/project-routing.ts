@@ -560,7 +560,8 @@ export async function registerProjectRoutes(
           for await (const chunk of response) {
             chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
           }
-          const body = Buffer.concat(chunks).toString("utf8");
+          const rawBody = Buffer.concat(chunks);
+          const body = rawBody.toString("utf8");
           if (isHealthRequest) {
             return sendHealthFailure(
               `The declared health endpoint returned HTTP ${response.statusCode ?? 502}.`,
@@ -572,6 +573,23 @@ export async function registerProjectRoutes(
             parsed = JSON.parse(body);
           } catch {
             parsed = undefined;
+          }
+          const isJsonRpcError =
+            serviceId === "mcp" &&
+            parsed !== null &&
+            typeof parsed === "object" &&
+            "jsonrpc" in parsed &&
+            parsed.jsonrpc === "2.0" &&
+            "error" in parsed &&
+            parsed.error !== null &&
+            typeof parsed.error === "object" &&
+            "code" in parsed.error &&
+            typeof parsed.error.code === "number";
+          if (isJsonRpcError) {
+            const upstreamStatus = response.statusCode ?? 502;
+            const contentType = response.headers["content-type"];
+            reply.header("content-type", typeof contentType === "string" ? contentType : "application/json");
+            return reply.code(upstreamStatus).send(rawBody);
           }
           const hasErrorPayload = parsed !== null && typeof parsed === "object" && "error" in parsed
             && parsed.error !== null && typeof parsed.error === "object" && "code" in parsed.error;

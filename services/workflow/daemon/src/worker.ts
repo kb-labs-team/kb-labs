@@ -1186,14 +1186,22 @@ export async function createWorkflowWorker(
           const execution = localShell ? await engine.trackLocalShellExecution(run.id) : undefined;
           try {
             const activityRun = await engine.getRun(run.id);
-            const activityTenantId = activityRun?.activityTenantId ?? run.activityTenantId;
+            const isSecuredMode =
+              process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET);
+            const effectiveTenantId =
+              activityRun?.activityTenantId ??
+              run.activityTenantId ??
+              activityRun?.tenantId ??
+              run.tenantId ??
+              (!isSecuredMode ? 'local' : undefined);
             const activityStepId = activityRun?.jobs.find(item => item.id === job.id)?.steps.find(item => item.id === step.id)?.activityId;
             result = await runner.execute({
               signal: execution?.signal,
               spec: interpolatedSpec as StepSpec,
               context: {
                 projectId,
-                ...(activityTenantId ? { tenantId: activityTenantId } : {}),
+                mode: isSecuredMode ? 'secured' : 'local',
+                ...(effectiveTenantId ? { tenantId: effectiveTenantId } : {}),
                 ...(activityStepId ? { activityId: activityStepId } : {}),
                 runId: run.id,
                 jobId: job.id,

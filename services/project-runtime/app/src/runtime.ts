@@ -222,6 +222,13 @@ export async function createProjectRuntimeConfig(
       setup: async (ctx) => {
         try {
           if (index === 0) {
+            // launchPlatform loads .env files after the launcher sanitizes the
+            // child environment; keep an explicit local-mode project runtime
+            // from re-entering half-secured mode via a stray platform/project .env.
+            if (process.env.KB_MCP_AUTH_MODE === "local") {
+              delete process.env.GATEWAY_INTERNAL_SECRET;
+              delete process.env.KB_SECURED_MODE;
+            }
             installResolveHook(ctx);
           }
           await assertProjectRoot(ctx, options.projectRoot);

@@ -20,7 +20,7 @@ export function requireWorkflowIdentity(
   reply: FastifyReply,
 ): WorkflowRequestIdentity | null {
   const secret = process.env.GATEWAY_INTERNAL_SECRET;
-  if (!secret) {
+  if (!secret && process.env.KB_SECURED_MODE !== 'true') {
     return { kind: 'local' };
   }
   const identity = readForwardedIdentity(headers, secret);
