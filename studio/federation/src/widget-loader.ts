@@ -12,30 +12,60 @@ function validateRemoteEntry(remoteName: string, exposedModule: string): void {
   }
 }
 
+function parseAbsoluteHttpOrigin(value: string | undefined): string | undefined {
+  if (!value) { return undefined; }
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return undefined;
+    }
+    return parsed.origin;
+  } catch {
+    return undefined;
+  }
+}
+
+function getWindowOrigin(): string | undefined {
+  if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
+    return window.location.origin;
+  }
+  return undefined;
+}
+
 function getAllowedRemoteOrigins(cfg?: Record<string, string>): Set<string> {
   const allowed = new Set<string>();
-  if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
-    allowed.add(window.location.origin);
+  const windowOrigin = getWindowOrigin();
+  if (windowOrigin) {
+    allowed.add(windowOrigin);
   }
-  const apiBase = cfg?.KB_API_BASE_URL ?? '';
-  if (apiBase) {
-    try {
-      allowed.add(new URL(apiBase).origin);
-    } catch {
-      // ignore invalid configured base URL
-    }
+  const apiOrigin = parseAbsoluteHttpOrigin(cfg?.KB_API_BASE_URL);
+  if (apiOrigin) {
+    allowed.add(apiOrigin);
   }
   const extraOrigins = cfg?.KB_ALLOWED_REMOTE_ORIGINS ?? '';
   for (const raw of extraOrigins.split(',')) {
-    const trimmed = raw.trim();
-    if (!trimmed) { continue; }
-    try {
-      allowed.add(new URL(trimmed).origin);
-    } catch {
-      // ignore invalid allowlist entry
+    const origin = parseAbsoluteHttpOrigin(raw.trim());
+    if (origin) {
+      allowed.add(origin);
     }
   }
   return allowed;
+}
+
+function resolveRootRelativeEntryUrl(url: string, cfg?: Record<string, string>): string {
+  const apiOrigin = parseAbsoluteHttpOrigin(cfg?.KB_API_BASE_URL);
+  const baseOrigin = apiOrigin ?? getWindowOrigin() ?? 'http://localhost';
+  let resolved: URL;
+  try {
+    resolved = new URL(url, baseOrigin);
+  } catch {
+    throw new Error(`Invalid remoteEntryUrl: ${url}`);
+  }
+  if (resolved.origin !== baseOrigin || resolved.pathname.startsWith('//')) {
+    throw new Error(`Untrusted remoteEntryUrl: resolved origin mismatch (${url})`);
+  }
+  const normalizedPath = `${resolved.pathname}${resolved.search}${resolved.hash}`;
+  return apiOrigin ? `${apiOrigin}${normalizedPath}` : normalizedPath;
 }
 
 /**
@@ -64,27 +94,7 @@ export function resolveEntryUrl(url: string): string {
     : undefined;
 
   if (url.startsWith('/')) {
-    const apiBase = cfg?.KB_API_BASE_URL ?? '';
-    let baseOrigin = 'http://localhost';
-    if (apiBase) {
-      try {
-        baseOrigin = new URL(apiBase).origin;
-      } catch {
-        // fall through
-      }
-    } else if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
-      baseOrigin = window.location.origin;
-    }
-    let resolved: URL;
-    try {
-      resolved = new URL(url, baseOrigin);
-    } catch {
-      throw new Error(`Invalid remoteEntryUrl: ${url}`);
-    }
-    if (resolved.origin !== baseOrigin || resolved.pathname.startsWith('//')) {
-      throw new Error(`Untrusted remoteEntryUrl: resolved origin mismatch (${url})`);
-    }
-    return apiBase ? `${baseOrigin}${resolved.pathname}${resolved.search}${resolved.hash}` : `${resolved.pathname}${resolved.search}${resolved.hash}`;
+    return resolveRootRelativeEntryUrl(url, cfg);
   }
 
   let parsed: URL;

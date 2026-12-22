@@ -119,7 +119,7 @@ export default function WorkflowsCrons() {
     <UIPage width="full">
       <UIPageHeader title="Workflow Crons" description="Schedules registered for the selected project"
         actions={<UIButton aria-label="Refresh schedules" icon={<UIIcon name="ReloadOutlined" spin={isLoading} />} onClick={() => void refetch()} />}
-        breadcrumbs={[{ title: 'Home', href: '/' }, { title: 'Workflows', href: '/workflows' }, { title: 'Crons' }]} />
+        breadcrumbs={[{ title: 'Home', href: '/' }, { title: 'Workflows', href: '/p/workflows/runs' }, { title: 'Crons' }]} />
       <UITable dataSource={crons} columns={columns} loading={isLoading} rowKey="id" pagination={false} />
     </UIPage>
   );

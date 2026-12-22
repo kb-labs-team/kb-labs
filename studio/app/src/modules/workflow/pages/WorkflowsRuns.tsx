@@ -57,7 +57,7 @@ export default function WorkflowsRuns() {
         description={hasProjects ? 'Workflow executions for the selected project' : 'Register a project to view workflow executions'}
         breadcrumbs={[
           { title: 'Home', href: '/' },
-          { title: 'Workflows', href: '/workflows' },
+          { title: 'Workflows', href: '/p/workflows/runs' },
           { title: 'Runs' },
         ]}
         actions={

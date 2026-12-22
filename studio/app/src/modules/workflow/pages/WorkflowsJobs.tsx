@@ -74,7 +74,7 @@ export default function WorkflowsJobs() {
   return (
     <UIPage width="full">
       <UIPageHeader title="Background Jobs" description="Monitor background work for the selected project"
-        breadcrumbs={[{ title: 'Home', href: '/' }, { title: 'Workflows', href: '/workflows' }, { title: 'Jobs' }]} />
+        breadcrumbs={[{ title: 'Home', href: '/' }, { title: 'Workflows', href: '/p/workflows/runs' }, { title: 'Jobs' }]} />
       <div className={styles.toolbar}>
         <UISelect aria-label="Filter jobs by status" style={{ width: 160 }} placeholder="All statuses" allowClear value={filters.status}
           onChange={(status) => setFilters({ ...filters, status: status as JobListFilter['status'] })}
