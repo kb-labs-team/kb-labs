@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configuredMarketplaceSources, readPlatformReleaseConfig, validatePlatformArtifactScope } from './platform-release-config.mjs';
@@ -179,4 +180,91 @@ test('every preferInstalledDefault slot is satisfied by platform.adapters or a r
     [],
     `preferInstalledDefault slot(s) not satisfied by platform.adapters or required marketplace defaultFor providers: ${unsatisfied.join(', ')}`,
   );
+});
+
+// case: S-375.11
+test('every workspace plugin package in plugins/* is explicitly classified in platform-release config', () => {
+  const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
+  const releaseConfigPath = fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url));
+  const config = readPlatformReleaseConfig(releaseConfigPath);
+
+  const pluginsDir = path.join(repoRoot, 'plugins');
+  const workspacePluginPackages = new Set();
+  for (const entry of readdirSync(pluginsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const manifestPath = path.join(pluginsDir, entry.name, 'package.json');
+    if (!existsSync(manifestPath)) continue;
+    const pkg = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    assert.equal(typeof pkg.name, 'string', `${manifestPath} must declare a package name`);
+    assert.ok(pkg.name.length > 0, `${manifestPath} must declare a non-empty package name`);
+    workspacePluginPackages.add(pkg.name);
+  }
+
+  const included = new Set(config.marketplacePlugins);
+  const excluded = new Set(config.marketplaceExcludedPlugins);
+  const overlap = [...included].filter(name => excluded.has(name)).sort();
+  assert.deepEqual(overlap, [], `plugin(s) listed in both marketplace.plugins and marketplace.excludedPlugins: ${overlap.join(', ')}`);
+
+  const classified = new Set([...included, ...excluded]);
+  const unclassified = [...workspacePluginPackages].filter(name => !classified.has(name)).sort();
+  assert.deepEqual(
+    unclassified,
+    [],
+    `unclassified workspace plugin package(s) in plugins/* — add each to marketplace.plugins or marketplace.excludedPlugins in tools/kb-create/config/platform-release.jsonc: ${unclassified.join(', ')}`,
+  );
+
+  const stale = [...classified].filter(name => !workspacePluginPackages.has(name)).sort();
+  assert.deepEqual(
+    stale,
+    [],
+    `stale plugin package(s) in tools/kb-create/config/platform-release.jsonc with no matching plugins/*/package.json: ${stale.join(', ')}`,
+  );
+});
+
+test('marketplace.excludedPlugins rejects invalid entries, duplicates, and overlaps', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'kb-release-config-'));
+  try {
+    const writeConfig = excludedPlugins => {
+      const configPath = path.join(dir, 'platform-release.jsonc');
+      const marketplace = {
+        packages: ['@kb-labs/adapters-fs'],
+        plugins: ['@kb-labs/mind'],
+        ...(excludedPlugins === undefined ? {} : { excludedPlugins }),
+      };
+      writeFileSync(configPath, JSON.stringify({
+        platform: { adapters: { storage: '@kb-labs/adapters-fs' } },
+        marketplace,
+        profiles: [{
+          id: 'default',
+          products: { release: { flows: { platform: { platformMembers: ['@kb-labs/cli-bin'] } } } },
+        }],
+      }));
+      return configPath;
+    };
+
+    assert.deepEqual(readPlatformReleaseConfig(writeConfig(undefined)).marketplaceExcludedPlugins, []);
+    assert.deepEqual(readPlatformReleaseConfig(writeConfig([])).marketplaceExcludedPlugins, []);
+    assert.deepEqual(
+      readPlatformReleaseConfig(writeConfig(['@kb-labs/qa', '@kb-labs/steward'])).marketplaceExcludedPlugins,
+      ['@kb-labs/qa', '@kb-labs/steward'],
+    );
+
+    for (const [label, invalid] of [
+      ['non-array', '@kb-labs/qa'],
+      ['empty string', ['']],
+      ['whitespace string', ['   ']],
+      ['non-string', [123]],
+      ['duplicate', ['@kb-labs/qa', '@kb-labs/qa']],
+      ['overlap with marketplace.plugins', ['@kb-labs/mind']],
+      ['overlap with marketplace.packages', ['@kb-labs/adapters-fs']],
+    ]) {
+      assert.throws(
+        () => readPlatformReleaseConfig(writeConfig(invalid)),
+        /marketplace\.excludedPlugins/,
+        `expected rejection for ${label}`,
+      );
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
