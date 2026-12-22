@@ -8,6 +8,15 @@ import type { StudioRegistryV2 } from '@kb-labs/studio-federation';
 import { PluginPageV2 } from '../plugin-page-v2.js';
 import { RegistryV2Provider } from '../../providers/registry-v2-provider.js';
 import { ProjectContextProvider } from '../../providers/project-context-provider.js';
+import { AuthContext, type AuthState } from '../../auth/auth-provider.js';
+
+const mockAuthState: AuthState = {
+  status: 'authenticated',
+  user: { userId: 'test-user', email: 'test@example.com', tenantId: 'test-tenant' },
+  permissions: new Set(),
+  login: async () => undefined,
+  logout: async () => undefined,
+};
 
 const registryState = vi.hoisted(() => ({
   registry: {
@@ -47,13 +56,15 @@ function renderRegisteredPage(route: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <RegistryV2Provider apiBaseUrl="/api/v1" projectId="registered-project">
-        <ProjectContextProvider>
-          <MemoryRouter initialEntries={[route]}>
-            <Routes><Route path="/p/*" element={<PluginPageV2 />} /></Routes>
-          </MemoryRouter>
-        </ProjectContextProvider>
-      </RegistryV2Provider>
+      <AuthContext.Provider value={mockAuthState}>
+        <RegistryV2Provider apiBaseUrl="/api/v1" projectId="registered-project">
+          <ProjectContextProvider>
+            <MemoryRouter initialEntries={[route]}>
+              <Routes><Route path="/p/*" element={<PluginPageV2 />} /></Routes>
+            </MemoryRouter>
+          </ProjectContextProvider>
+        </RegistryV2Provider>
+      </AuthContext.Provider>
     </QueryClientProvider>,
   );
 }

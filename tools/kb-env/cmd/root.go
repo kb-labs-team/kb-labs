@@ -53,6 +53,7 @@ func Execute() diag.ExitStatus {
 	if clikitcommand.HandleCobraHelp(rootCmd, args, os.Stdout) {
 		return diag.SuccessStatus()
 	}
+	clikitcommand.InstallInputBoundary(rootCmd)
 	_, _, findErr := rootCmd.Find(args)
 	if status, handled := clikitcommand.HandleUnknownCommand(rootCmd, args, os.Stdout, os.Stderr, outputMode(), findErr == nil); handled {
 		return status

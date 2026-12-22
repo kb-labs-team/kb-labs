@@ -364,6 +364,10 @@ const platformProvidedPackages = shippedPlatformPackageSet(
   platformPackage,
 );
 const platformPackageNames = [...platformProvidedPackages];
+// Preserve the host-specific validation before runtime artifact verification
+// so a missing host package reports its actionable release role.
+const hostItem = byName.get(hostPackage);
+if (!hostItem) throw new Error(`host package ${hostPackage} is absent from stage manifest; a platform release must ship the host`);
 const platformRuntimeArtifacts = [...platformProvidedPackages].sort().map(packageName => {
   const item = byName.get(packageName);
   if (!item) throw new Error(`platform runtime package ${packageName} is missing from the verified stage manifest`);
@@ -416,8 +420,6 @@ if (platformPeerViolations.length > 0) {
   throw new Error(`platform peer validation failed:\n${platformPeerViolations.map(violation => `- ${violation}`).join('\n')}`);
 }
 
-const hostItem = byName.get(hostPackage);
-if (!hostItem) throw new Error(`host package ${hostPackage} is absent from stage manifest; a platform release must ship the host`);
 const hostBins = packageJSONFor(hostItem).bin ?? {};
 if (typeof hostBins['kb-host'] !== 'string') throw new Error(`${hostPackage} must declare a kb-host executable in its package.json bin`);
 const host = {

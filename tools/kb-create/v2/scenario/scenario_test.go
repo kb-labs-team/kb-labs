@@ -546,3 +546,56 @@ func TestValidateCatalogStillRejectsInvalidRequirementIDAfterMissingInput(t *tes
 		t.Fatalf("invalid requirement ID must still fail validation after an unanswered required value, got %v", err)
 	}
 }
+
+func TestScenarioLoadSavedStateListAndDelete(t *testing.T) {
+	root := t.TempDir()
+	definition, err := Load("explore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := LoadSavedState(root, definition); err != nil || found {
+		t.Fatalf("missing saved state returned found=%v err=%v", found, err)
+	}
+	if ids, err := SavedScenarioIDs(root); err != nil || len(ids) != 0 {
+		t.Fatalf("missing saved state dir returned ids=%v err=%v", ids, err)
+	}
+	state, err := New(definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = Answer(definition, state, "access.mode", []byte(`"secured"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = Answer(definition, state, "admin.email", []byte(`"admin@example.com"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = Answer(definition, state, "admin.password", []byte(`"never-save-this-secret"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveState(root, definition, state); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := SavedScenarioIDs(root)
+	if err != nil || len(ids) != 1 || ids[0] != "explore" {
+		t.Fatalf("SavedScenarioIDs = %v, err=%v", ids, err)
+	}
+	loaded, found, err := LoadSavedState(root, definition)
+	if err != nil || !found {
+		t.Fatalf("LoadSavedState = found=%v err=%v", found, err)
+	}
+	if string(loaded.Answers["access.mode"]) != `"secured"` || string(loaded.Answers["admin.email"]) != `"admin@example.com"` || loaded.Answers["admin.password"] != nil {
+		t.Fatalf("unexpected loaded answers: %#v", loaded.Answers)
+	}
+	if err := DeleteState(root, "explore"); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := LoadSavedState(root, definition); err != nil || found {
+		t.Fatalf("after DeleteState expected found=false err=nil, got found=%v err=%v", found, err)
+	}
+	if err := DeleteState(root, "explore"); err != nil {
+		t.Fatalf("second DeleteState should be idempotent, got %v", err)
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/runtime"
+	"github.com/kb-labs/create/v2/scenario"
 	"github.com/kb-labs/create/v2/secrets"
 	"github.com/spf13/cobra"
 )
@@ -285,5 +286,58 @@ func TestInstallWithInputJSONBypassesWizard(t *testing.T) {
 	}
 	if strings.Contains(progress.String(), "Set up KB Labs") {
 		t.Fatalf("wizard preamble printed when --input was supplied: %s", progress.String())
+	}
+}
+
+func TestInstallCleansUpSavedScenarioStateOnSuccess(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	indexPath, _ := writeInstallConfigTestIndex(t, "2.0.0")
+	platformRoot := filepath.Join(t.TempDir(), "platform")
+	def, err := scenario.Load("explore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := scenario.New(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = scenario.Answer(def, state, "access.mode", []byte(`"local"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scenario.SaveState(platformRoot, def, state); err != nil {
+		t.Fatal(err)
+	}
+	stateFile := filepath.Join(platformRoot, "state", "scenarios", "explore.json")
+	if _, err := os.Stat(stateFile); err != nil {
+		t.Fatalf("expected saved scenario state before install: %v", err)
+	}
+	descriptor, _ := lookupOperationDescriptor("install")
+	cmd := &cobra.Command{Use: "kb-create install"}
+	cmd.Flags().Bool("json", false, "emit machine-readable output")
+	var progress bytes.Buffer
+	cmd.SetOut(&progress)
+	values := make(map[string]any, len(descriptor.Flags))
+	registerLocalFlags(cmd, descriptor.Flags, values)
+	if err := cmd.Flags().Parse([]string{"--index", indexPath, "--platform-root", platformRoot, "--scenario", "explore", "--resume", "--platform-channel", "stable", "--components", "workflow", "--gateway-url", freeTestGatewayURL(t)}); err != nil {
+		t.Fatal(err)
+	}
+	deps := commandDependencies{
+		Runtime: &runtime.Dependencies{
+			Artifacts: &recordingInstaller{},
+			Host:      installHost{},
+		},
+		NodeCheck:     func() error { return nil },
+		Marketplace:   recordingMarketplaceInstaller{},
+		InstallInput:  strings.NewReader(""),
+		InstallOutput: &progress,
+		Command:       cmd,
+	}
+	_, failure := descriptor.Handler(context.Background(), cmd, newCommandFlagReader(cmd, values), deps)
+	if failure != nil {
+		t.Fatalf("install --resume failed: code=%s reason=%s cause=%s", failure.Code, failure.Reason, failure.Cause)
+	}
+	if _, err := os.Stat(stateFile); !os.IsNotExist(err) {
+		t.Fatalf("expected saved scenario state to be removed after successful install, err=%v", err)
 	}
 }
