@@ -35,7 +35,7 @@ func ValidateUpdate(active contracts.InstallReceipt, target contracts.ResolvedIn
 			"the selected platform version could not be compared with the installed version",
 			"check the selected release index and rerun `kb-create update`", err)
 	}
-	if comparison < 0 {
+	if comparison < 0 && !isSameBaseCanaryTransition(installedVersion, targetVersion) {
 		failure := contracts.NewDiag(contracts.CodeUpdateDowngradeRefused,
 			fmt.Sprintf("The requested platform version %s is older than installed version %s.", targetVersion, installedVersion),
 			"use `kb-create rollback`", nil)
@@ -83,6 +83,28 @@ func sdkVersion(target contracts.ResolvedInstallPlan, source catalog.Catalog) st
 		return source.Channels[target.Request.SDK.Channel]
 	}
 	return ""
+}
+
+func isSameBaseCanaryTransition(installedVersion, targetVersion string) bool {
+	if installedVersion == targetVersion {
+		return false
+	}
+	installedBase, installedCanary := canaryBase(installedVersion)
+	targetBase, targetCanary := canaryBase(targetVersion)
+	return installedCanary && targetCanary && installedBase == targetBase
+}
+
+func canaryBase(version string) (string, bool) {
+	withoutBuild, _, _ := strings.Cut(version, "+")
+	base, pre, hasPre := strings.Cut(withoutBuild, "-")
+	if !hasPre {
+		return "", false
+	}
+	id, ok := strings.CutPrefix(pre, "canary.")
+	if !ok || id == "" || strings.Contains(id, ".") {
+		return "", false
+	}
+	return base, true
 }
 
 func updateSelectionMatches(active, target contracts.InstallRequest) bool {
