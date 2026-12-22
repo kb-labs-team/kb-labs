@@ -339,6 +339,10 @@ func (e *Executor) runPrimitiveStep(
 		if err := validateCLIAction(filePath, "cli", resolvedInput, true); err != nil {
 			return nil, err
 		}
+	} else if primitive == "pty" {
+		if err := validatePTYAction(filePath, "pty", resolvedInput, true); err != nil {
+			return nil, err
+		}
 	}
 
 	execInput := resolvedInput
@@ -362,11 +366,37 @@ func (e *Executor) runPrimitiveStep(
 			copied["allowNonZero"] = true
 			execInput = copied
 		}
+	} else if primitive == "pty" && st.Expect != nil && st.Expect.ExitCode != nil {
+		if act, _ := resolvedInput["action"].(string); strings.EqualFold(strings.TrimSpace(act), "wait") {
+			copied := make(map[string]any, len(resolvedInput)+1)
+			for k, v := range resolvedInput {
+				copied[k] = v
+			}
+			copied["allowNonZero"] = true
+			execInput = copied
+		}
+	}
+
+	if primitive == "pty" {
+		if setter, ok := e.Primitives.(interface{ SetPTYArtifactDir(string) }); ok {
+			setter.SetPTYArtifactDir(stepCtx.EvidenceDir())
+		}
 	}
 
 	start := time.Now().UTC()
 	out, execErr := e.Primitives.Execute(stepCtx.Ctx, primitive, execInput, effAuth)
 	end := time.Now().UTC()
+
+	// Record any sanitized PTY sidecars (screen snapshots / asciinema v2 casts)
+	// in the step log manifest while preserving strict kb.qa-case-run/v3.
+	if primitive == "pty" && out != nil {
+		if snap, ok := out["snapshotPath"].(string); ok && snap != "" {
+			_ = stepCtx.RecordSidecarFile("pty-snapshot", snap)
+		}
+		if cast, ok := out["castPath"].(string); ok && cast != "" {
+			_ = stepCtx.RecordSidecarFile("pty-cast", cast)
+		}
+	}
 
 	// Record redacted invocation for claim logs and failure diag bundles.
 	// Redact structured inputs/outputs before JSON-marshaling so escaped quotes
@@ -774,6 +804,16 @@ func formatInvocationArgv(primitive string, input map[string]any, env map[string
 		if len(argv) > 0 {
 			return diag.RedactArgv(argv, env, extraSecrets...)
 		}
+	}
+	if primitive == "pty" {
+		filtered := make(map[string]any, len(input))
+		for k, v := range input {
+			if k == "secrets" || k == "allowNonZero" {
+				continue
+			}
+			filtered[k] = v
+		}
+		input = filtered
 	}
 	safeInput := diag.RedactReportValue(input, env, extraSecrets...)
 	if raw, err := json.Marshal(safeInput); err == nil {

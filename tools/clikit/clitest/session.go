@@ -53,6 +53,7 @@ type Session struct {
 
 	mu         sync.Mutex
 	rawBuf     bytes.Buffer
+	cursor     int
 	outputSeq  uint64
 	requireSeq uint64
 	notify     chan struct{}
@@ -413,14 +414,92 @@ func (s *Session) writeInput(data []byte) error {
 	return nil
 }
 
+// ExpectUnread waits until matcher matches unread raw terminal output starting
+// at the previous unread cursor. It preserves legacy Journey expect semantics
+// alongside screen-buffer WaitFor matching.
+func (s *Session) ExpectUnread(ctx context.Context, matcher func(unread string) (match string, end int, ok bool), desc string) (string, error) {
+	if matcher == nil {
+		return "", errors.New("clitest ExpectUnread: matcher must not be nil")
+	}
+	if desc == "" {
+		desc = "custom matcher"
+	}
+	for {
+		s.mu.Lock()
+		full := s.rawBuf.String()
+		unread := ""
+		if s.cursor < len(full) {
+			unread = full[s.cursor:]
+		}
+		if match, end, ok := matcher(unread); ok {
+			if end < 0 {
+				end = 0
+			}
+			if end > len(unread) {
+				end = len(unread)
+			}
+			s.cursor += end
+			s.mu.Unlock()
+			return match, nil
+		}
+		eof := s.eof
+		readErr := s.readErr
+		ch := s.notify
+		s.mu.Unlock()
+
+		if eof {
+			tail := s.redactedTail(unread)
+			if readErr != nil {
+				return "", fmt.Errorf("clitest expect %s failed on read error (%s); tail=%q", desc, s.secrets.redact(readErr.Error()), tail)
+			}
+			return "", fmt.Errorf("clitest expect %s reached EOF; tail=%q", desc, tail)
+		}
+
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			s.mu.Lock()
+			full = s.rawBuf.String()
+			rem := ""
+			if s.cursor < len(full) {
+				rem = full[s.cursor:]
+			}
+			s.mu.Unlock()
+			return "", fmt.Errorf("clitest expect %s timed out (%w); tail=%q", desc, ctx.Err(), s.redactedTail(rem))
+		}
+	}
+}
+
+// Transcript returns the accumulated raw terminal output after secret redaction.
+func (s *Session) Transcript() string {
+	s.mu.Lock()
+	raw := s.rawBuf.String()
+	s.mu.Unlock()
+	return s.secrets.redact(raw)
+}
+
+// ArtifactDir returns Options.ArtifactDir when recording is enabled, or empty.
+func (s *Session) ArtifactDir() string {
+	if s.recorder == nil {
+		return ""
+	}
+	return s.recorder.Dir()
+}
+
 // Snapshot saves a redacted copy of the current visible screen text inside
 // Options.ArtifactDir. It is a no-op when ArtifactDir is empty.
 func (s *Session) Snapshot(name string) error {
-	if s.recorder == nil {
-		return nil
-	}
-	_, err := s.recorder.WriteSnapshot(name, s.screen.Text())
+	_, err := s.WriteSnapshot(name)
 	return err
+}
+
+// WriteSnapshot saves a redacted copy of the current visible screen text inside
+// Options.ArtifactDir and returns the written relative filename.
+func (s *Session) WriteSnapshot(name string) (string, error) {
+	if s.recorder == nil {
+		return "", nil
+	}
+	return s.recorder.WriteSnapshot(name, s.screen.Text())
 }
 
 // Screen returns the current normalized visible screen text with registered
@@ -495,6 +574,27 @@ func (s *Session) AssertNoSecret() error {
 	s.mu.Unlock()
 	if idx, length, leaked := s.secrets.findLeak(raw); leaked {
 		return fmt.Errorf("%w: secret #%d (len=%d)", ErrSecretLeaked, idx, length)
+	}
+	return nil
+}
+
+// AssertSecrets scans the full RAW output stream against both registered
+// secrets and any additional secret values supplied by the caller.
+// The error never includes any secret value.
+func (s *Session) AssertSecrets(extra ...string) error {
+	s.mu.Lock()
+	raw := s.rawBuf.String()
+	s.mu.Unlock()
+	if idx, length, leaked := s.secrets.findLeak(raw); leaked {
+		return fmt.Errorf("%w: secret #%d (len=%d)", ErrSecretLeaked, idx, length)
+	}
+	for i, secret := range extra {
+		if secret == "" {
+			continue
+		}
+		if strings.Contains(raw, secret) {
+			return fmt.Errorf("%w: extra secret #%d (len=%d)", ErrSecretLeaked, i, len(secret))
+		}
 	}
 	return nil
 }
