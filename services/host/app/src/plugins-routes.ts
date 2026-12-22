@@ -23,8 +23,16 @@
 
 import { realpath } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { createErrorEnvelope, isErrorEnvelope, toErrorEnvelope, type ActivityService, type ErrorEnvelope } from "@kb-labs/core-platform";
-import { activityIdentity } from "@kb-labs/gateway-contracts";
+import {
+  createErrorEnvelope,
+  isErrorEnvelope,
+  normalizeHttpFailure,
+  statusForHttpFailure,
+  toErrorEnvelope,
+  type ActivityService,
+  type ErrorEnvelope,
+} from "@kb-labs/core-platform";
+import { activityIdentity, type AuthContext } from "@kb-labs/gateway-contracts";
 import { projectErrorEnvelope, resolveProjectExecutionContext } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import type { HostRoutes } from "@kb-labs/gateway-app";
@@ -61,8 +69,8 @@ async function resolveProjectRoot(registry: IProjectRegistry, projectId: string)
 }
 
 /** Marketplace enable/disable throws a plain `Error` for an unknown package id (500). */
-function marketplaceErrorEnvelope(error: MarketplaceClientError, plugin: string): ErrorEnvelope {
-  if (error.status === 404) {
+function marketplaceErrorEnvelope(error: MarketplaceClientError, plugin?: string): ErrorEnvelope {
+  if (plugin !== undefined && error.status === 404) {
     return createErrorEnvelope("KB_PLUGIN_NOT_FOUND", {
       details: { plugin },
       cause: "The package was not found in the Marketplace Registry.",
@@ -80,6 +88,56 @@ function marketplaceErrorEnvelope(error: MarketplaceClientError, plugin: string)
     // Unstructured upstream bodies are intentionally not forwarded to clients.
   }
   return toErrorEnvelope(new Error("Marketplace request failed."));
+}
+
+const REDACTED_LOG_PATTERN = new RegExp(
+  `\\b(?:bearer\\s+|(?:${["token", "password", "secret", "authorization"].join("|")})[:=]\\s*)[^\\s,;]+`,
+  "gi",
+);
+
+function sanitizeLogValue(value: string): string {
+  return value.replace(REDACTED_LOG_PATTERN, (match) => {
+    const sep = match.search(/[:=\s]/);
+    return sep >= 0 ? `${match.slice(0, sep + 1)}[REDACTED]` : "[REDACTED]";
+  }).slice(0, 2000);
+}
+
+function sendPluginError(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  envelope: ErrorEnvelope,
+  error: unknown,
+): FastifyReply {
+  const correlationId = String(request.id || "");
+  const result = normalizeHttpFailure(envelope, { correlationId, statusCode: 500 });
+  const statusCode = statusForHttpFailure(result, 500);
+  if (statusCode >= 500) {
+    const isUpstream = error instanceof MarketplaceClientError;
+    request.log.error(
+      {
+        correlationId: result.error.correlationId ?? correlationId,
+        errorCode: result.error.code,
+        statusCode,
+        method: request.method,
+        url: request.routeOptions?.url ?? request.url,
+        ...(isUpstream
+          ? { upstreamStatus: error.status, errorName: error.name }
+          : error instanceof Error
+            ? {
+                errorName: error.name,
+                errorMessage: sanitizeLogValue(error.message),
+                ...(error.stack ? { stack: sanitizeLogValue(error.stack) } : {}),
+              }
+            : { errorMessage: sanitizeLogValue(String(error)) }),
+      },
+      "Plugins route failed",
+    );
+  }
+  return reply.code(statusCode).send(result);
+}
+
+function requestAuthContext(request: FastifyRequest): AuthContext | undefined {
+  return (request as FastifyRequest & { authContext?: AuthContext }).authContext;
 }
 
 function requireString(
@@ -117,13 +175,15 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
     }
     try {
       const projectRoot = await resolveProjectRoot(registry, projectId);
-      await marketplace.setEnabled({ packageId, scope: "project", projectRoot }, enabled);
+      const auth = requestAuthContext(request);
+      const params = { packageId, scope: "project" as const, projectRoot };
+      await (auth ? marketplace.setEnabled(params, enabled, auth) : marketplace.setEnabled(params, enabled));
       return sendData(reply, { id: packageId, enabled, scope: "project" });
     } catch (error) {
       if (error instanceof MarketplaceClientError) {
-        return sendEnvelope(reply, marketplaceErrorEnvelope(error, packageId));
+        return sendPluginError(request, reply, marketplaceErrorEnvelope(error, packageId), error);
       }
-      return sendEnvelope(reply, projectErrorEnvelope(error));
+      return sendPluginError(request, reply, projectErrorEnvelope(error), error);
     }
   }
 
@@ -140,15 +200,19 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
           // A development checkout can own both roles. Its shared lock belongs
           // to the platform (S-179.36). Never promote a project write to it.
           const shared = options.platformRoot && await realpath(options.platformRoot) === projectRoot;
-          const data = await marketplace.listPackages(shared
-            ? { kind: "plugin", scope: "platform" }
-            : { kind: "plugin", scope: "project", projectRoot });
+          const params = shared
+            ? { kind: "plugin", scope: "platform" as const }
+            : { kind: "plugin", scope: "project" as const, projectRoot };
+          const auth = requestAuthContext(request);
+          const data = await (auth
+            ? marketplace.listPackages(params, auth)
+            : marketplace.listPackages(params));
           return sendData(reply, data.entries);
         } catch (error) {
           if (error instanceof MarketplaceClientError) {
-            return sendEnvelope(reply, toErrorEnvelope(error));
+            return sendPluginError(request, reply, marketplaceErrorEnvelope(error), error);
           }
-          return sendEnvelope(reply, projectErrorEnvelope(error));
+          return sendPluginError(request, reply, projectErrorEnvelope(error), error);
         }
       },
     );
@@ -170,14 +234,16 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
       }
       try {
         const projectRoot = await resolveProjectRoot(registry, projectId);
+        const auth = requestAuthContext(request);
+        const params = { specs: [spec], scope: "project" as const, projectRoot };
         const result = await trackMarketplaceInstall(activity, installContext(request, projectId), spec,
-          () => marketplace.installPackages({ specs: [spec], scope: "project", projectRoot }));
+          () => (auth ? marketplace.installPackages(params, auth) : marketplace.installPackages(params)));
         return sendData(reply, result, 201);
       } catch (error) {
         if (error instanceof MarketplaceClientError) {
-          return sendEnvelope(reply, marketplaceErrorEnvelope(error, spec));
+          return sendPluginError(request, reply, marketplaceErrorEnvelope(error, spec), error);
         }
-        return sendEnvelope(reply, projectErrorEnvelope(error));
+        return sendPluginError(request, reply, projectErrorEnvelope(error), error);
       }
     });
 
@@ -193,9 +259,9 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
         return sendData(reply, result, 201);
       } catch (error) {
         if (error instanceof MarketplaceClientError) {
-          return sendEnvelope(reply, marketplaceErrorEnvelope(error, spec));
+          return sendPluginError(request, reply, marketplaceErrorEnvelope(error, spec), error);
         }
-        return sendEnvelope(reply, projectErrorEnvelope(error));
+        return sendPluginError(request, reply, projectErrorEnvelope(error), error);
       }
     });
 
@@ -206,13 +272,15 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
       }
       try {
         const projectRoot = await resolveProjectRoot(registry, projectId);
-        await marketplace.uninstallPackages({ packageIds: [packageId], scope: "project", projectRoot });
+        const auth = requestAuthContext(request);
+        const params = { packageIds: [packageId], scope: "project" as const, projectRoot };
+        await (auth ? marketplace.uninstallPackages(params, auth) : marketplace.uninstallPackages(params));
         return sendData(reply, { id: packageId, removed: true });
       } catch (error) {
         if (error instanceof MarketplaceClientError) {
-          return sendEnvelope(reply, marketplaceErrorEnvelope(error, packageId));
+          return sendPluginError(request, reply, marketplaceErrorEnvelope(error, packageId), error);
         }
-        return sendEnvelope(reply, projectErrorEnvelope(error));
+        return sendPluginError(request, reply, projectErrorEnvelope(error), error);
       }
     });
   };
