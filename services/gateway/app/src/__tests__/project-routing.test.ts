@@ -964,4 +964,91 @@ describe("registerProjectRoutes", () => {
     expect(response.body).not.toContain("UPSTREAM_PRIVATE_QUERY");
     expect(response.body).not.toContain("KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION");
   });
+
+  // case: S-203.2
+  it.each([
+    {
+      upstreamStatus: 400,
+      expectedCode: "KB_RUNTIME_INPUT_INVALID",
+      expectedDetails: undefined,
+    },
+    {
+      upstreamStatus: 401,
+      expectedCode: "KB_AUTH_REQUIRED",
+      expectedDetails: { gatewayUrl: "http://localhost:80" },
+    },
+    {
+      upstreamStatus: 403,
+      expectedCode: "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE",
+      expectedDetails: { requestStage: "GET /rest/api/v1/resource", httpStatus: "403" },
+    },
+    {
+      upstreamStatus: 404,
+      expectedCode: "KB_RUNTIME_RESOURCE_NOT_FOUND",
+      expectedDetails: { upstreamStatus: "404" },
+    },
+    {
+      upstreamStatus: 502,
+      expectedCode: "KB_RUNTIME_COMMAND_FAILED",
+      expectedDetails: { upstreamStatus: "502", route: "GET /rest/api/v1/resource" },
+    },
+  ])("preserves upstream HTTP $upstreamStatus with a catalog-compliant envelope", async ({ upstreamStatus, expectedCode, expectedDetails }) => {
+    await setup((port) => ({
+      resolveProjectService: async () => ({
+        baseUrl: `http://127.0.0.1:${port}`,
+        pathPrefix: "/rest",
+        headers: {},
+        release: () => undefined,
+      }),
+    }), { statusCode: upstreamStatus, body: "plain upstream failure", contentType: "text/plain" });
+
+    const response = await app!.inject({
+      method: "GET",
+      url: "/api/v1/projects/prj_a/rest/resource",
+    });
+
+    const body = response.json();
+    expect(response.statusCode).toBe(upstreamStatus);
+    expect(response.body).not.toContain("KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION");
+    expect(body).toMatchObject({
+      ok: false,
+      error: {
+        code: expectedCode,
+        correlationId: expect.any(String),
+        ...(expectedDetails ? { details: expectedDetails } : {}),
+      },
+    });
+    if (expectedDetails === undefined) {
+      expect(body.error.details).toBeUndefined();
+    }
+  });
+
+  // case: S-226.1
+  it("returns KB_PROJECT_RUNTIME_START_FAILED without contract violations when project health returns HTTP >= 400", async () => {
+    await setup((port) => ({
+      resolveProjectService: async () => ({
+        baseUrl: `http://127.0.0.1:${port}`,
+        pathPrefix: "/rest",
+        headers: {},
+        release: () => undefined,
+      }),
+    }), { statusCode: 503, body: "Service Unavailable", contentType: "text/plain" });
+
+    const response = await app!.inject({
+      method: "GET",
+      url: "/api/v1/projects/prj_a/rest/health",
+    });
+
+    expect(response.statusCode).toBe(502);
+    expect(response.body).not.toContain("KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION");
+    expect(response.json()).toMatchObject({
+      ok: false,
+      error: {
+        code: "KB_PROJECT_RUNTIME_START_FAILED",
+        details: { projectId: "prj_a", serviceId: "rest" },
+        cause: "The declared health endpoint returned HTTP 503.",
+        correlationId: expect.any(String),
+      },
+    });
+  });
 });
