@@ -261,16 +261,17 @@ test('reader recalculates Marketplace SRI from the verified tarball bytes', () =
   }
 });
 
-test('reader preserves backward compatibility for valid historical sha512 npm pins and rejects tampered sha512', () => {
+test('reader emits canonical sha512 for npm pins, accepts verified sha256 npm pins, and rejects tampered digests', () => {
   const f = fixture();
   try {
     const stageEntries = JSON.parse(readFileSync(join(f.artifactsDir, 'manifest.json'), 'utf8'));
     const tarballBytes = readFileSync(join(f.artifactsDir, stageEntries[0].tarball));
     const manifest = JSON.parse(readFileSync(f.manifestPath, 'utf8'));
     const validSha512 = `sha512-${createHash('sha512').update(tarballBytes).digest('base64')}`;
-    manifest.marketplaceDefaults[0].integrity = validSha512;
-    writeFileSync(f.manifestPath, JSON.stringify(manifest));
-    const result = readMarketplaceReleaseManifest({
+    const validSha256 = `sha256-${createHash('sha256').update(tarballBytes).digest('base64')}`;
+    assert.equal(manifest.marketplaceDefaults[0].integrity, validSha512);
+
+    const canonicalResult = readMarketplaceReleaseManifest({
       path: f.manifestPath,
       artifactsDir: f.artifactsDir,
       platformArtifactsDir: f.platformArtifactsDir,
@@ -279,9 +280,34 @@ test('reader preserves backward compatibility for valid historical sha512 npm pi
       configuredAdapters: ['@kb-labs/adapters-fs'],
       marketplaceSources: [source],
     });
-    assert.equal(result.marketplaceDefaults[0].integrity, validSha512);
+    assert.equal(canonicalResult.marketplaceDefaults[0].integrity, validSha512);
+
+    manifest.marketplaceDefaults[0].integrity = validSha256;
+    writeFileSync(f.manifestPath, JSON.stringify(manifest));
+    const sha256Result = readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    });
+    assert.equal(sha256Result.marketplaceDefaults[0].integrity, validSha256);
 
     manifest.marketplaceDefaults[0].integrity = `sha512-${createHash('sha512').update('different bytes').digest('base64')}`;
+    writeFileSync(f.manifestPath, JSON.stringify(manifest));
+    assert.throws(() => readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    }), /derived from verified Marketplace tarball/);
+
+    manifest.marketplaceDefaults[0].integrity = `sha256-${createHash('sha256').update('different bytes').digest('base64')}`;
     writeFileSync(f.manifestPath, JSON.stringify(manifest));
     assert.throws(() => readMarketplaceReleaseManifest({
       path: f.manifestPath,
@@ -496,8 +522,8 @@ test('rejects different bytes for the same package version across candidate sets
   }
 });
 
-test('emits sha512 for platform runtime deps and sha256 for marketplace deps without false cross-set collision', () => {
-  const f = fixture({
+test('emits sha512 for npm marketplace deps and sha256 for registry marketplace deps without cross-set collision', () => {
+  const npmFixture = fixture({
     dependencies: {
       '@kb-labs/core-config': '^2.0.0',
       '@kb-labs/shared-contracts': '^4.2.0',
@@ -510,27 +536,58 @@ test('emits sha512 for platform runtime deps and sha256 for marketplace deps wit
       { name: '@kb-labs/core-config', version: '2.0.0' },
     ],
   });
+  const registrySource = { kind: 'registry', url: 'https://marketplace.example.test' };
+  const registryFixture = fixture({
+    dependencies: {
+      '@kb-labs/core-config': '^2.0.0',
+      '@kb-labs/shared-contracts': '^4.2.0',
+    },
+    additionalPackages: [
+      { name: '@kb-labs/core-config', version: '2.0.0' },
+      { name: '@kb-labs/shared-contracts', version: '4.2.0' },
+    ],
+    platformPackages: [
+      { name: '@kb-labs/core-config', version: '2.0.0' },
+    ],
+    marketplaceSource: registrySource,
+  });
   try {
-    const result = readMarketplaceReleaseManifest({
-      path: f.manifestPath,
-      artifactsDir: f.artifactsDir,
-      platformArtifactsDir: f.platformArtifactsDir,
+    const npmResult = readMarketplaceReleaseManifest({
+      path: npmFixture.manifestPath,
+      artifactsDir: npmFixture.artifactsDir,
+      platformArtifactsDir: npmFixture.platformArtifactsDir,
       expectedCandidate: candidate,
       expectedMarketplacePackages: config.marketplacePackages,
       configuredAdapters: ['@kb-labs/adapters-fs'],
       marketplaceSources: [source],
     });
-    const byPackage = new Map(result.adapters[0].runtimeDependencies.map(dep => [dep.package, dep]));
-    const platformDep = byPackage.get('@kb-labs/core-config');
-    const marketplaceDep = byPackage.get('@kb-labs/shared-contracts');
-    assert.equal(platformDep.owner, 'platform');
-    assert.equal(marketplaceDep.owner, 'marketplace');
-    const platformBytes = readFileSync(join(f.platformArtifactsDir, 'core-config-2.0.0.tgz'));
-    const marketplaceBytes = readFileSync(join(f.artifactsDir, 'shared-contracts-4.2.0.tgz'));
-    assert.equal(platformDep.integrity, `sha512-${createHash('sha512').update(platformBytes).digest('base64')}`);
-    assert.equal(marketplaceDep.integrity, `sha256-${createHash('sha256').update(marketplaceBytes).digest('base64')}`);
+    const npmByPackage = new Map(npmResult.adapters[0].runtimeDependencies.map(dep => [dep.package, dep]));
+    const npmPlatformBytes = readFileSync(join(npmFixture.platformArtifactsDir, 'core-config-2.0.0.tgz'));
+    const npmMarketplaceBytes = readFileSync(join(npmFixture.artifactsDir, 'shared-contracts-4.2.0.tgz'));
+    assert.equal(npmByPackage.get('@kb-labs/core-config').integrity, `sha512-${createHash('sha512').update(npmPlatformBytes).digest('base64')}`);
+    assert.equal(npmByPackage.get('@kb-labs/shared-contracts').integrity, `sha512-${createHash('sha512').update(npmMarketplaceBytes).digest('base64')}`);
+
+    const registryResult = readMarketplaceReleaseManifest({
+      path: registryFixture.manifestPath,
+      artifactsDir: registryFixture.artifactsDir,
+      platformArtifactsDir: registryFixture.platformArtifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [registrySource],
+    });
+    const registryByPackage = new Map(registryResult.adapters[0].runtimeDependencies.map(dep => [dep.package, dep]));
+    const registryPlatformDep = registryByPackage.get('@kb-labs/core-config');
+    const registryMarketplaceDep = registryByPackage.get('@kb-labs/shared-contracts');
+    assert.equal(registryPlatformDep.owner, 'platform');
+    assert.equal(registryMarketplaceDep.owner, 'marketplace');
+    const registryPlatformBytes = readFileSync(join(registryFixture.platformArtifactsDir, 'core-config-2.0.0.tgz'));
+    const registryMarketplaceBytes = readFileSync(join(registryFixture.artifactsDir, 'shared-contracts-4.2.0.tgz'));
+    assert.equal(registryPlatformDep.integrity, `sha512-${createHash('sha512').update(registryPlatformBytes).digest('base64')}`);
+    assert.equal(registryMarketplaceDep.integrity, `sha256-${createHash('sha256').update(registryMarketplaceBytes).digest('base64')}`);
   } finally {
-    rmSync(f.root, { recursive: true, force: true });
+    rmSync(npmFixture.root, { recursive: true, force: true });
+    rmSync(registryFixture.root, { recursive: true, force: true });
   }
 });
 
