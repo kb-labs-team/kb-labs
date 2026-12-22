@@ -602,3 +602,354 @@ func TestBootstrapPreservesPlainFingerprint(t *testing.T) {
 		t.Fatal("fingerprint missing from bootstrap diagnostic")
 	}
 }
+
+func writeStagedLockForTest(t *testing.T, stage string, lock Lock) {
+	t.Helper()
+	lockBytes, err := json.Marshal(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(stage, ".kb"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stage, ".kb", "marketplace.lock"), lockBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func preservedMarketplaceFixture() Item {
+	return Item{
+		Version:              "1.2.3",
+		Integrity:            testSHA512Integrity(),
+		Package:              "@kb-labs/agents",
+		Source:               "marketplace",
+		MarketplaceSource:    "npm",
+		MarketplaceSourceURL: "https://registry.npmjs.org",
+		SignatureStatus:      "unsigned",
+		ArtifactSHA256:       strings.Repeat("a", 64),
+		Enabled:              true,
+		ManagedBy:            "user",
+		Extra: map[string]json.RawMessage{
+			"primaryKind": json.RawMessage(`"plugin"`),
+			"provides":    json.RawMessage(`["cli","rest"]`),
+			"trust":       json.RawMessage(`{"level":"community"}`),
+		},
+	}
+}
+
+// case: S-023.23
+func TestVerifyStagedBootstrapStateAllowsPopulatedResolvedPathForPreservedMarketplacePlugin(t *testing.T) {
+	stage := t.TempDir()
+	preserved := preservedMarketplaceFixture()
+	staged := preserved
+	staged.ResolvedPath = "node_modules/@kb-labs/agents"
+
+	writePackageJSON(t, stage, "@kb-labs/agents", `{"name":"@kb-labs/agents","version":"1.2.3"}`)
+	writeStagedLockForTest(t, stage, Lock{
+		Schema:  Schema,
+		Plugins: map[string]Item{"agents": staged},
+	})
+
+	err := verifyStagedBootstrapState(stage, BootstrapRequest{
+		PreservedEntries: []PreservedEntry{{
+			ID:      "agents",
+			Kind:    "plugin",
+			Package: "@kb-labs/agents",
+			Entry:   preserved,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("verifyStagedBootstrapState rejected populated resolvedPath for preserved marketplace plugin: %v", err)
+	}
+}
+
+// case: S-023.23
+func TestVerifyStagedBootstrapStateRejectsInvalidResolvedPathForPreservedMarketplacePlugin(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, stage string) string
+	}{
+		{
+			name: "wrong-package",
+			setup: func(t *testing.T, stage string) string {
+				writePackageJSON(t, stage, "@kb-labs/agents", `{"name":"@kb-labs/other","version":"1.2.3"}`)
+				return "node_modules/@kb-labs/agents"
+			},
+		},
+		{
+			name: "wrong-version",
+			setup: func(t *testing.T, stage string) string {
+				writePackageJSON(t, stage, "@kb-labs/agents", `{"name":"@kb-labs/agents","version":"9.9.9"}`)
+				return "node_modules/@kb-labs/agents"
+			},
+		},
+		{
+			name: "escapes-stage-root",
+			setup: func(_ *testing.T, _ string) string {
+				return "../outside-agents"
+			},
+		},
+		{
+			name: "symlink-escapes-stage-root",
+			setup: func(t *testing.T, stage string) string {
+				outside := t.TempDir()
+				writePackageJSON(t, outside, "@kb-labs/agents", `{"name":"@kb-labs/agents","version":"1.2.3"}`)
+				linkPath := filepath.Join(stage, "node_modules", "@kb-labs", "agents")
+				if err := os.MkdirAll(filepath.Dir(linkPath), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(outside, "node_modules", "@kb-labs", "agents"), linkPath); err != nil {
+					t.Fatal(err)
+				}
+				return "node_modules/@kb-labs/agents"
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			stage := t.TempDir()
+			preserved := preservedMarketplaceFixture()
+			staged := preserved
+			staged.ResolvedPath = tc.setup(t, stage)
+
+			writeStagedLockForTest(t, stage, Lock{
+				Schema:  Schema,
+				Plugins: map[string]Item{"agents": staged},
+			})
+
+			err := verifyStagedBootstrapState(stage, BootstrapRequest{
+				PreservedEntries: []PreservedEntry{{
+					ID:      "agents",
+					Kind:    "plugin",
+					Package: "@kb-labs/agents",
+					Entry:   preserved,
+				}},
+			})
+			if err == nil || !strings.Contains(err.Error(), `verify preserved Marketplace row "agents"`) {
+				t.Fatalf("expected verify preserved Marketplace row failure for %s, got: %v", tc.name, err)
+			}
+		})
+	}
+}
+
+// case: S-023.23
+func TestVerifyStagedBootstrapStateReportsExactDiffFieldsForPreservedMarketplacePlugin(t *testing.T) {
+	cloneExtra := func(src map[string]json.RawMessage) map[string]json.RawMessage {
+		dst := make(map[string]json.RawMessage, len(src))
+		for k, v := range src {
+			dst[k] = append(json.RawMessage(nil), v...)
+		}
+		return dst
+	}
+
+	tests := []struct {
+		name       string
+		mutate     func(item *Item)
+		wantFields string
+	}{
+		{
+			name:       "integrity",
+			mutate:     func(item *Item) { item.Integrity = "sha512-" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 64))) },
+			wantFields: "integrity",
+		},
+		{
+			name:       "artifactSha256",
+			mutate:     func(item *Item) { item.ArtifactSHA256 = strings.Repeat("b", 64) },
+			wantFields: "artifactSha256",
+		},
+		{
+			name:       "marketplaceSourceUrl",
+			mutate:     func(item *Item) { item.MarketplaceSourceURL = "https://other.example.test" },
+			wantFields: "marketplaceSourceUrl",
+		},
+		{
+			name:       "enabled",
+			mutate:     func(item *Item) { item.Enabled = false },
+			wantFields: "enabled",
+		},
+		{
+			name:       "managedBy",
+			mutate:     func(item *Item) { item.ManagedBy = "release-default" },
+			wantFields: "managedBy",
+		},
+		{
+			name:       "extra.trust-changed",
+			mutate:     func(item *Item) { item.Extra["trust"] = json.RawMessage(`{"level":"verified"}`) },
+			wantFields: "extra.trust",
+		},
+		{
+			name:       "extra.provides-changed",
+			mutate:     func(item *Item) { item.Extra["provides"] = json.RawMessage(`["cli"]`) },
+			wantFields: "extra.provides",
+		},
+		{
+			name:       "extra.signature-added",
+			mutate:     func(item *Item) { item.Extra["signature"] = json.RawMessage(`"sig-123"`) },
+			wantFields: "extra.signature",
+		},
+		{
+			name:       "extra.provides-removed",
+			mutate:     func(item *Item) { delete(item.Extra, "provides") },
+			wantFields: "extra.provides",
+		},
+		{
+			name: "multiple-sorted",
+			mutate: func(item *Item) {
+				item.Enabled = false
+				item.ArtifactSHA256 = strings.Repeat("c", 64)
+				item.Extra["trust"] = json.RawMessage(`{"level":"tampered"}`)
+			},
+			wantFields: "artifactSha256, enabled, extra.trust",
+		},
+		{
+			name: "source-changed-to-local",
+			mutate: func(item *Item) {
+				item.Source = "local"
+				item.Link = "/work/agents"
+				item.MarketplaceSource = ""
+				item.MarketplaceSourceURL = ""
+				item.SignatureStatus = ""
+				item.ArtifactSHA256 = ""
+				item.ManagedBy = ""
+			},
+			wantFields: "artifactSha256, link, managedBy, marketplaceSource, marketplaceSourceUrl, signatureStatus, source",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			stage := t.TempDir()
+			preserved := preservedMarketplaceFixture()
+			staged := preserved
+			staged.ResolvedPath = "node_modules/@kb-labs/agents"
+			staged.Extra = cloneExtra(preserved.Extra)
+			tc.mutate(&staged)
+
+			writePackageJSON(t, stage, "@kb-labs/agents", `{"name":"@kb-labs/agents","version":"1.2.3"}`)
+			writeStagedLockForTest(t, stage, Lock{
+				Schema:  Schema,
+				Plugins: map[string]Item{"agents": staged},
+			})
+
+			err := verifyStagedBootstrapState(stage, BootstrapRequest{
+				PreservedEntries: []PreservedEntry{{
+					ID:      "agents",
+					Kind:    "plugin",
+					Package: "@kb-labs/agents",
+					Entry:   preserved,
+				}},
+			})
+			want := `staged lock changed preserved Marketplace row "agents" (fields: ` + tc.wantFields + `)`
+			if err == nil || err.Error() != want {
+				t.Fatalf("got error %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+// case: S-023.23
+func TestVerifyStagedBootstrapStateIgnoresExtraJSONWhitespaceForPreservedMarketplacePlugin(t *testing.T) {
+	stage := t.TempDir()
+	preserved := preservedMarketplaceFixture()
+	preserved.Extra = map[string]json.RawMessage{
+		"primaryKind": json.RawMessage(`"plugin"`),
+		"provides":    json.RawMessage("[\n  \"cli\",\n  \"rest\"\n]"),
+		"trust":       json.RawMessage("{\n  \"verified\": true,\n  \"level\": \"community\"\n}"),
+	}
+	staged := preserved
+	staged.ResolvedPath = "node_modules/@kb-labs/agents"
+	staged.Extra = map[string]json.RawMessage{
+		"primaryKind": json.RawMessage(`"plugin"`),
+		"provides":    json.RawMessage(`["cli","rest"]`),
+		"trust":       json.RawMessage(`{"level":"community","verified":true}`),
+	}
+
+	writePackageJSON(t, stage, "@kb-labs/agents", `{"name":"@kb-labs/agents","version":"1.2.3"}`)
+	writeStagedLockForTest(t, stage, Lock{
+		Schema:  Schema,
+		Plugins: map[string]Item{"agents": staged},
+	})
+
+	err := verifyStagedBootstrapState(stage, BootstrapRequest{
+		PreservedEntries: []PreservedEntry{{
+			ID:      "agents",
+			Kind:    "plugin",
+			Package: "@kb-labs/agents",
+			Entry:   preserved,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("verifyStagedBootstrapState failed on whitespace-only Extra JSON difference: %v", err)
+	}
+}
+
+// case: S-023.23
+func TestDiffPreservedMarketplaceItemFallsBackToRawBytesOnInvalidJSON(t *testing.T) {
+	base := preservedMarketplaceFixture()
+	same := preservedMarketplaceFixture()
+	base.Extra = map[string]json.RawMessage{"raw": json.RawMessage(`{invalid`)}
+	same.Extra = map[string]json.RawMessage{"raw": json.RawMessage(`{invalid`)}
+	if diffs := diffPreservedMarketplaceItem(same, base, true); len(diffs) != 0 {
+		t.Fatalf("identical invalid JSON raw bytes should match, got %v", diffs)
+	}
+	different := preservedMarketplaceFixture()
+	different.Extra = map[string]json.RawMessage{"raw": json.RawMessage(`{other`)}
+	if diffs := diffPreservedMarketplaceItem(different, base, true); !reflect.DeepEqual(diffs, []string{"extra.raw"}) {
+		t.Fatalf("different invalid JSON raw bytes got %v, want [extra.raw]", diffs)
+	}
+}
+
+// case: S-023.23
+func TestVerifyStagedBootstrapStateRejectsChangedLocalRowResolvedPathOrLink(t *testing.T) {
+	tests := []struct {
+		name       string
+		mutate     func(item *Item)
+		wantFields string
+	}{
+		{
+			name:       "resolvedPath-changed",
+			mutate:     func(item *Item) { item.ResolvedPath = "node_modules/@kb-labs/other" },
+			wantFields: "resolvedPath",
+		},
+		{
+			name:       "link-changed",
+			mutate:     func(item *Item) { item.Link = "/other/local/plugin" },
+			wantFields: "link",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			stage := t.TempDir()
+			preserved := Item{
+				Version:      "0.1.0",
+				Package:      "@kb-labs/local-dev",
+				Source:       "local",
+				Link:         "/work/local/plugin",
+				ResolvedPath: "node_modules/@kb-labs/local-dev",
+				Enabled:      true,
+			}
+			staged := preserved
+			tc.mutate(&staged)
+
+			writeStagedLockForTest(t, stage, Lock{
+				Schema:  Schema,
+				Plugins: map[string]Item{"local-dev": staged},
+			})
+
+			err := verifyStagedBootstrapState(stage, BootstrapRequest{
+				PreservedEntries: []PreservedEntry{{
+					ID:      "local-dev",
+					Kind:    "plugin",
+					Package: "@kb-labs/local-dev",
+					Entry:   preserved,
+				}},
+			})
+			want := `staged lock changed preserved local row "local-dev" (fields: ` + tc.wantFields + `)`
+			if err == nil || err.Error() != want {
+				t.Fatalf("got error %v, want %q", err, want)
+			}
+		})
+	}
+}
