@@ -46,8 +46,8 @@ describe('StudioAppLocaleProvider', () => {
     }
   });
 
-  // case: S-396.1
-  // case: S-396.2
+  // case: S-397.1
+  // case: S-397.2
   it('switches language live without losing form state and preserves appearance.locale across import/reload', () => {
     const { unmount } = render(
       <SettingsProvider>
@@ -85,7 +85,7 @@ describe('StudioAppLocaleProvider', () => {
     expect(screen.getByTestId('locale').textContent).toBe('ru');
   });
 
-  // case: S-396.3
+  // case: S-397.3
   it('renders pre-auth login and gateway-unreachable strings in Russian before any project is selected', () => {
     localStorage.setItem('kb-studio-settings', JSON.stringify({
       appearance: { theme: 'auto', locale: 'ru' },
@@ -118,7 +118,7 @@ describe('StudioAppLocaleProvider', () => {
     expect(document.documentElement.lang).toBe('ru');
   });
 
-  // case: S-396.10
+  // case: S-397.10
   it('forwards allowlisted locale changes to window.__KB_HOST__.setLocale and degrades safely without it', () => {
     const setLocaleSpy = vi.fn(() => Promise.reject(new Error('bridge error')));
     (window as unknown as { __KB_HOST__?: unknown }).__KB_HOST__ = {

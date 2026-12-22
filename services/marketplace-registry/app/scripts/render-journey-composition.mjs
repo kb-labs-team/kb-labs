@@ -98,6 +98,9 @@ ${profile}    image: kb-marketplace-registry:journey
       KB_REGISTRY_PORT: "5071"
       # The Registry emits a Gateway-relative public tarball path.
       KB_REGISTRY_URL: /api/v1/marketplace-registry
+      # Authorize the E2E bootstrap tenant to publish and sign reserved official packages.
+      # Production default in RegistryService remains [] (fail closed).
+      KB_REGISTRY_OFFICIAL_PUBLISHER_NAMESPACES: kblabs-cloud
       KB_STATE_DAEMON_URL: http://marketplace-state:7777
     volumes:
       - ${JSON.stringify(`${configOverridePath}:/app/.kb/kb.config.override.json:ro`)}

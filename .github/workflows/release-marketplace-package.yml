@@ -99,6 +99,7 @@ jobs:
     outputs:
       release_id: ${{ steps.plan.outputs.release_id }}
       zero_publish: ${{ steps.plan.outputs.zero_publish }}
+      selected_count: ${{ steps.plan.outputs.selected_count }}
       manifest_sha256: ${{ steps.attest.outputs.manifest_sha256 }}
     steps:
       - name: Checkout immutable source revision
@@ -147,11 +148,14 @@ jobs:
           node <<'EOF'
           const fs = require("node:fs");
           const plan = JSON.parse(fs.readFileSync(".kb/marketplace-release/plan.json", "utf8"));
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${plan.releaseId}\nzero_publish=${plan.zeroPublish}\n`);
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `release_id=${plan.releaseId}\nzero_publish=${plan.zeroPublish}\nselected_count=${plan.packages.length}\n`,
+          );
           EOF
 
       - name: Install frozen dependencies and build selected packages
-        if: inputs.operation == 'build-publish'
+        if: inputs.operation == 'build-publish' && steps.plan.outputs.selected_count != '0'
         run: |
           set -euo pipefail
           pnpm install --frozen-lockfile --prefer-offline
@@ -165,33 +169,32 @@ jobs:
 
       - name: Pack selected tarballs and generate SHA-256 SRI attestation manifest
         id: attest
-        if: inputs.operation == 'build-publish'
+        if: inputs.operation == 'build-publish' && steps.plan.outputs.selected_count != '0'
         run: |
           set -euo pipefail
           mkdir -p .kb/marketplace-release/artifacts
-          node <<'EOF'
-          const fs = require("node:fs");
-          const path = require("node:path");
-          const crypto = require("node:crypto");
-          const { execFileSync } = require("node:child_process");
+          node --input-type=module <<'EOF'
+          import fs from "node:fs";
+          import path from "node:path";
+          import { packMarketplacePackageWithStampedVersion } from "./scripts/release/marketplace-package-release.mjs";
+
           const plan = JSON.parse(fs.readFileSync(".kb/marketplace-release/plan.json", "utf8"));
           const artifactsDir = path.resolve(".kb/marketplace-release/artifacts");
           const entries = [];
           for (const pkg of plan.packages) {
-            const out = execFileSync("pnpm", ["--filter", pkg.name, "pack", "--pack-destination", artifactsDir], { encoding: "utf8" });
-            const tarballPath = out.trim().split(/\r?\n/).filter(Boolean).at(-1);
-            const tarball = path.basename(tarballPath);
-            const bytes = fs.readFileSync(path.join(artifactsDir, tarball));
-            const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
-            const integrity = `sha256-${crypto.createHash("sha256").update(bytes).digest("base64")}`;
-            entries.push({
+            const packed = packMarketplacePackageWithStampedVersion({
               name: pkg.name,
-              identity: pkg.identity,
-              kind: pkg.kind,
               version: pkg.version,
-              tarball,
-              sha256,
-              integrity,
+              artifactsDir,
+            });
+            entries.push({
+              name: packed.name,
+              identity: packed.identity,
+              kind: pkg.kind,
+              version: packed.version,
+              tarball: packed.tarball,
+              sha256: packed.sha256,
+              integrity: packed.integrity,
             });
           }
           fs.writeFileSync(".kb/marketplace-release/artifacts.json", `${JSON.stringify(entries, null, 2)}\n`);
@@ -214,7 +217,7 @@ jobs:
   registry-mutation:
     name: Publish / promote / rollback via Marketplace Registry (protected)
     needs: [plan-build-attest]
-    if: ${{ !inputs.dry_run }}
+    if: ${{ !inputs.dry_run && needs.plan-build-attest.outputs.selected_count != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: ${{ inputs.channel == 'stable' && 'marketplace-release-stable' || 'marketplace-release-canary' }}

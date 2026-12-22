@@ -6,7 +6,7 @@ import { UIConfirmModal } from '../overlay/UIConfirmModal';
 import { formatBytes, formatDuration, formatRelativeTime } from '../utils/formatters';
 
 describe('UIKitLocaleProvider', () => {
-  // case: S-396.5
+  // case: S-397.5
   it('translates UIKit default statuses, modals, and formatters in Russian while preserving English default', () => {
     const { rerender } = render(
       <UIKitLocaleProvider locale="ru">

@@ -12,7 +12,7 @@ describe('plugin-contracts i18n helpers', () => {
     expect(SUPPORTED_STUDIO_LOCALES).toEqual(['en', 'ru']);
   });
 
-  // case: S-396.8
+  // case: S-397.8
   it('validates BCP 47 locale tags and rejects traversal tokens', () => {
     expect(isValidBcp47LocaleTag('en')).toBe(true);
     expect(isValidBcp47LocaleTag('ru')).toBe(true);
@@ -36,8 +36,8 @@ describe('plugin-contracts i18n helpers', () => {
     expect(normalizeStudioLocale(null)).toBe('en');
   });
 
-  // case: S-396.4
-  // case: S-396.6
+  // case: S-397.4
+  // case: S-397.6
   it('sanitizes kb.plugin-i18n/1 dictionaries and strips KB_* error overrides and non-allowlisted manifest fields', () => {
     const cleaned = sanitizePluginI18nDictionary({
       schema: 'kb.plugin-i18n/1',
@@ -85,14 +85,14 @@ describe('plugin-contracts i18n helpers', () => {
     });
   });
 
-  // case: S-396.6
+  // case: S-397.6
   it('rejects malformed or wrong-schema dictionaries', () => {
     expect(sanitizePluginI18nDictionary(null)).toBeNull();
     expect(sanitizePluginI18nDictionary({ schema: 'wrong/1', locale: 'ru' })).toBeNull();
     expect(sanitizePluginI18nDictionary({ schema: 'kb.plugin-i18n/1', locale: '../evil' })).toBeNull();
   });
 
-  // case: S-396.13
+  // case: S-397.13
   it('merges project overlay dictionaries over bundled dictionaries while stripping KB_* and preserving un-overridden keys', () => {
     const merged = mergePluginI18nDictionaries(
       {

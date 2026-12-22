@@ -27,7 +27,7 @@ async function expectNoHorizontalOverflow(page: Page) {
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
 }
 
-test('language switcher uses endonyms below Theme, persists across reload, and resets @S-396.1', async ({ page }) => {
+test('language switcher uses endonyms below Theme, persists across reload, and resets @S-397.1', async ({ page }) => {
   await marketplaceFixture(page);
   await mockStudioRegistry(page, []);
 
@@ -78,7 +78,7 @@ test('language switcher uses endonyms below Theme, persists across reload, and r
   await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
 });
 
-test('switching language updates shell live without losing unsaved input or URL @S-396.2', async ({ page }) => {
+test('switching language updates shell live without losing unsaved input or URL @S-397.2', async ({ page }) => {
   await marketplaceFixture(page);
   await mockStudioRegistry(page, []);
 
@@ -104,7 +104,7 @@ test('switching language updates shell live without losing unsaved input or URL 
   expect(page.url()).toBe(initialUrl);
 });
 
-test('pre-auth login screen renders in Russian before project selection @S-396.3', async ({ page }) => {
+test('pre-auth login screen renders in Russian before project selection @S-397.3', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('kb-studio-settings', JSON.stringify({
       appearance: { theme: 'auto', locale: 'ru' },
@@ -126,7 +126,7 @@ test('pre-auth login screen renders in Russian before project selection @S-396.3
   await expect(page.getByRole('button', { name: 'Войти', exact: true })).toBeVisible();
 });
 
-test('catalog errors display in Russian without raw placeholder tokens @S-396.4', async ({ page }) => {
+test('catalog errors display in Russian without raw placeholder tokens @S-397.4', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('kb-studio-settings', JSON.stringify({
       appearance: { theme: 'auto', locale: 'ru' },
@@ -149,7 +149,7 @@ test('catalog errors display in Russian without raw placeholder tokens @S-396.4'
   expect(body).not.toContain('{correlationId}');
 });
 
-test('legacy plugin without i18n renders silently in English inside Russian Studio @S-396.5', async ({ page }) => {
+test('legacy plugin without i18n renders silently in English inside Russian Studio @S-397.5', async ({ page }) => {
   const consoleErrors: string[] = [];
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
@@ -193,7 +193,7 @@ test('legacy plugin without i18n renders silently in English inside Russian Stud
   expect(relevantErrors).toEqual([]);
 });
 
-test('malformed plugin locale JSON degrades safely without crashing Studio @S-396.6', async ({ page }) => {
+test('malformed plugin locale JSON degrades safely without crashing Studio @S-397.6', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('kb-studio-settings', JSON.stringify({
       appearance: { theme: 'auto', locale: 'ru' },
@@ -233,7 +233,7 @@ test('malformed plugin locale JSON degrades safely without crashing Studio @S-39
   await expect(page.getByRole('menuitem', { name: /Настройки$/ })).toBeVisible();
 });
 
-test('Russian mobile and tablet shells fit viewport with no horizontal overflow @S-396.7', async ({ page }) => {
+test('Russian mobile and tablet shells fit viewport with no horizontal overflow @S-397.7', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('kb-studio-settings', JSON.stringify({
       appearance: { theme: 'auto', locale: 'ru' },

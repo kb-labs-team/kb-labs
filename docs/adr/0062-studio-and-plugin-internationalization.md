@@ -288,7 +288,7 @@ Adopt a "soft technical" register (matching VS Code and JetBrains): translate ac
 
 ### Phased Rollout
 
-- **Phase 0 (this ADR & spec):** Error catalog audit (completed above), `ADR-0062`, `docs/product/decisions.md` entry, and `S-396` product case.
+- **Phase 0 (this ADR & spec):** Error catalog audit (completed above), `ADR-0062`, `docs/product/decisions.md` entry, and `S-397` product case.
 - **Phase 1 (Studio EN/RU vertical + MF refactor):** Lift `SettingsProvider`, add `LocaleProvider` + `Settings → Appearance` language switcher, remove duplicate `ConfigProvider`/`EventBusProvider` from `PageContainer`, add `PluginScopeProvider`, `UIKitLocaleProvider` + `Intl` formatters, `presentError()`, localize Studio desktop/mobile/pre-auth shell, and prove the full loop on one pilot plugin (page + panel + attention).
 - **Phase 2 (Plugin SDK, server delivery & official pool):** `ManifestV3.i18n`, `StudioPluginI18nV2`, aggregated `/studio/i18n/{locale}.json` and project-scoped `/locales/{locale}.json`, `locale-loader.ts`, `@kb-labs/sdk/studio` re-exports, external MF plugin contract test, Tauri `setLocale`, DevKit ICU/parity validator, scaffold template update, and migration of the 8 official product plugins (`mind`, `agents`, `review`, `commit`, `release`, `ops`, `analytics`, `viewer`).
 - **Phase 3 (Marketplace & author DX):** Publish-time indexing of versioned `locales` and display metadata in `services/marketplace-registry` (without executing plugin JS), truthful UI language badges in Studio Marketplace, multilingual search, and `kb i18n check / extract / sync` author tooling.
@@ -331,4 +331,4 @@ Adopt a "soft technical" register (matching VS Code and JetBrains): translate ac
 - [S-203 — Consistent actionable outcomes](../qa/scenarios/S-203-ux-coherence-contract.md)
 - [S-362 — Studio navigation and personal preferences](../qa/scenarios/S-362-studio-navigation-scope.md)
 - [S-395 — Studio responsive mobile and tablet shell](../qa/scenarios/S-395-studio-responsive-navigation.md)
-- [S-396 — Studio internationalization and plugin localization contracts](../qa/scenarios/S-396-studio-internationalization.md)
+- [S-397 — Studio internationalization and plugin localization contracts](../qa/scenarios/S-397-studio-internationalization.md)

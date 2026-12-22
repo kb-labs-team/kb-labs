@@ -15,7 +15,7 @@ describe('Agents Studio i18n independence', () => {
     }
   });
 
-  // case: S-396.11
+  // case: S-397.11
   it('keeps the agent system prompt language-matching directive independent of Russian Studio UI chrome', async () => {
     const workingDir = mkdtempSync(join(tmpdir(), 'kb-agents-i18n-'));
     tempDirs.push(workingDir);

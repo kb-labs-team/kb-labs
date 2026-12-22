@@ -22,3 +22,6 @@ export { verifyAgainstRegistry } from './verdaccio-verify';
 export * from './pack-verify';
 export { verifyCleanInstall, type CleanInstallResult } from './clean-install-verify';
 export { resolveScopePath } from './scope';
+
+// Unified Release Train core
+export * from './train/index.js';

@@ -106,6 +106,7 @@ export const manifest = {
   cli: {
     groupMeta: [
       { path: 'release', describe: 'Release management commands' },
+      { path: 'release train', describe: 'Unified 4-track release train commands' },
     ],
     commands: [
       // release:plan - Analyze changes and prepare release plan
@@ -718,6 +719,161 @@ export const manifest = {
           'kb release git commit --no-verify --json',
         ],
       },
+
+      // release:train:plan - Build a sealed 4-track release train plan
+      {
+        path: 'release train plan',
+        category: 'Release Train',
+        describe: 'Build a 4-track release train plan (platform, 8 GHCR images, native, changed-only marketplace)',
+        operationType: 'analyze' as const,
+        longDescription: 'Computes a sealed kb.release-train/1 manifest with breaking-change overrides, compatibility matrix, and planSha256.',
+
+        handler: './cli/commands/train/plan.js#default',
+
+        flags: defineCommandFlags({
+          channel: {
+            type: 'string',
+            choices: ['canary', 'stable'] as const,
+            required: true,
+            description: 'Release train channel (canary forbids :latest and requires prerelease versions)',
+          },
+          version: { type: 'string', required: true, description: 'Target platform SemVer version' },
+          commit: { type: 'string', description: 'Source commit SHA (defaults to HEAD)' },
+          'sdk-version': { type: 'string', description: 'SDK version for the compatibility matrix' },
+          'previous-train': { type: 'string', description: 'Previous promoted train ID' },
+          'previous-commit': { type: 'string', description: 'Previous promoted commit SHA' },
+          'build-number': { type: 'number', description: 'Canary build number for Marketplace prerelease versions' },
+          breaking: { type: 'array', description: 'Repeatable explicit breaking change mark: <target[:reason]>' },
+          'non-breaking': { type: 'array', description: 'Repeatable explicit non-breaking override: <target>' },
+          json: { type: 'boolean', description: 'Output a single JSON envelope' },
+        }),
+
+        examples: [
+          'kb release train plan --channel canary --version 1.8.0-canary.42',
+          'kb release train plan --channel stable --version 1.8.0 --breaking platform:new-manifest --json',
+        ],
+      },
+
+      // release:train:changelog - Generate deterministic train changelog
+      {
+        path: 'release train changelog',
+        category: 'Release Train',
+        describe: 'Generate deterministic changelog, breaking changes, and compatibility matrix for a train',
+        operationType: 'read' as const,
+        longDescription: 'Reuses changelog-generator and git-range, groups changes by artifact track and package, and seals changelogSha256.',
+
+        handler: './cli/commands/train/changelog.js#default',
+
+        flags: defineCommandFlags({
+          plan: { type: 'string', required: true, description: 'Release train ID' },
+          from: { type: 'string', description: 'Start commit/ref (defaults to previous channel SHA)' },
+          to: { type: 'string', description: 'End commit/ref (defaults to plan commit)' },
+          template: { type: 'string', description: 'Changelog template name or path' },
+          locale: { type: 'string', choices: ['en', 'ru'] as const, description: 'Changelog locale' },
+          'use-llm': { type: 'boolean', description: 'Enable optional LLM enhancement with deterministic fallback' },
+          breaking: { type: 'array', description: 'Repeatable explicit breaking change mark: <target[:reason]>' },
+          'non-breaking': { type: 'array', description: 'Repeatable explicit non-breaking override: <target>' },
+          json: { type: 'boolean', description: 'Output a single JSON envelope' },
+        }),
+
+        examples: [
+          'kb release train changelog --plan platform-1.8.0-canary.42-abc1234',
+          'kb release train changelog --plan platform-1.8.0-abc1234 --non-breaking @kb-labs/mind --json',
+        ],
+      },
+
+      // release:train:dry:run - Rehearse all 4 tracks with zero mutations
+      {
+        path: 'release train dry run',
+        category: 'Release Train',
+        describe: 'Rehearse all 4 release train tracks in non-mutating mode (zero credentials)',
+        operationType: 'analyze' as const,
+        longDescription: 'Simulates marketplace, images, native, and platform tracks with zero mutations and zero publishing credentials.',
+
+        handler: './cli/commands/train/dry-run.js#default',
+
+        flags: defineCommandFlags({
+          plan: { type: 'string', required: true, description: 'Release train ID' },
+          json: { type: 'boolean', description: 'Output a single JSON envelope' },
+        }),
+
+        examples: ['kb release train dry run --plan platform-1.8.0-canary.42-abc1234 --json'],
+      },
+
+      // release:train:run - Execute an approved release train
+      {
+        path: 'release train run',
+        category: 'Release Train',
+        describe: 'Execute an approved release train (requires approval bound to planSha256)',
+        operationType: 'execute' as const,
+        longDescription: 'Requires explicit human approval digest matching { planSha256, commit, channel, versions }.',
+
+        handler: './cli/commands/train/run.js#default',
+
+        flags: defineCommandFlags({
+          plan: { type: 'string', required: true, description: 'Release train ID' },
+          approval: { type: 'string', description: 'Approval JSON payload or path to JSON file' },
+          json: { type: 'boolean', description: 'Output a single JSON envelope' },
+        }),
+
+        examples: ['kb release train run --plan platform-1.8.0-abc1234 --approval ./approval.json --json'],
+      },
+
+      // release:train:status - Read-only status & track summary
+      {
+        path: 'release train status',
+        category: 'Release Train',
+        describe: 'Show read-only release train status and 4-track summary',
+        operationType: 'read' as const,
+
+        handler: './cli/commands/train/status.js#default',
+
+        flags: defineCommandFlags({
+          plan: { type: 'string', description: 'Release train ID' },
+          watch: { type: 'boolean', description: 'Watch mode indicator' },
+          json: { type: 'boolean', description: 'Output a single JSON envelope' },
+        }),
+
+        examples: ['kb release train status --plan platform-1.8.0-canary.42-abc1234 --json'],
+      },
+
+      // release:train:resume - Idempotently resume from checkpoint
+      {
+        path: 'release train resume',
+        category: 'Release Train',
+        describe: 'Idempotently resume a release train from its last completed track checkpoint',
+        operationType: 'execute' as const,
+
+        handler: './cli/commands/train/resume.js#default',
+
+        flags: defineCommandFlags({
+          plan: { type: 'string', required: true, description: 'Release train ID' },
+          approval: { type: 'string', description: 'Approval JSON payload or path to JSON file' },
+          json: { type: 'boolean', description: 'Output a single JSON envelope' },
+        }),
+
+        examples: ['kb release train resume --plan platform-1.8.0-abc1234 --approval ./approval.json --json'],
+      },
+
+      // release:train:rollback - Record rollback receipt & restore previous pointers
+      {
+        path: 'release train rollback',
+        category: 'Release Train',
+        describe: 'Restore previous channel pointers and record a kb.release-train-rollback/1 receipt',
+        operationType: 'mutate' as const,
+
+        handler: './cli/commands/train/rollback.js#default',
+
+        flags: defineCommandFlags({
+          plan: { type: 'string', required: true, description: 'Release train ID' },
+          approval: { type: 'string', description: 'Approval JSON payload or path to JSON file' },
+          reason: { type: 'string', description: 'Reason for rollback' },
+          'requested-by': { type: 'string', description: 'Operator identity requesting rollback' },
+          json: { type: 'boolean', description: 'Output a single JSON envelope' },
+        }),
+
+        examples: ['kb release train rollback --plan platform-1.8.0-abc1234 --approval ./approval.json --reason "smoke regression" --json'],
+      },
     ],
   },
 
@@ -936,6 +1092,89 @@ export const manifest = {
           zod: '@kb-labs/release/contracts#RunChecksResponseSchema',
         },
         timeoutMs: 600000, // 10 minutes - all checks combined
+      },
+
+      // === Unified Release Train REST routes ===
+      // POST /trains/plan
+      {
+        method: 'POST',
+        path: RELEASE_ROUTES.TRAIN_PLAN,
+        handler: './rest/handlers/train-plan-handler.js#default',
+        input: {
+          zod: '@kb-labs/release/contracts#TrainPlanRequestSchema',
+        },
+        output: {
+          zod: '@kb-labs/release/contracts#TrainPlanResponseSchema',
+        },
+      },
+      // GET /trains/:id/changelog
+      {
+        method: 'GET',
+        path: RELEASE_ROUTES.TRAIN_CHANGELOG,
+        handler: './rest/handlers/train-changelog-handler.js#default',
+        input: {
+          zod: '@kb-labs/release/contracts#TrainChangelogQuerySchema',
+        },
+        output: {
+          zod: '@kb-labs/release/contracts#TrainChangelogResponseSchema',
+        },
+        timeoutMs: 120000,
+      },
+      // POST /trains/:id/dry-run
+      {
+        method: 'POST',
+        path: RELEASE_ROUTES.TRAIN_DRY_RUN,
+        handler: './rest/handlers/train-dry-run-handler.js#default',
+        output: {
+          zod: '@kb-labs/release/contracts#TrainDryRunResponseSchema',
+        },
+      },
+      // GET /trains/:id
+      {
+        method: 'GET',
+        path: RELEASE_ROUTES.TRAIN_STATUS,
+        handler: './rest/handlers/train-status-handler.js#default',
+        output: {
+          zod: '@kb-labs/release/contracts#TrainStatusResponseSchema',
+        },
+      },
+      // POST /trains/:id/run
+      {
+        method: 'POST',
+        path: RELEASE_ROUTES.TRAIN_RUN,
+        handler: './rest/handlers/train-run-handler.js#default',
+        input: {
+          zod: '@kb-labs/release/contracts#TrainRunRequestSchema',
+        },
+        output: {
+          zod: '@kb-labs/release/contracts#TrainRunResponseSchema',
+        },
+        timeoutMs: 300000,
+      },
+      // POST /trains/:id/resume
+      {
+        method: 'POST',
+        path: RELEASE_ROUTES.TRAIN_RESUME,
+        handler: './rest/handlers/train-resume-handler.js#default',
+        input: {
+          zod: '@kb-labs/release/contracts#TrainRunRequestSchema',
+        },
+        output: {
+          zod: '@kb-labs/release/contracts#TrainRunResponseSchema',
+        },
+        timeoutMs: 300000,
+      },
+      // POST /trains/:id/rollback
+      {
+        method: 'POST',
+        path: RELEASE_ROUTES.TRAIN_ROLLBACK,
+        handler: './rest/handlers/train-rollback-handler.js#default',
+        input: {
+          zod: '@kb-labs/release/contracts#TrainRollbackRequestSchema',
+        },
+        output: {
+          zod: '@kb-labs/release/contracts#TrainRollbackResponseSchema',
+        },
       },
     ],
   },

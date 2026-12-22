@@ -56,9 +56,9 @@ export default function WorkflowsDefinitions() {
       title: t('workflow.definitions.columns.workflow', undefined, 'Workflow'), dataIndex: 'name', key: 'name', width: 400,
       render: (name: string, workflow: WorkflowInfo) => {
         const desc = workflow.description?.trim();
-        const secondary = desc && desc !== name.trim() ? desc : workflow.id;
+        const showDesc = Boolean(desc && desc !== name.trim());
         return (
-          <div title={workflow.id}>
+          <div>
             <Link
               className={styles.workflowNameLink}
               to={`/p/workflows/definitions/${encodeURIComponent(workflow.id)}`}
@@ -66,7 +66,8 @@ export default function WorkflowsDefinitions() {
             >
               {name}
             </Link>
-            <div className={styles.cellSecondary}>{secondary}</div>
+            {showDesc && <div className={styles.cellSecondary}>{desc}</div>}
+            <div className={styles.cellMonoMuted} title={workflow.id}>{workflow.id}</div>
           </div>
         );
       },
@@ -158,11 +159,8 @@ export default function WorkflowsDefinitions() {
                   {t('workflow.actions.run', undefined, 'Run')}
                 </UIButton>
               </div>
-              {showDesc ? (
-                <div className={styles.mobileCardDesc}>{desc}</div>
-              ) : (
-                <div className={styles.mobileCardCode}>{workflow.id}</div>
-              )}
+              {showDesc && <div className={styles.mobileCardDesc}>{desc}</div>}
+              <div className={styles.mobileCardCode}>{workflow.id}</div>
               <div className={styles.mobileCardMeta}>
                 <span>{workflow.source === 'manifest' || workflow.source === 'plugin' ? t('workflow.source.plugin', undefined, 'Plugin') : t('workflow.source.standalone', undefined, 'Standalone')}</span>
                 {workflow.pluginId && <span>· {workflow.pluginId}</span>}

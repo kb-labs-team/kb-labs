@@ -168,7 +168,7 @@ pub fn build_menu_for_locale<R: Runtime>(app: &impl Manager<R>, locale: &str) ->
 mod tests {
     use super::menu_labels;
 
-    // case: S-396.10
+    // case: S-397.10
     #[test]
     fn menu_labels_returns_trusted_russian_and_english_tables_and_falls_back_to_english() {
         let en = menu_labels("en");

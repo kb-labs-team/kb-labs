@@ -10,7 +10,7 @@ const repoRoot = resolve(__dirname, '../../../../..');
 
 test.skip(!enabled || !local, 'Enabled in the local fresh-host journey');
 
-test('live Studio switches en/ru persistently and renders translated plugins @S-396.1 @S-396.2 @S-396.6', async ({ page }) => {
+test('live Studio switches en/ru persistently and renders translated plugins @S-397.1 @S-397.2 @S-397.6', async ({ page }) => {
   await page.goto(`${gateway}/settings`);
   await page.getByRole('radiogroup', { name: /Language|Язык/ }).getByRole('radio', { name: 'Русский' }).click();
   await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
@@ -31,7 +31,7 @@ test('live Studio switches en/ru persistently and renders translated plugins @S-
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 });
 
-test('live Studio Russian mobile shell has no horizontal overflow @S-396.7', async ({ page }) => {
+test('live Studio Russian mobile shell has no horizontal overflow @S-397.7', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${gateway}/settings`);
   await page.getByRole('radiogroup', { name: /Language|Язык/ }).getByRole('radio', { name: 'Русский' }).click();
@@ -48,7 +48,7 @@ test('live Studio Russian mobile shell has no horizontal overflow @S-396.7', asy
   await page.getByRole('radiogroup', { name: 'Язык' }).getByRole('radio', { name: 'Автоматически' }).click();
 });
 
-test('CLI output remains English regardless of Studio locale @S-396.12', async () => {
+test('CLI output remains English regardless of Studio locale @S-397.12', async () => {
   const cliBin = join(repoRoot, 'cli/bin/dist/bin.js');
   const versionRaw = execFileSync(process.execPath, [cliBin, 'version', '--json'], { encoding: 'utf8' });
   const versionJson = JSON.parse(versionRaw) as { ok?: boolean };
@@ -59,7 +59,7 @@ test('CLI output remains English regardless of Studio locale @S-396.12', async (
   expect(helpOut).not.toMatch(/[А-Яа-яЁё]/);
 });
 
-test('project-scoped .kb/i18n/plugins overlay overrides manifest and strips KB_* on live Host @S-396.13', async ({ request }) => {
+test('project-scoped .kb/i18n/plugins overlay overrides manifest and strips KB_* on live Host @S-397.13', async ({ request }) => {
   const projectsRes = await request.get(`${gateway}/api/v1/projects`);
   expect(projectsRes.ok()).toBe(true);
   const projectsBody = (await projectsRes.json()) as { data?: Array<{ id: string; path: string }> };

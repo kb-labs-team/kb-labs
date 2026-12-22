@@ -212,7 +212,7 @@ describe('plugin registry routes', () => {
     expect(response.body).not.toContain('outside package');
   });
 
-  // case: S-396.9
+  // case: S-397.9
   it('computes i18n revision from dictionary bytes independently of remoteEntry.js', async () => {
     root = await mkdtemp(join(tmpdir(), 'kb-i18n-rev-'));
     const pluginRoot = join(root, 'plugin');
@@ -265,9 +265,9 @@ describe('plugin registry routes', () => {
     expect(second.plugins[0]?.remoteEntryUrl).toBe(first.plugins[0]?.remoteEntryUrl);
   });
 
-  // case: S-396.4
-  // case: S-396.6
-  // case: S-396.8
+  // case: S-397.4
+  // case: S-397.6
+  // case: S-397.8
   it('serves aggregated manifest bundle (including headless) and strips KB_* / symlink escapes on per-plugin route', async () => {
     root = await mkdtemp(join(tmpdir(), 'kb-i18n-routes-'));
     const pluginRoot = join(root, 'plugin');
@@ -341,7 +341,7 @@ describe('plugin registry routes', () => {
     expect(badLocaleRes.statusCode).toBe(400);
   });
 
-  // case: S-396.13
+  // case: S-397.13
   it('merges project-scoped .kb/i18n/plugins overlays over bundled and legacy plugins, bumps revision, strips KB_*, and rejects symlink escapes', async () => {
     root = await mkdtemp(join(tmpdir(), 'kb-i18n-override-'));
     const pluginRoot = join(root, 'ops-plugin');

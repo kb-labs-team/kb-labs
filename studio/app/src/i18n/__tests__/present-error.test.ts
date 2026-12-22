@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { presentError } from '../present-error';
 
 describe('presentError', () => {
-  // case: S-396.4
+  // case: S-397.4
   it('translates catalogued KB_* errors in Russian when required details are present', () => {
     const result = presentError(
       {
@@ -24,7 +24,7 @@ describe('presentError', () => {
     expect(result.hint).toContain('kb-create start');
   });
 
-  // case: S-396.4
+  // case: S-397.4
   it('falls back per-field to English when a placeholder param is missing', () => {
     const result = presentError(
       {
@@ -43,7 +43,7 @@ describe('presentError', () => {
     expect(result.message).not.toContain('{address}');
   });
 
-  // case: S-396.4
+  // case: S-397.4
   it('prevents plugin dictionaries from overriding KB_* codes while allowing plugin-owned codes', () => {
     const pluginDictionary = {
       schema: 'kb.plugin-i18n/1' as const,

@@ -97,6 +97,22 @@ export const RELEASE_ROUTES = {
   CHECKS: '/checks',
   /** POST /checks/run - Run pre-release checks from kb.config.json */
   CHECKS_RUN: '/checks/run',
+
+  // === Unified Release Train ===
+  /** POST /trains/plan - Build a 4-track release train plan */
+  TRAIN_PLAN: '/trains/plan',
+  /** GET /trains/:id/changelog - Generate deterministic train changelog */
+  TRAIN_CHANGELOG: '/trains/:id/changelog',
+  /** POST /trains/:id/dry-run - Rehearse all 4 tracks with zero mutations */
+  TRAIN_DRY_RUN: '/trains/:id/dry-run',
+  /** GET /trains/:id - Read-only train status & track summary */
+  TRAIN_STATUS: '/trains/:id',
+  /** POST /trains/:id/run - Execute approved release train */
+  TRAIN_RUN: '/trains/:id/run',
+  /** POST /trains/:id/resume - Resume train idempotently from checkpoint */
+  TRAIN_RESUME: '/trains/:id/resume',
+  /** POST /trains/:id/rollback - Record rollback receipt and restore previous pointers */
+  TRAIN_ROLLBACK: '/trains/:id/rollback',
 } as const;
 
 /**
@@ -127,6 +143,13 @@ export const RELEASE_FULL_ROUTES = {
   CHECKLIST: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.CHECKLIST}`,
   CHECKS: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.CHECKS}`,
   CHECKS_RUN: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.CHECKS_RUN}`,
+  TRAIN_PLAN: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.TRAIN_PLAN}`,
+  TRAIN_CHANGELOG: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.TRAIN_CHANGELOG}`,
+  TRAIN_DRY_RUN: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.TRAIN_DRY_RUN}`,
+  TRAIN_STATUS: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.TRAIN_STATUS}`,
+  TRAIN_RUN: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.TRAIN_RUN}`,
+  TRAIN_RESUME: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.TRAIN_RESUME}`,
+  TRAIN_ROLLBACK: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.TRAIN_ROLLBACK}`,
 } as const;
 
 /**

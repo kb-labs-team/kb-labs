@@ -136,7 +136,7 @@ export function OverviewTab({ scope, selectedScope, scopesLoading, onStartReleas
                   {statusData.gitRc.commit ? statusData.gitRc.commit.slice(0, 7) : t('overview.commitUnknown', undefined, 'unknown')}
                 </code>
                 {statusData.gitRc.commit && (
-                  <UICopyButton text={statusData.gitRc.commit} size="small" />
+                  <UICopyButton value={statusData.gitRc.commit} size="small" />
                 )}
               </span>
             </div>

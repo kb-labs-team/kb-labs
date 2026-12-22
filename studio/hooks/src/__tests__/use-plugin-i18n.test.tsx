@@ -7,7 +7,7 @@ import { PluginScopeProvider } from '../plugin-scope-context.js';
 import { resolveLocalizedText, usePluginI18n } from '../use-plugin-i18n.js';
 
 describe('usePluginI18n', () => {
-  // case: S-396.6
+  // case: S-397.6
   it('loads dictionaries lazily inside PluginScopeProvider (works for both pages and panels) and falls back per-key to en', async () => {
     const dicts = new Map<string, PluginI18nDictionaryV1>([
       ['en', {

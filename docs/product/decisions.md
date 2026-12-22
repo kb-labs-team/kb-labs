@@ -10,7 +10,7 @@
 - **Agent response language:** `agentLanguage` (`'auto' | 'ui' | 'en' | 'ru'`, default `'auto'`) is independent of `uiLocale` so a localized Studio shell does not override the language of a user's prompt.
 - **Third-party plugins:** Plugins without `i18n` run cleanly with no warnings and no "unsupported language" page banners, using silent per-key fallback to English; Marketplace badges reflect verified UI translations.
 
-See [ADR-0062](../adr/0062-studio-and-plugin-internationalization.md). Cases: S-396 (related: S-203.5, S-362, S-395).
+See [ADR-0062](../adr/0062-studio-and-plugin-internationalization.md). Cases: S-397 (related: S-203.5, S-362, S-395).
 
 ### Official Marketplace adapters and plugins publish independently with server-side Ed25519 signing
 
@@ -56,6 +56,47 @@ rules):
 > committed.
 
 Cases: S-375, S-217, S-338, S-339.
+
+### Unified Release Train (`kb.release-train/1`) coordinates four tracks while preserving S-375
+
+Building on the [independent Marketplace decision above](#official-marketplace-adapters-and-plugins-publish-independently-with-server-side-ed25519-signing)
+and keeping [S-375](../qa/scenarios/S-375-platform-and-marketplace-release-boundaries.md)
+intact:
+
+- **One orchestrator, four independently verifiable producers.** A unified
+  Release Train coordinates `platform`, 8 GHCR `images`
+  (`platform-images.json`), macOS `native` Studio (`studio-native-macos.json`),
+  and changed-only `marketplace` packages behind one `trainId`, one immutable
+  commit SHA, and one `planSha256`. Existing producer manifests remain their
+  respective installer/infra contracts; `release-train-manifest.json`
+  (`schema: "kb.release-train/1"`) seals them by digest.
+- **Independent Marketplace ownership preserved.** The platform candidate never
+  builds, packs, publishes, or promotes Marketplace artifacts. Changed-only
+  selection compares deterministic package inputs (package files, manifest
+  excluding train-injected version, relevant dependency closure, packaging
+  config, and lockfile resolutions) against prior channel fingerprints.
+  Empty selection skips publication with `zeroPublish: true`. Packed tarballs
+  are verified against their actual archive `package.json` `name`/`version`
+  before attestation, and whole-batch Registry preflight runs before any write
+  (same digest reuses; same version with different bytes aborts the entire
+  batch).
+- **Deterministic changelog, breaking-change declarations, compatibility matrix & non-publishing rehearsal.** Changelogs group
+  changes deterministically by artifact/package with a frozen `changelogSha256`
+  embedded in `release-index.json.releaseNotes` (LLM enhancement optional with
+  deterministic fallback). Releases support explicit breaking vs non-breaking
+  declarations across CLI flags, MCP/REST fields, and Studio toggles alongside
+  commit/SemVer auto-detection (explicit override always wins), emitting a
+  machine-readable `compatibilityMatrix` inside `kb.release-train/1` and a
+  matching Markdown table in release notes. Dry-run rehearsal exercises all four
+  tracks with zero external mutations, credentials, or GitHub Releases.
+- **Compensated promotion, rollback receipts, and human approval.** Promotion
+  advances the platform binary pointer last and never deletes or overwrites
+  immutable published versions. Rollbacks emit separate
+  `kb.release-train-rollback/1` receipts without mutating sealed manifests.
+  Agents may plan, inspect changelogs, dry-run rehearse, and monitor across
+  CLI/MCP/REST; mutating actions require human approval bound to `planSha256`.
+
+Cases: S-396, S-375.
 
 ## 2026-12-21
 

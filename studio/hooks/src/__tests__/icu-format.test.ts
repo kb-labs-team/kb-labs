@@ -14,7 +14,7 @@ describe('formatIcuMessage', () => {
     expect(missing.missingParams).toEqual(['port']);
   });
 
-  // case: S-396.6
+  // case: S-397.6
   it('handles Russian plural categories accurately', () => {
     const template = '{count, plural, =0 {Нет контейнеров} one {# контейнер} few {# контейнера} many {# контейнеров} other {# контейнера}}';
     expect(formatIcuMessage(template, { count: 0 }, 'ru').text).toBe('Нет контейнеров');
