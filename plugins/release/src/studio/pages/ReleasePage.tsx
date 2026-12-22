@@ -4,17 +4,44 @@
 
 import * as React from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { UIPage, UIPageHeader, UITabs, UISelect, UIAccordion, UIDescriptions, UIDescriptionsItem, UITag, useData } from '@kb-labs/sdk/studio';
+import {
+  UIPage,
+  UIPageHeader,
+  UITabs,
+  UISelect,
+  UISegmented,
+  UISpace,
+  UIAccordion,
+  UIDescriptions,
+  UIDescriptionsItem,
+  UITag,
+  useData,
+} from '@kb-labs/sdk/studio';
 import { ReleaseStepper } from '../components/ReleaseStepper';
+import { ReleaseTrainStepper } from '../components/train/ReleaseTrainStepper';
 import { HistoryTab } from '../components/HistoryTab';
 import { OverviewTab } from '../components/OverviewTab';
 import type { ScopesResponse } from '../../contracts/index.js';
 
 const DEFAULT_TAB = 'overview';
+type FlowMode = 'train' | 'legacy';
 
 function ReleasePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedScope = searchParams.get('scope') ?? '';
+  const flowMode: FlowMode = searchParams.get('mode') === 'legacy' ? 'legacy' : 'train';
+
+  const setFlowMode = (mode: FlowMode) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (mode === 'train') {
+        next.delete('mode');
+      } else {
+        next.set('mode', mode);
+      }
+      return next;
+    });
+  };
 
   const setSelectedScope = (scope: string) => {
     setSearchParams((prev) => {
@@ -79,43 +106,61 @@ function ReleasePage() {
         },
         {
           key: 'flow',
-          label: 'Release Flow',
+          label: 'Release Train',
           children: (
-            <>
-              {currentScope && (
-                <UIAccordion
+            <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <UISegmented
                   size="small"
-                  style={{ marginBottom: 16 }}
-                  items={[
-                    {
-                      key: 'scope-info',
-                      label: currentScope.currentVersion
-                        ? `${currentScope.name} v${currentScope.currentVersion}`
-                        : currentScope.name,
-                      extra: <UITag>{currentScope.type}</UITag>,
-                      children: (
-                        <UIDescriptions size="small" column={1} bordered>
-                          <UIDescriptionsItem label="Package Name">{currentScope.id}</UIDescriptionsItem>
-                          {currentScope.currentVersion && (
-                            <UIDescriptionsItem label="Current Version">{currentScope.currentVersion}</UIDescriptionsItem>
-                          )}
-                          {currentScope.description && (
-                            <UIDescriptionsItem label="Description">{currentScope.description}</UIDescriptionsItem>
-                          )}
-                          <UIDescriptionsItem label="Path">
-                            <code style={{ fontSize: 12 }}>{currentScope.path}</code>
-                          </UIDescriptionsItem>
-                          <UIDescriptionsItem label="Type">
-                            <UITag>{currentScope.type}</UITag>
-                          </UIDescriptionsItem>
-                        </UIDescriptions>
-                      ),
-                    },
+                  value={flowMode}
+                  onChange={(val) => setFlowMode(val as FlowMode)}
+                  options={[
+                    { label: '6-step Release Train', value: 'train' },
+                    { label: 'Legacy Package Flow', value: 'legacy' },
                   ]}
                 />
+              </div>
+
+              {flowMode === 'train' ? (
+                <ReleaseTrainStepper />
+              ) : (
+                <>
+                  {currentScope && (
+                    <UIAccordion
+                      size="small"
+                      style={{ marginBottom: 16 }}
+                      items={[
+                        {
+                          key: 'scope-info',
+                          label: currentScope.currentVersion
+                            ? `${currentScope.name} v${currentScope.currentVersion}`
+                            : currentScope.name,
+                          extra: <UITag>{currentScope.type}</UITag>,
+                          children: (
+                            <UIDescriptions size="small" column={1} bordered>
+                              <UIDescriptionsItem label="Package Name">{currentScope.id}</UIDescriptionsItem>
+                              {currentScope.currentVersion && (
+                                <UIDescriptionsItem label="Current Version">{currentScope.currentVersion}</UIDescriptionsItem>
+                              )}
+                              {currentScope.description && (
+                                <UIDescriptionsItem label="Description">{currentScope.description}</UIDescriptionsItem>
+                              )}
+                              <UIDescriptionsItem label="Path">
+                                <code style={{ fontSize: 12 }}>{currentScope.path}</code>
+                              </UIDescriptionsItem>
+                              <UIDescriptionsItem label="Type">
+                                <UITag>{currentScope.type}</UITag>
+                              </UIDescriptionsItem>
+                            </UIDescriptions>
+                          ),
+                        },
+                      ]}
+                    />
+                  )}
+                  <ReleaseStepper selectedScope={selectedScope} selectedScopePath={currentScope?.path} />
+                </>
               )}
-              <ReleaseStepper selectedScope={selectedScope} selectedScopePath={currentScope?.path} />
-            </>
+            </UISpace>
           ),
         },
         {
