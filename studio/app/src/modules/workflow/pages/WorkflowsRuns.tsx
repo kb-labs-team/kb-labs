@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   UIButton, UISelect, UIIcon } from '@kb-labs/studio-ui-kit';
-import { useData, useMutateData } from '@kb-labs/studio-hooks';
+import { useData, useMutateData, useLocale } from '@kb-labs/studio-hooks';
 import type { WorkflowRun, WorkflowInfo } from '@kb-labs/workflow-contracts';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
 import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
@@ -20,14 +20,14 @@ import { useProjectContext } from '@/providers/project-context-provider';
 
 type ViewMode = 'triage' | 'board' | 'table';
 
-const VIEWS = {
-  triage: { label: 'Triage' },
-  board:  { label: 'Board' },
-  table:  { label: 'Table' },
-};
-
 export default function WorkflowsRuns() {
+  const { t } = useLocale();
   const navigate = useNavigate();
+  const views = {
+    triage: { label: t('workflow.views.triage', undefined, 'Triage') },
+    board:  { label: t('workflow.views.board', undefined, 'Board') },
+    table:  { label: t('workflow.views.table', undefined, 'Table') },
+  };
   const [viewMode, setViewMode] = useState<ViewMode>('triage');
   const [filters, setFilters] = useState<{ limit: number; status?: string }>({ limit: 50 });
   const [runModalOpen, setRunModalOpen] = useState(false);
@@ -53,18 +53,18 @@ export default function WorkflowsRuns() {
   return (
     <UIPage>
       <UIPageHeader
-        title="Workflow Runs"
-        description={hasProjects ? 'Workflow executions for the selected project' : 'Register a project to view workflow executions'}
+        title={t('workflow.runs.title', undefined, 'Workflow Runs')}
+        description={hasProjects ? t('workflow.runs.description', undefined, 'Workflow executions for the selected project') : t('workflow.runs.descriptionEmpty', undefined, 'Register a project to view workflow executions')}
         breadcrumbs={[
-          { title: 'Home', href: '/' },
-          { title: 'Workflows', href: '/p/workflows/runs' },
-          { title: 'Runs' },
+          { title: t('workflow.breadcrumbs.home', undefined, 'Home'), href: '/' },
+          { title: t('workflow.breadcrumbs.workflows', undefined, 'Workflows'), href: '/p/workflows/runs' },
+          { title: t('workflow.breadcrumbs.runs', undefined, 'Runs') },
         ]}
         actions={
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <ViewModeSelector views={VIEWS} current={viewMode} onChange={setViewMode} />
+            <ViewModeSelector views={views} current={viewMode} onChange={setViewMode} />
             <UIButton
-              aria-label="Refresh workflow runs"
+              aria-label={t('workflow.actions.refreshRuns', undefined, 'Refresh workflow runs')}
               icon={<UIIcon name="ReloadOutlined" spin={isLoading} />}
               onClick={() => refetch()}
             />
@@ -73,7 +73,7 @@ export default function WorkflowsRuns() {
               icon={<UIIcon name="PlayCircleOutlined" />}
               onClick={() => setRunModalOpen(true)}
             >
-              Run Workflow
+              {t('workflow.actions.runWorkflow', undefined, 'Run Workflow')}
             </UIButton>
           </div>
         }
@@ -83,17 +83,17 @@ export default function WorkflowsRuns() {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 'var(--spacing-section)' }}>
         <UISelect
           style={{ flex: '1 1 140px', maxWidth: 220 }}
-          placeholder="All statuses"
+          placeholder={t('workflow.status.allStatuses', undefined, 'All statuses')}
           allowClear
           value={filters.status}
           onChange={(status) => setFilters({ ...filters, status: status as string | undefined })}
           options={[
-            { label: 'Running', value: 'running' },
-            { label: 'Success', value: 'success' },
-            { label: 'Failed', value: 'failed' },
-            { label: 'Dead Letter', value: 'dlq' },
-            { label: 'Cancelled', value: 'cancelled' },
-            { label: 'Queued', value: 'queued' },
+            { label: t('workflow.status.running', undefined, 'Running'), value: 'running' },
+            { label: t('workflow.status.success', undefined, 'Success'), value: 'success' },
+            { label: t('workflow.status.failed', undefined, 'Failed'), value: 'failed' },
+            { label: t('workflow.status.dlq', undefined, 'Dead Letter'), value: 'dlq' },
+            { label: t('workflow.status.cancelled', undefined, 'Cancelled'), value: 'cancelled' },
+            { label: t('workflow.status.queued', undefined, 'Queued'), value: 'queued' },
           ]}
         />
         <UISelect

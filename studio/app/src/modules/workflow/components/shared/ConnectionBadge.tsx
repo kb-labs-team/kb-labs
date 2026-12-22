@@ -1,4 +1,4 @@
-import type { SSEConnectionStatus } from '@kb-labs/studio-hooks'
+import { useLocale, type SSEConnectionStatus } from '@kb-labs/studio-hooks'
 
 interface ConnectionBadgeProps {
   status: SSEConnectionStatus;
@@ -24,10 +24,15 @@ const CONTAINER: React.CSSProperties = {
 }
 
 export function ConnectionBadge({ status, lastEventAt }: ConnectionBadgeProps) {
+  const { t } = useLocale()
   if (status === 'closed') {return null}
 
   const tooltip = lastEventAt
-    ? `Last update: ${Math.round((Date.now() - lastEventAt.getTime()) / 1000)}s ago`
+    ? t(
+        'workflow.connection.lastUpdate',
+        { seconds: Math.round((Date.now() - lastEventAt.getTime()) / 1000) },
+        `Last update: ${Math.round((Date.now() - lastEventAt.getTime()) / 1000)}s ago`,
+      )
     : undefined
 
   if (status === 'live') {
@@ -41,7 +46,7 @@ export function ConnectionBadge({ status, lastEventAt }: ConnectionBadgeProps) {
             animation: 'kb-sse-pulse 2s ease-in-out infinite',
           }}
         />
-        Live
+        {t('workflow.connection.live', undefined, 'Live')}
         <style>{`
           @keyframes kb-sse-pulse {
             0%   { box-shadow: 0 0 0 0 rgba(63,185,80,0.5); }
@@ -55,18 +60,18 @@ export function ConnectionBadge({ status, lastEventAt }: ConnectionBadgeProps) {
 
   if (status === 'reconnecting') {
     return (
-      <span style={{ ...CONTAINER, color: 'var(--warning-text)' }} title="Reconnecting to event stream…">
+      <span style={{ ...CONTAINER, color: 'var(--warning-text)' }} title={t('workflow.connection.reconnectingTitle', undefined, 'Reconnecting to event stream…')}>
         <span style={{ ...DOT_STYLE, background: 'var(--warning-text)', opacity: 0.9 }} />
-        Reconnecting…
+        {t('workflow.connection.reconnectingEllipsis', undefined, 'Reconnecting…')}
       </span>
     )
   }
 
   // connecting
   return (
-    <span style={{ ...CONTAINER, color: 'var(--text-tertiary)' }} title="Connecting to event stream…">
+    <span style={{ ...CONTAINER, color: 'var(--text-tertiary)' }} title={t('workflow.connection.connectingTitle', undefined, 'Connecting to event stream…')}>
       <span style={{ ...DOT_STYLE, background: 'var(--text-tertiary)' }} />
-      Connecting…
+      {t('workflow.connection.connectingEllipsis', undefined, 'Connecting…')}
     </span>
   )
 }

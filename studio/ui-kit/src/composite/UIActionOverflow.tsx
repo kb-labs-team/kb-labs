@@ -11,6 +11,7 @@ import { UIButton } from '../core/UIButton';
 import { UIIcon } from '../core/UIIcon';
 import { UIDropdown } from '../navigation/UIDropdown';
 import { useUiKitMediaQuery } from '../internal/use-media-query';
+import { useUIKitLocale } from '../i18n/locale-context';
 
 export interface UIActionOverflowItem {
   key: string;
@@ -38,9 +39,10 @@ export function UIActionOverflow({
   primary,
   items,
   collapseBelow = 'md',
-  menuLabel = 'More actions',
+  menuLabel,
   className,
 }: UIActionOverflowProps) {
+  const { messages } = useUIKitLocale();
   const query = `(max-width: ${breakpoints[collapseBelow] - 1}px)`;
   const isCollapsed = useUiKitMediaQuery(query, false);
 
@@ -66,7 +68,7 @@ export function UIActionOverflow({
         >
           <UIButton
             variant="default"
-            aria-label={menuLabel}
+            aria-label={menuLabel ?? messages.actionOverflow.more}
             icon={<UIIcon name="MoreOutlined" />}
           />
         </UIDropdown>

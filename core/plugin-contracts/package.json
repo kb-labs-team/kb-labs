@@ -23,6 +23,11 @@
       "import": "./dist/studio-navigation.js",
       "require": "./dist/studio-navigation.cjs"
     },
+    "./i18n": {
+      "types": "./dist/i18n.d.ts",
+      "import": "./dist/i18n.js",
+      "require": "./dist/i18n.cjs"
+    },
     "./node-engine-policy": {
       "types": "./src/node-engine-policy.d.mts",
       "import": "./src/node-engine-policy.mjs",

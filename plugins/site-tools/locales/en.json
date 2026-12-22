@@ -1,0 +1,10 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "en",
+  "manifest": {
+    "display": {
+      "name": "Site Tools",
+      "description": "Developer tools for the KB Labs marketing site"
+    }
+  }
+}

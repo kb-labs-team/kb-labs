@@ -1,0 +1,38 @@
+{
+  "common": {
+    "retry": "Повторить",
+    "copied": "Скопировано",
+    "copyDiagnostics": "Копировать диагностику",
+    "cancel": "Отмена",
+    "confirm": "Подтвердить",
+    "clear": "Очистить",
+    "save": "Сохранить",
+    "reset": "Сбросить",
+    "close": "Закрыть",
+    "loading": "Загрузка…",
+    "back": "Назад",
+    "search": "Поиск",
+    "unknown": "Неизвестно",
+    "delete": "Удалить",
+    "details": "Подробнее",
+    "hideDetails": "Скрыть подробности",
+    "all": "Все",
+    "emptyStateAria": "Состояние: {kind}"
+  },
+  "error": {
+    "code": "Код",
+    "correlationId": "Correlation ID",
+    "unexpectedMessage": "Операция завершилась неожиданной ошибкой.",
+    "unexpectedHint": "Скопируйте диагностику и обратитесь в поддержку.",
+    "routeTitle": "Studio не удалось открыть эту страницу",
+    "goToDashboard": "Перейти на дашборд",
+    "widgetFailed": "Ошибка виджета",
+    "forbiddenTitle": "403 — Доступ запрещён",
+    "forbiddenMessage": "У вас нет прав для просмотра этой страницы."
+  },
+  "plugin": {
+    "unavailable": "Плагин недоступен",
+    "failed": "Ошибка плагина",
+    "retryPanel": "Повторить загрузку панели"
+  }
+}

@@ -21,7 +21,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsup --config tsup.config.ts",
+    "build": "tsup --config tsup.config.ts && node -e \"const fs=require('node:fs');fs.rmSync('dist/locales',{recursive:true,force:true});fs.cpSync('locales','dist/locales',{recursive:true});\"",
     "clean": "rimraf dist",
     "dev": "tsup --watch",
     "lint": "eslint src --ext .ts",

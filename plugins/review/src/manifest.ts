@@ -46,6 +46,10 @@ export const manifest: ManifestV3 = {
     tags: ['code-review', 'linting', 'ai', 'quality'],
   },
 
+  i18n: {
+    locales: ['en', 'ru'],
+  },
+
   // Configuration section in kb.config.json
   configSection: 'review',
 

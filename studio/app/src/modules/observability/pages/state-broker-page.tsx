@@ -1,3 +1,4 @@
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   formatBytes,
   formatDuration,
@@ -17,6 +18,7 @@ import { AnalyticsSummaryStrip } from '../components/analytics-summary-strip';
  * State Broker Observability Page
  */
 export function StateBrokerPage() {
+  const { t } = useLocale();
   const sources = useDataSources();
   const { data, isLoading, error, isError } = useStateBrokerStats(sources.observability);
 
@@ -24,12 +26,20 @@ export function StateBrokerPage() {
     return (
       <UIPage>
         <UIPageHeader
-          title="State Broker"
-          description="In-memory cache statistics"
+          title={t('observability.stateBroker.title', undefined, 'State Broker')}
+          description={t('observability.stateBroker.description', undefined, 'In-memory cache statistics')}
         />
         <UIAlert
-          message="Failed to load State Broker stats"
-          description={error instanceof Error ? error.message : 'Unknown error. Make sure the host StateBroker service is running.'}
+          message={t('observability.stateBroker.loadErrorTitle', undefined, 'Failed to load State Broker stats')}
+          description={
+            error instanceof Error
+              ? error.message
+              : t(
+                  'observability.stateBroker.loadErrorFallback',
+                  undefined,
+                  'Unknown error. Make sure the host StateBroker service is running.',
+                )
+          }
           variant="error"
           showIcon
         />
@@ -41,8 +51,8 @@ export function StateBrokerPage() {
     return (
       <UIPage>
         <UIPageHeader
-          title="State Broker"
-          description="In-memory cache statistics"
+          title={t('observability.stateBroker.title', undefined, 'State Broker')}
+          description={t('observability.stateBroker.description', undefined, 'In-memory cache statistics')}
         />
         <UISkeleton active lines={7} />
       </UIPage>
@@ -56,30 +66,38 @@ export function StateBrokerPage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="State Broker"
-        description="In-memory cache statistics"
+        title={t('observability.stateBroker.title', undefined, 'State Broker')}
+        description={t('observability.stateBroker.description', undefined, 'In-memory cache statistics')}
       />
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <AnalyticsSummaryStrip
           metrics={[
             {
-              label: 'Hit rate',
+              label: t('observability.stateBroker.hitRate', undefined, 'Hit rate'),
               value: `${hitRatePercent}%`,
               valueColor: hitRatePercent >= 70 ? 'var(--success-text)' : hitRatePercent >= 50 ? undefined : 'var(--error-text)',
             },
-            { label: 'Entries', value: data.totalEntries ?? 0 },
-            { label: 'Size', value: formatBytes(data.totalSize ?? 0) },
-            { label: 'Evictions', value: data.evictions ?? 0, valueColor: (data.evictions ?? 0) > 0 ? 'var(--warning-text)' : undefined },
-            { label: 'Uptime', value: formatDuration(data.uptime ?? 0) },
+            { label: t('observability.stateBroker.entries', undefined, 'Entries'), value: data.totalEntries ?? 0 },
+            { label: t('observability.stateBroker.size', undefined, 'Size'), value: formatBytes(data.totalSize ?? 0) },
+            {
+              label: t('observability.stateBroker.evictions', undefined, 'Evictions'),
+              value: data.evictions ?? 0,
+              valueColor: (data.evictions ?? 0) > 0 ? 'var(--warning-text)' : undefined,
+            },
+            { label: t('observability.stateBroker.uptime', undefined, 'Uptime'), value: formatDuration(data.uptime ?? 0) },
           ]}
         />
 
         <UICard
-          title="Namespaces"
+          title={t('observability.stateBroker.namespaces', undefined, 'Namespaces')}
           extra={
             <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-              {namespaceCount} {namespaceCount === 1 ? 'namespace' : 'namespaces'}
+              {t(
+                'observability.stateBroker.namespaceCount',
+                { count: namespaceCount },
+                '{count, plural, one {# namespace} other {# namespaces}}',
+              )}
             </span>
           }
           styles={{ body: { padding: 0 } }}
@@ -92,7 +110,7 @@ export function StateBrokerPage() {
             }))}
             columns={[
               {
-                title: 'Namespace',
+                title: t('observability.stateBroker.colNamespace', undefined, 'Namespace'),
                 dataIndex: 'name',
                 key: 'name',
                 render: (name: string) => (
@@ -100,7 +118,7 @@ export function StateBrokerPage() {
                 ),
               },
               {
-                title: 'Entries',
+                title: t('observability.stateBroker.colEntries', undefined, 'Entries'),
                 dataIndex: 'entries',
                 key: 'entries',
                 align: 'right' as const,
@@ -109,7 +127,7 @@ export function StateBrokerPage() {
                 ),
               },
               {
-                title: 'Hits',
+                title: t('observability.stateBroker.colHits', undefined, 'Hits'),
                 dataIndex: 'hits',
                 key: 'hits',
                 align: 'right' as const,
@@ -120,7 +138,7 @@ export function StateBrokerPage() {
                 ),
               },
               {
-                title: 'Misses',
+                title: t('observability.stateBroker.colMisses', undefined, 'Misses'),
                 dataIndex: 'misses',
                 key: 'misses',
                 align: 'right' as const,
@@ -131,7 +149,7 @@ export function StateBrokerPage() {
                 ),
               },
               {
-                title: 'Hit rate',
+                title: t('observability.stateBroker.colHitRate', undefined, 'Hit rate'),
                 key: 'hitRate',
                 align: 'right' as const,
                 render: (_: unknown, record: { hits?: number; misses?: number }) => {
@@ -144,7 +162,7 @@ export function StateBrokerPage() {
                 },
               },
               {
-                title: 'Size',
+                title: t('observability.stateBroker.colSize', undefined, 'Size'),
                 dataIndex: 'size',
                 key: 'size',
                 align: 'right' as const,
@@ -163,9 +181,17 @@ export function StateBrokerPage() {
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{ns.name}</div>
                   <div style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-                    {(ns.entries ?? 0).toLocaleString()} entries
+                    {t(
+                      'observability.stateBroker.mobileEntries',
+                      { count: (ns.entries ?? 0).toLocaleString() },
+                      '{count} entries',
+                    )}
                     {typeof ns.hits === 'number' && typeof ns.misses === 'number'
-                      ? ` · ${ns.hits.toLocaleString()} hits · ${ns.misses.toLocaleString()} misses`
+                      ? t(
+                          'observability.stateBroker.mobileHitsMisses',
+                          { hits: ns.hits.toLocaleString(), misses: ns.misses.toLocaleString() },
+                          ' · {hits} hits · {misses} misses',
+                        )
                       : ''}
                   </div>
                 </div>

@@ -7,10 +7,12 @@ import { MarketplaceBackLink } from '../components/marketplace-detail-helpers';
 import { useAuth } from '@/auth/auth-provider';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { canManagePackage } from '../model/marketplace-access';
 import styles from './direct-install-page.module.css';
 
 export function DirectInstallPage() {
+  const { t } = useLocale();
   const canInstall = canManagePackage(useAuth(), 'plugin');
   const { projects: projectsSource } = useDataSources();
   const { projectId } = useProjectContext();
@@ -23,15 +25,15 @@ export function DirectInstallPage() {
   return (
     <UIPage width="narrow">
       <UIPageHeader
-        title="Install a plugin"
-        description="Add a plugin directly by package specification."
+        title={t('plugins.directInstall.title', undefined, 'Install a plugin')}
+        description={t('plugins.directInstall.description', undefined, 'Add a plugin directly by package specification.')}
       />
       <MarketplaceBackLink />
 
       <div className={styles.formWrap}>
         {projectId ? (
           <div className={styles.targetRow}>
-            <span className={styles.targetLabel}>Target project</span>
+            <span className={styles.targetLabel}>{t('plugins.directInstall.targetProject', undefined, 'Target project')}</span>
             <span className={styles.targetValue}>
               <span>{activeProject?.name ?? projectId}</span>
               {activeProject && <span className={styles.targetId}>{activeProject.id}</span>}
@@ -41,7 +43,7 @@ export function DirectInstallPage() {
           <UIAlert
             variant="warning"
             showIcon
-            message="Select a project before installing a plugin."
+            message={t('plugins.directInstall.selectProjectWarning', undefined, 'Select a project before installing a plugin.')}
           />
         )}
 
@@ -56,7 +58,7 @@ export function DirectInstallPage() {
           }}
         >
           <label htmlFor="plugin-spec" className={styles.label}>
-            Package specification
+            {t('plugins.directInstall.packageSpecLabel', undefined, 'Package specification')}
           </label>
           <div className={styles.inputRow}>
             <div className={styles.inputWrap}>
@@ -73,18 +75,18 @@ export function DirectInstallPage() {
               htmlType="submit"
               disabled={!spec.trim() || !canInstall || !projectId}
             >
-              Review install
+              {t('plugins.directInstall.reviewInstall', undefined, 'Review install')}
             </UIButton>
           </div>
           <p className={styles.hint}>
-            Examples: <code>@kb-labs/commit</code> or <code>@kb-labs/commit@2.1.0</code>
+            {t('plugins.directInstall.examples', undefined, 'Examples:')} <code>@kb-labs/commit</code> {t('plugins.directInstall.or', undefined, 'or')} <code>@kb-labs/commit@2.1.0</code>
           </p>
         </form>
 
         <div className={styles.footer}>
-          Prefer browsing first?{' '}
+          {t('plugins.directInstall.preferBrowsing', undefined, 'Prefer browsing first?')}{' '}
           <Link to="/marketplace?tab=discover" className={styles.footerLink}>
-            Browse Marketplace
+            {t('plugins.directInstall.browseMarketplace', undefined, 'Browse Marketplace')}
           </Link>
         </div>
       </div>

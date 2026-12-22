@@ -1,11 +1,13 @@
 import * as React from 'react';
 import { UIButton, UIConfirmModal, UIIcon, UIMessage, UIUpload } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 import type { UploadProps } from 'antd/es/upload';
 import { useSettings } from '@/providers/settings-provider';
 import { useStudioTheme } from '@/hooks/use-studio-theme';
 import styles from '../pages/settings.module.css';
 
 export function DataPrivacySettings() {
+  const { t } = useLocale();
   const { exportSettings, importSettings, resetSettings } = useSettings();
   const { setTheme } = useStudioTheme();
   const [confirmClearOpen, setConfirmClearOpen] = React.useState(false);
@@ -13,9 +15,11 @@ export function DataPrivacySettings() {
   const handleExport = () => {
     try {
       exportSettings();
-      UIMessage.success('Settings exported');
+      UIMessage.success(t('settings.privacy.exportSuccess', undefined, 'Settings exported'));
     } catch (error) {
-      UIMessage.error(`Failed to export settings: ${error instanceof Error ? error.message : String(error)}`);
+      UIMessage.error(
+        t('settings.privacy.exportError', { error: error instanceof Error ? error.message : String(error) }),
+      );
     }
   };
 
@@ -24,12 +28,14 @@ export function DataPrivacySettings() {
     reader.onload = (event) => {
       try {
         importSettings(String(event.target?.result ?? ''));
-        UIMessage.success('Settings imported');
+        UIMessage.success(t('settings.privacy.importSuccess', undefined, 'Settings imported'));
       } catch (error) {
-        UIMessage.error(`Failed to import settings: ${error instanceof Error ? error.message : String(error)}`);
+        UIMessage.error(
+          t('settings.privacy.importError', { error: error instanceof Error ? error.message : String(error) }),
+        );
       }
     };
-    reader.onerror = () => UIMessage.error('Failed to read settings file');
+    reader.onerror = () => UIMessage.error(t('settings.privacy.readError', undefined, 'Failed to read settings file'));
     reader.readAsText(file);
     return false;
   };
@@ -44,51 +50,57 @@ export function DataPrivacySettings() {
         }
       }
       setConfirmClearOpen(false);
-      UIMessage.success('Local preferences cleared');
+      UIMessage.success(t('settings.privacy.clearSuccess', undefined, 'Local preferences cleared'));
     } catch (error) {
-      UIMessage.error(`Failed to clear data: ${error instanceof Error ? error.message : String(error)}`);
+      UIMessage.error(
+        t('settings.privacy.clearError', { error: error instanceof Error ? error.message : String(error) }),
+      );
     }
   };
 
   return (
     <>
       <section className={styles.section}>
-        <h2>Backup & transfer</h2>
+        <h2>{t('settings.privacy.backupHeading', undefined, 'Backup & transfer')}</h2>
         <div className={styles.row}>
           <div>
-            <h3>Export settings</h3>
-            <p>Download your current preferences as a JSON backup.</p>
+            <h3>{t('settings.privacy.exportTitle', undefined, 'Export settings')}</h3>
+            <p>{t('settings.privacy.exportDescription', undefined, 'Download your current preferences as a JSON backup.')}</p>
           </div>
-          <UIButton icon={<UIIcon name="DownloadOutlined" />} onClick={handleExport}>Export settings</UIButton>
+          <UIButton icon={<UIIcon name="DownloadOutlined" />} onClick={handleExport}>
+            {t('settings.privacy.exportAction', undefined, 'Export settings')}
+          </UIButton>
         </div>
         <div className={styles.row}>
           <div>
-            <h3>Import settings</h3>
-            <p>Restore preferences from a JSON file. This overwrites your current settings.</p>
+            <h3>{t('settings.privacy.importTitle', undefined, 'Import settings')}</h3>
+            <p>{t('settings.privacy.importDescription', undefined, 'Restore preferences from a JSON file. This overwrites your current settings.')}</p>
           </div>
           <UIUpload accept=".json" showUploadList={false} beforeUpload={handleImport}>
-            <UIButton icon={<UIIcon name="UploadOutlined" />}>Import settings</UIButton>
+            <UIButton icon={<UIIcon name="UploadOutlined" />}>
+              {t('settings.privacy.importAction', undefined, 'Import settings')}
+            </UIButton>
           </UIUpload>
         </div>
       </section>
       <section className={styles.section}>
-        <h2>Local data</h2>
+        <h2>{t('settings.privacy.localDataHeading', undefined, 'Local data')}</h2>
         <div className={styles.row}>
           <div>
-            <h3>Clear local data</h3>
-            <p>Remove locally stored preferences and reset Studio defaults. This cannot be undone.</p>
+            <h3>{t('settings.privacy.clearTitle', undefined, 'Clear local data')}</h3>
+            <p>{t('settings.privacy.clearDescription', undefined, 'Remove locally stored preferences and reset Studio defaults. This cannot be undone.')}</p>
           </div>
           <UIButton danger icon={<UIIcon name="DeleteOutlined" />} onClick={() => setConfirmClearOpen(true)}>
-            Clear local data
+            {t('settings.privacy.clearAction', undefined, 'Clear local data')}
           </UIButton>
         </div>
       </section>
       <UIConfirmModal
         open={confirmClearOpen}
-        title="Clear all local data?"
-        description="This will reset all preferences and theme settings to defaults. This cannot be undone."
-        confirmLabel="Clear"
-        cancelLabel="Cancel"
+        title={t('settings.privacy.confirmTitle', undefined, 'Clear all local data?')}
+        description={t('settings.privacy.confirmDescription', undefined, 'This will reset all preferences, language, and theme settings to defaults. This cannot be undone.')}
+        confirmLabel={t('settings.privacy.confirmAction', undefined, 'Clear')}
+        cancelLabel={t('common.cancel', undefined, 'Cancel')}
         danger
         onCancel={() => setConfirmClearOpen(false)}
         onConfirm={handleClearData}

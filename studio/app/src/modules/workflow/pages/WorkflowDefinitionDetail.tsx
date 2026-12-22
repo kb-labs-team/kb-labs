@@ -4,7 +4,7 @@
  */
 
 import * as React from 'react';
-import { useMutateData, useData, useShellBack } from '@kb-labs/studio-hooks';
+import { useMutateData, useData, useShellBack, useLocale } from '@kb-labs/studio-hooks';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   UISkeleton, UISpace, UITypographyText, UITable, UIButton, UIIcon, UIEmptyState, UIStatusMark,
@@ -28,6 +28,21 @@ const STATUS_TONES: Record<string, UIStatusMarkTone> = {
   waiting_approval: 'warning',
 };
 
+const STATUS_LABEL_KEYS: Record<string, string> = {
+  queued: 'workflow.status.queued',
+  running: 'workflow.status.running',
+  success: 'workflow.status.success',
+  failed: 'workflow.status.failed',
+  cancelled: 'workflow.status.cancelled',
+  skipped: 'workflow.status.skipped',
+  waiting_approval: 'workflow.status.waitingApproval',
+  waiting_child: 'workflow.status.waitingChild',
+  interrupted: 'workflow.status.interrupted',
+  active: 'workflow.status.active',
+  inactive: 'workflow.status.inactive',
+  pending: 'workflow.status.pending',
+};
+
 function formatStatusLabel(status: string): string {
   return status
     .split('_')
@@ -44,12 +59,13 @@ function formatDuration(ms?: number) {
 }
 
 function CancelRunButton({ projectId, runId, onSuccess }: { projectId: string; runId: string; onSuccess: () => void }) {
+  const { t } = useLocale();
   const cancel = useMutateData<void, void>(projectWorkflowEndpoint(projectId, `runs/${encodeURIComponent(runId)}/cancel`));
   const cancelAction = useAsyncAction(
     async () => { await cancel.mutateAsync(); },
     {
-      successMessage: 'Run cancelled',
-      fallbackError: 'Failed to cancel run',
+      successMessage: t('workflow.definitions.detail.runCancelled', undefined, 'Run cancelled'),
+      fallbackError: t('workflow.definitions.detail.cancelFailed', undefined, 'Failed to cancel run'),
       onSuccess,
     },
   );
@@ -65,13 +81,19 @@ function CancelRunButton({ projectId, runId, onSuccess }: { projectId: string; r
         void cancelAction.run();
       }}
     >
-      Cancel
+      {t('workflow.actions.cancel', undefined, 'Cancel')}
     </UIButton>
   );
 }
 
 export default function WorkflowDefinitionDetail() {
-  useShellBack({ to: '/p/workflows/definitions', label: 'Back to Definitions' });
+  const { t } = useLocale();
+  useShellBack({ to: '/p/workflows/definitions', label: t('workflow.actions.backToDefinitions', undefined, 'Back to Definitions') });
+  const translateStatus = (status: string) => {
+    const key = STATUS_LABEL_KEYS[status];
+    const fallback = formatStatusLabel(status);
+    return key ? t(key, undefined, fallback) : fallback;
+  };
   const { workflowId: encodedId } = useParams<{ workflowId: string }>();
   const navigate = useNavigate();
   const [messageApi, contextHolder] = useUIMessage();
@@ -99,7 +121,7 @@ export default function WorkflowDefinitionDetail() {
 
   const runsColumns = [
     {
-      title: 'Run ID',
+      title: t('workflow.definitions.columns.runId', undefined, 'Run ID'),
       dataIndex: 'id',
       key: 'id',
       width: 200,
@@ -119,16 +141,16 @@ export default function WorkflowDefinitionDetail() {
       ),
     },
     {
-      title: 'Status',
+      title: t('workflow.definitions.columns.status', undefined, 'Status'),
       dataIndex: 'status',
       key: 'status',
       width: 140,
       render: (status: string) => (
-        <UIStatusMark tone={STATUS_TONES[status] ?? 'default'} label={formatStatusLabel(status)} />
+        <UIStatusMark tone={STATUS_TONES[status] ?? 'default'} label={translateStatus(status)} />
       ),
     },
     {
-      title: 'Triggered By',
+      title: t('workflow.definitions.columns.triggeredBy', undefined, 'Triggered By'),
       dataIndex: 'trigger',
       key: 'user',
       width: 160,
@@ -137,7 +159,7 @@ export default function WorkflowDefinitionDetail() {
       ),
     },
     {
-      title: 'Started At',
+      title: t('workflow.definitions.columns.startedAt', undefined, 'Started At'),
       dataIndex: 'startedAt',
       key: 'startedAt',
       width: 160,
@@ -148,7 +170,7 @@ export default function WorkflowDefinitionDetail() {
       ),
     },
     {
-      title: 'Duration',
+      title: t('workflow.definitions.columns.duration', undefined, 'Duration'),
       dataIndex: 'durationMs',
       key: 'durationMs',
       width: 100,
@@ -157,7 +179,7 @@ export default function WorkflowDefinitionDetail() {
       ),
     },
     {
-      title: 'Actions',
+      title: t('workflow.definitions.columns.actions', undefined, 'Actions'),
       key: 'actions',
       width: 100,
       fixed: 'right' as const,
@@ -181,9 +203,9 @@ export default function WorkflowDefinitionDetail() {
     return (
       <UIPage>
         <UIEmptyState
-          description={`Workflow "${workflowId}" not found`}
+          description={t('workflow.definitions.detail.notFound', { workflowId }, `Workflow "${workflowId}" not found`)}
           action={
-            <UIButton onClick={() => navigate('/p/workflows/definitions')}>Back to Definitions</UIButton>
+            <UIButton onClick={() => navigate('/p/workflows/definitions')}>{t('workflow.actions.backToDefinitions', undefined, 'Back to Definitions')}</UIButton>
           }
         />
       </UIPage>
@@ -197,9 +219,9 @@ export default function WorkflowDefinitionDetail() {
         title={workflowDef.name}
         description={workflowDef.description?.trim() === workflowDef.name.trim() ? undefined : workflowDef.description}
         breadcrumbs={[
-          { title: 'Home', href: '/' },
-          { title: 'Workflows', href: '/p/workflows/runs' },
-          { title: 'Definitions', href: '/p/workflows/definitions' },
+          { title: t('workflow.breadcrumbs.home', undefined, 'Home'), href: '/' },
+          { title: t('workflow.breadcrumbs.workflows', undefined, 'Workflows'), href: '/p/workflows/runs' },
+          { title: t('workflow.breadcrumbs.definitions', undefined, 'Definitions'), href: '/p/workflows/definitions' },
           { title: workflowDef.name },
         ]}
         actions={
@@ -209,7 +231,7 @@ export default function WorkflowDefinitionDetail() {
             icon={<UIIcon name="PlayCircleOutlined" />}
             onClick={() => setRunModalOpen(true)}
           >
-            Run
+            {t('workflow.actions.run', undefined, 'Run')}
           </UIButton>
           </div>
         }
@@ -219,11 +241,11 @@ export default function WorkflowDefinitionDetail() {
         {workflowDef.status && (
           <UIStatusMark
             tone={workflowDef.status === 'active' ? 'success' : workflowDef.status === 'inactive' ? 'default' : 'warning'}
-            label={formatStatusLabel(String(workflowDef.status))}
+            label={translateStatus(String(workflowDef.status))}
           />
         )}
         <UITypographyText code copyable className="typo-caption text-tertiary" title={workflowDef.id}>{workflowDef.id}</UITypographyText>
-        <UITypographyText className="typo-caption text-secondary">{workflowDef.source === 'manifest' || workflowDef.source === 'plugin' ? 'Plugin' : 'Standalone'}</UITypographyText>
+        <UITypographyText className="typo-caption text-secondary">{workflowDef.source === 'manifest' || workflowDef.source === 'plugin' ? t('workflow.source.plugin', undefined, 'Plugin') : t('workflow.source.standalone', undefined, 'Standalone')}</UITypographyText>
         {workflowDef.pluginId && (
           <UITypographyText className="typo-caption text-tertiary">{workflowDef.pluginId}</UITypographyText>
         )}
@@ -241,22 +263,30 @@ export default function WorkflowDefinitionDetail() {
       </div>
 
       <section aria-labelledby="workflow-inputs-heading" className={styles.definitionInputs}>
-        <UITypographyText id="workflow-inputs-heading" className="typo-card-title" style={{ display: 'block', marginBottom: 8 }}>Inputs</UITypographyText>
+        <UITypographyText id="workflow-inputs-heading" className="typo-card-title" style={{ display: 'block', marginBottom: 8 }}>{t('workflow.definitions.detail.inputs', undefined, 'Inputs')}</UITypographyText>
         {Object.entries(workflowDef.inputs ?? {}).length === 0
-          ? <UITypographyText className="typo-caption text-secondary">No declared inputs</UITypographyText>
+          ? <UITypographyText className="typo-caption text-secondary">{t('workflow.definitions.detail.noDeclaredInputs', undefined, 'No declared inputs')}</UITypographyText>
           : Object.entries(workflowDef.inputs ?? {}).map(([name, input]) => (
             <div className={styles.inputRow} key={name}>
               <div>
                 <UITypographyText className="typo-body" strong>{name}</UITypographyText>
-                <UITypographyText className="typo-caption text-tertiary" style={{ marginLeft: 8 }}>{input.type}{input.required ? ' · required' : ''}</UITypographyText>
+                <UITypographyText className="typo-caption text-tertiary" style={{ marginLeft: 8 }}>{input.type}{input.required ? t('workflow.definitions.detail.requiredSuffix', undefined, ' · required') : ''}</UITypographyText>
               </div>
-              <UITypographyText className="typo-caption text-secondary">{input.description ?? (input.default === undefined ? '—' : `Default: ${typeof input.default === 'string' ? input.default : JSON.stringify(input.default)}`)}</UITypographyText>
+              <UITypographyText className="typo-caption text-secondary">
+                {input.description ?? (input.default === undefined
+                  ? '—'
+                  : t(
+                      'workflow.definitions.detail.defaultValue',
+                      { value: typeof input.default === 'string' ? input.default : JSON.stringify(input.default) },
+                      `Default: ${typeof input.default === 'string' ? input.default : JSON.stringify(input.default)}`,
+                    ))}
+              </UITypographyText>
             </div>
           ))}
       </section>
 
       <section>
-        <UITypographyText className="typo-card-title" style={{ display: 'block', marginBottom: 8 }}>Recent Runs</UITypographyText>
+        <UITypographyText className="typo-card-title" style={{ display: 'block', marginBottom: 8 }}>{t('workflow.definitions.detail.recentRuns', undefined, 'Recent Runs')}</UITypographyText>
         <UITable
           dataSource={runsData?.runs ?? []}
           columns={runsColumns}

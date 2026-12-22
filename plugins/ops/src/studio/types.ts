@@ -160,56 +160,85 @@ export function formatBytes(bytes: number | undefined): string {
   return `${bytes} B`;
 }
 
-export function formatRelativeTime(iso: string | null | undefined): string {
+export type OpsTranslateFn = (
+  key: string,
+  params?: Record<string, string | number>,
+  fallback?: string,
+) => string;
+
+export function formatRelativeTime(iso: string | null | undefined, t?: OpsTranslateFn): string {
   if (!iso) { return '—'; }
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) { return '—'; }
   const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
-  if (diffSec < 60) { return 'just now'; }
+  if (diffSec < 60) { return t ? t('time.justNow', undefined, 'just now') : 'just now'; }
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) { return `${diffMin}m ago`; }
+  if (diffMin < 60) { return t ? t('time.minutesAgo', { count: diffMin }, `${diffMin}m ago`) : `${diffMin}m ago`; }
   const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) { return `${diffHours}h ago`; }
+  if (diffHours < 24) { return t ? t('time.hoursAgo', { count: diffHours }, `${diffHours}h ago`) : `${diffHours}h ago`; }
   const diffDays = Math.floor(diffHours / 24);
-  return `${diffDays}d ago`;
+  return t ? t('time.daysAgo', { count: diffDays }, `${diffDays}d ago`) : `${diffDays}d ago`;
 }
 
-const SHORT_DATE_TIME_FORMAT = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-});
+const SHORT_DATE_TIME_FORMATS = new Map<string, Intl.DateTimeFormat>();
+const SHORT_DATE_FORMATS = new Map<string, Intl.DateTimeFormat>();
 
-const SHORT_DATE_FORMAT = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-});
+function getShortDateTimeFormat(locale?: string): Intl.DateTimeFormat {
+  const tag = locale === 'ru' ? 'ru-RU' : 'en-US';
+  let fmt = SHORT_DATE_TIME_FORMATS.get(tag);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(tag, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    SHORT_DATE_TIME_FORMATS.set(tag, fmt);
+  }
+  return fmt;
+}
 
-export function formatShortDateTime(iso: string | null | undefined): string {
+function getShortDateFormat(locale?: string): Intl.DateTimeFormat {
+  const tag = locale === 'ru' ? 'ru-RU' : 'en-US';
+  let fmt = SHORT_DATE_FORMATS.get(tag);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(tag, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+    SHORT_DATE_FORMATS.set(tag, fmt);
+  }
+  return fmt;
+}
+
+export function formatShortDateTime(iso: string | null | undefined, locale?: string): string {
   if (!iso) { return '—'; }
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) { return '—'; }
-  return SHORT_DATE_TIME_FORMAT.format(new Date(ts));
+  return getShortDateTimeFormat(locale).format(new Date(ts));
 }
 
-export function formatShortDate(iso: string | null | undefined): string {
+export function formatShortDate(iso: string | null | undefined, locale?: string): string {
   if (!iso) { return '—'; }
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) { return '—'; }
-  return SHORT_DATE_FORMAT.format(new Date(ts));
+  return getShortDateFormat(locale).format(new Date(ts));
 }
 
-export function formatUptime(seconds: number | undefined): string {
+export function formatUptime(seconds: number | undefined, t?: OpsTranslateFn): string {
   if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) { return '—'; }
   const days = Math.floor(seconds / 86_400);
   const hours = Math.floor((seconds % 86_400) / 3_600);
   const minutes = Math.floor((seconds % 3_600) / 60);
-  if (days > 0) { return `${days}d ${hours}h`; }
-  if (hours > 0) { return `${hours}h ${minutes}m`; }
-  return `${minutes}m`;
+  if (days > 0) {
+    return t ? t('time.uptimeDaysHours', { days, hours }, `${days}d ${hours}h`) : `${days}d ${hours}h`;
+  }
+  if (hours > 0) {
+    return t ? t('time.uptimeHoursMinutes', { hours, minutes }, `${hours}h ${minutes}m`) : `${hours}h ${minutes}m`;
+  }
+  return t ? t('time.uptimeMinutes', { minutes }, `${minutes}m`) : `${minutes}m`;
 }
 
 export function formatEntityLabel(entityId: string): { scope: string; name: string } {

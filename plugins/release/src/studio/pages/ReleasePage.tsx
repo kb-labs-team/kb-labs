@@ -4,7 +4,7 @@
 
 import * as React from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { UIPage, UIPageHeader, UITabs, UISelect, UIAccordion, UIDescriptions, UIDescriptionsItem, UITag, useData } from '@kb-labs/sdk/studio';
+import { UIPage, UIPageHeader, UITabs, UISelect, UIAccordion, UIDescriptions, UIDescriptionsItem, UITag, useData, usePluginI18n } from '@kb-labs/sdk/studio';
 import { ReleaseStepper } from '../components/ReleaseStepper';
 import { HistoryTab } from '../components/HistoryTab';
 import { OverviewTab } from '../components/OverviewTab';
@@ -13,6 +13,7 @@ import type { ScopesResponse } from '../../contracts/index.js';
 const DEFAULT_TAB = 'overview';
 
 function ReleasePage() {
+  const { t } = usePluginI18n('@kb-labs/release');
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedScope = searchParams.get('scope') ?? '';
 
@@ -66,7 +67,7 @@ function ReleasePage() {
       items={[
         {
           key: 'overview',
-          label: 'Overview',
+          label: t('page.tabs.overview', undefined, 'Overview'),
           children: (
             <OverviewTab
               scope={currentScope}
@@ -79,7 +80,7 @@ function ReleasePage() {
         },
         {
           key: 'flow',
-          label: 'Release Flow',
+          label: t('page.tabs.flow', undefined, 'Release Flow'),
           children: (
             <>
               {currentScope && (
@@ -95,17 +96,17 @@ function ReleasePage() {
                       extra: <UITag>{currentScope.type}</UITag>,
                       children: (
                         <UIDescriptions size="small" column={1} bordered>
-                          <UIDescriptionsItem label="Package Name">{currentScope.id}</UIDescriptionsItem>
+                          <UIDescriptionsItem label={t('page.scope.packageName', undefined, 'Package Name')}>{currentScope.id}</UIDescriptionsItem>
                           {currentScope.currentVersion && (
-                            <UIDescriptionsItem label="Current Version">{currentScope.currentVersion}</UIDescriptionsItem>
+                            <UIDescriptionsItem label={t('page.scope.currentVersion', undefined, 'Current Version')}>{currentScope.currentVersion}</UIDescriptionsItem>
                           )}
                           {currentScope.description && (
-                            <UIDescriptionsItem label="Description">{currentScope.description}</UIDescriptionsItem>
+                            <UIDescriptionsItem label={t('page.scope.description', undefined, 'Description')}>{currentScope.description}</UIDescriptionsItem>
                           )}
-                          <UIDescriptionsItem label="Path">
+                          <UIDescriptionsItem label={t('page.scope.path', undefined, 'Path')}>
                             <code style={{ fontSize: 12 }}>{currentScope.path}</code>
                           </UIDescriptionsItem>
-                          <UIDescriptionsItem label="Type">
+                          <UIDescriptionsItem label={t('page.scope.type', undefined, 'Type')}>
                             <UITag>{currentScope.type}</UITag>
                           </UIDescriptionsItem>
                         </UIDescriptions>
@@ -120,7 +121,7 @@ function ReleasePage() {
         },
         {
           key: 'history',
-          label: 'History',
+          label: t('page.tabs.history', undefined, 'History'),
           children: <HistoryTab selectedScope={selectedScope} />,
         },
       ]}
@@ -130,12 +131,12 @@ function ReleasePage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="Release Manager"
-        description="Plan, execute, and audit releases across your workspace"
+        title={t('page.title', undefined, 'Release Manager')}
+        description={t('page.description', undefined, 'Plan, execute, and audit releases across your workspace')}
         actions={
           <UISelect
             style={{ width: 'min(320px, 100%)' }}
-            placeholder="Select scope (package or monorepo)"
+            placeholder={t('page.scopePlaceholder', undefined, 'Select scope (package or monorepo)')}
             value={selectedScope || undefined}
             onChange={(v) => setSelectedScope(v as string)}
             loading={scopesLoading}

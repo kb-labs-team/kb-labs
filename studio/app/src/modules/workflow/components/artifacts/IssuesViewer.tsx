@@ -1,3 +1,4 @@
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UITag } from '@kb-labs/studio-ui-kit';
 import styles from './artifacts.module.css'
 
@@ -19,10 +20,11 @@ const SEVERITY_COLOR: Record<string, string> = {
 }
 
 export function IssuesViewer({ data }: { data: unknown }) {
+  const { t } = useLocale()
   const issues = Array.isArray(data) ? (data as Issue[]) : []
 
   if (!issues.length) {
-    return <div className={styles.empty}>No issues found.</div>
+    return <div className={styles.empty}>{t('workflow.artifacts.noIssuesFound', undefined, 'No issues found.')}</div>
   }
 
   return (
@@ -44,7 +46,7 @@ export function IssuesViewer({ data }: { data: unknown }) {
               {issue.message ?? issue.problem ?? JSON.stringify(issue)}
             </div>
             {issue.fix && (
-              <div className={styles.issueFix}>Fix: {issue.fix}</div>
+              <div className={styles.issueFix}>{t('workflow.artifacts.fixPrefix', { fix: issue.fix }, `Fix: ${issue.fix}`)}</div>
             )}
           </div>
         )

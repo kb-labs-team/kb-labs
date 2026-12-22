@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { UISegmented } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { CLICommandsTable } from './cli-commands-table';
 import { RestRoutesTable } from './rest-routes-table';
 import { WorkflowsTable } from './workflows-table';
@@ -22,25 +23,26 @@ export function CapabilitiesTab({
   restBasePath,
   apiBasePath,
 }: CapabilitiesTabProps) {
+  const { t } = useLocale();
   const sections = [
     ...(cliCommands.length > 0 ? [{
       key: 'cli',
-      label: `CLI Commands (${cliCommands.length})`,
+      label: t('plugins.capabilities.cliCommandsTab', { count: cliCommands.length }, 'CLI Commands ({count})'),
       node: <CLICommandsTable commands={cliCommands} />,
     }] : []),
     ...(restRoutes.length > 0 ? [{
       key: 'rest',
-      label: `REST API (${restRoutes.length})`,
+      label: t('plugins.capabilities.restApiTab', { count: restRoutes.length }, 'REST API ({count})'),
       node: <RestRoutesTable routes={restRoutes} basePath={restBasePath} apiBasePath={apiBasePath} />,
     }] : []),
     ...(workflowHandlers.length > 0 ? [{
       key: 'workflows',
-      label: `Workflows (${workflowHandlers.length})`,
+      label: t('plugins.capabilities.workflowsTab', { count: workflowHandlers.length }, 'Workflows ({count})'),
       node: <WorkflowsTable handlers={workflowHandlers} />,
     }] : []),
     ...(jobs.length > 0 ? [{
       key: 'jobs',
-      label: `Jobs (${jobs.length})`,
+      label: t('plugins.capabilities.jobsTab', { count: jobs.length }, 'Jobs ({count})'),
       node: <JobsTable jobs={jobs} />,
     }] : []),
   ];

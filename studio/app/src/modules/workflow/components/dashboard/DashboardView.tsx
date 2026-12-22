@@ -1,6 +1,7 @@
 /** Manager-facing workflow result overview with a selectable step timeline. */
 import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UIButton, UITag, UIJsonViewer, UITypographyText } from '@kb-labs/studio-ui-kit';
 import type { WorkflowRun, StepRun } from '@kb-labs/workflow-contracts';
 import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api';
@@ -22,6 +23,7 @@ function formatDurationMs(ms: number): string {
 }
 
 export function DashboardView({ run, events, onApprove }: DashboardViewProps) {
+  const { t } = useLocale();
   const steps = run.jobs.flatMap(job => job.steps);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [following, setFollowing] = useState(true);
@@ -53,11 +55,11 @@ export function DashboardView({ run, events, onApprove }: DashboardViewProps) {
   const isWaiting = selected?.status === 'waiting_approval';
   const isFailed = selected?.status === 'failed';
   return <div className={styles.overview}>
-    <nav className={styles.timeline} aria-label="Run steps">
-      <div className={styles.timelineHeader}><UITypographyText className="typo-label text-secondary">Steps <span aria-label="step count">({steps.length})</span></UITypographyText>
-        {live && !following && <UIButton size="small" onClick={() => { setSelectedId(null); setFollowing(true); }}>Follow live</UIButton>}
+    <nav className={styles.timeline} aria-label={t('workflow.dashboard.runStepsAria', undefined, 'Run steps')}>
+      <div className={styles.timelineHeader}><UITypographyText className="typo-label text-secondary">{t('workflow.dashboard.steps', undefined, 'Steps')} <span aria-label={t('workflow.dashboard.stepCountAria', undefined, 'step count')}>({steps.length})</span></UITypographyText>
+        {live && !following && <UIButton size="small" onClick={() => { setSelectedId(null); setFollowing(true); }}>{t('workflow.actions.followLive', undefined, 'Follow live')}</UIButton>}
       </div>
-      {canShowAll && <button type="button" className={`${styles.timelineStep} ${selectedId === '__all__' ? styles.selected : ''}`} onClick={() => selectStep('__all__')}><span className={styles.stepMarker} aria-hidden="true">Σ</span><span className={styles.stepCopy}><span className={styles.stepName}>All steps</span><span className={styles.stepMeta}>Results summary</span></span></button>}
+      {canShowAll && <button type="button" className={`${styles.timelineStep} ${selectedId === '__all__' ? styles.selected : ''}`} onClick={() => selectStep('__all__')}><span className={styles.stepMarker} aria-hidden="true">Σ</span><span className={styles.stepCopy}><span className={styles.stepName}>{t('workflow.dashboard.allSteps', undefined, 'All steps')}</span><span className={styles.stepMeta}>{t('workflow.dashboard.resultsSummary', undefined, 'Results summary')}</span></span></button>}
       {steps.map((step, index) => {
         const active = selected?.id === step.id;
         return <button key={step.id} type="button" className={`${styles.timelineStep} ${active ? styles.selected : ''} ${step.status === 'failed' ? styles.failed : ''}`} aria-current={active ? 'step' : undefined} onClick={() => selectStep(step.id)}>
@@ -66,9 +68,9 @@ export function DashboardView({ run, events, onApprove }: DashboardViewProps) {
         </button>;
       })}
     </nav>
-    <section className={`${styles.result} ${isFailed ? styles.resultFailed : ''} ${isWaiting ? styles.resultWaiting : ''}`} aria-label="Selected step result">
+    <section className={`${styles.result} ${isFailed ? styles.resultFailed : ''} ${isWaiting ? styles.resultWaiting : ''}`} aria-label={t('workflow.dashboard.selectedStepResultAria', undefined, 'Selected step result')}>
       {shownSteps.length ? shownSteps.map(step => <StepResult key={step.id} step={step} events={events} onApprove={onApprove} />)
-        : <UITypographyText className="text-secondary">No execution data.</UITypographyText>}
+        : <UITypographyText className="text-secondary">{t('workflow.dashboard.noExecutionData', undefined, 'No execution data.')}</UITypographyText>}
 
     </section>
   </div>;
@@ -77,6 +79,7 @@ export function DashboardView({ run, events, onApprove }: DashboardViewProps) {
 const ANSI = /\x1b\[[0-9;]*[A-Za-z]|\x1b\].*?\x07/g;
 
 function StepResult({ step, events, onApprove }: { step: StepRun; events: WorkflowLogEvent[]; onApprove?: (step: StepRun) => void }) {
+  const { t } = useLocale();
   const artifacts = Object.values(step.spec?.artifacts ?? {}).map(artifact => ({
     artifact, data: resolveArtifactData(artifact.source, step.outputs, step.spec?.id),
   })).filter(item => item.data != null);
@@ -92,20 +95,20 @@ function StepResult({ step, events, onApprove }: { step: StepRun; events: Workfl
   const failed = step.status === 'failed';
   return <div className={styles.stepResult}>
     <header className={styles.resultHeader}><h2>{step.spec?.summary ?? step.name}</h2><UITag>{step.status}</UITag></header>
-    {step.activityId && <Link to={'/p/activity?record=' + encodeURIComponent(step.activityId)}>Open activity</Link>}
+    {step.activityId && <Link to={'/p/activity?record=' + encodeURIComponent(step.activityId)}>{t('workflow.actions.openActivity', undefined, 'Open activity')}</Link>}
     {failed && step.error?.message && <div role="alert" className={styles.failureMessage}>{step.error.message}</div>}
     {failed && step.error && !step.error.message && <UIJsonViewer data={step.error} />}
-    {waiting && onApprove && <UIButton variant="primary" onClick={() => onApprove(step)}>Review &amp; Decide</UIButton>}
+    {waiting && onApprove && <UIButton variant="primary" onClick={() => onApprove(step)}>{t('workflow.actions.reviewAndDecide', undefined, 'Review & Decide')}</UIButton>}
     {artifacts.length > 0 ? artifacts.map(({ artifact, data }) => <div key={artifact.label} className={styles.outputBlock}>
       <UITypographyText className="typo-label text-secondary">{artifact.label}</UITypographyText>
       <ArtifactViewer type={artifact.type} data={data} label={artifact.label} />
     </div>) : hasOutput ? <div className={styles.outputBlock}>
-      <UITypographyText className="typo-label text-secondary">Captured output</UITypographyText>
+      <UITypographyText className="typo-label text-secondary">{t('workflow.runDetail.stepPanel.capturedOutput', undefined, 'Captured output')}</UITypographyText>
       {saved ? <>
         {hasSavedText && <pre className={styles.outputText}>{[stdout, stderr].filter(Boolean).join('\n')}</pre>}
         {Object.keys(structured).length > 0 && <UIJsonViewer data={structured} />}
         {!hasSavedText && Object.keys(structured).length === 0 && <UIJsonViewer data={saved} />}
       </> : <pre className={styles.outputText}>{liveLines.join('\n')}</pre>}
-    </div> : !failed && <p className="text-secondary">{step.status === 'running' ? 'Waiting for output…' : step.status === 'queued' ? 'This step has not started yet.' : 'No output recorded.'}</p>}
+    </div> : !failed && <p className="text-secondary">{step.status === 'running' ? t('workflow.runDetail.stepPanel.waitingForOutputEllipsis', undefined, 'Waiting for output…') : step.status === 'queued' ? t('workflow.runDetail.stepPanel.stepNotStarted', undefined, 'This step has not started yet.') : t('workflow.runDetail.stepPanel.noOutputRecorded', undefined, 'No output recorded.')}</p>}
   </div>;
 }

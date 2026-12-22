@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useLocale } from '@kb-labs/studio-hooks';
 import DOMPurify from 'dompurify'
 import { UIButton, UIInputTextArea } from '@kb-labs/studio-ui-kit';
 interface Props {
@@ -68,7 +69,10 @@ function listItems(block: string, ordered: boolean): string {
 
 // ── Converter ─────────────────────────────────────────────────────────────────
 
-function mdToHtml(md: string): string {
+function mdToHtml(
+  md: string,
+  labels: { imageLabel: (label: string) => string; imageFallback: string },
+): string {
   // 1. Stash fenced code blocks (preserve verbatim, skip further processing)
   const codeBlocks: string[] = []
   let html = md.replace(/```[\w]*\n?([\s\S]*?)```/g, (_, code) => {
@@ -90,10 +94,10 @@ function mdToHtml(md: string): string {
       return `<img src="${escapeHtml(url)}" alt="${alt}" referrerpolicy="no-referrer"/>`
     }
     if (/^https?:\/\//i.test(url)) {
-      const label = alt ? `[Image: ${alt}]` : `[Image: ${escapeHtml(url)}]`
+      const label = labels.imageLabel(alt ? alt : escapeHtml(url))
       return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" style="${S.link}">${label}</a>`
     }
-    return alt ? `[Image: ${alt}]` : '[Image]'
+    return alt ? labels.imageLabel(alt) : labels.imageFallback
   })
 
   // 5. Links (decode &amp; back in href, then route anchor vs external)
@@ -138,6 +142,7 @@ function mdToHtml(md: string): string {
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export function MarkdownViewer({ data, editable, onEdit }: Props) {
+  const { t } = useLocale()
   const text = typeof data === 'string' ? data : data == null ? '' : JSON.stringify(data, null, 2)
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(text)
@@ -145,7 +150,7 @@ export function MarkdownViewer({ data, editable, onEdit }: Props) {
   if (editing && editable) {
     return (
       <div>
-        <UIInputTextArea aria-label="Markdown content"
+        <UIInputTextArea aria-label={t('workflow.artifacts.markdownContentAria', undefined, 'Markdown content')}
           value={editValue}
           onChange={e => setEditValue(e.target.value)}
           style={{
@@ -153,8 +158,8 @@ export function MarkdownViewer({ data, editable, onEdit }: Props) {
           }}
         />
         <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-          <UIButton size="small" variant="primary" onClick={() => { onEdit?.(editValue); setEditing(false) }}>Save</UIButton>
-          <UIButton size="small" variant="default" onClick={() => { setEditValue(text); setEditing(false) }}>Cancel</UIButton>
+          <UIButton size="small" variant="primary" onClick={() => { onEdit?.(editValue); setEditing(false) }}>{t('workflow.actions.save', undefined, 'Save')}</UIButton>
+          <UIButton size="small" variant="default" onClick={() => { setEditValue(text); setEditing(false) }}>{t('workflow.actions.cancel', undefined, 'Cancel')}</UIButton>
         </div>
       </div>
     )
@@ -193,13 +198,16 @@ export function MarkdownViewer({ data, editable, onEdit }: Props) {
     <div style={{ position: 'relative' }}>
       {editable && (
         <UIButton size="small" variant="text" style={{ float: 'right' }} onClick={() => setEditing(true)}>
-          Edit
+          {t('workflow.actions.edit', undefined, 'Edit')}
         </UIButton>
       )}
       <div
         style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--text-primary)' }}
         dangerouslySetInnerHTML={{
-          __html: sanitizeMarkdown(mdToHtml(text)),
+          __html: sanitizeMarkdown(mdToHtml(text, {
+            imageLabel: (label) => t('workflow.artifacts.imageLabel', { label }, `[Image: ${label}]`),
+            imageFallback: t('workflow.artifacts.imageFallback', undefined, '[Image]'),
+          })),
         }}
       />
     </div>

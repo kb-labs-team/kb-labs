@@ -1,9 +1,12 @@
+import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import { UICard, UIRow, UICol, UIIcon } from '@kb-labs/studio-ui-kit';
 import { usePrometheusMetrics } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { KBStatCard } from '@/components/ui';
 
 export function DashboardMetricsWidget() {
+  const { t } = useLocale();
+  const { formatNumber } = useFormatters();
   const sources = useDataSources();
   const { data: metrics, isLoading } = usePrometheusMetrics(sources.observability);
 
@@ -13,14 +16,15 @@ export function DashboardMetricsWidget() {
   const avgLatency = metrics?.latency?.average ?? 0;
   const p95 = metrics?.latency?.p95 ?? 0;
   const uptime = metrics?.uptime?.seconds ?? 0;
+  const msUnit = t('dashboard.common.ms', undefined, 'ms');
 
   const formatUptime = (seconds: number): string => {
     const hours = Math.floor(seconds / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
     if (hours > 0) {
-      return `${hours}h ${minutes}m`;
+      return t('dashboard.units.uptimeHm', { hours, minutes }, `${hours}h ${minutes}m`);
     }
-    return `${minutes}m`;
+    return t('dashboard.units.uptimeM', { minutes }, `${minutes}m`);
   };
 
   return (
@@ -28,7 +32,7 @@ export function DashboardMetricsWidget() {
       title={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <UIIcon name="grip-vertical" size="sm" color="tertiary" className="drag-handle" style={{ cursor: 'grab' }} />
-          <span>Performance Metrics</span>
+          <span>{t('dashboard.metrics.title', undefined, 'Performance Metrics')}</span>
         </div>
       }
       style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
@@ -38,28 +42,28 @@ export function DashboardMetricsWidget() {
       <UIRow gutter={[16, 16]} style={{ height: '100%' }}>
         <UICol span={6}>
           <KBStatCard
-            label="Requests"
-            value={totalRequests.toLocaleString()}
+            label={t('dashboard.metrics.requests', undefined, 'Requests')}
+            value={formatNumber(totalRequests)}
           />
         </UICol>
         <UICol span={6}>
           <KBStatCard
-            label="Error Rate"
+            label={t('dashboard.metrics.errorRate', undefined, 'Error Rate')}
             value={`${errorRate.toFixed(1)}%`}
             variant={errorRate > 5 ? 'negative' : errorRate > 1 ? 'warning' : 'positive'}
           />
         </UICol>
         <UICol span={6}>
           <KBStatCard
-            label="Latency (avg)"
-            value={`${avgLatency.toFixed(1)}ms`}
+            label={t('dashboard.metrics.latencyAvg', undefined, 'Latency (avg)')}
+            value={`${avgLatency.toFixed(1)}${msUnit}`}
             variant={avgLatency > 500 ? 'negative' : avgLatency > 200 ? 'warning' : 'positive'}
           />
         </UICol>
         <UICol span={6}>
           <KBStatCard
-            label="Latency (p95/p99)"
-            value={`${p95.toFixed(1)}ms`}
+            label={t('dashboard.metrics.latencyP95', undefined, 'Latency (p95/p99)')}
+            value={`${p95.toFixed(1)}${msUnit}`}
             variant={p95 > 1000 ? 'negative' : p95 > 500 ? 'warning' : 'positive'}
           />
         </UICol>
@@ -67,7 +71,7 @@ export function DashboardMetricsWidget() {
       <UIRow gutter={[16, 16]} style={{ marginTop: '16px' }}>
         <UICol span={6}>
           <KBStatCard
-            label="Uptime"
+            label={t('dashboard.metrics.uptime', undefined, 'Uptime')}
             value={formatUptime(uptime)}
             variant="positive"
           />

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import {
   UICard,
   UIEmptyState,
@@ -8,18 +9,20 @@ import {
   UIStatusMark,
 } from '@kb-labs/studio-ui-kit';
 import { usePluginsRegistry, type PluginManifestEntry } from '@kb-labs/studio-data-client';
+import { useManifestI18nBundle } from '../../../i18n/use-manifest-i18n';
 import { useDataSources } from '../../../providers/data-sources-provider';
+import { useOptionalProjectContext } from '../../../providers/project-context-provider';
 import styles from './PluginHealthWidget.module.css';
 
 const PREVIEW_LIMIT = 6;
 
-function capabilities(entry: PluginManifestEntry): string[] {
+function capabilities(entry: PluginManifestEntry, jobsLabel: string): string[] {
   const m = entry.manifest;
   const labels: string[] = [];
   if (m.cli?.commands && m.cli.commands.length > 0) { labels.push('CLI'); }
   if (m.rest?.routes && m.rest.routes.length > 0) { labels.push('REST'); }
   if (m.studio?.pages && m.studio.pages.length > 0) { labels.push('Studio'); }
-  if (m.jobs?.handlers && m.jobs.handlers.length > 0) { labels.push('Jobs'); }
+  if (m.jobs?.handlers && m.jobs.handlers.length > 0) { labels.push(jobsLabel); }
   return labels;
 }
 
@@ -31,7 +34,11 @@ function priorityScore(entry: PluginManifestEntry): number {
 }
 
 export function PluginHealthWidget() {
+  const { locale, t } = useLocale();
+  const { compareText } = useFormatters();
   const sources = useDataSources();
+  const projectCtx = useOptionalProjectContext();
+  const manifestI18n = useManifestI18nBundle(projectCtx?.projectId ?? null, locale);
   const { data, isLoading, isError } = usePluginsRegistry(sources.plugins);
   const [expanded, setExpanded] = React.useState(false);
 
@@ -40,26 +47,27 @@ export function PluginHealthWidget() {
     return [...manifests].sort((a, b) => {
       const diff = priorityScore(a) - priorityScore(b);
       if (diff !== 0) { return diff; }
-      const nameA = a.manifest.display?.name ?? a.pluginId;
-      const nameB = b.manifest.display?.name ?? b.pluginId;
-      return nameA.localeCompare(nameB);
+      const nameA = manifestI18n[a.pluginId]?.manifest?.display?.name ?? a.manifest.display?.name ?? a.pluginId;
+      const nameB = manifestI18n[b.pluginId]?.manifest?.display?.name ?? b.manifest.display?.name ?? b.pluginId;
+      return compareText(nameA, nameB);
     });
-  }, [manifests]);
+  }, [manifests, manifestI18n, compareText]);
 
   const withRest = manifests.filter((m) => (m.manifest.rest?.routes?.length ?? 0) > 0).length;
   const withStudio = manifests.filter((m) => (m.manifest.studio?.pages?.length ?? 0) > 0).length;
   const withErrors = manifests.filter((m) => m.validation && !m.validation.valid).length;
   const hasOverflow = sortedManifests.length > PREVIEW_LIMIT;
   const visibleManifests = expanded ? sortedManifests : sortedManifests.slice(0, PREVIEW_LIMIT);
+  const jobsLabel = t('dashboard.plugins.jobs', undefined, 'Jobs');
 
   const title = (
     <div className={styles.header}>
-      <span className={styles.title}>Plugins</span>
+      <span className={styles.title}>{t('dashboard.plugins.title', undefined, 'Plugins')}</span>
       {!isLoading && manifests.length > 0 && (
         <span className={styles.summary}>
-          {manifests.length} total · {withRest} REST · {withStudio} Studio
+          {t('dashboard.plugins.summary', { total: manifests.length, rest: withRest, studio: withStudio }, `${manifests.length} total · ${withRest} REST · ${withStudio} Studio`)}
           {withErrors > 0 && (
-            <span className={styles.errorCount}>· {withErrors} errors</span>
+            <span className={styles.errorCount}> {t('dashboard.plugins.errorSummary', { count: withErrors }, `· ${withErrors} errors`)}</span>
           )}
         </span>
       )}
@@ -73,12 +81,12 @@ export function PluginHealthWidget() {
       ) : isError ? (
         <UIEmptyState
           image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
-          description="Plugin registry unavailable"
+          description={t('dashboard.plugins.registryUnavailable', undefined, 'Plugin registry unavailable')}
         />
       ) : sortedManifests.length === 0 ? (
         <UIEmptyState
           image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
-          description="No plugins discovered"
+          description={t('dashboard.plugins.empty', undefined, 'No plugins discovered')}
         />
       ) : (
         <>
@@ -86,12 +94,14 @@ export function PluginHealthWidget() {
             {visibleManifests.map((entry) => {
               const isValid = entry.validation?.valid;
               const statusLabel = isValid === undefined
-                ? 'Validation not reported'
+                ? t('dashboard.plugins.validationNotReported', undefined, 'Validation not reported')
                 : isValid
-                  ? 'Validation passed'
-                  : 'Validation failed';
-              const name = entry.manifest.display?.name ?? entry.pluginId;
-              const caps = capabilities(entry);
+                  ? t('dashboard.plugins.validationPassed', undefined, 'Validation passed')
+                  : t('dashboard.plugins.validationFailed', undefined, 'Validation failed');
+              const name = manifestI18n[entry.pluginId]?.manifest?.display?.name
+                ?? entry.manifest.display?.name
+                ?? entry.pluginId;
+              const caps = capabilities(entry, jobsLabel);
 
               return (
                 <div key={entry.pluginId} className={styles.row}>
@@ -126,13 +136,15 @@ export function PluginHealthWidget() {
                 className={styles.toggleButton}
                 onClick={() => setExpanded((prev) => !prev)}
               >
-                {expanded ? 'Show less' : `Show all (${sortedManifests.length})`}
+                {expanded
+                  ? t('dashboard.plugins.showLess', undefined, 'Show less')
+                  : t('dashboard.plugins.showAll', { count: sortedManifests.length }, `Show all (${sortedManifests.length})`)}
               </button>
             ) : (
               <span />
             )}
             <Link to="/marketplace" className={styles.footerLink}>
-              <span>View in Marketplace</span>
+              <span>{t('dashboard.plugins.viewInMarketplace', undefined, 'View in Marketplace')}</span>
               <UIIcon name="arrow-right" size="xs" />
             </Link>
           </footer>

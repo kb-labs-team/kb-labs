@@ -19,6 +19,9 @@ export function mapFetchError(error: unknown, response?: Response): KBError {
   const parsedBody = error;
   if (isUxResultCandidate(parsedBody) && parsedBody.ok === false && 'error' in parsedBody) {
     const envelope = toErrorEnvelope(parsedBody.error);
+    const raw = parsedBody.error && typeof parsedBody.error === 'object'
+      ? parsedBody.error as Record<string, unknown>
+      : undefined;
     return new KBError(
       envelope.code,
       envelope.message,
@@ -26,6 +29,17 @@ export function mapFetchError(error: unknown, response?: Response): KBError {
       undefined,
       envelope.hint,
       envelope.correlationId,
+      {
+        area: envelope.area,
+        stage: envelope.stage,
+        severity: envelope.severity,
+        retryable: envelope.retryable,
+        ...(raw?.details && typeof raw.details === 'object' && !Array.isArray(raw.details)
+          ? { details: raw.details as Record<string, unknown> }
+          : {}),
+        ...(Array.isArray(raw?.actions) ? { actions: raw.actions as Array<{ id: string; label: string; command?: string }> } : {}),
+        ...(Array.isArray(raw?.diagnostics) ? { diagnostics: raw.diagnostics } : {}),
+      },
     );
   }
 

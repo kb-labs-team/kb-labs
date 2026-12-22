@@ -15,6 +15,7 @@ import {
   UIIcon,
   useData,
   useTheme,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type { DevkitStatsIssueType, StatsSnapshot } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
@@ -33,6 +34,7 @@ interface IssueTypeRow extends DevkitStatsIssueType {
 
 export function ErrorGroupsPanel() {
   const { antdToken: token } = useTheme();
+  const { t } = usePluginI18n('@kb-labs/qa');
 
   const { data: summaryData, isLoading } = useData<SummaryResponse>(
     `${QA_BASE_PATH}${QA_ROUTES.SUMMARY}`,
@@ -52,7 +54,7 @@ export function ErrorGroupsPanel() {
 
   const columns = [
     {
-      title: 'Check',
+      title: t('common.check', undefined, 'Check'),
       dataIndex: 'check',
       key: 'check',
       render: (check: string) => (
@@ -60,7 +62,7 @@ export function ErrorGroupsPanel() {
       ),
     },
     {
-      title: 'Errors',
+      title: t('common.errors', undefined, 'Errors'),
       dataIndex: 'errors',
       key: 'errors',
       width: 90,
@@ -73,7 +75,7 @@ export function ErrorGroupsPanel() {
       ),
     },
     {
-      title: 'Warnings',
+      title: t('common.warnings', undefined, 'Warnings'),
       dataIndex: 'warnings',
       key: 'warnings',
       width: 100,
@@ -85,7 +87,7 @@ export function ErrorGroupsPanel() {
       ),
     },
     {
-      title: 'Packages Affected',
+      title: t('errorGroups.packagesAffected', undefined, 'Packages Affected'),
       dataIndex: 'packages',
       key: 'packages',
       width: 150,
@@ -93,19 +95,21 @@ export function ErrorGroupsPanel() {
       render: (packages: number) => (
         <UISpace>
           <UIBadge count={packages} style={{ backgroundColor: packages > 5 ? token.colorError : packages > 2 ? token.colorWarning : token.colorSuccess }} />
-          <span style={{ fontSize: token.fontSizeSM, color: token.colorTextSecondary }}>packages</span>
+          <span style={{ fontSize: token.fontSizeSM, color: token.colorTextSecondary }}>
+            {t('common.packagesUnit', { count: packages }, 'packages')}
+          </span>
         </UISpace>
       ),
     },
     {
-      title: 'Impact',
+      title: t('errorGroups.impact', undefined, 'Impact'),
       key: 'impact',
       width: 90,
       render: (_: unknown, record: IssueTypeRow) => {
         const total = record.errors + record.warnings;
-        if (total === 0) { return <UITag>Clean</UITag>; }
-        if (record.errors > 0) { return <UITag color="error">High</UITag>; }
-        return <UITag color="warning">Medium</UITag>;
+        if (total === 0) { return <UITag>{t('errorGroups.impact.clean', undefined, 'Clean')}</UITag>; }
+        if (record.errors > 0) { return <UITag color="error">{t('errorGroups.impact.high', undefined, 'High')}</UITag>; }
+        return <UITag color="warning">{t('errorGroups.impact.medium', undefined, 'Medium')}</UITag>;
       },
     },
   ];
@@ -117,9 +121,9 @@ export function ErrorGroupsPanel() {
     <UICard
       title={
         <UISpace>
-          <span>Issues by Type</span>
-          {totalErrors > 0 && <UITag variant="error">{totalErrors} errors</UITag>}
-          {totalWarnings > 0 && <UITag variant="warning">{totalWarnings} warnings</UITag>}
+          <span>{t('common.issuesByType', undefined, 'Issues by Type')}</span>
+          {totalErrors > 0 && <UITag variant="error">{t('common.errorsCount', { count: totalErrors }, `${totalErrors} errors`)}</UITag>}
+          {totalWarnings > 0 && <UITag variant="warning">{t('common.warningsCount', { count: totalWarnings }, `${totalWarnings} warnings`)}</UITag>}
         </UISpace>
       }
     >

@@ -56,6 +56,10 @@ export const manifest = {
     tags: ['qa', 'quality', 'baseline', 'regression', 'devkit'],
   },
 
+  i18n: {
+    locales: ['en', 'ru'],
+  },
+
   platform: {
     requires: [],
     optional: ['cache', 'analytics', 'logger'],

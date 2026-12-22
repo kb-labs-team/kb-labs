@@ -28,7 +28,7 @@ import {
   type OperationMetricSummary,
 } from '@kb-labs/studio-data-client';
 import type { ServiceObservabilityHealth } from '@kb-labs/core-contracts';
-import { useTheme } from '@kb-labs/studio-hooks';
+import { useLocale, useTheme } from '@kb-labs/studio-hooks';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { useProjectContext } from '../../../providers/project-context-provider';
 import styles from './prometheus-metrics-page.module.css';
@@ -43,36 +43,12 @@ const RANGE_OPTIONS: Array<{ label: string; value: TimeRange }> = [
   { label: '1h', value: '1h' },
 ];
 
-function formatUptime(seconds?: number): string {
-  if (seconds === undefined || !Number.isFinite(seconds)) return '—';
-  const total = Math.max(0, Math.floor(seconds));
-  const days = Math.floor(total / 86400);
-  const hours = Math.floor((total % 86400) / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${minutes}m`;
-  return `${minutes}m`;
-}
-
 function formatBytes(bytes?: number): string {
   if (bytes === undefined || !Number.isFinite(bytes)) return '—';
   if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${Math.round(bytes)} B`;
-}
-
-function formatMs(value?: number, decimals = 1): string {
-  if (value === undefined || !Number.isFinite(value)) return '—';
-  return `${value.toFixed(decimals)} ms`;
-}
-
-function formatRelativeTime(iso?: string): string {
-  if (!iso) return '—';
-  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
-  if (diffSec < 60) return `${diffSec}s ago`;
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-  return `${Math.floor(diffSec / 3600)}h ago`;
 }
 
 function statusToTone(status?: string): UIStatusMarkTone {
@@ -127,12 +103,45 @@ const CHART_AXIS_CONFIG = {
 };
 
 export function PrometheusMetricsPage() {
+  const { t } = useLocale();
   const sources = useDataSources();
   const { projectId } = useProjectContext();
   const navigate = useNavigate();
   const palette = useChartColors();
   const [range, setRange] = React.useState<TimeRange>('10m');
   const [endpointsOpen, setEndpointsOpen] = React.useState(false);
+
+  const formatUptimeLocalized = (seconds?: number): string => {
+    if (seconds === undefined || !Number.isFinite(seconds)) return '—';
+    const total = Math.max(0, Math.floor(seconds));
+    const days = Math.floor(total / 86400);
+    const hours = Math.floor((total % 86400) / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    if (days > 0) {
+      return t('observability.metrics.durationDaysHours', { days, hours }, '{days}d {hours}h');
+    }
+    if (hours > 0) {
+      return t('observability.metrics.durationHoursMinutes', { hours, minutes }, '{hours}h {minutes}m');
+    }
+    return t('observability.metrics.durationMinutes', { minutes }, '{minutes}m');
+  };
+
+  const formatMsLocalized = (value?: number, decimals = 1): string => {
+    if (value === undefined || !Number.isFinite(value)) return '—';
+    return t('observability.metrics.msValue', { value: value.toFixed(decimals) }, '{value} ms');
+  };
+
+  const formatRelativeTimeLocalized = (iso?: string): string => {
+    if (!iso) return '—';
+    const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+    if (diffSec < 60) {
+      return t('observability.metrics.secondsAgo', { count: diffSec }, '{count}s ago');
+    }
+    if (diffSec < 3600) {
+      return t('observability.metrics.minutesAgo', { count: Math.floor(diffSec / 60) }, '{count}m ago');
+    }
+    return t('observability.metrics.hoursAgo', { count: Math.floor(diffSec / 3600) }, '{count}h ago');
+  };
 
   const metricsQuery = usePrometheusMetrics(sources.observability);
   const restHealthQuery = useProjectRestHealth(sources.observability);
@@ -192,6 +201,9 @@ export function PrometheusMetricsPage() {
 
   const activeProjectName = (projectId ? projectNames.get(projectId) : undefined) ?? projectId ?? '—';
 
+  const requestsLabel = t('observability.metrics.seriesRequests', undefined, 'Requests');
+  const errorsLabel = t('observability.metrics.seriesErrors', undefined, 'Errors');
+
   const trafficSeries = React.useMemo(() => {
     const reqs = sanitizeSeries(requestsHistory.data);
     const errs = sanitizeSeries(errorsHistory.data);
@@ -201,7 +213,7 @@ export function PrometheusMetricsPage() {
       const prev = i > 0 ? reqs[i - 1]!.value : point.value;
       out.push({
         time: shortTime(point.timestamp),
-        type: 'Requests',
+        type: requestsLabel,
         value: i === 0 ? 0 : Math.max(0, point.value - prev),
       });
     }
@@ -210,12 +222,12 @@ export function PrometheusMetricsPage() {
       const prev = i > 0 ? errs[i - 1]!.value : point.value;
       out.push({
         time: shortTime(point.timestamp),
-        type: 'Errors',
+        type: errorsLabel,
         value: i === 0 ? 0 : Math.max(0, point.value - prev),
       });
     }
     return out;
-  }, [requestsHistory.data, errorsHistory.data]);
+  }, [requestsHistory.data, errorsHistory.data, requestsLabel, errorsLabel]);
 
   const latencySeries = React.useMemo(() => {
     return sanitizeSeries(latencyHistory.data).map((point) => ({
@@ -227,8 +239,8 @@ export function PrometheusMetricsPage() {
   const requestsColor = palette.getColor(0);
   const errorsColor = palette.getColor(3);
   const trafficColorMap: Record<string, string> = {
-    Requests: requestsColor,
-    Errors: errorsColor,
+    [requestsLabel]: requestsColor,
+    [errorsLabel]: errorsColor,
   };
 
   const trafficTickSet = React.useMemo(() => {
@@ -271,13 +283,23 @@ export function PrometheusMetricsPage() {
   const services = React.useMemo<ServiceRow[]>(() => {
     const rows: ServiceRow[] = [];
     if (gwSnapshot) {
-      rows.push({ key: 'gateway', name: 'Gateway', scope: 'platform', snapshot: gwSnapshot });
+      rows.push({
+        key: 'gateway',
+        name: t('observability.metrics.serviceGateway', undefined, 'Gateway'),
+        scope: 'platform',
+        snapshot: gwSnapshot,
+      });
     }
     if (restSnapshot) {
-      rows.push({ key: 'rest', name: 'Project REST', scope: 'project', snapshot: restSnapshot });
+      rows.push({
+        key: 'rest',
+        name: t('observability.metrics.serviceProjectRest', undefined, 'Project REST'),
+        scope: 'project',
+        snapshot: restSnapshot,
+      });
     }
     return rows;
-  }, [gwSnapshot, restSnapshot]);
+  }, [gwSnapshot, restSnapshot, t]);
 
   const operations = React.useMemo<OperationRow[]>(() => {
     const rows: OperationRow[] = [];
@@ -308,14 +330,14 @@ export function PrometheusMetricsPage() {
   if (metricsQuery.isError) {
     return (
       <UIPage>
-        <UIPageHeader title="Metrics" />
+        <UIPageHeader title={t('observability.metrics.title', undefined, 'Metrics')} />
         <UIErrorState
           layout="panel"
-          title="Metrics unavailable"
+          title={t('observability.metrics.unavailableTitle', undefined, 'Metrics unavailable')}
           description={
             metricsQuery.error instanceof Error
               ? metricsQuery.error.message
-              : 'Could not reach the project REST /metrics endpoint.'
+              : t('observability.metrics.unavailableDescription', undefined, 'Could not reach the project REST /metrics endpoint.')
           }
           onRetry={handleRefresh}
         />
@@ -326,7 +348,7 @@ export function PrometheusMetricsPage() {
   if (metricsQuery.isLoading || !data) {
     return (
       <UIPage>
-        <UIPageHeader title="Metrics" />
+        <UIPageHeader title={t('observability.metrics.title', undefined, 'Metrics')} />
         <UISkeleton active lines={10} />
       </UIPage>
     );
@@ -343,8 +365,12 @@ export function PrometheusMetricsPage() {
   const adaptersOk = adapters.filter(([, a]) => a.available).length;
   const upstreamsOk = upstreams.filter(([, u]) => u.status === 'up' || u.status === 'healthy').length;
   const failingDeps = [
-    ...adapters.filter(([, a]) => !a.available).map(([id]) => `adapter:${id} unavailable`),
-    ...upstreams.filter(([, u]) => u.status !== 'up' && u.status !== 'healthy').map(([id, u]) => `upstream:${id} ${u.status}`),
+    ...adapters
+      .filter(([, a]) => !a.available)
+      .map(([id]) => t('observability.metrics.adapterUnavailable', { id }, 'adapter:{id} unavailable')),
+    ...upstreams
+      .filter(([, u]) => u.status !== 'up' && u.status !== 'healthy')
+      .map(([id, u]) => t('observability.metrics.upstreamStatus', { id, status: u.status }, 'upstream:{id} {status}')),
   ];
 
   const cacheStats = stateBrokerQuery.data;
@@ -353,14 +379,14 @@ export function PrometheusMetricsPage() {
   const projectRestPrefix = projectId ? `${gatewayBase}/api/v1/projects/${projectId}/rest` : '';
 
   const scrapeEndpoints = [
-    { label: 'Gateway health', url: `${gatewayBase}/health` },
-    { label: 'Gateway readiness', url: `${gatewayBase}/ready` },
-    { label: 'Gateway observability health', url: `${gatewayBase}/observability/health` },
-    { label: 'Gateway Prometheus metrics', url: `${gatewayBase}/metrics` },
+    { label: t('observability.metrics.scrapeGatewayHealth', undefined, 'Gateway health'), url: `${gatewayBase}/health` },
+    { label: t('observability.metrics.scrapeGatewayReadiness', undefined, 'Gateway readiness'), url: `${gatewayBase}/ready` },
+    { label: t('observability.metrics.scrapeGatewayObsHealth', undefined, 'Gateway observability health'), url: `${gatewayBase}/observability/health` },
+    { label: t('observability.metrics.scrapeGatewayProm', undefined, 'Gateway Prometheus metrics'), url: `${gatewayBase}/metrics` },
     ...(projectRestPrefix
       ? [
-          { label: 'Project REST Prometheus metrics', url: `${projectRestPrefix}/metrics` },
-          { label: 'Project REST observability health', url: `${projectRestPrefix}/observability/health` },
+          { label: t('observability.metrics.scrapeRestProm', undefined, 'Project REST Prometheus metrics'), url: `${projectRestPrefix}/metrics` },
+          { label: t('observability.metrics.scrapeRestObsHealth', undefined, 'Project REST observability health'), url: `${projectRestPrefix}/observability/health` },
         ]
       : []),
   ];
@@ -375,7 +401,7 @@ export function PrometheusMetricsPage() {
       <section className={styles.surface}>
         <div className={styles.surfaceHeader}>
           <div className={styles.surfaceTitleGroup}>
-            <h2 className={styles.surfaceTitle}>Project REST</h2>
+            <h2 className={styles.surfaceTitle}>{t('observability.metrics.serviceProjectRest', undefined, 'Project REST')}</h2>
             <UIStatusMark
               tone={statusToTone(restSnapshot?.status ?? 'healthy')}
               label={restSnapshot?.status ?? 'healthy'}
@@ -383,20 +409,24 @@ export function PrometheusMetricsPage() {
             />
           </div>
           <div className={styles.surfaceMeta}>
-            <span>Selected project · {activeProjectName}</span>
+            <span>{t('observability.metrics.selectedProject', { name: activeProjectName }, 'Selected project · {name}')}</span>
           </div>
         </div>
 
         <dl className={styles.kpiStrip}>
           <div className={styles.kpiItem}>
-            <dt className={styles.kpiLabel}>Requests</dt>
+            <dt className={styles.kpiLabel}>{t('observability.metrics.requests', undefined, 'Requests')}</dt>
             <dd className={styles.kpiValue}>{totalRequests.toLocaleString()}</dd>
             <span className={styles.kpiSub}>
-              {(data.requests?.success ?? 0).toLocaleString()} ok · {totalErrors} errors
+              {t(
+                'observability.metrics.okAndErrors',
+                { ok: (data.requests?.success ?? 0).toLocaleString(), errors: totalErrors },
+                '{ok} ok · {errors} errors',
+              )}
             </span>
           </div>
           <div className={styles.kpiItem}>
-            <dt className={styles.kpiLabel}>Error rate</dt>
+            <dt className={styles.kpiLabel}>{t('observability.metrics.errorRate', undefined, 'Error rate')}</dt>
             <dd className={`${styles.kpiValue} ${errorRate > 5 ? styles.toneError : errorRate > 0 ? styles.toneWarning : ''}`}>
               {errorRate.toFixed(1)}
               <span className={styles.kpiUnit}>%</span>
@@ -406,20 +436,28 @@ export function PrometheusMetricsPage() {
             </span>
           </div>
           <div className={styles.kpiItem}>
-            <dt className={styles.kpiLabel}>Latency p50</dt>
+            <dt className={styles.kpiLabel}>{t('observability.metrics.latencyP50', undefined, 'Latency p50')}</dt>
             <dd className={styles.kpiValue}>
               {data.latency.p50.toFixed(1)}
               <span className={styles.kpiUnit}>ms</span>
             </dd>
             <span className={styles.kpiSub}>
-              p95 {data.latency.p95.toFixed(1)} · p99 {data.latency.p99.toFixed(1)} ms
+              {t(
+                'observability.metrics.latencyPercentiles',
+                { p95: data.latency.p95.toFixed(1), p99: data.latency.p99.toFixed(1) },
+                'p95 {p95} · p99 {p99} ms',
+              )}
             </span>
           </div>
           <div className={styles.kpiItem}>
-            <dt className={styles.kpiLabel}>Uptime</dt>
-            <dd className={styles.kpiValue}>{formatUptime(data.uptime?.seconds)}</dd>
+            <dt className={styles.kpiLabel}>{t('observability.metrics.uptime', undefined, 'Uptime')}</dt>
+            <dd className={styles.kpiValue}>{formatUptimeLocalized(data.uptime?.seconds)}</dd>
             <span className={styles.kpiSub}>
-              {data.latency.min.toFixed(1)}–{data.latency.max.toFixed(1)} ms · avg {data.latency.average.toFixed(1)}
+              {t(
+                'observability.metrics.latencySummary',
+                { min: data.latency.min.toFixed(1), max: data.latency.max.toFixed(1), avg: data.latency.average.toFixed(1) },
+                '{min}–{max} ms · avg {avg}',
+              )}
             </span>
           </div>
         </dl>
@@ -427,30 +465,36 @@ export function PrometheusMetricsPage() {
         <div className={styles.chartsGrid}>
           <div className={styles.chartBlock}>
             <div className={styles.chartHead}>
-              <span>Interval requests &amp; errors</span>
+              <span>{t('observability.metrics.intervalRequestsErrors', undefined, 'Interval requests & errors')}</span>
               <span className={styles.chartLegend}>
                 <span className={styles.legendItem}>
-                  <span className={styles.legendDot} style={{ background: trafficColorMap['Requests'] }} />
-                  Requests
+                  <span className={styles.legendDot} style={{ background: trafficColorMap[requestsLabel] }} />
+                  {requestsLabel}
                 </span>
                 <span className={styles.legendItem}>
-                  <span className={styles.legendDot} style={{ background: trafficColorMap['Errors'] }} />
-                  Errors
+                  <span className={styles.legendDot} style={{ background: trafficColorMap[errorsLabel] }} />
+                  {errorsLabel}
                 </span>
               </span>
             </div>
             {requestsHistory.isError || errorsHistory.isError ? (
               <UIErrorState
                 layout="panel"
-                title="Traffic history unavailable"
-                description="Could not load interval history from /observability/metrics/history."
+                title={t('observability.metrics.trafficHistoryUnavailable', undefined, 'Traffic history unavailable')}
+                description={t(
+                  'observability.metrics.trafficHistoryDescription',
+                  undefined,
+                  'Could not load interval history from /observability/metrics/history.',
+                )}
                 onRetry={() => {
                   void requestsHistory.refetch();
                   void errorsHistory.refetch();
                 }}
               />
             ) : trafficSeries.length === 0 ? (
-              <div className={styles.chartEmpty}>No interval samples recorded yet.</div>
+              <div className={styles.chartEmpty}>
+                {t('observability.metrics.noIntervalSamples', undefined, 'No interval samples recorded yet.')}
+              </div>
             ) : (
               <UIAreaChart
                 data={trafficSeries}
@@ -458,7 +502,7 @@ export function PrometheusMetricsPage() {
                 yField="value"
                 colorField="type"
                 colors={[requestsColor, errorsColor]}
-                scale={{ color: { domain: ['Requests', 'Errors'], range: [requestsColor, errorsColor] } }}
+                scale={{ color: { domain: [requestsLabel, errorsLabel], range: [requestsColor, errorsColor] } }}
                 height={200}
                 paddingRight={24}
                 legend={false}
@@ -471,20 +515,26 @@ export function PrometheusMetricsPage() {
 
           <div className={styles.chartBlock}>
             <div className={styles.chartHead}>
-              <span>Average latency (ms)</span>
-              <span className={styles.muted}>Window: {range}</span>
+              <span>{t('observability.metrics.averageLatency', undefined, 'Average latency (ms)')}</span>
+              <span className={styles.muted}>{t('observability.metrics.window', { range }, 'Window: {range}')}</span>
             </div>
             {latencyHistory.isError ? (
               <UIErrorState
                 layout="panel"
-                title="Latency history unavailable"
-                description="Could not load latency series from /observability/metrics/history."
+                title={t('observability.metrics.latencyHistoryUnavailable', undefined, 'Latency history unavailable')}
+                description={t(
+                  'observability.metrics.latencyHistoryDescription',
+                  undefined,
+                  'Could not load latency series from /observability/metrics/history.',
+                )}
                 onRetry={() => {
                   void latencyHistory.refetch();
                 }}
               />
             ) : latencySeries.length === 0 ? (
-              <div className={styles.chartEmpty}>No latency samples recorded yet.</div>
+              <div className={styles.chartEmpty}>
+                {t('observability.metrics.noLatencySamples', undefined, 'No latency samples recorded yet.')}
+              </div>
             ) : (
               <UIAreaChart
                 data={latencySeries}
@@ -506,20 +556,28 @@ export function PrometheusMetricsPage() {
       <section className={styles.surface}>
         <div className={styles.surfaceHeader}>
           <div className={styles.surfaceTitleGroup}>
-            <h2 className={styles.surfaceTitle}>Platform fleet</h2>
+            <h2 className={styles.surfaceTitle}>{t('observability.metrics.platformFleet', undefined, 'Platform fleet')}</h2>
           </div>
           <div className={styles.surfaceMeta}>
             {adapters.length > 0 && (
               <UIStatusMark
                 tone={adaptersOk === adapters.length ? 'success' : 'error'}
-                label={`Adapters ${adaptersOk}/${adapters.length} ok`}
+                label={t(
+                  'observability.metrics.adaptersOk',
+                  { ok: adaptersOk, total: adapters.length },
+                  'Adapters {ok}/{total} ok',
+                )}
                 muted={adaptersOk === adapters.length}
               />
             )}
             {upstreams.length > 0 && (
               <UIStatusMark
                 tone={upstreamsOk === upstreams.length ? 'success' : 'error'}
-                label={`Upstreams ${upstreamsOk}/${upstreams.length} up`}
+                label={t(
+                  'observability.metrics.upstreamsUp',
+                  { ok: upstreamsOk, total: upstreams.length },
+                  'Upstreams {ok}/{total} up',
+                )}
                 muted={upstreamsOk === upstreams.length}
               />
             )}
@@ -536,13 +594,19 @@ export function PrometheusMetricsPage() {
 
         <div className={styles.servicesList}>
           {services.length === 0 ? (
-            <div className={styles.emptyLine}>No service health snapshots available.</div>
+            <div className={styles.emptyLine}>
+              {t('observability.metrics.noServiceSnapshots', undefined, 'No service health snapshots available.')}
+            </div>
           ) : (
             services.map((row) => {
               const badChecks = row.snapshot.checks.filter((c) => c.status !== 'ok');
               const checkSummary =
                 badChecks.length === 0
-                  ? `${row.snapshot.checks.length}/${row.snapshot.checks.length} checks ok`
+                  ? t(
+                      'observability.metrics.checksOk',
+                      { count: row.snapshot.checks.length, total: row.snapshot.checks.length },
+                      '{count}/{total} checks ok',
+                    )
                   : badChecks.map((c) => `${c.id}: ${c.status}`).join(' · ');
               return (
                 <div key={row.key} className={styles.serviceRow}>
@@ -550,7 +614,11 @@ export function PrometheusMetricsPage() {
                     <div className={styles.serviceNameLine}>
                       <UIStatusMark tone={statusToTone(row.snapshot.status)} />
                       <span className={styles.serviceName}>{row.name}</span>
-                      <span className={styles.scopePill}>{row.scope}</span>
+                      <span className={styles.scopePill}>
+                        {row.scope === 'platform'
+                          ? t('observability.metrics.scopePlatform', undefined, 'platform')
+                          : t('observability.metrics.scopeProject', undefined, 'project')}
+                      </span>
                     </div>
                     <div className={styles.serviceSubLine}>
                       <span className={styles.serviceInstance}>{row.snapshot.instanceId}</span>
@@ -561,7 +629,7 @@ export function PrometheusMetricsPage() {
                     </div>
                   </div>
                   <div className={styles.serviceStat}>
-                    <span className={styles.serviceStatLabel}>CPU</span>
+                    <span className={styles.serviceStatLabel}>{t('observability.metrics.statCpu', undefined, 'CPU')}</span>
                     <span className={styles.serviceStatVal}>
                       {row.snapshot.snapshot?.cpuPercent !== undefined
                         ? `${row.snapshot.snapshot.cpuPercent.toFixed(1)}%`
@@ -569,27 +637,27 @@ export function PrometheusMetricsPage() {
                     </span>
                   </div>
                   <div className={styles.serviceStat}>
-                    <span className={styles.serviceStatLabel}>RSS / Heap</span>
+                    <span className={styles.serviceStatLabel}>{t('observability.metrics.statRssHeap', undefined, 'RSS / Heap')}</span>
                     <span className={styles.serviceStatVal}>
                       {formatBytes(row.snapshot.snapshot?.rssBytes)} / {formatBytes(row.snapshot.snapshot?.heapUsedBytes)}
                     </span>
                   </div>
                   <div className={styles.serviceStat}>
-                    <span className={styles.serviceStatLabel}>Lag</span>
+                    <span className={styles.serviceStatLabel}>{t('observability.metrics.statLag', undefined, 'Lag')}</span>
                     <span className={styles.serviceStatVal}>
-                      {formatMs(row.snapshot.snapshot?.eventLoopLagMs)}
+                      {formatMsLocalized(row.snapshot.snapshot?.eventLoopLagMs)}
                     </span>
                   </div>
                   <div className={styles.serviceStat}>
-                    <span className={styles.serviceStatLabel}>Ops</span>
+                    <span className={styles.serviceStatLabel}>{t('observability.metrics.statOps', undefined, 'Ops')}</span>
                     <span className={styles.serviceStatVal}>
                       {row.snapshot.snapshot?.activeOperations ?? '—'}
                     </span>
                   </div>
                   <div className={styles.serviceStat}>
-                    <span className={styles.serviceStatLabel}>Uptime</span>
+                    <span className={styles.serviceStatLabel}>{t('observability.metrics.statUptime', undefined, 'Uptime')}</span>
                     <span className={styles.serviceStatVal}>
-                      {formatUptime(row.snapshot.uptimeSec)}
+                      {formatUptimeLocalized(row.snapshot.uptimeSec)}
                     </span>
                   </div>
                 </div>
@@ -601,13 +669,15 @@ export function PrometheusMetricsPage() {
         <div className={styles.fleetSubGrid}>
           <div>
             <div className={styles.subSectionHeader}>
-              <h3 className={styles.subSectionTitle}>Project runtimes</h3>
+              <h3 className={styles.subSectionTitle}>{t('observability.metrics.projectRuntimes', undefined, 'Project runtimes')}</h3>
               <span className={styles.subSectionMeta}>
                 {runtimes ? `${runtimes.active} / ${runtimes.limit}` : '—'}
               </span>
             </div>
             {!runtimes || runtimes.runtimes.length === 0 ? (
-              <div className={styles.emptyLine}>No warm project runtimes initialized.</div>
+              <div className={styles.emptyLine}>
+                {t('observability.metrics.noWarmRuntimes', undefined, 'No warm project runtimes initialized.')}
+              </div>
             ) : (
               <div>
                 {runtimes.runtimes.map((rt) => (
@@ -617,12 +687,12 @@ export function PrometheusMetricsPage() {
                       <span>{projectNames.get(rt.projectId) ?? rt.projectId}</span>
                     </span>
                     <span className={styles.compactMeta}>
-                      <span>inflight {rt.inflight}</span>
-                      <span>restarts {rt.restarts}</span>
+                      <span>{t('observability.metrics.runtimeInflight', { count: rt.inflight }, 'inflight {count}')}</span>
+                      <span>{t('observability.metrics.runtimeRestarts', { count: rt.restarts }, 'restarts {count}')}</span>
                       {rt.keptRunningSchedules !== undefined && rt.keptRunningSchedules > 0 && (
-                        <span>sched {rt.keptRunningSchedules}</span>
+                        <span>{t('observability.metrics.runtimeSched', { count: rt.keptRunningSchedules }, 'sched {count}')}</span>
                       )}
-                      <span>{formatRelativeTime(rt.lastUsedAt)}</span>
+                      <span>{formatRelativeTimeLocalized(rt.lastUsedAt)}</span>
                     </span>
                   </div>
                 ))}
@@ -632,32 +702,36 @@ export function PrometheusMetricsPage() {
 
           <div>
             <div className={styles.subSectionHeader}>
-              <h3 className={styles.subSectionTitle}>State Broker cache</h3>
+              <h3 className={styles.subSectionTitle}>{t('observability.metrics.stateBrokerCache', undefined, 'State Broker cache')}</h3>
               <span className={styles.subSectionMeta}>
-                {cacheStats ? `up ${formatUptime(cacheStats.uptime / 1000)}` : '—'}
+                {cacheStats
+                  ? t('observability.metrics.stateBrokerUp', { uptime: formatUptimeLocalized(cacheStats.uptime / 1000) }, 'up {uptime}')
+                  : '—'}
               </span>
             </div>
             {stateBrokerQuery.isError ? (
-              <div className={styles.emptyLine}>State Broker unavailable.</div>
+              <div className={styles.emptyLine}>
+                {t('observability.metrics.stateBrokerUnavailable', undefined, 'State Broker unavailable.')}
+              </div>
             ) : !cacheStats ? (
               <UISkeleton active lines={2} />
             ) : (
               <>
                 <dl className={styles.cacheMiniGrid}>
                   <div>
-                    <dt className={styles.cacheMiniLabel}>Hit rate</dt>
+                    <dt className={styles.cacheMiniLabel}>{t('observability.metrics.hitRate', undefined, 'Hit rate')}</dt>
                     <dd className={styles.cacheMiniValue}>{(cacheStats.hitRate * 100).toFixed(1)}%</dd>
                   </div>
                   <div>
-                    <dt className={styles.cacheMiniLabel}>Entries</dt>
+                    <dt className={styles.cacheMiniLabel}>{t('observability.metrics.entries', undefined, 'Entries')}</dt>
                     <dd className={styles.cacheMiniValue}>{cacheStats.totalEntries}</dd>
                   </div>
                   <div>
-                    <dt className={styles.cacheMiniLabel}>Size</dt>
+                    <dt className={styles.cacheMiniLabel}>{t('observability.metrics.size', undefined, 'Size')}</dt>
                     <dd className={styles.cacheMiniValue}>{formatBytes(cacheStats.totalSize)}</dd>
                   </div>
                   <div>
-                    <dt className={styles.cacheMiniLabel}>Evictions</dt>
+                    <dt className={styles.cacheMiniLabel}>{t('observability.metrics.evictions', undefined, 'Evictions')}</dt>
                     <dd className={`${styles.cacheMiniValue} ${cacheStats.evictions > 100 ? styles.toneWarning : ''}`}>
                       {cacheStats.evictions}
                     </dd>
@@ -676,7 +750,7 @@ export function PrometheusMetricsPage() {
                   <div className={styles.namespaceLine}>
                     <UIStatusMark
                       tone={data.redis.lastStatus.healthy ? 'success' : 'error'}
-                      label={`Redis ${data.redis.lastStatus.state}`}
+                      label={t('observability.metrics.redisLabel', { state: data.redis.lastStatus.state }, 'Redis {state}')}
                       muted={data.redis.lastStatus.healthy}
                     />
                   </div>
@@ -694,26 +768,30 @@ export function PrometheusMetricsPage() {
       <section className={styles.surface}>
         <div className={styles.surfaceHeader}>
           <div className={styles.surfaceTitleGroup}>
-            <h2 className={styles.surfaceTitle}>Per-Plugin Traffic</h2>
+            <h2 className={styles.surfaceTitle}>{t('observability.metrics.perPluginTraffic', undefined, 'Per-Plugin Traffic')}</h2>
           </div>
           <div className={styles.surfaceMeta}>
-            <span>Selected project · {activeProjectName}</span>
+            <span>{t('observability.metrics.selectedProject', { name: activeProjectName }, 'Selected project · {name}')}</span>
           </div>
         </div>
         {(data.perPlugin ?? []).length === 0 ? (
           <div className={styles.emptyLine}>
-            No plugin REST traffic recorded since the REST process started.
+            {t(
+              'observability.metrics.noPluginTraffic',
+              undefined,
+              'No plugin REST traffic recorded since the REST process started.',
+            )}
           </div>
         ) : (
           <div className={styles.tableWrap}>
             <table className={styles.flatTable}>
               <thead>
                 <tr>
-                  <th>Plugin</th>
-                  <th className={styles.num}>Requests</th>
-                  <th className={styles.num}>Errors</th>
-                  <th className={styles.num}>Error rate</th>
-                  <th className={styles.num}>Avg latency</th>
+                  <th>{t('observability.metrics.colPlugin', undefined, 'Plugin')}</th>
+                  <th className={styles.num}>{t('observability.metrics.colRequests', undefined, 'Requests')}</th>
+                  <th className={styles.num}>{t('observability.metrics.colErrors', undefined, 'Errors')}</th>
+                  <th className={styles.num}>{t('observability.metrics.colErrorRate', undefined, 'Error rate')}</th>
+                  <th className={styles.num}>{t('observability.metrics.colAvgLatency', undefined, 'Avg latency')}</th>
                   <th className={styles.num} />
                 </tr>
               </thead>
@@ -730,7 +808,7 @@ export function PrometheusMetricsPage() {
                       <td className={`${styles.num} ${rate > 5 ? styles.toneError : rate > 0 ? styles.toneWarning : ''}`}>
                         {rate.toFixed(1)}%
                       </td>
-                      <td className={styles.num}>{formatMs(record.latency?.average)}</td>
+                      <td className={styles.num}>{formatMsLocalized(record.latency?.average)}</td>
                       <td className={styles.num}>
                         <UIButton
                           size="small"
@@ -742,7 +820,7 @@ export function PrometheusMetricsPage() {
                             })
                           }
                         >
-                          Logs →
+                          {t('observability.metrics.logsArrow', undefined, 'Logs →')}
                         </UIButton>
                       </td>
                     </tr>
@@ -757,29 +835,31 @@ export function PrometheusMetricsPage() {
       <section className={styles.surface}>
         <div className={styles.surfaceHeader}>
           <div className={styles.surfaceTitleGroup}>
-            <h2 className={styles.surfaceTitle}>Top Operations &amp; Routes</h2>
+            <h2 className={styles.surfaceTitle}>{t('observability.metrics.topOperations', undefined, 'Top Operations & Routes')}</h2>
           </div>
           <div className={styles.surfaceMeta}>
-            <span>Merged REST &amp; Gateway</span>
+            <span>{t('observability.metrics.mergedRestGateway', undefined, 'Merged REST & Gateway')}</span>
             {totalErrors > 0 && (
               <UIButton size="small" variant="text" onClick={() => openLogs({ level: 'error,fatal' })}>
-                View error logs →
+                {t('observability.metrics.viewErrorLogs', undefined, 'View error logs →')}
               </UIButton>
             )}
           </div>
         </div>
         {operations.length === 0 ? (
-          <div className={styles.emptyLine}>No operations recorded yet.</div>
+          <div className={styles.emptyLine}>
+            {t('observability.metrics.noOperations', undefined, 'No operations recorded yet.')}
+          </div>
         ) : (
           <div className={styles.tableWrap}>
             <table className={styles.flatTable}>
               <thead>
                 <tr>
-                  <th>Operation</th>
-                  <th>Source</th>
-                  <th className={styles.num}>Requests</th>
-                  <th className={styles.num}>Errors</th>
-                  <th className={styles.num}>Avg latency</th>
+                  <th>{t('observability.metrics.colOperation', undefined, 'Operation')}</th>
+                  <th>{t('observability.metrics.colSource', undefined, 'Source')}</th>
+                  <th className={styles.num}>{t('observability.metrics.colRequests', undefined, 'Requests')}</th>
+                  <th className={styles.num}>{t('observability.metrics.colErrors', undefined, 'Errors')}</th>
+                  <th className={styles.num}>{t('observability.metrics.colAvgLatency', undefined, 'Avg latency')}</th>
                   <th className={styles.num} />
                 </tr>
               </thead>
@@ -792,14 +872,14 @@ export function PrometheusMetricsPage() {
                     <td className={`${styles.num} ${row.errors > 0 ? styles.toneError : ''}`}>
                       {row.errors}
                     </td>
-                    <td className={styles.num}>{formatMs(row.avgDurationMs)}</td>
+                    <td className={styles.num}>{formatMsLocalized(row.avgDurationMs)}</td>
                     <td className={styles.num}>
                       <UIButton
                         size="small"
                         variant="text"
                         onClick={() => openLogs({ search: cleanOperationForSearch(row.operation) })}
                       >
-                        Logs →
+                        {t('observability.metrics.logsArrow', undefined, 'Logs →')}
                       </UIButton>
                     </td>
                   </tr>
@@ -816,7 +896,7 @@ export function PrometheusMetricsPage() {
             {Object.keys(data.errors?.byStatusCode ?? {}).length > 0 && (
               <div>
                 <div className={styles.subSectionHeader}>
-                  <h3 className={styles.subSectionTitle}>HTTP error codes</h3>
+                  <h3 className={styles.subSectionTitle}>{t('observability.metrics.httpErrorCodes', undefined, 'HTTP error codes')}</h3>
                 </div>
                 {Object.entries(data.errors.byStatusCode)
                   .sort(([a], [b]) => Number(b) - Number(a))
@@ -835,27 +915,29 @@ export function PrometheusMetricsPage() {
             {data.pluginMounts && (
               <div>
                 <div className={styles.subSectionHeader}>
-                  <h3 className={styles.subSectionTitle}>Plugin mounts</h3>
-                  <span className={styles.subSectionMeta}>Last mount run</span>
+                  <h3 className={styles.subSectionTitle}>{t('observability.metrics.pluginMounts', undefined, 'Plugin mounts')}</h3>
+                  <span className={styles.subSectionMeta}>{t('observability.metrics.lastMountRun', undefined, 'Last mount run')}</span>
                 </div>
                 <dl className={styles.cacheMiniGrid}>
                   <div>
-                    <dt className={styles.cacheMiniLabel}>Total</dt>
+                    <dt className={styles.cacheMiniLabel}>{t('observability.metrics.total', undefined, 'Total')}</dt>
                     <dd className={styles.cacheMiniValue}>{data.pluginMounts.total}</dd>
                   </div>
                   <div>
-                    <dt className={styles.cacheMiniLabel}>Succeeded</dt>
+                    <dt className={styles.cacheMiniLabel}>{t('observability.metrics.succeeded', undefined, 'Succeeded')}</dt>
                     <dd className={styles.cacheMiniValue}>{data.pluginMounts.succeeded}</dd>
                   </div>
                   <div>
-                    <dt className={styles.cacheMiniLabel}>Failed</dt>
+                    <dt className={styles.cacheMiniLabel}>{t('observability.metrics.failed', undefined, 'Failed')}</dt>
                     <dd className={`${styles.cacheMiniValue} ${data.pluginMounts.failed > 0 ? styles.toneError : ''}`}>
                       {data.pluginMounts.failed}
                     </dd>
                   </div>
                   <div>
-                    <dt className={styles.cacheMiniLabel}>Elapsed</dt>
-                    <dd className={styles.cacheMiniValue}>{Math.round(data.pluginMounts.elapsedMs)} ms</dd>
+                    <dt className={styles.cacheMiniLabel}>{t('observability.metrics.elapsed', undefined, 'Elapsed')}</dt>
+                    <dd className={styles.cacheMiniValue}>
+                      {t('observability.metrics.msValue', { value: Math.round(data.pluginMounts.elapsedMs) }, '{value} ms')}
+                    </dd>
                   </div>
                 </dl>
               </div>
@@ -867,16 +949,16 @@ export function PrometheusMetricsPage() {
       {(data.perTenant?.length ?? 0) > 1 && (
         <section className={styles.surface}>
           <div className={styles.surfaceHeader}>
-            <h2 className={styles.surfaceTitle}>Per-Tenant Metrics</h2>
+            <h2 className={styles.surfaceTitle}>{t('observability.metrics.perTenantMetrics', undefined, 'Per-Tenant Metrics')}</h2>
           </div>
           <div className={styles.tableWrap}>
             <table className={styles.flatTable}>
               <thead>
                 <tr>
-                  <th>Tenant</th>
-                  <th className={styles.num}>Requests</th>
-                  <th className={styles.num}>Errors</th>
-                  <th className={styles.num}>Avg latency</th>
+                  <th>{t('observability.metrics.colTenant', undefined, 'Tenant')}</th>
+                  <th className={styles.num}>{t('observability.metrics.colRequests', undefined, 'Requests')}</th>
+                  <th className={styles.num}>{t('observability.metrics.colErrors', undefined, 'Errors')}</th>
+                  <th className={styles.num}>{t('observability.metrics.colAvgLatency', undefined, 'Avg latency')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -885,7 +967,7 @@ export function PrometheusMetricsPage() {
                     <td className={styles.mono}>{item.tenantId}</td>
                     <td className={styles.num}>{item.requests}</td>
                     <td className={styles.num}>{item.errors}</td>
-                    <td className={styles.num}>{formatMs(item.latency?.average)}</td>
+                    <td className={styles.num}>{formatMsLocalized(item.latency?.average)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -899,8 +981,8 @@ export function PrometheusMetricsPage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="Metrics"
-        description="Project REST throughput, latency, and platform fleet health"
+        title={t('observability.metrics.title', undefined, 'Metrics')}
+        description={t('observability.metrics.description', undefined, 'Project REST throughput, latency, and platform fleet health')}
         actions={
           <div className={styles.headerActions}>
             <UISegmented
@@ -909,7 +991,7 @@ export function PrometheusMetricsPage() {
               options={RANGE_OPTIONS}
             />
             <UIButton variant="text" onClick={() => setEndpointsOpen(true)}>
-              Endpoints
+              {t('observability.metrics.endpoints', undefined, 'Endpoints')}
             </UIButton>
             <UIButton
               variant="text"
@@ -917,10 +999,10 @@ export function PrometheusMetricsPage() {
               loading={metricsQuery.isFetching}
               onClick={handleRefresh}
             >
-              Refresh
+              {t('observability.metrics.refresh', undefined, 'Refresh')}
             </UIButton>
             <UIButton onClick={() => openLogs({})}>
-              View Logs
+              {t('observability.metrics.viewLogs', undefined, 'View Logs')}
             </UIButton>
           </div>
         }
@@ -928,8 +1010,8 @@ export function PrometheusMetricsPage() {
           <UITabs
             syncUrl="search"
             items={[
-              { key: 'overview', label: 'Overview', children: overviewTab },
-              { key: 'routes', label: 'Plugins & Operations', children: pluginsTab },
+              { key: 'overview', label: t('observability.metrics.tabOverview', undefined, 'Overview'), children: overviewTab },
+              { key: 'routes', label: t('observability.metrics.tabRoutes', undefined, 'Plugins & Operations'), children: pluginsTab },
             ]}
           />
         }
@@ -939,14 +1021,16 @@ export function PrometheusMetricsPage() {
         open={endpointsOpen}
         onClose={() => setEndpointsOpen(false)}
         width={520}
-        title="Endpoints"
+        title={t('observability.metrics.endpoints', undefined, 'Endpoints')}
       >
         <div>
           <div className={styles.muted}>
             {gwSnapshot?.schema ?? restSnapshot?.schema ?? 'kb.observability/1'} · v
             {gwSnapshot?.contractVersion ?? restSnapshot?.contractVersion ?? '1.0'}
           </div>
-          <div className={styles.drawerSectionHeading}>Canonical scrape &amp; health URLs</div>
+          <div className={styles.drawerSectionHeading}>
+            {t('observability.metrics.canonicalUrlsHeading', undefined, 'Canonical scrape & health URLs')}
+          </div>
           <div>
             {scrapeEndpoints.map((ep) => (
               <div key={ep.url} className={styles.endpointRow}>
@@ -960,7 +1044,9 @@ export function PrometheusMetricsPage() {
           </div>
           {capabilities.length > 0 && (
             <>
-              <div className={styles.drawerSectionHeading}>Advertised capabilities</div>
+              <div className={styles.drawerSectionHeading}>
+                {t('observability.metrics.advertisedCapabilities', undefined, 'Advertised capabilities')}
+              </div>
               <div className={styles.capabilitiesText}>{capabilities.join(' · ')}</div>
             </>
           )}

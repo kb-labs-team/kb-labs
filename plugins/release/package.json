@@ -40,7 +40,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsup --config tsup.config.ts && pnpm run build:templates && pnpm run build:studio",
+    "build": "tsup --config tsup.config.ts && node -e \"const fs=require('node:fs');fs.rmSync('dist/locales',{recursive:true,force:true});fs.cpSync('locales','dist/locales',{recursive:true});\" && pnpm run build:templates && pnpm run build:studio",
     "build:templates": "cp -r src/workflows dist/",
     "build:studio": "rspack build --config rspack.studio.config.mjs",
     "clean": "rimraf dist",

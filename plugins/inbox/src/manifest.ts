@@ -23,6 +23,10 @@ export const manifest = {
     tags: ['email', 'inbox', 'imap', 'smtp', 'productivity'],
   },
 
+  i18n: {
+    locales: ['en', 'ru'],
+  },
+
   permissions,
 
   cli: mergeCliGroups(

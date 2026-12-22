@@ -11,6 +11,7 @@ import clsx from 'clsx';
 import { UIButton } from './UIButton';
 import { UIIcon } from './UIIcon';
 import type { UIButtonProps } from './UIButton';
+import { useUIKitLocale } from '../i18n/locale-context';
 import styles from './UICopyButton.module.css';
 
 export interface UICopyButtonProps
@@ -22,6 +23,7 @@ export interface UICopyButtonProps
 }
 
 export function UICopyButton({ value, size = 'small', label, style, 'aria-label': ariaLabel, ...rest }: UICopyButtonProps) {
+  const { messages } = useUIKitLocale();
   const [copied, setCopied] = React.useState(false);
 
   const handleCopy = (e: React.MouseEvent) => {
@@ -36,7 +38,7 @@ export function UICopyButton({ value, size = 'small', label, style, 'aria-label'
     <UIButton
       variant="text"
       size={size}
-      aria-label={ariaLabel ?? (copied ? 'Copied' : (label || 'Copy'))}
+      aria-label={ariaLabel ?? (copied ? messages.copy.copied : (label || messages.copy.label))}
       icon={
         <span key={copied ? 'check' : 'copy'} className={clsx(styles.icon, copied && styles.copied)}>
           <UIIcon name={copied ? 'CheckOutlined' : 'CopyOutlined'} />

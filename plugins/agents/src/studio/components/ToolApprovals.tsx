@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { UIButton, UICheckbox, UIIcon, UITypographyText, useMutateData, useUITheme } from '@kb-labs/sdk/studio';
+import { UIButton, UICheckbox, UIIcon, UITypographyText, useMutateData, usePluginI18n, useUITheme } from '@kb-labs/sdk/studio';
 import type { ToolConfirmation } from '../../contracts/index.js';
 
 type Answer = {
@@ -12,6 +12,7 @@ type Answer = {
 function ToolApproval({ request, hidden, setHidden }: {
   request: ToolConfirmation; hidden: boolean; setHidden: (id: string, hidden: boolean) => void;
 }) {
+  const { t } = usePluginI18n('@kb-labs/agents');
   const mutation = useMutateData<Answer>('/v1/activity/activity.interaction.answer');
   const [remember, setRemember] = useState(false);
   const submitting = useRef(false);
@@ -48,30 +49,30 @@ function ToolApproval({ request, hidden, setHidden }: {
     <div role="alert" style={{ display: 'grid', gap: 8, overflowWrap: 'anywhere' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
         <UIIcon name="SafetyCertificateOutlined" style={{ color: token.colorWarning, fontSize: 17 }} />
-        {command ? 'Allow this command?' : 'Allow this operation?'}
+        {command ? t('approvals.allowCommand', undefined, 'Allow this command?') : t('approvals.allowOperation', undefined, 'Allow this operation?')}
       </div>
       {command ? <code style={{
         display: 'block', padding: '8px 10px', borderRadius: 6, background: token.colorFillSecondary,
         fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', whiteSpace: 'pre-wrap',
       }}>{command}</code> : <div style={{ whiteSpace: 'pre-wrap' }}>{request.prompt}</div>}
       {cwd && cwd !== '.' && cwd !== './' && <div style={{ color: token.colorTextSecondary }}>
-        Working directory <code>{cwd}</code>
+        {t('approvals.workingDirectory', undefined, 'Working directory')} <code>{cwd}</code>
       </div>}
     </div>
     <div role="status" style={{ color: token.colorTextSecondary, fontSize: 12 }}>
-      {expired ? 'Request expired' : 'Waiting for approval'}
-      {!expired && request.risk && ` · ${request.risk} risk`}
+      {expired ? t('approvals.expired', undefined, 'Request expired') : t('approvals.waiting', undefined, 'Waiting for approval')}
+      {!expired && request.risk && ` · ${t('approvals.riskSuffix', { risk: request.risk }, `${request.risk} risk`)}`}
     </div>
     {!expired && <>
-      {failed && <div role="alert"><UITypographyText type="danger">Could not send the decision. Try again.</UITypographyText></div>}
+      {failed && <div role="alert"><UITypographyText type="danger">{t('approvals.sendError', undefined, 'Could not send the decision. Try again.')}</UITypographyText></div>}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
         <div>{request.rememberable && <UICheckbox checked={remember} disabled={mutation.isLoading} onChange={setRemember}>
-          Remember for this project
+          {t('approvals.rememberProject', undefined, 'Remember for this project')}
         </UICheckbox>}</div>
         <div style={{ display: 'flex', gap: 8 }}>
-          <UIButton size="small" disabled={mutation.isLoading} onClick={() => answer('decline')}>Deny</UIButton>
+          <UIButton size="small" disabled={mutation.isLoading} onClick={() => answer('decline')}>{t('approvals.deny', undefined, 'Deny')}</UIButton>
           <UIButton size="small" variant="primary" disabled={mutation.isLoading} onClick={() => answer(remember ? 'approve_project' : 'approve')}>
-            {remember ? 'Allow for project' : 'Allow once'}
+            {remember ? t('approvals.allowProject', undefined, 'Allow for project') : t('approvals.allowOnce', undefined, 'Allow once')}
           </UIButton>
         </div>
       </div>
@@ -81,6 +82,7 @@ function ToolApproval({ request, hidden, setHidden }: {
 
 export function ToolApprovals({ requests }: { requests: ToolConfirmation[] }) {
   const { token } = useUITheme();
+  const { t } = usePluginI18n('@kb-labs/agents');
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
   function setHidden(id: string, hidden: boolean) {
     setHiddenIds(previous => {
@@ -90,7 +92,7 @@ export function ToolApprovals({ requests }: { requests: ToolConfirmation[] }) {
     });
   }
   if (!requests.length) { return null; }
-  return <section aria-label="Tool approval" style={{
+  return <section aria-label={t('approvals.ariaLabel', undefined, 'Tool approval')} style={{
     maxHeight: '40dvh', overflowY: 'auto', display: requests.every(request => hiddenIds.has(request.id)) ? 'none' : 'grid',
     borderBottom: '1px solid ' + token.colorBorderSecondary,
     color: token.colorText, fontSize: 13,

@@ -31,6 +31,7 @@ import { ErrorBoundary } from './components/error-boundary';
 import { STUDIO_NAVIGATION_SECTIONS } from '@kb-labs/plugin-contracts/studio-navigation';
 import { useSettings } from './providers/settings-provider';
 import { useStudioTheme } from './hooks/use-studio-theme';
+import { useManifestI18nBundle } from './i18n/use-manifest-i18n';
 import { ShortcutsHelpModal } from './components/shortcuts-help-modal';
 import {
   canRunCoreShortcut,
@@ -49,12 +50,12 @@ import { ProjectContextSelector } from './components/project-context-selector';
 import { ProjectBootstrapGate } from './providers/project-bootstrap-gate';
 import { useProjectContext } from './providers/project-context-provider';
 import { AVAILABLE_ICONS, KBPageLayout, PluginMonogram, type NavigationItem } from '@/components/ui';
-import { ShellBackProvider, useHostBridge } from '@kb-labs/studio-hooks';
+import { ShellBackProvider, useHostBridge, useLocale } from '@kb-labs/studio-hooks';
 import sidebarStyles from '@/components/ui/kb-sidebar.module.css';
 
 // Module routes
 import { dashboardRoutes, dashboardNavigation } from './modules/dashboard/routes';
-import { activityRoutes, activityNavigation } from './modules/activity/routes';
+import { activityRoutes, activityNavigation as activityNavigationItem } from './modules/activity/routes';
 import { projectsRoutes, projectsNavigation } from './modules/projects/routes';
 import { pluginsRoutes, pluginsNavigation } from './modules/plugins/routes';
 import { observabilityRoutes, observabilityNavigation } from './modules/observability/routes';
@@ -95,7 +96,7 @@ const settingsSection: NavigationItem = {
 const systemNavigation: NavigationItem[] = [
   { key: 'home', label: 'Home', children: [
     { ...dashboardNavigation, icon: <PanelsTopLeft size={16} /> },
-    { ...activityNavigation, icon: <Activity size={16} /> },
+    { ...activityNavigationItem, icon: <Activity size={16} /> },
     { ...projectsNavigation, icon: <Folder size={16} /> },
   ] },
   ...(studioComponentEnabled(getStudioEnv(), 'workflow') ? [workflowNavigation] : []),
@@ -118,9 +119,54 @@ function LayoutContent() {
   const sources = useDataSources();
   const { settings, updateSettings } = useSettings();
   const { resolvedTheme, setTheme } = useStudioTheme();
+  const { locale, t } = useLocale();
+  const manifestI18n = useManifestI18nBundle(projectId, locale);
   const commandPalette = useCommandPalette();
   const hostBridge = useHostBridge();
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
+
+  const localizedSystemNavigation = React.useMemo<NavigationItem[]>(() => [
+    {
+      key: 'home',
+      label: t('nav.home', undefined, 'Home'),
+      children: [
+        { ...dashboardNavigation, label: t('nav.dashboard', undefined, 'Dashboard'), icon: <PanelsTopLeft size={16} /> },
+        { ...activityNavigationItem, label: t('nav.activity', undefined, 'Activity'), icon: <Activity size={16} /> },
+        { ...projectsNavigation, label: t('nav.projects', undefined, 'Projects'), icon: <Folder size={16} /> },
+      ],
+    },
+    ...(studioComponentEnabled(getStudioEnv(), 'workflow')
+      ? [{
+          ...workflowNavigation,
+          label: t('nav.workflows', undefined, 'Workflows'),
+          children: workflowNavigation.children?.map((child) => {
+            const tabKey = child.key.replace(/^workflows\./, '');
+            return { ...child, label: t(`nav.workflowTabs.${tabKey}`, undefined, child.label) };
+          }),
+        }]
+      : []),
+    {
+      ...observabilityNavigation,
+      label: t('nav.observability', undefined, 'Observability'),
+      children: observabilityNavigation.children?.map((child) => {
+        const tabKey = child.key === 'observability-prometheus' ? 'metrics' : child.key === 'observability-logs' ? 'logs' : child.key;
+        return { ...child, label: t(`nav.observabilityTabs.${tabKey}`, undefined, child.label) };
+      }),
+    },
+    { ...pluginsNavigation, label: t('nav.marketplace', undefined, 'Marketplace') },
+  ], [t]);
+
+  const localizedSettingsSection = React.useMemo<NavigationItem>(() => ({
+    ...settingsNavigation,
+    label: t('nav.settings', undefined, 'Settings'),
+    path: undefined,
+    children: [
+      { key: 'appearance', path: '/settings', label: t('nav.settingsTabs.appearance', undefined, 'Appearance'), icon: <Palette size={16} /> },
+      { key: 'navigation', path: '/settings/navigation', label: t('nav.settingsTabs.navigation', undefined, 'Navigation'), icon: <ListTree size={16} /> },
+      { key: 'privacy', path: '/settings/privacy', label: t('nav.settingsTabs.privacy', undefined, 'Data & Privacy'), icon: <Shield size={16} /> },
+      { key: 'experimental', path: '/settings/experimental', label: t('nav.settingsTabs.experimental', undefined, 'Experimental'), icon: <FlaskConical size={16} /> },
+    ],
+  }), [t]);
 
   // Notifications hook
   const {
@@ -141,9 +187,9 @@ function LayoutContent() {
   const hasData = registry.plugins.length > 0;
   // Build plugin nav from V2 registry menus
   const pluginNavModel = React.useMemo<PluginNavModel[]>(() => {
-    if (!hasData) {return [];}
-    return buildPluginNavModel(registry, auth.permissions);
-  }, [registry, hasData, auth.permissions]);
+    if (!hasData) { return []; }
+    return buildPluginNavModel(registry, auth.permissions, { manifestI18n, locale });
+  }, [registry, hasData, auth.permissions, manifestI18n, locale]);
 
   const orderedSections = React.useMemo(
     () => getOrderedSections(settings.navigation),
@@ -160,7 +206,11 @@ function LayoutContent() {
       if (model.routes.length === 0) { return []; }
       const itemKey = `plugin-${model.pluginId}`;
       const isPinned = pinnedSet.has(itemKey);
-      const declaredLabel = BUILTIN_SECTION_LABELS.get(model.section) ?? 'Other';
+      const declaredLabel = t(
+        `nav.sections.${model.section}`,
+        undefined,
+        BUILTIN_SECTION_LABELS.get(model.section) ?? 'Other',
+      );
       const effectiveSection = resolveAppSection(itemKey, model.section, settings.navigation);
       const hasOverride = itemKey in placement && placement[itemKey] !== undefined;
 
@@ -194,23 +244,25 @@ function LayoutContent() {
       const actions = [
         {
           key: 'pin',
-          label: isPinned ? 'Unpin from sidebar' : 'Pin to sidebar',
+          label: isPinned
+            ? (locale === 'ru' ? 'Открепить от панели' : 'Unpin from sidebar')
+            : (locale === 'ru' ? 'Закрепить в панели' : 'Pin to sidebar'),
           onClick: togglePin,
         },
         {
           key: 'move',
-          label: 'Move to section',
+          label: locale === 'ru' ? 'Переместить в раздел' : 'Move to section',
           children: [
             ...orderedSections.map((sec) => ({
               key: `move-${sec.id}`,
-              label: sec.label,
+              label: BUILTIN_SECTION_LABELS.has(sec.id) ? t(`nav.sections.${sec.id}`, undefined, sec.label) : sec.label,
               icon: sec.id === effectiveSection ? <Check size={14} strokeWidth={2} aria-hidden="true" /> : undefined,
               onClick: () => setPlacement(sec.id),
             })),
             { type: 'divider' as const, key: 'move-divider' },
             {
               key: 'move-default',
-              label: `Default (${declaredLabel})`,
+              label: locale === 'ru' ? `По умолчанию (${declaredLabel})` : `Default (${declaredLabel})`,
               disabled: !hasOverride,
               onClick: () => setPlacement(undefined),
             },
@@ -218,13 +270,13 @@ function LayoutContent() {
         },
         {
           key: 'hide',
-          label: 'Hide',
+          label: locale === 'ru' ? 'Скрыть' : 'Hide',
           onClick: hideApp,
         },
         { type: 'divider' as const, key: 'customize-divider' },
         {
           key: 'customize',
-          label: 'Customize sidebar…',
+          label: locale === 'ru' ? 'Настроить панель…' : 'Customize sidebar…',
           onClick: () => navigate('/settings/navigation'),
         },
       ];
@@ -253,7 +305,7 @@ function LayoutContent() {
 
       return [{ item, section: model.section }];
     });
-  }, [pluginNavModel, settings.navigation, orderedSections, updateSettings, navigate]);
+  }, [pluginNavModel, settings.navigation, orderedSections, updateSettings, navigate, locale, t]);
 
   const appItems = React.useMemo(() => appEntries.map((entry) => entry.item), [appEntries]);
   const appEntryByKey = React.useMemo(
@@ -385,7 +437,7 @@ function LayoutContent() {
     return appEntries.filter((entry) => hiddenSet.has(entry.item.key)).length;
   }, [appEntries, settings.navigation.hidden]);
 
-  const allNavigationItems: NavigationItem[] = [...systemNavigation];
+  const allNavigationItems: NavigationItem[] = [...localizedSystemNavigation];
   const { pinned, remaining } = splitPinnedNavigation(appItems, settings.navigation.pinnedKeys);
   allNavigationItems.push(...pinned.map((item) => ({ ...item, pinned: true })));
   if (remaining.length) {
@@ -393,13 +445,23 @@ function LayoutContent() {
       const entry = appEntryByKey.get(item.key);
       return entry ? [entry] : [];
     });
+    const localizedAppsChildren = buildAppsNavigation(remainingEntries, settings.navigation).map((group) => {
+      if (group.type !== 'group') { return group; }
+      const sectionId = group.key.startsWith('section-') ? group.key.slice('section-'.length) : group.key;
+      return BUILTIN_SECTION_LABELS.has(sectionId)
+        ? { ...group, label: t(`nav.sections.${sectionId}`, undefined, group.label) }
+        : group;
+    });
     allNavigationItems.push({
-      key: 'apps', label: 'Apps',
-      children: buildAppsNavigation(remainingEntries, settings.navigation),
+      key: 'apps', label: t('nav.apps', undefined, 'Apps'),
+      children: localizedAppsChildren,
     });
   }
-  if (access.canAdminister) allNavigationItems.push(adminNavigation(access));
-  allNavigationItems.push(settingsSection);
+  if (access.canAdminister) {
+    const adminItem = adminNavigation(access, locale);
+    allNavigationItems.push({ ...adminItem, label: t('nav.administration', undefined, adminItem.label) });
+  }
+  allNavigationItems.push(localizedSettingsSection);
   const hiddenSet = new Set(settings.navigation.hidden);
   const annotateAttention = (items: NavigationItem[]): NavigationItem[] => items.map(item => ({
     ...item,
@@ -417,12 +479,14 @@ function LayoutContent() {
     <>
       <button type="button" className={sidebarStyles.panelLink} onClick={() => navigate('/marketplace')}>
         <span className={sidebarStyles.panelLinkIcon}><Plus size={15} strokeWidth={1.7} aria-hidden="true" /></span>
-        <span className={sidebarStyles.panelLinkLabel}>Manage apps</span>
+        <span className={sidebarStyles.panelLinkLabel}>{t('shell.manageApps', undefined, 'Manage apps')}</span>
       </button>
       {hiddenAvailableCount > 0 && (
         <button type="button" className={sidebarStyles.panelLink} onClick={() => navigate('/settings/navigation')}>
           <span className={sidebarStyles.panelLinkIcon}><EyeOff size={15} strokeWidth={1.6} aria-hidden="true" /></span>
-          <span className={sidebarStyles.panelLinkLabel}>{`Hidden apps (${hiddenAvailableCount})`}</span>
+          <span className={sidebarStyles.panelLinkLabel}>
+            {locale === 'ru' ? `Скрытые приложения (${hiddenAvailableCount})` : `Hidden apps (${hiddenAvailableCount})`}
+          </span>
         </button>
       )}
     </>
@@ -474,22 +538,22 @@ function LayoutContent() {
           onLogout: access.isMachine ? undefined : () => { void handleLogout(); },
           profileMenuItems: access.isMachine
             ? [
-                { key: 'shortcuts', label: 'Keyboard shortcuts', onClick: () => setShortcutsOpen(true) },
+                { key: 'shortcuts', label: t('shell.keyboardShortcuts', undefined, 'Keyboard shortcuts'), onClick: () => setShortcutsOpen(true) },
                 ...(hostBridge.openServerSwitcher
-                  ? [{ key: 'switch-server', label: 'Switch server…', onClick: () => hostBridge.openServerSwitcher?.() }]
+                  ? [{ key: 'switch-server', label: locale === 'ru' ? 'Сменить сервер…' : 'Switch server…', onClick: () => hostBridge.openServerSwitcher?.() }]
                   : []),
-                { key: 'settings', label: 'Settings', onClick: () => navigate('/settings') },
+                { key: 'settings', label: t('nav.settings', undefined, 'Settings'), onClick: () => navigate('/settings') },
               ]
             : [
-                { key: 'settings', label: 'Settings', onClick: () => navigate('/settings') },
-                { key: 'sessions', label: 'Sessions', onClick: () => navigate('/account/sessions') },
-                { key: 'password', label: 'Change password', onClick: () => navigate('/account/password') },
-                { key: 'tokens', label: 'API tokens', onClick: () => navigate('/account/tokens') },
-                { key: 'shortcuts', label: 'Keyboard shortcuts', onClick: () => setShortcutsOpen(true) },
+                { key: 'settings', label: t('nav.settings', undefined, 'Settings'), onClick: () => navigate('/settings') },
+                { key: 'sessions', label: locale === 'ru' ? 'Сессии' : 'Sessions', onClick: () => navigate('/account/sessions') },
+                { key: 'password', label: locale === 'ru' ? 'Сменить пароль' : 'Change password', onClick: () => navigate('/account/password') },
+                { key: 'tokens', label: locale === 'ru' ? 'API-токены' : 'API tokens', onClick: () => navigate('/account/tokens') },
+                { key: 'shortcuts', label: t('shell.keyboardShortcuts', undefined, 'Keyboard shortcuts'), onClick: () => setShortcutsOpen(true) },
                 ...(hostBridge.openServerSwitcher
-                  ? [{ key: 'switch-server', label: 'Switch server…', onClick: () => hostBridge.openServerSwitcher?.() }]
+                  ? [{ key: 'switch-server', label: locale === 'ru' ? 'Сменить сервер…' : 'Switch server…', onClick: () => hostBridge.openServerSwitcher?.() }]
                   : []),
-                { key: 'logout', label: 'Logout', danger: true, onClick: () => { void handleLogout(); } },
+                { key: 'logout', label: t('shell.signOut', undefined, 'Logout'), danger: true, onClick: () => { void handleLogout(); } },
               ],
           userName: auth.status === 'authenticated' ? auth.user.email : '',
           onOpenSearch: commandPalette.open,

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UICard, UIStatistic } from '@kb-labs/studio-ui-kit';
 import './AnimatedMetricCard.css';
 
@@ -27,6 +28,7 @@ export function AnimatedMetricCard({
   animationDuration = 1000,
   loading = false,
 }: AnimatedMetricCardProps) {
+  const { t } = useLocale();
   const [displayValue, setDisplayValue] = useState(previousValue ?? value);
   const [isAnimating, setIsAnimating] = useState(false);
 
@@ -102,7 +104,7 @@ export function AnimatedMetricCard({
             >
               <span>{isIncrease ? '↑' : '↓'}</span>
               <span>{Math.abs(changePercent).toFixed(1)}%</span>
-              <span style={{ color: 'var(--text-tertiary)' }}>from previous</span>
+              <span style={{ color: 'var(--text-tertiary)' }}>{t('dashboard.metricCard.fromPrevious', undefined, 'from previous')}</span>
             </div>
           )}
         </div>

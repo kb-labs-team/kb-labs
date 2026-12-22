@@ -86,6 +86,9 @@ export const manifest = {
     description: 'Plan, execute, and audit releases across your workspace',
     tags: ['release', 'publish', 'versioning'],
   },
+  i18n: {
+    locales: ['en', 'ru'],
+  },
 
   // Platform requirements
   platform: {

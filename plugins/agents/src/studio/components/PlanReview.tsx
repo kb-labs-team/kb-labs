@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   UIButton, UIIcon, UITooltip, UIModal, UISpin, UIMarkdownViewer, UITypographyText,
-  UIList, UIListItem, UIStack, UIFlex, useData, useMutateData, useUIMessage,
+  UIList, UIListItem, UIStack, UIFlex, useData, useMutateData, usePluginI18n, useUIMessage,
 } from '@kb-labs/sdk/studio';
 import type { ToolAccess } from './WorkspaceControls';
 import type { ModelSettings, TaskPlan } from '../../contracts/index.js';
@@ -10,6 +10,7 @@ export function PlanReview({ sessionId, disabled, onStarted, access, model }: {
   sessionId: string; disabled: boolean; onStarted: (runId: string) => void;
   access: ToolAccess; model: ModelSettings;
 }) {
+  const { t } = usePluginI18n('@kb-labs/agents');
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) { return; }
@@ -37,7 +38,7 @@ export function PlanReview({ sessionId, disabled, onStarted, access, model }: {
       setApprovedRevision(revision);
     } catch (error) {
       setApprovedRevision(null);
-      messageApi.error(error instanceof Error ? error.message : 'Plan approval failed');
+      messageApi.error(error instanceof Error ? error.message : t('plan.approveError', undefined, 'Plan approval failed'));
       void plan.refetch();
     }
   };
@@ -52,7 +53,7 @@ export function PlanReview({ sessionId, disabled, onStarted, access, model }: {
       onStarted(result.runId);
     } catch (error) {
       setApprovedRevision(null);
-      messageApi.error(error instanceof Error ? error.message : 'Plan execution failed');
+      messageApi.error(error instanceof Error ? error.message : t('plan.executeError', undefined, 'Plan execution failed'));
       void plan.refetch();
     }
   };
@@ -64,21 +65,22 @@ export function PlanReview({ sessionId, disabled, onStarted, access, model }: {
       setApprovedRevision(null);
     } catch (error) {
       setApprovedRevision(null);
-      messageApi.error(error instanceof Error ? error.message : 'Could not decline plan');
+      messageApi.error(error instanceof Error ? error.message : t('plan.declineError', undefined, 'Could not decline plan'));
       void plan.refetch();
     }
   };
   const close = () => { setOpen(false); setApprovedRevision(null); };
+  const reviewLabel = t('plan.review', undefined, 'Review plan');
   return <>
     {holder}
-    <UITooltip title="Review plan" trigger={['hover', 'focus']}><span><UIButton size="small" variant="text" aria-label="Review plan" aria-expanded={open} icon={<UIIcon name="FileTextOutlined" />} disabled={disabled} onClick={() => {
+    <UITooltip title={reviewLabel} trigger={['hover', 'focus']}><span><UIButton size="small" variant="text" aria-label={reviewLabel} aria-expanded={open} icon={<UIIcon name="FileTextOutlined" />} disabled={disabled} onClick={() => {
       setApprovedRevision(null);
       setOpen(true);
     }} /></span></UITooltip>
-    <UIModal open={open} title="Review plan" width="large" footer={null} onCancel={close}>
+    <UIModal open={open} title={reviewLabel} width="large" footer={null} onCancel={close}>
       {plan.isLoading && <UISpin size="small" />}
-      {plan.isError && <UIButton onClick={() => void plan.refetch()}>Retry plan</UIButton>}
-      {!plan.isLoading && !plan.isError && !plan.data?.plan && <UITypographyText type="secondary">No plan available</UITypographyText>}
+      {plan.isError && <UIButton onClick={() => void plan.refetch()}>{t('plan.retry', undefined, 'Retry plan')}</UIButton>}
+      {!plan.isLoading && !plan.isError && !plan.data?.plan && <UITypographyText type="secondary">{t('plan.empty', undefined, 'No plan available')}</UITypographyText>}
       {plan.data?.plan && <div>
         <UITypographyText strong>{plan.data.plan.task}</UITypographyText>
         {plan.data.plan.markdown
@@ -88,16 +90,16 @@ export function PlanReview({ sessionId, disabled, onStarted, access, model }: {
               <UITypographyText strong>{phase.name}</UITypographyText>
               {!!phase.steps.length && <UIList size="small" dataSource={phase.steps} renderItem={step => <UIListItem>{step.action}</UIListItem>} />}
             </UIStack></UIListItem>} />}
-        {plan.data.specMarkdown && <section aria-label="Detailed specification">
-          <UITypographyText strong>Detailed specification</UITypographyText>
+        {plan.data.specMarkdown && <section aria-label={t('plan.specAria', undefined, 'Detailed specification')}>
+          <UITypographyText strong>{t('plan.specAria', undefined, 'Detailed specification')}</UITypographyText>
           <UIMarkdownViewer content={plan.data.specMarkdown} />
         </section>}
         <UIFlex gap={2} wrap="wrap">
-          <UIButton size="small" disabled={!revision || decline.isLoading} onClick={() => void declineCurrent()}>Decline plan</UIButton>
+          <UIButton size="small" disabled={!revision || decline.isLoading} onClick={() => void declineCurrent()}>{t('plan.decline', undefined, 'Decline plan')}</UIButton>
           <UIButton size="small" disabled={!revision || disabled || approve.isLoading || approvedRevision === revision}
-            onClick={() => void approveCurrent()}>Approve plan</UIButton>
+            onClick={() => void approveCurrent()}>{t('plan.approve', undefined, 'Approve plan')}</UIButton>
           <UIButton size="small" variant="primary" disabled={!revision || approvedRevision !== revision || disabled || execute.isLoading}
-            onClick={() => void executeCurrent()}>Execute approved plan</UIButton>
+            onClick={() => void executeCurrent()}>{t('plan.execute', undefined, 'Execute approved plan')}</UIButton>
         </UIFlex>
       </div>}
     </UIModal>

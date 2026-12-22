@@ -1,0 +1,10 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "en",
+  "manifest": {
+    "display": {
+      "name": "Steward",
+      "description": "Personal PM/CRM tool-layer for AI agents: projects, people, commitments, and routing across dozens of parallel projects."
+    }
+  }
+}

@@ -46,6 +46,9 @@ export const manifest = {
       'Config-driven monitoring for VPS hosts, root/rootless Docker containers, S3 backup buckets, and HTTPS/TLS endpoints.',
     tags: ['ops', 'vps', 'docker', 's3', 'backups', 'monitoring'],
   },
+  i18n: {
+    locales: ['en', 'ru'],
+  },
   platform: {
     requires: ['documentDatabase'],
   },

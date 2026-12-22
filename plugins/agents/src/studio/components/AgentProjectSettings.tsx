@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   UIButton, UIInput, UISwitch, UITypographyText, UITabs, UIList, UIListItem,
-  UIListItemMeta, UIStack, UIForm, UIFormItem, UIAlert, UIEmptyState, UISkeleton, UIPage, UIPageHeader, UIModal, UIMarkdownViewer, UIMarkdownEditor, useData, useMutateData, useShellBack,
+  UIListItemMeta, UIStack, UIForm, UIFormItem, UIAlert, UIEmptyState, UISkeleton, UIPage, UIPageHeader, UIModal, UIMarkdownViewer, UIMarkdownEditor, useData, useMutateData, usePluginI18n, useShellBack,
 } from '@kb-labs/sdk/studio';
 import type { ProjectSkill, InstructionFile, EffectiveInstructions } from '../../contracts/index.js';
 import { CommandPermissions } from './CommandPermissions';
@@ -9,7 +9,7 @@ import { McpSettings } from './McpSettings';
 
 const base = '/v1/plugins/agents/settings';
 
-function errorText(error: unknown) { return error instanceof Error ? error.message : 'Request failed'; }
+function errorText(error: unknown, fallback = 'Request failed') { return error instanceof Error ? error.message : fallback; }
 
 function skillMarkdown(content: string) {
   return content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trimStart();
@@ -22,18 +22,19 @@ export function useProjectSkills() {
 export function AgentProjectSettings({ onBack, section, onSection }: {
   onBack: () => void; section: string; onSection: (value: string) => void;
 }) {
-  useShellBack({ onBack, label: 'Back to chat' });
+  const { t } = usePluginI18n('@kb-labs/agents');
+  useShellBack({ onBack, label: t('settings.backToChat', undefined, 'Back to chat') });
   return (
     <UIPage width="narrow">
       <UIPageHeader
-        title="Agent settings"
-        description="Skills, MCP servers, instructions, and command permissions for the selected project."
+        title={t('settings.title', undefined, 'Agent settings')}
+        description={t('settings.description', undefined, 'Skills, MCP servers, instructions, and command permissions for the selected project.')}
         tabs={
           <UITabs activeKey={section} onChange={onSection} items={[
-            { key: 'skills', label: 'Skills', children: <SkillsSettings /> },
-            { key: 'mcp', label: 'MCP servers', children: <McpSettings /> },
-            { key: 'instructions', label: 'Instructions', children: <InstructionsSettings /> },
-            { key: 'commands', label: 'Command permissions', children: <CommandPermissions /> },
+            { key: 'skills', label: t('settings.tabSkills', undefined, 'Skills'), children: <SkillsSettings /> },
+            { key: 'mcp', label: t('settings.tabMcp', undefined, 'MCP servers'), children: <McpSettings /> },
+            { key: 'instructions', label: t('settings.tabInstructions', undefined, 'Instructions'), children: <InstructionsSettings /> },
+            { key: 'commands', label: t('settings.tabCommands', undefined, 'Command permissions'), children: <CommandPermissions /> },
           ]} />
         }
       />
@@ -42,6 +43,7 @@ export function AgentProjectSettings({ onBack, section, onSection }: {
 }
 
 function SkillsSettings() {
+  const { t } = usePluginI18n('@kb-labs/agents');
   const skills = useProjectSkills();
   const update = useMutateData<{ name: string; enabled: boolean }>(
     input => base + '/skills/' + encodeURIComponent(input.name),
@@ -49,23 +51,24 @@ function SkillsSettings() {
   const [selected, setSelected] = useState<string | null>(null);
   const detail = useData<{ skill: ProjectSkill }>(base + '/skills/' + encodeURIComponent(selected ?? ''), { enabled: !!selected, retry: false });
   const [error, setError] = useState('');
+  const fallbackErr = t('common.requestFailed', undefined, 'Request failed');
   async function toggle(name: string, enabled: boolean) {
-    try { setError(''); await update.mutateAsync({ name, enabled }); await skills.refetch(); } catch (e) { setError(errorText(e)); }
+    try { setError(''); await update.mutateAsync({ name, enabled }); await skills.refetch(); } catch (e) { setError(errorText(e, fallbackErr)); }
   }
   return <UIStack spacing={3}>
-    <UITypographyText type="secondary">Enabled skills appear in the composer after typing $.</UITypographyText>
+    <UITypographyText type="secondary">{t('settings.skillsHint', undefined, 'Enabled skills appear in the composer after typing $.')}</UITypographyText>
     {skills.isLoading && <UISkeleton active lines={3} />}
-    {skills.isError && <UIAlert variant="error" showIcon message={errorText(skills.error)} action={<UIButton onClick={() => void skills.refetch()}>Retry</UIButton>} />}
-    {!skills.isLoading && !skills.isError && !skills.data?.skills?.length && <UIEmptyState title="No project skills found" />}
+    {skills.isError && <UIAlert variant="error" showIcon message={errorText(skills.error, fallbackErr)} action={<UIButton onClick={() => void skills.refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>} />}
+    {!skills.isLoading && !skills.isError && !skills.data?.skills?.length && <UIEmptyState title={t('settings.skillsEmpty', undefined, 'No project skills found')} />}
     {!!skills.data?.skills.length && <UIList dataSource={skills.data.skills} renderItem={skill => <UIListItem actions={[
-      <UIButton key="view" size="small" variant="text" aria-label={'View skill ' + skill.name} onClick={() => setSelected(skill.name)}>View</UIButton>,
-      <UISwitch key="enabled" aria-label={'Enable ' + skill.name} checked={skill.enabled} disabled={update.isLoading} onChange={enabled => void toggle(skill.name, enabled)} />,
+      <UIButton key="view" size="small" variant="text" aria-label={t('settings.skillsViewAria', { name: skill.name }, 'View skill ' + skill.name)} onClick={() => setSelected(skill.name)}>{t('settings.skillsView', undefined, 'View')}</UIButton>,
+      <UISwitch key="enabled" aria-label={t('settings.skillsEnableAria', { name: skill.name }, 'Enable ' + skill.name)} checked={skill.enabled} disabled={update.isLoading} onChange={enabled => void toggle(skill.name, enabled)} />,
     ]}>
       <UIListItemMeta title={skill.name} description={skill.description} />
     </UIListItem>} />}
-    <UIModal open={!!selected} title={selected ? selected + ' · Skill content' : 'Skill content'} width="large"
-      onCancel={() => setSelected(null)} footer={<UIButton autoFocus onClick={() => setSelected(null)}>Close</UIButton>}>
-      {detail.isLoading ? <UISkeleton active lines={5} /> : detail.isError ? <UIAlert variant="error" message={errorText(detail.error)} />
+    <UIModal open={!!selected} title={selected ? t('settings.skillContentTitle', { name: selected }, selected + ' · Skill content') : t('settings.skillContentFallback', undefined, 'Skill content')} width="large"
+      onCancel={() => setSelected(null)} footer={<UIButton autoFocus onClick={() => setSelected(null)}>{t('common.close', undefined, 'Close')}</UIButton>}>
+      {detail.isLoading ? <UISkeleton active lines={5} /> : detail.isError ? <UIAlert variant="error" message={errorText(detail.error, fallbackErr)} />
         : <UIMarkdownViewer content={skillMarkdown(detail.data?.skill.content ?? '')} style={{ padding: 0 }} />}
     </UIModal>
     {error && <UIAlert variant="error" showIcon message={error} />}
@@ -73,6 +76,7 @@ function SkillsSettings() {
 }
 
 function InstructionsSettings() {
+  const { t } = usePluginI18n('@kb-labs/agents');
   const files = useData<{ files: InstructionFile[] }>(base + '/instructions', { retry: false });
   const [path, setPath] = useState('');
   const [content, setContent] = useState('');
@@ -84,15 +88,16 @@ function InstructionsSettings() {
   const save = useMutateData<{ path: string; content: string }>(base + '/instructions/file', 'PUT');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const fallbackErr = t('common.requestFailed', undefined, 'Request failed');
   useEffect(() => { if (file.data?.path === path) { setContent(file.data.content ?? ''); } }, [file.data, path]);
   async function saveFile() {
     try {
       await save.mutateAsync({ path, content });
       await file.refetch(); await files.refetch();
       if (effectivePath !== null) { await effective.refetch(); }
-      setEditing(false); setError(''); setNotice('Instructions saved');
+      setEditing(false); setError(''); setNotice(t('settings.instructionsSaved', undefined, 'Instructions saved'));
     }
-    catch (e) { setError(errorText(e)); }
+    catch (e) { setError(errorText(e, fallbackErr)); }
   }
   function selectFile(item: InstructionFile) {
     if (editing) { return; }
@@ -101,35 +106,35 @@ function InstructionsSettings() {
   }
   return <UIStack spacing={3}>
     {files.isLoading && <UISkeleton active lines={3} />}
-    {files.isError && <UIAlert variant="error" showIcon message={errorText(files.error)} action={<UIButton onClick={() => void files.refetch()}>Retry</UIButton>} />}
-    {!files.isLoading && !files.isError && !files.data?.files.length && <UIEmptyState title="No AGENTS.md files found" />}
+    {files.isError && <UIAlert variant="error" showIcon message={errorText(files.error, fallbackErr)} action={<UIButton onClick={() => void files.refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>} />}
+    {!files.isLoading && !files.isError && !files.data?.files.length && <UIEmptyState title={t('settings.instructionsEmpty', undefined, 'No AGENTS.md files found')} />}
     <UIList dataSource={files.data?.files ?? []} renderItem={item => <UIListItem actions={[
-      <UITypographyText key="tokens" type="secondary">{item.tokenEstimate} tokens</UITypographyText>,
+      <UITypographyText key="tokens" type="secondary">{t('common.tokens', { count: item.tokenEstimate }, '{count, plural, one {# token} other {# tokens}}')}</UITypographyText>,
     ]}><UIButton disabled={editing} variant={path === item.path ? 'default' : 'text'} onClick={() => selectFile(item)}>{item.path}</UIButton></UIListItem>} />
     {path && <UIStack spacing={2}>
       {editing ? <>
-        <UIMarkdownEditor value={content} onChange={setContent} aria-label="Instruction content" preview="toggle" />
+        <UIMarkdownEditor value={content} onChange={setContent} aria-label={t('settings.instructionsAria', undefined, 'Instruction content')} preview="toggle" />
         <UIStack direction="horizontal" spacing={2}>
-          <UIButton variant="primary" loading={save.isLoading} onClick={() => void saveFile()}>Save</UIButton>
-          <UIButton disabled={save.isLoading} onClick={() => { setContent(file.data?.content ?? ''); setEditing(false); setError(''); }}>Cancel</UIButton>
+          <UIButton variant="primary" loading={save.isLoading} onClick={() => void saveFile()}>{t('common.save', undefined, 'Save')}</UIButton>
+          <UIButton disabled={save.isLoading} onClick={() => { setContent(file.data?.content ?? ''); setEditing(false); setError(''); }}>{t('common.cancel', undefined, 'Cancel')}</UIButton>
         </UIStack>
       </> : <>
-        <div><UIButton disabled={file.isLoading || file.isError} onClick={() => { setEditing(true); setNotice(''); }}>Edit</UIButton></div>
+        <div><UIButton disabled={file.isLoading || file.isError} onClick={() => { setEditing(true); setNotice(''); }}>{t('common.edit', undefined, 'Edit')}</UIButton></div>
         {file.isLoading ? <UISkeleton active lines={4} /> : file.data && <UIMarkdownViewer content={file.data.content ?? ''} style={{ padding: 0 }} />}
       </>}
     </UIStack>}
     <UIForm layout="vertical">
-      <UIFormItem label="Directory within project" htmlFor="agent-instruction-directory">
-        <UIInput id="agent-instruction-directory" disabled={editing} value={directory} onChange={setDirectory} placeholder="Project root" />
+      <UIFormItem label={t('settings.instructionsDirLabel', undefined, 'Directory within project')} htmlFor="agent-instruction-directory">
+        <UIInput id="agent-instruction-directory" disabled={editing} value={directory} onChange={setDirectory} placeholder={t('settings.instructionsDirPlaceholder', undefined, 'Project root')} />
       </UIFormItem>
-      <UIButton disabled={editing} onClick={() => setEffectivePath(directory)}>Effective instructions</UIButton>
+      <UIButton disabled={editing} onClick={() => setEffectivePath(directory)}>{t('settings.effectiveInstructions', undefined, 'Effective instructions')}</UIButton>
     </UIForm>
-    {file.isError && <UIAlert variant="error" message={errorText(file.error)} />}
+    {file.isError && <UIAlert variant="error" message={errorText(file.error, fallbackErr)} />}
     {error && <UIAlert variant="error" message={error} />}
     {notice && <UIAlert variant="success" message={notice} />}
     {effectivePath !== null && <UIStack spacing={2}>
-      {effective.isLoading ? <UISkeleton active lines={4} /> : effective.isError ? <UIAlert variant="error" message={errorText(effective.error)} /> : <>
-        <UITypographyText strong>{effective.data?.tokenEstimate} tokens</UITypographyText>
+      {effective.isLoading ? <UISkeleton active lines={4} /> : effective.isError ? <UIAlert variant="error" message={errorText(effective.error, fallbackErr)} /> : <>
+        <UITypographyText strong>{t('common.tokens', { count: effective.data?.tokenEstimate ?? 0 }, '{count, plural, one {# token} other {# tokens}}')}</UITypographyText>
         {effective.data?.files.map(item => <UITypographyText key={item.path}>{item.path}</UITypographyText>)}
         <UIMarkdownViewer content={effective.data?.content ?? ''} style={{ padding: 0 }} />
       </>}

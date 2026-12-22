@@ -5,7 +5,31 @@
 
 const compactDateFormatCache = new Map<string, Intl.DateTimeFormat>();
 const fullDateFormatCache = new Map<string, Intl.DateTimeFormat>();
-const defaultNumberFormatter = new Intl.NumberFormat(undefined);
+const numberFormatCache = new Map<string, Intl.NumberFormat>();
+const relativeTimeFormatCache = new Map<string, Intl.RelativeTimeFormat>();
+
+function isRussianLocale(locale?: string): boolean {
+  return Boolean(locale && locale.toLowerCase().startsWith('ru'));
+}
+
+function getNumberFormatter(locale?: string, options?: Intl.NumberFormatOptions): Intl.NumberFormat {
+  const key = `${locale ?? '__default__'}::${options ? JSON.stringify(options) : '__plain__'}`;
+  let formatter = numberFormatCache.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, options);
+    numberFormatCache.set(key, formatter);
+  }
+  return formatter;
+}
+
+function getRelativeTimeFormatter(locale: string): Intl.RelativeTimeFormat {
+  let formatter = relativeTimeFormatCache.get(locale);
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' });
+    relativeTimeFormatCache.set(locale, formatter);
+  }
+  return formatter;
+}
 
 function toValidDate(input: string | number | Date | null | undefined): Date | null {
   if (input === null || input === undefined || input === '') {
@@ -15,11 +39,11 @@ function toValidDate(input: string | number | Date | null | undefined): Date | n
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function getCompactDateFormatter(timeZone?: string): Intl.DateTimeFormat {
-  const key = timeZone ?? '__local__';
+function getCompactDateFormatter(timeZone?: string, locale?: string): Intl.DateTimeFormat {
+  const key = `${locale ?? '__default__'}::${timeZone ?? '__local__'}`;
   let formatter = compactDateFormatCache.get(key);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(undefined, {
+    formatter = new Intl.DateTimeFormat(locale, {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
@@ -32,11 +56,11 @@ function getCompactDateFormatter(timeZone?: string): Intl.DateTimeFormat {
   return formatter;
 }
 
-function getFullDateFormatter(timeZone?: string): Intl.DateTimeFormat {
-  const key = timeZone ?? '__local__';
+function getFullDateFormatter(timeZone?: string, locale?: string): Intl.DateTimeFormat {
+  const key = `${locale ?? '__default__'}::${timeZone ?? '__local__'}`;
   let formatter = fullDateFormatCache.get(key);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(undefined, {
+    formatter = new Intl.DateTimeFormat(locale, {
       dateStyle: 'medium',
       timeStyle: 'medium',
       ...(timeZone ? { timeZone, timeZoneName: 'short' } : {}),
@@ -52,6 +76,7 @@ function getFullDateFormatter(timeZone?: string): Intl.DateTimeFormat {
 export function formatRelativeTime(
   input: string | number | Date | null | undefined,
   nowMs = Date.now(),
+  locale?: string,
 ): string {
   const date = toValidDate(input);
   if (!date) {
@@ -59,7 +84,26 @@ export function formatRelativeTime(
   }
   const diffMs = nowMs - date.getTime();
   if (diffMs < 0) {
-    return formatCompactDateTime(date);
+    return formatCompactDateTime(date, undefined, locale);
+  }
+  if (isRussianLocale(locale)) {
+    const rtf = getRelativeTimeFormatter(locale!);
+    const minutes = Math.floor(diffMs / 60_000);
+    if (minutes < 1) {
+      return 'Только что';
+    }
+    if (minutes < 60) {
+      return rtf.format(-minutes, 'minute');
+    }
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) {
+      return rtf.format(-hours, 'hour');
+    }
+    const days = Math.floor(hours / 24);
+    if (days < 30) {
+      return rtf.format(-days, 'day');
+    }
+    return formatCompactDateTime(date, undefined, locale);
   }
   const minutes = Math.floor(diffMs / 60_000);
   if (minutes < 1) {
@@ -76,7 +120,7 @@ export function formatRelativeTime(
   if (days < 30) {
     return `${days}d ago`;
   }
-  return formatCompactDateTime(date);
+  return formatCompactDateTime(date, undefined, locale);
 }
 
 /**
@@ -85,15 +129,16 @@ export function formatRelativeTime(
 export function formatCompactDateTime(
   input: string | number | Date | null | undefined,
   timeZone?: string,
+  locale?: string,
 ): string {
   const date = toValidDate(input);
   if (!date) {
     return '—';
   }
   try {
-    return getCompactDateFormatter(timeZone).format(date);
+    return getCompactDateFormatter(timeZone, locale).format(date);
   } catch {
-    return getCompactDateFormatter().format(date);
+    return getCompactDateFormatter(undefined, locale).format(date);
   }
 }
 
@@ -103,53 +148,58 @@ export function formatCompactDateTime(
 export function formatFullDateTime(
   input: string | number | Date | null | undefined,
   timeZone?: string,
+  locale?: string,
 ): string {
   const date = toValidDate(input);
   if (!date) {
     return '—';
   }
   try {
-    return getFullDateFormatter(timeZone).format(date);
+    return getFullDateFormatter(timeZone, locale).format(date);
   } catch {
-    return getFullDateFormatter().format(date);
+    return getFullDateFormatter(undefined, locale).format(date);
   }
 }
 
 /**
  * Format a duration in milliseconds (e.g. `420ms`, `18s`, `2m 14s`, `1h 05m`).
  */
-export function formatDuration(ms: number | null | undefined): string {
+export function formatDuration(ms: number | null | undefined, locale?: string): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) {
     return '—';
   }
+  const ru = isRussianLocale(locale);
   if (ms < 1000) {
-    return `${Math.round(ms)}ms`;
+    return ru ? `${Math.round(ms)} мс` : `${Math.round(ms)}ms`;
   }
   const totalSeconds = Math.floor(ms / 1000);
   if (totalSeconds < 60) {
-    return `${totalSeconds}s`;
+    return ru ? `${totalSeconds} с` : `${totalSeconds}s`;
   }
   const totalMinutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   if (totalMinutes < 60) {
-    return `${totalMinutes}m ${seconds}s`;
+    return ru ? `${totalMinutes} м ${seconds} с` : `${totalMinutes}m ${seconds}s`;
   }
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
-  return `${hours}h ${String(minutes).padStart(2, '0')}m`;
+  return ru
+    ? `${hours} ч ${String(minutes).padStart(2, '0')} м`
+    : `${hours}h ${String(minutes).padStart(2, '0')}m`;
 }
 
 /**
  * Format byte sizes (e.g. `0 B`, `199.25 KB`, `4.6 MB`, `1.25 GB`).
  */
-export function formatBytes(bytes: number | null | undefined): string {
+export function formatBytes(bytes: number | null | undefined, locale?: string): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
     return '—';
   }
+  const ru = isRussianLocale(locale);
+  const units = ru ? ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'] : ['B', 'KB', 'MB', 'GB', 'TB'];
   if (bytes === 0) {
-    return '0 B';
+    return `0 ${units[0]}`;
   }
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   const value = bytes / Math.pow(1024, idx);
   return `${Math.round(value * 100) / 100} ${units[idx]}`;
@@ -171,14 +221,12 @@ export function formatShortSha(sha: string | null | undefined, length = 7): stri
 export function formatNumber(
   value: number | null | undefined,
   options?: Intl.NumberFormatOptions,
+  locale?: string,
 ): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return '—';
   }
-  if (!options) {
-    return defaultNumberFormatter.format(value);
-  }
-  return new Intl.NumberFormat(undefined, options).format(value);
+  return getNumberFormatter(locale, options).format(value);
 }
 
 export interface FormatPercentOptions {

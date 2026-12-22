@@ -1,6 +1,7 @@
 /** Project creation and connection dialog. Folder work is delegated to Host APIs. */
 
 import * as React from 'react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UIAlert,
   UIAuthShell,
@@ -19,8 +20,8 @@ type ProjectMode = 'create' | 'connect';
 export const PROJECT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const WINDOWS_RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 
-function folderNameValidationError(value: string): string | null {
-  if (
+function isInvalidFolderName(value: string): boolean {
+  return (
     value.length === 0 ||
     value === '.' ||
     value === '..' ||
@@ -28,10 +29,7 @@ function folderNameValidationError(value: string): string | null {
     /[\\/\u0000-\u001f\u007f-\u009f<>:"|?*]/u.test(value) ||
     /[ .]$/u.test(value) ||
     WINDOWS_RESERVED_NAME.test(value)
-  ) {
-    return 'Folder name must be one valid folder name: no separators or control characters, not . or .., no Windows-reserved names or characters, no trailing dot or space, and at most 255 UTF-8 bytes.';
-  }
-  return null;
+  );
 }
 
 export interface AddProjectModalProps {
@@ -42,6 +40,7 @@ export interface AddProjectModalProps {
 }
 
 export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal' }: AddProjectModalProps) {
+  const { t } = useLocale();
   const { projects: projectsSource } = useDataSources();
   const createProject = useCreateProject(projectsSource);
   const addProject = useAddProject(projectsSource);
@@ -81,15 +80,14 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
     setSubmissionError(null);
     const name = projectName.trim();
     if (name && !PROJECT_NAME_PATTERN.test(name)) {
-      setNameError('Project name must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens (up to 64 characters).');
+      setNameError(t('projects.modal.projectNameInvalid', undefined, 'Project name must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens (up to 64 characters).'));
       return;
     }
     setNameError(null);
 
     if (mode === 'create') {
-      const error = folderNameValidationError(folderName);
-      if (error) {
-        setFolderNameError(error);
+      if (isInvalidFolderName(folderName)) {
+        setFolderNameError(t('projects.modal.folderNameInvalid', undefined, 'Folder name must be one valid folder name: no separators or control characters, not . or .., no Windows-reserved names or characters, no trailing dot or space, and at most 255 UTF-8 bytes.'));
         return;
       }
       setFolderNameError(null);
@@ -103,16 +101,20 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
             name: name || undefined,
           })
         : await addProject.mutateAsync({ path: projectPath.trim(), name: name || undefined });
-      UIMessage.success(mode === 'create' ? `Created ${project.name}` : `Connected ${project.name}`);
+      UIMessage.success(
+        mode === 'create'
+          ? t('projects.modal.createdNotice', { name: project.name }, `Created ${project.name}`)
+          : t('projects.modal.connectedNotice', { name: project.name }, `Connected ${project.name}`),
+      );
       reset();
       onAdded(project);
     } catch (error) {
       setSubmissionError({
-        message: error instanceof Error ? error.message : 'Failed to save the project',
+        message: error instanceof Error ? error.message : t('projects.modal.saveFailed', undefined, 'Failed to save the project'),
         ...(error instanceof KBError && error.hint ? { hint: error.hint } : {}),
       });
     }
-  }, [addProject, createProject, folderName, mode, onAdded, parentPath, projectName, projectPath, reset]);
+  }, [addProject, createProject, folderName, mode, onAdded, parentPath, projectName, projectPath, reset, t]);
 
   const chooseFolder = React.useCallback(async (target: 'parent' | 'project') => {
     const requestId = pickerRequestId.current + 1;
@@ -149,12 +151,12 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
   const formContent = (
     <div className={styles.form}>
       <UISegmented
-        aria-label="Project setup mode"
+        aria-label={t('projects.modal.modeAria', undefined, 'Project setup mode')}
         block
         disabled={pickerPending || busy}
         options={[
-          { label: 'Create new', value: 'create' },
-          { label: 'Connect existing', value: 'connect' },
+          { label: t('projects.modal.createNew', undefined, 'Create new'), value: 'create' },
+          { label: t('projects.modal.connectExisting', undefined, 'Connect existing'), value: 'connect' },
         ]}
         value={mode}
         onChange={(value) => {
@@ -166,7 +168,7 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
       />
 
       <label className={styles.field}>
-        Project name (optional)
+        {t('projects.modal.projectNameLabel', undefined, 'Project name (optional)')}
         <UIInput
           value={projectName}
           onChange={(value) => {
@@ -174,13 +176,13 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
             setNameError(null);
             setSubmissionError(null);
           }}
-          placeholder="Defaults to folder name"
+          placeholder={t('projects.modal.projectNamePlaceholder', undefined, 'Defaults to folder name')}
           autoFocus
           aria-invalid={Boolean(nameError)}
           aria-describedby={nameError ? 'project-name-error' : 'project-name-help'}
         />
         <span id="project-name-help" className={styles.help}>
-          Alias: start with a letter or number; use only letters, numbers, dots, underscores, or hyphens (up to 64 characters).
+          {t('projects.modal.projectNameHelp', undefined, 'Alias: start with a letter or number; use only letters, numbers, dots, underscores, or hyphens (up to 64 characters).')}
         </span>
         {nameError && <span id="project-name-error" role="alert" className={styles.errorText}>{nameError}</span>}
       </label>
@@ -188,7 +190,7 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
       {mode === 'create' ? (
         <>
           <label className={styles.field}>
-            Parent folder
+            {t('projects.modal.parentFolderLabel', undefined, 'Parent folder')}
             <div className={styles.pathRow}>
               <UIInput
                 value={parentPath}
@@ -197,15 +199,17 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
                   setSubmissionError(null);
                   setPickerError(false);
                 }}
-                placeholder="/absolute/path/visible-to-host"
+                placeholder={t('projects.modal.pathPlaceholder', undefined, '/absolute/path/visible-to-host')}
               />
               <UIButton disabled={pickerPending || busy} onClick={() => void chooseFolder('parent')}>
-                {pickerPending ? 'Opening folder picker…' : 'Choose parent folder'}
+                {pickerPending
+                  ? t('projects.modal.openingPicker', undefined, 'Opening folder picker…')
+                  : t('projects.modal.chooseParentFolder', undefined, 'Choose parent folder')}
               </UIButton>
             </div>
           </label>
           <label className={styles.field}>
-            New folder name
+            {t('projects.modal.newFolderNameLabel', undefined, 'New folder name')}
             <UIInput
               value={folderName}
               onChange={(value) => {
@@ -213,19 +217,19 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
                 setFolderNameError(null);
                 setSubmissionError(null);
               }}
-              placeholder="project-folder"
+              placeholder={t('projects.modal.newFolderNamePlaceholder', undefined, 'project-folder')}
               aria-invalid={Boolean(folderNameError)}
               aria-describedby={folderNameError ? 'project-folder-name-error' : 'project-folder-name-help'}
             />
             <span id="project-folder-name-help" className={styles.help}>
-              Spaces and Unicode are allowed; this must be a single folder name.
+              {t('projects.modal.newFolderNameHelp', undefined, 'Spaces and Unicode are allowed; this must be a single folder name.')}
             </span>
             {folderNameError && <span id="project-folder-name-error" role="alert" className={styles.errorText}>{folderNameError}</span>}
           </label>
         </>
       ) : (
         <label className={styles.field}>
-          Project folder
+          {t('projects.modal.projectFolderLabel', undefined, 'Project folder')}
           <div className={styles.pathRow}>
             <UIInput
               value={projectPath}
@@ -234,10 +238,12 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
                 setSubmissionError(null);
                 setPickerError(false);
               }}
-              placeholder="/absolute/path/visible-to-host"
+              placeholder={t('projects.modal.pathPlaceholder', undefined, '/absolute/path/visible-to-host')}
             />
             <UIButton disabled={pickerPending || busy} onClick={() => void chooseFolder('project')}>
-              {pickerPending ? 'Opening folder picker…' : 'Choose project folder'}
+              {pickerPending
+                ? t('projects.modal.openingPicker', undefined, 'Opening folder picker…')
+                : t('projects.modal.chooseProjectFolder', undefined, 'Choose project folder')}
             </UIButton>
           </div>
         </label>
@@ -247,7 +253,7 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
           <UIAlert
             variant="error"
             showIcon
-            message="Folder picker unavailable on this Host. Enter an absolute path visible to Host."
+            message={t('projects.modal.pickerUnavailable', undefined, 'Folder picker unavailable on this Host. Enter an absolute path visible to Host.')}
           />
         </div>
       )}
@@ -269,7 +275,9 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
           loading={busy}
           onClick={() => void submit()}
         >
-          {mode === 'create' ? 'Create project' : 'Connect project'}
+          {mode === 'create'
+            ? t('projects.modal.createAction', undefined, 'Create project')
+            : t('projects.modal.connectAction', undefined, 'Connect project')}
         </UIButton>
       )}
     </div>
@@ -282,8 +290,8 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
     return (
       <UIAuthShell
         testId="project-onboarding"
-        title="Set up your first project"
-        description="Create a project folder or connect one that already exists to continue to Studio."
+        title={t('projects.modal.onboardingTitle', undefined, 'Set up your first project')}
+        description={t('projects.modal.onboardingDescription', undefined, 'Create a project folder or connect one that already exists to continue to Studio.')}
         maxWidth={540}
       >
         {formContent}
@@ -294,8 +302,12 @@ export function AddProjectModal({ open, onClose, onAdded, presentation = 'modal'
   return (
     <UIModal
       open={open}
-      title={mode === 'create' ? 'Create project' : 'Connect existing project'}
-      okText={mode === 'create' ? 'Create project' : 'Connect project'}
+      title={mode === 'create'
+        ? t('projects.modal.createTitle', undefined, 'Create project')
+        : t('projects.modal.connectTitle', undefined, 'Connect existing project')}
+      okText={mode === 'create'
+        ? t('projects.modal.createAction', undefined, 'Create project')
+        : t('projects.modal.connectAction', undefined, 'Connect project')}
       onOk={() => {
         if (canSubmit && !busy) {
           void submit();

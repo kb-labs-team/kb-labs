@@ -1,11 +1,13 @@
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UITable } from '@kb-labs/studio-ui-kit';
 import styles from './artifacts.module.css'
 
 export function TableViewer({ data }: { data: unknown }) {
+  const { t } = useLocale()
   const rows = Array.isArray(data) ? data as Record<string, unknown>[] : []
 
   if (!rows.length) {
-    return <div className={styles.empty}>No data.</div>
+    return <div className={styles.empty}>{t('workflow.artifacts.noData', undefined, 'No data.')}</div>
   }
 
   const columns = Object.keys(rows[0] ?? {}).map(key => ({

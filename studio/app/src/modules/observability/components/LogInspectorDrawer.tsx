@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Link } from 'react-router-dom';
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UIButton,
   UICopyButton,
@@ -49,6 +50,7 @@ export function LogInspectorDrawer({
   onSelectLog,
   onApplyFilter,
 }: LogInspectorDrawerProps) {
+  const { t } = useLocale();
   const [fieldSearch, setFieldSearch] = React.useState('');
   const [stackOpen, setStackOpen] = React.useState(true);
   const [related, setRelated] = React.useState<LogRecord[]>([]);
@@ -91,8 +93,18 @@ export function LogInspectorDrawer({
 
   if (!log) {
     return (
-      <UIDrawer open={open} onClose={onClose} width={580} height="88dvh" mobileBottomSheet title="Log Inspector">
-        <UIEmptyState title="No log selected" description="Select a log entry to inspect its details." />
+      <UIDrawer
+        open={open}
+        onClose={onClose}
+        width={580}
+        height="88dvh"
+        mobileBottomSheet
+        title={t('observability.inspector.title', undefined, 'Log Inspector')}
+      >
+        <UIEmptyState
+          title={t('observability.inspector.emptyTitle', undefined, 'No log selected')}
+          description={t('observability.inspector.emptyDescription', undefined, 'Select a log entry to inspect its details.')}
+        />
       </UIDrawer>
     );
   }
@@ -124,7 +136,9 @@ export function LogInspectorDrawer({
     <div>
       {correlationEntries.length > 0 && (
         <>
-          <div className={styles.sectionHeading}>Correlation & Filterable Fields</div>
+          <div className={styles.sectionHeading}>
+            {t('observability.inspector.correlationHeading', undefined, 'Correlation & Filterable Fields')}
+          </div>
           <div className={styles.fieldList}>
             {correlationEntries.map((entry) => {
               const strVal = String(entry.value);
@@ -136,10 +150,10 @@ export function LogInspectorDrawer({
                     <UIButton
                       size="small"
                       variant="text"
-                      aria-label={`Filter ${entry.label}`}
+                      aria-label={t('observability.inspector.filterAria', { field: entry.label }, 'Filter {field}')}
                       onClick={() => onApplyFilter(entry.key, strVal)}
                     >
-                      Filter
+                      {t('observability.inspector.filter', undefined, 'Filter')}
                     </UIButton>
                     <UICopyButton value={strVal} size="small" />
                   </span>
@@ -152,7 +166,9 @@ export function LogInspectorDrawer({
 
       {extraEntries.length > 0 && (
         <>
-          <div className={styles.sectionHeading}>Context</div>
+          <div className={styles.sectionHeading}>
+            {t('observability.inspector.contextHeading', undefined, 'Context')}
+          </div>
           <div className={styles.fieldList}>
             {extraEntries.map(([k, v]) => (
               <div key={k} className={styles.fieldRow}>
@@ -165,9 +181,11 @@ export function LogInspectorDrawer({
         </>
       )}
 
-      <div className={styles.sectionHeading}>All Fields ({Object.keys(log).length})</div>
+      <div className={styles.sectionHeading}>
+        {t('observability.inspector.allFieldsHeading', { count: Object.keys(log).length }, 'All Fields ({count})')}
+      </div>
       <UIInput
-        placeholder="Search fields..."
+        placeholder={t('observability.inspector.searchFieldsPlaceholder', undefined, 'Search fields...')}
         value={fieldSearch}
         onChange={(value: string) => setFieldSearch(value)}
         allowClear
@@ -190,15 +208,23 @@ export function LogInspectorDrawer({
 
   const relatedTab = !log.id ? (
     <UIEmptyState
-      title="Related logs unavailable"
-      description="Live stream entries without a stored ID cannot load correlated records."
+      title={t('observability.inspector.relatedUnavailableTitle', undefined, 'Related logs unavailable')}
+      description={t(
+        'observability.inspector.relatedUnavailableDescription',
+        undefined,
+        'Live stream entries without a stored ID cannot load correlated records.',
+      )}
     />
   ) : relatedLoading ? (
     <UISkeleton active lines={5} />
   ) : related.length === 0 ? (
     <UIEmptyState
-      title="No related logs"
-      description="No other entries share this trace, request, or execution ID within ±1 minute."
+      title={t('observability.inspector.noRelatedTitle', undefined, 'No related logs')}
+      description={t(
+        'observability.inspector.noRelatedDescription',
+        undefined,
+        'No other entries share this trace, request, or execution ID within ±1 minute.',
+      )}
     />
   ) : (
     <div className={styles.relatedList}>
@@ -215,7 +241,7 @@ export function LogInspectorDrawer({
             {item.serviceId && <span>{item.serviceId}</span>}
             {item.plugin && <span>[{item.plugin}]</span>}
           </span>
-          <span>{String(item.msg ?? '(no message)')}</span>
+          <span>{String(item.msg ?? t('observability.inspector.noMessage', undefined, '(no message)'))}</span>
         </button>
       ))}
     </div>
@@ -224,7 +250,7 @@ export function LogInspectorDrawer({
   const rawTab = (
     <div>
       <div className={styles.actionsRow}>
-        <UICopyButton value={jsonString} size="small" label="Copy JSON" />
+        <UICopyButton value={jsonString} size="small" label={t('observability.inspector.copyJson', undefined, 'Copy JSON')} />
       </div>
       <pre className={styles.jsonPre}>{jsonString}</pre>
     </div>
@@ -246,12 +272,14 @@ export function LogInspectorDrawer({
         </div>
       }
     >
-      <div className={styles.messageBox}>{String(log.msg ?? '(no message)')}</div>
+      <div className={styles.messageBox}>
+        {String(log.msg ?? t('observability.inspector.noMessage', undefined, '(no message)'))}
+      </div>
 
       {(errorDetails || log.reasonCode) && (
         <div className={styles.errorBox}>
           <div className={styles.errorTitle}>
-            {errorDetails?.name ?? 'Diagnostic'}
+            {errorDetails?.name ?? t('observability.inspector.diagnosticFallback', undefined, 'Diagnostic')}
             {log.reasonCode ? ` · ${log.reasonCode}` : ''}
           </div>
           {errorDetails?.message && <div>{errorDetails.message}</div>}
@@ -259,7 +287,9 @@ export function LogInspectorDrawer({
             <>
               <div style={{ marginTop: 8 }}>
                 <UIButton size="small" variant="text" onClick={() => setStackOpen((v) => !v)}>
-                  {stackOpen ? 'Hide stack trace' : 'Show stack trace'}
+                  {stackOpen
+                    ? t('observability.inspector.hideStackTrace', undefined, 'Hide stack trace')
+                    : t('observability.inspector.showStackTrace', undefined, 'Show stack trace')}
                 </UIButton>
               </div>
               {stackOpen && <pre className={styles.stackPre}>{errorDetails.stack}</pre>}
@@ -269,19 +299,25 @@ export function LogInspectorDrawer({
       )}
 
       <div className={styles.actionsRow}>
-        <UICopyButton value={jsonString} size="small" label="Copy JSON" />
+        <UICopyButton value={jsonString} size="small" label={t('observability.inspector.copyJson', undefined, 'Copy JSON')} />
         {log.id && (
           <Link to={`/observability/logs/${log.id}`}>
-            <UIButton size="small">Open full page</UIButton>
+            <UIButton size="small">{t('observability.inspector.openFullPage', undefined, 'Open full page')}</UIButton>
           </Link>
         )}
       </div>
 
       <UITabs
         items={[
-          { key: 'details', label: 'Details', children: detailsTab },
-          { key: 'related', label: `Related${related.length ? ` (${related.length})` : ''}`, children: relatedTab },
-          { key: 'raw', label: 'Raw JSON', children: rawTab },
+          { key: 'details', label: t('observability.inspector.tabDetails', undefined, 'Details'), children: detailsTab },
+          {
+            key: 'related',
+            label: related.length
+              ? t('observability.inspector.tabRelatedCount', { count: related.length }, 'Related ({count})')
+              : t('observability.inspector.tabRelated', undefined, 'Related'),
+            children: relatedTab,
+          },
+          { key: 'raw', label: t('observability.inspector.tabRaw', undefined, 'Raw JSON'), children: rawTab },
         ]}
       />
     </UIDrawer>

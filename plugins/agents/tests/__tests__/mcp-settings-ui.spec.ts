@@ -77,6 +77,20 @@ vi.mock('@kb-labs/sdk/studio', () => ({
   UIStack: 'UIStack',
   UIFlex: 'UIFlex',
   UITitle: 'UITitle',
+  usePluginI18n: () => ({
+    locale: 'en',
+    dir: 'ltr',
+    ready: true,
+    t: (key: string, params?: Record<string, string | number>, fallback?: string) => {
+      const base = fallback ?? key;
+      if (!params) { return base; }
+      return base.replace(/\{(\w+)\}/g, (_m, name: string) => String(params[name] ?? `{${name}}`));
+    },
+    formatError: (_code: string, _details?: Record<string, string | number>, fallback?: { message?: string; hint?: string }) => ({
+      message: fallback?.message,
+      hint: fallback?.hint,
+    }),
+  }),
   useData: () => ({
     data: studio.serversData,
     isLoading: false,

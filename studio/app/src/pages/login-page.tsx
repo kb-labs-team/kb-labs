@@ -37,6 +37,7 @@ import {
   useUIForm,
 } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '@/auth/auth-provider';
+import { useLocale } from '@kb-labs/studio-hooks';
 import styles from './login-page.module.css';
 
 interface LoginFormValues {
@@ -57,6 +58,7 @@ export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const auth = useAuth();
+  const { t } = useLocale();
 
   // Destination after successful auth: the protected page that redirected here
   // (passed via React Router state by RequireAuth), or '/' as fallback.
@@ -115,7 +117,7 @@ export function LoginPage() {
       await login(values.email, values.password);
       navigate(from, { replace: true });
     } catch {
-      setError('Invalid credentials');
+      setError(t('auth.invalidCredentials', undefined, 'Invalid credentials'));
     } finally {
       setLoading(false);
     }
@@ -131,8 +133,8 @@ export function LoginPage() {
 
   return (
     <UIAuthShell
-      title="Welcome back"
-      description="Access is invite-only — ask your workspace admin for credentials."
+      title={t('auth.title', undefined, 'Welcome back')}
+      description={t('auth.subtitle', undefined, 'Access is invite-only — ask your workspace admin for credentials.')}
       maxWidth={392}
     >
       {/* Password form */}
@@ -147,11 +149,11 @@ export function LoginPage() {
           <div className={styles.fieldWrap}>
             <UIFormItem
               className={styles.field}
-              label="Email"
+              label={t('auth.email', undefined, 'Email')}
               name="email"
               rules={[
-                { required: true, message: 'Email is required' },
-                { type: 'email', message: 'Enter a valid email address' },
+                { required: true, message: t('auth.emailRequired', undefined, 'Email is required') },
+                { type: 'email', message: t('auth.emailInvalid', undefined, 'Enter a valid email address') },
               ]}
             >
               <UIInput id="email" type="email" autoComplete="email" size="middle" />
@@ -161,9 +163,9 @@ export function LoginPage() {
           <div className={styles.fieldWrap}>
             <UIFormItem
               className={styles.field}
-              label="Password"
+              label={t('auth.password', undefined, 'Password')}
               name="password"
-              rules={[{ required: true, message: 'Password is required' }]}
+              rules={[{ required: true, message: t('auth.passwordRequired', undefined, 'Password is required') }]}
             >
               <UIInputPassword id="password" autoComplete="current-password" size="middle" />
             </UIFormItem>
@@ -185,7 +187,9 @@ export function LoginPage() {
             disabled={loading}
             className={styles.submit}
           >
-            {loading ? 'Signing in…' : 'Sign in'}
+            {loading
+              ? t('auth.signingIn', undefined, 'Signing in…')
+              : t('auth.submit', undefined, 'Sign in')}
           </UIButton>
         </UIForm>
       )}
@@ -193,7 +197,7 @@ export function LoginPage() {
       {/* Divider between password form and redirect providers */}
       {showPasswordForm && (
         <div aria-hidden="true" className={styles.divider}>
-          or
+          {t('auth.or', undefined, 'or')}
         </div>
       )}
 
@@ -205,7 +209,7 @@ export function LoginPage() {
           className={styles.providerLink}
         >
           <Building2 size={16} aria-hidden="true" />
-          Continue with {p.id}
+          {t('auth.continueWith', { provider: p.id }, 'Continue with {provider}')}
         </a>
       ))}
 
@@ -215,13 +219,13 @@ export function LoginPage() {
         type="button"
         disabled
         className={styles.providerLinkDisabled}
-        title="Coming soon"
+        title={t('auth.ssoComingSoon', undefined, 'Coming soon')}
       >
         <Building2 size={16} aria-hidden="true" />
-        Continue with corporate SSO
+        {t('auth.continueWithSso', undefined, 'Continue with corporate SSO')}
         <span className={styles.soonBadge}>
           <Lock size={10} aria-hidden="true" />
-          Soon
+          {t('auth.soon', undefined, 'Soon')}
         </span>
       </button>
     </UIAuthShell>

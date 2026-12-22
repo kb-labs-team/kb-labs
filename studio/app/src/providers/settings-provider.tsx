@@ -1,4 +1,9 @@
 import * as React from 'react';
+import {
+  SUPPORTED_STUDIO_LOCALES,
+  type LocalePreference,
+  type SupportedStudioLocale,
+} from '@kb-labs/plugin-contracts/i18n';
 import type { FeatureId } from '@/config/feature-flags';
 import {
   EMPTY_NAVIGATION_PREFERENCES,
@@ -7,11 +12,12 @@ import {
   type NavigationPreferences,
 } from '@/utils/navigation-settings-migration';
 
-export type { CustomNavigationSection, NavigationPreferences };
+export type { CustomNavigationSection, NavigationPreferences, LocalePreference, SupportedStudioLocale };
 
 export interface UserSettings {
   appearance: {
     theme: 'light' | 'dark' | 'auto';
+    locale: LocalePreference;
   };
   experimental: {
     /** Explicit per-feature overrides of the flag's defaultEnabled value */
@@ -23,12 +29,36 @@ export interface UserSettings {
 const DEFAULT_SETTINGS: UserSettings = {
   appearance: {
     theme: 'auto',
+    locale: 'system',
   },
   experimental: {
     featurePreferences: {},
   },
   navigation: EMPTY_NAVIGATION_PREFERENCES,
 };
+
+function parseThemePreference(value: unknown): UserSettings['appearance']['theme'] {
+  return value === 'light' || value === 'dark' || value === 'auto' ? value : DEFAULT_SETTINGS.appearance.theme;
+}
+
+function parseLocalePreference(value: unknown): LocalePreference {
+  if (value === 'system') { return 'system'; }
+  return SUPPORTED_STUDIO_LOCALES.includes(value as SupportedStudioLocale)
+    ? (value as SupportedStudioLocale)
+    : DEFAULT_SETTINGS.appearance.locale;
+}
+
+function loadLegacyTheme(): UserSettings['appearance']['theme'] | undefined {
+  try {
+    const legacy = localStorage.getItem('studio-ui-theme');
+    if (legacy === 'light' || legacy === 'dark' || legacy === 'auto') {
+      return legacy;
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+  return undefined;
+}
 
 interface SettingsContextValue {
   settings: UserSettings;
@@ -51,12 +81,21 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         // Deep merge to ensure new fields are properly initialized
         return {
           appearance: {
-            theme: parsed.appearance?.theme === 'light' || parsed.appearance?.theme === 'dark' || parsed.appearance?.theme === 'auto'
-              ? parsed.appearance.theme
-              : DEFAULT_SETTINGS.appearance.theme,
+            theme: parseThemePreference(parsed.appearance?.theme ?? loadLegacyTheme()),
+            locale: parseLocalePreference(parsed.appearance?.locale),
           },
           experimental: { ...DEFAULT_SETTINGS.experimental, ...(parsed.experimental || {}) },
           navigation: migrateNavigationSettings(parsed.navigation),
+        };
+      }
+      const legacyTheme = loadLegacyTheme();
+      if (legacyTheme) {
+        return {
+          ...DEFAULT_SETTINGS,
+          appearance: {
+            ...DEFAULT_SETTINGS.appearance,
+            theme: legacyTheme,
+          },
         };
       }
     } catch (error) {
@@ -118,9 +157,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         ...DEFAULT_SETTINGS,
         ...parsed,
         appearance: {
-          theme: parsed.appearance?.theme === 'light' || parsed.appearance?.theme === 'dark' || parsed.appearance?.theme === 'auto'
-            ? parsed.appearance.theme
-            : DEFAULT_SETTINGS.appearance.theme,
+          theme: parseThemePreference(parsed.appearance?.theme),
+          locale: parseLocalePreference(parsed.appearance?.locale),
         },
         experimental: { ...DEFAULT_SETTINGS.experimental, ...(parsed.experimental || {}) },
         navigation: migrateNavigationSettings(parsed.navigation),
@@ -136,6 +174,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   );
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
+}
+
+export function useOptionalSettings() {
+  return React.useContext(SettingsContext);
 }
 
 export function useSettings() {

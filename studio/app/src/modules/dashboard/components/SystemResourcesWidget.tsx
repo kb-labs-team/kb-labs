@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UICard,
   UIEmptyState,
@@ -27,14 +28,21 @@ function isFiniteReading(value: number | undefined): value is number {
   return value !== undefined && Number.isFinite(value);
 }
 
-function formatUptime(seconds: number): string {
+function formatUptime(
+  seconds: number,
+  t: (key: string, params?: Record<string, string | number>, fallback?: string) => string,
+): string {
   const days = Math.floor(seconds / 86400);
   const hours = Math.floor((seconds % 86400) / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
 
-  if (days > 0) { return `${days}d ${hours}h ${minutes}m`; }
-  if (hours > 0) { return `${hours}h ${minutes}m`; }
-  return `${minutes}m`;
+  if (days > 0) {
+    return t('dashboard.units.uptimeDhm', { days, hours, minutes }, `${days}d ${hours}h ${minutes}m`);
+  }
+  if (hours > 0) {
+    return t('dashboard.units.uptimeHm', { hours, minutes }, `${hours}h ${minutes}m`);
+  }
+  return t('dashboard.units.uptimeM', { minutes }, `${minutes}m`);
 }
 
 function readingTone(value: number | undefined, warning: number, critical: number): UIMetricBandItem['tone'] {
@@ -50,64 +58,69 @@ function healthTone(status: string): UIStatusMarkTone {
   return 'error';
 }
 
-function formatCollectionState(state: string): string | null {
+function formatCollectionState(
+  state: string,
+  t: (key: string, params?: Record<string, string | number>, fallback?: string) => string,
+): string | null {
   if (state === 'ready' || state === 'ok') { return null; }
-  if (state === 'insufficient_data') { return 'Warming up'; }
-  if (state === 'collecting') { return 'Collecting…'; }
+  if (state === 'insufficient_data') { return t('dashboard.resources.warmingUp', undefined, 'Warming up'); }
+  if (state === 'collecting') { return t('dashboard.resources.collecting', undefined, 'Collecting…'); }
   const normalized = state.replace(/_/g, ' ').trim();
   return normalized ? normalized.charAt(0).toUpperCase() + normalized.slice(1) : null;
 }
 
 export function SystemResourcesWidget() {
+  const { t } = useLocale();
   const sources = useDataSources();
   const healthQuery = useHealthStatus(sources.system);
   const snapshot = healthQuery.data?.snapshot;
   const resources = snapshot?.snapshot;
   const topOperations = snapshot?.topOperations ?? [];
-  const stateLabel = snapshot ? formatCollectionState(snapshot.state ?? 'insufficient_data') : null;
+  const stateLabel = snapshot ? formatCollectionState(snapshot.state ?? 'insufficient_data', t) : null;
+  const unavailable = t('dashboard.common.unavailable', undefined, 'Unavailable');
 
   const metrics: UIMetricBandItem[] = resources && snapshot
     ? [
         {
           key: 'cpu',
-          label: 'CPU usage',
-          value: isFiniteReading(resources.cpuPercent) ? resources.cpuPercent.toFixed(1) : 'Unavailable',
+          label: t('dashboard.resources.cpuUsage', undefined, 'CPU usage'),
+          value: isFiniteReading(resources.cpuPercent) ? resources.cpuPercent.toFixed(1) : unavailable,
           unit: isFiniteReading(resources.cpuPercent) ? '%' : undefined,
           tone: readingTone(resources.cpuPercent, 70, 90),
         },
         {
           key: 'rss',
-          label: 'RSS',
+          label: t('dashboard.resources.rss', undefined, 'RSS'),
           ...(isFiniteReading(resources.rssBytes)
             ? formatBytesParts(resources.rssBytes)
-            : { value: 'Unavailable', unit: undefined }),
+            : { value: unavailable, unit: undefined }),
           tone: isFiniteReading(resources.rssBytes) ? 'default' : 'muted',
         },
         {
           key: 'heap',
-          label: 'Heap used',
+          label: t('dashboard.resources.heapUsed', undefined, 'Heap used'),
           ...(isFiniteReading(resources.heapUsedBytes)
             ? formatBytesParts(resources.heapUsedBytes)
-            : { value: 'Unavailable', unit: undefined }),
+            : { value: unavailable, unit: undefined }),
           tone: isFiniteReading(resources.heapUsedBytes) ? 'default' : 'muted',
         },
         {
           key: 'uptime',
-          label: 'Uptime',
-          value: isFiniteReading(snapshot.uptimeSec) ? formatUptime(snapshot.uptimeSec) : 'Unavailable',
+          label: t('dashboard.resources.uptime', undefined, 'Uptime'),
+          value: isFiniteReading(snapshot.uptimeSec) ? formatUptime(snapshot.uptimeSec, t) : unavailable,
           tone: isFiniteReading(snapshot.uptimeSec) ? 'default' : 'muted',
         },
         {
           key: 'lag',
-          label: 'Event loop lag',
-          value: isFiniteReading(resources.eventLoopLagMs) ? resources.eventLoopLagMs.toFixed(1) : 'Unavailable',
-          unit: isFiniteReading(resources.eventLoopLagMs) ? 'ms' : undefined,
+          label: t('dashboard.resources.eventLoopLag', undefined, 'Event loop lag'),
+          value: isFiniteReading(resources.eventLoopLagMs) ? resources.eventLoopLagMs.toFixed(1) : unavailable,
+          unit: isFiniteReading(resources.eventLoopLagMs) ? t('dashboard.common.ms', undefined, 'ms') : undefined,
           tone: readingTone(resources.eventLoopLagMs, 100, 200),
         },
         {
           key: 'activeOps',
-          label: 'Active operations',
-          value: isFiniteReading(resources.activeOperations) ? String(resources.activeOperations) : 'Unavailable',
+          label: t('dashboard.resources.activeOperations', undefined, 'Active operations'),
+          value: isFiniteReading(resources.activeOperations) ? String(resources.activeOperations) : unavailable,
           tone: isFiniteReading(resources.activeOperations) ? 'default' : 'muted',
         },
       ]
@@ -119,9 +132,9 @@ export function SystemResourcesWidget() {
       title={(
         <div className={styles.header}>
           <div className={styles.titleGroup}>
-            <span className={styles.title}>Gateway Process Resources</span>
+            <span className={styles.title}>{t('dashboard.resources.title', undefined, 'Gateway Process Resources')}</span>
             {stateLabel && (
-              <span className={styles.collectionState} title="Resource collection state">
+              <span className={styles.collectionState} title={t('dashboard.resources.collectionStateTitle', undefined, 'Resource collection state')}>
                 {stateLabel}
               </span>
             )}
@@ -129,7 +142,7 @@ export function SystemResourcesWidget() {
           {snapshot && (
             <div className={styles.meta}>
               <span className={styles.instanceId}>{snapshot.instanceId}</span>
-              <UIStatusMark tone={healthTone(snapshot.status)} label={snapshot.status} />
+              <UIStatusMark tone={healthTone(snapshot.status)} label={t(`dashboard.status.${snapshot.status}`, undefined, snapshot.status)} />
             </div>
           )}
         </div>
@@ -141,14 +154,14 @@ export function SystemResourcesWidget() {
         <UIEmptyState
           className={styles.empty}
           image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
-          description="Gateway process resource metrics are unavailable"
+          description={t('dashboard.resources.empty', undefined, 'Gateway process resource metrics are unavailable')}
         />
       ) : (
         <>
           <UIMetricBand items={metrics} />
 
           <div className={styles.operationsSection}>
-            <h3 className={styles.operationsHeading}>Top Operations</h3>
+            <h3 className={styles.operationsHeading}>{t('dashboard.resources.topOperations', undefined, 'Top Operations')}</h3>
             {topOperations.length > 0 ? (
               topOperations.map((operation) => (
                 <div key={operation.operation} className={styles.operationRow}>
@@ -156,15 +169,19 @@ export function SystemResourcesWidget() {
                     {operation.operation.replace(/^http\./, '')}
                   </span>
                   <span className={styles.operationStat}>
-                    {isFiniteReading(operation.count) ? `${operation.count} req` : 'Unavailable'}
+                    {isFiniteReading(operation.count)
+                      ? t('dashboard.units.reqCount', { count: operation.count }, `${operation.count} req`)
+                      : unavailable}
                   </span>
                   <span className={styles.operationStat}>
-                    {isFiniteReading(operation.avgDurationMs) ? `${operation.avgDurationMs.toFixed(1)} ms avg` : 'Unavailable'}
+                    {isFiniteReading(operation.avgDurationMs)
+                      ? t('dashboard.units.avgMs', { value: operation.avgDurationMs.toFixed(1) }, `${operation.avgDurationMs.toFixed(1)} ms avg`)
+                      : unavailable}
                   </span>
                 </div>
               ))
             ) : (
-              <div className={styles.noSamples}>No operation samples available</div>
+              <div className={styles.noSamples}>{t('dashboard.resources.noSamples', undefined, 'No operation samples available')}</div>
             )}
           </div>
         </>

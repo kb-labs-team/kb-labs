@@ -1,0 +1,10 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "en",
+  "manifest": {
+    "display": {
+      "name": "AI Review",
+      "description": "AI code review with heuristic engines and LLM"
+    }
+  }
+}

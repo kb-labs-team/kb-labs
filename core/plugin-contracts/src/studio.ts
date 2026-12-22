@@ -19,12 +19,33 @@ export type {
   StudioPanelEntry,
 } from './manifest.js';
 
+export {
+  SUPPORTED_STUDIO_LOCALES,
+  isValidBcp47LocaleTag,
+  normalizeStudioLocale,
+  sanitizePluginI18nDictionary,
+  mergePluginI18nDictionaries,
+} from './i18n.js';
+
+export type {
+  SupportedStudioLocale,
+  LocalePreference,
+  PluginI18nManifest,
+  PluginI18nManifestOverlay,
+  PluginI18nErrorEntry,
+  PluginI18nDictionaryV1,
+  StudioPluginI18nV2,
+  StudioManifestI18nBundleV1,
+  LocalizedText,
+} from './i18n.js';
+
 import type {
   StudioMenuEntry,
   StudioNavigationSection,
   StudioPageEntry,
   StudioPanelEntry,
 } from './manifest.js';
+import type { LocalizedText, StudioPluginI18nV2 } from './i18n.js';
 
 /** One installed plugin's browser-safe Studio V2 contribution. */
 export interface StudioPluginEntryV2 {
@@ -37,6 +58,7 @@ export interface StudioPluginEntryV2 {
   menus: StudioMenuEntry[];
   navigation?: { section: StudioNavigationSection };
   panel?: StudioPanelEntry;
+  i18n?: StudioPluginI18nV2;
 }
 
 /** Registry returned by `GET /api/v1/studio/registry`. */
@@ -64,6 +86,7 @@ export interface StudioPanelProps {
 
 export interface StudioAttention {
   label: string;
+  localized?: LocalizedText;
 }
 
 export interface StudioAttentionModule {

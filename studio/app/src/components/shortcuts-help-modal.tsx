@@ -1,4 +1,5 @@
 import { UIKbd, UIModal } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { formatShortcut, isMacPlatform, STUDIO_SHORTCUTS, type StudioShortcutGroup } from '@/utils/hotkeys';
 
 export interface ShortcutsHelpModalProps {
@@ -13,7 +14,13 @@ const GROUPS: Array<{ key: StudioShortcutGroup; label: string }> = [
 ];
 
 export function ShortcutsHelpModal({ open, onClose }: ShortcutsHelpModalProps) {
+  const { t } = useLocale();
   const mac = isMacPlatform();
+  const groupLabels: Record<StudioShortcutGroup, string> = {
+    general: t('shell.shortcuts.groups.general', undefined, 'General'),
+    navigation: t('shell.shortcuts.groups.navigation', undefined, 'Navigation'),
+    'go-to': t('shell.shortcuts.groups.go-to', undefined, 'Go to (core pages)'),
+  };
 
   return (
     <UIModal
@@ -21,7 +28,7 @@ export function ShortcutsHelpModal({ open, onClose }: ShortcutsHelpModalProps) {
       onCancel={onClose}
       footer={null}
       width={460}
-      title="Keyboard shortcuts"
+      title={t('shell.keyboardShortcuts', undefined, 'Keyboard shortcuts')}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingTop: 4 }}>
         {GROUPS.map((group) => {
@@ -38,7 +45,7 @@ export function ShortcutsHelpModal({ open, onClose }: ShortcutsHelpModalProps) {
                   marginBottom: 8,
                 }}
               >
-                {group.label}
+                {groupLabels[group.key]}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column' }}>
                 {items.map((item, idx) => (
@@ -55,7 +62,7 @@ export function ShortcutsHelpModal({ open, onClose }: ShortcutsHelpModalProps) {
                       color: 'var(--text-primary)',
                     }}
                   >
-                    <span>{item.label}</span>
+                    <span>{t(`shell.shortcuts.items.${item.id}`, undefined, item.label)}</span>
                     <UIKbd size="sm" isMac={mac}>
                       {formatShortcut(item, mac)}
                     </UIKbd>
@@ -67,7 +74,11 @@ export function ShortcutsHelpModal({ open, onClose }: ShortcutsHelpModalProps) {
         })}
 
         <p style={{ margin: 0, fontSize: 12, lineHeight: 1.5, color: 'var(--text-tertiary)' }}>
-          Single-key and Go-to shortcuts pause automatically on plugin pages so plugins can use their own.
+          {t(
+            'shell.shortcuts.pauseNotice',
+            undefined,
+            'Single-key and Go-to shortcuts pause automatically on plugin pages so plugins can use their own.',
+          )}
         </p>
       </div>
     </UIModal>

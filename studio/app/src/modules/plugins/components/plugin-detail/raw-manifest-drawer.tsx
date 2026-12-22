@@ -1,4 +1,5 @@
 import { UIDrawer, UITypographyText } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 
 export interface RawManifestDrawerProps {
   open: boolean;
@@ -8,10 +9,11 @@ export interface RawManifestDrawerProps {
 }
 
 export function RawManifestDrawer({ open, onClose, pluginRoot, manifest }: RawManifestDrawerProps) {
+  const { t } = useLocale();
   return (
-    <UIDrawer title="Raw Manifest (JSON)" open={open} onClose={onClose} width={640} height="85dvh" mobileBottomSheet>
+    <UIDrawer title={t('plugins.detail.rawManifestTitle', undefined, 'Raw Manifest (JSON)')} open={open} onClose={onClose} width={640} height="85dvh" mobileBottomSheet>
       <div style={{ marginBottom: 12 }}>
-        <UITypographyText type="secondary" style={{ fontSize: 12 }}>Plugin root: </UITypographyText>
+        <UITypographyText type="secondary" style={{ fontSize: 12 }}>{t('plugins.detail.pluginRoot', undefined, 'Plugin root: ')}</UITypographyText>
         <UITypographyText code copyable style={{ fontSize: 12 }}>{pluginRoot}</UITypographyText>
       </div>
       <pre style={{ overflow: 'auto', maxHeight: 'calc(100vh - 160px)', margin: 0 }}>

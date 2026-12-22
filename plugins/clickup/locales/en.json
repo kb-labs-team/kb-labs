@@ -1,0 +1,10 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "en",
+  "manifest": {
+    "display": {
+      "name": "ClickUp",
+      "description": "Manage ClickUp tasks, lists, and comments from CLI and REST API"
+    }
+  }
+}

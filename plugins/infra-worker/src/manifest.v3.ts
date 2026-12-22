@@ -10,6 +10,9 @@ export const manifest: ManifestV3 = {
     description: 'Provision infra capabilities for orchestrators',
     tags: ['infra', 'workspace', 'environment', 'snapshot'],
   },
+  i18n: {
+    locales: ['en', 'ru'],
+  },
   permissions: {
     platform: {
       environment: {

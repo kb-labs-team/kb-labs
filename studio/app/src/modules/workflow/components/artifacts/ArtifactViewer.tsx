@@ -6,6 +6,7 @@
 
 import { Component } from 'react'
 import type { ReactNode } from 'react'
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UIJsonViewer } from '@kb-labs/studio-ui-kit';
 import { MarkdownViewer } from './MarkdownViewer'
 import { IssuesViewer } from './IssuesViewer'
@@ -22,7 +23,7 @@ export interface ArtifactViewerProps {
   onEdit?: (newValue: unknown) => void
 }
 
-class ArtifactErrorBoundary extends Component<{ children: ReactNode; label?: string }, { error: Error | null }> {
+class ArtifactErrorBoundary extends Component<{ children: ReactNode; errorText: string }, { error: Error | null }> {
   override state = { error: null as Error | null };
    
   static getDerivedStateFromError(error: Error): any { return { error }; }
@@ -30,7 +31,7 @@ class ArtifactErrorBoundary extends Component<{ children: ReactNode; label?: str
     if (this.state.error) {
       return (
         <span style={{ color: 'var(--text-tertiary)', fontSize: 12, fontStyle: 'italic' }}>
-          {this.props.label ?? 'Artifact'}: render error
+          {this.props.errorText}
         </span>
       )
     }
@@ -51,8 +52,11 @@ function ArtifactViewerInner({ type, data, label, editable, onEdit }: ArtifactVi
 }
 
 export function ArtifactViewer(props: ArtifactViewerProps) {
+  const { t } = useLocale()
+  const label = props.label ?? t('workflow.artifacts.defaultLabel', undefined, 'Artifact')
+  const errorText = t('workflow.artifacts.renderError', { label }, `${label}: render error`)
   return (
-    <ArtifactErrorBoundary label={props.label}>
+    <ArtifactErrorBoundary errorText={errorText}>
       <ArtifactViewerInner {...props} />
     </ArtifactErrorBoundary>
   )

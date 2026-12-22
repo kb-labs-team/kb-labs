@@ -5,12 +5,23 @@
 
 import { useMemo, useRef, useEffect } from 'react'
 import { Link } from 'react-router-dom'
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UIDrawer, UIButton, UITabs, UIJsonViewer, UITypographyText } from '@kb-labs/studio-ui-kit';
 import type { UITabItem } from '@kb-labs/studio-ui-kit';
 import type { StepRun } from '@kb-labs/workflow-contracts'
 import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api'
 
 const Text = UITypographyText
+
+const STATUS_LABEL_KEY: Record<string, string> = {
+  queued:           'workflow.status.queued',
+  running:          'workflow.status.runningEllipsis',
+  success:          'workflow.status.completed',
+  failed:           'workflow.status.failed',
+  cancelled:        'workflow.status.cancelled',
+  skipped:          'workflow.status.skipped',
+  waiting_approval: 'workflow.status.waitingApprovalDecision',
+}
 
 const STATUS_LABEL: Record<string, string> = {
   queued:           'Queued',
@@ -86,6 +97,7 @@ interface StepDetailDrawerProps {
 }
 
 export function StepDetailDrawer({ step, events, open, onClose, onApprove }: StepDetailDrawerProps) {
+  const { locale, t } = useLocale()
   const sseLines = useMemo(() => events.flatMap(extractLogLines), [events])
   const logRef = useRef<HTMLPreElement>(null)
 
@@ -111,10 +123,13 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
     }
     if (lines.length === 0) {
       const keys = Object.keys(step.outputs).filter(k => !LOG_SKIP_KEYS.has(k))
-      if (keys.length > 0) {lines.push({ time: '', text: `Output: { ${keys.join(', ')} }` })}
+      if (keys.length > 0) {
+        const keyList = `{ ${keys.join(', ')} }`
+        lines.push({ time: '', text: t('workflow.runDetail.stepPanel.outputShort', { keys: keyList }, `Output: ${keyList}`) })
+      }
     }
     return lines
-  }, [step?.outputs, sseLines.length])
+  }, [step?.outputs, sseLines.length, t])
 
   const lines = sseLines.length > 0 ? sseLines : pollingLines
 
@@ -127,7 +142,13 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
   const logContent = (
     <details open style={{ fontFamily: 'monospace', fontSize: 12 }}>
       <summary style={{ cursor: 'pointer', color: 'var(--text-secondary)', fontFamily: 'var(--font-body)', fontSize: 13, marginBottom: 8 }}>
-        Captured output {lines.length > 0 ? `(${lines.length} lines)` : ''}
+        {lines.length > 0
+          ? t(
+              'workflow.runDetail.stepPanel.capturedOutputLines',
+              { count: lines.length },
+              `Captured output (${lines.length} lines)`,
+            )
+          : t('workflow.runDetail.stepPanel.capturedOutput', undefined, 'Captured output')}
       </summary>
       {lines.length > 0 ? (
         <pre ref={logRef} style={{
@@ -151,23 +172,27 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
         </pre>
       ) : (
         <Text type="secondary" style={{ fontSize: 12 }}>
-          {step?.status === 'running' ? 'Waiting for output...' :
-           step?.status === 'queued' ? 'Not started yet' :
-           step?.status === 'waiting_approval' ? 'Waiting for approval' :
-           'No output'}
+          {step?.status === 'running' ? t('workflow.runDetail.stepPanel.waitingForOutput', undefined, 'Waiting for output...') :
+           step?.status === 'queued' ? t('workflow.runDetail.stepPanel.notStartedYet', undefined, 'Not started yet') :
+           step?.status === 'waiting_approval' ? t('workflow.status.waitingForApproval', undefined, 'Waiting for approval') :
+           t('workflow.runDetail.stepPanel.noOutput', undefined, 'No output')}
         </Text>
       )}
     </details>
   )
 
   const tabItems: UITabItem[] = [
-    { key: 'log', label: 'Log', children: logContent },
+    { key: 'log', label: t('workflow.runDetail.stepPanel.logTab', undefined, 'Log'), children: logContent },
   ]
-  if (hasData) {tabItems.push({ key: 'data', label: 'Data', children: <UIJsonViewer data={dataOutputs} /> })}
-  if (hasInputs) {tabItems.push({ key: 'inputs', label: 'Inputs', children: <UIJsonViewer data={step!.spec!.with} /> })}
-  if (hasError) {tabItems.push({ key: 'error', label: 'Error', children: <UIJsonViewer data={step!.error} /> })}
+  if (hasData) {tabItems.push({ key: 'data', label: t('workflow.runDetail.stepPanel.dataTab', undefined, 'Data'), children: <UIJsonViewer data={dataOutputs} /> })}
+  if (hasInputs) {tabItems.push({ key: 'inputs', label: t('workflow.runDetail.stepPanel.inputsTab', undefined, 'Inputs'), children: <UIJsonViewer data={step!.spec!.with} /> })}
+  if (hasError) {tabItems.push({ key: 'error', label: t('workflow.runDetail.stepPanel.errorTab', undefined, 'Error'), children: <UIJsonViewer data={step!.error} /> })}
 
-  const statusColor = STATUS_COLOR[step?.status ?? 'queued']
+  const statusKey = step?.status ?? 'queued'
+  const statusColor = STATUS_COLOR[statusKey]
+  const statusLabel = STATUS_LABEL_KEY[statusKey]
+    ? t(STATUS_LABEL_KEY[statusKey], undefined, STATUS_LABEL[statusKey] ?? statusKey)
+    : statusKey
   const duration = formatDuration(step?.durationMs)
   const command = step?.resolvedInputs?.command ?? step?.spec?.with?.command
 
@@ -180,7 +205,7 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
           <span style={{ fontSize: 14, fontWeight: 600 }}>{step?.name ?? ''}</span>
           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
             <span style={{ fontSize: 12, color: statusColor, fontWeight: 600 }}>
-              {STATUS_LABEL[step?.status ?? 'queued']}
+              {statusLabel}
             </span>
             {duration && (
               <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
@@ -199,7 +224,7 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
         step?.status === 'waiting_approval' && onApprove ? (
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <UIButton variant="primary" onClick={onApprove}>
-              Review &amp; Decide
+              {t('workflow.actions.reviewAndDecide', undefined, 'Review & Decide')}
             </UIButton>
           </div>
         ) : null
@@ -207,12 +232,12 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
     >
       {step && (
         <>
-          {step.activityId && <p><Link to={'/p/activity?record=' + encodeURIComponent(step.activityId)} onClick={onClose}>Open activity</Link></p>}
+          {step.activityId && <p><Link to={'/p/activity?record=' + encodeURIComponent(step.activityId)} onClick={onClose}>{t('workflow.actions.openActivity', undefined, 'Open activity')}</Link></p>}
           {(step.startedAt || step.finishedAt || typeof command === 'string') && (
             <dl style={{ display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', gap: '4px 12px', margin: '0 0 16px', fontSize: 12 }}>
-              {step.startedAt && <><dt style={{ color: 'var(--text-tertiary)' }}>Started</dt><dd style={{ margin: 0 }}>{new Date(step.startedAt).toLocaleString()}</dd></>}
-              {step.finishedAt && <><dt style={{ color: 'var(--text-tertiary)' }}>Finished</dt><dd style={{ margin: 0 }}>{new Date(step.finishedAt).toLocaleString()}</dd></>}
-              {typeof command === 'string' && <><dt style={{ color: 'var(--text-tertiary)' }}>Command</dt><dd style={{ margin: 0, overflowWrap: 'anywhere', fontFamily: 'monospace' }}>{command}</dd></>}
+              {step.startedAt && <><dt style={{ color: 'var(--text-tertiary)' }}>{t('workflow.runDetail.stepPanel.started', undefined, 'Started')}</dt><dd style={{ margin: 0 }}>{new Date(step.startedAt).toLocaleString(locale)}</dd></>}
+              {step.finishedAt && <><dt style={{ color: 'var(--text-tertiary)' }}>{t('workflow.runDetail.stepPanel.finished', undefined, 'Finished')}</dt><dd style={{ margin: 0 }}>{new Date(step.finishedAt).toLocaleString(locale)}</dd></>}
+              {typeof command === 'string' && <><dt style={{ color: 'var(--text-tertiary)' }}>{t('workflow.runDetail.stepPanel.command', undefined, 'Command')}</dt><dd style={{ margin: 0, overflowWrap: 'anywhere', fontFamily: 'monospace' }}>{command}</dd></>}
             </dl>
           )}
           {tabItems.length > 1

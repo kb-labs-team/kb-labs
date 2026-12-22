@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import { UIButton, UIIcon, UITypographyText, UITypographyParagraph, UITitle, UIAvatar, UISpin, UITag, UICard, UIInputTextArea } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { usePrometheusMetrics, useAdaptersLLMUsage } from '@kb-labs/studio-data-client';
@@ -16,125 +17,122 @@ interface SuggestedQuestion {
   category: 'cost' | 'performance' | 'health' | 'optimization';
 }
 
-const SUGGESTED_QUESTIONS: SuggestedQuestion[] = [
-  { text: 'Why is LLM cost higher than usual?', category: 'cost' },
-  { text: "What's causing latency spikes?", category: 'performance' },
-  { text: 'Is the system healthy?', category: 'health' },
-  { text: 'How can I reduce API costs?', category: 'optimization' },
-  { text: 'Which endpoints are slowest?', category: 'performance' },
-  { text: 'Are there any anomalies?', category: 'health' },
+const SUGGESTED_QUESTIONS: { key: string; fallback: string; category: SuggestedQuestion['category'] }[] = [
+  { key: 'cost', fallback: 'Why is LLM cost higher than usual?', category: 'cost' },
+  { key: 'latency', fallback: "What's causing latency spikes?", category: 'performance' },
+  { key: 'health', fallback: 'Is the system healthy?', category: 'health' },
+  { key: 'optimize', fallback: 'How can I reduce API costs?', category: 'optimization' },
+  { key: 'endpoints', fallback: 'Which endpoints are slowest?', category: 'performance' },
+  { key: 'anomalies', fallback: 'Are there any anomalies?', category: 'health' },
 ];
 
+type TranslateFn = (key: string, params?: Record<string, string | number>, fallback?: string) => string;
+
 // Mock AI response generator based on context
-const generateMockResponse = (question: string, context: {
-  totalRequests: number;
-  errorRate: number;
-  avgLatency: number;
-  totalCost: number;
-  topModel: string;
-}): { content: string; contextUsed: string[] } => {
+const generateMockResponse = (
+  question: string,
+  context: {
+    totalRequests: number;
+    errorRate: number;
+    avgLatency: number;
+    totalCost: number;
+    topModel: string;
+  },
+  t: TranslateFn,
+  formatNumber: (value: number) => string,
+): { content: string; contextUsed: string[] } => {
   const q = question.toLowerCase();
-  const contextUsed: string[] = [];
 
-  if (q.includes('cost') || q.includes('expensive') || q.includes('spending')) {
-    contextUsed.push('LLM Usage', 'Cost Attribution');
+  if (q.includes('cost') || q.includes('expensive') || q.includes('spending') || q.includes('расход') || q.includes('стоим')) {
+    const costPerThousand = (context.totalRequests > 0 ? (context.totalCost / context.totalRequests) * 1000 : 0).toFixed(4);
     return {
-      content: `Based on your current metrics, total costs are **$${context.totalCost.toFixed(2)}** today.
-
-**Key findings:**
-- Your most expensive model is **${context.topModel}** accounting for ~65% of costs
-- Cost per 1K requests: $${(context.totalCost / context.totalRequests * 1000).toFixed(4)}
-
-**Recommendations:**
-1. Consider using a smaller model for simple queries
-2. Implement response caching for repeated questions
-3. Batch similar requests to reduce API overhead`,
-      contextUsed,
+      content: t(
+        'dashboard.aiWidget.mock.cost',
+        { totalCost: context.totalCost.toFixed(2), topModel: context.topModel, costPerThousand },
+        `Based on your current metrics, total costs are **$${context.totalCost.toFixed(2)}** today.\n\n**Key findings:**\n- Your most expensive model is **${context.topModel}** accounting for ~65% of costs\n- Cost per 1K requests: $${costPerThousand}\n\n**Recommendations:**\n1. Consider using a smaller model for simple queries\n2. Implement response caching for repeated questions\n3. Batch similar requests to reduce API overhead`,
+      ),
+      contextUsed: [
+        t('dashboard.aiWidget.contextLabels.llmUsage', undefined, 'LLM Usage'),
+        t('dashboard.aiWidget.contextLabels.costAttribution', undefined, 'Cost Attribution'),
+      ],
     };
   }
 
-  if (q.includes('latency') || q.includes('slow') || q.includes('performance')) {
-    contextUsed.push('Prometheus Metrics', 'Performance Data');
+  if (q.includes('latency') || q.includes('slow') || q.includes('performance') || q.includes('задерж') || q.includes('медлен')) {
+    const thresholdNote = context.avgLatency > 200
+      ? t('dashboard.aiWidget.mock.latencyHigh', undefined, '⚠️ Latency is above recommended threshold (200ms)')
+      : t('dashboard.aiWidget.mock.latencyOk', undefined, '✅ Latency is within acceptable range');
     return {
-      content: `Current average latency is **${context.avgLatency.toFixed(0)}ms**.
-
-**Analysis:**
-- P95 latency is approximately ${(context.avgLatency * 1.5).toFixed(0)}ms
-- ${context.avgLatency > 200 ? '⚠️ Latency is above recommended threshold (200ms)' : '✅ Latency is within acceptable range'}
-
-**Potential causes:**
-1. LLM API response times (external dependency)
-2. Database query complexity
-3. Network latency to vector store
-
-**Suggestions:**
-- Enable response streaming for large outputs
-- Implement request timeouts at 5s
-- Consider caching frequent queries`,
-      contextUsed,
+      content: t(
+        'dashboard.aiWidget.mock.latency',
+        { avgLatency: context.avgLatency.toFixed(0), p95Latency: (context.avgLatency * 1.5).toFixed(0), thresholdNote },
+        `Current average latency is **${context.avgLatency.toFixed(0)}ms**.\n\n**Analysis:**\n- P95 latency is approximately ${(context.avgLatency * 1.5).toFixed(0)}ms\n- ${thresholdNote}\n\n**Potential causes:**\n1. LLM API response times (external dependency)\n2. Database query complexity\n3. Network latency to vector store\n\n**Suggestions:**\n- Enable response streaming for large outputs\n- Implement request timeouts at 5s\n- Consider caching frequent queries`,
+      ),
+      contextUsed: [
+        t('dashboard.aiWidget.contextLabels.prometheusMetrics', undefined, 'Prometheus Metrics'),
+        t('dashboard.aiWidget.contextLabels.performanceData', undefined, 'Performance Data'),
+      ],
     };
   }
 
-  if (q.includes('health') || q.includes('status') || q.includes('ok')) {
-    contextUsed.push('System Health', 'Error Rates');
+  if (q.includes('health') || q.includes('status') || q.includes('ok') || q.includes('состоян') || q.includes('нормальн')) {
     const healthStatus = context.errorRate < 1 ? 'healthy' : context.errorRate < 5 ? 'degraded' : 'critical';
+    const llmStatus = context.avgLatency < 300
+      ? t('dashboard.aiWidget.mock.llmHealthy', undefined, '✅ Healthy')
+      : t('dashboard.aiWidget.mock.llmSlow', undefined, '⚠️ Slow');
     return {
-      content: `System status: **${healthStatus.toUpperCase()}**
-
-**Current metrics:**
-- Error rate: ${context.errorRate.toFixed(2)}% ${context.errorRate < 1 ? '✅' : '⚠️'}
-- Total requests: ${context.totalRequests.toLocaleString()}
-- Uptime: ${(100 - context.errorRate).toFixed(2)}%
-
-**Health breakdown:**
-- API Gateway: ✅ Healthy
-- LLM Adapter: ${context.avgLatency < 300 ? '✅ Healthy' : '⚠️ Slow'}
-- Cache Layer: ✅ Healthy
-- Vector Store: ✅ Healthy`,
-      contextUsed,
+      content: t(
+        'dashboard.aiWidget.mock.health',
+        {
+          status: t(`dashboard.status.${healthStatus}`, undefined, healthStatus).toUpperCase(),
+          errorRate: context.errorRate.toFixed(2),
+          errorIndicator: context.errorRate < 1 ? '✅' : '⚠️',
+          totalRequests: formatNumber(context.totalRequests),
+          uptime: (100 - context.errorRate).toFixed(2),
+          llmStatus,
+        },
+        `System status: **${healthStatus.toUpperCase()}**\n\n**Current metrics:**\n- Error rate: ${context.errorRate.toFixed(2)}% ${context.errorRate < 1 ? '✅' : '⚠️'}\n- Total requests: ${formatNumber(context.totalRequests)}\n- Uptime: ${(100 - context.errorRate).toFixed(2)}%\n\n**Health breakdown:**\n- API Gateway: ✅ Healthy\n- LLM Adapter: ${llmStatus}\n- Cache Layer: ✅ Healthy\n- Vector Store: ✅ Healthy`,
+      ),
+      contextUsed: [
+        t('dashboard.aiWidget.contextLabels.systemHealth', undefined, 'System Health'),
+        t('dashboard.aiWidget.contextLabels.errorRates', undefined, 'Error Rates'),
+      ],
     };
   }
 
-  if (q.includes('reduce') || q.includes('optimize') || q.includes('improve')) {
-    contextUsed.push('Usage Patterns', 'Cost Analysis');
+  if (q.includes('reduce') || q.includes('optimize') || q.includes('improve') || q.includes('сниз') || q.includes('оптимиз')) {
     return {
-      content: `Here are optimization recommendations based on your usage:
-
-**Cost Optimization:**
-1. Switch to gpt-3.5-turbo for classification tasks (-40% cost)
-2. Implement semantic caching for similar queries (-25% requests)
-3. Use shorter system prompts (-15% tokens)
-
-**Performance Optimization:**
-1. Enable connection pooling for DB queries
-2. Implement request batching for embeddings
-3. Add Redis caching for hot paths
-
-**Estimated savings:** $${(context.totalCost * 0.3).toFixed(2)}/day with these changes`,
-      contextUsed,
+      content: t(
+        'dashboard.aiWidget.mock.optimize',
+        { savings: (context.totalCost * 0.3).toFixed(2) },
+        `Here are optimization recommendations based on your usage:\n\n**Cost Optimization:**\n1. Switch to gpt-3.5-turbo for classification tasks (-40% cost)\n2. Implement semantic caching for similar queries (-25% requests)\n3. Use shorter system prompts (-15% tokens)\n\n**Performance Optimization:**\n1. Enable connection pooling for DB queries\n2. Implement request batching for embeddings\n3. Add Redis caching for hot paths\n\n**Estimated savings:** $${(context.totalCost * 0.3).toFixed(2)}/day with these changes`,
+      ),
+      contextUsed: [
+        t('dashboard.aiWidget.contextLabels.usagePatterns', undefined, 'Usage Patterns'),
+        t('dashboard.aiWidget.contextLabels.costAnalysis', undefined, 'Cost Analysis'),
+      ],
     };
   }
 
   // Default response
-  contextUsed.push('General Metrics');
   return {
-    content: `Based on your dashboard data:
-
-- **Total Requests:** ${context.totalRequests.toLocaleString()}
-- **Error Rate:** ${context.errorRate.toFixed(2)}%
-- **Avg Latency:** ${context.avgLatency.toFixed(0)}ms
-- **Total Cost:** $${context.totalCost.toFixed(2)}
-
-Is there something specific you'd like me to analyze? Try asking about:
-- Cost breakdown and optimization
-- Performance and latency issues
-- System health status
-- Specific endpoint analysis`,
-    contextUsed,
+    content: t(
+      'dashboard.aiWidget.mock.default',
+      {
+        totalRequests: formatNumber(context.totalRequests),
+        errorRate: context.errorRate.toFixed(2),
+        avgLatency: context.avgLatency.toFixed(0),
+        totalCost: context.totalCost.toFixed(2),
+      },
+      `Based on your dashboard data:\n\n- **Total Requests:** ${formatNumber(context.totalRequests)}\n- **Error Rate:** ${context.errorRate.toFixed(2)}%\n- **Avg Latency:** ${context.avgLatency.toFixed(0)}ms\n- **Total Cost:** $${context.totalCost.toFixed(2)}\n\nIs there something specific you'd like me to analyze? Try asking about:\n- Cost breakdown and optimization\n- Performance and latency issues\n- System health status\n- Specific endpoint analysis`,
+    ),
+    contextUsed: [t('dashboard.aiWidget.contextLabels.generalMetrics', undefined, 'General Metrics')],
   };
 };
 
 export function AIInsightsWidget() {
+  const { t } = useLocale();
+  const { formatNumber } = useFormatters();
   const sources = useDataSources();
   const metrics = usePrometheusMetrics(sources.observability);
   const llmUsage = useAdaptersLLMUsage(sources.adapters);
@@ -181,7 +179,7 @@ export function AIInsightsWidget() {
     await new Promise<void>(resolve => { setTimeout(resolve, 1000 + Math.random() * 1000); });
 
     const context = buildContext();
-    const { content, contextUsed } = generateMockResponse(text, context);
+    const { content, contextUsed } = generateMockResponse(text, context, t, formatNumber);
 
     const assistantMessage: Message = {
       id: `assistant-${Date.now()}`,
@@ -215,8 +213,8 @@ export function AIInsightsWidget() {
     <UICard
       title={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span>AI Insights</span>
-          <UITag variant="info">Beta</UITag>
+          <span>{t('dashboard.aiWidget.title', undefined, 'AI Insights')}</span>
+          <UITag variant="info">{t('dashboard.aiWidget.beta', undefined, 'Beta')}</UITag>
         </div>
       }
       style={{ height: '100%' }}
@@ -234,21 +232,24 @@ export function AIInsightsWidget() {
         {messages.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '40px 20px' }}>
             <UIIcon name="lightbulb" style={{ fontSize: 48, color: 'var(--border-primary)', marginBottom: 16 }} />
-            <UITitle level={5}>Ask me anything about your system</UITitle>
+            <UITitle level={5}>{t('dashboard.aiWidget.emptyTitle', undefined, 'Ask me anything about your system')}</UITitle>
             <UITypographyParagraph type="secondary" style={{ fontSize: 13 }}>
-              I can analyze costs, performance, health metrics, and suggest optimizations.
+              {t('dashboard.aiWidget.emptyDescription', undefined, 'I can analyze costs, performance, health metrics, and suggest optimizations.')}
             </UITypographyParagraph>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 16 }}>
-              {SUGGESTED_QUESTIONS.slice(0, 4).map((q, i) => (
-                <UITag
-                  key={i}
-                  color={getCategoryColor(q.category)}
-                  style={{ cursor: 'pointer', padding: '4px 12px' }}
-                  onClick={() => sendMessage(q.text)}
-                >
-                  {q.text}
-                </UITag>
-              ))}
+              {SUGGESTED_QUESTIONS.slice(0, 4).map((q, i) => {
+                const text = t(`dashboard.aiWidget.suggestions.${q.key}`, undefined, q.fallback);
+                return (
+                  <UITag
+                    key={i}
+                    color={getCategoryColor(q.category)}
+                    style={{ cursor: 'pointer', padding: '4px 12px' }}
+                    onClick={() => sendMessage(text)}
+                  >
+                    {text}
+                  </UITag>
+                );
+              })}
             </div>
           </div>
         ) : (
@@ -310,7 +311,7 @@ export function AIInsightsWidget() {
               borderRadius: 12,
               backgroundColor: 'var(--bg-tertiary)',
             }}>
-              <UISpin size="small" /> <UITypographyText type="secondary" style={{ marginLeft: 8 }}>Analyzing...</UITypographyText>
+              <UISpin size="small" /> <UITypographyText type="secondary" style={{ marginLeft: 8 }}>{t('dashboard.aiWidget.analyzing', undefined, 'Analyzing...')}</UITypographyText>
             </div>
           </div>
         )}
@@ -327,7 +328,7 @@ export function AIInsightsWidget() {
         <UIInputTextArea
           value={input}
           onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setInput(e.target.value)}
-          placeholder="Ask about costs, performance, health..."
+          placeholder={t('dashboard.aiWidget.placeholder', undefined, 'Ask about costs, performance, health...')}
           autoSize={{ minRows: 1, maxRows: 3 }}
           onPressEnter={(e: React.KeyboardEvent<HTMLTextAreaElement>) => {
             if (!e.shiftKey) {

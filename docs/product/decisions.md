@@ -2,6 +2,16 @@
 
 ## 2026-12-22
 
+### Studio Web UI and Tauri shell support EN/RU; CLIs, MCP, and wire protocols remain English
+
+- **Surface boundary:** Studio Web UI (desktop and mobile), UI Kit primitives/formatters, Tauri desktop menus, human-facing Studio error rendering, and plugin Studio metadata/UI are localized starting with `en` and `ru` (`SUPPORTED_STUDIO_LOCALES = ['en', 'ru']`). All 6 CLIs, `--help`, `--json`, MCP tool schemas/descriptions, REST/Gateway wire protocols, server logs, and wire `ErrorEnvelope` payloads remain English.
+- **Language preference:** Settings → Appearance exposes a `system` / `English` / `Русский` switcher using endonyms, stored under `UserSettings.appearance.locale` and preserved across reload, export, import, and reset. Language switching is live with no reload or remount of open pages/forms.
+- **Amendment to ADR-0049:** Human-facing Studio error rendering may localize `message` and `hint` by `error.code` and validated `details` / `correlationId` parameters with independent per-field fallback to English, while preserving `code`, `correlationId`, and English wire/CLI/CI payloads.
+- **Agent response language:** `agentLanguage` (`'auto' | 'ui' | 'en' | 'ru'`, default `'auto'`) is independent of `uiLocale` so a localized Studio shell does not override the language of a user's prompt.
+- **Third-party plugins:** Plugins without `i18n` run cleanly with no warnings and no "unsupported language" page banners, using silent per-key fallback to English; Marketplace badges reflect verified UI translations.
+
+See [ADR-0062](../adr/0062-studio-and-plugin-internationalization.md). Cases: S-396 (related: S-203.5, S-362, S-395).
+
 ### Official Marketplace adapters and plugins publish independently with server-side Ed25519 signing
 
 Superseding the npm-adapter distribution and five-plugin pool wording in the

@@ -21,6 +21,7 @@ export type {
   StudioNavigationSection,
 } from './studio-navigation.js';
 import type { StudioNavigationConfig } from './studio-navigation.js';
+import type { PluginI18nManifest } from './i18n.js';
 
 /**
  * Studio configuration for plugin UI pages.
@@ -715,6 +716,9 @@ export interface ManifestV3 {
 
   /** Display metadata */
   display?: DisplayMetadata;
+
+  /** Declarative localization metadata (`dist/locales/<locale>.json`). */
+  i18n?: PluginI18nManifest;
 
   /** Project-scoped references resolved through a declared GET route. */
   activityReferences?: readonly {

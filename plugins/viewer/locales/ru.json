@@ -1,0 +1,80 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "ru",
+  "manifest": {
+    "display": {
+      "name": "Документация и архитектура",
+      "description": "Просмотр карт архитектуры проекта, документов Markdown, PDF и Office"
+    },
+    "pages": {
+      "viewer.overview": { "title": "Документация и архитектура" }
+    },
+    "menus": {
+      "viewer": { "label": "Документация и архитектура" }
+    }
+  },
+  "ui": {
+    "common.retry": "Повторить",
+    "common.importZip": "Импортировать ZIP",
+    "common.exportFolder": "Экспортировать папку",
+
+    "panel.ariaLabel": "Навигация по архитектуре",
+    "panel.filterPlaceholder": "Фильтр компонентов",
+    "panel.filterAriaLabel": "Фильтр компонентов",
+    "panel.collapseNode": "Свернуть {title}",
+    "panel.expandNode": "Развернуть {title}",
+    "panel.noPackage": "Пакет архитектуры не найден.",
+    "panel.noComponents": "Компоненты не объявлены.",
+    "panel.noMatchingComponents": "Нет подходящих компонентов.",
+    "panel.packageFiles": "Файлы пакета",
+    "panel.upOneLevel": "На уровень выше",
+    "panel.noFiles": "В этой папке нет файлов.",
+
+    "page.title": "Документация и архитектура",
+    "page.description": "Карта архитектуры и документы проекта",
+    "page.sourceAriaLabel": "Источник документов",
+    "page.loadErrorTitle": "Не удалось загрузить пакет архитектуры",
+    "page.contentAriaLabel": "Содержимое документа",
+    "page.breadcrumbsAriaLabel": "Путь по архитектуре",
+    "page.folderLabel": "Папка: {folder}",
+    "page.relatedCases": "Связанные кейсы:",
+    "page.defaultDocTitle": "Документ",
+    "page.correlationId": "Correlation ID: {id}",
+    "page.noDocSelectedTitle": "Документ не выбран",
+    "page.noDocSelectedDescription": "Выберите диаграмму или документ в боковой панели",
+    "page.packageNotFoundTitle": "Пакет архитектуры не найден",
+    "page.packageNotFoundDescription": "В выбранном пакете не найден файл architecture.yaml.",
+
+    "diagram.renderError": "Не удалось отрисовать диаграмму.",
+
+    "export.successTitle": "Экспортировано: {fileName}",
+    "export.successExcluded": "{count, plural, one {Включён # файл; } few {Включено # файла; } many {Включено # файлов; } other {Включено # файла; }}{excluded, plural, one {исключён # скрытый или чувствительный файл.} few {исключено # скрытых или чувствительных файла.} many {исключено # скрытых или чувствительных файлов.} other {исключено # скрытых или чувствительных файла.}}",
+    "export.successIncluded": "{count, plural, one {Включён # файл.} few {Включено # файла.} many {Включено # файлов.} other {Включено # файла.}}",
+    "export.errorTitle": "Не удалось экспортировать пакет",
+
+    "import.sizeLimitError": "Размер ZIP-архива превышает лимит 24 МБ.",
+    "import.successTitle": "Импортировано: «{title}»",
+    "import.successDescription": "{count, plural, one {Добавлен # файл.} few {Добавлено # файла.} many {Добавлено # файлов.} other {Добавлено # файла.}}",
+    "import.skippedTitle": "Некоторые файлы были пропущены",
+    "import.skippedDescription": "{count, plural, one {Исключён # скрытый или чувствительный файл.} few {Исключено # скрытых или чувствительных файла.} many {Исключено # скрытых или чувствительных файлов.} other {Исключено # скрытых или чувствительных файла.}}",
+    "import.errorTitle": "Не удалось импортировать пакет",
+    "import.readError": "Не удалось прочитать ZIP-архив.",
+
+    "office.prompt": "Этот документ будет сконвертирован в PDF для предпросмотра. Исходный файл останется без изменений.",
+    "office.convertButton": "Конвертировать и открыть PDF",
+
+    "preview.unavailableTitle": "Предпросмотр недоступен",
+    "preview.unavailableDescription": "Предпросмотр для этого формата файлов пока не поддерживается. Откройте или скачайте исходный файл напрямую.",
+
+    "pdf.canvasUnsupported": "Этот браузер не поддерживает отрисовку PDF через canvas.",
+    "pdf.previous": "Назад",
+    "pdf.next": "Вперёд",
+    "pdf.loading": "Загрузка…",
+    "pdf.zoomOutAria": "Уменьшить масштаб",
+    "pdf.zoomInAria": "Увеличить масштаб",
+    "pdf.download": "Скачать PDF",
+    "pdf.renderError": "Не удалось отрисовать PDF: {error}",
+    "pdf.pageAria": "Страница PDF {page}"
+  },
+  "errors": {}
+}

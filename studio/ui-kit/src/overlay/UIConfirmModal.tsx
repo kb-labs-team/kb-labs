@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { UIModal } from './UIModal';
 import { UIButton } from '../core/UIButton';
+import { useUIKitLocale } from '../i18n/locale-context';
 
 export interface UIConfirmModalProps {
   open: boolean;
@@ -22,14 +23,15 @@ export function UIConfirmModal({
   open,
   title,
   description,
-  confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
+  confirmLabel,
+  cancelLabel,
   danger = false,
   loading = false,
   disabled = false,
   onConfirm,
   onCancel,
 }: UIConfirmModalProps) {
+  const { messages } = useUIKitLocale();
   return (
     <UIModal
       open={open}
@@ -46,7 +48,7 @@ export function UIConfirmModal({
       footer={
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <UIButton disabled={loading} onClick={onCancel}>
-            {cancelLabel}
+            {cancelLabel ?? messages.confirm.cancel}
           </UIButton>
           <UIButton
             variant="primary"
@@ -55,7 +57,7 @@ export function UIConfirmModal({
             disabled={disabled}
             onClick={() => { void onConfirm(); }}
           >
-            {confirmLabel}
+            {confirmLabel ?? messages.confirm.ok}
           </UIButton>
         </div>
       }

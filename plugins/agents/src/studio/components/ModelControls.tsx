@@ -1,5 +1,5 @@
 import React, { useEffect, useState, type ReactNode } from 'react';
-import { UIButton, UIPopover, UITypographyText, useData, useMutateData, useUIMessage } from '@kb-labs/sdk/studio';
+import { UIButton, UIPopover, UITypographyText, useData, useMutateData, usePluginI18n, useUIMessage } from '@kb-labs/sdk/studio';
 
 import type { ModelCapabilities, ModelSettings } from '../../contracts/index.js';
 import { supportedEfforts } from '../model-efforts';
@@ -15,6 +15,7 @@ export function ModelControls({ sessionId, value, onChange, disabled, children, 
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const { t } = usePluginI18n('@kb-labs/agents');
   const [localOpen, setLocalOpen] = useState(false);
   const open = controlledOpen ?? localOpen;
   const setOpen = (next: boolean) => { setLocalOpen(next); onOpenChange?.(next); };
@@ -36,32 +37,40 @@ export function ModelControls({ sessionId, value, onChange, disabled, children, 
     onChange(next);
     if (!sessionId) { return; }
     try { await save.mutateAsync(next); await settings.refetch(); }
-    catch (error) { onChange(previous); messageApi.error(error instanceof Error ? error.message : 'Could not save model settings'); }
+    catch (error) { onChange(previous); messageApi.error(error instanceof Error ? error.message : t('model.saveError', undefined, 'Could not save model settings')); }
+  };
+  const tierLabel = (tier: ModelTier) => {
+    const fallback = tier[0]!.toUpperCase() + tier.slice(1);
+    return t(`model.tier${fallback}`, undefined, fallback);
+  };
+  const effortLabel = (effort: ModelSettings['effort']) => {
+    const suffix = effort[0]!.toUpperCase() + effort.slice(1);
+    return t(`model.effort${suffix}`, undefined, effort);
   };
   return <>
     {holder}
     <UIPopover trigger="click" placement="topLeft" open={open} onOpenChange={setOpen} content={
       <ControlMenu>
-        {capabilities.isLoading && <UITypographyText>Loading model capabilities…</UITypographyText>}
-        {capabilities.isError && <UIButton onClick={() => void capabilities.refetch()}>Retry model settings</UIButton>}
+        {capabilities.isLoading && <UITypographyText>{t('model.loading', undefined, 'Loading model capabilities…')}</UITypographyText>}
+        {capabilities.isError && <UIButton onClick={() => void capabilities.refetch()}>{t('model.retry', undefined, 'Retry model settings')}</UIButton>}
         {capabilities.data && <>
-          <ControlChoices label="Model tier" value={value.tier}
-            options={capabilities.data.tiers.map(tier => ({ value: tier, label: tier[0]!.toUpperCase() + tier.slice(1) }))}
+          <ControlChoices label={t('model.tierLabel', undefined, 'Model tier')} value={value.tier}
+            options={capabilities.data.tiers.map(tier => ({ value: tier, label: tierLabel(tier) }))}
             onChange={tier => changeTier(tier as ModelTier)} />
           {supportedEfforts(capabilities.data, value.tier).length > 1
-            ? <ControlChoices label="Reasoning effort" value={value.effort}
-                options={supportedEfforts(capabilities.data, value.tier).map(effort => ({ value: effort, label: effort }))}
+            ? <ControlChoices label={t('model.effortLabel', undefined, 'Reasoning effort')} value={value.effort}
+                options={supportedEfforts(capabilities.data, value.tier).map(effort => ({ value: effort, label: effortLabel(effort) }))}
                 onChange={effort => void change({ ...value, effort: effort as ModelSettings['effort'] })} />
             : <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <UITypographyText type="secondary" style={{ fontSize: 12, fontWeight: 600 }}>Reasoning effort</UITypographyText>
-                <UITypographyText style={{ fontSize: 13 }}>Provider default</UITypographyText>
+                <UITypographyText type="secondary" style={{ fontSize: 12, fontWeight: 600 }}>{t('model.effortLabel', undefined, 'Reasoning effort')}</UITypographyText>
+                <UITypographyText style={{ fontSize: 13 }}>{t('model.providerDefault', undefined, 'Provider default')}</UITypographyText>
               </div>}
         </>}
         {children}
       </ControlMenu>
     }>
-      <ControlTrigger label="Model settings" icon="ThunderboltOutlined" disabled={disabled}>
-        {value.tier === 'auto' ? 'Model auto' : value.tier[0]!.toUpperCase() + value.tier.slice(1)} · {value.effort}
+      <ControlTrigger label={t('model.settingsAria', undefined, 'Model settings')} icon="ThunderboltOutlined" disabled={disabled}>
+        {value.tier === 'auto' ? t('model.tierAutoTrigger', undefined, 'Model auto') : tierLabel(value.tier)} · {effortLabel(value.effort)}
       </ControlTrigger>
     </UIPopover>
   </>;

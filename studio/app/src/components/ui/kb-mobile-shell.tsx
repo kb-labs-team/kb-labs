@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Link } from 'react-router-dom';
 import type { MenuProps } from 'antd';
-import { useActiveShellBack, useHostBridge } from '@kb-labs/studio-hooks';
+import { useActiveShellBack, useHostBridge, useLocale } from '@kb-labs/studio-hooks';
 import { UIDrawer, UIInput, UISegmented } from '@kb-labs/studio-ui-kit';
 import {
   Activity,
@@ -92,13 +92,14 @@ export interface KBMobileShellProps {
 }
 
 export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
+  const { t } = useLocale();
   const {
     items,
     currentPath,
     onNavigate,
     onLogout,
     profileMenuItems,
-    userName = 'User',
+    userName: userNameProp,
     onOpenSearch,
     mobileProjectSelector,
     projectSelector,
@@ -119,6 +120,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
     onNotificationClick,
   } = sidebarProps;
 
+  const userName = userNameProp ?? t('shell.user', undefined, 'User');
   const [contextOpen, setContextOpen] = React.useState(false);
   const [appsOpen, setAppsOpen] = React.useState(false);
   const [hubTab, setHubTab] = React.useState<'apps' | 'workspace'>('apps');
@@ -145,12 +147,16 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
   const currentLeaf = current[current.length - 1];
   const section = findItem(items, contextKey) ?? current[0] ?? items[0];
   const activeRailKey = section?.key;
-  const panelTitle = section?.label ?? 'Studio';
+  const panelTitle = section?.label ?? t('shell.studio', undefined, 'Studio');
   const topbarTitle = currentLeaf?.label ?? panelTitle;
   const activeBack = useActiveShellBack();
   const shellBack = React.useMemo(
-    () => resolveShellBack(activeBack, currentPath ?? '', currentLeaf),
-    [activeBack, currentPath, currentLeaf],
+    () =>
+      resolveShellBack(activeBack, currentPath ?? '', currentLeaf, {
+        back: t('common.back', undefined, 'Back'),
+        backTo: (label) => t('shell.backTo', { label }, 'Back to {label}'),
+      }),
+    [activeBack, currentPath, currentLeaf, t],
   );
 
   const closeContext = React.useCallback(() => setContextOpen(false), []);
@@ -326,8 +332,8 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
       <button
         type="button"
         className={styles.rowActionsBtn}
-        aria-label={`More actions for ${item.label}`}
-        title={`More actions for ${item.label}`}
+        aria-label={t('shell.moreActionsFor', { label: item.label }, 'More actions for {label}')}
+        title={t('shell.moreActionsFor', { label: item.label }, 'More actions for {label}')}
         onClick={(event) => {
           event.stopPropagation();
           setActionTarget(item);
@@ -479,14 +485,14 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
   const tabs: BottomTabSpec[] = [
     {
       key: 'home',
-      label: 'Home',
+      label: t('nav.short.home', undefined, 'Home'),
       icon: <PanelsTopLeft size={19} strokeWidth={1.7} aria-hidden="true" />,
       active: isHomeActive && !appsOpen && !menuOpen,
       onPress: () => {
         if (isHomeActive && hasContextDrawer) {
           setContextOpen(true);
         } else {
-          navigateAndClose(firstPath(homeItem ?? { key: 'home', label: 'Home', path: '/' }) ?? '/');
+          navigateAndClose(firstPath(homeItem ?? { key: 'home', label: t('nav.home', undefined, 'Home'), path: '/' }) ?? '/');
         }
       },
     },
@@ -519,7 +525,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
     const isActive = currentPath === activityPath && !appsOpen && !menuOpen;
     tabs.push({
       key: 'activity',
-      label: 'Activity',
+      label: t('nav.short.activity', undefined, 'Activity'),
       icon: <Activity size={19} strokeWidth={1.7} aria-hidden="true" />,
       active: isActive,
       onPress: () => navigateAndClose(activityPath),
@@ -556,7 +562,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
     Boolean(appsItem && currentLeaf && containsItem(appsItem, currentLeaf.key));
   tabs.push({
     key: 'apps',
-    label: 'Apps',
+    label: t('nav.short.apps', undefined, 'Apps'),
     icon: <Blocks size={19} strokeWidth={1.7} aria-hidden="true" />,
     active: appsOpen || (!menuOpen && isUnpinnedAppRoute),
     attention: appsItem?.attentionLabel,
@@ -576,7 +582,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
   // Slot 5: Focused Account & System sheet (no duplicated app/workspace trees).
   tabs.push({
     key: 'menu',
-    label: 'Menu',
+    label: t('nav.short.menu', undefined, 'Menu'),
     icon: <Menu size={19} strokeWidth={1.7} aria-hidden="true" />,
     active: menuOpen,
     onPress: () => {
@@ -628,8 +634,8 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
   }, [items]);
 
   const profileItems: MenuProps['items'] = profileMenuItems || [
-    { key: 'settings', label: 'Settings', onClick: () => navigateAndClose('/settings') },
-    ...(onLogout ? [{ key: 'logout', label: 'Logout', danger: true, onClick: onLogout }] : []),
+    { key: 'settings', label: t('nav.settings', undefined, 'Settings'), onClick: () => navigateAndClose('/settings') },
+    ...(onLogout ? [{ key: 'logout', label: t('shell.signOut', undefined, 'Logout'), danger: true, onClick: onLogout }] : []),
   ];
 
   const hasNotifications =
@@ -840,7 +846,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
             <button
               type="button"
               className={styles.contextTrigger}
-              aria-label={`Open ${panelTitle} navigation`}
+              aria-label={t('shell.openSectionNav', { label: panelTitle }, 'Open {label} navigation')}
               onClick={() => setContextOpen(true)}
               data-testid="studio-context-trigger"
             >
@@ -861,7 +867,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
             <button
               type="button"
               className={styles.iconButton}
-              aria-label="Search"
+              aria-label={t('common.search', undefined, 'Search')}
               onClick={onOpenSearch}
             >
               <Search size={17} strokeWidth={1.75} aria-hidden="true" />
@@ -884,7 +890,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
 
       <nav
         className={styles.bottomBar}
-        aria-label="Mobile navigation"
+        aria-label={t('shell.mobileNavigation', undefined, 'Mobile navigation')}
         data-testid="studio-mobile-bottom-bar"
       >
         {tabs.map((tab) => (
@@ -925,7 +931,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
 
       {/* Unified Navigation Hub Sheet (Apps | Workspace) with half/full detents + Pinned DnD */}
       <UIDrawer
-        title={hubTab === 'apps' ? 'Apps' : 'Workspace'}
+        title={hubTab === 'apps' ? t('nav.apps', undefined, 'Apps') : t('nav.workspace', undefined, 'Workspace')}
         placement="bottom"
         snapPoints={[0.62, 0.92]}
         defaultSnap="half"
@@ -940,8 +946,8 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
               value={hubTab}
               onChange={(value) => setHubTab(value === 'workspace' ? 'workspace' : 'apps')}
               options={[
-                { value: 'apps', label: 'Apps' },
-                { value: 'workspace', label: 'Workspace' },
+                { value: 'apps', label: t('nav.apps', undefined, 'Apps') },
+                { value: 'workspace', label: t('nav.workspace', undefined, 'Workspace') },
               ]}
             />
           </div>
@@ -951,8 +957,8 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
               {(pinnedItems.length > 0 || appChildren.length > 0) && (
                 <div className={styles.filterWrap}>
                   <UIInput
-                    aria-label="Filter apps"
-                    placeholder="Filter apps"
+                    aria-label={t('shell.filterApps', undefined, 'Filter apps')}
+                    placeholder={t('shell.filterApps', undefined, 'Filter apps')}
                     allowClear
                     prefix={<Search size={15} strokeWidth={1.7} aria-hidden="true" />}
                     value={filterQuery}
@@ -962,11 +968,11 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
               )}
 
               {filteredPinned.length > 0 && (
-                <div className={styles.sheetSection} role="menu" aria-label="Pinned apps">
+                <div className={styles.sheetSection} role="menu" aria-label={t('shell.pinnedApps', undefined, 'Pinned apps')}>
                   <div className={styles.sheetSectionHeader}>
-                    <span className={styles.sheetSectionLabel}>Pinned</span>
+                    <span className={styles.sheetSectionLabel}>{t('shell.pinned', undefined, 'Pinned')}</span>
                     {canReorderPinned && (
-                      <span className={styles.sheetSectionHint}>Drag to reorder</span>
+                      <span className={styles.sheetSectionHint}>{t('shell.dragToReorder', undefined, 'Drag to reorder')}</span>
                     )}
                   </div>
                   <div ref={pinnedGridRef} className={styles.pinnedGrid}>
@@ -999,7 +1005,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                               type="button"
                               data-dnd-handle="true"
                               data-testid={`pin-drag-handle-${item.key}`}
-                              aria-label={`Reorder ${item.label}`}
+                              aria-label={t('shell.reorderItem', { label: item.label }, 'Reorder {label}')}
                               className={styles.pinDragHandle}
                               onPointerDown={(event) => handlePinDragStart(event, item.key, idx)}
                             >
@@ -1040,9 +1046,9 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                 </div>
               )}
 
-              <div role="menu" aria-label="All apps" className={styles.sheetStack}>
+              <div role="menu" aria-label={t('shell.allApps', undefined, 'All apps')} className={styles.sheetStack}>
                 {normalizedFilter && filteredApps.length === 0 && filteredPinned.length === 0 ? (
-                  <div className={styles.emptyFilter}>No matching apps</div>
+                  <div className={styles.emptyFilter}>{t('shell.noMatchingApps', undefined, 'No matching apps')}</div>
                 ) : (
                   renderEntries(filteredApps, normalizedFilter)
                 )}
@@ -1051,7 +1057,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
               {panelFooter && <div className={styles.panelFooter}>{panelFooter}</div>}
             </>
           ) : (
-            <div role="menu" aria-label="Workspace sections" className={styles.groupedList}>
+            <div role="menu" aria-label={t('shell.workspaceSections', undefined, 'Workspace sections')} className={styles.groupedList}>
               {workspaceSections.map((item) => {
                 const dest = item.path ?? firstPath(item);
                 const isActive =
@@ -1090,7 +1096,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
 
       {/* Focused Account & System Sheet (no duplicated app/workspace trees or project switcher) */}
       <UIDrawer
-        title="Account"
+        title={t('shell.account', undefined, 'Account')}
         placement="bottom"
         height="auto"
         open={menuOpen}
@@ -1103,7 +1109,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
               <span className={styles.menuAvatar} aria-hidden="true">{userInitial}</span>
               <div className={styles.menuAccountInfo}>
                 <div className={styles.menuAccountName}>{userName}</div>
-                <div className={styles.menuAccountMeta}>Studio preferences &amp; account</div>
+                <div className={styles.menuAccountMeta}>{t('shell.accountMeta', undefined, 'Studio preferences & account')}</div>
               </div>
             </div>
           </div>
@@ -1118,7 +1124,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                 <span className={styles.linkIconWell}>
                   <Settings2 size={15} strokeWidth={1.75} aria-hidden="true" />
                 </span>
-                <span className={styles.linkLabel}>Appearance &amp; Settings</span>
+                <span className={styles.linkLabel}>{t('shell.appearanceAndSettings', undefined, 'Appearance & Settings')}</span>
                 <span className={styles.chevron} aria-hidden="true">
                   <ChevronRight size={15} />
                 </span>
@@ -1133,7 +1139,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                 <span className={styles.linkIconWell}>
                   <PanelsTopLeft size={15} strokeWidth={1.75} aria-hidden="true" />
                 </span>
-                <span className={styles.linkLabel}>Customize navigation</span>
+                <span className={styles.linkLabel}>{t('shell.customizeNavigation', undefined, 'Customize navigation')}</span>
                 <span className={styles.chevron} aria-hidden="true">
                   <ChevronRight size={15} />
                 </span>
@@ -1193,7 +1199,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                 <span className={styles.linkIconWell}>
                   <CircleHelp size={15} strokeWidth={1.75} aria-hidden="true" />
                 </span>
-                <span>Help</span>
+                <span>{t('shell.help', undefined, 'Help')}</span>
               </a>
             </div>
           </div>
@@ -1202,14 +1208,21 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
 
       {/* Mobile Bottom Action Sheet for app row ••• actions (replaces floating UIDropdown) */}
       <UIDrawer
-        title={actionTarget?.label ?? 'Actions'}
+        title={actionTarget?.label ?? t('shell.actions', undefined, 'Actions')}
         placement="bottom"
         height="auto"
         open={Boolean(actionTarget)}
         onClose={() => setActionTarget(null)}
         mobileBottomSheet
       >
-        <div data-testid="studio-action-sheet" role="menu" aria-label={actionTarget ? `${actionTarget.label} actions` : 'Actions'} className={styles.sheetStack}>
+        <div
+          data-testid="studio-action-sheet"
+          role="menu"
+          aria-label={actionTarget
+            ? t('shell.itemActions', { label: actionTarget.label }, '{label} actions')
+            : t('shell.actions', undefined, 'Actions')}
+          className={styles.sheetStack}
+        >
           {actionTarget?.pinned && canReorderPinned && actionPinnedIndex !== -1 && (
             <div className={styles.groupedList}>
               {actionPinnedIndex > 0 && (
@@ -1226,7 +1239,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                     <span className={styles.linkIconWell}>
                       <ArrowUp size={15} strokeWidth={1.75} aria-hidden="true" />
                     </span>
-                    <span className={styles.linkLabel}>Move earlier</span>
+                    <span className={styles.linkLabel}>{t('shell.moveEarlier', undefined, 'Move earlier')}</span>
                   </button>
                 </div>
               )}
@@ -1244,7 +1257,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                     <span className={styles.linkIconWell}>
                       <ArrowDown size={15} strokeWidth={1.75} aria-hidden="true" />
                     </span>
-                    <span className={styles.linkLabel}>Move later</span>
+                    <span className={styles.linkLabel}>{t('shell.moveLater', undefined, 'Move later')}</span>
                   </button>
                 </div>
               )}

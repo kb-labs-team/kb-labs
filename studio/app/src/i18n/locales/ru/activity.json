@@ -1,0 +1,118 @@
+{
+  "page": {
+    "title": "Активность",
+    "description": "Активные запуски, ожидающие согласования и история рабочего пространства",
+    "selectProject": "Выберите проект, чтобы просмотреть активность.",
+    "backToActivity": "Назад к активности",
+    "loading": "Загрузка активности…",
+    "unavailable": "Активность недоступна.",
+    "operationUnavailable": "Операция недоступна.",
+    "treeAria": "Дерево активности"
+  },
+  "tabs": {
+    "inbox": "Для вас",
+    "live": "Онлайн",
+    "history": "История"
+  },
+  "views": {
+    "inboxAria": "Запросы",
+    "liveAria": "Текущая активность",
+    "historyAria": "История активности",
+    "inboxHeading": "Ожидающие запросы",
+    "liveHeading": "Текущая работа",
+    "historyHeading": "Недавняя история",
+    "inboxEmpty": "Нет ожидающих запросов.",
+    "empty": "Нет активности для отображения.",
+    "retry": "Повторить",
+    "loadMore": "Загрузить ещё"
+  },
+  "filters": {
+    "sourceLabel": "Источник",
+    "sourcePlaceholder": "Фильтр по источнику",
+    "timeRangeLabel": "Период",
+    "allTime": "За всё время",
+    "last24h": "Последние 24 часа",
+    "last7d": "Последние 7 дней",
+    "last30d": "Последние 30 дней",
+    "outcomeLabel": "Результат",
+    "allOutcomes": "Все результаты"
+  },
+  "status": {
+    "event": "Событие",
+    "completed": "завершено",
+    "failed": "ошибка",
+    "cancelled": "отменено",
+    "waiting": "ожидание",
+    "open": "открыт",
+    "running": "выполняется",
+    "accepted": "принято",
+    "rejected": "отклонено",
+    "expired": "истёк"
+  },
+  "row": {
+    "expand": "Развернуть {title}",
+    "collapse": "Свернуть {title}",
+    "childCount": "{count, plural, one {# дочерняя запись} few {# дочерние записи} many {# дочерних записей} other {# дочерних записей}}",
+    "loadedSuffix": " (загружено)",
+    "loadingChildren": "Загрузка дочерних записей…",
+    "noChildren": "Нет дочерних активностей",
+    "moreChildren": "Ещё дочерние записи"
+  },
+  "inspector": {
+    "ariaLabel": "Детали активности",
+    "eyebrow": "Детали",
+    "staleNotice": "Обновления задерживаются. Показано последнее известное состояние.",
+    "outcomePrefix": "Результат · {outcome}",
+    "progress": "Прогресс",
+    "completedUnit": "выполнено",
+    "actions": "Действия",
+    "subscribe": "Подписаться",
+    "unsubscribe": "Отписаться",
+    "subscribedNotice": "Подписка оформлена.",
+    "unsubscribedNotice": "Подписка отменена.",
+    "controlReceiptUnavailable": "Квитанция управления недоступна.",
+    "controlAccepted": "Команда {action} принята. Ожидание подтверждения владельцем.",
+    "controlApplied": "Владелец применил команду.",
+    "controlRejected": "Владелец не смог применить команду.",
+    "answerAccepted": "Ответ принят. Ожидание подтверждения владельцем.",
+    "answerUnavailable": "Ответ недоступен до подтверждения прав доступа.",
+    "recordId": "ID записи",
+    "source": "Источник",
+    "updated": "Обновлено",
+    "parent": "Родитель",
+    "activity": "Активность",
+    "parentActivity": "Родительская активность",
+    "expires": "Истекает",
+    "references": "Ссылки"
+  },
+  "interaction": {
+    "requestStatus": "Статус запроса: {status}.",
+    "requiredField": "Обязательное поле: {field}",
+    "acknowledge": "Подтвердить",
+    "selectOption": "Выберите вариант",
+    "submitAnswer": "Отправить ответ",
+    "answerLabel": "Ответ",
+    "unsupportedType": "Этот тип запроса не поддерживается."
+  },
+  "notifications": {
+    "heading": "Уведомления",
+    "markRead": "Отметить как прочитанное"
+  },
+  "pendingRequests": {
+    "ariaLabel": "Ожидающие запросы",
+    "heading": "Ожидающие запросы",
+    "viewActivity": "Открыть Активность",
+    "loading": "Загрузка запросов…",
+    "empty": "Нет ожидающих запросов.",
+    "unavailable": "Ожидающие запросы недоступны.",
+    "linkUnavailable": "Ссылка недоступна. Проверьте запрос в разделе «Активность».",
+    "reviewInActivity": "Открыть в Активности",
+    "openInContext": "Открыть в контексте"
+  },
+  "externalLink": {
+    "title": "Открыть внешнюю ссылку?",
+    "description": "Вы покидаете Studio. Проверьте адрес назначения перед переходом.",
+    "cancel": "Отмена",
+    "confirm": "Открыть внешнюю ссылку"
+  }
+}
