@@ -243,7 +243,7 @@ func (r *ProcessRunner) client() *http.Client {
 	if r.HTTP != nil {
 		return r.HTTP
 	}
-	return &http.Client{Timeout: time.Second}
+	return newLoopbackHTTPClient(time.Second)
 }
 
 // Start launches the host and returns once its health URL answers 2xx.
@@ -1159,14 +1159,18 @@ func CheckPorts(plan contracts.ResolvedInstallPlan, operation string) error {
 			_ = listener.Close()
 			continue
 		}
+		address := net.JoinHostPort("127.0.0.1", port)
+		if parsed, parseErr := url.Parse(purpose); parseErr == nil && parsed.Host != "" {
+			address = parsed.Host
+		}
 		owner := listenerOwner(port)
 		installationID, identityErr := versionroot.InstallationIDForPath(installRoot)
 		if active.PID > 0 && identityErr == nil && active.InstallationID == installationID &&
 			owner.PID == strconv.Itoa(active.PID) {
 			continue
 		}
-		failure := portConflictError(port, "", purpose, owner, operation, installRoot, err)
-		if operation == "plan" || operation == "apply" {
+		failure := portConflictError(port, address, purpose, owner, operation, installRoot, err)
+		if operation == "plan" || operation == "apply" || operation == "install" {
 			if plan.Host != nil {
 				if gatewayURL, suggestionErr := nextGatewayURL(plan.Host.HealthURL); suggestionErr == nil {
 					failure.Hint += " Use `" + contracts.ShellCommand("kb-create", operation, "--platform-root", installRoot, "--gateway-url", gatewayURL) + "`."

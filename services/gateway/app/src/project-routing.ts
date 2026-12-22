@@ -610,11 +610,15 @@ export async function registerProjectRoutes(
           const route = `${request.method} ${path.split("?", 1)[0]}`;
           const error = createErrorEnvelope(code, {
             ...(code === "KB_RUNTIME_COMMAND_FAILED" ? { templateValues: { binary: "kb" } } : {}),
-            details: code === "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE"
-              ? { requestStage: route, httpStatus: String(upstreamStatus) }
-              : code === "KB_RUNTIME_COMMAND_FAILED"
-                ? { upstreamStatus: String(upstreamStatus), route }
-                : { upstreamStatus: String(upstreamStatus) },
+            ...(code === "KB_RUNTIME_INPUT_INVALID"
+              ? {}
+              : {
+                  details: code === "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE"
+                    ? { requestStage: route, httpStatus: String(upstreamStatus) }
+                    : code === "KB_RUNTIME_COMMAND_FAILED"
+                      ? { upstreamStatus: String(upstreamStatus), route }
+                      : { upstreamStatus: String(upstreamStatus) },
+                }),
             correlationId: String(request.id),
           });
           return reply.code(upstreamStatus).send(createUxFailureResult(error));

@@ -503,6 +503,63 @@ func TestApplyPortConflictRetryUsesInstallRootForStagedRequest(t *testing.T) {
 	}
 }
 
+// case: S-391.1
+func TestCheckPortsInstallConflictReportsAddressAndGatewayURLHint(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	f := newRunner(t, 10, 5)
+	blocker, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", f.port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close()
+
+	address := fmt.Sprintf("127.0.0.1:%d", f.port)
+	retryRoot := f.runner.PlatformRoot
+	if layout, layoutErr := versionroot.ForPlatformPath(retryRoot); layoutErr == nil {
+		retryRoot = layout.InstallRoot()
+	}
+	plan := contracts.ResolvedInstallPlan{
+		Request: contracts.InstallRequest{PlatformRoot: f.runner.PlatformRoot},
+		Host:    &contracts.HostSpec{HealthURL: fmt.Sprintf("http://%s/health", address)},
+	}
+
+	started := time.Now()
+	err = CheckPorts(plan, "install")
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("CheckPorts hung for %s on occupied port %s", elapsed, address)
+	}
+	var typed *diag.Diag
+	if !errors.As(err, &typed) || typed.Code != contracts.CodePortInUse {
+		t.Fatalf("install conflict = %v; want %s", err, contracts.CodePortInUse)
+	}
+	if got := typed.Meta["address"]; got != address {
+		t.Fatalf("install conflict address = %v; want %q", got, address)
+	}
+	if got := typed.Meta["port"]; got != strconv.Itoa(f.port) {
+		t.Fatalf("install conflict port = %v; want %d", got, f.port)
+	}
+	wantHintCmd := contracts.ShellCommand("kb-create", "install", "--platform-root", retryRoot,
+		"--gateway-url", fmt.Sprintf("http://127.0.0.1:%d", f.port+100))
+	if !strings.Contains(typed.Hint, wantHintCmd) {
+		t.Fatalf("install conflict hint = %q; want %q", typed.Hint, wantHintCmd)
+	}
+	wire, marshalErr := diag.ToEnvelope(typed)
+	if marshalErr != nil {
+		t.Fatalf("marshal install port diagnostic: %v", marshalErr)
+	}
+	if wire.Code != contracts.CodePortInUse || wire.Details["address"] != address || wire.Details["port"] != strconv.Itoa(f.port) {
+		t.Fatalf("wire diagnostic = %+v; want code=%s address=%s port=%d", wire, contracts.CodePortInUse, address, f.port)
+	}
+
+	_, startErr := startProcessForTest(t, f.runner, context.Background())
+	if code := launcherCode(t, startErr); code != contracts.CodePortInUse {
+		t.Fatalf("Start code = %s; want %s", code, contracts.CodePortInUse)
+	}
+	if _, statErr := os.Stat(f.runner.State.HostPID()); !os.IsNotExist(statErr) {
+		t.Fatal("host.pid must not exist after port conflict")
+	}
+}
+
 // case: PC-001.16, PC-001.20
 func TestCheckPortsIgnoresBusyHistoricalWorkflowPort(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
