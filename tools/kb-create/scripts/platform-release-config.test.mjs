@@ -182,7 +182,7 @@ test('every preferInstalledDefault slot is satisfied by platform.adapters or a r
   );
 });
 
-// case: S-375.11
+// case: S-375.1
 test('every workspace plugin package in plugins/* is explicitly classified in platform-release config', () => {
   const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
   const releaseConfigPath = fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url));
