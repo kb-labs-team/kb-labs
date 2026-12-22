@@ -779,9 +779,9 @@ export const manifest = {
         ],
       },
 
-      // release:train:dry-run - Rehearse all 4 tracks with zero mutations
+      // release:train:dry:run - Rehearse all 4 tracks with zero mutations
       {
-        path: 'release train dry-run',
+        path: 'release train dry run',
         category: 'Release Train',
         describe: 'Rehearse all 4 release train tracks in non-mutating mode (zero credentials)',
         operationType: 'analyze' as const,
@@ -794,7 +794,7 @@ export const manifest = {
           json: { type: 'boolean', description: 'Output a single JSON envelope' },
         }),
 
-        examples: ['kb release train dry-run --plan platform-1.8.0-canary.42-abc1234 --json'],
+        examples: ['kb release train dry run --plan platform-1.8.0-canary.42-abc1234 --json'],
       },
 
       // release:train:run - Execute an approved release train

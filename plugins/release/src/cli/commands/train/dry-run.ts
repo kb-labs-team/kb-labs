@@ -1,5 +1,5 @@
 /**
- * `kb release train dry-run` — rehearse all 4 tracks with zero mutations and zero credentials.
+ * `kb release train dry run` — rehearse all 4 tracks with zero mutations and zero credentials.
  */
 
 import {
@@ -23,7 +23,7 @@ export interface TrainDryRunFlags {
 }
 
 export default defineCommand({
-  id: 'release:train:dry-run',
+  id: 'release:train:dry:run',
   description: 'Rehearse all 4 release train tracks in non-mutating mode (zero credentials)',
 
   handler: {

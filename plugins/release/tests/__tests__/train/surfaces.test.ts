@@ -62,7 +62,7 @@ describe('release train surfaces — manifest, CLI, REST, MCP, credential hygien
     for (const trainCmd of [
       'release train plan',
       'release train changelog',
-      'release train dry-run',
+      'release train dry run',
       'release train run',
       'release train status',
       'release train resume',

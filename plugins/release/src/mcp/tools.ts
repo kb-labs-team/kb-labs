@@ -113,7 +113,7 @@ export const RELEASE_TRAIN_MCP_TOOLS: readonly ReleaseTrainMcpToolSpec[] = [
       'Rehearse all 4 release train tracks in strictly non-mutating mode with zero credentials.',
     mutating: false,
     requiresHumanApproval: false,
-    commandPath: 'release train dry-run',
+    commandPath: 'release train dry run',
     async execute(ctx, rawInput) {
       assertNoCredentialFields(rawInput);
       const record = (rawInput ?? {}) as Record<string, unknown>;
