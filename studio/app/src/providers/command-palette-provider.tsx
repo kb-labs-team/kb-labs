@@ -93,7 +93,7 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
             return;
           }
           try {
-            await refresh();
+            await refreshRegistry();
           } catch (error) {
             messageApi.error(
               `Failed to refresh registry: ${error instanceof Error ? error.message : String(error)}`
