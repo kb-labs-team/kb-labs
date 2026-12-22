@@ -185,7 +185,7 @@ export default function WorkflowDefinitionDetail() {
         description={workflowDef.description?.trim() === workflowDef.name.trim() ? undefined : workflowDef.description}
         breadcrumbs={[
           { title: 'Home', href: '/' },
-          { title: 'Workflows', href: '/workflows' },
+          { title: 'Workflows', href: '/p/workflows/runs' },
           { title: 'Definitions', href: '/p/workflows/definitions' },
           { title: workflowDef.name },
         ]}

@@ -75,7 +75,7 @@ export default function WorkflowsDefinitions() {
   return (
     <UIPage width="full">
       <UIPageHeader title="Workflow Definitions" description="Find a workflow, inspect its inputs and run it in this project."
-        breadcrumbs={[{ title: 'Home', href: '/' }, { title: 'Workflows', href: '/workflows' }, { title: 'Definitions' }]} />
+        breadcrumbs={[{ title: 'Home', href: '/' }, { title: 'Workflows', href: '/p/workflows/runs' }, { title: 'Definitions' }]} />
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
         <UIInput aria-label="Search workflows" placeholder="Search workflows" value={query} onChange={(value) => setQuery(value)} style={{ width: 320, maxWidth: '100%' }} />
         <UITypographyText className="typo-caption text-secondary">{visibleWorkflows.length} workflows</UITypographyText>
