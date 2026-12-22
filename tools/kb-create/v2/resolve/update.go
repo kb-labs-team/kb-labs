@@ -2,6 +2,9 @@ package resolve
 
 import (
 	"fmt"
+	"slices"
+	"sort"
+	"strings"
 
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
@@ -39,7 +42,7 @@ func ValidateUpdate(active contracts.InstallReceipt, target contracts.ResolvedIn
 		failure.Meta = map[string]any{"installed": installedVersion, "target": targetVersion}
 		return UpdateRequired, failure
 	}
-	if comparison == 0 {
+	if comparison == 0 && updateSelectionMatches(active.Plan.Request, target.Request) {
 		return UpdateAlreadyUpToDate, nil
 	}
 	targetSDK := sdkVersion(target, source)
@@ -80,4 +83,43 @@ func sdkVersion(target contracts.ResolvedInstallPlan, source catalog.Catalog) st
 		return source.Channels[target.Request.SDK.Channel]
 	}
 	return ""
+}
+
+func updateSelectionMatches(active, target contracts.InstallRequest) bool {
+	if normalizedServiceProfile(active.ServiceProfile) != normalizedServiceProfile(target.ServiceProfile) {
+		return false
+	}
+	return slices.Equal(normalizedOptionalComponents(active.Components), normalizedOptionalComponents(target.Components))
+}
+
+func normalizedServiceProfile(profile string) string {
+	profile = strings.TrimSpace(profile)
+	if profile == "" {
+		return "default"
+	}
+	return profile
+}
+
+func normalizedOptionalComponents(components *[]string) []string {
+	if components == nil || len(*components) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(*components))
+	result := make([]string, 0, len(*components))
+	for _, component := range *components {
+		component = strings.TrimSpace(component)
+		if component == "" {
+			continue
+		}
+		if _, exists := seen[component]; exists {
+			continue
+		}
+		seen[component] = struct{}{}
+		result = append(result, component)
+	}
+	if len(result) == 0 {
+		return nil
+	}
+	sort.Strings(result)
+	return result
 }
