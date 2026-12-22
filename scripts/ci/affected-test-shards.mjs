@@ -38,6 +38,9 @@ const TEST_BUILD_PREREQUISITES = new Map([
     '@kb-labs/commit',
     '@kb-labs/release',
   ]],
+  ['@kb-labs/release', [
+    '@kb-labs/cli-bin',
+  ]],
 ]);
 const uniqueStrings = (value, label) => {
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string' || entry.length === 0) || new Set(value).size !== value.length) {
