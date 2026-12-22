@@ -35,13 +35,10 @@ test('personal preferences remain available across settings pages @S-362.9', asy
     await option.click()
     await expect(option).toBeChecked()
   }
-  await page.getByRole('radio', { name: /Large/ }).check()
-  await expect(page.getByRole('radio', { name: /Large/ })).toBeChecked()
   await page.emulateMedia({ colorScheme: 'dark' })
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await page.emulateMedia({ colorScheme: 'light' })
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
-  await page.getByRole('radio', { name: /Large/ }).check()
   for (const [name, path] of [
     ['Navigation', '/settings/navigation'],
     ['Data & Privacy', '/settings/privacy'],
@@ -54,11 +51,11 @@ test('personal preferences remain available across settings pages @S-362.9', asy
     await page.reload()
     await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
     if (name === 'Navigation') {
-      await expect(page.getByRole('button', { name: 'Add Category' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Add section' })).toBeVisible()
     } else if (name === 'Data & Privacy') {
-      await expect(page.getByRole('button', { name: 'Export Settings' })).toBeVisible()
-      await expect(page.getByRole('button', { name: 'Import Settings' })).toBeVisible()
-      await page.getByRole('button', { name: 'Clear All Data' }).click()
+      await expect(page.getByRole('button', { name: 'Export settings' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Import settings' })).toBeVisible()
+      await page.getByRole('button', { name: 'Clear local data' }).click()
       await expect(page.getByText('Clear all local data?', { exact: true })).toBeVisible()
       await page.getByRole('button', { name: 'Cancel' }).click()
     } else {
@@ -67,8 +64,6 @@ test('personal preferences remain available across settings pages @S-362.9', asy
   }
   await panel.getByRole('menuitem', { name: /Appearance$/ }).click()
   await expect(page.getByRole('radio', { name: 'Automatic', exact: true })).toBeChecked()
-  await expect(page.getByRole('radio', { name: /Large/ })).toBeChecked()
-  await expect(page.getByRole('radio', { name: /Large/ })).toBeChecked()
   await page.setViewportSize({ width: 800, height: 600 })
   await expect(page.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible()
 })

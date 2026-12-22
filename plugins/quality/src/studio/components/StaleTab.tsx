@@ -195,12 +195,7 @@ export function StaleTab() {
       {/* Critical Chains */}
       {data?.criticalChains && data.criticalChains.length > 0 && (
         <UICard
-          title={
-            <UISpace>
-              <UIIcon name="WarningOutlined" style={{ color: '#ff4d4f' }} />
-              Critical Rebuild Chains
-            </UISpace>
-          }
+          title="Critical Rebuild Chains"
           style={{ marginBottom: 24 }}
         >
           <UIAlert
@@ -220,14 +215,7 @@ export function StaleTab() {
       )}
 
       {/* Stale Packages Table */}
-      <UICard
-        title={
-          <UISpace>
-            <UIIcon name="FileOutlined" />
-            Stale Packages
-          </UISpace>
-        }
-      >
+      <UICard title="Stale Packages">
         <UITable
           dataSource={data?.stalePackages ?? []}
           columns={staleColumns}

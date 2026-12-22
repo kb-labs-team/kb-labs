@@ -92,4 +92,18 @@ describe('S-381.5 — federation remote validation and origin allowlist', () => 
       'https://cdn.example.com/plugins/demo/remoteEntry.js',
     );
   });
+
+  // case: S-391.1
+  it('keeps root-relative remoteEntryUrl same-origin when KB_API_BASE_URL is relative', () => {
+    (globalThis as { window?: unknown }).window = {
+      location: { origin: 'http://localhost:3000' },
+      __KB_STUDIO_CONFIG__: {
+        KB_API_BASE_URL: '/api/v1',
+      },
+    };
+
+    expect(
+      resolveEntryUrl('/api/v1/projects/p1/rest/plugins/@kb-labs/agents/widgets/remoteEntry.js?v=1'),
+    ).toBe('/api/v1/projects/p1/rest/plugins/@kb-labs/agents/widgets/remoteEntry.js?v=1');
+  });
 });

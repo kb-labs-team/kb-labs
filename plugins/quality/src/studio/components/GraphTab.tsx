@@ -3,8 +3,7 @@
  */
 
 import * as React from 'react';
-import type { DataNode } from 'antd/es/tree';
-import { useData, UICard, UISelect, UISkeleton, UIAlert, UITree } from '@kb-labs/sdk/studio';
+import { useData, UICard, UISelect, UISkeleton, UIAlert, UITree, type UITreeDataNode } from '@kb-labs/sdk/studio';
 import type { GraphResponse, BuildOrderResponse, GraphMode, GraphNode } from '../../contracts/index.js';
 
 export function GraphTab() {
@@ -34,7 +33,7 @@ export function GraphTab() {
     return <UIAlert message="Failed to load graph" variant="error" showIcon />;
   }
 
-  const convertToTreeData = (node: GraphNode, path: string = ''): DataNode => {
+  const convertToTreeData = (node: GraphNode, path: string = ''): UITreeDataNode => {
     const key = path ? `${path}/${node.name}` : node.name;
     return {
       title: node.name,

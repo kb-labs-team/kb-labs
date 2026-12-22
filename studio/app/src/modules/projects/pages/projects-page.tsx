@@ -1,27 +1,21 @@
 import { useState } from 'react';
 import { Check, Ellipsis, Folder, FolderOpen, Pencil, Play, RotateCw, Trash2 } from 'lucide-react';
 import {
-  UIBadge, UIButton, UIDropdown, UIEmptyState, UIIcon, UIInput, UIMessage, UIModal,
-  UIPage, UIPageHeader, UISkeleton, UITable, type UITableColumn,
+  UIButton, UIDropdown, UIEmptyState, UIIcon, UIInput, UIModal,
+  UIPage, UIPageHeader, UISkeleton, UIStatusBadge, UITable, UITimestamp,
+  formatErrorMessage, useAsyncAction, type UITableColumn,
 } from '@kb-labs/studio-ui-kit';
-import { KBError, useManageProject, useProjects, useRemoveProject } from '@kb-labs/studio-data-client';
-import type { ProjectEntry, ProjectRuntimeState } from '@kb-labs/core-contracts';
+import { useManageProject, useProjects, useRemoveProject } from '@kb-labs/studio-data-client';
+import type { ProjectEntry } from '@kb-labs/core-contracts';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
 import { AddProjectModal, PROJECT_NAME_PATTERN } from '../components/add-project-modal';
 import styles from './projects.module.css';
 
-const runtimeLabels: Record<ProjectRuntimeState, string> = {
-  ready: 'Running', stopped: 'Stopped', failed: 'Failed',
-  starting: 'Starting', restarting: 'Restarting', stopping: 'Stopping',
-};
-
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 type Dialog = 'rename' | 'restart' | 'remove';
 
 function describe(error: unknown) {
-  const message = error instanceof Error ? error.message : 'Project request failed. Please try again.';
-  return error instanceof KBError && error.hint ? [message, error.hint].join(' ') : message;
+  return formatErrorMessage(error, 'Project request failed. Please try again.');
 }
 
 function ProjectActions({ project, current, onSwitch, onPending }: {
@@ -35,41 +29,52 @@ function ProjectActions({ project, current, onSwitch, onPending }: {
   const remove = useRemoveProject(projects);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [name, setName] = useState('');
-  const [error, setError] = useState('');
   const { id, runtime, pathExists } = project;
-  const busy = manage.isPending || remove.isPending;
   const running = runtime.state === 'ready';
-  const transitioning = ['starting', 'restarting', 'stopping'].includes(runtime.state);
+  const transitioning = ['starting', 'restarting', 'reloading', 'stopping'].includes(runtime.state);
   const invalid = !PROJECT_NAME_PATTERN.test(name.trim());
+  const projectAction = useAsyncAction(
+    async (type: Dialog | 'start') => {
+      if (type === 'start' || type === 'restart') { onPending(type); }
+      try {
+        if (type === 'remove') {
+          await remove.mutateAsync(id);
+        } else {
+          const action = type === 'rename' ? { type, name: name.trim() } : { type };
+          await manage.mutateAsync({ id, action });
+        }
+      } finally {
+        if (type === 'start' || type === 'restart') { onPending(null); }
+      }
+    },
+    {
+      errorMode: 'inline',
+      fallbackError: 'Project request failed. Please try again.',
+      successMessage: (_, type) => {
+        if (type === 'remove') {
+          return `Unregistered ${project.name}; files were not touched.`;
+        }
+        if (type !== 'rename') {
+          return `${project.name} ${type === 'start' ? 'started' : 'restarted'}.`;
+        }
+        return null;
+      },
+      onSuccess: () => setDialog(null),
+    },
+  );
+  const busy = projectAction.isPending || manage.isPending || remove.isPending;
+  const error = projectAction.error;
   const disabled = busy || (dialog === 'rename' && (invalid || name.trim() === project.name));
 
   function open(next: Dialog | null) {
-    setError('');
+    projectAction.clearError();
     setName(project.name);
     setDialog(next);
   }
 
-  async function submit(type: Dialog | 'start') {
+  function submit(type: Dialog | 'start') {
     if (disabled) { return; }
-    setError('');
-    if (type === 'start' || type === 'restart') { onPending(type); }
-    try {
-      if (type === 'remove') {
-        await remove.mutateAsync(id);
-        UIMessage.success(`Unregistered ${project.name}; files were not touched.`);
-      } else {
-        const action = type === 'rename' ? { type, name: name.trim() } : { type };
-        await manage.mutateAsync({ id, action });
-        if (type !== 'rename') {
-          UIMessage.success(`${project.name} ${type === 'start' ? 'started' : 'restarted'}.`);
-        }
-      }
-      setDialog(null);
-    } catch (reason) {
-      setError(describe(reason));
-    } finally {
-      if (type === 'start' || type === 'restart') { onPending(null); }
-    }
+    void projectAction.run(type);
   }
 
   const confirm = dialog === 'rename' ? 'Save' : dialog === 'restart' ? 'Restart' : 'Unregister';
@@ -101,7 +106,7 @@ function ProjectActions({ project, current, onSwitch, onPending }: {
             {dialog === 'rename' ? <>
               <label htmlFor="project-name">Project name</label>
               <UIInput id="project-name" autoFocus value={name} disabled={busy}
-                onChange={value => { setName(value); setError(''); }} onPressEnter={() => void submit('rename')} />
+                onChange={value => { setName(value); projectAction.clearError(); }} onPressEnter={() => submit('rename')} />
               {invalid && <span className={styles.error}>Use 1–64 letters, numbers, dots, underscores or hyphens. Start with a letter or number.</span>}
               <span className={styles.meta}>Only the registered name changes. The folder stays at</span>
               <div className={styles.path}>{project.path}</div>
@@ -139,9 +144,8 @@ export function ProjectsPage() {
       const action = pending[project.id];
       const state = action === 'start' ? 'starting' : action === 'restart' ? 'restarting' : project.runtime.state;
       const count = project.runtime.keptRunningSchedules;
-      const variant = state === 'ready' ? 'success' : state === 'failed' ? 'error' : state === 'stopped' ? 'default' : 'warning';
       return <div aria-live="polite">
-        <div className={styles.status}><UIBadge variant={variant}>{runtimeLabels[state]}</UIBadge></div>
+        <div className={styles.status}><UIStatusBadge status={state} /></div>
         {count > 0 && <div className={styles.meta}>{count} {count === 1 ? 'schedule keeps' : 'schedules keep'} it running</div>}
       </div>;
     } },
@@ -150,7 +154,7 @@ export function ProjectsPage() {
     { key: 'lastUsed', title: 'Last used', render: (_, project) => {
       const lastUsedAt = project.lastUsedAt;
       return <span className={styles.meta}>{lastUsedAt
-        ? <time dateTime={lastUsedAt} title={lastUsedAt}>{dateFormat.format(new Date(lastUsedAt))}</time> : 'Never'}</span>;
+        ? <UITimestamp value={lastUsedAt} mode="compact" /> : 'Never'}</span>;
     } },
     { key: 'actions', title: 'Actions', render: (_, project) => <ProjectActions project={project}
       current={projectId === project.id} onSwitch={() => setProjectId(project.id)}
@@ -158,8 +162,11 @@ export function ProjectsPage() {
   ];
 
   return (
-    <UIPage style={{ maxWidth: 1120 }}>
-      <UIPageHeader title="Projects" actions={
+    <UIPage>
+      <UIPageHeader
+        title="Projects"
+        description="Registered workspaces and local runtime status"
+        actions={
         <UIButton variant="primary" icon={<UIIcon name="PlusOutlined" />} onClick={() => setAddOpen(true)}>
           Add project
         </UIButton>
@@ -168,8 +175,48 @@ export function ProjectsPage() {
         <UIButton variant="text" onClick={() => void refetch()}>Retry</UIButton>
       </div>}
       {isLoading ? <UISkeleton active lines={5} /> : projects?.length ? (
-        <UITable<ProjectEntry> ariaLabel="Registered projects" columns={columns} dataSource={projects}
-          rowKey="id" pagination={false} scroll={{ x: 720 }} />
+        <UITable<ProjectEntry>
+          ariaLabel="Registered projects"
+          columns={columns}
+          dataSource={projects}
+          rowKey="id"
+          pagination={false}
+          scroll={{ x: 720 }}
+          mobileCardRender={(project) => {
+            const FolderIcon = projectId === project.id ? FolderOpen : Folder;
+            const action = pending[project.id];
+            const state = action === 'start' ? 'starting' : action === 'restart' ? 'restarting' : project.runtime.state;
+            const count = project.runtime.keptRunningSchedules;
+            return (
+              <div className={styles.mobileCard}>
+                <div className={styles.mobileCardHeader}>
+                  <div className={styles.identity} style={{ minWidth: 0, flex: '1 1 auto' }}>
+                    <FolderIcon size={18} aria-hidden />
+                    <div className={styles.name}>{project.name}</div>
+                  </div>
+                  <UIStatusBadge status={state} />
+                </div>
+                <div className={styles.path}>{project.path}</div>
+                {!project.pathExists && <span className={styles.error}>Folder missing</span>}
+                <div className={styles.mobileCardMeta}>
+                  {count > 0 && <span>{count} {count === 1 ? 'schedule keeps' : 'schedules keep'} it running</span>}
+                  {project.pathExists && <span className={styles.declaration}>{project.declaration}</span>}
+                  {project.lastUsedAt && (
+                    <span><UITimestamp value={project.lastUsedAt} mode="compact" /></span>
+                  )}
+                </div>
+                <div className={styles.mobileCardFooter}>
+                  <ProjectActions
+                    project={project}
+                    current={projectId === project.id}
+                    onSwitch={() => setProjectId(project.id)}
+                    onPending={next => setPending(previous => ({ ...previous, [project.id]: next }))}
+                  />
+                </div>
+              </div>
+            );
+          }}
+        />
       ) : !error && <UIEmptyState title="No projects registered" description="Add a project folder to see it here." />}
       <AddProjectModal open={addOpen} onClose={() => setAddOpen(false)}
         onAdded={project => { setProjectId(project.id); setAddOpen(false); }} />

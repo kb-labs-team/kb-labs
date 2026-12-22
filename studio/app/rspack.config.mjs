@@ -2,7 +2,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig } from '@rspack/cli';
 import { ModuleFederationPlugin } from '@module-federation/enhanced/rspack';
-import { HtmlRspackPlugin } from '@rspack/core';
+import { CopyRspackPlugin, HtmlRspackPlugin } from '@rspack/core';
 import RefreshPlugin from '@rspack/plugin-react-refresh';
 import { STUDIO_SHARED_DEPS } from '@kb-labs/studio-plugin-tools';
 import { createGatewayOriginRewriter } from './rspack-proxy-origin.mjs';
@@ -103,6 +103,12 @@ export default defineConfig({
     new HtmlRspackPlugin({
       template: './index.html',
       favicon: './public/favicon.svg',
+    }),
+    new CopyRspackPlugin({
+      patterns: [
+        { from: 'public/manifest.webmanifest', to: 'manifest.webmanifest' },
+        { from: 'public/favicon.ico', to: 'favicon.ico' },
+      ],
     }),
     new ModuleFederationPlugin({
       name: 'studioHost',

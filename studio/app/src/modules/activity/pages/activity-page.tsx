@@ -1,10 +1,11 @@
 import { requestReferences, resolveActivityHref } from '../request-reference'
 import { useActivityNavigation } from '../use-activity-navigation'
 import { controlReceiptState } from '../control-receipt'
+import { useShellBack } from '@kb-labs/studio-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Activity, Bell, BellOff, ChevronDown, ChevronRight, Clock3, FileText } from 'lucide-react'
-import { UIBadge, UIButton, UIInput, UIPage, UIPageHeader, UIProgress, UISelect, UITabs } from '@kb-labs/studio-ui-kit'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Bell, BellOff, ChevronDown, ChevronRight, Clock3, FileText } from 'lucide-react'
+import { formatRelativeTime, UIBadge, UIButton, UIInput, UIPage, UIPageHeader, UIProgress, UISelect, UITabs } from '@kb-labs/studio-ui-kit'
 import type { ActivityRecord, ActivityInteraction, ActivityActionDescriptor } from '@kb-labs/core-platform'
 import type { ActivityFilters, ActivityItem, ActivitySource, ActivityView, ActivityReference, ActivityNotification } from '@kb-labs/studio-data-client'
 import { useDataSources } from '@/providers/data-sources-provider'
@@ -18,16 +19,7 @@ const date = (value: string) => {
   const parsed = new Date(value)
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
 }
-const relative = (value: string) => {
-  const ms = Date.now() - Date.parse(value)
-  if (!Number.isFinite(ms)) { return value }
-  if (ms < 0) { return date(value) }
-  const minutes = Math.floor(ms / 60000)
-  if (minutes < 1) { return 'Just now' }
-  if (minutes < 60) { return minutes + 'm ago' }
-  if (minutes < 1440) { return Math.floor(minutes / 60) + 'h ago' }
-  return Math.floor(minutes / 1440) + 'd ago'
-}
+const relative = (value: string) => formatRelativeTime(value)
 const label = (item: ActivityItem) => item.recordType === 'activity' ? item.title
   : item.recordType === 'interaction' ? item.prompt : item.summary
 const timestamp = (item: ActivityItem) => item.recordType === 'activity' ? item.updatedAt
@@ -359,7 +351,10 @@ function ActivityViewPanel({ view, filters, source }: { view: ActivityView; filt
   </>
 }
 
-function ProjectActivity({ source }: { source: ActivitySource }) {
+function ProjectActivity({ source, headerProps }: {
+  source: ActivitySource
+  headerProps: { title: string; description: string }
+}) {
   const [params, setParams] = useSearchParams()
   const sourceFilter = params.get('source') ?? ''
   const outcome = params.get('outcome') ?? ''
@@ -377,7 +372,7 @@ function ProjectActivity({ source }: { source: ActivitySource }) {
     ...(time ? { from: new Date(Date.now() - Number(time) * 3600000).toISOString() } : {}),
   }), [sourceFilter, outcome, time])
   const emptyFilters = useMemo<ActivityFilters>(() => ({}), [])
-  return <UITabs syncUrl items={([
+  const tabs = <UITabs syncUrl items={([
     ['inbox', 'For you'], ['live', 'Live'], ['history', 'History'],
   ] as const).map(([view, title]) => ({
     key: view, label: title,
@@ -394,6 +389,7 @@ function ProjectActivity({ source }: { source: ActivitySource }) {
       <ActivityViewPanel key={view} view={view} filters={view === 'history' ? filters : emptyFilters} source={source} />
     </>,
   }))} />
+  return <UIPageHeader {...headerProps} tabs={tabs} />
 }
 
 export function ActivityPage() {
@@ -412,13 +408,29 @@ export function ActivityPage() {
     }, { replace: true })
   }, [projectId, setParams])
   const recordId = params.get('record') ?? params.get('activityId')
-  return <UIPage width="full">
-    <UIPageHeader title="Activity" icon={<Activity size={20} />} />
-    {projectId ? recordId ? <ActivityRecordPage key={projectId + ':' + recordId} id={recordId} source={activity} /> : <ProjectActivity key={projectId} source={activity} /> : <p>Select a project to view activity.</p>}
+  const headerProps = {
+    title: 'Activity',
+    description: 'Live runs, pending approvals, and workspace history',
+  }
+  return <UIPage>
+    {projectId ? recordId ? (
+      <>
+        <UIPageHeader {...headerProps} />
+        <ActivityRecordPage key={projectId + ':' + recordId} id={recordId} source={activity} />
+      </>
+    ) : (
+      <ProjectActivity key={projectId} source={activity} headerProps={headerProps} />
+    ) : (
+      <>
+        <UIPageHeader {...headerProps} />
+        <p>Select a project to view activity.</p>
+      </>
+    )}
   </UIPage>
 }
 
 function ActivityRecordPage({ id, source }: { id: string; source: ActivitySource }) {
+  useShellBack({ to: '/p/activity', label: 'Back to Activity' })
   const navigate = useNavigate()
   const [item, setItem] = useState<ActivityItem>()
   const [error, setError] = useState<string>()
@@ -431,7 +443,6 @@ function ActivityRecordPage({ id, source }: { id: string; source: ActivitySource
   }, [id, source, revision])
   const clear = useMemo(() => () => { setItem(undefined); setError('Activity is unavailable.') }, [])
   return <>
-    <p><Link to="/p/activity">Activity center</Link></p>
     {error ? <p role="alert">{error}</p> : item
       ? <div className={styles.workspace}>
           {item.recordType === 'activity' && <section className={styles.list} aria-label="Activity tree">

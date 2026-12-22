@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { RouteInfo } from '@kb-labs/studio-data-client';
 import {
-  UIAlert, UIButton, UIInput, UIPage, UIPageHeader, UISegmented, UISelect, UITypographyText,
+  UIAlert, UIButton, UIEmptyState, UIInput, UIPage, UIPageHeader, UISegmented, UISelect, UISkeleton, UITypographyText,
 } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { filterApiRoutes, groupApiRoutes, type ApiRouteGroup } from './platform-view-data';
@@ -57,7 +57,7 @@ export function ApiRoutesPage() {
   return (
     <UIPage width="wide">
       <UIPageHeader title="API routes" description="Browse the documented routes for this installation." />
-      {routes.isLoading ? <p role="status">Loading API routes…</p> : routes.isError ? (
+      {routes.isLoading ? <UISkeleton active lines={6} /> : routes.isError ? (
         <UIAlert variant="error" showIcon message="Failed to load API routes" />
       ) : (
         <section className={styles.section}>
@@ -78,7 +78,12 @@ export function ApiRoutesPage() {
             <UIButton variant="text" onClick={() => { setPath(''); setMethod(''); }}>Clear filters</UIButton>
           </div>
           {allRoutes.length === 0 ? <UITypographyText type="secondary">No API routes available.</UITypographyText>
-            : filtered.length === 0 ? <p>No matching routes.</p>
+            : filtered.length === 0 ? (
+              <UIEmptyState
+                title="No matching routes"
+                description="Adjust or clear the path and method filters."
+              />
+            )
             : view === 'tree' ? <RouteGroups groups={groupApiRoutes(filtered)} />
             : <div className={styles.routeList}>
                 {filtered.map(route => <RouteRow key={route.method + route.url} route={route} />)}

@@ -34,7 +34,7 @@
 }
 
 .errorDisclosure summary:focus-visible {
-  outline: 2px solid var(--border-focus, #5b8def);
+  outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
 }
 
@@ -56,9 +56,54 @@
 .definitionMeta {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px 14px;
   flex-wrap: wrap;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
   margin-bottom: var(--spacing-section);
+}
+
+.cellPrimary {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.cellSecondary {
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 420px;
+}
+
+.cellInlineMeta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.cellMuted {
+  color: var(--text-tertiary);
+}
+
+.cellMonoMuted {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.cellTabular {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .definitionInputs {
@@ -78,4 +123,83 @@
     grid-template-columns: 1fr;
     gap: 4px;
   }
+
+  .toolbar > * {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+}
+
+.mobileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mobileCardClickable {
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
+}
+
+.mobileCardClickable:active {
+  background: var(--accent-pill-bg, var(--bg-hover));
+}
+
+.mobileCardHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mobileCardTitle {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.mobileCardDesc {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.mobileCardMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mobileCardCode {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.mobileCardFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.toolbarSelect {
+  flex: 1 1 140px;
+  min-width: 120px;
 }

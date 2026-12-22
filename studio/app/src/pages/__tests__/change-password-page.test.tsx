@@ -94,7 +94,7 @@ describe('ChangePasswordPage', () => {
 
   it('shows success message on successful password change', async () => {
     vi.stubGlobal('fetch', vi.fn(() =>
-      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) }),
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, data: {} }) }),
     ));
 
     renderPage();

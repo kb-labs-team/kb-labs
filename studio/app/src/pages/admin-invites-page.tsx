@@ -14,6 +14,7 @@ import * as React from 'react';
 import {
   UIAlert,
   UIButton,
+  UIConfirmModal,
   UIEmptyState,
   UIInput,
   UIPage,
@@ -22,6 +23,7 @@ import {
   UISkeleton,
   UIStatusMark,
   UITable,
+  UITimestamp,
 } from '@kb-labs/studio-ui-kit';
 import { RequirePermission } from '@/auth/guards';
 import { authClient } from '../auth/shared-client.js';
@@ -47,6 +49,8 @@ function InvitesList() {
   const [creating, setCreating] = React.useState(false);
   const [copyMessage, setCopyMessage] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [revokeTarget, setRevokeTarget] = React.useState<InviteRecord | null>(null);
+  const [revoking, setRevoking] = React.useState(false);
 
   const loadInvites = React.useCallback(async () => {
     setLoading(true);
@@ -85,12 +89,19 @@ function InvitesList() {
     }
   };
 
-  const handleRevoke = async (inviteId: string) => {
+  const confirmRevoke = async () => {
+    if (!revokeTarget) {
+      return;
+    }
+    setRevoking(true);
     try {
-      await authClient.fetch<unknown>(`/auth/invites/${inviteId}/revoke`, { method: 'POST' });
+      await authClient.fetch<unknown>(`/auth/invites/${revokeTarget.inviteId}/revoke`, { method: 'POST' });
+      setRevokeTarget(null);
       await loadInvites();
     } catch {
       setError('Failed to revoke invite');
+    } finally {
+      setRevoking(false);
     }
   };
 
@@ -141,6 +152,25 @@ function InvitesList() {
           dataSource={invites}
           rowKey="inviteId"
           pagination={false}
+          scroll={{ x: 'max-content' }}
+          mobileCardRender={(invite) => (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ fontWeight: 500, color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>{invite.email}</span>
+                <UIStatusMark
+                  tone={invite.status === 'active' ? 'success' : invite.status === 'revoked' ? 'error' : 'default'}
+                  label={`${invite.groupId === 'tenant-admin' ? 'Admin' : 'Member'} · ${invite.status}`}
+                  muted={invite.status === 'used'}
+                />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                <span>Expires <UITimestamp value={invite.expiresAt} mode="compact" /></span>
+                {invite.status === 'active' && (
+                  <UIButton size="small" danger onClick={() => setRevokeTarget(invite)}>Revoke</UIButton>
+                )}
+              </div>
+            </div>
+          )}
           columns={[
             { key: 'email', title: 'Email', dataIndex: 'email' },
             {
@@ -157,13 +187,13 @@ function InvitesList() {
             {
               key: 'expiresAt',
               title: 'Expires',
-              render: (_value, invite) => new Date(invite.expiresAt).toLocaleDateString(),
+              render: (_value, invite) => <UITimestamp value={invite.expiresAt} mode="compact" />,
             },
             {
               key: 'actions',
               title: 'Actions',
               render: (_value, invite) => invite.status === 'active' ? (
-                <UIButton size="small" danger onClick={() => void handleRevoke(invite.inviteId)}>Revoke</UIButton>
+                <UIButton size="small" danger onClick={() => setRevokeTarget(invite)}>Revoke</UIButton>
               ) : null,
             },
           ]}
@@ -176,6 +206,17 @@ function InvitesList() {
           description="Send an invite above to give a teammate access."
         />
       )}
+
+      <UIConfirmModal
+        open={revokeTarget !== null}
+        title={revokeTarget ? `Revoke invite for ${revokeTarget.email}?` : 'Revoke invite?'}
+        description="The activation link will immediately stop working."
+        confirmLabel="Revoke"
+        danger
+        loading={revoking}
+        onCancel={() => setRevokeTarget(null)}
+        onConfirm={confirmRevoke}
+      />
     </>
   );
 }

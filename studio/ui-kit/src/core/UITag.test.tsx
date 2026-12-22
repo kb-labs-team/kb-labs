@@ -36,6 +36,30 @@ describe('UITag', () => {
     rerender(<UITag color="red">Failed</UITag>);
     expect(screen.getByText('Failed').className).toContain('ant-tag-error');
 
+    rerender(<UITag color="lime">Lime</UITag>);
+    expect(screen.getByText('Lime').className).toContain('ant-tag-success');
+    rerender(<UITag color="gold">Gold</UITag>);
+    expect(screen.getByText('Gold').className).toContain('ant-tag-warning');
+    rerender(<UITag color="volcano">Volcano</UITag>);
+    expect(screen.getByText('Volcano').className).toContain('ant-tag-warning');
+    rerender(<UITag color="magenta">Magenta</UITag>);
+    expect(screen.getByText('Magenta').className).toContain('ant-tag-error');
+
+    for (const preset of ['cyan', 'blue', 'purple', 'geekblue', 'info', 'processing']) {
+      rerender(<UITag color={preset}>{preset}</UITag>);
+      expect(screen.getByText(preset).className).toContain('ant-tag-processing');
+    }
+
+    for (const neutral of ['default', 'neutral', 'gray', 'grey']) {
+      rerender(<UITag color={neutral}>{neutral}</UITag>);
+      const cls = screen.getByText(neutral).className;
+      expect(cls).not.toContain(`ant-tag-${neutral}`);
+      expect(cls).not.toContain('ant-tag-processing');
+      expect(cls).not.toContain('ant-tag-success');
+      expect(cls).not.toContain('ant-tag-warning');
+      expect(cls).not.toContain('ant-tag-error');
+    }
+
     rerender(<UITag color="#123456">Custom</UITag>);
     expect(screen.getByText('Custom')).toHaveStyle({ backgroundColor: 'rgb(18, 52, 86)' });
   });

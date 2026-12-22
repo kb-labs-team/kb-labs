@@ -69,7 +69,7 @@
   font-size: 13px;
   line-height: 20px;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
 
 .kb-viewer-breadcrumb-button:hover {
@@ -146,6 +146,13 @@
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 2px;
+}
+
+.kb-viewer-file-chip-active {
+  background: var(--accent-pill-bg, var(--bg-tertiary)) !important;
+  border-color: var(--border-control, var(--border-secondary)) !important;
+  color: var(--text-primary) !important;
+  font-weight: 600;
 }
 
 .kb-viewer-reading-surface {
@@ -292,9 +299,22 @@
   padding: 40px 16px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .kb-viewer-source-select {
-    min-width: 160px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .kb-viewer-diagram-container {
+    padding: 12px;
+  }
+
+  .kb-viewer-pdf-shell {
+    height: 70dvh;
+  }
+
+  .kb-viewer-reading-header {
+    flex-wrap: wrap;
   }
 }
 

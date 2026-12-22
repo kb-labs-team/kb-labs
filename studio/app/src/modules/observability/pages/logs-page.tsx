@@ -12,6 +12,7 @@ import {
   UIDivider,
   UIEmptyState,
   UIErrorState,
+  UIFilterBar,
   UIIcon,
   UIInput,
   UIInputTextArea,
@@ -25,8 +26,8 @@ import {
   UIRow,
   UISegmented,
   UISelect,
+  UISkeleton,
   UISpace,
-  UISpin,
   UITag,
   UITypographyParagraph,
   UITypographyText,
@@ -504,9 +505,10 @@ export function LogsPage() {
   const severityPreset = levelsToPreset(selectedLevels);
 
   return (
-    <UIPage style={{ maxWidth: 1280 }}>
+    <UIPage>
       <UIPageHeader
         title="Logs"
+        description="Structured platform logs and live stream"
         actions={
           <div className={styles.headerActions}>
             <UISegmented
@@ -560,73 +562,92 @@ export function LogsPage() {
           />
         )}
 
-        <div className={styles.toolbar}>
-          <UISegmented
-            value={severityPreset}
-            onChange={(value) => {
-              if (value === 'all') updateParams({ level: null });
-              else if (value === 'warn') updateParams({ level: 'warn,error,fatal' });
-              else if (value === 'error') updateParams({ level: 'error,fatal' });
-            }}
-            options={[
-              { label: 'All', value: 'all' },
-              { label: 'Warn+', value: 'warn' },
-              { label: 'Errors', value: 'error' },
-            ]}
-          />
-          <UIInput
-            value={searchInput}
-            onChange={(value: string) => setSearchInput(value)}
-            placeholder={viewMode === 'history' ? 'Search history…' : 'Search live logs…'}
-            allowClear
-            prefix={<UIIcon name="SearchOutlined" style={{ color: 'var(--text-tertiary)' }} />}
-            className={styles.searchInput}
-          />
-          <UISelect
-            mode="multiple"
-            style={{ width: 118 }}
-            placeholder="Levels"
-            allowClear
-            maxTagCount="responsive"
-            value={selectedLevels}
-            onChange={(values: string[]) => updateParams({ level: values.length ? values.join(',') : null })}
-            options={LEVEL_OPTIONS}
-          />
-          <UISelect
-            style={{ width: 132 }}
-            placeholder="Service"
-            allowClear
-            value={serviceFilter ?? undefined}
-            onChange={(v) => updateParams({ service: (v as string) || null })}
-            options={serviceOptions}
-          />
-          <UISelect
-            style={{ width: 140 }}
-            placeholder="Plugin"
-            allowClear
-            showSearch
-            value={pluginFilter ?? undefined}
-            onChange={(v) => updateParams({ plugin: (v as string) || null })}
-            options={pluginOptions}
-          />
-          <UISelect
-            style={{ width: 118 }}
-            value={timeRange}
-            onChange={(v) => updateParams({ range: (v as string) || null })}
-            options={Object.entries(TIME_RANGES).map(([key, { label }]) => ({ label, value: key }))}
-          />
-          <UISelect
-            style={{ width: 124 }}
-            value={groupBy}
-            onChange={(v) => setGroupBy(v as 'none' | 'trace' | 'plugin' | 'execution')}
-            options={[
-              { label: 'No group', value: 'none' },
-              { label: 'Trace ID', value: 'trace' },
-              { label: 'Execution', value: 'execution' },
-              { label: 'Plugin', value: 'plugin' },
-            ]}
-          />
-        </div>
+        <UIFilterBar
+          activeFilterCount={
+            (selectedLevels.length > 0 ? 1 : 0) +
+            (serviceFilter ? 1 : 0) +
+            (pluginFilter ? 1 : 0) +
+            (timeRange !== (runIdFilter ? 'all' : '15m') ? 1 : 0) +
+            (groupBy !== 'none' ? 1 : 0)
+          }
+          onClear={() => {
+            clearAllFilters();
+            setGroupBy('none');
+          }}
+          primary={
+            <>
+              <UISegmented
+                value={severityPreset}
+                onChange={(value) => {
+                  if (value === 'all') updateParams({ level: null });
+                  else if (value === 'warn') updateParams({ level: 'warn,error,fatal' });
+                  else if (value === 'error') updateParams({ level: 'error,fatal' });
+                }}
+                options={[
+                  { label: 'All', value: 'all' },
+                  { label: 'Warn+', value: 'warn' },
+                  { label: 'Errors', value: 'error' },
+                ]}
+              />
+              <UIInput
+                value={searchInput}
+                onChange={(value: string) => setSearchInput(value)}
+                placeholder={viewMode === 'history' ? 'Search history…' : 'Search live logs…'}
+                allowClear
+                prefix={<UIIcon name="SearchOutlined" style={{ color: 'var(--text-tertiary)' }} />}
+                className={styles.searchInput}
+              />
+            </>
+          }
+          filters={
+            <>
+              <UISelect
+                mode="multiple"
+                style={{ width: '100%', minWidth: 118 }}
+                placeholder="Levels"
+                allowClear
+                maxTagCount="responsive"
+                value={selectedLevels}
+                onChange={(values: string[]) => updateParams({ level: values.length ? values.join(',') : null })}
+                options={LEVEL_OPTIONS}
+              />
+              <UISelect
+                style={{ width: '100%', minWidth: 132 }}
+                placeholder="Service"
+                allowClear
+                value={serviceFilter ?? undefined}
+                onChange={(v) => updateParams({ service: (v as string) || null })}
+                options={serviceOptions}
+              />
+              <UISelect
+                style={{ width: '100%', minWidth: 140 }}
+                placeholder="Plugin"
+                allowClear
+                showSearch
+                value={pluginFilter ?? undefined}
+                onChange={(v) => updateParams({ plugin: (v as string) || null })}
+                options={pluginOptions}
+              />
+              <UISelect
+                style={{ width: '100%', minWidth: 118 }}
+                value={timeRange}
+                onChange={(v) => updateParams({ range: (v as string) || null })}
+                options={Object.entries(TIME_RANGES).map(([key, { label }]) => ({ label, value: key }))}
+              />
+              <UISelect
+                style={{ width: '100%', minWidth: 124 }}
+                value={groupBy}
+                onChange={(v) => setGroupBy(v as 'none' | 'trace' | 'plugin' | 'execution')}
+                options={[
+                  { label: 'No group', value: 'none' },
+                  { label: 'Trace ID', value: 'trace' },
+                  { label: 'Execution', value: 'execution' },
+                  { label: 'Plugin', value: 'plugin' },
+                ]}
+              />
+            </>
+          }
+        />
 
         {timeRange === 'custom' && (
           <UIRangePicker
@@ -677,17 +698,6 @@ export function LogsPage() {
             <span>
               {stats.uniqueExecutions.size} {stats.uniqueExecutions.size === 1 ? 'execution' : 'executions'}
             </span>
-            {viewMode === 'history' && historySource && (
-              <>
-                <span>·</span>
-                <span>
-                  {historySource}
-                  {historyStats?.persistence?.totalLogs !== undefined
-                    ? ` (${historyStats.persistence.totalLogs.toLocaleString()} persisted)`
-                    : ''}
-                </span>
-              </>
-            )}
           </div>
           <div className={styles.summaryRight}>
             {viewMode === 'live' ? (
@@ -720,8 +730,8 @@ export function LogsPage() {
 
         <div className={styles.logPanel}>
             {viewMode === 'history' && historyLoading ? (
-              <div className={styles.centerSpin}>
-                <UISpin tip="Loading stored logs..." />
+              <div style={{ padding: 24 }}>
+                <UISkeleton active lines={5} />
               </div>
             ) : filteredLogs.length === 0 ? (
               <UIEmptyState
@@ -835,7 +845,14 @@ export function LogsPage() {
         ]}
       >
         <UISpace direction="vertical" style={{ width: '100%' }} size="large">
-          <UICard size="small" style={{ backgroundColor: 'var(--bg-tertiary)' }}>
+          <div
+            style={{
+              backgroundColor: 'var(--bg-tertiary)',
+              borderRadius: 8,
+              border: '1px solid var(--border-hairline, var(--border-primary))',
+              padding: '12px 14px',
+            }}
+          >
             <UIRow gutter={16}>
               <UICol span={6}>
                 <UITypographyText type="secondary">Logs to analyze:</UITypographyText>
@@ -854,7 +871,7 @@ export function LogsPage() {
                 <div><UITypographyText strong>{TIME_RANGES[timeRange as keyof typeof TIME_RANGES]?.label ?? timeRange}</UITypographyText></div>
               </UICol>
             </UIRow>
-          </UICard>
+          </div>
 
           <div>
             <UITypographyText strong>Quick Questions:</UITypographyText>
@@ -906,14 +923,33 @@ export function LogsPage() {
           </div>
 
           {summarizing && (
-            <div style={{ textAlign: 'center', padding: '24px 0' }}>
-              <UISpin tip="Analyzing logs with AI..." size="large" />
+            <div style={{ padding: '16px 0' }}>
+              <UISkeleton active lines={4} />
             </div>
           )}
 
           {summaryResult && !summarizing && (
             <UISpace direction="vertical" size="middle" style={{ width: '100%', marginTop: 16 }}>
-              <UICard title="Statistics" size="small">
+              <div
+                style={{
+                  backgroundColor: 'var(--bg-tertiary)',
+                  borderRadius: 8,
+                  border: '1px solid var(--border-hairline, var(--border-primary))',
+                  padding: '12px 14px',
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 500,
+                    letterSpacing: '0.05em',
+                    textTransform: 'uppercase',
+                    color: 'var(--text-tertiary)',
+                    marginBottom: 8,
+                  }}
+                >
+                  Statistics
+                </div>
                 <UIDescriptions column={2} size="small">
                   <UIDescriptionsItem label="Total Logs">{summaryResult.summary.total}</UIDescriptionsItem>
                   <UIDescriptionsItem label="Time Range">
@@ -922,7 +958,7 @@ export function LogsPage() {
                       : 'All time'}
                   </UIDescriptionsItem>
                 </UIDescriptions>
-              </UICard>
+              </div>
               {summaryResult.aiSummary && (
                 <UIAlert
                   variant="info"

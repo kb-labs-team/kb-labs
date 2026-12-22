@@ -1,4 +1,5 @@
-import { UISpace, UICard, UIText, UIIcon, useUITheme } from '@kb-labs/studio-ui-kit';
+import { UICard } from '@kb-labs/studio-ui-kit';
+import styles from './permissions.module.css';
 
 interface FilesystemPermissionsProps {
   permissions: {
@@ -8,61 +9,40 @@ interface FilesystemPermissionsProps {
 }
 
 export function FilesystemPermissions({ permissions }: FilesystemPermissionsProps) {
-  const { token } = useUITheme();
+  const hasRead = Boolean(permissions.read && permissions.read.length > 0);
+  const hasWrite = Boolean(permissions.write && permissions.write.length > 0);
 
   return (
     <UICard
-      title={
-        <UISpace>
-          <UIIcon name="LockOutlined" />
-          <span>Filesystem Permissions</span>
-        </UISpace>
-      }
+      title="Filesystem Permissions"
+      subtitle="File and directory access patterns allowed for this plugin."
     >
-      <UIText color="secondary" style={{ marginBottom: 16, display: 'block' }}>
-        File and directory access patterns that this plugin is allowed to use. Read access allows
-        viewing files, write access allows creating or modifying files.
-      </UIText>
-      <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
-        {permissions.read && permissions.read.length > 0 && (
+      <div className={styles.fsGrid}>
+        {hasRead && (
           <div>
-            <UIText weight="semibold">Read Access:</UIText>
-            <div style={{ marginTop: 8 }}>
-              {permissions.read.map((path: string, idx: number) => (
-                <div key={idx} style={{ marginBottom: 4 }}>
-                  <UIText
-                    style={{
-                      fontSize: token.fontSizeSM,
-                      fontFamily: token.fontFamilyCode,
-                    }}
-                  >
-                    {path}
-                  </UIText>
-                </div>
+            <span className={styles.sectionLabel}>Read access</span>
+            <div className={styles.codeList}>
+              {permissions.read!.map((path: string, idx: number) => (
+                <code key={idx} className={styles.codeChip}>
+                  {path}
+                </code>
               ))}
             </div>
           </div>
         )}
-        {permissions.write && permissions.write.length > 0 && (
+        {hasWrite && (
           <div>
-            <UIText weight="semibold">Write Access:</UIText>
-            <div style={{ marginTop: 8 }}>
-              {permissions.write.map((path: string, idx: number) => (
-                <div key={idx} style={{ marginBottom: 4 }}>
-                  <UIText
-                    style={{
-                      fontSize: token.fontSizeSM,
-                      fontFamily: token.fontFamilyCode,
-                    }}
-                  >
-                    {path}
-                  </UIText>
-                </div>
+            <span className={styles.sectionLabel}>Write access</span>
+            <div className={styles.codeList}>
+              {permissions.write!.map((path: string, idx: number) => (
+                <code key={idx} className={styles.codeChip}>
+                  {path}
+                </code>
               ))}
             </div>
           </div>
         )}
-      </UISpace>
+      </div>
     </UICard>
   );
 }

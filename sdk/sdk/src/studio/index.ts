@@ -26,7 +26,13 @@ export {
   useNotification,
   useTheme,
   useProjectScope,
+  useShellBack,
   fetchStudioPluginData,
+  useMediaQuery,
+  useViewport,
+  useContainerSize,
+  useHostBridge,
+  getStudioHostBridge,
 } from '@kb-labs/studio-hooks';
 
 export type {
@@ -48,21 +54,40 @@ export type {
   UseNotificationReturn,
   UseThemeReturn,
   SemanticTokens,
+  ShellBackConfig,
   NotificationType,
+  UseViewportReturn,
+  UseContainerSizeReturn,
+  StudioHostBridge,
+  StudioHostNotification,
+  StudioHostPlatform,
 } from '@kb-labs/studio-hooks';
 
 // ─── Design tokens ──────────────────────────────────────────────────
 
 export {
+  breakpoints,
+  containerBreakpoints,
+  MEDIA_QUERIES,
+  resolveViewportTier,
+  resolveContainerTier,
   colors,
   spacing,
   typography,
   radius,
   shadows,
+  motionDuration,
+  motionEase,
   lightTheme,
   darkTheme,
   lightSemanticColors,
   darkSemanticColors,
+} from '@kb-labs/studio-ui-core';
+
+export type {
+  BreakpointKey,
+  ContainerBreakpointKey,
+  ViewportTier,
 } from '@kb-labs/studio-ui-core';
 
 // ─── EventBus types ─────────────────────────────────────────────────

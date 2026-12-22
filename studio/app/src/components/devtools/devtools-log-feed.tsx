@@ -108,7 +108,7 @@ function ExpandedDetail({ entry }: { entry: LogEntry }) {
     return (
       <div className={styles.detail}>
         {mf.isDefaultUndefined && (
-          <UITag color="orange" style={{ marginBottom: 8 }}>
+          <UITag variant="warning" style={{ marginBottom: 8 }}>
             Missing default export — add <code>export default</code> to the component
           </UITag>
         )}
@@ -181,7 +181,7 @@ function LogRow({ entry }: { entry: LogEntry }) {
             {time}
           </span>
           <UITag
-            color={entry.channelId === 'mf-events' ? 'blue' : 'purple'}
+            variant={entry.channelId === 'mf-events' ? 'info' : 'neutral'}
             style={{ fontSize: 10, lineHeight: '16px', padding: '0 4px', flexShrink: 0 }}
           >
             {entry.channelLabel}
@@ -190,7 +190,7 @@ function LogRow({ entry }: { entry: LogEntry }) {
           <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-primary)' }}>
             {entry.summary}
             {(entry.raw as MFEvent).isDefaultUndefined && (
-              <UITag color="orange" style={{ marginLeft: 6, fontSize: 10 }}>default=undefined</UITag>
+              <UITag variant="warning" style={{ marginLeft: 6, fontSize: 10 }}>default=undefined</UITag>
             )}
           </span>
           {entry.meta && (

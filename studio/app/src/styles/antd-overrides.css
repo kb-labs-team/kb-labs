@@ -10,8 +10,23 @@
   z-index: var(--z-modal) !important;
 }
 
+.ant-drawer,
 .ant-drawer-root .ant-drawer {
   z-index: var(--z-modal) !important;
+}
+
+.ant-drawer .ant-drawer-mask,
+.ant-drawer-root .ant-drawer-mask,
+.ant-modal-root .ant-modal-mask {
+  background: rgba(9, 10, 14, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.dark .ant-drawer .ant-drawer-mask,
+.dark .ant-drawer-root .ant-drawer-mask,
+.dark .ant-modal-root .ant-modal-mask {
+  background: rgba(0, 0, 0, 0.64);
 }
 
 .ant-select-dropdown,
@@ -94,9 +109,22 @@
 .ant-btn:focus-visible,
 .ant-menu-item:focus-visible,
 .ant-tabs-tab-btn:focus-visible,
-.ant-segmented-item:focus-within:has(:focus-visible) {
+.ant-segmented-item:focus-within:has(:focus-visible),
+.ant-switch:focus-visible,
+.ant-checkbox-wrapper:focus-within:has(:focus-visible) .ant-checkbox-inner,
+.ant-radio-wrapper:focus-within:has(:focus-visible) .ant-radio-inner,
+.ant-select-focused .ant-select-selector {
   outline: 2px solid var(--link);
   outline-offset: 2px;
+}
+
+/* Hybrid motion refinement for AntD controls (overlays use theme-adapter motion tokens
+   so @rc-component/trigger left/top positioning is never transitioned from off-screen) */
+.ant-switch,
+.ant-switch .ant-switch-handle,
+.ant-segmented .ant-segmented-thumb {
+  transition-duration: var(--motion-normal) !important;
+  transition-timing-function: var(--ease-spring) !important;
 }
 
 .ant-table-cell,
@@ -109,4 +137,96 @@
   background-color: var(--bg-tertiary);
   color: var(--text-primary);
   font-weight: 500;
+}
+
+/* Crisp segmented track & active pill */
+.ant-segmented {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  border-radius: 8px;
+  padding: 2px;
+}
+
+.ant-segmented .ant-segmented-item-selected {
+  background: var(--bg-secondary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.dark .ant-segmented .ant-segmented-item-selected {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Visible unchecked checkbox border contrast */
+.ant-checkbox:not(.ant-checkbox-checked) .ant-checkbox-inner {
+  border-color: var(--border-control, var(--border-secondary));
+}
+
+/* Restrained alert geometry */
+.ant-alert {
+  border-radius: 10px;
+}
+
+/* Monochrome luxury page & section tabs */
+.ant-tabs-top > .ant-tabs-nav {
+  margin-bottom: 20px;
+}
+
+.ant-tabs-top > .ant-tabs-nav::before {
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.ant-tabs .ant-tabs-tab {
+  padding: 10px 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.ant-tabs .ant-tabs-tab:hover,
+.ant-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn {
+  color: var(--text-primary);
+}
+
+.ant-tabs .ant-tabs-ink-bar {
+  background: var(--text-primary);
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+}
+
+@media (max-width: 767px) {
+  .ant-tabs-top > .ant-tabs-nav {
+    margin-bottom: 14px;
+  }
+}
+
+/* Theme-aware semantic tags — blocks AntD light-mode preset bleed in dark mode */
+.ant-tag {
+  font-size: 12px;
+  line-height: 20px;
+  border-radius: 5px;
+  font-weight: 500;
+}
+
+.ant-tag:not(.ant-tag-has-color):is(.ant-tag-success, .ant-tag-green, .ant-tag-lime) {
+  background: var(--status-success-bg);
+  border-color: var(--status-success-border);
+  color: var(--success-text);
+}
+
+.ant-tag:not(.ant-tag-has-color):is(.ant-tag-warning, .ant-tag-orange, .ant-tag-gold, .ant-tag-volcano) {
+  background: var(--status-warning-bg);
+  border-color: var(--status-warning-border);
+  color: var(--warning-text);
+}
+
+.ant-tag:not(.ant-tag-has-color):is(.ant-tag-error, .ant-tag-red, .ant-tag-magenta) {
+  background: var(--status-error-bg);
+  border-color: var(--status-error-border);
+  color: var(--error-text);
+}
+
+.ant-tag:not(.ant-tag-has-color):is(.ant-tag-processing, .ant-tag-blue, .ant-tag-geekblue, .ant-tag-cyan, .ant-tag-purple) {
+  background: var(--status-info-bg);
+  border-color: var(--status-info-border);
+  color: var(--info-text);
 }

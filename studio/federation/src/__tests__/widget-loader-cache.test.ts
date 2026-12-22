@@ -5,7 +5,7 @@
  * - loadPageComponent: calls syncRemoteEntry before loadRemote
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // --- mocks ---
 // vi.hoisted ensures these are available when vi.mock factories run (hoisted to top of file)
@@ -37,6 +37,7 @@ import {
   initFederation,
   syncRemoteEntry,
   loadPageComponent,
+  loadPluginModule,
   resetFederation,
 } from '../widget-loader.js';
 import type { StudioPluginEntryV2 } from '../types.js';
@@ -263,5 +264,77 @@ describe('resetFederation', () => {
     syncRemoteEntry('pluginA', '/a/remoteEntry.js?v=1');
 
     expect(mockRegisterRemotes).toHaveBeenCalledOnce();
+  });
+});
+
+describe('chunk global cleanup on remote switch', () => {
+  const testKeys = [
+    'rspackChunk_kb_labs_agents',
+    'rspackChunk_kb_labs_studio_app',
+    'rspackChunkCustomDynamicRemote',
+    'webpackChunk_custom_panel',
+  ];
+
+  beforeEach(() => {
+    resetFederation();
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    const g = globalThis as Record<string, unknown>;
+    for (const key of testKeys) {
+      delete g[key];
+    }
+  });
+
+  it('clears matching rspackChunk global before registerRemotes on URL switch while keeping unrelated globals', () => {
+    const g = globalThis as Record<string, unknown>;
+    const urlP1 = '/api/v1/projects/p1/rest/plugins/@kb-labs/agents/widgets/remoteEntry.js?v=1';
+    const urlP2 = '/api/v1/projects/p2/rest/plugins/@kb-labs/agents/widgets/remoteEntry.js?v=2';
+    initFederation([makePlugin({ remoteName: 'agentPlugin', remoteEntryUrl: urlP1 })]);
+    vi.clearAllMocks();
+
+    g.rspackChunk_kb_labs_agents = [['stale-chunk']];
+    g.rspackChunk_kb_labs_studio_app = [['host-chunk']];
+
+    let agentChunkDuringRegister: unknown = 'not-checked';
+    mockRegisterRemotes.mockImplementationOnce(() => {
+      agentChunkDuringRegister = g.rspackChunk_kb_labs_agents;
+    });
+
+    syncRemoteEntry('agentPlugin', urlP2);
+
+    expect(mockRegisterRemotes).toHaveBeenCalledOnce();
+    expect(agentChunkDuringRegister).toBeUndefined();
+    expect('rspackChunk_kb_labs_agents' in g).toBe(false);
+    expect(g.rspackChunk_kb_labs_studio_app).toEqual([['host-chunk']]);
+  });
+
+  it('clears dynamically discovered chunk globals created during loadPageComponent and loadPluginModule', async () => {
+    const g = globalThis as Record<string, unknown>;
+    const urlP1 = '/custom/p1/remoteEntry.js?v=1';
+    const urlP2 = '/custom/p2/remoteEntry.js?v=2';
+    initFederation([makePlugin({ remoteName: 'dynPlugin', remoteEntryUrl: urlP1 })]);
+    vi.clearAllMocks();
+
+    mockLoadRemote.mockImplementationOnce(async () => {
+      g.rspackChunkCustomDynamicRemote = [['chunk-1']];
+      return { default: () => null };
+    });
+    await loadPageComponent('dynPlugin', './Page', urlP1);
+
+    mockLoadRemote.mockImplementationOnce(async () => {
+      g.webpackChunk_custom_panel = [['panel-chunk']];
+      return { default: () => null };
+    });
+    await loadPluginModule('dynPlugin', './Panel', urlP1);
+
+    expect(g.rspackChunkCustomDynamicRemote).toEqual([['chunk-1']]);
+    expect(g.webpackChunk_custom_panel).toEqual([['panel-chunk']]);
+
+    syncRemoteEntry('dynPlugin', urlP2);
+
+    expect('rspackChunkCustomDynamicRemote' in g).toBe(false);
+    expect('webpackChunk_custom_panel' in g).toBe(false);
   });
 });

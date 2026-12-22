@@ -1,0 +1,15 @@
+{
+  "name": "@kb-labs/studio-native",
+  "description": "Tauri v2 native client shell for KB Labs Studio (macOS/iOS active, Windows/Linux ready)",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "cargo run --manifest-path src-tauri/Cargo.toml",
+    "dev:macos": "cargo run --manifest-path src-tauri/Cargo.toml",
+    "build:macos": "bash scripts/bundle-macos.sh",
+    "build:windows": "cargo build --release --manifest-path src-tauri/Cargo.toml",
+    "build:linux": "cargo build --release --manifest-path src-tauri/Cargo.toml",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "ios:setup": "bash scripts/ios-setup.sh"
+  }
+}

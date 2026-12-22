@@ -12,13 +12,11 @@
 .elapsed strong { display: inline-block; min-width: 8ch; font-weight: 500; }
 .connection { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .connection i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-tertiary); }
-.header { display: flex; flex-direction: column; gap: 5px; padding-bottom: 8px; }
-.backLink { align-self: flex-start; font-size: 13px; color: var(--text-secondary); text-decoration: none; }
-.backLink:hover { color: var(--link); }
+.header { display: flex; flex-direction: column; gap: 6px; padding-bottom: 14px; border-bottom: 1px solid var(--border-hairline, var(--border-primary)); margin-bottom: 12px; }
 .headerRow, .headerIdentity, .headerActions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .headerRow { justify-content: space-between; }
 .headerIdentity { min-width: 0; }
-.headerIdentity h2 { margin: 0; font: 600 20px/28px var(--font-heading); color: var(--text-primary); overflow-wrap: anywhere; }
+.headerIdentity h1 { margin: 0; font: 600 22px/28px var(--font-heading); letter-spacing: -0.025em; color: var(--text-primary); overflow-wrap: anywhere; }
 .headerIdentity .elapsed { margin-left: 0; color: var(--text-secondary); font-size: 12px; }
 .detailsBody { display: flex; flex-direction: column; gap: 16px; }
 .detailsList { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px 16px; margin: 0; font-size: 13px; }
@@ -27,3 +25,4 @@
 .detailsList code { overflow-wrap: anywhere; }
 .detailsActions { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 @media (max-width: 600px) { .headerActions { width: 100%; } }
+@media (max-width: 640px) { .detailsList { grid-template-columns: minmax(0, 1fr); gap: 6px; } }

@@ -157,14 +157,14 @@ export function TrendsTab() {
                   </UISpace>
                 </UICol>
               </UIRow>
-              <UIRow gutter={16} style={{ marginTop: token.marginSM }}>
-                <UICol span={6}>
+              <UIRow gutter={[12, 12]} style={{ marginTop: token.marginSM }}>
+                <UICol xs={12} md={6}>
                   <UIStatistic title="Previous" value={trend.previous} valueStyle={{ fontSize: token.fontSizeHeading4 }} />
                 </UICol>
-                <UICol span={6}>
+                <UICol xs={12} md={6}>
                   <UIStatistic title="Current" value={trend.current} valueStyle={{ fontSize: token.fontSizeHeading4 }} />
                 </UICol>
-                <UICol span={6}>
+                <UICol xs={12} md={6}>
                   <UIStatistic
                     title="Delta"
                     value={Math.abs(trend.delta)}
@@ -172,7 +172,7 @@ export function TrendsTab() {
                     valueStyle={{ color: getTrendColor(trend.direction, token), fontSize: token.fontSizeHeading4 }}
                   />
                 </UICol>
-                <UICol span={6}>
+                <UICol xs={12} md={6}>
                   <UIStatistic
                     title="Velocity"
                     value={Math.abs(trend.velocity)}
@@ -228,17 +228,17 @@ export function TrendsTab() {
                       <span style={{ fontWeight: 500 }}>{task}:</span>
                       {entry.newFailures.length > 0 && (
                         <span style={{ marginLeft: 8 }}>
-                          <UITag color="error" style={{ fontSize: token.fontSizeSM }}>+{entry.newFailures.length} new</UITag>
+                          <UITag variant="error" style={{ fontSize: token.fontSizeSM }}>+{entry.newFailures.length} new</UITag>
                           {entry.newFailures.map((pkg) => (
-                            <UITag key={pkg} color="red" style={{ fontSize: token.fontSizeSM }}>{pkg}</UITag>
+                            <UITag key={pkg} variant="error" style={{ fontSize: token.fontSizeSM }}>{pkg}</UITag>
                           ))}
                         </span>
                       )}
                       {entry.fixed.length > 0 && (
                         <span style={{ marginLeft: 8 }}>
-                          <UITag color="success" style={{ fontSize: token.fontSizeSM }}>-{entry.fixed.length} fixed</UITag>
+                          <UITag variant="success" style={{ fontSize: token.fontSizeSM }}>-{entry.fixed.length} fixed</UITag>
                           {entry.fixed.map((pkg) => (
-                            <UITag key={pkg} color="green" style={{ fontSize: token.fontSizeSM }}>{pkg}</UITag>
+                            <UITag key={pkg} variant="success" style={{ fontSize: token.fontSizeSM }}>{pkg}</UITag>
                           ))}
                         </span>
                       )}

@@ -81,8 +81,19 @@ export function UICommandPalette({ open, onClose, items, placeholder = 'Search c
     // The modal focuses its dialog container while opening. Restore focus to
     // the search field after that initial focus management has completed.
     const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
-  }, [open]);
+    // Guarantee Escape dismisses the palette even before the combobox input receives focus.
+    const handleWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleWindowKeyDown);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', handleWindowKeyDown);
+    };
+  }, [open, onClose]);
   React.useEffect(() => {
     if (open) {
       listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });

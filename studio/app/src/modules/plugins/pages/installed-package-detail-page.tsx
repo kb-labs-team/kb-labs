@@ -12,6 +12,7 @@ import { MarketplaceBackLink, MarketplacePackageOverview, permissionLabels } fro
 import { MarketplaceRemovalDialog } from '../components/marketplace-removal-dialog';
 import { runMarketplaceOperation } from '../components/marketplace-operation';
 import { PluginMarkdownContent } from '../components/plugin-detail/plugin-markdown-content';
+import { ChangelogTab } from '../components/plugin-detail/changelog-tab';
 import { PermissionsView } from '../components/plugin-detail/permissions-view';
 import { CapabilitiesTab } from '../components/plugin-detail/capabilities-tab';
 import { RawManifestDrawer } from '../components/plugin-detail/raw-manifest-drawer';
@@ -44,10 +45,13 @@ export function InstalledPackageDetailPage() {
     queryFn: () => sources.plugins.getPluginReadme(packageId),
     enabled: !!manifestEntry,
   });
+  const [activeTab, setActiveTab] = useState('overview');
   const changelog = useQuery({
     queryKey: ['marketplace', 'changelog', packageId],
     queryFn: () => sources.plugins.getPluginChangelog(packageId),
-    enabled: !!manifestEntry,
+    enabled: !!manifestEntry && activeTab === 'changelog',
+    staleTime: 5 * 60_000,
+    retry: false,
   });
   const [rawOpen, setRawOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
@@ -61,8 +65,8 @@ export function InstalledPackageDetailPage() {
       ?? registry.plugins.find(item => item.pluginId === entry?.id)?.menus?.find(menu => !menu.parentId)?.icon);
   const loading = kind === 'plugin' ? plugins.isLoading : adapters.isLoading;
   const failed = kind === 'plugin' ? plugins.isError : adapters.isError;
-  if (loading) return <UIPage className={styles.page} style={{ maxWidth: 1120 }}><UISkeleton active avatar lines={5} /></UIPage>;
-  if (failed || !entry) return <UIPage className={styles.page} style={{ maxWidth: 1120 }}>
+  if (loading) return <UIPage className={styles.page}><UISkeleton active avatar lines={5} /></UIPage>;
+  if (failed || !entry) return <UIPage className={styles.page}>
     <UIEmptyState title={failed ? 'Installed inventory unavailable' : 'Package not found'} description={failed ? 'Try loading the inventory again.' : 'This package is not installed in the selected scope.'} />
     {failed && <UIButton onClick={() => { void (kind === 'plugin' ? plugins.refetch() : adapters.refetch()); }}>Retry</UIButton>}
     <MarketplaceBackLink />
@@ -95,39 +99,61 @@ export function InstalledPackageDetailPage() {
     ...(manifest.cli?.commands ?? []), ...(manifest.rest?.routes ?? []),
     ...(manifest.workflows?.handlers ?? []), ...(manifest.jobs?.handlers ?? []),
   ].length > 0;
-  return <UIPage className={styles.page} style={{ maxWidth: 1120 }}>
+  return <UIPage className={styles.page}>
     <MarketplaceBackLink />
     <UIPageHeader title={name} description={manifest?.display?.description}
-      icon={<UIIcon name={manifest?.display?.icon || (kind === 'adapter' ? 'ApiOutlined' : 'AppstoreOutlined')} />}
       actions={<>
         {page && <UIButton variant="primary" onClick={() => navigate(page.route)}>Open</UIButton>}
         {mutable && <UIButton danger onClick={() => setRemoving(true)}>Remove</UIButton>}
-        {manifestEntry && <UIButton variant="text" onClick={() => setRawOpen(true)}>View Raw JSON</UIButton>}
-        {manifestEntry && <UIButton onClick={() => setAiOpen(true)}>AI Assistant</UIButton>}
-      </>} />
-    {error && <UIAlert variant="error" message={error} showIcon />}
-    {mutable && <p><label>Enabled <UISwitch checked={entry.enabled} loading={changing} onChange={(value) => { void toggle(value); }} /></label></p>}
-    <UITabs items={[
-      { key: 'overview', label: 'Overview', children: <MarketplacePackageOverview facts={[
-        { label: 'Package identity', value: <code>{entry.id}</code> },
-        { label: !entry.version && manifest?.version ? 'Manifest version' : 'Version', value: entry.version || manifest?.version || 'Unavailable' },
-        { label: 'Source', value: entry.source || 'Unavailable' },
-        { label: 'Scope', value: entry.scope === 'platform' ? 'Platform' : 'Selected project' },
-        ...(manifest?.display?.author ? [{ label: 'Publisher', value: manifest.display.author }] : []),
-        ...(entry.provides?.length ? [{ label: 'Provides', value: entry.provides.join(', ') }] : []),
-      ]}>
-        {kind === 'plugin' && <PluginMarkdownContent plain content={readme.data ?? null} loading={readme.isLoading && !!manifestEntry} error={readme.error?.message ?? null} emptyText="No README supplied." />}
-      </MarketplacePackageOverview> },
-      { key: 'permissions', label: 'Permissions', children: manifest?.permissions
-        ? <PermissionsView permissions={manifest.permissions} />
-        : <UICard>{permissionLabels(manifest?.permissions).join(', ') || 'No permission information supplied.'}</UICard> },
-      ...(capabilities && manifest ? [{ key: 'capabilities', label: 'Capabilities', children: <CapabilitiesTab
-        cliCommands={manifest.cli?.commands ?? []} restRoutes={manifest.rest?.routes ?? []}
-        workflowHandlers={manifest.workflows?.handlers ?? []} jobs={manifest.jobs?.handlers ?? []}
-        restBasePath={manifest.rest?.basePath} /> }] : []),
-      ...(changelog.data ? [{ key: 'changelog', label: 'Changelog', children: <PluginMarkdownContent
-        content={changelog.data} loading={false} error={null} /> }] : []),
-    ]} />
+        {manifestEntry && <UIButton icon={<UIIcon name="QuestionCircleOutlined" />} onClick={() => setAiOpen(true)}>AI Assistant</UIButton>}
+      </>}
+      tabs={<UITabs activeKey={activeTab} onChange={setActiveTab} items={[
+        { key: 'overview', label: 'Overview', children: <MarketplacePackageOverview
+          facts={[
+            { label: 'Package identity', value: <code>{entry.id}</code> },
+            { label: !entry.version && manifest?.version ? 'Manifest version' : 'Version', value: entry.version || manifest?.version || 'Unavailable' },
+            { label: 'Source', value: entry.source || 'Unavailable' },
+            { label: 'Scope', value: entry.scope === 'platform' ? 'Platform' : 'Selected project' },
+            ...(manifest?.display?.author ? [{ label: 'Publisher', value: manifest.display.author }] : []),
+            ...(entry.provides?.length ? [{ label: 'Provides', value: entry.provides.join(', ') }] : []),
+          ]}
+          footer={manifestEntry ? (
+            <UIButton
+              variant="text"
+              size="small"
+              icon={<UIIcon name="CodeOutlined" size="sm" />}
+              onClick={() => setRawOpen(true)}
+              style={{ paddingInline: 0, color: 'var(--text-secondary)' }}
+            >
+              View manifest JSON
+            </UIButton>
+          ) : undefined}
+        >
+          {kind === 'plugin' && <PluginMarkdownContent plain stripHeader={{ title: name, id: entry.id }} content={readme.data ?? null} loading={readme.isLoading && !!manifestEntry} error={readme.error?.message ?? null} emptyText="No README supplied." />}
+        </MarketplacePackageOverview> },
+        { key: 'permissions', label: 'Permissions', children: manifest?.permissions
+          ? <PermissionsView permissions={manifest.permissions} />
+          : <UICard>{permissionLabels(manifest?.permissions).join(', ') || 'No permission information supplied.'}</UICard> },
+        ...(capabilities && manifest ? [{ key: 'capabilities', label: 'Capabilities', children: <CapabilitiesTab
+          cliCommands={manifest.cli?.commands ?? []} restRoutes={manifest.rest?.routes ?? []}
+          workflowHandlers={manifest.workflows?.handlers ?? []} jobs={manifest.jobs?.handlers ?? []}
+          restBasePath={manifest.rest?.basePath} /> }] : []),
+        ...(manifestEntry ? [{
+          key: 'changelog',
+          label: 'Changelog',
+          children: (
+            <ChangelogTab
+              content={changelog.data ?? null}
+              loading={changelog.isLoading}
+              error={changelog.error instanceof Error ? changelog.error.message : null}
+              onRetry={() => { void changelog.refetch(); }}
+            />
+          ),
+        }] : []),
+      ]} />}>
+      {error && <UIAlert variant="error" message={error} showIcon />}
+      {mutable && <p style={{ margin: 0 }}><label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-secondary)' }}>Enabled <UISwitch checked={entry.enabled} loading={changing} onChange={(value) => { void toggle(value); }} /></label></p>}
+    </UIPageHeader>
     {manifestEntry && <>
       <RawManifestDrawer open={rawOpen} onClose={() => setRawOpen(false)} pluginRoot={manifestEntry.pluginRoot} manifest={manifestEntry.manifest} />
       <PluginAIAssistantModal open={aiOpen} onClose={() => setAiOpen(false)} pluginId={packageId} pluginName={name}

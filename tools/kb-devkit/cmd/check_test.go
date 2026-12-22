@@ -27,7 +27,7 @@ func TestCheckReportsConfiguredChecksPerCategory(t *testing.T) {
 	cfg := &config.DevkitConfig{Presets: map[string]config.Preset{"node-lib": {Language: "typescript"}}}
 	ws := &workspace.Workspace{Packages: []workspace.Package{{Name: "@acme/demo", Category: "ts-lib", Preset: "node-lib"}}}
 	counts := selectedCheckCounts(ws, cfg, checks.Default(), nil, "", true)
-	if counts["ts-lib"] != len(checks.Default().RulesFor(cfg.Presets["node-lib"])) {
+	if counts["ts-lib"] != len(checks.Default().ApplicableRulesFor(ws.Packages[0], cfg.Presets["node-lib"], nil)) {
 		t.Fatalf("checksByCategory = %#v, want one count for each applicable rule", counts)
 	}
 }

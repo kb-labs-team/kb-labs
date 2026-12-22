@@ -278,7 +278,7 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
           cursor: 'pointer',
           position: 'relative',
           overflow: 'hidden',
-          transition: reducedMotion ? undefined : 'background 0.1s',
+          transition: reducedMotion ? undefined : 'background var(--motion-instant) var(--ease-out)',
           animation: reducedMotion ? undefined : 'kb-step-in 180ms ease',
           opacity: isSkipped ? 0.65 : 1,
         }}
@@ -525,13 +525,13 @@ function PhaseSection({
       maxHeight: open ? `${bodyHeight}px` : '0px',
       opacity: open ? 1 : 0,
       overflow: 'hidden',
-      transition: 'max-height 300ms ease, opacity 200ms ease',
+      transition: 'max-height var(--motion-slow) var(--ease-out), opacity var(--motion-normal) var(--ease-out)',
     }
 
   const arrowStyle: React.CSSProperties = {
     fontSize: 10,
     color: 'var(--text-tertiary)',
-    transition: reducedMotion ? undefined : 'transform 200ms ease',
+    transition: reducedMotion ? undefined : 'transform var(--motion-normal) var(--ease-out)',
     transform: open ? 'rotate(90deg)' : 'rotate(0deg)',
     display: 'inline-block',
     flexShrink: 0,

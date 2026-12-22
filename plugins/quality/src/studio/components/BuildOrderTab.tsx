@@ -31,7 +31,7 @@ export function BuildOrderTab() {
       dataIndex: 'layer',
       key: 'layer',
       width: 100,
-      render: (layer: number) => <UITag color="blue">Layer {layer}</UITag>,
+      render: (layer: number) => <UITag variant="info">Layer {layer}</UITag>,
     },
     {
       title: 'Packages (can build in parallel)',

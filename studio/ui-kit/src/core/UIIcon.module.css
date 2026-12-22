@@ -10,15 +10,20 @@
   align-items: center;
   justify-content: center;
   vertical-align: middle;
+  flex-shrink: 0;
+  line-height: 1;
 }
 
 /*
- * SVG icons (lucide-react, custom SVG)
- * Use currentColor to inherit from parent color
+ * SVG icons (unified Lucide pack via icon registry, or custom SVG)
+ * Inherit currentColor and scale uniformly with icon box.
  */
 .uiIcon svg {
+  width: 1em;
+  height: 1em;
   color: currentColor;
   display: block; /* Remove inline spacing */
+  flex-shrink: 0;
 }
 
 /*
@@ -93,30 +98,42 @@
 }
 
 /*
- * Color variants using CSS variables
+ * Color variants using design system CSS variables (monochrome by default)
  */
 .uiIcon.color-primary {
-  color: var(--link, #2563EB);
+  color: var(--text-primary);
 }
 
 .uiIcon.color-secondary {
-  color: var(--text-secondary, #6B7280);
+  color: var(--text-secondary);
+}
+
+.uiIcon.color-tertiary {
+  color: var(--text-tertiary);
+}
+
+.uiIcon.color-accent {
+  color: var(--link);
+}
+
+.uiIcon.color-inverse {
+  color: var(--text-inverse);
 }
 
 .uiIcon.color-success {
-  color: var(--success, #16A34A);
+  color: var(--status-success-dot, var(--success));
 }
 
 .uiIcon.color-warning {
-  color: var(--warning, #F59E0B);
+  color: var(--status-warning-dot, var(--warning));
 }
 
 .uiIcon.color-error {
-  color: var(--error, #DC2626);
+  color: var(--status-error-dot, var(--error));
 }
 
 .uiIcon.color-info {
-  color: var(--info, #0EA5E9);
+  color: var(--status-info-dot, var(--info));
 }
 
 .uiIcon.color-inherit {

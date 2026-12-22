@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   UIAlert, UIButton, UIEmptyState, UIForm, UIFormItem, UIInput, UIList, UIListItem,
-  UISpin, UIStack, UITypographyText, useData, useMutateData,
+  UISkeleton, UIStack, UITypographyText, useData, useMutateData,
 } from '@kb-labs/sdk/studio';
 import type { ProjectToolApproval } from '../../contracts/index.js';
 
@@ -57,7 +57,7 @@ export function CommandPermissions() {
         onClick={() => void update()}>Add permission</UIButton>
     </UIForm>
     {error && <UIAlert variant="error" showIcon message={error} />}
-    {list.isLoading ? <UISpin /> : list.isError ? <UIAlert variant="error" showIcon
+    {list.isLoading ? <UISkeleton active lines={3} /> : list.isError ? <UIAlert variant="error" showIcon
       message={list.error?.message ?? 'Could not load permissions'}
       action={<UIButton onClick={() => void list.refetch()}>Retry</UIButton>} />
       : !list.data?.approvals?.length ? <UIEmptyState title="No saved commands" />

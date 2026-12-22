@@ -60,15 +60,6 @@ function ReleasePage() {
 
   const currentScope = scopesData?.scopes?.find((s) => s.id === selectedScope);
 
-  const getTypeColor = (type?: string) => {
-    switch (type) {
-      case 'monorepo': return 'blue';
-      case 'package': return 'green';
-      case 'root': return 'purple';
-      default: return 'default';
-    }
-  };
-
   const tabs = (
     <UITabs
       syncUrl="search"
@@ -80,6 +71,7 @@ function ReleasePage() {
             <OverviewTab
               scope={currentScope}
               selectedScope={selectedScope}
+              scopesLoading={scopesLoading}
               onStartRelease={goToFlow}
               onViewHistory={goToHistory}
             />
@@ -100,7 +92,7 @@ function ReleasePage() {
                       label: currentScope.currentVersion
                         ? `${currentScope.name} v${currentScope.currentVersion}`
                         : currentScope.name,
-                      extra: <UITag color={getTypeColor(currentScope.type)}>{currentScope.type}</UITag>,
+                      extra: <UITag>{currentScope.type}</UITag>,
                       children: (
                         <UIDescriptions size="small" column={1} bordered>
                           <UIDescriptionsItem label="Package Name">{currentScope.id}</UIDescriptionsItem>
@@ -114,7 +106,7 @@ function ReleasePage() {
                             <code style={{ fontSize: 12 }}>{currentScope.path}</code>
                           </UIDescriptionsItem>
                           <UIDescriptionsItem label="Type">
-                            <UITag color={getTypeColor(currentScope.type)}>{currentScope.type}</UITag>
+                            <UITag>{currentScope.type}</UITag>
                           </UIDescriptionsItem>
                         </UIDescriptions>
                       ),
@@ -142,7 +134,7 @@ function ReleasePage() {
         description="Plan, execute, and audit releases across your workspace"
         actions={
           <UISelect
-            style={{ width: 400 }}
+            style={{ width: 'min(320px, 100%)' }}
             placeholder="Select scope (package or monorepo)"
             value={selectedScope || undefined}
             onChange={(v) => setSelectedScope(v as string)}

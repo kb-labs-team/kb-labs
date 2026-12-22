@@ -4,17 +4,16 @@ import { useQuery } from '@tanstack/react-query';
 import {
   UICard,
   UIAlert,
-  UIBadge,
   UITag,
-  UIRow,
-  UICol,
-  UIStatistic,
   UITable,
   UISelect,
   UIButton,
   UISpace,
   UITooltip,
   UIIcon,
+  UIStatusMark,
+  UIPage,
+  UIPageHeader,
 } from '@kb-labs/studio-ui-kit';
 import type {
   Incident,
@@ -26,20 +25,14 @@ import type {
 import { useDataSources } from '../../../providers/data-sources-provider';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
-import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
+import { AnalyticsSummaryStrip } from '../components/analytics-summary-strip';
 
 dayjs.extend(relativeTime);
 
-/**
- * Format timestamp to human-readable string
- */
 function formatTime(timestamp: number): string {
   return dayjs(timestamp).format('YYYY-MM-DD HH:mm:ss');
 }
 
-/**
- * Format duration between timestamps
- */
 function formatDuration(from: number, to: number): string {
   const durationMs = to - from;
   const minutes = Math.floor(durationMs / 60000);
@@ -51,44 +44,36 @@ function formatDuration(from: number, to: number): string {
   return `${minutes}m`;
 }
 
-/**
- * Get severity icon and color
- */
-function getSeverityConfig(severity: IncidentSeverity): { icon: React.ReactElement; color: string } {
-  switch (severity) {
-    case 'critical':
-      return { icon: <UIIcon name="FireOutlined" />, color: 'var(--error)' };
-    case 'warning':
-      return { icon: <UIIcon name="WarningOutlined" />, color: 'var(--warning)' };
-    case 'info':
-      return { icon: <UIIcon name="InfoCircleOutlined" />, color: 'var(--info)' };
-  }
-}
-
-/**
- * Get incident type label
- */
 function getTypeLabel(type: IncidentType): string {
   switch (type) {
     case 'error_rate':
-      return 'Error Rate';
+      return 'Error rate';
     case 'latency_spike':
-      return 'Latency Spike';
+      return 'Latency spike';
     case 'plugin_failure':
-      return 'Plugin Failure';
+      return 'Plugin failure';
     case 'adapter_failure':
-      return 'Adapter Failure';
+      return 'Adapter failure';
     case 'system_health':
-      return 'System Health';
+      return 'System health';
     case 'custom':
       return 'Custom';
   }
 }
 
+function getSeverityMeta(severity: IncidentSeverity): { variant: 'error' | 'warning' | 'info'; label: string } {
+  switch (severity) {
+    case 'critical':
+      return { variant: 'error', label: 'Critical' };
+    case 'warning':
+      return { variant: 'warning', label: 'Warning' };
+    case 'info':
+      return { variant: 'info', label: 'Info' };
+  }
+}
+
 /**
  * Incidents Management Page
- *
- * Shows all incidents with filters and summary statistics
  */
 export function IncidentsPage() {
   const navigate = useNavigate();
@@ -98,7 +83,6 @@ export function IncidentsPage() {
     includeResolved: false,
   });
 
-  // Fetch incidents list
   const {
     data,
     isLoading,
@@ -109,13 +93,12 @@ export function IncidentsPage() {
     queryFn: async () => {
       return sources.observability.listIncidents(filters);
     },
-    refetchInterval: 30000, // Auto-refresh every 30s
+    refetchInterval: 30000,
   });
 
   const incidents = data?.data?.incidents ?? [];
   const summary = data?.data?.summary;
 
-  // Handle filter changes
   const handleSeverityChange = (value: string | number | (string | number)[]) => {
     setFilters({ ...filters, severity: (value as IncidentSeverity) || undefined });
   };
@@ -132,49 +115,27 @@ export function IncidentsPage() {
     navigate(`/observability/incidents/${id}`);
   };
 
-  // Table columns
   const columns = [
+    {
+      title: 'Incident',
+      dataIndex: 'title',
+      key: 'title',
+      render: (title: string, record: Incident) => (
+        <div>
+          <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{title}</div>
+          <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{getTypeLabel(record.type)}</div>
+        </div>
+      ),
+    },
     {
       title: 'Severity',
       dataIndex: 'severity',
       key: 'severity',
-      width: 100,
+      width: 110,
       render: (severity: IncidentSeverity) => {
-        const config = getSeverityConfig(severity);
-        return (
-          <UITooltip title={severity.toUpperCase()}>
-            <UITag color={config.color} icon={config.icon}>
-              {severity.toUpperCase()}
-            </UITag>
-          </UITooltip>
-        );
+        const meta = getSeverityMeta(severity);
+        return <UITag variant={meta.variant}>{meta.label}</UITag>;
       },
-    },
-    {
-      title: 'Type',
-      dataIndex: 'type',
-      key: 'type',
-      width: 140,
-      render: (type: IncidentType) => (
-        <UITag>{getTypeLabel(type)}</UITag>
-      ),
-    },
-    {
-      title: 'Title',
-      dataIndex: 'title',
-      key: 'title',
-      render: (title: string) => <strong>{title}</strong>,
-    },
-    {
-      title: 'Time',
-      dataIndex: 'timestamp',
-      key: 'timestamp',
-      width: 180,
-      render: (timestamp: number) => (
-        <UITooltip title={formatTime(timestamp)}>
-          <span>{dayjs(timestamp).fromNow()}</span>
-        </UITooltip>
-      ),
     },
     {
       title: 'Status',
@@ -186,43 +147,37 @@ export function IncidentsPage() {
           const duration = formatDuration(record.timestamp, resolvedAt);
           return (
             <UITooltip title={`Resolved in ${duration}`}>
-              <UITag color="success" icon={<UIIcon name="CheckCircleOutlined" />}>
-                RESOLVED
-              </UITag>
+              <span>
+                <UIStatusMark tone="success" label="Resolved" />
+              </span>
             </UITooltip>
           );
         }
-        return (
-          <UITooltip title="Incident is still active">
-            <UITag color="error" icon={<UIIcon name="ClockCircleOutlined" />}>
-              ACTIVE
-            </UITag>
-          </UITooltip>
-        );
+        return <UIStatusMark tone="error" label="Active" />;
       },
     },
     {
-      title: 'AI Analysis',
-      dataIndex: 'aiAnalysis',
-      key: 'aiAnalysis',
-      width: 100,
-      align: 'center' as const,
-      render: (aiAnalysis: any) => {
-        if (aiAnalysis) {
-          return <UIBadge variant="success">Yes</UIBadge>;
-        }
-        return <UIBadge variant="default">No</UIBadge>;
-      },
+      title: 'Time',
+      dataIndex: 'timestamp',
+      key: 'timestamp',
+      width: 150,
+      render: (timestamp: number) => (
+        <UITooltip title={formatTime(timestamp)}>
+          <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+            {dayjs(timestamp).fromNow()}
+          </span>
+        </UITooltip>
+      ),
     },
     {
-      title: 'Actions',
+      title: '',
       key: 'actions',
-      width: 100,
-      align: 'center' as const,
-      render: (_: any, record: Incident) => (
+      width: 88,
+      align: 'right' as const,
+      render: (_: unknown, record: Incident) => (
         <UIButton
-          variant="link"
-          icon={<UIIcon name="EyeOutlined" />}
+          variant="text"
+          size="small"
           onClick={() => handleViewIncident(record.id)}
         >
           View
@@ -232,91 +187,57 @@ export function IncidentsPage() {
   ];
 
   return (
-    <UIPage width="full">
+    <UIPage>
       <UIPageHeader
         title="Incidents"
-        description="System incident history with AI-powered analysis"
-        actions={[
+        description="System incident history and analysis"
+        actions={
           <UIButton
-            key="refresh"
-            icon={<UIIcon name="ReloadOutlined" />}
+            aria-label="Refresh incidents"
+            icon={<UIIcon name="ReloadOutlined" spin={isLoading} />}
             onClick={() => refetch()}
-            loading={isLoading}
-          >
-            Refresh
-          </UIButton>,
-        ]}
+          />
+        }
       />
 
-      {error && (
-        <UIAlert
-          message="Failed to load incidents"
-          description={(error as Error).message}
-          variant="error"
-          showIcon
-          style={{ marginBottom: 24 }}
-        />
-      )}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {error && (
+          <UIAlert
+            message="Failed to load incidents"
+            description={(error as Error).message}
+            variant="error"
+            showIcon
+          />
+        )}
 
-      {/* Summary Statistics */}
-      {summary && (
-        <UIRow gutter={[16, 16]} style={{ marginBottom: 24 }}>
-          <UICol xs={24} sm={6}>
-            <UICard>
-              <UIStatistic
-                title="Total Incidents"
-                value={summary.total}
-                valueStyle={{ color: 'var(--text-primary)' }}
-              />
-            </UICard>
-          </UICol>
-          <UICol xs={24} sm={6}>
-            <UICard>
-              <UIStatistic
-                title="Unresolved"
-                value={summary.unresolved}
-                valueStyle={{ color: summary.unresolved > 0 ? 'var(--error-text)' : 'var(--text-primary)' }}
-                suffix={summary.unresolved > 0 ? <UIIcon name="FireOutlined" /> : <UIIcon name="CheckCircleOutlined" />}
-              />
-            </UICard>
-          </UICol>
-          <UICol xs={24} sm={4}>
-            <UICard>
-              <UIStatistic
-                title="Critical"
-                value={summary.bySeverity.critical}
-                valueStyle={{ color: 'var(--error-text)' }}
-              />
-            </UICard>
-          </UICol>
-          <UICol xs={24} sm={4}>
-            <UICard>
-              <UIStatistic
-                title="Warning"
-                value={summary.bySeverity.warning}
-                valueStyle={{ color: 'var(--warning-text)' }}
-              />
-            </UICard>
-          </UICol>
-          <UICol xs={24} sm={4}>
-            <UICard>
-              <UIStatistic
-                title="Info"
-                value={summary.bySeverity.info}
-                valueStyle={{ color: 'var(--text-primary)' }}
-              />
-            </UICard>
-          </UICol>
-        </UIRow>
-      )}
+        {summary && (
+          <AnalyticsSummaryStrip
+            metrics={[
+              { label: 'Total', value: summary.total },
+              {
+                label: 'Unresolved',
+                value: summary.unresolved,
+                valueColor: summary.unresolved > 0 ? 'var(--error-text)' : undefined,
+              },
+              {
+                label: 'Critical',
+                value: summary.bySeverity.critical,
+                valueColor: summary.bySeverity.critical > 0 ? 'var(--error-text)' : undefined,
+              },
+              {
+                label: 'Warning',
+                value: summary.bySeverity.warning,
+                valueColor: summary.bySeverity.warning > 0 ? 'var(--warning-text)' : undefined,
+              },
+              { label: 'Info', value: summary.bySeverity.info },
+            ]}
+          />
+        )}
 
-      {/* Filters */}
-      <UICard style={{ marginBottom: 24 }}>
-        <UISpace size="middle" wrap>
-          <span>Filters:</span>
+        <UISpace size="small" wrap>
           <UISelect
             style={{ width: 140 }}
-            placeholder="Severity"
+            placeholder="All severities"
             allowClear
             value={filters.severity}
             onChange={handleSeverityChange}
@@ -328,43 +249,45 @@ export function IncidentsPage() {
           />
           <UISelect
             style={{ width: 160 }}
-            placeholder="Type"
+            placeholder="All types"
             allowClear
             value={filters.type}
             onChange={handleTypeChange}
             options={[
-              { label: 'Error Rate', value: 'error_rate' },
-              { label: 'Latency Spike', value: 'latency_spike' },
-              { label: 'Plugin Failure', value: 'plugin_failure' },
-              { label: 'Adapter Failure', value: 'adapter_failure' },
-              { label: 'System Health', value: 'system_health' },
+              { label: 'Error rate', value: 'error_rate' },
+              { label: 'Latency spike', value: 'latency_spike' },
+              { label: 'Plugin failure', value: 'plugin_failure' },
+              { label: 'Adapter failure', value: 'adapter_failure' },
+              { label: 'System health', value: 'system_health' },
               { label: 'Custom', value: 'custom' },
             ]}
           />
           <UISelect
-            style={{ width: 180 }}
+            style={{ width: 160 }}
             value={filters.includeResolved ? 'true' : 'false'}
             onChange={handleIncludeResolvedChange}
             options={[
-              { label: 'Active Only', value: 'false' },
-              { label: 'Include Resolved', value: 'true' },
+              { label: 'Active only', value: 'false' },
+              { label: 'Include resolved', value: 'true' },
             ]}
           />
         </UISpace>
-      </UICard>
 
-      {/* Incidents Table */}
-      <UICard>
-        <UITable
-          dataSource={incidents}
-          columns={columns}
-          rowKey="id"
-          loading={isLoading}
-          pagination={{
-            pageSize: 20,
-          }}
-        />
-      </UICard>
+        <UICard styles={{ body: { padding: 0 } }}>
+          <UITable
+            dataSource={incidents}
+            columns={columns}
+            rowKey="id"
+            loading={isLoading}
+            pagination={{ pageSize: 20 }}
+            scroll={{ x: 'max-content' }}
+            onRow={(record: Incident) => ({
+              style: { cursor: 'pointer' },
+              onClick: () => handleViewIncident(record.id),
+            })}
+          />
+        </UICard>
+      </div>
     </UIPage>
   );
 }

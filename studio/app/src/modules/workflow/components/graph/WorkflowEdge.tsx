@@ -103,7 +103,7 @@ export function WorkflowEdge({
           strokeWidth: kind === 'restartFrom' ? 2 : 1.5,
           strokeDasharray: KIND_DASH[kind],
           opacity,
-          transition: 'opacity 120ms ease',
+          transition: 'opacity var(--motion-fast) var(--ease-out)',
         }}
       />
       {data?.label && (
@@ -122,7 +122,7 @@ export function WorkflowEdge({
               pointerEvents: 'none',
               whiteSpace: 'nowrap',
               opacity,
-              transition: 'opacity 120ms ease',
+              transition: 'opacity var(--motion-fast) var(--ease-out)',
             }}
           >
             {kind === 'restartFrom' ? '↩' : '⇥'} {data.label}

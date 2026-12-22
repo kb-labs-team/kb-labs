@@ -12,8 +12,8 @@
  *   - Loading state shown while fetching
  */
 
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthContext } from '../../auth/guards.js';
@@ -49,6 +49,15 @@ function makeAuth(): AuthState {
   } as AuthState;
 }
 
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
+    matches: false, media: query, onchange: null,
+    addListener: vi.fn(), removeListener: vi.fn(),
+    addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+  })));
+});
+afterEach(() => vi.unstubAllGlobals());
+
 function mockFetch(responses: Record<string, { status: number; body: unknown }>) {
   return vi.fn((url: string) => {
     const match = Object.entries(responses).find(([k]) => String(url).includes(k));
@@ -57,7 +66,7 @@ function mockFetch(responses: Record<string, { status: number; body: unknown }>)
     return Promise.resolve({
       ok: status < 400,
       status,
-      json: () => Promise.resolve(body),
+      json: () => Promise.resolve(status < 400 ? { ok: true, data: body } : body),
     });
   });
 }
@@ -105,6 +114,10 @@ describe('SessionsPage', () => {
     await act(async () => {
       fireEvent.click(revokeButtons[0]!);
     });
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: /revoke/i }));
+    });
 
     const revokeCalls = (mockF.mock.calls as Array<[unknown]>).filter(([u]) =>
       String(u).includes('revoke'),
@@ -125,6 +138,10 @@ describe('SessionsPage', () => {
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /sign out all/i }));
+    });
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: /sign out all/i }));
     });
 
     const revokeAllCalls = (mockF.mock.calls as Array<[unknown]>).filter(([u]) =>

@@ -121,8 +121,8 @@ Field rules use Ant Design Form validation rules. `visibleWhen`, `disabledWhen`,
 
 ## 📊 Component Stats
 
-- **Total Components:** 56
-- **With Tests:** 23/56 (41%)
+- **Total Components:** 58
+- **With Tests:** 25/58 (43%)
 
 **By Category:**
 
@@ -131,7 +131,7 @@ Field rules use Ant Design Form validation rules. `visibleWhen`, `disabledWhen`,
 - Layout: 1
 - Form: 13
 - Navigation: 7
-- Composite: 5
+- Composite: 7
 - Feedback: 6
 - Overlay: 6
 - Content: 4
@@ -214,7 +214,9 @@ Complex composed components
 
 | Component | Description | Tests |
 |-----------|-------------|-------|
+| **UIActionOverflow** | UIActionOverflow component - Responsive action bar | ❌ |
 | **UIAuthShell** | UIAuthShell component - Standalone centered surface for auth, onboarding, and status screens. | ✅ |
+| **UIFilterBar** | UIFilterBar component - Responsive filter toolbar | ✅ |
 | **UIHeader** | UIHeader component - Page header with title, subtitle, and breadcrumbs | ✅ |
 | **UIPage** | UIPage component - Page container with padding and max-width | ✅ |
 | **UIPageHeader** | UIPageHeader component - Standard page header | ❌ |
@@ -255,7 +257,7 @@ Content display components
 | **UIDiffViewer** | UIDiffViewer | ❌ |
 | **UIJsonViewer** | UIJsonViewer component - JSON content viewer | ✅ |
 | **UIMarkdownEditor** | UIMarkdownEditor | ✅ |
-| **UIMarkdownViewer** | @demoArgs {"content":"# Architecture note\n\nThe **gateway** validates access tokens before routing requests.\n\n- REST API\n- MCP API"} | ❌ |
+| **UIMarkdownViewer** | @demoArgs {"content":"# Architecture note\n\nThe **gateway** validates access tokens before routing requests.\n\n- REST API\n- MCP API"} | ✅ |
 
 <!-- AUTO-GENERATED:END -->
 

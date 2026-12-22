@@ -53,10 +53,13 @@ function DevToolsPanelInner() {
     window.addEventListener('mouseup', onUp);
   }, [height]);
 
-  // ── Keyboard shortcut: Ctrl+Shift+D ────────────────────────────────────
+  // ── Keyboard shortcut: Ctrl+Shift+D (layout-independent via event.code) ────
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && e.key === 'D') {
+      if (e.defaultPrevented) {
+        return;
+      }
+      if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') {
         e.preventDefault();
         setOpen((v) => !v);
       }

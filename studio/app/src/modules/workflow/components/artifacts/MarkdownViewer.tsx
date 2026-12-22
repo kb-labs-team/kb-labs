@@ -10,8 +10,8 @@ interface Props {
 // ── Styles ───────────────────────────────────────────────────────────────────
 
 const S = {
-  pre:     'background:#f6f8fa;border:1px solid #d0d7de;border-radius:6px;padding:12px;overflow:auto;font-size:12px;line-height:1.5;font-family:monospace;margin:8px 0',
-  code:    'background:#f0f0f0;border-radius:3px;padding:1px 4px;font-size:0.9em;font-family:monospace',
+  pre:     'background:var(--bg-secondary);border:1px solid var(--border-primary);border-radius:6px;padding:12px;overflow:auto;font-size:12px;line-height:1.5;font-family:var(--font-mono);margin:8px 0',
+  code:    'background:var(--bg-tertiary);border-radius:3px;padding:1px 4px;font-size:0.9em;font-family:var(--font-mono)',
   link:    'color:var(--link)',
   h1:      'margin:0 0 12px;font-size:17px;font-weight:700;scroll-margin-top:64px',
   h2:      'margin:16px 0 8px;font-size:15px;font-weight:700;scroll-margin-top:64px',

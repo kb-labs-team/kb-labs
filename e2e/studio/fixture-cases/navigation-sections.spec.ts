@@ -159,8 +159,8 @@ test('Apps groups plugins into built-in sections with collapsible groups and cus
   await expect(panel.getByText('Favorites', { exact: true })).toBeVisible()
 
   await panel.getByRole('button', { name: 'Hidden apps (1)' }).click()
-  await page.getByRole('button', { name: 'Reset Navigation' }).click()
-  await page.locator('.ant-popconfirm:visible').getByRole('button', { name: 'OK' }).click()
+  await page.getByRole('button', { name: 'Reset navigation' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Reset' }).click()
   await rail.getByRole('menuitem', { name: 'Apps', exact: true }).click()
   await expect(panel.getByRole('menuitem', { name: 'GitHub', exact: true })).toBeVisible()
   await expect(panel.getByText('Other', { exact: true })).toBeVisible()

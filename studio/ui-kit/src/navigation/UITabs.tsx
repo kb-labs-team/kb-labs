@@ -133,18 +133,20 @@ function UITabsInner({
     : undefined;
 
   return (
-    <AntTabs
-      items={tabItems}
-      activeKey={activeKey}
-      defaultActiveKey={syncUrl ? undefined : defaultActiveKey}
-      tabPosition={tabPosition}
-      type={tabType}
-      size={toAntSize(size)}
-      onChange={handleChange}
-      onEdit={handleEdit}
-      className={className}
-      style={style}
-    />
+    <div style={{ minWidth: 0, maxWidth: '100%' }}>
+      <AntTabs
+        items={tabItems}
+        activeKey={activeKey}
+        defaultActiveKey={syncUrl ? undefined : defaultActiveKey}
+        tabPosition={tabPosition}
+        type={tabType}
+        size={toAntSize(size)}
+        onChange={handleChange}
+        onEdit={handleEdit}
+        className={className}
+        style={style}
+      />
+    </div>
   );
 }
 

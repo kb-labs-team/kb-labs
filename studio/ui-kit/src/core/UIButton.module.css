@@ -65,30 +65,38 @@
 }
 
 /*
- * All buttons — base transition and press feedback
+ * All buttons — hybrid transition and tactile press feedback
  */
 .uiButton {
-  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+  transition:
+    color var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    background-color var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    border-color var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    box-shadow var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--motion-instant, 80ms) var(--ease-spring, cubic-bezier(0.22, 1.12, 0.36, 1));
+}
+
+.uiButton:active:not(:disabled):not(:global(.ant-btn-disabled)) {
+  transform: scale(0.98);
+}
+
+.uiButton:global(.ant-btn-icon-only):active:not(:disabled):not(:global(.ant-btn-disabled)) {
+  transform: scale(0.95);
 }
 
 /*
- * Default / dashed — dim on press
- */
-.uiButton:global(.ant-btn-default):active:not(:disabled):not(:global(.ant-btn-disabled)),
-.uiButton:global(.ant-btn-dashed):active:not(:disabled):not(:global(.ant-btn-disabled)) {
-  opacity: 0.75;
-}
-
-/*
- * Text / link — background flash on press for clear tactile signal
+ * Text / link — theme-aware surface feedback on press
  */
 .uiButton:global(.ant-btn-text):active:not(:disabled):not(:global(.ant-btn-disabled)),
 .uiButton:global(.ant-btn-link):active:not(:disabled):not(:global(.ant-btn-disabled)) {
-  background: rgba(0, 0, 0, 0.06) !important;
+  background: var(--bg-tertiary) !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .uiButton { transition: none; }
+  .uiButton {
+    transition: none;
+    transform: none !important;
+  }
 }
 
 /*

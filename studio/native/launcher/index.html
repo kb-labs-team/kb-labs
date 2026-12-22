@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>KB Labs Studio</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="header">
+        <div class="brand">
+          <div class="logo" aria-hidden="true">
+            <svg viewBox="0 0 64 64" width="28" height="28">
+              <rect x="4" y="4" width="56" height="56" rx="14" fill="#0B1320" />
+              <path d="M27 10h10v7l-1.6 2.3v8.4c0 2.2.9 4.4 2.4 6.1l6.4 9c2.8 3.9.1 9.2-4.7 9.2H24.5c-4.8 0-7.5-5.3-4.7-9.2l6.4-9c1.5-1.7 2.4-3.9 2.4-6.1v-8.4L27 17z" fill="#EAF3FF" />
+              <path d="M21.8 43.2c2.2-2.8 18.2-2.8 20.4 0l2 2.8c1.8 2.6-.1 6-3.2 6H23c-3.1 0-5-3.4-3.2-6z" fill="#3B82F6" />
+            </svg>
+          </div>
+          <div>
+            <h1>KB Labs Studio</h1>
+            <p class="subtitle">Connect to a local or remote Studio server</p>
+          </div>
+        </div>
+        <span class="platform-badge" id="platform-badge">Desktop</span>
+      </header>
+
+      <section class="panel" aria-label="Saved servers">
+        <div class="section-head">
+          <h2>Servers</h2>
+          <button type="button" class="btn btn-ghost" id="probe-all-btn">Check status</button>
+        </div>
+        <ul class="server-list" id="server-list" role="list"></ul>
+        <p class="empty-hint" id="empty-hint" hidden>No saved servers yet. Add a Studio URL below.</p>
+      </section>
+
+      <section class="panel" aria-label="Add server">
+        <h2>Add server</h2>
+        <form id="add-server-form" class="add-form" novalidate>
+          <label class="field">
+            <span>Name</span>
+            <input id="server-name" type="text" placeholder="Home Mac / VPS" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>Server URL</span>
+            <input
+              id="server-url"
+              type="url"
+              inputmode="url"
+              placeholder="https://studio.example.com"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              required
+            />
+          </label>
+          <p class="error-text" id="form-error" role="alert" hidden></p>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save &amp; Connect</button>
+          </div>
+        </form>
+      </section>
+
+      <footer class="footer">
+        <span id="shortcut-hint">Press Cmd+Shift+S anytime to switch servers.</span>
+      </footer>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>

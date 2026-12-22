@@ -91,7 +91,7 @@ export function LogInspectorDrawer({
 
   if (!log) {
     return (
-      <UIDrawer open={open} onClose={onClose} width={580} title="Log Inspector">
+      <UIDrawer open={open} onClose={onClose} width={580} height="88dvh" mobileBottomSheet title="Log Inspector">
         <UIEmptyState title="No log selected" description="Select a log entry to inspect its details." />
       </UIDrawer>
     );
@@ -235,6 +235,8 @@ export function LogInspectorDrawer({
       open={open}
       onClose={onClose}
       width={580}
+      height="88dvh"
+      mobileBottomSheet
       title={
         <div className={styles.headerMeta}>
           <UITag variant={log.level === 'error' || log.level === 'fatal' ? 'error' : log.level === 'warn' ? 'warning' : 'info'}>

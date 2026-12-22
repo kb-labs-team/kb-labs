@@ -56,6 +56,8 @@ export function PackageTimelineDrawer({ open, packageName, onClose }: PackageTim
       width={700}
       open={open}
       onClose={onClose}
+      mobileBottomSheet
+      height="88dvh"
     >
       {isLoading && (
         <UISkeleton active lines={5} />
@@ -67,8 +69,8 @@ export function PackageTimelineDrawer({ open, packageName, onClose }: PackageTim
 
       {!isLoading && data && (
         <div>
-          <UIRow gutter={16} style={{ marginBottom: token.marginLG }}>
-            <UICol span={8}>
+          <UIRow gutter={[12, 12]} style={{ marginBottom: token.marginLG }}>
+            <UICol xs={12} sm={8}>
               <UIStatistic
                 title="Current Streak"
                 value={data.currentStreak.count}
@@ -84,7 +86,7 @@ export function PackageTimelineDrawer({ open, packageName, onClose }: PackageTim
                 }}
               />
             </UICol>
-            <UICol span={8}>
+            <UICol xs={12} sm={8}>
               <UIStatistic
                 title="Flaky Score"
                 value={Math.round(data.flakyScore * 100)}
@@ -95,7 +97,7 @@ export function PackageTimelineDrawer({ open, packageName, onClose }: PackageTim
                 }}
               />
             </UICol>
-            <UICol span={8}>
+            <UICol xs={24} sm={8}>
               {data.firstFailure && (
                 <UIStatistic
                   title="First Failure"

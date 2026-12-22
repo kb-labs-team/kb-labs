@@ -22,10 +22,11 @@ class PanelBoundary extends React.Component<{
   override render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
-export function PluginContextPanel({ plugin, model, projectId }: {
+export function PluginContextPanel({ plugin, model, projectId, onAfterNavigate }: {
   plugin: StudioPluginEntryV2;
   model: PluginNavModel;
   projectId: string | null;
+  onAfterNavigate?: () => void;
 }) {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
@@ -51,7 +52,10 @@ export function PluginContextPanel({ plugin, model, projectId }: {
   const go = (id: string, query?: Readonly<Record<string, string>>) => {
     const destination = destinations.find(item => item.id === id);
     const url = destination && buildPanelDestinationUrl(destination, query);
-    if (url) { navigate(url); }
+    if (url) {
+      navigate(url);
+      onAfterNavigate?.();
+    }
   };
   const fallback = <div role="menu" aria-label={model.displayName}>
     {destinations.map(destination => <UIButton key={destination.id} variant="text" className={styles.panelLink} role="menuitem"

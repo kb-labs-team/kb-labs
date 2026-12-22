@@ -84,7 +84,9 @@ describe('AdminInvitesPage', () => {
     const email = await screen.findByRole('cell', { name: 'newuser@test.com' });
     const row = email.closest('tr')!;
     expect(within(row).getByRole('cell', { name: 'Member · active' })).toBeDefined();
-    expect(within(row).getByRole('cell', { name: new Date(INVITES[0]!.expiresAt).toLocaleDateString() })).toBeDefined();
+    const expiryTime = row.querySelector('time');
+    expect(expiryTime?.getAttribute('dateTime')).toBe(new Date(INVITES[0]!.expiresAt).toISOString());
+    expect(expiryTime?.textContent?.trim()).toBeTruthy();
     expect(within(row).getByRole('button', { name: 'Revoke' })).toBeDefined();
   });
 
@@ -142,6 +144,10 @@ describe('AdminInvitesPage', () => {
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /revoke/i }));
+    });
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }));
     });
 
     const revokeCalls = (mockF.mock.calls as Array<[unknown]>).filter(([u]) =>

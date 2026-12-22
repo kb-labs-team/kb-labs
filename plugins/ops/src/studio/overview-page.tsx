@@ -76,7 +76,7 @@ export default function OverviewPage() {
 
   if (isLoading) {
     return (
-      <UIPage width="full">
+      <UIPage>
         <UIPageHeader title="Ops Overview" />
         <UISkeleton active lines={6} />
       </UIPage>
@@ -85,7 +85,7 @@ export default function OverviewPage() {
 
   if (error || !data) {
     return (
-      <UIPage width="full">
+      <UIPage>
         <UIPageHeader title="Ops Overview" />
         <UIAlert
           variant="error"
@@ -156,7 +156,7 @@ export default function OverviewPage() {
   const filteredIncidents = incidentFilter === 'open' ? openIncidents : data.incidents;
 
   return (
-    <UIPage width="full">
+    <UIPage>
       <UIPageHeader
         title="Ops Overview"
         description={

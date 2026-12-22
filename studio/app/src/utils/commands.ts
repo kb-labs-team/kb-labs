@@ -6,9 +6,10 @@
 import { createElement, type ReactNode } from 'react';
 import {
   Activity, Boxes, CircleGauge, ClipboardList, FileJson, FileText, FlaskConical,
-  Folder, ListTree, Mail, PanelsTopLeft, Palette, Radio, RefreshCw, Shield,
+  Folder, Keyboard, ListTree, Mail, PanelsTopLeft, Palette, Radio, RefreshCw, Shield,
   Trash2, Users, ChartNoAxesCombined, Copy, Moon, Store, Sun,
 } from 'lucide-react';
+import { formatShortcut } from './hotkeys';
 import type { StudioRegistryV2 } from '@kb-labs/studio-federation';
 import type { getStudioAccess } from '@/auth/studio-access';
 import { OBSERVABILITY_PATHS } from '@/modules/observability/paths';
@@ -41,6 +42,7 @@ export interface CommandsConfig {
   invalidateCache: () => Promise<void>;
   canInvalidateCache?: boolean;
   copyRegistryUrl?: () => Promise<void> | void;
+  onOpenShortcuts?: () => void;
 }
 
 const icon = (component: typeof PanelsTopLeft) => createElement(component, { size: 16, 'aria-hidden': true });
@@ -50,13 +52,13 @@ export function getCommands(config: CommandsConfig): Command[] {
   const { access, resolvedTheme, toggleTheme, refreshRegistry, invalidateCache } = config;
   const commands: Command[] = [
     { id: 'nav-dashboard', title: 'Dashboard', description: 'Main overview', category: 'navigation',
-      path: '/', icon: icon(PanelsTopLeft), tags: ['home', 'main', 'overview'], priority: 100 },
+      path: '/', icon: icon(PanelsTopLeft), shortcut: formatShortcut('goDashboard'), tags: ['home', 'main', 'overview'], priority: 100 },
     { id: 'nav-activity', title: 'Activity', category: 'navigation', path: '/p/activity',
-      icon: icon(Activity), tags: ['tasks', 'events', 'notifications'], priority: 95 },
+      icon: icon(Activity), shortcut: formatShortcut('goActivity'), tags: ['tasks', 'events', 'notifications'], priority: 95 },
     { id: 'nav-projects', title: 'Projects', category: 'navigation', path: '/projects',
-      icon: icon(Folder), priority: 90 },
+      icon: icon(Folder), shortcut: formatShortcut('goProjects'), priority: 90 },
     { id: 'nav-marketplace', title: 'Marketplace', category: 'navigation', path: '/marketplace',
-      icon: icon(Store), tags: ['plugins', 'install', 'discover'], priority: 85 },
+      icon: icon(Store), shortcut: formatShortcut('goMarketplace'), tags: ['plugins', 'install', 'discover'], priority: 85 },
     { id: 'nav-administration', title: 'Administration', category: 'navigation', path: '/admin',
       icon: icon(Shield), description: 'Manage the platform installation', priority: 80 },
     { id: 'nav-platform-overview', title: 'Platform overview', category: 'navigation',
@@ -76,11 +78,11 @@ export function getCommands(config: CommandsConfig): Command[] {
     { id: 'nav-system-events', title: 'System Events', category: 'navigation',
       path: OBSERVABILITY_PATHS.EVENTS, icon: icon(ClipboardList), priority: 70 },
     { id: 'nav-logs', title: 'Logs', category: 'navigation', path: OBSERVABILITY_PATHS.LOGS,
-      icon: icon(FileText), tags: ['observability'], priority: 75 },
+      icon: icon(FileText), shortcut: formatShortcut('goLogs'), tags: ['observability'], priority: 75 },
     { id: 'nav-metrics', title: 'Metrics', category: 'navigation', path: OBSERVABILITY_PATHS.PROMETHEUS,
       icon: icon(ChartNoAxesCombined), tags: ['observability', 'monitoring'], priority: 75 },
     { id: 'nav-settings', title: 'Settings', category: 'navigation', path: '/settings',
-      icon: icon(Palette), tags: ['preferences', 'appearance', 'theme'], priority: 88 },
+      icon: icon(Palette), shortcut: formatShortcut('settings'), tags: ['preferences', 'appearance', 'theme'], priority: 88 },
     { id: 'nav-settings-navigation', title: 'Navigation settings', category: 'setting',
       path: '/settings/navigation', icon: icon(ListTree), priority: 60 },
     { id: 'setting-privacy', title: 'Data & Privacy', category: 'setting',
@@ -89,8 +91,13 @@ export function getCommands(config: CommandsConfig): Command[] {
       path: '/settings/experimental', icon: icon(FlaskConical), tags: ['features', 'flags', 'beta'], priority: 60 },
     { id: 'action-toggle-theme', title: `Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} theme`,
       description: 'Change the Studio appearance', category: 'action', path: '', action: toggleTheme,
+      shortcut: formatShortcut('toggleTheme'),
       icon: icon(resolvedTheme === 'dark' ? Sun : Moon),
       tags: ['theme', 'dark', 'light', 'appearance', 'toggle dark mode'], priority: 90 },
+    { id: 'action-shortcuts-help', title: 'Keyboard shortcuts',
+      description: 'View Studio shortcuts and layout rules', category: 'action', path: '',
+      action: config.onOpenShortcuts, shortcut: formatShortcut('shortcutsHelp'),
+      icon: icon(Keyboard), tags: ['hotkeys', 'keys', 'shortcuts', 'help'], priority: 78 },
     { id: 'action-refresh-registry', title: 'Refresh Registry', description: 'Fetch latest registry data',
       category: 'action', path: '', action: refreshRegistry, icon: icon(RefreshCw),
       tags: ['refresh', 'reload', 'update'], priority: 85 },
@@ -109,6 +116,7 @@ export function getCommands(config: CommandsConfig): Command[] {
       case 'nav-invites': return access.canViewInvites;
       case 'action-invalidate-cache': return Boolean(config.canInvalidateCache);
       case 'action-copy-registry-url': return Boolean(config.copyRegistryUrl);
+      case 'action-shortcuts-help': return Boolean(config.onOpenShortcuts);
       case 'nav-platform-overview':
       case 'nav-platform-adapters':
       case 'nav-platform-configuration':

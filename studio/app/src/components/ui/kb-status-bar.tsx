@@ -1,13 +1,5 @@
 import * as React from 'react';
-import { Space, Tooltip, Badge } from 'antd';
-import {
-  ApiOutlined,
-  CloudOutlined,
-  UserOutlined,
-  SettingOutlined,
-  QuestionCircleOutlined,
-  ThunderboltOutlined,
-} from '@ant-design/icons';
+import { UIBadge, UIIcon, UISpace, UITooltip } from '@kb-labs/studio-ui-kit';
 import styles from './kb-status-bar.module.css';
 
 export interface StatusBarItemProps {
@@ -32,14 +24,14 @@ export function StatusBarItem({
       onClick={onClick}
       className={`${styles.item} ${clickable ? styles.clickable : ''}`}
     >
-      {status && <Badge status={status} />}
+      {status && <UIBadge status={status} />}
       {icon && <span className={styles.itemIcon}>{icon}</span>}
       <span>{label}</span>
     </div>
   );
 
   if (tooltip) {
-    return <Tooltip title={tooltip}>{content}</Tooltip>;
+    return <UITooltip title={tooltip}>{content}</UITooltip>;
   }
 
   return content;
@@ -59,10 +51,10 @@ export function KBStatusBar({ leftItems, rightItems, children }: KBStatusBarProp
       ) : (
         <>
           <div className={styles.side}>
-            <Space size={0}>{leftItems}</Space>
+            <UISpace size={0}>{leftItems}</UISpace>
           </div>
           <div className={styles.side}>
-            <Space size={0}>{rightItems}</Space>
+            <UISpace size={0}>{rightItems}</UISpace>
           </div>
         </>
       )}
@@ -73,7 +65,7 @@ export function KBStatusBar({ leftItems, rightItems, children }: KBStatusBarProp
 export const StatusBarPresets = {
   ApiConnection: ({ connected, onClick }: { connected: boolean; onClick?: () => void }) => (
     <StatusBarItem
-      icon={<ApiOutlined />}
+      icon={<UIIcon name="plug" size="xs" />}
       label={connected ? 'Connected' : 'Disconnected'}
       status={connected ? 'success' : 'error'}
       tooltip={connected ? 'API connection active' : 'API connection lost'}
@@ -84,7 +76,7 @@ export const StatusBarPresets = {
 
   CloudStatus: ({ synced, onClick }: { synced: boolean; onClick?: () => void }) => (
     <StatusBarItem
-      icon={<CloudOutlined />}
+      icon={<UIIcon name="cloud" size="xs" />}
       label={synced ? 'Synced' : 'Syncing...'}
       status={synced ? 'success' : 'processing'}
       tooltip={synced ? 'All changes synced' : 'Syncing changes...'}
@@ -95,7 +87,7 @@ export const StatusBarPresets = {
 
   User: ({ email, onClick }: { email: string; onClick?: () => void }) => (
     <StatusBarItem
-      icon={<UserOutlined />}
+      icon={<UIIcon name="user" size="xs" />}
       label={email}
       tooltip="Current user"
       onClick={onClick}
@@ -114,7 +106,7 @@ export const StatusBarPresets = {
 
   Settings: ({ onClick }: { onClick: () => void }) => (
     <StatusBarItem
-      icon={<SettingOutlined />}
+      icon={<UIIcon name="settings" size="xs" />}
       label="Settings"
       tooltip="Open settings"
       onClick={onClick}
@@ -124,7 +116,7 @@ export const StatusBarPresets = {
 
   Help: ({ onClick }: { onClick: () => void }) => (
     <StatusBarItem
-      icon={<QuestionCircleOutlined />}
+      icon={<UIIcon name="help-circle" size="xs" />}
       label="Help"
       tooltip="Get help"
       onClick={onClick}
@@ -134,7 +126,7 @@ export const StatusBarPresets = {
 
   BackgroundJobs: ({ count, onClick }: { count: number; onClick?: () => void }) => (
     <StatusBarItem
-      icon={<ThunderboltOutlined />}
+      icon={<UIIcon name="zap" size="xs" />}
       label={count === 1 ? '1 job running' : `${count} jobs running`}
       status="processing"
       tooltip="View background jobs"

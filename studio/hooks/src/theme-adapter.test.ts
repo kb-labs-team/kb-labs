@@ -24,7 +24,7 @@ it('keeps static panels flat and formats metric values consistently', () => {
 it('uses a shared compact scale across navigation, fields, and overlays', () => {
   expect(getAntDesignTokens()).toMatchObject({
     borderRadius: 6, borderRadiusLG: 8, controlHeight: 32, controlHeightLG: 36,
-    fontSizeHeading3: 20, motionDurationFast: '0.12s', motionDurationMid: '0.18s',
+    fontSizeHeading3: 20, motionDurationFast: '0.14s', motionDurationMid: '0.2s', motionDurationSlow: '0.28s',
   });
   expect(getAntDesignComponents()?.Menu).toMatchObject({
     itemHeight: 32, itemSelectedBg: 'var(--bg-tertiary)', itemSelectedColor: 'var(--text-primary)',

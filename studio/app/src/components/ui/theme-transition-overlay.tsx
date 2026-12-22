@@ -31,7 +31,7 @@ export function ThemeTransitionOverlay({ show, theme }: ThemeTransitionOverlayPr
         justifyContent: 'center',
         zIndex: 9999,
         transform: show ? 'translateY(0)' : 'translateY(-100%)',
-        transition: 'transform 300ms cubic-bezier(0.4, 0, 0.2, 1), background-color 150ms ease-in-out, color 150ms ease-in-out',
+        transition: 'transform var(--motion-slow) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard)',
         pointerEvents: show ? 'auto' : 'none',
       }}
     >
@@ -42,7 +42,7 @@ export function ThemeTransitionOverlay({ show, theme }: ThemeTransitionOverlayPr
           alignItems: 'center',
           gap: 16,
           opacity: show ? 1 : 0,
-          transition: 'opacity 200ms ease-in-out',
+          transition: 'opacity var(--motion-normal) var(--ease-standard)',
           transitionDelay: show ? '100ms' : '0ms',
         }}
       >
@@ -51,7 +51,7 @@ export function ThemeTransitionOverlay({ show, theme }: ThemeTransitionOverlayPr
           strokeWidth={1.5}
           style={{
             color: 'var(--text-primary)',
-            transition: 'color 150ms ease-in-out',
+            transition: 'color var(--motion-fast) var(--ease-standard)',
           }}
         />
         <div
@@ -59,7 +59,7 @@ export function ThemeTransitionOverlay({ show, theme }: ThemeTransitionOverlayPr
             fontSize: '18px',
             fontWeight: 500,
             color: 'var(--text-primary)',
-            transition: 'color 150ms ease-in-out',
+            transition: 'color var(--motion-fast) var(--ease-standard)',
           }}
         >
           Switching to {label}...

@@ -12,7 +12,7 @@ const packageIcons = {
   ApiOutlined: Cable,
 } as const;
 
-export function MarketplacePanel() {
+export function MarketplacePanel({ onAfterNavigate }: { onAfterNavigate?: () => void } = {}) {
   const { pathname, search } = useLocation();
   const recent = useRecentMarketplacePackages();
   const [recentOpen, setRecentOpen] = useState(true);
@@ -32,10 +32,10 @@ export function MarketplacePanel() {
   }
 
   return <nav className={styles.panel} aria-label="Marketplace navigation">
-    <Link className={styles.link} to={listPath('installed')} aria-current={tab === 'installed' ? 'page' : undefined}>
+    <Link className={styles.link} to={listPath('installed')} aria-current={onList && tab === 'installed' ? 'page' : undefined} onClick={onAfterNavigate}>
       <PackageCheck aria-hidden size={15} strokeWidth={1.6} /><span>Installed</span>
     </Link>
-    <Link className={styles.link} to={listPath('discover')} aria-current={tab === 'discover' ? 'page' : undefined}>
+    <Link className={styles.link} to={listPath('discover')} aria-current={onList && tab === 'discover' ? 'page' : undefined} onClick={onAfterNavigate}>
       <Compass aria-hidden size={15} strokeWidth={1.6} /><span>Discover</span>
     </Link>
     {recent.length > 0 && <section className={styles.group}>
@@ -48,6 +48,7 @@ export function MarketplacePanel() {
         const Icon = item.icon && Object.prototype.hasOwnProperty.call(packageIcons, item.icon)
           ? packageIcons[item.icon as keyof typeof packageIcons] : Package;
         return <Link key={item.identity} className={styles.link} to={item.path} title={item.name}
+          onClick={onAfterNavigate}
           aria-current={pathname === path || pathname.startsWith(path + '/') ? 'page' : undefined}>
           <Icon aria-hidden size={15} strokeWidth={1.6} /><span>{item.name}</span>
         </Link>;

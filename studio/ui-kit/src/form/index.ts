@@ -17,3 +17,4 @@ export * from './UIChoiceGroup';
 export * from './UIUpload';
 export * from './UIDropzone';
 export * from './UISlider';
+export * from './UIField';

@@ -4,6 +4,7 @@ import {
   UIInputSearch,
   UISkeleton,
   UIEmptyState,
+  UIErrorState,
   UIRow,
   UICol,
   UIPage,
@@ -13,7 +14,6 @@ import {
 import { useDataSources } from '@/providers/data-sources-provider';
 import type { PluginManifestEntry } from '@kb-labs/studio-data-client';
 import { MarketplaceCard } from '../components/marketplace-card';
-import { EmptyState } from '@/components/empty-state';
 
 type SurfaceFilter = 'all' | 'cli' | 'studio' | 'rest';
 
@@ -76,7 +76,7 @@ export function AvailablePluginsPage() {
 
   if (loading) {
     return (
-      <UIPage width="full">
+      <UIPage>
         <UISkeleton active avatar lines={6} />
       </UIPage>
     );
@@ -84,20 +84,22 @@ export function AvailablePluginsPage() {
 
   if (loadFailed) {
     return (
-      <UIPage width="full">
+      <UIPage>
         <UIPageHeader title="Marketplace" description="Plugin catalog status" />
-        <EmptyState
-          kind="unavailable"
+        <UIErrorState
+          layout="panel"
           title="Marketplace unavailable"
           description="The plugin catalog could not be loaded. Try again when the Gateway is available."
-          action={{ label: 'Retry', onClick: loadPlugins }}
+          onRetry={loadPlugins}
+          showRetry
+          retryText="Retry"
         />
       </UIPage>
     );
   }
 
   return (
-    <UIPage width="full">
+    <UIPage>
       <UIPageHeader
         title="Marketplace"
         description={`${counts.all} plugin${counts.all !== 1 ? 's' : ''} in this Gateway's runtime registry`}

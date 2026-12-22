@@ -19,6 +19,59 @@ export interface UIComponentManifest {
 }
 export const uiKitCatalog: UIComponentManifest[] = [
   {
+    "name": "UIActionOverflow",
+    "category": "composite",
+    "description": "UIActionOverflow component - Responsive action bar",
+    "source": "composite/UIActionOverflow.tsx",
+    "props": [
+      {
+        "name": "primary",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Primary action kept visible on all viewports",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "items",
+        "type": "readonly UIActionOverflowItem[]",
+        "required": true,
+        "description": "Secondary actions shown inline on desktop or inside a menu below collapseBelow",
+        "kind": "json",
+        "options": []
+      },
+      {
+        "name": "collapseBelow",
+        "type": "\"sm\" | \"md\" | undefined",
+        "required": false,
+        "description": "Breakpoint below which secondary actions collapse into a dropdown",
+        "kind": "enum",
+        "options": [
+          "sm",
+          "md"
+        ]
+      },
+      {
+        "name": "menuLabel",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Accessible label for the overflow trigger button",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "className",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Optional className",
+        "kind": "string",
+        "options": []
+      }
+    ],
+    "examples": [],
+    "args": {}
+  },
+  {
     "name": "UIAuthShell",
     "category": "composite",
     "description": "UIAuthShell component - Standalone centered surface for auth, onboarding, and status screens.",
@@ -190,6 +243,88 @@ export const uiKitCatalog: UIComponentManifest[] = [
     }
   },
   {
+    "name": "UIFilterBar",
+    "category": "composite",
+    "description": "UIFilterBar component - Responsive filter toolbar",
+    "source": "composite/UIFilterBar.tsx",
+    "props": [
+      {
+        "name": "search",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Primary search input",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "primary",
+        "type": "ReactNode",
+        "required": false,
+        "description": "High-frequency filters kept visible on all viewports",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "secondary",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Secondary filters moved into a bottom sheet on mobile",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "meta",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Optional inline summary/count shown before actions (e.g. tabular-nums result count)",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "actions",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Right-aligned toolbar actions",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "activeFilterCount",
+        "type": "number | undefined",
+        "required": false,
+        "description": "Active count shown on the mobile Filters button",
+        "kind": "number",
+        "options": []
+      },
+      {
+        "name": "drawerTitle",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Title for the mobile filters sheet",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "onReset",
+        "type": "(() => void) | undefined",
+        "required": false,
+        "description": "Optional reset handler rendered inside the mobile filters sheet",
+        "kind": "callback",
+        "options": []
+      },
+      {
+        "name": "className",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Optional className",
+        "kind": "string",
+        "options": []
+      }
+    ],
+    "examples": [],
+    "args": {}
+  },
+  {
     "name": "UIHeader",
     "category": "composite",
     "description": "UIHeader component - Page header with title, subtitle, and breadcrumbs",
@@ -274,6 +409,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "kind": "enum",
         "options": [
           "default",
+          "narrow",
           "wide",
           "full"
         ]
@@ -341,7 +477,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "icon",
         "type": "ReactNode",
         "required": false,
-        "description": "Icon displayed left of title",
+        "description": "",
         "kind": "node",
         "options": []
       },
@@ -386,9 +522,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "options": []
       }
     ],
-    "examples": [
-      "<UIPageHeader\n  title=\"Release Manager\"\n  description=\"Manage deployments and releases\"\n  breadcrumbs={[{ title: 'Plugins' }, { title: 'Release Manager' }]}\n  actions={<UIButton variant=\"primary\">Deploy</UIButton>}\n  onBack={() => navigate(-1)}\n/>\n\n<UIPageHeader\n  title=\"Settings\"\n  tabs={<UITabs items={tabItems} />}\n/>"
-    ],
+    "examples": [],
     "args": {
       "title": "Gateway settings",
       "description": "Configure authentication and access"
@@ -421,6 +555,84 @@ export const uiKitCatalog: UIComponentManifest[] = [
     "args": {
       "gap": 24,
       "children": "Section content"
+    }
+  },
+  {
+    "name": "UICodeBlock",
+    "category": "content",
+    "description": "UICodeBlock",
+    "source": "content/UICodeBlock.tsx",
+    "props": [
+      {
+        "name": "code",
+        "type": "string",
+        "required": true,
+        "description": "",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "title",
+        "type": "string | undefined",
+        "required": false,
+        "description": "",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "language",
+        "type": "string | undefined",
+        "required": false,
+        "description": "",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "wrappable",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "defaultWrap",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "copyable",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "maxHeight",
+        "type": "string | number | undefined",
+        "required": false,
+        "description": "",
+        "kind": "number",
+        "options": []
+      },
+      {
+        "name": "className",
+        "type": "string | undefined",
+        "required": false,
+        "description": "",
+        "kind": "string",
+        "options": []
+      }
+    ],
+    "examples": [],
+    "args": {
+      "title": "Install",
+      "language": "bash",
+      "code": "pnpm kb plugins add @kb-labs/github"
     }
   },
   {
@@ -654,6 +866,14 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "required": false,
         "description": "",
         "kind": "json",
+        "options": []
+      },
+      {
+        "name": "allowExternalImages",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Allow rendering external http(s) images inline (disabled by default to prevent zero-click exfiltration).",
+        "kind": "boolean",
         "options": []
       }
     ],
@@ -987,11 +1207,14 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "options": [
           "primary",
           "secondary",
+          "tertiary",
+          "inverse",
           "success",
           "warning",
           "error",
           "info",
-          "inherit"
+          "inherit",
+          "accent"
         ]
       },
       {
@@ -1043,6 +1266,67 @@ export const uiKitCatalog: UIComponentManifest[] = [
       "size": "xl",
       "color": "primary"
     }
+  },
+  {
+    "name": "UIKbd",
+    "category": "core",
+    "description": "UIKbd",
+    "source": "core/UIKbd.tsx",
+    "props": [
+      {
+        "name": "keys",
+        "type": "string | string[] | undefined",
+        "required": false,
+        "description": "Key combo string (e.g. \"mod+K\", \"G D\") or array of keys (e.g. [\"mod\", \"shift\", \"P\"]).",
+        "kind": "json",
+        "options": []
+      },
+      {
+        "name": "children",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Custom key content when not using `keys`.",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "size",
+        "type": "\"sm\" | \"md\" | undefined",
+        "required": false,
+        "description": "",
+        "kind": "enum",
+        "options": [
+          "sm",
+          "md"
+        ]
+      },
+      {
+        "name": "isMac",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Override platform detection for deterministic rendering/tests.",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "className",
+        "type": "string | undefined",
+        "required": false,
+        "description": "",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "style",
+        "type": "CSSProperties | undefined",
+        "required": false,
+        "description": "",
+        "kind": "json",
+        "options": []
+      }
+    ],
+    "examples": [],
+    "args": {}
   },
   {
     "name": "UIShimmerText",
@@ -2107,6 +2391,80 @@ export const uiKitCatalog: UIComponentManifest[] = [
     "examples": [
       "<UIDropzone onFiles={files => attach(files)} accept=\"text/plain\" multiple>\n  {({ openFilePicker }) => <UIButton onClick={openFilePicker}>Attach</UIButton>}\n</UIDropzone>"
     ],
+    "args": {}
+  },
+  {
+    "name": "UIField",
+    "category": "form",
+    "description": "Standardized form field wrapper: label + control + quiet hint + semantic error.",
+    "source": "form/UIField.tsx",
+    "props": [
+      {
+        "name": "label",
+        "type": "ReactNode",
+        "required": true,
+        "description": "",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "htmlFor",
+        "type": "string | undefined",
+        "required": false,
+        "description": "",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "required",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "hint",
+        "type": "ReactNode",
+        "required": false,
+        "description": "",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "error",
+        "type": "ReactNode",
+        "required": false,
+        "description": "",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "children",
+        "type": "ReactNode",
+        "required": true,
+        "description": "",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "className",
+        "type": "string | undefined",
+        "required": false,
+        "description": "",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "style",
+        "type": "CSSProperties | undefined",
+        "required": false,
+        "description": "",
+        "kind": "json",
+        "options": []
+      }
+    ],
+    "examples": [],
     "args": {}
   },
   {
@@ -3434,11 +3792,136 @@ export const uiKitCatalog: UIComponentManifest[] = [
     "args": {}
   },
   {
+    "name": "UIConfirmModal",
+    "category": "overlay",
+    "description": "Standardized confirmation dialog for destructive or irreversible actions.",
+    "source": "overlay/UIConfirmModal.tsx",
+    "props": [
+      {
+        "name": "open",
+        "type": "boolean",
+        "required": true,
+        "description": "",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "title",
+        "type": "string",
+        "required": true,
+        "description": "",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "description",
+        "type": "ReactNode",
+        "required": false,
+        "description": "",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "confirmLabel",
+        "type": "string | undefined",
+        "required": false,
+        "description": "",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "cancelLabel",
+        "type": "string | undefined",
+        "required": false,
+        "description": "",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "danger",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "loading",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "disabled",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "onConfirm",
+        "type": "() => void | Promise<void>",
+        "required": true,
+        "description": "",
+        "kind": "callback",
+        "options": []
+      },
+      {
+        "name": "onCancel",
+        "type": "() => void",
+        "required": true,
+        "description": "",
+        "kind": "callback",
+        "options": []
+      }
+    ],
+    "examples": [],
+    "args": {}
+  },
+  {
     "name": "UIDrawer",
     "category": "overlay",
     "description": "UIDrawer component - Side panel overlay",
     "source": "overlay/UIDrawer.tsx",
     "props": [
+      {
+        "name": "mobileBottomSheet",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Switch placement to a bottom sheet below 768px",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "snapPoints",
+        "type": "readonly [number, number] | undefined",
+        "required": false,
+        "description": "Optional [halfRatio, fullRatio] viewport height detents on mobile bottom sheets, e.g. [0.62, 0.92]",
+        "kind": "number",
+        "options": []
+      },
+      {
+        "name": "defaultSnap",
+        "type": "\"full\" | \"half\" | undefined",
+        "required": false,
+        "description": "Initial detent when snapPoints is set (default: 'half')",
+        "kind": "enum",
+        "options": [
+          "full",
+          "half"
+        ]
+      },
+      {
+        "name": "draggable",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Enable interactive drag-to-dismiss / detent gestures on mobile (default: true)",
+        "kind": "boolean",
+        "options": []
+      },
       {
         "name": "children",
         "type": "ReactNode",
@@ -3826,6 +4309,22 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "required": false,
         "description": "Show/hide controlled",
         "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "mouseEnterDelay",
+        "type": "number | undefined",
+        "required": false,
+        "description": "Delay before showing tooltip on hover (seconds). Default: 0.3",
+        "kind": "number",
+        "options": []
+      },
+      {
+        "name": "mouseLeaveDelay",
+        "type": "number | undefined",
+        "required": false,
+        "description": "Delay before hiding tooltip after leave (seconds). Default: 0.08",
+        "kind": "number",
         "options": []
       },
       {
@@ -4409,7 +4908,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
   {
     "name": "UIText",
     "category": "primitives",
-    "description": "Text component - Typography primitive with design tokens",
+    "description": "Text component - Typography primitive with design tokens and spacing rhythm",
     "source": "primitives/UIText.tsx",
     "props": [
       {
@@ -4421,10 +4920,29 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "options": []
       },
       {
+        "name": "variant",
+        "type": "UITextVariant | undefined",
+        "required": false,
+        "description": "Semantic typography preset enforcing Studio hierarchy, tracking & leading",
+        "kind": "enum",
+        "options": [
+          "body",
+          "caption",
+          "code",
+          "label",
+          "page-title",
+          "section-title",
+          "card-title",
+          "body-sm",
+          "overline",
+          "metric"
+        ]
+      },
+      {
         "name": "size",
         "type": "UITextSize | undefined",
         "required": false,
-        "description": "Typography size from design tokens",
+        "description": "Typography size from design tokens (overrides variant size when specified)",
         "kind": "enum",
         "options": [
           "base",
@@ -4440,7 +4958,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "weight",
         "type": "UITextWeight | undefined",
         "required": false,
-        "description": "Font weight from design tokens",
+        "description": "Font weight from design tokens (overrides variant weight when specified)",
         "kind": "enum",
         "options": [
           "normal",
@@ -4453,11 +4971,13 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "color",
         "type": "UITextColor | undefined",
         "required": false,
-        "description": "Semantic color using Ant Design tokens",
+        "description": "Semantic color using design/Ant Design tokens (overrides variant default color)",
         "kind": "enum",
         "options": [
           "primary",
           "secondary",
+          "tertiary",
+          "inverse",
           "success",
           "warning",
           "error",
@@ -4465,14 +4985,55 @@ export const uiKitCatalog: UIComponentManifest[] = [
         ]
       },
       {
+        "name": "tabular",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Align numeric digits for metrics, durations, counts, and table columns",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "mono",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Use monospace font family for paths, IDs, SHAs, and commands",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "truncate",
+        "type": "number | boolean | undefined",
+        "required": false,
+        "description": "Truncate to 1 line (true) or clamp to N lines",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "mb",
+        "type": "UITextMargin | undefined",
+        "required": false,
+        "description": "Bottom spacing step from token scale (0=0, 1=4px, 2=8px, 3=12px, 4=16px, 5=20px, 6=24px)",
+        "kind": "enum",
+        "options": [
+          "0",
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6"
+        ]
+      },
+      {
         "name": "as",
-        "type": "\"div\" | \"span\" | \"label\" | \"p\" | \"pre\" | undefined",
+        "type": "\"div\" | \"span\" | \"code\" | \"label\" | \"p\" | \"pre\" | undefined",
         "required": false,
         "description": "HTML element to render",
         "kind": "enum",
         "options": [
           "div",
           "span",
+          "code",
           "label",
           "p",
           "pre"
@@ -4496,11 +5057,10 @@ export const uiKitCatalog: UIComponentManifest[] = [
       }
     ],
     "examples": [
-      "<UIText size=\"sm\" color=\"secondary\">Label text</UIText>\n<UIText size=\"2xl\" weight=\"bold\">Heading</UIText>"
+      "<UIText variant=\"overline\" mb={2}>Delivery</UIText>\n<UIText variant=\"metric\" tabular>142 ms</UIText>\n<UIText variant=\"body-sm\" color=\"secondary\" truncate>Long description…</UIText>\n<UIText size=\"sm\" color=\"secondary\">Label text</UIText>"
     ],
     "args": {
-      "size": "sm",
-      "weight": "medium",
+      "variant": "body-sm",
       "color": "secondary",
       "children": "Last updated 2 minutes ago"
     }

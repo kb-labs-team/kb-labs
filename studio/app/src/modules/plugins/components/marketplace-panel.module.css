@@ -61,13 +61,3 @@
 .link[aria-current="page"] svg {
   color: inherit;
 }
-
-.group .link[aria-current="page"] {
-  background: transparent;
-  color: var(--link);
-  font-weight: 500;
-}
-
-.group .link[aria-current="page"]:hover {
-  background: var(--bg-hover);
-}
