@@ -250,9 +250,19 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.equal(standards.name, 'Quality / Workspace standards');
   assert.deepEqual(standards.needs, ['preflight', 'build-tools']);
   assert.equal(standards.if, "needs.preflight.outputs.docs_only != 'true'");
+  const standardsCacheRootIndex = standards.steps.findIndex(step => step.id === 'standards-cache-root');
+  const standardsCacheIndex = standards.steps.findIndex(step => step.name === 'Cache standards prerequisite build outputs (GitHub cache)');
   const standardsPrereqIndex = standards.steps.findIndex(step => step.name === 'Build standards check prerequisites');
   const standardsRunIndex = standards.steps.findIndex(step => step.name === 'Run fast workspace standards checks');
-  assert.ok(standardsPrereqIndex >= 0 && standardsPrereqIndex < standardsRunIndex, 'prerequisite build runs before workspace standards checks');
+  assert.ok(standardsCacheRootIndex >= 0 && standardsCacheRootIndex < standardsCacheIndex, 'standards cache root resolves before actions/cache');
+  assert.ok(standardsCacheIndex < standardsPrereqIndex && standardsPrereqIndex < standardsRunIndex, 'GitHub cache restores before prerequisite build and workspace standards checks');
+  const standardsCacheStep = standards.steps[standardsCacheIndex];
+  assert.equal(standardsCacheStep.uses, 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+  assert.match(standardsCacheStep.with.path, /steps\.standards-cache-root\.outputs\.path \}\}\/objects/);
+  assert.match(standardsCacheStep.with.path, /steps\.standards-cache-root\.outputs\.path \}\}\/tasks/);
+  assert.match(standardsCacheStep.with.key, /hashFiles\('pnpm-lock\.yaml', 'devkit\.yaml', 'core\/platform\/\*\*'/);
+  assert.ok(standardsCacheStep.with['restore-keys'], 'standards GitHub cache defines a restore-keys prefix');
+  assert.doesNotMatch(JSON.stringify(standards), /KB_DEVKIT_REMOTE_CACHE_/, 'workspace-standards must never call Yandex Cloud remote cache');
   assert.equal(
     standards.steps[standardsPrereqIndex].run,
     './tools/kb-devkit/kb-devkit run build --packages @kb-labs/core-platform,@kb-labs/core-discovery,@kb-labs/core-workspace,@kb-labs/core-project-registry,@kb-labs/core-runtime,@kb-labs/plugin-contracts,@kb-labs/studio-plugin-tools,@kb-labs/shared-http,@kb-labs/adapters-fs,@kb-labs/workflow-contracts,@kb-labs/studio-data-client,@kb-labs/studio-federation',
@@ -288,7 +298,10 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   const qaJob = ciPr.jobs['qa-case-validation'];
   assert.deepEqual(qaJob.needs, ['e2e-test-plan'], 'case validation uses only the full diff plan');
   assert.match(qaJob.if, /qa_cases_changed == 'true'/);
-  assert.match(qaJob.steps.find(step => step.name === 'Validate QA cases and test claims').run, /qa-case-validation\.mjs/);
+  const qaStep = qaJob.steps.find(step => step.name === 'Validate QA cases and test claims');
+  assert.match(qaStep.run, /qa-case-validation\.mjs/);
+  assert.match(qaStep.run, /set -euo pipefail/, 'qa-case-validation must not swallow exit code through tee');
+  assert.match(ciPr.jobs['affected-check-zone-plan'].steps.find(step => step.id === 'plan').run, /set -euo pipefail/, 'affected-check-zone-plan must not swallow exit code through tee');
   assert.ok(!qaJob.steps.some(step => step.uses?.startsWith('pnpm/action-setup@') || step.run?.includes('pnpm install') || step.run?.includes('kb-devkit run build')),
     'the lightweight validator must not install pnpm or build adapters/CLI');
   const sourceRunner = readFileSync(join(root, 'scripts/ci/qa-case-validation.mjs'), 'utf8');
@@ -415,8 +428,9 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
   const master = workflow('ci.yml');
   const nightly = workflow('nightly-user-journey.yml');
 
+  const fullJobCondition = "github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))";
   for (const id of ['release-build-preflight', 'helm-chart-static', 'launcher-v2-contracts', 'build-tools', 'build', 'checks', 'devkit-checks', 'coverage', 'launcher-e2e']) {
-    assert.equal(master.jobs[id].if, "github.event_name == 'workflow_dispatch' || inputs.run-full == true", `${id} must remain available to manual full CI and explicit nightly calls`);
+    assert.equal(master.jobs[id].if, fullJobCondition, `${id} must remain available to manual full CI, explicit nightly calls, and rc/release pushes`);
   }
   assert.equal(master.jobs.deps.if, undefined, 'dependency hygiene still runs on master push');
   assert.ok(master.on.workflow_call, 'the same full CI contract must be reusable by nightly');
@@ -463,7 +477,7 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
   const fullNightly = checks.steps.find((step) => step.name === 'Run ${{ matrix.task }} (full nightly scope)');
   assert.equal(shipped.if, "github.event_name == 'workflow_dispatch' && inputs.run-full != true && (matrix.task == 'test' || matrix.task == 'test:cli')");
   assert.equal(shipped.run, './tools/kb-devkit/kb-devkit run ${{ matrix.task }} --lane shipped --no-cache');
-  assert.equal(fullNightly.if, "inputs.run-full == true && (matrix.task == 'test' || matrix.task == 'test:cli')");
+  assert.equal(fullNightly.if, "(inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))) && (matrix.task == 'test' || matrix.task == 'test:cli')");
   assert.equal(fullNightly.run, './tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache');
   assert.doesNotMatch(fullNightly.run, /--lane/);
   assert.ok(devkit.tasks.test.some((task) => task.categories?.includes('internal-tool')),

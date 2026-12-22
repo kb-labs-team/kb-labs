@@ -54,19 +54,45 @@ export type RegistryIdentityResolution = MarketplaceIdentityResolution;
 
 export type RegistryVisibility = 'public' | 'private';
 export type RegistryTrust = 'trusted' | 'untrusted';
+export type RegistryChannel = 'stable' | 'canary' | 'candidate';
+
+export interface RegistryChannelPointer {
+  channel: RegistryChannel;
+  version: string;
+  revision: number;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface PromoteChannelRequest {
+  version: string;
+  expectedRevision?: number;
+}
+
+export interface PromoteChannelResponse {
+  handle: string;
+  name: string;
+  channel: RegistryChannel;
+  version: string;
+  revision: number;
+  previousVersion?: string;
+  updatedAt: string;
+}
 
 export interface RegistryVersionEntry {
   version: string;
   publishedAt: string;
   /** SRI integrity hash of the tarball */
   integrity: string;
+  /** Release channel assigned at publish time; absent only in legacy records (treated as 'stable'). */
+  channel?: RegistryChannel;
   /** Visibility for this release; absent only in legacy records. */
   visibility?: RegistryVisibility;
   /** Metadata captured with this release; absent only in legacy records. */
   meta?: PackageMeta;
   /** Primary entity kind captured with this release; absent only in legacy records. */
   primaryKind?: EntityKind;
-  /** Platform signature (present for trusted/public packages) */
+  /** Platform signature (present only for authorized official releases) */
   signature?: EntitySignature;
   yanked?: boolean;
   yankReason?: string;
@@ -91,6 +117,8 @@ export interface RegistryEntry {
   allowlist: string[];
   /** All published versions */
   versions: RegistryVersionEntry[];
+  /** Explicit channel pointers mapping each channel to an immutable published version. */
+  channels?: Partial<Record<RegistryChannel, RegistryChannelPointer>>;
   /** Whether the package is archived (deprecated) */
   deprecated: boolean;
   deprecateMessage?: string;
@@ -116,12 +144,15 @@ export interface PublishRequest {
   visibility: RegistryVisibility;
   /** Primary entity kind (plugin, adapter, studio-widget, …) */
   primaryKind: EntityKind;
+  /** Target release channel (defaults to 'stable'). */
+  channel?: RegistryChannel;
 }
 
 export interface PublishResponse {
   handle: string;
   name: string;
   version: string;
+  channel?: RegistryChannel;
   visibility: RegistryVisibility;
   trust: RegistryTrust;
   signature?: EntitySignature;
@@ -189,6 +220,9 @@ export type RegistryErrorCode =
   | 'VERSION_YANKED'
   | 'PACKAGE_DEPRECATED'
   | 'ACCESS_DENIED'
+  | 'OFFICIAL_NAMESPACE_FORBIDDEN'
+  | 'CHANNEL_REVISION_CONFLICT'
+  | 'INVALID_CHANNEL'
   | 'HANDLE_NOT_FOUND'
   | 'SIGNATURE_INVALID'
   | 'TARBALL_TOO_LARGE'

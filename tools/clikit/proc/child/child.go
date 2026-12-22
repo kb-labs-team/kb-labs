@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"sync/atomic"
 	"syscall"
@@ -149,6 +150,22 @@ func StartManaged(command *exec.Cmd, mode Mode, observer ProcessObserver) (*Star
 		return nil, fmt.Errorf("start child: process observer is nil")
 	}
 	return startManaged(command, mode, observer)
+}
+
+// StartManagedPTY starts a child in a new session with slave attached as stdin,
+// stdout, stderr, and its controlling terminal (Setsid + Setctty + Ctty: 0).
+// It retains identity observation, bounded teardown, and single-wait ownership.
+func StartManagedPTY(command *exec.Cmd, slave *os.File, observer ProcessObserver) (*Started, error) {
+	if command == nil {
+		return nil, fmt.Errorf("start child pty: command is nil")
+	}
+	if slave == nil {
+		return nil, fmt.Errorf("start child pty: slave terminal is nil")
+	}
+	if observer == nil {
+		return nil, fmt.Errorf("start child pty: process observer is nil")
+	}
+	return startManagedPTY(command, slave, observer)
 }
 
 // Wait waits for the child and its owned process group, terminating the group

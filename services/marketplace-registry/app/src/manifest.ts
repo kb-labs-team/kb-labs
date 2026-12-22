@@ -16,5 +16,7 @@ export const manifest: ServiceManifest = {
   env: {
     KB_REGISTRY_PORT: { description: 'HTTP port', default: '5071' },
     KB_REGISTRY_HOST: { description: 'Bind host', default: '127.0.0.1' },
+    KB_REGISTRY_OFFICIAL_NAMESPACES: { description: 'Comma-separated reserved official namespaces', default: 'kb-labs,@kb-labs' },
+    KB_REGISTRY_OFFICIAL_PUBLISHER_NAMESPACES: { description: 'Comma-separated Gateway namespaceIds authorized for official publishing and signing' },
   },
 };

@@ -1,30 +1,12 @@
 import { createServer as createHttpServer, request as httpRequest, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import type { ICache, ILogger, IServiceTransport } from '@kb-labs/core-platform';
+import type { IServiceTransport } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { GatewayConfigSchema } from '@kb-labs/gateway-contracts';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
 import { createServer } from '../server.js';
-
-function makeCache(): ICache {
-  const store = new Map<string, unknown>();
-  return {
-    async get<T>(key: string) { return (store.get(key) as T) ?? null; },
-    async set(key: string, value: unknown) { store.set(key, value); },
-    async delete(key: string) { store.delete(key); },
-    async clear() { store.clear(); },
-  } as unknown as ICache;
-}
-
-const noopLogger: ILogger = {
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  debug: () => {},
-  trace: () => {},
-  fatal: () => {},
-  child: () => noopLogger,
-} as unknown as ILogger;
 
 const stubTransport: IServiceTransport = {
   connectionInfo: () => undefined,
@@ -152,8 +134,8 @@ describe('S-391.5 — MCP Streamable HTTP negative protocol conformance through 
         upstreams: {},
         staticTokens: {},
       }),
-      makeCache(),
-      noopLogger,
+      new InMemoryCache(),
+      new NoOpLogger(),
       jwtConfig,
       undefined,
       stubTransport,
@@ -192,10 +174,11 @@ describe('S-391.5 — MCP Streamable HTTP negative protocol conformance through 
 
   // case: S-391.5
   it('returns 406 JSON-RPC -32000 when Accept header is missing or incomplete', async () => {
-    for (const headers of [
-      { 'content-type': 'application/json' },
-      { 'content-type': 'application/json', accept: 'application/json' },
-    ]) {
+    for (const acceptHeader of [undefined, 'application/json']) {
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      if (acceptHeader !== undefined) {
+        headers.accept = acceptHeader;
+      }
       const response = await sendRawPost(
         gatewayPort,
         '/api/v1/projects/prj_s391/mcp',
