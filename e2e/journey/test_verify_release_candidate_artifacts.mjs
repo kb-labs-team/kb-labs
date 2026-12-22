@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  PLAN_CHECK_MAX_BUFFER,
+  formatPlanCheckFailure,
+  runPlanSealCheck,
   verifyArtifactAPIRecords,
   buildS3531Evidence,
   verifyCandidateRunIdentity,
@@ -172,4 +175,90 @@ test('S-375.1 writes valid JSON when --evidence-path is passed', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('S-375.1 plan seal check uses large maxBuffer and handles >2.4 MiB stdout', () => {
+  assert.ok(PLAN_CHECK_MAX_BUFFER >= 64 * 1024 * 1024);
+  const payloadBytes = 2_500_000;
+  let capturedArgs;
+  let capturedOptions;
+  const result = runPlanSealCheck({
+    workspaceRoot: process.cwd(),
+    indexPath: '/tmp/release-index.json',
+    channel: 'canary',
+    platformRoot: '/tmp/platform',
+    gatewayUrl: 'http://127.0.0.1:43210',
+    xdgDataHome: '/tmp/xdg',
+    command: process.execPath,
+    args: ['-e', `process.stdout.write('x'.repeat(${payloadBytes}))`],
+    spawn: (cmd, args, opts) => {
+      capturedArgs = [cmd, args];
+      capturedOptions = opts;
+      return { status: 0, stdout: 'x'.repeat(payloadBytes), stderr: '' };
+    },
+  });
+  assert.equal(result.stdout.length, payloadBytes);
+  assert.equal(capturedOptions.maxBuffer, PLAN_CHECK_MAX_BUFFER);
+  assert.equal(capturedOptions.env.XDG_DATA_HOME, '/tmp/xdg');
+  assert.equal(capturedArgs[0], process.execPath);
+
+  const realResult = runPlanSealCheck({
+    workspaceRoot: process.cwd(),
+    indexPath: '/tmp/release-index.json',
+    channel: 'canary',
+    platformRoot: '/tmp/platform',
+    gatewayUrl: 'http://127.0.0.1:43210',
+    xdgDataHome: '/tmp/xdg',
+    command: process.execPath,
+    args: ['-e', `process.stdout.write('y'.repeat(${payloadBytes}))`],
+  });
+  assert.equal(realResult.stdout.length, payloadBytes);
+});
+
+test('S-375.1 plan seal check passes --platform-channel and surfaces ENOBUFS even with stdout', () => {
+  let captured;
+  assert.throws(() => runPlanSealCheck({
+    workspaceRoot: process.cwd(),
+    indexPath: '/tmp/release-index.json',
+    channel: 'canary',
+    platformRoot: '/tmp/platform',
+    gatewayUrl: 'http://127.0.0.1:43210',
+    xdgDataHome: '/tmp/xdg',
+    spawn: (cmd, args, opts) => {
+      captured = { cmd, args, opts };
+      return {
+        status: null,
+        signal: 'SIGTERM',
+        stdout: '{"partial":"output"}'.repeat(200),
+        stderr: '',
+        error: Object.assign(new Error('spawnSync go ENOBUFS'), { code: 'ENOBUFS' }),
+      };
+    },
+  }), err => {
+    assert.match(err.message, /ENOBUFS/);
+    assert.match(err.message, /status=null/);
+    assert.match(err.message, /signal=SIGTERM/);
+    return true;
+  });
+  assert.equal(captured.cmd, 'go');
+  assert.ok(captured.args.includes('--platform-channel'));
+  assert.equal(captured.args[captured.args.indexOf('--platform-channel') + 1], 'canary');
+  assert.equal(captured.opts.env.XDG_DATA_HOME, '/tmp/xdg');
+  assert.equal(captured.opts.maxBuffer, PLAN_CHECK_MAX_BUFFER);
+
+  const jsonErrorMessage = formatPlanCheckFailure({
+    status: 1,
+    stdout: JSON.stringify({ ok: false, error: 'seal digest mismatch' }),
+    stderr: '',
+  });
+  assert.match(jsonErrorMessage, /status=1/);
+  assert.match(jsonErrorMessage, /error=seal digest mismatch/);
+
+  const codeOnlyMessage = formatPlanCheckFailure({
+    status: null,
+    stdout: 'non-empty stdout',
+    stderr: '',
+    error: Object.assign(new Error('buffer exceeded'), { code: 'ENOBUFS' }),
+  });
+  assert.match(codeOnlyMessage, /ENOBUFS: buffer exceeded/);
 });
