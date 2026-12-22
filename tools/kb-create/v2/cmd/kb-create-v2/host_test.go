@@ -394,16 +394,39 @@ func hostSupervisorHelperBinary(t *testing.T) string {
 	return filepath.Join(buildDir, "kb-create-supervisor.test")
 }
 
+func preserveGoEnvForIsolatedHome() {
+	for _, key := range []string{"GOCACHE", "GOMODCACHE", "GOPATH"} {
+		if os.Getenv(key) != "" {
+			continue
+		}
+		if output, err := exec.Command("go", "env", key).Output(); err == nil {
+			if value := strings.TrimSpace(string(output)); value != "" {
+				_ = os.Setenv(key, value)
+			}
+		}
+	}
+}
+
 func TestMain(m *testing.M) {
 	checkLeakedTempEntries := tempdirguard.Own("kb-create-cli-")
-	isolatedData, err := os.MkdirTemp("", "kb-create-test-xdg-")
+	isolatedHome, err := os.MkdirTemp("", "kb-create-test-home-")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "create isolated test XDG_DATA_HOME: %v\n", err)
+		fmt.Fprintf(os.Stderr, "create isolated test HOME: %v\n", err)
 		os.Exit(1)
 	}
-	_ = os.Setenv("XDG_DATA_HOME", isolatedData)
+	preserveGoEnvForIsolatedHome()
+	if err := os.Setenv("HOME", isolatedHome); err != nil {
+		_ = os.RemoveAll(isolatedHome)
+		fmt.Fprintf(os.Stderr, "set isolated test HOME: %v\n", err)
+		os.Exit(1)
+	}
+	if err := os.Unsetenv("XDG_DATA_HOME"); err != nil {
+		_ = os.RemoveAll(isolatedHome)
+		fmt.Fprintf(os.Stderr, "unset XDG_DATA_HOME for isolated tests: %v\n", err)
+		os.Exit(1)
+	}
 	code := m.Run()
-	_ = os.RemoveAll(isolatedData)
+	_ = os.RemoveAll(isolatedHome)
 	if buildDir != "" {
 		binaries := []struct{ name, path string }{
 			{name: "kb-create launcher", path: filepath.Join(buildDir, "kb-create")},
@@ -480,7 +503,6 @@ func newInstallationWithRoot(t *testing.T, launcher, fakehost, root, kbHome stri
 	t.Setenv(host.KBHomeEnv, kbHome)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	t.Setenv(artifacts.BinarySourceEnv, "")
 	state, err := host.StateHome(root)
 	if err != nil {
@@ -504,7 +526,6 @@ func newEmptyInstallation(t *testing.T) installation {
 	home := t.TempDir()
 	t.Setenv(host.KBHomeEnv, kbHome)
 	t.Setenv("HOME", home)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	t.Setenv(artifacts.BinarySourceEnv, "")
 	state, err := host.StateHome(root)
 	if err != nil {
