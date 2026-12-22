@@ -297,6 +297,75 @@ export function validateMarketplaceArtifact(marketplaceDir, bundleDir, candidate
   return { ...verified, packages: stageRows.map(({ name, version, sha256 }) => ({ name, version, sha256 })) };
 }
 
+export const PLAN_CHECK_MAX_BUFFER = 64 * 1024 * 1024;
+
+function extractJsonError(text) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  try {
+    const parsed = JSON.parse(text);
+    if (typeof parsed?.error === 'string' && parsed.error.trim()) return parsed.error.trim();
+    if (parsed?.error && typeof parsed.error === 'object') return JSON.stringify(parsed.error);
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function formatPlanCheckFailure(command) {
+  const details = [];
+  if (command?.error) {
+    const code = command.error.code;
+    const message = command.error.message;
+    if (code && message && !message.includes(code)) {
+      details.push(`${code}: ${message}`);
+    } else if (message || code) {
+      details.push(message || code);
+    }
+  }
+  if (command?.status !== undefined) details.push(`status=${command.status}`);
+  if (command?.signal) details.push(`signal=${command.signal}`);
+  const stderr = typeof command?.stderr === 'string' ? command.stderr.trim() : '';
+  const stdout = typeof command?.stdout === 'string' ? command.stdout.trim() : '';
+  const jsonError = extractJsonError(stdout) || extractJsonError(stderr);
+  if (jsonError) {
+    details.push(`error=${jsonError.slice(-1200)}`);
+  } else {
+    const output = (stderr || stdout).slice(-1200);
+    if (output) details.push(output);
+  }
+  const summary = details.length > 0 ? details.join('; ') : 'unknown command failure';
+  return `downloaded release index failed the installed launcher seal check: ${summary}`;
+}
+
+export function runPlanSealCheck({
+  workspaceRoot,
+  indexPath,
+  channel,
+  platformRoot,
+  gatewayUrl,
+  xdgDataHome,
+  command = 'go',
+  args = ['-C', 'tools/kb-create', 'run', '.',
+    'plan', '--json', '--index', indexPath,
+    '--platform-channel', channel,
+    '--platform-root', platformRoot, '--gateway-url', gatewayUrl],
+  maxBuffer = PLAN_CHECK_MAX_BUFFER,
+  timeout = 180000,
+  spawn = spawnSync,
+}) {
+  const result = spawn(command, args, {
+    cwd: workspaceRoot,
+    encoding: 'utf8',
+    timeout,
+    maxBuffer,
+    env: { ...process.env, XDG_DATA_HOME: xdgDataHome },
+  });
+  if (result.error || result.status !== 0) {
+    throw new Error(formatPlanCheckFailure(result));
+  }
+  return result;
+}
+
 export async function verifyDownloadedArtifacts(options) {
   const { candidateId, commitSha, runId, version, platformBundleDir, marketplaceDir,
     planPath, repository, platformArtifactId, marketplaceArtifactId,
@@ -324,14 +393,14 @@ export async function verifyDownloadedArtifacts(options) {
     const port = probe.address().port;
     await new Promise((resolvePromise, reject) => probe.close(error => error ? reject(error) : resolvePromise()));
     const channel = version.includes('-canary.') ? 'canary' : 'stable';
-    const command = spawnSync('go', ['-C', 'tools/kb-create', 'run', '.',
-      'plan', '--json', '--index', join(platformBundleDir, 'release-index.json'),
-      '--platform-channel', channel,
-      '--platform-root', join(temporary, 'platform'), '--gateway-url', `http://127.0.0.1:${port}`],
-    { cwd: workspaceRoot, encoding: 'utf8', timeout: 180000, env: { ...process.env, XDG_DATA_HOME: temporary } });
-    if (command.error || command.status !== 0) {
-      throw new Error(`downloaded release index failed the installed launcher seal check: ${(command.stderr || command.stdout || command.error?.message || '').slice(-1200)}`);
-    }
+    runPlanSealCheck({
+      workspaceRoot,
+      indexPath: join(platformBundleDir, 'release-index.json'),
+      channel,
+      platformRoot: join(temporary, 'platform'),
+      gatewayUrl: `http://127.0.0.1:${port}`,
+      xdgDataHome: temporary,
+    });
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
