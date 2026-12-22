@@ -48,6 +48,13 @@ type IO struct {
 	// test) is read as a plain line.
 	ReadSecret       func() (string, error)
 	SkipRequirements []string
+	// Resume restores persisted non-secret scenario answers for this platform
+	// root without re-prompting for them. Secret fields are never loaded from
+	// resume state.
+	Resume bool
+	// SaveState, when set, persists non-secret scenario state after each accepted
+	// interactive answer so Ctrl-C preserves progress without saving secrets.
+	SaveState func(scenario.Scenario, scenario.State) error
 }
 
 func renderPrompt(output io.Writer, format string, values ...any) error {
@@ -143,15 +150,27 @@ func RequestScenario(source catalog.Catalog, platformRoot, scenarioID, projectRo
 		projectRoot = canonical
 	}
 	if scenarioID == "" {
-		scenarioID = "explore"
-		if interactive {
-			ids, err := scenario.IDs()
-			if err != nil {
-				return contracts.InstallRequest{}, err
+		defaultScenario := "explore"
+		if terminal.Resume {
+			if savedIDs, listErr := scenario.SavedScenarioIDs(platformRoot); listErr == nil {
+				if len(savedIDs) == 1 {
+					scenarioID = savedIDs[0]
+				} else if len(savedIDs) > 1 {
+					defaultScenario = savedIDs[0]
+				}
 			}
-			scenarioID, err = choose(reader, terminal.Out, "Scenario", ids, "explore")
-			if err != nil {
-				return contracts.InstallRequest{}, err
+		}
+		if scenarioID == "" {
+			scenarioID = defaultScenario
+			if interactive {
+				ids, err := scenario.IDs()
+				if err != nil {
+					return contracts.InstallRequest{}, err
+				}
+				scenarioID, err = choose(reader, terminal.Out, "Scenario", ids, defaultScenario)
+				if err != nil {
+					return contracts.InstallRequest{}, err
+				}
 			}
 		}
 	}
@@ -161,6 +180,41 @@ func RequestScenario(source catalog.Catalog, platformRoot, scenarioID, projectRo
 	}
 	if len(terminal.SkipRequirements) > 0 {
 		definition = withoutRequirements(definition, terminal.SkipRequirements)
+	}
+	var initialState *scenario.State
+	resumedFields := map[string]bool{}
+	if terminal.Resume {
+		saved, found, loadErr := scenario.LoadSavedState(platformRoot, definition)
+		if loadErr != nil {
+			return contracts.InstallRequest{}, loadErr
+		}
+		if found {
+			merged, newErr := scenario.New(definition)
+			if newErr != nil {
+				return contracts.InstallRequest{}, newErr
+			}
+			for _, field := range scenario.Fields(definition) {
+				if field.Secret {
+					continue
+				}
+				raw, ok := saved.Answers[field.ID]
+				if !ok {
+					continue
+				}
+				if applied, applyErr := scenario.Answer(definition, merged, field.ID, raw); applyErr == nil {
+					merged = applied
+					resumedFields[field.ID] = true
+				}
+			}
+			if len(resumedFields) > 0 {
+				initialState = &merged
+				if interactive {
+					if err := renderPrompt(terminal.Out, "Resuming saved answers for scenario %q (%d restored; secrets are re-requested).\n", definition.ID, len(resumedFields)); err != nil {
+						return contracts.InstallRequest{}, err
+					}
+				}
+			}
+		}
 	}
 	channels := availableChannels(source)
 	channel := terminal.PlatformChannel
@@ -198,7 +252,7 @@ func RequestScenario(source catalog.Catalog, platformRoot, scenarioID, projectRo
 		return contracts.InstallRequest{}, err
 	}
 	base := contracts.InstallRequest{PlatformRoot: platformRoot, ProjectRoot: projectRoot, Platform: contracts.VersionSelector{Channel: contracts.Channel(channel)}, ServiceProfile: profile, Components: selectedComponents, MarketplaceInstallSpecs: selectedMarketplacePlugins, Policy: contracts.PolicyCompatible, Source: contracts.SourceRegistry}
-	session, err := flow.New(definition, nil, nil)
+	session, err := flow.New(definition, initialState, nil)
 	if err != nil {
 		return contracts.InstallRequest{}, err
 	}
@@ -224,6 +278,9 @@ func RequestScenario(source catalog.Catalog, platformRoot, scenarioID, projectRo
 					}
 					pending[field.Requirement] = value
 				}
+				continue
+			}
+			if !field.Secret && resumedFields[field.ID] {
 				continue
 			}
 			if !interactive {
@@ -320,6 +377,11 @@ func RequestScenario(source catalog.Catalog, platformRoot, scenarioID, projectRo
 			}
 			if err := session.Apply(field.ID, []byte(raw), flow.SourceHuman); err != nil {
 				return contracts.InstallRequest{}, err
+			}
+			if terminal.SaveState != nil {
+				if saveErr := terminal.SaveState(definition, session.State); saveErr != nil {
+					return contracts.InstallRequest{}, saveErr
+				}
 			}
 		}
 		if err := session.Next(); err != nil {

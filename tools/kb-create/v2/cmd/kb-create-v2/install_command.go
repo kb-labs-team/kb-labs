@@ -1,15 +1,19 @@
 package v2cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/term"
 	clikitcommand "github.com/kb-labs/clikit/command"
 	"github.com/kb-labs/clikit/diag"
 	clikitresult "github.com/kb-labs/clikit/result"
@@ -19,6 +23,7 @@ import (
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/preflight"
 	"github.com/kb-labs/create/v2/receipt"
+	"github.com/kb-labs/create/v2/scenario"
 	"github.com/kb-labs/create/v2/secrets"
 	"github.com/kb-labs/create/v2/shim"
 	"github.com/kb-labs/create/v2/versionroot"
@@ -66,6 +71,11 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 	var bootstrapCompleted bool
 	var pendingSecrets map[string]secrets.PendingSecret
 	var started time.Time
+	var reviewInput io.Reader
+	var interactiveReview bool
+	var hadRoot, hadOwnership, savedStateThisRun bool
+	var savedScenarioID string
+	hadSavedStates := map[string]bool{}
 	effectiveSecretEnv := input.SecretEnv
 	if input.ConfigFile != "" || input.RequestFile != "" {
 		started = time.Now()
@@ -130,6 +140,17 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		if inputReader == nil {
 			inputReader = clikitcommand.FromCommand(deps.Command).Input()
 		}
+		reviewInput = inputReader
+		interactiveReview = isTerminalReader(inputReader)
+		hadRoot = pathExists(root)
+		hadOwnership = pathExists(filepath.Join(root, "ownership.json"))
+		if interactiveReview {
+			if ids, listErr := scenario.SavedScenarioIDs(root); listErr == nil {
+				for _, id := range ids {
+					hadSavedStates[id] = true
+				}
+			}
+		}
 		pendingSecrets = map[string]secrets.PendingSecret{}
 		bootstrapCompleted, err = (secrets.Store{PlatformRoot: root}).BootstrapCompleted()
 		if err != nil {
@@ -166,6 +187,17 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		}
 		terminal := wizard.IO{In: inputReader, Out: out, PendingSecrets: pendingSecrets, SkipRequirements: skipRequirements,
 			PlatformChannel: channel, ServiceProfile: input.Direct.ServiceProfile, Components: componentSelection, Answers: answers}
+		if interactiveReview {
+			terminal.Resume = input.Resume
+			terminal.SaveState = func(def scenario.Scenario, state scenario.State) error {
+				if saveErr := scenario.SaveState(root, def, state); saveErr != nil {
+					return saveErr
+				}
+				savedScenarioID = def.ID
+				savedStateThisRun = true
+				return nil
+			}
+		}
 		request, err := wizard.RequestScenario(source, root, input.ScenarioID, input.Direct.ProjectRoot, terminal)
 		if err != nil {
 			var validation *contracts.RequestValidationError
@@ -213,6 +245,27 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 			return applyCommandResult{}, progressWriteFailure(err, "install")
 		}
 	}
+	if interactiveReview {
+		if err := printInstallReviewSummary(out, plan); err != nil {
+			return applyCommandResult{}, progressWriteFailure(err, "install")
+		}
+		confirmed, confirmFailure := confirmInstallReview(reviewInput, out, "Proceed with installation? [Y/n] ")
+		if confirmFailure != nil {
+			if savedStateThisRun {
+				cleanupUnconfirmedInstallState(root, savedScenarioID, hadRoot, hadOwnership, hadSavedStates)
+			}
+			return applyCommandResult{}, confirmFailure
+		}
+		if !confirmed {
+			if savedStateThisRun {
+				cleanupUnconfirmedInstallState(root, savedScenarioID, hadRoot, hadOwnership, hadSavedStates)
+			}
+			if _, err := fmt.Fprintln(out, "Installation cancelled. No changes were applied."); err != nil {
+				return applyCommandResult{}, progressWriteFailure(err, "install")
+			}
+			return applyCommandResult{}, diag.New("KB_INSTALL_OPERATION_CANCELLED", "The operation was cancelled.", diag.WithHint("rerun `kb-create install` and confirm when prompted"))
+		}
+	}
 	if _, err := fmt.Fprintln(out, "\nApplying installation…"); err != nil {
 		return applyCommandResult{}, progressWriteFailure(err, "install")
 	}
@@ -223,6 +276,9 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		AllowBootstrapRegistration: !bootstrapCompleted}, deps)
 	if failure != nil {
 		return applyCommandResult{}, failure
+	}
+	if plan.Request.ScenarioID != "" {
+		_ = scenario.DeleteState(root, plan.Request.ScenarioID)
 	}
 	if result.Shim != nil && !result.Shim.Linked {
 		if _, err := fmt.Fprintf(out, "The kb command is owned by %s; run %s to use this platform.\n", result.Shim.Owner, shim.Target(root)); err != nil {
@@ -499,3 +555,132 @@ func registerInstalledProject(platformRoot, projectRoot string, registrar func(s
 }
 
 func renderInstall(value any) string { return renderApply(value) }
+
+func isTerminalReader(reader io.Reader) bool {
+	file, ok := reader.(*os.File)
+	return ok && term.IsTerminal(file.Fd())
+}
+
+func pathExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+func printInstallReviewSummary(out io.Writer, plan contracts.ResolvedInstallPlan) error {
+	req := plan.Request
+	var b strings.Builder
+	b.WriteString("\nReview installation summary:\n")
+	if req.ScenarioID != "" {
+		fmt.Fprintf(&b, "  Scenario: %s\n", req.ScenarioID)
+	}
+	fmt.Fprintf(&b, "  Platform root: %s\n", req.PlatformRoot)
+	if req.ProjectRoot != "" {
+		fmt.Fprintf(&b, "  Project: %s\n", req.ProjectRoot)
+	}
+	if req.Platform.Channel != "" {
+		fmt.Fprintf(&b, "  Channel: %s\n", req.Platform.Channel)
+	} else if req.Platform.Version != "" {
+		fmt.Fprintf(&b, "  Platform version: %s\n", req.Platform.Version)
+	}
+	components := "none"
+	if req.Components != nil && len(*req.Components) > 0 {
+		selected := append([]string(nil), (*req.Components)...)
+		sort.Strings(selected)
+		components = strings.Join(selected, ", ")
+	}
+	fmt.Fprintf(&b, "  Components: %s\n", components)
+	var plugins []string
+	plugins = append(plugins, req.MarketplaceInstallSpecs...)
+	for _, plugin := range req.Plugins {
+		plugins = append(plugins, plugin.ID)
+	}
+	if len(plugins) > 0 {
+		sort.Strings(plugins)
+		fmt.Fprintf(&b, "  Plugins: %s\n", strings.Join(plugins, ", "))
+	}
+	if len(req.Adapters) > 0 {
+		adapters := make([]string, 0, len(req.Adapters))
+		for _, adapter := range req.Adapters {
+			adapters = append(adapters, adapter.ID)
+		}
+		sort.Strings(adapters)
+		fmt.Fprintf(&b, "  Adapters: %s\n", strings.Join(adapters, ", "))
+	}
+	if len(req.ProviderPreferences) > 0 {
+		keys := make([]string, 0, len(req.ProviderPreferences))
+		for key := range req.ProviderPreferences {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		pairs := make([]string, 0, len(keys))
+		for _, key := range keys {
+			pairs = append(pairs, key+"="+req.ProviderPreferences[key])
+		}
+		fmt.Fprintf(&b, "  Providers: %s\n", strings.Join(pairs, ", "))
+	}
+	if rawMode, ok := req.Values["gateway.access.mode"]; ok {
+		var mode string
+		if err := json.Unmarshal([]byte(rawMode), &mode); err == nil && mode != "" {
+			fmt.Fprintf(&b, "  Access mode: %s\n", mode)
+		}
+	}
+	_, err := io.WriteString(out, b.String())
+	return err
+}
+
+func confirmInstallReview(in io.Reader, out io.Writer, prompt string) (bool, *diag.Diag) {
+	reader := bufio.NewReader(in)
+	for attempt := 0; attempt < 3; attempt++ {
+		if _, err := io.WriteString(out, prompt); err != nil {
+			return false, progressWriteFailure(err, "install")
+		}
+		line, err := reader.ReadString('\n')
+		if err == io.EOF && len(line) == 0 {
+			return false, nil
+		}
+		if err != nil && err != io.EOF {
+			return false, contracts.NewDiag("KB_INSTALL_OPERATION_CANCELLED", "The operation was cancelled.", "rerun `kb-create install` and confirm when prompted", err)
+		}
+		answer := strings.ToLower(strings.TrimSpace(line))
+		switch answer {
+		case "", "y", "yes":
+			return true, nil
+		case "n", "no":
+			return false, nil
+		default:
+			if _, writeErr := io.WriteString(out, "Please answer y or n.\n"); writeErr != nil {
+				return false, progressWriteFailure(writeErr, "install")
+			}
+		}
+	}
+	return false, nil
+}
+
+func cleanupUnconfirmedInstallState(root, scenarioID string, hadRoot, hadOwnership bool, hadSavedStates map[string]bool) {
+	layout, err := versionroot.New(root)
+	if err != nil {
+		return
+	}
+	if pathExists(layout.PlatformRoot()) {
+		return
+	}
+	if scenarioID != "" && !hadSavedStates[scenarioID] {
+		_ = scenario.DeleteState(root, scenarioID)
+	}
+	if !hadRoot {
+		_ = layout.RemoveOwned()
+		return
+	}
+	if !hadOwnership {
+		scenariosDir := filepath.Join(layout.SharedStateDir(), "scenarios")
+		if entries, readErr := os.ReadDir(scenariosDir); readErr == nil && len(entries) == 0 {
+			_ = os.Remove(scenariosDir)
+		}
+		if entries, readErr := os.ReadDir(layout.SharedStateDir()); readErr == nil && len(entries) == 0 {
+			_ = os.Remove(layout.SharedStateDir())
+		}
+		if entries, readErr := os.ReadDir(root); readErr == nil && len(entries) == 1 && entries[0].Name() == "ownership.json" {
+			_ = os.Remove(filepath.Join(root, "ownership.json"))
+		}
+	}
+}
