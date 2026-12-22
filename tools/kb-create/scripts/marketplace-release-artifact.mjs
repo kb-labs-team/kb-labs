@@ -9,6 +9,40 @@ const FULL_SHA = /^[a-f0-9]{40}$/i;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const EXACT_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
+const SRI_TOKEN = /^(?:sha1|sha256|sha384|sha512)-[A-Za-z0-9+/]+={0,2}$/;
+
+/** Compute canonical SHA-256 SRI matching Marketplace Registry Ed25519 signing. */
+export function computeSha256Integrity(bytes) {
+  return `sha256-${createHash('sha256').update(bytes).digest('base64')}`;
+}
+
+/**
+ * Verify one or more whitespace-separated SRI tokens against exact tarball bytes.
+ * Always accepts `sha256-<base64>`. Accepts historical `sha512-<base64>` only
+ * when `allowSha512` is true (e.g. legacy sealed npm entries).
+ */
+export function verifyIntegrity(bytes, integrity, { allowSha512 = true } = {}) {
+  if (typeof integrity !== 'string' || integrity.trim().length === 0) return false;
+  const tokens = integrity.trim().split(/\s+/);
+  if (tokens.length === 0) return false;
+  for (const token of tokens) {
+    if (!SRI_TOKEN.test(token)) return false;
+    const dashIndex = token.indexOf('-');
+    const algorithm = token.slice(0, dashIndex);
+    const expectedDigest = token.slice(dashIndex + 1);
+    if (algorithm === 'sha256') {
+      const actualDigest = createHash('sha256').update(bytes).digest('base64');
+      if (actualDigest !== expectedDigest) return false;
+    } else if (algorithm === 'sha512' && allowSha512) {
+      const actualDigest = createHash('sha512').update(bytes).digest('base64');
+      if (actualDigest !== expectedDigest) return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function createMarketplaceReleaseManifest({ artifactsDir, config, candidate, outputPath }) {
   const stageDirectory = resolve(artifactsDir);
   validateCandidate(candidate);
@@ -117,7 +151,7 @@ export function createMarketplaceReleaseManifest({ artifactsDir, config, candida
         version: item.version,
         platformVersion: candidate.platformVersion,
         sha256,
-        integrity: `sha512-${createHash('sha512').update(tarballBytes).digest('base64')}`,
+        integrity: computeSha256Integrity(tarballBytes),
         source,
       });
     }

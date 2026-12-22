@@ -9,7 +9,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { request as httpRequest, createServer as createHttpServer } from 'node:http';
 import type { FastifyInstance } from 'fastify';
-import type { ICache, ILogger, IServiceTransport } from '@kb-labs/core-platform';
+import type { ILogger, IServiceTransport } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { mockServiceTransport } from '@kb-labs/shared-testing';
 import { platform } from '@kb-labs/core-runtime';
 import { InMemoryRateLimitBackend, ResourceBroker } from '@kb-labs/core-resource-broker';
 import { GatewayConfigSchema } from '@kb-labs/gateway-contracts';
@@ -17,15 +19,7 @@ import { createServer } from '../server.js';
 
 // ── Minimal stubs ──────────────────────────────────────────────────────────────
 
-function makeCache(): ICache {
-  const store = new Map<string, unknown>();
-  return {
-    async get<T>(k: string) { return (store.get(k) as T) ?? null; },
-    async set(k: string, v: unknown) { store.set(k, v); },
-    async delete(k: string) { store.delete(k); },
-    async clear() { store.clear(); },
-  } as unknown as ICache;
-}
+const makeCache = () => new InMemoryCache();
 
 const logMessages: Array<{ msg: string; meta: unknown }> = [];
 function stringifyLogEntry(entry: { msg: string; meta: unknown }): string {
@@ -34,10 +28,10 @@ function stringifyLogEntry(entry: { msg: string; meta: unknown }): string {
 
 function makeLogger(): ILogger {
   const log = (msg: string, meta?: unknown) => logMessages.push({ msg, meta });
-  const child = () => ({
-    info: log, warn: log, error: log, debug: log, trace: log, fatal: log, child: () => makeLogger(),
+  const child = (): ILogger => ({
+    info: log, warn: log, error: log, debug: log, trace: log, fatal: log, flush: async () => {}, child: () => makeLogger(),
   });
-  return { info: log, warn: log, error: log, debug: log, trace: log, fatal: log, child } as unknown as ILogger;
+  return { info: log, warn: log, error: log, debug: log, trace: log, fatal: log, flush: async () => {}, child };
 }
 
 const minimalConfig = {
@@ -46,11 +40,10 @@ const minimalConfig = {
   staticTokens: {},
 };
 
-const stubTransport: IServiceTransport = {
-  connectionInfo: () => undefined,
+const stubTransport: IServiceTransport = mockServiceTransport({
   call: async () => ({ ok: true, statusCode: 200, payload: null }),
   stream: async () => { throw new Error('not used'); },
-} as unknown as IServiceTransport;
+});
 
 const jwtConfig = { secret: 'test-secret-at-least-32-chars-long!' };
 

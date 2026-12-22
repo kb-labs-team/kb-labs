@@ -130,8 +130,17 @@ function delegateResult(): ProcessResult {
 
 describe('node process backend', () => {
   it('emits structured lifecycle logs for a governed command', async () => {
-    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    const backend = createDefaultProcessExecutor(logger as unknown as ILogger);
+    const logger: ILogger = {
+      trace: vi.fn(),
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      fatal: vi.fn(),
+      flush: vi.fn(async () => {}),
+      child: vi.fn(() => logger),
+    };
+    const backend = createDefaultProcessExecutor(logger);
     const result = await backend.execute({
       identity,
       command: process.execPath,

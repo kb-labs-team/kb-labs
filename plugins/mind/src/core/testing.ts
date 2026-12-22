@@ -145,17 +145,18 @@ export class TestStorage implements IStorage {
   }
 }
 
-const noopLogger = {
+const noopLogger: ILogger = {
   debug() {},
   info() {},
   warn() {},
   error() {},
   fatal() {},
   trace() {},
+  async flush() {},
   child() {
     return noopLogger;
   },
-} as unknown as ILogger;
+};
 
 const stubCache: ICache = {
   async get() {
@@ -168,7 +169,11 @@ const stubCache: ICache = {
   async zrangebyscore() {
     return [];
   },
-} as unknown as ICache;
+  async zrem() {},
+  async setIfNotExists() {
+    return true;
+  },
+};
 
 const stubLLM: ILLM = {
   async complete() {

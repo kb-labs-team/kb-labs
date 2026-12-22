@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createHash, generateKeyPairSync, verify as cryptoVerify } from 'node:crypto';
 import type { IStorage, ICache, ILogger } from '@kb-labs/core-platform';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { RegistryEntry } from '@kb-labs/marketplace-registry-contracts';
 import { RegistryService } from '../registry-service.js';
 
@@ -42,12 +43,7 @@ function createMemoryCache(): ICache {
   };
 }
 
-const noopLogger: ILogger = {
-  trace: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(),
-  error: vi.fn(), fatal: vi.fn(),
-  flush: vi.fn().mockResolvedValue(undefined),
-  child: () => noopLogger,
-};
+const noopLogger: ILogger = new NoOpLogger();
 
 // ── Test fixtures ─────────────────────────────────────────────────────────────
 

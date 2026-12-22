@@ -245,6 +245,42 @@ test('reader recalculates Marketplace SRI from the verified tarball bytes', () =
   const f = fixture();
   try {
     const manifest = JSON.parse(readFileSync(f.manifestPath, 'utf8'));
+    manifest.marketplaceDefaults[0].integrity = `sha256-${createHash('sha256').update('different bytes').digest('base64')}`;
+    writeFileSync(f.manifestPath, JSON.stringify(manifest));
+    assert.throws(() => readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    }), /derived from verified Marketplace tarball/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('reader preserves backward compatibility for valid historical sha512 npm pins and rejects tampered sha512', () => {
+  const f = fixture();
+  try {
+    const stageEntries = JSON.parse(readFileSync(join(f.artifactsDir, 'manifest.json'), 'utf8'));
+    const tarballBytes = readFileSync(join(f.artifactsDir, stageEntries[0].tarball));
+    const manifest = JSON.parse(readFileSync(f.manifestPath, 'utf8'));
+    const validSha512 = `sha512-${createHash('sha512').update(tarballBytes).digest('base64')}`;
+    manifest.marketplaceDefaults[0].integrity = validSha512;
+    writeFileSync(f.manifestPath, JSON.stringify(manifest));
+    const result = readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    });
+    assert.equal(result.marketplaceDefaults[0].integrity, validSha512);
+
     manifest.marketplaceDefaults[0].integrity = `sha512-${createHash('sha512').update('different bytes').digest('base64')}`;
     writeFileSync(f.manifestPath, JSON.stringify(manifest));
     assert.throws(() => readMarketplaceReleaseManifest({
@@ -255,6 +291,29 @@ test('reader recalculates Marketplace SRI from the verified tarball bytes', () =
       expectedMarketplacePackages: config.marketplacePackages,
       configuredAdapters: ['@kb-labs/adapters-fs'],
       marketplaceSources: [source],
+    }), /derived from verified Marketplace tarball/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('reader rejects historical sha512 SRI on registry source pins', () => {
+  const registrySource = { kind: 'registry', url: 'https://marketplace.example.test' };
+  const f = fixture({ marketplaceSource: registrySource });
+  try {
+    const stageEntries = JSON.parse(readFileSync(join(f.artifactsDir, 'manifest.json'), 'utf8'));
+    const tarballBytes = readFileSync(join(f.artifactsDir, stageEntries[0].tarball));
+    const manifest = JSON.parse(readFileSync(f.manifestPath, 'utf8'));
+    manifest.marketplaceDefaults[0].integrity = `sha512-${createHash('sha512').update(tarballBytes).digest('base64')}`;
+    writeFileSync(f.manifestPath, JSON.stringify(manifest));
+    assert.throws(() => readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [registrySource],
     }), /derived from verified Marketplace tarball/);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
@@ -311,14 +370,14 @@ test('projects exact platform artifacts for dependencies and required peers, ski
     ]);
     for (const dep of result.adapters[0].runtimeDependencies) {
       assert.match(dep.sha256, /^[a-f0-9]{64}$/);
-      assert.match(dep.integrity, /^sha512-/);
+      assert.match(dep.integrity, /^sha256-/);
     }
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
 });
 
-test('rejects a Registry Marketplace-owned peer that cannot be materialized as an exact provider', () => {
+test('accepts and materializes a Registry Marketplace-owned required peer with sha256 SRI', () => {
   const registrySource = { kind: 'registry', url: 'https://marketplace.example.test' };
   const f = fixture({
     peerDependencies: { '@kb-labs/shared-contracts': '^4.2.0' },
@@ -326,7 +385,7 @@ test('rejects a Registry Marketplace-owned peer that cannot be materialized as a
     marketplaceSource: registrySource,
   });
   try {
-    assert.throws(() => readMarketplaceReleaseManifest({
+    const result = readMarketplaceReleaseManifest({
       path: f.manifestPath,
       artifactsDir: f.artifactsDir,
       platformArtifactsDir: f.platformArtifactsDir,
@@ -334,7 +393,54 @@ test('rejects a Registry Marketplace-owned peer that cannot be materialized as a
       expectedMarketplacePackages: config.marketplacePackages,
       configuredAdapters: ['@kb-labs/adapters-fs'],
       marketplaceSources: [registrySource],
-    }), /Marketplace-owned peer .* cannot be materialized from the configured registry source/);
+    });
+    assert.deepEqual(
+      result.adapters[0].runtimeDependencies.map(({ from, package: name, range, version, dependencyType, owner, source: depSource }) => ({
+        from,
+        name,
+        range,
+        version,
+        dependencyType,
+        owner,
+        depSource,
+      })),
+      [{
+        from: '@kb-labs/adapters-fs',
+        name: '@kb-labs/shared-contracts',
+        range: '^4.2.0',
+        version: '4.2.0',
+        dependencyType: 'peer',
+        owner: 'marketplace',
+        depSource: registrySource,
+      }],
+    );
+    assert.match(result.adapters[0].runtimeDependencies[0].integrity, /^sha256-/);
+    assert.match(result.marketplaceDefaults[0].integrity, /^sha256-/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('rejects a Marketplace-owned required peer from an unsupported source kind', () => {
+  const registrySource = { kind: 'registry', url: 'https://marketplace.example.test' };
+  const f = fixture({
+    peerDependencies: { '@kb-labs/shared-contracts': '^4.2.0' },
+    additionalPackages: [{ name: '@kb-labs/shared-contracts', version: '4.2.0' }],
+    marketplaceSource: registrySource,
+  });
+  try {
+    const manifest = JSON.parse(readFileSync(f.manifestPath, 'utf8'));
+    manifest.marketplaceDefaults[0].source = { kind: 'git', url: 'https://marketplace.example.test' };
+    writeFileSync(f.manifestPath, JSON.stringify(manifest));
+    assert.throws(() => readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [{ kind: 'git', url: 'https://marketplace.example.test' }],
+    }), /source must declare kind npm or registry/);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

@@ -12,7 +12,9 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyCors from '@fastify/cors';
 import { WebSocket, type RawData } from 'ws';
-import type { ICache, ILogger } from '@kb-labs/core-platform';
+import type { ICache } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
 import { AuthService, signUserAccessToken } from '@kb-labs/gateway-auth';
 import { createClientWsHandler, type ClientWsUserAuthDeps } from '../clients/ws-handler.js';
@@ -20,33 +22,11 @@ import { executionRegistry } from '../execute/execution-registry.js';
 
 // ── In-memory ICache ─────────────────────────────────────────────────────────
 
-function makeInMemoryCache(): ICache {
-  const store = new Map<string, unknown>();
-  return {
-    async get<T>(key: string): Promise<T | null> {
-      return (store.get(key) as T) ?? null;
-    },
-    async set(key: string, value: unknown): Promise<void> {
-      store.set(key, value);
-    },
-    async delete(key: string): Promise<void> {
-      store.delete(key);
-    },
-    async clear(): Promise<void> {
-      store.clear();
-    },
-  } as unknown as ICache;
-}
+const makeInMemoryCache = (): ICache => new InMemoryCache();
 
 // ── Minimal ILogger ──────────────────────────────────────────────────────────
 
-const noopLogger: ILogger = {
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  debug: () => {},
-  child: () => noopLogger,
-} as unknown as ILogger;
+const noopLogger = new NoOpLogger();
 
 // ── Server setup ─────────────────────────────────────────────────────────────
 

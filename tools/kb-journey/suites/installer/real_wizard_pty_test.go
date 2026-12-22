@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kb-labs/clikit/clitest"
 	"github.com/kb-labs/create/v2/contracts"
-	"github.com/kb-labs/kb-journey/internal/primitives/pty"
 )
 
 const (
@@ -32,15 +32,14 @@ const (
 )
 
 var (
-	ansiEscapeRe     = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
 	planLineRegexp   = regexp.MustCompile(`(?m)^Plan: platform\s+\S+`)
 	receiptRelSubdir = filepath.Join("current", ".kb", "v2", "receipt.json")
 )
 
 type wizardPromptStep struct {
-	name    string
-	pattern *regexp.Regexp
-	answer  string
+	name   string
+	prompt string
+	answer string
 }
 
 type isolatedInstallerEnv struct {
@@ -94,75 +93,98 @@ func TestRealWizardPTY(t *testing.T) {
 		"--platform-root", iso.platformRoot,
 		"--gateway-url", iso.gatewayURL,
 	}
-	sess, err := pty.Start(ctx, absBin, args, pty.Options{
+	sess, err := clitest.Start(ctx, clitest.Command{
+		Path: absBin,
+		Args: args,
 		Dir:  iso.homeDir,
-		Env:  iso.envMap,
-		Rows: 40,
-		Cols: 120,
+		Env:  envSliceToMap(iso.envSlice),
+	}, clitest.Options{
+		Rows:        40,
+		Cols:        120,
+		ArtifactDir: t.TempDir(),
 	})
 	if err != nil {
 		t.Fatalf("start real kb-create PTY session: %v", err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		_ = sess.Close()
-	}()
+	})
 
 	bannerCtx, bannerCancel := context.WithTimeout(ctx, wizardPromptTimeout)
-	if _, err := sess.ExpectString(bannerCtx, "Set up KB Labs"); err != nil {
+	if err := sess.WaitFor(bannerCtx, "Set up KB Labs"); err != nil {
 		bannerCancel()
-		t.Fatalf("expected wizard banner: %v\ntranscript:\n%s", err, stripANSI(sess.Transcript()))
+		t.Fatalf("expected wizard banner: %v\nscreen:\n%s", err, sess.Screen())
 	}
 	bannerCancel()
 
 	steps := []wizardPromptStep{
 		{
-			name:    "project directory",
-			pattern: regexp.MustCompile(`Project directory[^\n]*:\s*`),
-			answer:  "",
+			name:   "project directory",
+			prompt: "Project directory",
+			answer: "",
 		},
 		{
-			name:    "scenario",
-			pattern: regexp.MustCompile(`Scenario\s*\[[^\]]+\][^\n]*:\s*`),
-			answer:  "",
+			name:   "scenario",
+			prompt: "Scenario [",
+			answer: "",
 		},
 		{
-			name:    "platform channel",
-			pattern: regexp.MustCompile(`Platform channel\s*\[[^\]]+\][^\n]*:\s*`),
-			answer:  "",
+			name:   "platform channel",
+			prompt: "Platform channel [",
+			answer: "",
 		},
 		{
-			name:    "optional components",
-			pattern: regexp.MustCompile(`Optional components\s*\[[^\]]+\][^\n]*:\s*`),
-			answer:  "",
+			name:   "optional components",
+			prompt: "Optional components",
+			answer: "",
 		},
 		{
-			name:    "studio access",
-			pattern: regexp.MustCompile(`Studio access\s*\[[^\]]+\][^\n]*:\s*`),
-			answer:  "local",
+			name:   "studio access",
+			prompt: "Studio access [",
+			answer: "local",
 		},
 	}
 
 	for _, step := range steps {
 		stepCtx, stepCancel := context.WithTimeout(ctx, wizardPromptTimeout)
-		if _, err := sess.ExpectRegexp(stepCtx, step.pattern); err != nil {
+		if err := sess.WaitFor(stepCtx, step.prompt); err != nil {
 			stepCancel()
-			t.Fatalf("expected %s prompt (%s): %v\ntranscript:\n%s", step.name, step.pattern.String(), err, stripANSI(sess.Transcript()))
+			t.Fatalf("expected %s prompt (%q): %v\nscreen:\n%s", step.name, step.prompt, err, sess.Screen())
 		}
 		stepCancel()
-		if err := sess.SendLine(step.answer); err != nil {
-			t.Fatalf("send answer for %s prompt: %v", step.name, err)
+		if step.answer != "" {
+			if err := sess.Type(step.answer); err != nil {
+				t.Fatalf("type answer for %s prompt: %v", step.name, err)
+			}
+		}
+		if err := sess.Press(clitest.KeyEnter); err != nil {
+			t.Fatalf("submit answer for %s prompt: %v", step.name, err)
 		}
 	}
 
 	planCtx, planCancel := context.WithTimeout(ctx, 2*time.Minute)
-	if _, err := sess.ExpectRegexp(planCtx, planLineRegexp); err != nil {
+	if err := sess.WaitFor(planCtx, "Plan: platform"); err != nil {
 		planCancel()
-		t.Fatalf("expected resolved install plan output: %v\ntranscript:\n%s", err, stripANSI(sess.Transcript()))
+		t.Fatalf("expected resolved install plan output: %v\nscreen:\n%s", err, sess.Screen())
 	}
 	planCancel()
 
-	if err := sess.Wait(); err != nil {
-		t.Fatalf("kb-create interactive wizard exited non-zero: %v\ntranscript:\n%s", err, stripANSI(sess.Transcript()))
+	if !planLineRegexp.MatchString(sess.Screen()) {
+		t.Fatalf("expected Plan line matching %s\nscreen:\n%s", planLineRegexp.String(), sess.Screen())
+	}
+
+	exit, err := sess.Wait(ctx)
+	if err != nil {
+		t.Fatalf("wait for kb-create interactive wizard: %v\nscreen:\n%s", err, sess.Screen())
+	}
+	if exit.Code != 0 || exit.Signal != "" {
+		t.Fatalf("kb-create interactive wizard exited code=%d signal=%q\nscreen:\n%s", exit.Code, exit.Signal, sess.Screen())
+	}
+	if err := sess.TTYRestored(); err != nil {
+		t.Fatalf("PTY terminal state was not restored after wizard exit: %v", err)
+	}
+	if err := sess.AssertNoSecret(); err != nil {
+		t.Fatalf("secret leaked in wizard PTY output: %v", err)
 	}
 
 	receipt, receiptBytes := readActiveReceipt(t, iso.platformRoot)
@@ -520,6 +542,12 @@ func parseRecordedPID(data []byte) int {
 	return 0
 }
 
-func stripANSI(s string) string {
-	return ansiEscapeRe.ReplaceAllString(s, "")
+func envSliceToMap(slice []string) map[string]string {
+	out := make(map[string]string, len(slice))
+	for _, entry := range slice {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			out[k] = v
+		}
+	}
+	return out
 }

@@ -3,28 +3,35 @@ import type { ILogger } from "../adapters/logger.js";
 import { createContextLogger } from "./context.js";
 import { logDiagnosticEvent } from "./diagnostic-events.js";
 
-function createMockLogger(): ILogger {
-  const logger = {
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-    debug: vi.fn(),
-    trace: vi.fn(),
-    fatal: vi.fn(),
-    child: vi.fn(() => logger),
+function createMockLogger() {
+  const logger: ILogger & {
+    info: ReturnType<typeof vi.fn<ILogger["info"]>>;
+    warn: ReturnType<typeof vi.fn<ILogger["warn"]>>;
+    error: ReturnType<typeof vi.fn<ILogger["error"]>>;
+    debug: ReturnType<typeof vi.fn<ILogger["debug"]>>;
+    trace: ReturnType<typeof vi.fn<ILogger["trace"]>>;
+    fatal: ReturnType<typeof vi.fn<ILogger["fatal"]>>;
+    flush: ReturnType<typeof vi.fn<ILogger["flush"]>>;
+    child: ReturnType<typeof vi.fn<ILogger["child"]>>;
+  } = {
+    info: vi.fn<ILogger["info"]>(),
+    warn: vi.fn<ILogger["warn"]>(),
+    error: vi.fn<ILogger["error"]>(),
+    debug: vi.fn<ILogger["debug"]>(),
+    trace: vi.fn<ILogger["trace"]>(),
+    fatal: vi.fn<ILogger["fatal"]>(),
+    flush: vi.fn<ILogger["flush"]>(async () => {}),
+    child: vi.fn<ILogger["child"]>(() => logger),
   };
 
-  return logger as unknown as ILogger;
+  return logger;
 }
 
 describe("logDiagnosticEvent", () => {
   it("logs structured reason codes and evidence", () => {
-    const logger = createMockLogger() as unknown as Record<
-      string,
-      ReturnType<typeof vi.fn>
-    >;
+    const logger = createMockLogger();
 
-    logDiagnosticEvent(logger as unknown as ILogger, {
+    logDiagnosticEvent(logger, {
       event: "plugin.routes.validation",
       message: "Plugin route validation failed",
       reasonCode: "route_validation_failed",
@@ -48,13 +55,10 @@ describe("logDiagnosticEvent", () => {
   });
 
   it("forwards errors on error-level diagnostic events", () => {
-    const logger = createMockLogger() as unknown as Record<
-      string,
-      ReturnType<typeof vi.fn>
-    >;
+    const logger = createMockLogger();
     const error = new Error("handler missing");
 
-    logDiagnosticEvent(logger as unknown as ILogger, {
+    logDiagnosticEvent(logger, {
       event: "plugin.handler.resolve",
       message: "Plugin handler file not found",
       reasonCode: "handler_not_found",
@@ -75,11 +79,8 @@ describe("logDiagnosticEvent", () => {
   });
 
   it("uses the context logger event envelope and only adds agent diagnostics when enabled", () => {
-    const logger = createMockLogger() as unknown as Record<
-      string,
-      ReturnType<typeof vi.fn>
-    >;
-    const contextLogger = createContextLogger(logger as unknown as ILogger, {
+    const logger = createMockLogger();
+    const contextLogger = createContextLogger(logger, {
       applicationId: "kb-labs",
       serviceId: "gateway",
       instanceId: "test",

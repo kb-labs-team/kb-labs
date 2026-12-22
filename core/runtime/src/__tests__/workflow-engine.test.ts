@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { WorkflowEngine } from '../core/workflow-engine.js';
 import type { WorkflowDefinition, WorkflowStepDefinition } from '../core/workflow-engine.js';
-import type { IResourceManager, IStorage, IEventBus, ILogger, ResourceSlot } from '@kb-labs/core-platform';
+import type { IResourceManager, IStorage, IEventBus, ResourceSlot } from '@kb-labs/core-platform';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 
 // ── Mock factories ────────────────────────────────────────────────────────────
 
@@ -34,12 +35,7 @@ function makeEvents(): IEventBus {
   return { publish: vi.fn(async () => {}), subscribe: vi.fn(), unsubscribe: vi.fn() } as unknown as IEventBus;
 }
 
-function makeLogger(): ILogger {
-  return {
-    info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn(),
-    child: vi.fn(() => makeLogger()),
-  } as unknown as ILogger;
-}
+const makeLogger = () => new NoOpLogger();
 
 // ── Simple step definitions ───────────────────────────────────────────────────
 

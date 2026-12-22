@@ -1,16 +1,12 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { authRejectionEnvelope, resolveToken, extractBearerToken } from '../auth/tokens.js';
 import { signAccessToken } from '@kb-labs/gateway-auth';
 import type { ICache } from '@kb-labs/core-platform';
+import { mockCache } from '@kb-labs/shared-testing';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
 
 function makeCache(entries: Record<string, unknown> = {}): ICache {
-  return {
-    get: vi.fn(async (key: string) => entries[key] ?? null),
-    set: vi.fn(),
-    delete: vi.fn(),
-    clear: vi.fn(),
-  } as unknown as ICache;
+  return mockCache(entries);
 }
 
 describe('authRejectionEnvelope', () => {

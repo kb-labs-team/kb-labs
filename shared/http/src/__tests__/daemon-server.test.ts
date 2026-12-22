@@ -146,10 +146,10 @@ describe('createDaemonServer()', () => {
   it('redacts credentials from logged URLs without changing the route query', async () => {
     const logged: unknown[] = [];
     const write = (...args: unknown[]) => { logged.push(args); };
-    const logger = {
+    const logger: ILogger = {
       trace: write, debug: write, info: write, warn: write, error: write, fatal: write,
-      flush: vi.fn().mockResolvedValue(undefined), child: vi.fn(),
-    } as unknown as ILogger;
+      flush: vi.fn(async () => undefined), child: vi.fn(() => logger),
+    };
     let receivedQuery: Record<string, unknown> | undefined;
     const server = await make({
       logger,

@@ -7,6 +7,7 @@ import {
   validateErrorEnvelope,
 } from '@kb-labs/core-platform';
 import type { ILogger } from '@kb-labs/core-platform';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { PluginError } from '@kb-labs/plugin-contracts';
 import * as pluginContracts from '@kb-labs/plugin-contracts';
 import { registry, registerBuiltinCommands } from '@kb-labs/cli-commands';
@@ -401,13 +402,4 @@ describe('plugin executor adapter errors', () => {
   });
 });
 
-const noopLogger: ILogger = {
-  trace() {},
-  debug() {},
-  info() {},
-  warn() {},
-  error() {},
-  fatal() {},
-  flush: async () => {},
-  child: () => noopLogger,
-};
+const noopLogger: ILogger = new NoOpLogger();

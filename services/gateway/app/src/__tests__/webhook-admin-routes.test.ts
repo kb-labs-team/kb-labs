@@ -11,7 +11,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
-import type { ILogger } from '@kb-labs/core-platform';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { ManifestV3 } from '@kb-labs/plugin-contracts';
 import type { IResourceBroker } from '@kb-labs/core-resource-broker';
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
@@ -49,13 +49,7 @@ function makeManifest(pluginId: string, events: string[]): ManifestV3 {
   };
 }
 
-const noopLogger: ILogger = {
-  info: vi.fn(),
-  warn: vi.fn(),
-  error: vi.fn(),
-  debug: vi.fn(),
-  child: vi.fn(function () { return noopLogger; }),
-} as unknown as ILogger;
+const noopLogger = new NoOpLogger();
 
 function makeAuthContext(namespaceId = NS) {
   return {

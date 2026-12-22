@@ -119,6 +119,15 @@ func (a *primitivesAdapter) State() *primitives.State {
 	return a.state
 }
 
+// SetPTYArtifactDir configures the directory under which clitest stores
+// redacted session.cast recordings and screen snapshots for PTY steps.
+func (a *primitivesAdapter) SetPTYArtifactDir(dir string) {
+	if a == nil || a.state == nil {
+		return
+	}
+	a.state.PTYArtifactDir = strings.TrimSpace(dir)
+}
+
 // Close closes tracked PTY sessions and deletes any auto-created temp workspace.
 func (a *primitivesAdapter) Close() error {
 	if a == nil {

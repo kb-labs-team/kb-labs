@@ -151,6 +151,11 @@ func ValidateCaseRun(r *CaseRun, reportDir string) error {
 		if err := validateEvidenceRef(reportDir, fmt.Sprintf("claims[%d].log", i), c.LogRef, c.LogDigest); err != nil {
 			return err
 		}
+		if reportDir != "" && c.LogRef != "" {
+			if err := verifyStepLogSidecars(reportDir, fmt.Sprintf("claims[%d].log", i), c.LogRef); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -287,6 +292,67 @@ func WriteServiceJourneyJSON(path string, r *ServiceJourneyReport, reportDir str
 type EvidenceArtifact struct {
 	Ref    string
 	Digest string
+}
+
+// EvidenceDirForRun returns <reportDir>/qa-evidence/<sha256(runID)[:16]>.
+func EvidenceDirForRun(reportDir, runID string) string {
+	runSum := sha256.Sum256([]byte(runID))
+	runHash := hex.EncodeToString(runSum[:])[:16]
+	return filepath.Join(reportDir, "qa-evidence", runHash)
+}
+
+// SidecarForFile computes a reportDir-relative POSIX ref and lowercase SHA-256
+// digest for an existing file contained inside reportDir.
+func SidecarForFile(reportDir, filePath string) (EvidenceArtifact, error) {
+	absReport, err := filepath.EvalSymlinks(reportDir)
+	if err != nil {
+		return EvidenceArtifact{}, fmt.Errorf("resolve report dir: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(filePath)
+	if err != nil {
+		return EvidenceArtifact{}, fmt.Errorf("resolve sidecar %q: %w", filePath, err)
+	}
+	rel, err := filepath.Rel(absReport, resolved)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return EvidenceArtifact{}, fmt.Errorf("sidecar %q escapes report directory", filePath)
+	}
+	digest, err := SHA256File(resolved)
+	if err != nil {
+		return EvidenceArtifact{}, err
+	}
+	return EvidenceArtifact{
+		Ref:    filepath.ToSlash(rel),
+		Digest: digest,
+	}, nil
+}
+
+func verifyStepLogSidecars(reportDir, label, logRef string) error {
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(logRef)))
+	full := filepath.Join(reportDir, filepath.FromSlash(clean))
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return fmt.Errorf("%s sidecar check read %q: %w", label, logRef, err)
+	}
+	lines := strings.Split(string(data), "\n")
+	for idx, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "{") || !strings.Contains(trimmed, `"sidecar"`) {
+			continue
+		}
+		var sc struct {
+			Type   string `json:"type"`
+			Kind   string `json:"kind"`
+			Ref    string `json:"ref"`
+			Digest string `json:"digest"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &sc); err != nil || sc.Type != "sidecar" {
+			continue
+		}
+		if err := validateEvidenceRef(reportDir, fmt.Sprintf("%s.sidecar[%d](%s)", label, idx, sc.Kind), sc.Ref, sc.Digest); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // WriteEvidenceArtifact writes redacted content under
