@@ -549,14 +549,27 @@ func verifyStagedBootstrapState(stageRoot string, request BootstrapRequest) erro
 			if expected.Package == "" {
 				expected.Package = preserved.Package
 			}
-			if item.Source != "marketplace" || item.Package != preserved.Package || !reflect.DeepEqual(item, expected) {
-				return fmt.Errorf("staged lock changed preserved Marketplace row %q", preserved.ID)
+			diffs := diffPreservedMarketplaceItem(item, expected, true)
+			if item.Source != "marketplace" {
+				diffs = addUniqueSorted(diffs, "source")
+			}
+			if item.Package != preserved.Package {
+				diffs = addUniqueSorted(diffs, "package")
+			}
+			if len(diffs) > 0 {
+				return fmt.Errorf("staged lock changed preserved Marketplace row %q (fields: %s)", preserved.ID, strings.Join(diffs, ", "))
 			}
 			if err := verifyMarketplacePackage(stageRoot, item, preserved.Package, item.Version); err != nil {
 				return fmt.Errorf("verify preserved Marketplace row %q: %w", preserved.ID, err)
 			}
-		} else if item.Source != "local" || !reflect.DeepEqual(item, preserved.Entry) {
-			return fmt.Errorf("staged lock changed preserved local row %q", preserved.ID)
+		} else {
+			diffs := diffPreservedMarketplaceItem(item, preserved.Entry, false)
+			if item.Source != "local" {
+				diffs = addUniqueSorted(diffs, "source")
+			}
+			if len(diffs) > 0 {
+				return fmt.Errorf("staged lock changed preserved local row %q (fields: %s)", preserved.ID, strings.Join(diffs, ", "))
+			}
 		}
 	}
 	for _, artifact := range request.SealedArtifacts {
@@ -568,6 +581,70 @@ func verifyStagedBootstrapState(stageRoot string, request BootstrapRequest) erro
 		}
 	}
 	return nil
+}
+
+func diffPreservedMarketplaceItem(actual, expected Item, ignoreResolvedPath bool) []string {
+	var diffs []string
+	checkString := func(name, got, want string) {
+		if got != want {
+			diffs = append(diffs, name)
+		}
+	}
+	checkString("version", actual.Version, expected.Version)
+	checkString("integrity", actual.Integrity, expected.Integrity)
+	checkString("treeIntegrity", actual.TreeIntegrity, expected.TreeIntegrity)
+	if !ignoreResolvedPath {
+		checkString("resolvedPath", actual.ResolvedPath, expected.ResolvedPath)
+	}
+	checkString("package", actual.Package, expected.Package)
+	checkString("source", actual.Source, expected.Source)
+	checkString("marketplaceSource", actual.MarketplaceSource, expected.MarketplaceSource)
+	checkString("signatureStatus", actual.SignatureStatus, expected.SignatureStatus)
+	checkString("marketplaceSourceUrl", actual.MarketplaceSourceURL, expected.MarketplaceSourceURL)
+	checkString("marketplaceSourceChannel", actual.MarketplaceSourceChannel, expected.MarketplaceSourceChannel)
+	checkString("marketplaceSourceKeyFingerprint", actual.MarketplaceSourceKeyFingerprint, expected.MarketplaceSourceKeyFingerprint)
+	if actual.Enabled != expected.Enabled {
+		diffs = append(diffs, "enabled")
+	}
+	checkString("link", actual.Link, expected.Link)
+	checkString("artifactSha256", actual.ArtifactSHA256, expected.ArtifactSHA256)
+	checkString("managedBy", actual.ManagedBy, expected.ManagedBy)
+
+	for key, actualRaw := range actual.Extra {
+		expectedRaw, exists := expected.Extra[key]
+		if !exists || !jsonRawEqual(actualRaw, expectedRaw) {
+			diffs = append(diffs, "extra."+key)
+		}
+	}
+	for key := range expected.Extra {
+		if _, exists := actual.Extra[key]; !exists {
+			diffs = append(diffs, "extra."+key)
+		}
+	}
+	sort.Strings(diffs)
+	return diffs
+}
+
+func jsonRawEqual(actual, expected json.RawMessage) bool {
+	var actualVal, expectedVal any
+	if err := json.Unmarshal(actual, &actualVal); err != nil {
+		return bytes.Equal(actual, expected)
+	}
+	if err := json.Unmarshal(expected, &expectedVal); err != nil {
+		return bytes.Equal(actual, expected)
+	}
+	return reflect.DeepEqual(actualVal, expectedVal)
+}
+
+func addUniqueSorted(items []string, value string) []string {
+	for _, existing := range items {
+		if existing == value {
+			return items
+		}
+	}
+	items = append(items, value)
+	sort.Strings(items)
+	return items
 }
 
 func requestPin(pins []BootstrapAdapterPin, id string) (BootstrapAdapterPin, bool) {
