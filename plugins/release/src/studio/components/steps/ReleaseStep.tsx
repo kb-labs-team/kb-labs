@@ -241,7 +241,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
                 padding: '10px 12px',
                 borderRadius: 8,
                 background: 'var(--bg-tertiary)',
-                border: `1px solid ${check.status === 'failed' ? 'var(--status-error-border, var(--border-primary))' : check.status === 'passed' ? 'var(--status-success-border, var(--border-primary))' : 'var(--border-hairline, var(--border-primary))'}`,
+                border: `1px solid ${check.status === 'error' ? 'var(--status-error-border, var(--border-primary))' : check.status === 'success' ? 'var(--status-success-border, var(--border-primary))' : 'var(--border-hairline, var(--border-primary))'}`,
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
