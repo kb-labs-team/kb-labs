@@ -588,8 +588,13 @@ export async function createHostConfig(
             ...(stateDaemonSecret
               ? { KB_STATE_DAEMON_SECRET: stateDaemonSecret }
               : {}),
-            ...(settings.auth !== "off" && process.env.GATEWAY_INTERNAL_SECRET
-              ? { GATEWAY_INTERNAL_SECRET: process.env.GATEWAY_INTERNAL_SECRET }
+            ...(settings.auth !== "off"
+              ? {
+                  KB_SECURED_MODE: "true",
+                  ...(process.env.GATEWAY_INTERNAL_SECRET
+                    ? { GATEWAY_INTERNAL_SECRET: process.env.GATEWAY_INTERNAL_SECRET }
+                    : {}),
+                }
               : {}),
           },
           ...(components !== undefined ? { components } : {}),

@@ -354,3 +354,59 @@ func TestSectionIsHealthyOnlyWhenEveryCheckIs(t *testing.T) {
 		t.Fatal("one failing check fails the section")
 	}
 }
+
+// case: S-392.3
+func TestInstallationSectionReportsReadOnlyStateDir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root ignores chmod 0555")
+	}
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _ := installation(t, executable)
+	state := host.State{Dir: filepath.Join(parent, "launcher-state")}
+	section := InspectInstallation(root, state)
+	got := check(t, section, "host-state")
+	if got.OK || got.Code != contracts.CodeHostStateDirUnwritable || got.Hint == "" {
+		t.Fatalf("read-only host-state check = %+v", got)
+	}
+}
+
+// case: S-392.3
+func TestInstallationSectionHandlesSpacesAndUnicodePaths(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "my проект")
+	if err := os.MkdirAll(base, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "platform root")
+	state := host.State{Dir: filepath.Join(base, "launcher state")}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := contracts.ResolvedInstallPlan{
+		Schema:       contracts.ResolvedPlanSchema,
+		ServiceGraph: contracts.ServiceGraph{PlatformVersion: "2.5.0", Services: []contracts.Service{{ID: "gateway", Command: "serve", Port: 4000, HealthCheck: "/health", Required: true}}},
+		Host:         &contracts.HostSpec{Command: executable, HealthURL: "http://127.0.0.1:4000/health"},
+	}
+	if err := receipt.Write(root, contracts.InstallReceipt{ID: "r1", Plan: plan}); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(root, contracts.GeneratedRuntimeConfigPath())
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	section := InspectInstallation(root, state)
+	if !section.OK {
+		t.Fatalf("unicode/spaces installation section = %+v", section)
+	}
+}

@@ -3,8 +3,15 @@ import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { createErrorEnvelope } from '@kb-labs/core-platform';
 import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
 
-/** Require a Gateway-verified tenant administrator for REST operator surfaces. */
+function isSecuredRestMode(): boolean {
+  return Boolean(process.env.GATEWAY_INTERNAL_SECRET) || process.env.KB_SECURED_MODE === 'true';
+}
+
+/** Require a Gateway-verified tenant administrator for REST operator surfaces in secured mode. */
 export async function requireRestOperator(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> {
+  if (!isSecuredRestMode()) {
+    return;
+  }
   const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
   if (
     identity.kind === 'identity' &&
@@ -26,12 +33,12 @@ export async function requireRestOperator(request: FastifyRequest, reply: Fastif
   });
 }
 
-/** Require a Gateway-verified non-host/non-app identity when GATEWAY_INTERNAL_SECRET is configured. */
+/** Require a Gateway-verified non-host/non-app identity when secured mode is active. */
 export async function requireRestIdentityWhenSecured(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> {
-  const secret = process.env.GATEWAY_INTERNAL_SECRET;
-  if (!secret) {
+  if (!isSecuredRestMode()) {
     return;
   }
+  const secret = process.env.GATEWAY_INTERNAL_SECRET;
   const identity = readForwardedIdentity(request.headers, secret);
   if (
     identity.kind === 'identity' &&
@@ -50,9 +57,9 @@ export async function requireRestIdentityWhenSecured(request: FastifyRequest, re
   });
 }
 
-/** Require a Gateway-verified operator when GATEWAY_INTERNAL_SECRET is configured. */
+/** Require a Gateway-verified operator when secured mode is active. */
 export async function requireRestOperatorWhenSecured(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> {
-  if (!process.env.GATEWAY_INTERNAL_SECRET) {
+  if (!isSecuredRestMode()) {
     return;
   }
   return requireRestOperator(request, reply);

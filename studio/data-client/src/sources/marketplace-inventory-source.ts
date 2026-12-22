@@ -13,4 +13,5 @@ export interface MarketplaceInstalledPackage {
 
 export interface MarketplaceInventoryDataSource {
   listPlatformAdapters(): Promise<MarketplaceInstalledPackage[]>;
+  listPlatformPlugins?(): Promise<MarketplaceInstalledPackage[]>;
 }

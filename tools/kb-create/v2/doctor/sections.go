@@ -87,7 +87,17 @@ func InspectInstallation(platformRoot string, state host.State) Section {
 		checks = append(checks, Check{ID: "config", OK: true})
 	}
 	checks = append(checks, hostSpecCheck(platformRoot, active))
-	checks = append(checks, stateCheck(platformRoot, state))
+	if stateResult := stateCheck(platformRoot, state); !stateResult.OK {
+		checks = append(checks, stateResult)
+	} else {
+		checks = append(checks, stateResult)
+		if check, found := InspectHostPID(platformRoot, state); found {
+			checks = append(checks, check)
+		}
+		if check, found := InspectOperationLock(platformRoot, state); found {
+			checks = append(checks, check)
+		}
+	}
 	return NewSection(checks)
 }
 
@@ -109,9 +119,9 @@ func stateCheck(platformRoot string, state host.State) Check {
 	if err := state.Ensure(); err != nil {
 		layout, layoutErr := versionroot.ForPlatformPath(platformRoot)
 		if layoutErr != nil {
-			return Check{ID: "host-state", Detail: "Cannot write to " + state.Dir + ": " + err.Error(), Hint: "Fix the permissions on the path shown, then rerun `kb-create doctor`."}
+			return Check{ID: "host-state", Code: contracts.CodeHostStateDirUnwritable, Detail: "Cannot write to " + state.Dir + ": " + err.Error(), Hint: "Fix the permissions on the path shown, then rerun `kb-create doctor`."}
 		}
-		return Check{ID: "host-state", Detail: "Cannot write to " + state.Dir + ": " + err.Error(), Hint: "Fix permissions on the install-root state directory, then rerun `" + contracts.ShellCommand("kb-create", "doctor", "--platform-root", layout.InstallRoot()) + "`."}
+		return Check{ID: "host-state", Code: contracts.CodeHostStateDirUnwritable, Detail: "Cannot write to " + state.Dir + ": " + err.Error(), Hint: "Fix permissions on the install-root state directory, then rerun `" + contracts.ShellCommand("kb-create", "doctor", "--platform-root", layout.InstallRoot()) + "`."}
 	}
 	return Check{ID: "host-state", OK: true, Detail: state.Dir}
 }

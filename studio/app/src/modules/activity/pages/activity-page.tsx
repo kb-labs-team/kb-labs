@@ -3,7 +3,7 @@ import { useActivityNavigation } from '../use-activity-navigation'
 import { controlReceiptState } from '../control-receipt'
 import { useShellBack } from '@kb-labs/studio-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Bell, BellOff, ChevronDown, ChevronRight, Clock3, FileText } from 'lucide-react'
 import { formatRelativeTime, UIBadge, UIButton, UIInput, UIPage, UIPageHeader, UIProgress, UISelect, UITabs } from '@kb-labs/studio-ui-kit'
 import type { ActivityRecord, ActivityInteraction, ActivityActionDescriptor } from '@kb-labs/core-platform'

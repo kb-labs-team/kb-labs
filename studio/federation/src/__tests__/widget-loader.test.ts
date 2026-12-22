@@ -93,17 +93,61 @@ describe('S-381.5 — federation remote validation and origin allowlist', () => 
     );
   });
 
-  // case: S-391.1
+  // case: S-381.5
   it('keeps root-relative remoteEntryUrl same-origin when KB_API_BASE_URL is relative', () => {
     (globalThis as { window?: unknown }).window = {
-      location: { origin: 'http://localhost:3000' },
+      location: { origin: 'http://127.0.0.1:4000' },
       __KB_STUDIO_CONFIG__: {
         KB_API_BASE_URL: '/api/v1',
       },
     };
 
+    const resolved = resolveEntryUrl('/api/v1/projects/p1/plugins/demo/remoteEntry.js?v=1');
+    expect(resolved).toBe('/api/v1/projects/p1/plugins/demo/remoteEntry.js?v=1');
+    expect(resolved).not.toContain('http://localhost');
     expect(
       resolveEntryUrl('/api/v1/projects/p1/rest/plugins/@kb-labs/agents/widgets/remoteEntry.js?v=1'),
     ).toBe('/api/v1/projects/p1/rest/plugins/@kb-labs/agents/widgets/remoteEntry.js?v=1');
+
+    expect(() => resolveEntryUrl('//evil.com/remoteEntry.js')).toThrow();
+    expect(() => resolveEntryUrl('https://evil.com/remoteEntry.js')).toThrow(
+      'Untrusted remoteEntryUrl origin: https://evil.com',
+    );
+    expect(() => resolveEntryUrl('/\\evil.com/remoteEntry.js')).toThrow();
+    expect(resolveEntryUrl('http://127.0.0.1:4000/api/v1/projects/p1/plugins/demo/remoteEntry.js')).toBe(
+      'http://127.0.0.1:4000/api/v1/projects/p1/plugins/demo/remoteEntry.js',
+    );
+  });
+
+  // case: S-381.5
+  it('preserves cross-origin KB_API_BASE_URL and ignores non-http(s) configured bases', () => {
+    (globalThis as { window?: unknown }).window = {
+      location: { origin: 'http://127.0.0.1:3000' },
+      __KB_STUDIO_CONFIG__: {
+        KB_API_BASE_URL: 'http://127.0.0.1:4000/api/v1',
+      },
+    };
+
+    expect(resolveEntryUrl('/api/v1/projects/p1/plugins/demo/remoteEntry.js')).toBe(
+      'http://127.0.0.1:4000/api/v1/projects/p1/plugins/demo/remoteEntry.js',
+    );
+
+    (globalThis as { window?: unknown }).window = {
+      location: { origin: 'http://127.0.0.1:4000' },
+      __KB_STUDIO_CONFIG__: {
+        KB_API_BASE_URL: 'ftp://evil.com/api/v1',
+        KB_ALLOWED_REMOTE_ORIGINS: 'javascript:alert(1), https://cdn.example.com',
+      },
+    };
+
+    expect(resolveEntryUrl('/api/v1/projects/p1/plugins/demo/remoteEntry.js')).toBe(
+      '/api/v1/projects/p1/plugins/demo/remoteEntry.js',
+    );
+    expect(() => resolveEntryUrl('ftp://evil.com/remoteEntry.js')).toThrow(
+      'Unsupported remoteEntryUrl scheme: ftp:',
+    );
+    expect(resolveEntryUrl('https://cdn.example.com/plugins/demo/remoteEntry.js')).toBe(
+      'https://cdn.example.com/plugins/demo/remoteEntry.js',
+    );
   });
 });

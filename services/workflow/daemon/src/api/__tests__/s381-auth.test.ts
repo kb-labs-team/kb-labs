@@ -258,9 +258,22 @@ describe('Workflow daemon API auth guards (S-381.2)', () => {
   // case: S-381.2
   it('falls back to x-tenant-id when GATEWAY_INTERNAL_SECRET is unset', async () => {
     vi.stubEnv('GATEWAY_INTERNAL_SECRET', '');
+    vi.stubEnv('KB_SECURED_MODE', '');
     const { app, hostService } = setup();
 
     await app.inject({ method: 'GET', url: '/api/v1/jobs', headers: { 'x-tenant-id': 'local-tenant' } });
     expect(hostService.listJobs).toHaveBeenCalledWith('local-tenant', {});
+  });
+
+  // case: S-381.2
+  it('fails closed with 401 when KB_SECURED_MODE=true even if GATEWAY_INTERNAL_SECRET is unset', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', '');
+    vi.stubEnv('KB_SECURED_MODE', 'true');
+    const { app, hostService } = setup();
+
+    const response = await app.inject({ method: 'GET', url: '/api/v1/jobs' });
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_REQUIRED' } });
+    expect(hostService.listJobs).not.toHaveBeenCalled();
   });
 });

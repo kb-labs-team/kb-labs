@@ -8,6 +8,9 @@
  * end-to-end across all five perimeter areas.
  */
 
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startTestHost, type RunningHost } from "./harness.js";
 import { readUxSuccessResult } from "./testkit.js";
@@ -383,5 +386,57 @@ describe("kb-host secured-mode perimeter smoke (in-process, zero Docker)", () =>
     };
     expect(openApiDoc.paths).toBeTypeOf("object");
     expect(openApiDoc.paths).not.toBeNull();
+  });
+
+  // case: S-251.1, S-381.2
+  it("lists project plugins through Gateway -> Marketplace in secured mode with and without a lockfile", async () => {
+    const projectWithoutLock = await mkdtemp(join(tmpdir(), "kb-secured-plugins-nolock-"));
+    const projectWithLock = await mkdtemp(join(tmpdir(), "kb-secured-plugins-lock-"));
+    try {
+      await mkdir(join(projectWithLock, ".kb"), { recursive: true });
+      await writeFile(
+        join(projectWithLock, ".kb", "marketplace.lock"),
+        JSON.stringify({ schema: "kb.marketplace/3", plugins: {} }),
+      );
+
+      const adminHeaders = {
+        authorization: `Bearer ${adminToken}`,
+        "content-type": "application/json",
+      };
+
+      const addWithoutLock = await running.fetchGateway("/api/v1/projects", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({ path: projectWithoutLock }),
+      });
+      expect(addWithoutLock.status).toBe(201);
+      const addedWithoutLock = (await addWithoutLock.json()) as { data: { id: string } };
+
+      const addWithLock = await running.fetchGateway("/api/v1/projects", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({ path: projectWithLock }),
+      });
+      expect(addWithLock.status).toBe(201);
+      const addedWithLock = (await addWithLock.json()) as { data: { id: string } };
+
+      const unauthRes = await running.fetchGateway(
+        `/api/v1/plugins?projectId=${encodeURIComponent(addedWithoutLock.data.id)}`,
+      );
+      expect(unauthRes.status).toBe(401);
+
+      for (const projectId of [addedWithoutLock.data.id, addedWithLock.data.id]) {
+        const res = await running.fetchGateway(
+          `/api/v1/plugins?projectId=${encodeURIComponent(projectId)}`,
+          { headers: { authorization: `Bearer ${adminToken}` } },
+        );
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as { ok: true; data: unknown[] };
+        expect(body).toEqual({ ok: true, data: [] });
+      }
+    } finally {
+      await rm(projectWithoutLock, { recursive: true, force: true });
+      await rm(projectWithLock, { recursive: true, force: true });
+    }
   });
 });

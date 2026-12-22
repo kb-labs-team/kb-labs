@@ -306,6 +306,7 @@ export class SandboxRunner implements Runner {
       hostType: 'workflow',
       ...(context.projectId ? { projectId: context.projectId } : {}),
       ...(context.tenantId ? { tenantId: context.tenantId } : {}),
+      ...(context.mode ? { mode: context.mode } : {}),
       pluginId: resolution.pluginId,
       pluginVersion: resolution.pluginVersion,
       requestId,

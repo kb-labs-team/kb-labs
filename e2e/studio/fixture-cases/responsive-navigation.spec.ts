@@ -27,7 +27,7 @@ async function expectNoHorizontalOverflow(page: Page) {
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
 }
 
-test('mobile shell renders top context bar, bottom bar, and no horizontal overflow @S-391.1', async ({ page }) => {
+test('mobile shell renders top context bar, bottom bar, and no horizontal overflow @S-395.1', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await marketplaceFixture(page);
   await mockStudioRegistry(page, []);
@@ -41,7 +41,7 @@ test('mobile shell renders top context bar, bottom bar, and no horizontal overfl
   await expectNoHorizontalOverflow(page);
 });
 
-test('pinned apps appear in mobile bottom bar and apps sheet and survive reload @S-391.2', async ({ page }) => {
+test('pinned apps appear in mobile bottom bar and apps sheet and survive reload @S-395.2', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await marketplaceFixture(page);
   await mockStudioRegistry(page, ['Alpha', 'Beta', 'Gamma'].map((name) => ({
@@ -74,7 +74,7 @@ test('pinned apps appear in mobile bottom bar and apps sheet and survive reload 
   await expectNoHorizontalOverflow(page);
 });
 
-test('mobile contextual drawer opens plugin panel and auto-closes on navigation @S-391.3', async ({ page }) => {
+test('mobile contextual drawer opens plugin panel and auto-closes on navigation @S-395.3', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await marketplaceFixture(page);
   await mockStudioRegistry(page, [{
@@ -116,7 +116,7 @@ test('mobile contextual drawer opens plugin panel and auto-closes on navigation 
   await expectNoHorizontalOverflow(page);
 });
 
-test('tablet docks 50px rail with overlay panel and desktop keeps expanded sidebar @S-391.4', async ({ page }) => {
+test('tablet docks 50px rail with overlay panel and desktop keeps expanded sidebar @S-395.4', async ({ page }) => {
   await marketplaceFixture(page);
   await mockStudioRegistry(page, []);
 
@@ -136,7 +136,7 @@ test('tablet docks 50px rail with overlay panel and desktop keeps expanded sideb
   await expect(page.getByTestId('studio-tablet-overlay-panel')).toHaveCount(0);
 });
 
-test('mobile search palette and app actions fit viewport without hover @S-391.5', async ({ page }) => {
+test('mobile search palette and app actions fit viewport without hover @S-395.5', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await marketplaceFixture(page);
   await mockStudioRegistry(page, [{
@@ -169,7 +169,7 @@ test('mobile search palette and app actions fit viewport without hover @S-391.5'
   await expect(page.getByTestId('studio-mobile-bottom-bar').getByRole('button', { name: 'Alpha', exact: true })).toBeVisible();
 });
 
-test('mobile bottom sheet toggles half/full detents and drags down to dismiss @S-391.7', async ({ page }) => {
+test('mobile bottom sheet toggles half/full detents and drags down to dismiss @S-395.7', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await marketplaceFixture(page);
   await mockStudioRegistry(page, [{
@@ -207,7 +207,7 @@ test('mobile bottom sheet toggles half/full detents and drags down to dismiss @S
   await expect(appsSheet).toBeHidden();
 });
 
-test('unified mobile hub switches Apps/Workspace and DnD reorders pinned apps persistently @S-391.8', async ({ page }) => {
+test('unified mobile hub switches Apps/Workspace and DnD reorders pinned apps persistently @S-395.8', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await marketplaceFixture(page);
   await mockStudioRegistry(page, ['Alpha', 'Beta'].map((name) => ({
@@ -267,7 +267,7 @@ test('unified mobile hub switches Apps/Workspace and DnD reorders pinned apps pe
   }).toBe(true);
 });
 
-test('core studio sections render without horizontal overflow on mobile and tablet @S-391.6', async ({ page }) => {
+test('core studio sections render without horizontal overflow on mobile and tablet @S-395.6', async ({ page }) => {
   const routes = [
     '/',
     '/activity',

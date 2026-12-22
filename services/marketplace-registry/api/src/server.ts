@@ -76,17 +76,18 @@ export async function createRegistryServer(opts: RegistryServerOptions): Promise
       app.setErrorHandler((err: FastifyError, request, reply) => {
         const code: string = (err as FastifyError & { code?: string }).code ?? 'UNKNOWN';
 
+        const hint = (err as FastifyError & { hint?: string }).hint;
         if (code === 'PACKAGE_NOT_FOUND' || code === 'VERSION_NOT_FOUND') {
           return reply.code(404).send({ error: 'NotFound', code, message: err.message });
         }
-        if (code === 'VERSION_ALREADY_EXISTS') {
-          return reply.code(409).send({ error: 'Conflict', code, message: err.message });
+        if (code === 'VERSION_ALREADY_EXISTS' || code === 'CHANNEL_REVISION_CONFLICT') {
+          return reply.code(409).send({ error: 'Conflict', code, message: err.message, ...(hint ? { hint } : {}) });
         }
-        if (code === 'TARBALL_TOO_LARGE' || code === 'INVALID_MANIFEST' || code === 'INVALID_METADATA') {
-          return reply.code(422).send({ error: 'UnprocessableEntity', code, message: err.message });
+        if (code === 'TARBALL_TOO_LARGE' || code === 'INVALID_MANIFEST' || code === 'INVALID_METADATA' || code === 'INVALID_CHANNEL') {
+          return reply.code(422).send({ error: 'UnprocessableEntity', code, message: err.message, ...(hint ? { hint } : {}) });
         }
-        if (code === 'FORBIDDEN' || code === 'VERSION_YANKED') {
-          return reply.code(403).send({ error: 'Forbidden', code, message: err.message });
+        if (code === 'FORBIDDEN' || code === 'VERSION_YANKED' || code === 'OFFICIAL_NAMESPACE_FORBIDDEN') {
+          return reply.code(403).send({ error: 'Forbidden', code, message: err.message, ...(hint ? { hint } : {}) });
         }
         if (err.statusCode === 401) {
           return reply.code(401).send({ error: 'Unauthorized', code: 'UNAUTHORIZED', message: err.message });

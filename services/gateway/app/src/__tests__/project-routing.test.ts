@@ -12,6 +12,8 @@ import {
   registerProjectRoutes,
   rewriteStaticProxyRequestHeaders,
 } from "../project-routing.js";
+import { registerGatewayUxBoundary } from "../ux-boundary.js";
+import { NoOpLogger } from "@kb-labs/core-platform/noop";
 import type { ProjectOriginTrustOptions } from "../project-origin.js";
 
 const PROJECT_SERVICES = [{ serviceId: "rest", rewritePrefix: "/api/v1", healthCheck: "/health" }];
@@ -592,6 +594,52 @@ describe("registerProjectRoutes", () => {
       expect(response.rawPayload.toString("utf8")).toBe(reply.body);
     }
     expect(seen).toHaveLength(wireReplies.length);
+  });
+
+  // case: S-045.1
+  it("preserves MCP Streamable HTTP 406 JSON-RPC error instead of rewriting to 500 KB_RUNTIME_UNEXPECTED", async () => {
+    const mcpErrorBody = JSON.stringify({
+      jsonrpc: "2.0",
+      error: {
+        code: -32000,
+        message: "Not Acceptable: Client must accept both application/json and text/event-stream",
+      },
+      id: null,
+    });
+    upstream = createServer((_req, res) => {
+      res.writeHead(406, { "content-type": "application/json" });
+      res.end(mcpErrorBody);
+    });
+    await new Promise<void>((resolve) => {
+      upstream!.listen(0, "127.0.0.1", resolve);
+    });
+    const port = (upstream.address() as { port: number }).port;
+    app = Fastify();
+    registerGatewayUxBoundary(app, new NoOpLogger());
+    await registerProjectRoutes(
+      app,
+      [{ serviceId: "mcp", rewritePrefix: "/", healthCheck: "/health" }],
+      {
+        resolveProjectService: async () => ({
+          baseUrl: `http://127.0.0.1:${port}`,
+          pathPrefix: "/mcp",
+          headers: {},
+          release: () => undefined,
+        }),
+      },
+    );
+    await app.ready();
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/projects/prj_fixture/mcp",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      payload: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+    });
+
+    expect(response.statusCode, response.body).toBe(406);
+    expect(response.headers["content-type"]).toContain("application/json");
+    expect(response.body).toBe(mcpErrorBody);
   });
 
   // case: S-192.1

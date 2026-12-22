@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
-import { appendFileSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -13,7 +13,7 @@ import { readPlatformReleaseConfig, releaseFlowRootPackages, shippedPlatformPack
 
 const EXPECTED_PLUGINS = [
   '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/review', '@kb-labs/commit',
-  '@kb-labs/release',
+  '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/viewer',
 ];
 const EXPECTED_NPM_REGISTRY = 'https://registry.npmjs.org';
 
@@ -33,16 +33,24 @@ function parseArgs(argv) {
   return result;
 }
 
+function normalizeSha256Digest(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  if (/^sha256:[a-f0-9]{64}$/.test(trimmed)) return trimmed;
+  if (/^[a-f0-9]{64}$/.test(trimmed)) return `sha256:${trimmed}`;
+  return null;
+}
+
 export function verifyArtifactAPIRecords({ records, candidateId, runId,
                                            platformArtifactId, marketplaceArtifactId,
                                            platformDigest, marketplaceDigest }) {
   const expected = [
-    { name: `release-candidate-${candidateId}`, id: String(platformArtifactId), digest: platformDigest },
-    { name: `marketplace-candidate-${candidateId}`, id: String(marketplaceArtifactId), digest: marketplaceDigest },
+    { name: `release-candidate-${candidateId}`, id: String(platformArtifactId), digest: normalizeSha256Digest(platformDigest) },
+    { name: `marketplace-candidate-${candidateId}`, id: String(marketplaceArtifactId), digest: normalizeSha256Digest(marketplaceDigest) },
   ];
   const verified = {};
   for (const item of expected) {
-    if (!item.id || item.id === 'undefined' || !/^sha256:[a-f0-9]{64}$/i.test(item.digest ?? '')) {
+    if (!item.id || item.id === 'undefined' || !item.digest) {
       throw new Error(`upload metadata is incomplete for ${item.name}`);
     }
     const matches = records.filter(record => record?.name === item.name);
@@ -50,7 +58,7 @@ export function verifyArtifactAPIRecords({ records, candidateId, runId,
     const [record] = matches;
     if (String(record.id) !== item.id || record.expired !== false
         || String(record.workflow_run?.id ?? '') !== String(runId)
-        || String(record.digest ?? '').toLowerCase() !== item.digest.toLowerCase()) {
+        || String(record.digest ?? '').toLowerCase() !== item.digest) {
       throw new Error(`artifact API identity or digest differs from this run's upload for ${item.name}`);
     }
     verified[item.name] = {
@@ -109,7 +117,7 @@ export function buildS3531Evidence({ candidate, artifactRecords, platformDigest,
       'candidate, commit, run, and platform version provenance',
       'release plan and platform package manifest membership',
       'sealed platform runtime inventory package versions and tarball digests',
-      'Marketplace package closure, configured adapter roots, and five product plugins',
+      'Marketplace package closure, configured adapter roots, and eight product plugins',
       'Marketplace default membership and platform-owned dependency identities',
       'downloaded sealed index accepted by the installer planner',
     ],
@@ -236,7 +244,7 @@ export function validateMarketplaceArtifact(marketplaceDir, bundleDir, candidate
   verifyCandidateRunIdentity({ platformProvenance, marketplaceCandidate: release.candidate, ...candidate });
   if (config.marketplacePlugins.length !== EXPECTED_PLUGINS.length
       || [...config.marketplacePlugins].sort().join('\0') !== [...EXPECTED_PLUGINS].sort().join('\0')) {
-    throw new Error('platform release config no longer contains exactly the five product plugin roots');
+    throw new Error('platform release config no longer contains exactly the eight product plugin roots');
   }
   const verified = readMarketplaceReleaseManifest({
     path: releasePath,
@@ -289,6 +297,75 @@ export function validateMarketplaceArtifact(marketplaceDir, bundleDir, candidate
   return { ...verified, packages: stageRows.map(({ name, version, sha256 }) => ({ name, version, sha256 })) };
 }
 
+export const PLAN_CHECK_MAX_BUFFER = 64 * 1024 * 1024;
+
+function extractJsonError(text) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  try {
+    const parsed = JSON.parse(text);
+    if (typeof parsed?.error === 'string' && parsed.error.trim()) return parsed.error.trim();
+    if (parsed?.error && typeof parsed.error === 'object') return JSON.stringify(parsed.error);
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function formatPlanCheckFailure(command) {
+  const details = [];
+  if (command?.error) {
+    const code = command.error.code;
+    const message = command.error.message;
+    if (code && message && !message.includes(code)) {
+      details.push(`${code}: ${message}`);
+    } else if (message || code) {
+      details.push(message || code);
+    }
+  }
+  if (command?.status !== undefined) details.push(`status=${command.status}`);
+  if (command?.signal) details.push(`signal=${command.signal}`);
+  const stderr = typeof command?.stderr === 'string' ? command.stderr.trim() : '';
+  const stdout = typeof command?.stdout === 'string' ? command.stdout.trim() : '';
+  const jsonError = extractJsonError(stdout) || extractJsonError(stderr);
+  if (jsonError) {
+    details.push(`error=${jsonError.slice(-1200)}`);
+  } else {
+    const output = (stderr || stdout).slice(-1200);
+    if (output) details.push(output);
+  }
+  const summary = details.length > 0 ? details.join('; ') : 'unknown command failure';
+  return `downloaded release index failed the installed launcher seal check: ${summary}`;
+}
+
+export function runPlanSealCheck({
+  workspaceRoot,
+  indexPath,
+  channel,
+  platformRoot,
+  gatewayUrl,
+  xdgDataHome,
+  command = 'go',
+  args = ['-C', 'tools/kb-create', 'run', '.',
+    'plan', '--json', '--index', indexPath,
+    '--platform-channel', channel,
+    '--platform-root', platformRoot, '--gateway-url', gatewayUrl],
+  maxBuffer = PLAN_CHECK_MAX_BUFFER,
+  timeout = 180000,
+  spawn = spawnSync,
+}) {
+  const result = spawn(command, args, {
+    cwd: workspaceRoot,
+    encoding: 'utf8',
+    timeout,
+    maxBuffer,
+    env: { ...process.env, XDG_DATA_HOME: xdgDataHome },
+  });
+  if (result.error || result.status !== 0) {
+    throw new Error(formatPlanCheckFailure(result));
+  }
+  return result;
+}
+
 export async function verifyDownloadedArtifacts(options) {
   const { candidateId, commitSha, runId, version, platformBundleDir, marketplaceDir,
     planPath, repository, platformArtifactId, marketplaceArtifactId,
@@ -315,18 +392,24 @@ export async function verifyDownloadedArtifacts(options) {
     });
     const port = probe.address().port;
     await new Promise((resolvePromise, reject) => probe.close(error => error ? reject(error) : resolvePromise()));
-    const command = spawnSync('go', ['-C', 'tools/kb-create', 'run', './v2/cmd/kb-create-v2',
-      'plan', '--json', '--index', join(platformBundleDir, 'release-index.json'),
-      '--platform-root', join(temporary, 'platform'), '--gateway-url', `http://127.0.0.1:${port}`],
-    { cwd: workspaceRoot, encoding: 'utf8', timeout: 180000 });
-    if (command.error || command.status !== 0) {
-      throw new Error(`downloaded release index failed the installed launcher seal check: ${(command.stderr || command.stdout || command.error?.message || '').slice(-1200)}`);
-    }
+    const channel = version.includes('-canary.') ? 'canary' : 'stable';
+    runPlanSealCheck({
+      workspaceRoot,
+      indexPath: join(platformBundleDir, 'release-index.json'),
+      channel,
+      platformRoot: join(temporary, 'platform'),
+      gatewayUrl: `http://127.0.0.1:${port}`,
+      xdgDataHome: temporary,
+    });
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
   return buildS3531Evidence({ candidate, artifactRecords, platformDigest, marketplaceDigest,
     platformData, marketplaceData, marketplaceSourceUrl: config.marketplaceSources?.[0]?.url });
+}
+
+export function writeEvidenceFile(evidencePath, result) {
+  writeFileSync(resolve(evidencePath), `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx' });
 }
 
 async function main() {
@@ -349,7 +432,7 @@ async function main() {
   });
   const line = JSON.stringify({ status: 'artifact-evidence-verified', ...result });
   if (args['evidence-path']) {
-    writeFileSync(resolve(args['evidence-path']), `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx' });
+    writeEvidenceFile(args['evidence-path'], result);
   }
   process.stdout.write(`${line}\n`);
   if (process.env.GITHUB_STEP_SUMMARY) {

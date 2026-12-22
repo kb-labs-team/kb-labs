@@ -74,6 +74,27 @@ describe('SandboxRunner — CLI command workspace routing', () => {
     })
   })
 
+  // case: S-379.7
+  it('propagates explicit local and secured execution mode to the plugin descriptor', async () => {
+    const { runner, execute } = createRunner()
+    const localRequest = makeRequest({ json: true }, {})
+    localRequest.context = { ...localRequest.context, mode: 'local', tenantId: 'local' }
+    await runner.execute(localRequest)
+
+    const securedRequest = makeRequest({ json: true }, {})
+    securedRequest.context = { ...securedRequest.context, mode: 'secured' }
+    await runner.execute(securedRequest)
+
+    expect(execute.mock.calls[0]?.[0].descriptor).toMatchObject({
+      mode: 'local',
+      tenantId: 'local',
+    })
+    expect(execute.mock.calls[1]?.[0].descriptor).toMatchObject({
+      mode: 'secured',
+    })
+    expect(execute.mock.calls[1]?.[0].descriptor.tenantId).toBeUndefined()
+  })
+
   // case: S-327.1
   it('uses the task worktree for direct flags and existing CLI input objects', async () => {
     const { runner, execute } = createRunner()

@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AuthContext } from "@kb-labs/gateway-contracts";
 import { MarketplaceClient } from "../marketplace-client.js";
+
+const userAuth: AuthContext = {
+  type: "user",
+  userId: "user-1",
+  namespaceId: "tenant-1",
+  tier: "pro",
+  permissions: ["plugins:write"],
+};
 
 describe("MarketplaceClient", () => {
   afterEach(() => {
@@ -47,5 +56,30 @@ describe("MarketplaceClient", () => {
     });
     expect(init?.headers).not.toHaveProperty("x-kb-auth-type");
     expect(init?.headers).not.toHaveProperty("x-kb-auth-user-id");
+  });
+
+  // case: S-251.1, S-381.2
+  it("forwards verified caller identity headers for project plugin operations when configured", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockImplementation(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new MarketplaceClient("http://127.0.0.1:5070", "gateway-internal-secret");
+
+    await client.listPackages({ kind: "plugin", scope: "project", projectRoot: "/project-a" }, userAuth);
+    await client.setEnabled({ packageId: "@kb-labs/commit", scope: "project", projectRoot: "/project-a" }, true, userAuth);
+    await client.installPackages({ specs: ["@kb-labs/commit"], scope: "project", projectRoot: "/project-a" }, userAuth);
+    await client.uninstallPackages({ packageIds: ["@kb-labs/commit"], scope: "project", projectRoot: "/project-a" }, userAuth);
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init?.headers).toMatchObject({
+        "x-internal-secret": "gateway-internal-secret",
+        "x-kb-auth-type": "user",
+        "x-kb-auth-user-id": "user-1",
+        "x-kb-auth-namespace-id": "tenant-1",
+        "x-kb-auth-tier": "pro",
+        "x-kb-auth-permissions": JSON.stringify(["plugins:write"]),
+      });
+    }
   });
 });

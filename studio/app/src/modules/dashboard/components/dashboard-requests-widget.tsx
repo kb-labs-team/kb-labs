@@ -1,7 +1,6 @@
 import { UICard, UIIcon, UILineChart } from '@kb-labs/studio-ui-kit';
 import { useHealthStatus } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
-import { UICard } from '@kb-labs/studio-ui-kit';
 
 export function DashboardRequestsWidget() {
   const sources = useDataSources();

@@ -196,6 +196,12 @@ export default function WorkflowDefinitionDetail() {
       <UIPageHeader
         title={workflowDef.name}
         description={workflowDef.description?.trim() === workflowDef.name.trim() ? undefined : workflowDef.description}
+        breadcrumbs={[
+          { title: 'Home', href: '/' },
+          { title: 'Workflows', href: '/p/workflows/runs' },
+          { title: 'Definitions', href: '/p/workflows/definitions' },
+          { title: workflowDef.name },
+        ]}
         actions={
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <UIButton

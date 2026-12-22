@@ -2,6 +2,9 @@ package resolve
 
 import (
 	"fmt"
+	"slices"
+	"sort"
+	"strings"
 
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
@@ -32,14 +35,14 @@ func ValidateUpdate(active contracts.InstallReceipt, target contracts.ResolvedIn
 			"the selected platform version could not be compared with the installed version",
 			"check the selected release index and rerun `kb-create update`", err)
 	}
-	if comparison < 0 {
+	if comparison < 0 && !isSameBaseCanaryTransition(installedVersion, targetVersion) {
 		failure := contracts.NewDiag(contracts.CodeUpdateDowngradeRefused,
 			fmt.Sprintf("The requested platform version %s is older than installed version %s.", targetVersion, installedVersion),
 			"use `kb-create rollback`", nil)
 		failure.Meta = map[string]any{"installed": installedVersion, "target": targetVersion}
 		return UpdateRequired, failure
 	}
-	if comparison == 0 {
+	if comparison == 0 && updateSelectionMatches(active.Plan.Request, target.Request) {
 		return UpdateAlreadyUpToDate, nil
 	}
 	targetSDK := sdkVersion(target, source)
@@ -80,4 +83,65 @@ func sdkVersion(target contracts.ResolvedInstallPlan, source catalog.Catalog) st
 		return source.Channels[target.Request.SDK.Channel]
 	}
 	return ""
+}
+
+func isSameBaseCanaryTransition(installedVersion, targetVersion string) bool {
+	if installedVersion == targetVersion {
+		return false
+	}
+	installedBase, installedCanary := canaryBase(installedVersion)
+	targetBase, targetCanary := canaryBase(targetVersion)
+	return installedCanary && targetCanary && installedBase == targetBase
+}
+
+func canaryBase(version string) (string, bool) {
+	withoutBuild, _, _ := strings.Cut(version, "+")
+	base, pre, hasPre := strings.Cut(withoutBuild, "-")
+	if !hasPre {
+		return "", false
+	}
+	id, ok := strings.CutPrefix(pre, "canary.")
+	if !ok || id == "" || strings.Contains(id, ".") {
+		return "", false
+	}
+	return base, true
+}
+
+func updateSelectionMatches(active, target contracts.InstallRequest) bool {
+	if normalizedServiceProfile(active.ServiceProfile) != normalizedServiceProfile(target.ServiceProfile) {
+		return false
+	}
+	return slices.Equal(normalizedOptionalComponents(active.Components), normalizedOptionalComponents(target.Components))
+}
+
+func normalizedServiceProfile(profile string) string {
+	profile = strings.TrimSpace(profile)
+	if profile == "" {
+		return "default"
+	}
+	return profile
+}
+
+func normalizedOptionalComponents(components *[]string) []string {
+	if components == nil || len(*components) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(*components))
+	result := make([]string, 0, len(*components))
+	for _, component := range *components {
+		component = strings.TrimSpace(component)
+		if component == "" {
+			continue
+		}
+		if _, exists := seen[component]; exists {
+			continue
+		}
+		seen[component] = struct{}{}
+		result = append(result, component)
+	}
+	if len(result) == 0 {
+		return nil
+	}
+	sort.Strings(result)
+	return result
 }

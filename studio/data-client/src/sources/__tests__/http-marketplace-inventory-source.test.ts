@@ -13,4 +13,15 @@ describe('HttpMarketplaceInventorySource', () => {
       params: { scope: 'platform', kind: 'adapter' },
     });
   });
+
+  // case: S-182.16
+  it('lists plugins from the platform Marketplace inventory', async () => {
+    const fetch = vi.fn().mockResolvedValue({ entries: [], total: 0 });
+    const source = new HttpMarketplaceInventorySource({ fetch } as unknown as HttpClient);
+
+    await expect(source.listPlatformPlugins()).resolves.toEqual([]);
+    expect(fetch).toHaveBeenCalledWith('/marketplace/packages', {
+      params: { scope: 'platform', kind: 'plugin' },
+    });
+  });
 });

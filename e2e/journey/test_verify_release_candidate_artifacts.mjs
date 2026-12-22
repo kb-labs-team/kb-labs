@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  PLAN_CHECK_MAX_BUFFER,
+  formatPlanCheckFailure,
+  runPlanSealCheck,
   verifyArtifactAPIRecords,
   buildS3531Evidence,
   verifyCandidateRunIdentity,
   verifyPlanPackageSet,
+  writeEvidenceFile,
 } from './verify_release_candidate_artifacts.mjs';
 
 const candidateId = 'candidate-353';
@@ -34,6 +39,31 @@ test('S-375.1 binds exactly the two uploaded artifact API records to this run an
     [`release-candidate-${candidateId}`]: { id: '21', workflowRunId: runId, digest: digestA },
     [`marketplace-candidate-${candidateId}`]: { id: '22', workflowRunId: runId, digest: digestB },
   });
+});
+
+test('S-375.1 normalizes bare 64-hex upload-artifact digests to match prefixed API digests', () => {
+  const result = verifyArtifactAPIRecords({
+    records: artifactRows(),
+    candidateId,
+    runId,
+    platformArtifactId: '21',
+    marketplaceArtifactId: '22',
+    platformDigest: '1'.repeat(64).toUpperCase(),
+    marketplaceDigest: '2'.repeat(64),
+  });
+  assert.deepEqual(result, {
+    [`release-candidate-${candidateId}`]: { id: '21', workflowRunId: runId, digest: digestA },
+    [`marketplace-candidate-${candidateId}`]: { id: '22', workflowRunId: runId, digest: digestB },
+  });
+  assert.throws(() => verifyArtifactAPIRecords({
+    records: artifactRows(),
+    candidateId,
+    runId,
+    platformArtifactId: '21',
+    marketplaceArtifactId: '22',
+    platformDigest: 'not-a-digest',
+    marketplaceDigest: digestB,
+  }), /upload metadata is incomplete/);
 });
 
 test('S-375.1 rejects duplicate, stale, differently named, or digest-mismatched artifact records', () => {
@@ -133,4 +163,102 @@ test('S-375.1 hosted verifier precedes evidence upload and candidate delivery', 
     'post-upload integrity verification must gate evidence retention and canary delivery');
   assert.match(workflow.slice(verify, evidenceUpload), /--evidence-path/);
   assert.match(workflow.slice(evidenceUpload, canary), /if-no-files-found: error/);
+});
+
+test('S-375.1 writes valid JSON when --evidence-path is passed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 's375-1-evidence-'));
+  try {
+    const outPath = join(dir, 'evidence.json');
+    const payload = { schema: 'kb.journey.release-candidate-artifact-evidence/v1', status: 'PASS', candidateId };
+    writeEvidenceFile(outPath, payload);
+    assert.deepEqual(JSON.parse(readFileSync(outPath, 'utf8')), payload);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('S-375.1 plan seal check uses large maxBuffer and handles >2.4 MiB stdout', () => {
+  assert.ok(PLAN_CHECK_MAX_BUFFER >= 64 * 1024 * 1024);
+  const payloadBytes = 2_500_000;
+  let capturedArgs;
+  let capturedOptions;
+  const result = runPlanSealCheck({
+    workspaceRoot: process.cwd(),
+    indexPath: '/tmp/release-index.json',
+    channel: 'canary',
+    platformRoot: '/tmp/platform',
+    gatewayUrl: 'http://127.0.0.1:43210',
+    xdgDataHome: '/tmp/xdg',
+    command: process.execPath,
+    args: ['-e', `process.stdout.write('x'.repeat(${payloadBytes}))`],
+    spawn: (cmd, args, opts) => {
+      capturedArgs = [cmd, args];
+      capturedOptions = opts;
+      return { status: 0, stdout: 'x'.repeat(payloadBytes), stderr: '' };
+    },
+  });
+  assert.equal(result.stdout.length, payloadBytes);
+  assert.equal(capturedOptions.maxBuffer, PLAN_CHECK_MAX_BUFFER);
+  assert.equal(capturedOptions.env.XDG_DATA_HOME, '/tmp/xdg');
+  assert.equal(capturedArgs[0], process.execPath);
+
+  const realResult = runPlanSealCheck({
+    workspaceRoot: process.cwd(),
+    indexPath: '/tmp/release-index.json',
+    channel: 'canary',
+    platformRoot: '/tmp/platform',
+    gatewayUrl: 'http://127.0.0.1:43210',
+    xdgDataHome: '/tmp/xdg',
+    command: process.execPath,
+    args: ['-e', `process.stdout.write('y'.repeat(${payloadBytes}))`],
+  });
+  assert.equal(realResult.stdout.length, payloadBytes);
+});
+
+test('S-375.1 plan seal check passes --platform-channel and surfaces ENOBUFS even with stdout', () => {
+  let captured;
+  assert.throws(() => runPlanSealCheck({
+    workspaceRoot: process.cwd(),
+    indexPath: '/tmp/release-index.json',
+    channel: 'canary',
+    platformRoot: '/tmp/platform',
+    gatewayUrl: 'http://127.0.0.1:43210',
+    xdgDataHome: '/tmp/xdg',
+    spawn: (cmd, args, opts) => {
+      captured = { cmd, args, opts };
+      return {
+        status: null,
+        signal: 'SIGTERM',
+        stdout: '{"partial":"output"}'.repeat(200),
+        stderr: '',
+        error: Object.assign(new Error('spawnSync go ENOBUFS'), { code: 'ENOBUFS' }),
+      };
+    },
+  }), err => {
+    assert.match(err.message, /ENOBUFS/);
+    assert.match(err.message, /status=null/);
+    assert.match(err.message, /signal=SIGTERM/);
+    return true;
+  });
+  assert.equal(captured.cmd, 'go');
+  assert.ok(captured.args.includes('--platform-channel'));
+  assert.equal(captured.args[captured.args.indexOf('--platform-channel') + 1], 'canary');
+  assert.equal(captured.opts.env.XDG_DATA_HOME, '/tmp/xdg');
+  assert.equal(captured.opts.maxBuffer, PLAN_CHECK_MAX_BUFFER);
+
+  const jsonErrorMessage = formatPlanCheckFailure({
+    status: 1,
+    stdout: JSON.stringify({ ok: false, error: 'seal digest mismatch' }),
+    stderr: '',
+  });
+  assert.match(jsonErrorMessage, /status=1/);
+  assert.match(jsonErrorMessage, /error=seal digest mismatch/);
+
+  const codeOnlyMessage = formatPlanCheckFailure({
+    status: null,
+    stdout: 'non-empty stdout',
+    stderr: '',
+    error: Object.assign(new Error('buffer exceeded'), { code: 'ENOBUFS' }),
+  });
+  assert.match(codeOnlyMessage, /ENOBUFS: buffer exceeded/);
 });

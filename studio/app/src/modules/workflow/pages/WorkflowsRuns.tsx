@@ -55,6 +55,11 @@ export default function WorkflowsRuns() {
       <UIPageHeader
         title="Workflow Runs"
         description={hasProjects ? 'Workflow executions for the selected project' : 'Register a project to view workflow executions'}
+        breadcrumbs={[
+          { title: 'Home', href: '/' },
+          { title: 'Workflows', href: '/p/workflows/runs' },
+          { title: 'Runs' },
+        ]}
         actions={
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <ViewModeSelector views={VIEWS} current={viewMode} onChange={setViewMode} />

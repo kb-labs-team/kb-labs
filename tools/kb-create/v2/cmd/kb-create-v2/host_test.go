@@ -177,6 +177,7 @@ func TestBuiltCLICompatibilityRefusalsMatchCasesWithoutMutatingRoots(t *testing.
 func TestBuiltCLIAllocatesAndRetainsSecondaryGatewayOffsets(t *testing.T) {
 	launcher, _ := binaries(t)
 	home := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", "")
 	rootDir := t.TempDir()
 	rootA := filepath.Join(rootDir, "root-a")
 	rootB := filepath.Join(rootDir, "root-b")
@@ -393,9 +394,39 @@ func hostSupervisorHelperBinary(t *testing.T) string {
 	return filepath.Join(buildDir, "kb-create-supervisor.test")
 }
 
+func preserveGoEnvForIsolatedHome() {
+	for _, key := range []string{"GOCACHE", "GOMODCACHE", "GOPATH"} {
+		if os.Getenv(key) != "" {
+			continue
+		}
+		if output, err := exec.Command("go", "env", key).Output(); err == nil {
+			if value := strings.TrimSpace(string(output)); value != "" {
+				_ = os.Setenv(key, value)
+			}
+		}
+	}
+}
+
 func TestMain(m *testing.M) {
 	checkLeakedTempEntries := tempdirguard.Own("kb-create-cli-")
+	isolatedHome, err := os.MkdirTemp("", "kb-create-test-home-")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "create isolated test HOME: %v\n", err)
+		os.Exit(1)
+	}
+	preserveGoEnvForIsolatedHome()
+	if err := os.Setenv("HOME", isolatedHome); err != nil {
+		_ = os.RemoveAll(isolatedHome)
+		fmt.Fprintf(os.Stderr, "set isolated test HOME: %v\n", err)
+		os.Exit(1)
+	}
+	if err := os.Unsetenv("XDG_DATA_HOME"); err != nil {
+		_ = os.RemoveAll(isolatedHome)
+		fmt.Fprintf(os.Stderr, "unset XDG_DATA_HOME for isolated tests: %v\n", err)
+		os.Exit(1)
+	}
 	code := m.Run()
+	_ = os.RemoveAll(isolatedHome)
 	if buildDir != "" {
 		binaries := []struct{ name, path string }{
 			{name: "kb-create launcher", path: filepath.Join(buildDir, "kb-create")},

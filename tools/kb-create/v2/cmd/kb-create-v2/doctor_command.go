@@ -2,9 +2,12 @@ package v2cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/create/v2/contracts"
@@ -110,16 +113,23 @@ func executeDoctor(_ context.Context, input doctorCommandInput) (doctorOperation
 	}
 	registryPath := gateway.RegistryPath(home)
 	registryRoots, registryErr := (gateway.Registry{Path: registryPath, OperationRoot: root}).Read()
+	gatewayIndexCorrupt := false
 	if registryErr != nil {
-		return nil, asDiag(registryErr)
+		if in.Fix && canQuarantineCorruptGatewayIndex(registryPath, platformRoot, registryErr) {
+			gatewayIndexCorrupt = true
+		} else {
+			return nil, asDiag(registryErr)
+		}
 	}
 	if active, activeErr := receipt.Read(platformRoot); activeErr == nil && active.Plan.Host != nil {
 		origin := recordedGatewayURL(active)
 		registered := false
-		for _, row := range registryRoots {
-			if row.InstallationID == active.InstallationID && row.URL == origin {
-				registered = true
-				break
+		if !gatewayIndexCorrupt {
+			for _, row := range registryRoots {
+				if row.InstallationID == active.InstallationID && row.URL == origin {
+					registered = true
+					break
+				}
 			}
 		}
 		if origin != "" && !registered {
@@ -130,6 +140,18 @@ func executeDoctor(_ context.Context, input doctorCommandInput) (doctorOperation
 			response.Repair = doctor.PlanRepair(response.Findings)
 		}
 	}
+	staleFindings := doctor.InspectStaleStateFindings(platformRoot, state)
+	var staleErrorFindings []doctor.Finding
+	for _, finding := range staleFindings {
+		if finding.Action == doctor.ActionClearStaleHostPID {
+			staleErrorFindings = append(staleErrorFindings, finding)
+		}
+	}
+	if len(staleErrorFindings) > 0 {
+		response.Findings = append(response.Findings, staleErrorFindings...)
+		response.Repair = doctor.PlanRepair(response.Findings)
+	}
+	hostPIDCheck, hasHostPIDIssue := doctor.InspectHostPID(platformRoot, state)
 	shimClassification := shim.Classification{Kind: shim.ClassificationAbsent}
 	if in.Executable != "" {
 		shimClassification, err = shim.Classify(in.Executable, platformRoot)
@@ -146,13 +168,15 @@ func executeDoctor(_ context.Context, input doctorCommandInput) (doctorOperation
 		response.InstalledVersion = active.Plan.ServiceGraph.PlatformVersion
 		response.Profile = active.Plan.ServiceGraph.Profile
 		runningRoot := ""
-		if runner, runnerErr := host.NewRecordedRunner(root); runnerErr == nil {
-			if truth, statusErr := supervisor.Observe(context.Background(), runner, runner.State); statusErr == nil {
-				running := truth.Status
-				response.RunningVersion = running.PlatformVersion
-				response.PendingRestart = pendingRestart(active, running, layout.InstallRoot())
-				if running.PID > 0 {
-					runningRoot = running.TreeRoot
+		if !hasHostPIDIssue {
+			if runner, runnerErr := host.NewRecordedRunner(root); runnerErr == nil {
+				if truth, statusErr := supervisor.Observe(context.Background(), runner, runner.State); statusErr == nil {
+					running := truth.Status
+					response.RunningVersion = running.PlatformVersion
+					response.PendingRestart = pendingRestart(active, running, layout.InstallRoot())
+					if running.PID > 0 {
+						runningRoot = running.TreeRoot
+					}
 				}
 			}
 		}
@@ -188,7 +212,23 @@ func executeDoctor(_ context.Context, input doctorCommandInput) (doctorOperation
 		installation.Checks = append(installation.Checks, doctor.Check{ID: "kb-command-shim", Detail: "The `kb` command shim is missing, foreign, or points to another installation.", Hint: hint})
 		installation.OK = false
 	}
-	platform := in.inspectPlatform()
+	var platform doctor.Section
+	if hasHostPIDIssue {
+		if strings.Contains(hostPIDCheck.Detail, "is running") {
+			platform = doctor.NewSection([]doctor.Check{{
+				ID: "host-process", Code: hostPIDCheck.Code, OK: false,
+				Detail: hostPIDCheck.Detail, Hint: hostPIDCheck.Hint,
+			}})
+		} else {
+			startHint := "Run `" + contracts.ShellCommand("kb-create", "start", "--platform-root", in.PlatformRoot) + "`."
+			platform = doctor.NewSection([]doctor.Check{
+				{ID: "host-process", Detail: "The host is not running.", Hint: startHint},
+				{ID: "adapters", Detail: "Adapter status cannot be checked while the host is stopped.", Hint: startHint},
+			})
+		}
+	} else {
+		platform = in.inspectPlatform()
+	}
 	response.Installation, response.Platform = &installation, &platform
 	response.OK = !doctor.HasErrors(response.Findings) && installation.OK && platform.OK
 	response.Installed = installation.OK
@@ -208,11 +248,24 @@ func executeDoctor(_ context.Context, input doctorCommandInput) (doctorOperation
 		}
 	}
 	if len(manifestFindings) > 0 {
-		response.Next = "kb-create doctor --fix"
+		for _, finding := range manifestFindings {
+			if finding.SafeFix {
+				response.Next = "kb-create doctor --fix"
+				break
+			}
+		}
 	}
 	if in.Fix {
 		if in.PlatformRoot == "" {
 			return nil, contracts.NewDiag(contracts.CodeInputRequired, "--platform-root is required with --fix", "pass the V2 platform root that owns the active receipt", nil)
+		}
+		if len(staleFindings) > 0 {
+			for _, finding := range staleFindings {
+				if finding.Action == doctor.ActionClearStaleLock {
+					response.Findings = append(response.Findings, finding)
+				}
+			}
+			response.Repair = doctor.PlanRepair(response.Findings)
 		}
 		return executeDoctorFix(in, response)
 	}
@@ -242,40 +295,120 @@ func otherInstallationShimHint(classification shim.Classification, platformRoot 
 }
 
 func executeDoctorFix(input doctorCommandInput, response doctor.Response) (doctorFixResult, *diag.Diag) {
-	if len(response.Findings) == 1 && response.Findings[0].Action == "gateway-registry-row-from-receipt" {
-		layout, err := versionroot.ForPlatformPath(input.PlatformRoot)
-		if err != nil {
-			return doctorFixResult{}, unsupportedPlatformLayout(input.PlatformRoot, err)
+	if len(response.Findings) > 0 && onlySelfHealActions(response.Findings) {
+		needsGateway := false
+		needsStaleState := false
+		for _, finding := range response.Findings {
+			switch finding.Action {
+			case "gateway-registry-row-from-receipt":
+				needsGateway = true
+			case doctor.ActionClearStaleHostPID, doctor.ActionClearStaleLock:
+				needsStaleState = true
+			}
 		}
-		activeRoot, err := layout.Active()
-		if err != nil {
-			return doctorFixResult{}, unsupportedPlatformLayout(input.PlatformRoot, err)
+		if needsStaleState {
+			state, err := host.StateForRoot(input.PlatformRoot)
+			if err != nil {
+				return doctorFixResult{}, asDiag(err)
+			}
+			if _, err := doctor.CleanStaleState(state); err != nil {
+				return doctorFixResult{}, asDiag(err)
+			}
 		}
-		active, err := receipt.Read(activeRoot)
-		if err != nil {
-			return doctorFixResult{}, asDiag(err)
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return doctorFixResult{}, asDiag(err)
-		}
-		registryPath := gateway.RegistryPath(home)
-		origin := recordedGatewayURL(active)
-		if active.Plan.Host == nil || origin == "" {
-			reason := "the validated installation receipt has no Gateway address to restore"
-			failure := (gateway.Registry{Path: registryPath, OperationRoot: input.PlatformRoot}).Unavailable(reason, nil,
-				"the validated installation receipt has no Gateway address to restore",
-				"inspect the active receipt before rebuilding the launcher Gateway index")
-			return doctorFixResult{}, failure
-		}
-		registry := gateway.Registry{Path: registryPath, OperationRoot: input.PlatformRoot}
-		if err := registry.Writer(gateway.DoctorFix).Register(activeRoot, origin); err != nil {
-			return doctorFixResult{}, asDiag(err)
+		if needsGateway {
+			layout, err := versionroot.ForPlatformPath(input.PlatformRoot)
+			if err != nil {
+				return doctorFixResult{}, unsupportedPlatformLayout(input.PlatformRoot, err)
+			}
+			activeRoot, err := layout.Active()
+			if err != nil {
+				return doctorFixResult{}, unsupportedPlatformLayout(input.PlatformRoot, err)
+			}
+			active, err := receipt.Read(activeRoot)
+			if err != nil {
+				return doctorFixResult{}, asDiag(err)
+			}
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return doctorFixResult{}, asDiag(err)
+			}
+			registryPath := gateway.RegistryPath(home)
+			origin := recordedGatewayURL(active)
+			if active.Plan.Host == nil || origin == "" {
+				reason := "the validated installation receipt has no Gateway address to restore"
+				failure := (gateway.Registry{Path: registryPath, OperationRoot: input.PlatformRoot}).Unavailable(reason, nil,
+					"the validated installation receipt has no Gateway address to restore",
+					"inspect the active receipt before rebuilding the launcher Gateway index")
+				return doctorFixResult{}, failure
+			}
+			registry := gateway.Registry{Path: registryPath, OperationRoot: input.PlatformRoot}
+			if _, readErr := registry.Read(); readErr != nil {
+				if canQuarantineCorruptGatewayIndex(registryPath, activeRoot, readErr) {
+					if qErr := quarantineCorruptGatewayIndex(registryPath); qErr != nil {
+						return doctorFixResult{}, gatewayIndexWriteDiag(registryPath, qErr)
+					}
+				} else {
+					return doctorFixResult{}, asDiag(readErr)
+				}
+			}
+			if err := registry.Writer(gateway.DoctorFix).Register(activeRoot, origin); err != nil {
+				return doctorFixResult{}, gatewayIndexWriteDiag(registryPath, err)
+			}
 		}
 		return doctorFixResult{OK: true, Operation: "doctor-fix", Findings: []doctor.Finding{},
 			Repair: doctor.PlanRepair(nil), Snapshot: map[string]any{}, HostRestarted: false}, nil
 	}
 	return input.fixDoctor(response)
+}
+
+func onlySelfHealActions(findings []doctor.Finding) bool {
+	for _, finding := range findings {
+		if !finding.SafeFix {
+			return false
+		}
+		switch finding.Action {
+		case "gateway-registry-row-from-receipt", doctor.ActionClearStaleHostPID, doctor.ActionClearStaleLock:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func canQuarantineCorruptGatewayIndex(registryPath, platformRoot string, registryErr error) bool {
+	var typed *diag.Diag
+	if !errors.As(registryErr, &typed) || typed.Code != contracts.CodeGatewayIndexUnavailable {
+		return false
+	}
+	info, err := os.Lstat(registryPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	active, err := receipt.Read(platformRoot)
+	if err != nil || active.Plan.Host == nil || recordedGatewayURL(active) == "" {
+		return false
+	}
+	return true
+}
+
+func quarantineCorruptGatewayIndex(registryPath string) error {
+	backup := fmt.Sprintf("%s.corrupt-%d", registryPath, time.Now().UTC().UnixNano())
+	return os.Rename(registryPath, backup)
+}
+
+func gatewayIndexWriteDiag(registryPath string, err error) *diag.Diag {
+	if errors.Is(err, os.ErrPermission) {
+		dir := filepath.Dir(registryPath)
+		failure := contracts.NewDiag(
+			contracts.CodeHostStateDirUnwritable,
+			fmt.Sprintf("Cannot write to the Gateway index directory %s.", dir),
+			fmt.Sprintf("Fix permissions on %s or set XDG_DATA_HOME to a writable directory, then rerun `%s`.", dir, contracts.ShellCommand("kb-create", "doctor", "--fix")),
+			err,
+		)
+		failure.Meta = map[string]any{"path": dir}
+		return failure
+	}
+	return asDiag(err)
 }
 
 func renderDoctorPlatformChecks(checks []doctor.Check) string {

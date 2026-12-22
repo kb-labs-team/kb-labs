@@ -224,9 +224,8 @@ export function PrometheusMetricsPage() {
     }));
   }, [latencyHistory.data]);
 
-  const palette = useChartColors();
   const requestsColor = palette.getColor(0);
-  const errorsColor = palette.error;
+  const errorsColor = palette.getColor(3);
   const trafficColorMap: Record<string, string> = {
     Requests: requestsColor,
     Errors: errorsColor,

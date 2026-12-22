@@ -144,3 +144,35 @@ func TestEnsureProjectionsRejectsPackageIdentityMismatch(t *testing.T) {
 		t.Fatalf("manifest should not be created for mismatched package: %v", err)
 	}
 }
+
+// case: S-375.2
+func TestEnsureProjectionsMatchesPackageWhenArtifactIDIsShared(t *testing.T) {
+	root := t.TempDir()
+	daemonRoot := filepath.Join(root, "node_modules", "@kb-labs", "workflow-daemon")
+	entryRoot := filepath.Join(root, "node_modules", "@kb-labs", "workflow-entry")
+	for _, dir := range []string{daemonRoot, entryRoot} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(daemonRoot, "package.json"), []byte(`{"name":"@kb-labs/workflow-daemon","version":"2.122.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(entryRoot, "package.json"), []byte(`{"name":"@kb-labs/workflow-entry","version":"2.122.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	daemon := contracts.Artifact{ID: "workflow", Package: "@kb-labs/workflow-daemon", Version: "2.122.0"}
+	entry := contracts.Artifact{ID: "workflow", Package: "@kb-labs/workflow-entry", Version: "2.122.0"}
+	if err := Write(root, daemon); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureProjections(root, []contracts.Artifact{daemon, entry}); err != nil {
+		t.Fatalf("EnsureProjections failed for shared artifact ID: %v", err)
+	}
+	if _, err := Load(root, entry); err != nil {
+		t.Fatalf("expected workflow-entry manifest projection to be restored, got: %v", err)
+	}
+	if _, err := Load(root, daemon); err != nil {
+		t.Fatalf("expected workflow-daemon manifest projection to remain valid, got: %v", err)
+	}
+}

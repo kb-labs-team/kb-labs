@@ -9,6 +9,10 @@ import type { IStorage, ICache, ILogger } from '@kb-labs/core-platform';
 import type {
   RegistryEntry,
   RegistryVersionEntry,
+  RegistryChannel,
+  RegistryChannelPointer,
+  PromoteChannelRequest,
+  PromoteChannelResponse,
   PackageMeta,
   PublishRequest,
   PublishResponse,
@@ -32,6 +36,63 @@ const CANONICAL_PACKAGE_PART = /^[a-z0-9][a-z0-9._-]*$/;
 const SAFE_LEGACY_PATH_PART = /^[A-Za-z0-9._-]+$/;
 const SEMVER_IDENTIFIER = '(?:0|[1-9]\\d*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)';
 const SEMVER_VERSION = new RegExp(`^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(${SEMVER_IDENTIFIER}(?:\\.${SEMVER_IDENTIFIER})*))?(?:\\+([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$`);
+const DEFAULT_OFFICIAL_NAMESPACES = ['kb-labs', '@kb-labs'] as const;
+const VALID_CHANNELS = new Set<RegistryChannel>(['stable', 'canary', 'candidate']);
+
+function normalizeOfficialNamespaces(raw?: readonly string[]): { handles: Set<string>; scopes: Set<string> } {
+  const handles = new Set<string>();
+  const scopes = new Set<string>();
+  for (const item of raw ?? DEFAULT_OFFICIAL_NAMESPACES) {
+    const normalized = item.trim().toLowerCase();
+    if (!normalized) { continue; }
+    const bare = normalized.startsWith('@') ? normalized.slice(1) : normalized;
+    if (!bare) { continue; }
+    handles.add(bare);
+    scopes.add(`@${bare}`);
+  }
+  return { handles, scopes };
+}
+
+function rejectInvalidChannel(message: string, hint?: string): never {
+  throw Object.assign(new Error(message), {
+    code: 'INVALID_CHANNEL',
+    statusCode: 422,
+    ...(hint ? { hint } : {}),
+  });
+}
+
+function validateChannel(channel: unknown): asserts channel is RegistryChannel {
+  if (typeof channel !== 'string' || !VALID_CHANNELS.has(channel as RegistryChannel)) {
+    rejectInvalidChannel(
+      `Invalid release channel '${String(channel)}'`,
+      "Use one of: 'stable', 'canary', 'candidate'.",
+    );
+  }
+}
+
+function hasStableVersion(entry: RegistryEntry): boolean {
+  return Boolean(entry.channels?.stable) || entry.versions.some(version => (version.channel ?? 'stable') === 'stable');
+}
+
+function versionMatchesChannel(entry: RegistryEntry, version: RegistryVersionEntry, channel: RegistryChannel): boolean {
+  if (entry.channels?.[channel]?.version === version.version) {
+    return true;
+  }
+  return (version.channel ?? 'stable') === channel;
+}
+
+function selectChannelVersion(
+  entry: RegistryEntry,
+  versions: RegistryVersionEntry[],
+  channel: RegistryChannel = 'stable',
+): RegistryVersionEntry | undefined {
+  const pointer = entry.channels?.[channel];
+  if (pointer) {
+    const pointed = versions.find(version => version.version === pointer.version);
+    if (pointed) { return pointed; }
+  }
+  return versions.filter(version => (version.channel ?? 'stable') === channel).at(-1);
+}
 
 function shortIdentity(identity: string): string {
   return identity.slice(identity.lastIndexOf('/') + 1);
@@ -104,6 +165,9 @@ function validatePublishRequest(req: unknown): asserts req is PublishRequest {
   if (!isPlainObject(req.meta)) {
     rejectInvalidMetadata('Publish request meta must be a JSON object');
   }
+  if (req.channel !== undefined) {
+    validateChannel(req.channel);
+  }
   validateMetaFieldValues(req.meta);
 }
 
@@ -153,8 +217,19 @@ export interface RegistryServiceOptions {
   logger: ILogger;
   /** Base URL of the registry (for share links and pageUrl in responses) */
   baseUrl: string;
-  /** Ed25519 private key (PEM) for signing public packages. Absent = no signing. */
+  /** Ed25519 private key (PEM) for signing authorized official packages. Absent = no signing. */
   signingPrivateKey?: string;
+  /**
+   * Reserved official namespaces (handles or scoped prefixes, e.g. 'kb-labs', '@kb-labs').
+   * Defaults to ['kb-labs', '@kb-labs'].
+   */
+  officialNamespaces?: readonly string[];
+  /**
+   * Authenticated Gateway namespaceIds authorized to publish under reserved official
+   * namespaces and receive official Ed25519 signatures.
+   * Defaults to [] (fail closed).
+   */
+  officialPublisherNamespaces?: readonly string[];
   /** Site URL for marketplace pages (e.g. https://kblabs.ru) */
   siteUrl?: string;
 }
@@ -170,6 +245,9 @@ export class RegistryService {
   private readonly log: ILogger;
   private readonly baseUrl: string;
   private readonly signingPrivateKey?: string;
+  private readonly officialHandles: Set<string>;
+  private readonly officialScopes: Set<string>;
+  private readonly officialPublisherNamespaces: Set<string>;
   private readonly siteUrl?: string;
   private readonly publishTails = new Map<string, Promise<void>>();
   private readonly packageCacheKeys = new Map<string, string>();
@@ -180,7 +258,49 @@ export class RegistryService {
     this.log = opts.logger;
     this.baseUrl = opts.baseUrl;
     this.signingPrivateKey = opts.signingPrivateKey;
+    const official = normalizeOfficialNamespaces(opts.officialNamespaces);
+    this.officialHandles = official.handles;
+    this.officialScopes = official.scopes;
+    this.officialPublisherNamespaces = new Set(
+      (opts.officialPublisherNamespaces ?? []).map(ns => ns.trim()).filter(Boolean),
+    );
     this.siteUrl = opts.siteUrl;
+  }
+
+  private isReservedOfficialTarget(authorHandle: string, name: string, identity: string): boolean {
+    if (this.officialHandles.has(authorHandle.toLowerCase())) { return true; }
+    const pkgScope = canonicalIdentityNamespace(name)?.toLowerCase();
+    if (pkgScope && this.officialScopes.has(pkgScope)) { return true; }
+    const idScope = canonicalIdentityNamespace(identity)?.toLowerCase();
+    if (idScope && this.officialScopes.has(idScope)) { return true; }
+    const idHandle = identityHandle(identity)?.toLowerCase();
+    if (idHandle && this.officialHandles.has(idHandle)) { return true; }
+    return this.officialHandles.has(identity.toLowerCase());
+  }
+
+  private isOfficialPublisher(authorNamespaceId: string): boolean {
+    return authorNamespaceId.length > 0 && this.officialPublisherNamespaces.has(authorNamespaceId);
+  }
+
+  private async withHandleLock<T>(authorHandle: string, fn: () => Promise<T>): Promise<T> {
+    // Safe publish path segments are ASCII, so folding case on the handle alone
+    // serializes concurrent handle ownership checks and channel updates.
+    const key = authorHandle.toLowerCase();
+    const previous = this.publishTails.get(key) ?? Promise.resolve();
+    let release: () => void = () => undefined;
+    const tail = new Promise<void>((resolve) => { release = resolve; });
+    const queuedTail = previous.then(() => tail);
+    this.publishTails.set(key, queuedTail);
+
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.publishTails.get(key) === queuedTail) {
+        this.publishTails.delete(key);
+      }
+    }
   }
 
   // ── Publish ────────────────────────────────────────────────────────────────
@@ -197,28 +317,27 @@ export class RegistryService {
     if (!CANONICAL_AUTHOR_HANDLE.test(authorHandle)) {
       rejectPublishAddress('author handle');
     }
+    const isOfficialTarget = this.isReservedOfficialTarget(authorHandle, name, req.meta.identity);
+    const isOfficialPublisher = this.isOfficialPublisher(authorNamespaceId);
+    if (isOfficialTarget && !isOfficialPublisher) {
+      throw Object.assign(
+        new Error(
+          `Namespace ${authorNamespaceId} is not authorized to publish to reserved official namespace (${authorHandle}/${name}, identity ${req.meta.identity}).`,
+        ),
+        {
+          code: 'OFFICIAL_NAMESPACE_FORBIDDEN',
+          statusCode: 403,
+          hint: 'Use a non-official author handle and identity for third-party uploads, or publish with an authorized official publisher credential.',
+        },
+      );
+    }
     const existing = await this.loadEntry(authorHandle, name);
     if (!existing && !isCanonicalPackageName(name)) {
       rejectPublishAddress('package name');
     }
-    // Safe publish path segments are ASCII, so folding case on the handle alone
-    // serializes concurrent handle ownership checks across pkg-a/pkg-b.
-    const key = authorHandle.toLowerCase();
-    const previous = this.publishTails.get(key) ?? Promise.resolve();
-    let release: () => void = () => undefined;
-    const tail = new Promise<void>((resolve) => { release = resolve; });
-    const queuedTail = previous.then(() => tail);
-    this.publishTails.set(key, queuedTail);
-
-    await previous;
-    try {
-      return await this.publishVersion(tarball, req, authorHandle, authorNamespaceId);
-    } finally {
-      release();
-      if (this.publishTails.get(key) === queuedTail) {
-        this.publishTails.delete(key);
-      }
-    }
+    return this.withHandleLock(authorHandle, () =>
+      this.publishVersion(tarball, req, authorHandle, authorNamespaceId, isOfficialTarget && isOfficialPublisher),
+    );
   }
 
   private async publishVersion(
@@ -226,8 +345,10 @@ export class RegistryService {
     req: PublishRequest,
     authorHandle: string,
     authorNamespaceId: string,
+    canSignOfficial: boolean,
   ): Promise<PublishResponse> {
     const { meta, visibility, primaryKind } = req;
+    const channel: RegistryChannel = req.channel ?? 'stable';
     const { name, version } = meta;
 
     if (tarball.length > MAX_TARBALL_SIZE) {
@@ -265,7 +386,7 @@ export class RegistryService {
     await this.storage.write(tarballPath, tarball);
 
     let signature: EntitySignature | undefined;
-    if (this.signingPrivateKey) {
+    if (this.signingPrivateKey && canSignOfficial) {
       signature = this.signTarball(
         tarball,
         integrity,
@@ -277,32 +398,46 @@ export class RegistryService {
       await this.storage.write(sigPath, Buffer.from(JSON.stringify(signature)));
     }
 
+    const now = new Date().toISOString();
     const versionEntry: RegistryVersionEntry = {
       version,
-      publishedAt: new Date().toISOString(),
+      publishedAt: now,
       integrity,
+      channel,
       visibility,
       meta,
       primaryKind,
       signature,
     };
 
-    const now = new Date().toISOString();
     const previousVersions = existing?.versions.map(version => ({
       ...version,
       visibility: version.visibility ?? 'private',
       meta: version.meta ?? existing.meta,
       primaryKind: version.primaryKind ?? existing.primaryKind,
     })) ?? [];
+    const previousPointer = existing?.channels?.[channel];
+    const channels: Partial<Record<RegistryChannel, RegistryChannelPointer>> = {
+      ...(existing?.channels ?? {}),
+      [channel]: {
+        channel,
+        version,
+        revision: (previousPointer?.revision ?? 0) + 1,
+        updatedAt: now,
+        updatedBy: authorNamespaceId,
+      },
+    };
+    const updateTopLevel = !existing || channel === 'stable' || !hasStableVersion(existing);
     const entry: RegistryEntry = existing
       ? {
           ...existing,
-          visibility,
+          visibility: updateTopLevel ? visibility : existing.visibility,
           legacyStatsVisibility: 'private',
-          primaryKind,
+          primaryKind: updateTopLevel ? primaryKind : existing.primaryKind,
           trust: visibility === 'public' && signature ? 'trusted' : existing.trust,
           versions: [...previousVersions, versionEntry],
-          meta,
+          channels,
+          meta: updateTopLevel ? meta : existing.meta,
           updatedAt: now,
         }
       : {
@@ -315,6 +450,7 @@ export class RegistryService {
           trust: visibility === 'public' && signature ? 'trusted' : 'untrusted',
           allowlist: [],
           versions: [versionEntry],
+          channels,
           deprecated: false,
           featured: false,
           badges: [],
@@ -327,7 +463,7 @@ export class RegistryService {
     await this.saveEntry(authorHandle, name, entry);
     await this.invalidateCaches(existing?.authorHandle ?? authorHandle, existing?.name ?? name);
 
-    if (visibility === 'public') {
+    if (visibility === 'public' && channel === 'stable') {
       await this.rebuildIndex();
     }
 
@@ -336,12 +472,130 @@ export class RegistryService {
       handle: authorHandle,
       name,
       version,
+      channel,
       visibility,
       trust: entry.trust,
       signature,
       installCommand: `kb marketplace install ${entry.meta.identity}`,
       pageUrl: this.siteUrl ? `${this.siteUrl}/ru/marketplace/${fullName}` : undefined,
     };
+  }
+
+  // ── Channels ───────────────────────────────────────────────────────────────
+
+  async getChannel(
+    authorHandle: string,
+    name: string,
+    channel: RegistryChannel,
+  ): Promise<RegistryChannelPointer | null> {
+    validateReadAddress(authorHandle, name);
+    validateChannel(channel);
+    const entry = await this.requireEntry(authorHandle, name);
+    return entry.channels?.[channel] ?? null;
+  }
+
+  async getChannels(
+    authorHandle: string,
+    name: string,
+  ): Promise<Partial<Record<RegistryChannel, RegistryChannelPointer>>> {
+    validateReadAddress(authorHandle, name);
+    const entry = await this.requireEntry(authorHandle, name);
+    return { ...(entry.channels ?? {}) };
+  }
+
+  async promoteChannel(
+    authorHandle: string,
+    name: string,
+    channel: RegistryChannel,
+    req: PromoteChannelRequest,
+    updatedBy?: string,
+  ): Promise<PromoteChannelResponse> {
+    validateReadAddress(authorHandle, name);
+    validateChannel(channel);
+    if (!isPlainObject(req) || typeof req.version !== 'string') {
+      rejectInvalidChannel('Promote channel request must specify a valid version string.');
+    }
+    validateReadAddress(authorHandle, name, req.version);
+    if (
+      req.expectedRevision !== undefined &&
+      (typeof req.expectedRevision !== 'number' || !Number.isInteger(req.expectedRevision) || req.expectedRevision < 0)
+    ) {
+      rejectInvalidChannel('expectedRevision must be a non-negative integer.');
+    }
+
+    return this.withHandleLock(authorHandle, async () => {
+      const entry = await this.requireEntry(authorHandle, name);
+      const targetVersion = entry.versions.find(v => v.version === req.version);
+      if (!targetVersion) {
+        throw Object.assign(new Error(`Version ${req.version} not found`), { code: 'VERSION_NOT_FOUND' });
+      }
+      if (targetVersion.yanked) {
+        throw Object.assign(new Error(`Version ${req.version} has been yanked`), { code: 'VERSION_YANKED' });
+      }
+      if (channel === 'stable' && semver.prerelease(req.version)) {
+        rejectInvalidChannel(
+          `Prerelease version ${req.version} cannot be promoted to stable channel`,
+          'Publish a non-prerelease SemVer version to the candidate channel before promoting it to stable.',
+        );
+      }
+
+      const currentPointer = entry.channels?.[channel];
+      const currentRevision = currentPointer?.revision ?? 0;
+      if (req.expectedRevision !== undefined && req.expectedRevision !== currentRevision) {
+        throw Object.assign(
+          new Error(`Channel ${channel} revision mismatch: expected ${req.expectedRevision}, actual ${currentRevision}`),
+          {
+            code: 'CHANNEL_REVISION_CONFLICT',
+            statusCode: 409,
+            hint: `Re-read the current ${channel} channel pointer and retry with expectedRevision ${currentRevision}.`,
+          },
+        );
+      }
+
+      const now = new Date().toISOString();
+      const nextRevision = currentRevision + 1;
+      const nextPointer: RegistryChannelPointer = {
+        channel,
+        version: req.version,
+        revision: nextRevision,
+        updatedAt: now,
+        updatedBy: updatedBy ?? entry.authorNamespaceId,
+      };
+      const channels: Partial<Record<RegistryChannel, RegistryChannelPointer>> = {
+        ...(entry.channels ?? {}),
+        [channel]: nextPointer,
+      };
+      const updatedEntry: RegistryEntry = channel === 'stable'
+        ? {
+            ...entry,
+            channels,
+            meta: targetVersion.meta ?? entry.meta,
+            visibility: targetVersion.visibility ?? entry.visibility,
+            primaryKind: targetVersion.primaryKind ?? entry.primaryKind,
+            updatedAt: now,
+          }
+        : {
+            ...entry,
+            channels,
+            updatedAt: now,
+          };
+
+      await this.saveEntry(authorHandle, name, updatedEntry);
+      await this.invalidateCaches(entry.authorHandle, entry.name);
+      if (channel === 'stable' && (entry.visibility === 'public' || targetVersion.visibility === 'public')) {
+        await this.rebuildIndex();
+      }
+
+      return {
+        handle: entry.authorHandle,
+        name: entry.name,
+        channel,
+        version: req.version,
+        revision: nextRevision,
+        ...(currentPointer ? { previousVersion: currentPointer.version } : {}),
+        updatedAt: now,
+      };
+    });
   }
 
   // ── Update metadata only ───────────────────────────────────────────────────
@@ -523,10 +777,16 @@ export class RegistryService {
     shareToken?: { pkg: string } | null,
   ): RegistryEntry | null {
     const versions = entry.versions.filter(version => this.canAccess(entry, callerNamespaceId, shareToken, version.version));
-    const latest = versions.at(-1);
+    const latest = selectChannelVersion(entry, versions, 'stable') ?? versions.at(-1);
     if (!latest) { return null; }
     const isOwner = callerNamespaceId === entry.authorNamespaceId;
     const meta = latest.meta ?? entry.meta;
+    const accessibleVersions = new Set(versions.map(version => version.version));
+    const channels = entry.channels
+      ? Object.fromEntries(
+        Object.entries(entry.channels).filter(([, pointer]) => pointer && accessibleVersions.has(pointer.version)),
+      ) as Partial<Record<RegistryChannel, RegistryChannelPointer>>
+      : undefined;
     return {
       ...entry,
       authorNamespaceId: isOwner ? entry.authorNamespaceId : '',
@@ -539,6 +799,7 @@ export class RegistryService {
       primaryKind: latest.primaryKind ?? entry.primaryKind,
       meta,
       versions,
+      ...(channels ? { channels } : {}),
     };
   }
 
@@ -588,12 +849,20 @@ export class RegistryService {
     callerNamespaceId: string | null = null,
     shareToken: { pkg: string } | null = null,
     requestedVersion?: string,
+    requestedChannel?: RegistryChannel,
   ): Promise<RegistryIdentityResolution> {
+    if (requestedChannel !== undefined) {
+      validateChannel(requestedChannel);
+    }
+    const effectiveChannel: RegistryChannel = requestedChannel ?? 'stable';
     const entries = await this.loadResolveEntries();
 
     const qualifiedIdentity = identity.includes('/');
     const matchingVersions = (entry: RegistryEntry, exact: boolean) => entry.versions.filter(version => {
-      if (version.yanked || (requestedVersion && version.version !== requestedVersion)) { return false; }
+      if (version.yanked) { return false; }
+      if (requestedVersion ? version.version !== requestedVersion : !versionMatchesChannel(entry, version, effectiveChannel)) {
+        return false;
+      }
       const candidateIdentity = versionIdentity(entry, version);
       if (!candidateIdentity) { return false; }
       return exact ? candidateIdentity === identity : shortIdentity(candidateIdentity) === identity;
@@ -613,7 +882,7 @@ export class RegistryService {
     if (shareToken) {
       const tokenMatches = matches.filter(entry => `${entry.authorHandle}/${entry.name}` === shareToken.pkg);
       if (tokenMatches.length === 1) {
-        return this.resolutionForEntry(tokenMatches[0]!, callerNamespaceId, shareToken, false, requestedVersion, identity, qualifiedIdentity);
+        return this.resolutionForEntry(tokenMatches[0]!, callerNamespaceId, shareToken, false, requestedVersion, identity, qualifiedIdentity, effectiveChannel);
       }
     }
     if (matches.length > 1) {
@@ -622,7 +891,7 @@ export class RegistryService {
     const entry = matches[0];
     if (entry) {
       const inaccessibleExact = exactMatches.length > 0 && accessibleExactMatches.length === 0;
-      return this.resolutionForEntry(entry, callerNamespaceId, shareToken, inaccessibleExact, requestedVersion, identity, qualifiedIdentity);
+      return this.resolutionForEntry(entry, callerNamespaceId, shareToken, inaccessibleExact, requestedVersion, identity, qualifiedIdentity, effectiveChannel);
     }
 
     const namespace = canonicalIdentityNamespace(identity);
@@ -647,24 +916,29 @@ export class RegistryService {
     requestedVersion?: string,
     identity?: string,
     exactIdentity = false,
+    channel: RegistryChannel = 'stable',
   ): RegistryIdentityResolution {
-    const available = entry.versions.filter(version => {
-      if (version.yanked || (requestedVersion && version.version !== requestedVersion)) { return false; }
+    const matchesQuery = (version: RegistryVersionEntry) => {
+      if (version.yanked) { return false; }
+      if (requestedVersion ? version.version !== requestedVersion : !versionMatchesChannel(entry, version, channel)) {
+        return false;
+      }
       if (identity) {
         const candidateIdentity = versionIdentity(entry, version);
         if (!candidateIdentity || (exactIdentity ? candidateIdentity !== identity : shortIdentity(candidateIdentity) !== identity)) {
           return false;
         }
       }
-      return includeDeniedVersion || this.canAccess(entry, callerNamespaceId, shareToken, version.version);
-    });
-    const latest = available.at(-1) ?? (includeDeniedVersion
-      ? entry.versions.find(version => {
-        if (version.yanked || (requestedVersion && version.version !== requestedVersion)) { return false; }
-        if (!identity) { return true; }
-        const candidateIdentity = versionIdentity(entry, version);
-        return !!candidateIdentity && (exactIdentity ? candidateIdentity === identity : shortIdentity(candidateIdentity) === identity);
-      })
+      return true;
+    };
+    const available = entry.versions.filter(version =>
+      matchesQuery(version) && (includeDeniedVersion || this.canAccess(entry, callerNamespaceId, shareToken, version.version)),
+    );
+    const selectFrom = (candidates: RegistryVersionEntry[]) => requestedVersion
+      ? candidates.at(-1)
+      : selectChannelVersion(entry, candidates, channel);
+    const latest = selectFrom(available) ?? (includeDeniedVersion
+      ? selectFrom(entry.versions.filter(matchesQuery))
       : undefined);
     if (!latest || entry.deprecated) { return { status: 'not-found-owned' }; }
     const meta = latest.meta ?? entry.meta;
@@ -828,7 +1102,8 @@ export class RegistryService {
       const entry = JSON.parse(raw.toString()) as RegistryEntry;
       if (entry.deprecated) { continue; }
 
-      const latest = entry.versions.filter(v => !v.yanked && (v.visibility ?? 'private') === 'public').at(-1);
+      const publicVersions = entry.versions.filter(v => !v.yanked && (v.visibility ?? 'private') === 'public');
+      const latest = selectChannelVersion(entry, publicVersions, 'stable');
       if (!latest) { continue; }
 
       const stats = await this.getStats(entry.authorHandle, entry.name);

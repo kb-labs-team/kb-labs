@@ -8,3 +8,11 @@ export function usePlatformAdapters(source: MarketplaceInventoryDataSource) {
     staleTime: 5_000,
   });
 }
+
+export function usePlatformPlugins(source: MarketplaceInventoryDataSource) {
+  return useQuery({
+    queryKey: ['marketplace', 'inventory', 'platform', 'plugins'],
+    queryFn: () => source.listPlatformPlugins ? source.listPlatformPlugins() : Promise.resolve([]),
+    staleTime: 5_000,
+  });
+}

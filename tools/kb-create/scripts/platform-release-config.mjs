@@ -24,6 +24,7 @@ export function readReleaseFlowConfig(path, flowName) {
   const marketplaceSources = config.marketplace?.sources;
   const marketplacePackages = config.marketplace?.packages;
   const marketplacePlugins = config.marketplace?.plugins;
+  const marketplaceExcludedPlugins = config.marketplace?.excludedPlugins;
   if (!Array.isArray(flow.platformMembers) || flow.platformMembers.length === 0) {
     throw new Error(`release.flows.${flowName}.platformMembers must be a non-empty array`);
   }
@@ -43,6 +44,12 @@ export function readReleaseFlowConfig(path, flowName) {
     new Set(marketplacePlugins).size !== marketplacePlugins.length ||
     marketplacePlugins.some(name => marketplacePackages?.includes(name)))) {
     throw new Error('marketplace.plugins must be a non-empty array of unique Marketplace plugin package names distinct from adapter roots');
+  }
+  if (marketplaceExcludedPlugins !== undefined && (!Array.isArray(marketplaceExcludedPlugins) ||
+    marketplaceExcludedPlugins.some(name => typeof name !== 'string' || name.trim().length === 0) ||
+    new Set(marketplaceExcludedPlugins).size !== marketplaceExcludedPlugins.length ||
+    marketplaceExcludedPlugins.some(name => marketplacePlugins?.includes(name) || marketplacePackages?.includes(name)))) {
+    throw new Error('marketplace.excludedPlugins must be an array of unique non-empty plugin package names disjoint from marketplace.plugins and marketplace.packages');
   }
   const additionalRequirements = flow.platformRequires ?? [];
   if (!Array.isArray(additionalRequirements) || additionalRequirements.some(slot => typeof slot !== 'string' || slot.length === 0)) {
@@ -104,6 +111,7 @@ export function readReleaseFlowConfig(path, flowName) {
     adapters,
     marketplacePackages: marketplacePackages ?? [],
     marketplacePlugins: marketplacePlugins ?? [],
+    marketplaceExcludedPlugins: marketplaceExcludedPlugins ?? [],
     releasePackages: flow.packages ?? {},
     adapterOptions: config.platform.adapterOptions ?? {},
     marketplaceSources,

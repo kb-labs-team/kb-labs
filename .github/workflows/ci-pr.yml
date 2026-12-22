@@ -356,11 +356,13 @@ jobs:
           path: .ci/test-plan
       - name: Create fail-closed affected zone plan
         id: plan
+        shell: bash
         env:
           GITHUB_SHA: ${{ github.sha }}
           EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
           FULL_EXECUTION: ${{ github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
+          set -euo pipefail
           TEST_PLAN=-
           if [ -f .ci/test-plan/affected-test-shards.json ]; then TEST_PLAN=.ci/test-plan/affected-test-shards.json; fi
           node scripts/ci/affected-check-zones.mjs plan \
@@ -679,6 +681,25 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: false
+      - name: Resolve local kb-devkit cache root and toolchain
+        id: standards-cache-root
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash .github/actions/devkit-cas/resolve-shared-root.sh "$GITHUB_WORKSPACE" "$GITHUB_OUTPUT"
+          toolchain=$(printf '%s\n%s\n' "$(node --version)" "$(go version)" | shasum -a 256 | cut -c 1-16)
+          printf 'toolchain=%s\n' "$toolchain" >> "$GITHUB_OUTPUT"
+      - name: Cache standards prerequisite build outputs (GitHub cache)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ${{ steps.standards-cache-root.outputs.path }}/objects
+            ${{ steps.standards-cache-root.outputs.path }}/tasks
+          # Task input hashes own correctness inside kb-devkit's local CAS;
+          # this free GitHub cache only transports objects/manifests across runs.
+          key: standards-devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.standards-cache-root.outputs.toolchain }}-${{ hashFiles('pnpm-lock.yaml', 'devkit.yaml', 'core/platform/**', 'core/discovery/**', 'core/workspace/**', 'core/project-registry/**', 'core/runtime/**', 'core/plugin-contracts/**', 'studio/plugin-tools/**', 'shared/http/**', 'adapters/fs/**', 'services/workflow/contracts/**', 'studio/data-client/**', 'studio/federation/**') }}
+          restore-keys: |
+            standards-devkit-cas-${{ runner.os }}-${{ runner.arch }}-${{ steps.standards-cache-root.outputs.toolchain }}-
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools
@@ -1413,7 +1434,10 @@ jobs:
         with:
           node-version: 24
       - name: Validate QA cases and test claims
-        run: node scripts/ci/qa-case-validation.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/ci/qa-case-validation.mjs | tee -a "$GITHUB_STEP_SUMMARY"
 
   affected-e2e-prepare:
     name: E2E / Affected prepare

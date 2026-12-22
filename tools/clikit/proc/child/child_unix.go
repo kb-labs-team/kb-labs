@@ -22,6 +22,26 @@ func startManagedWithTerminator(command *exec.Cmd, mode Mode, observer ProcessOb
 	if err := configureCommand(command, mode); err != nil {
 		return nil, err
 	}
+	return startConfiguredManaged(command, observer, terminate)
+}
+
+func startManagedPTY(command *exec.Cmd, slave *os.File, observer ProcessObserver) (*Started, error) {
+	return startManagedPTYWithTerminator(command, slave, observer, terminateGroup)
+}
+
+func startManagedPTYWithTerminator(command *exec.Cmd, slave *os.File, observer ProcessObserver, terminate func(*exec.Cmd) error) (*Started, error) {
+	command.Stdin = slave
+	command.Stdout = slave
+	command.Stderr = slave
+	if err := configureCommand(command, Detached); err != nil {
+		return nil, err
+	}
+	command.SysProcAttr.Setctty = true
+	command.SysProcAttr.Ctty = 0
+	return startConfiguredManaged(command, observer, terminate)
+}
+
+func startConfiguredManaged(command *exec.Cmd, observer ProcessObserver, terminate func(*exec.Cmd) error) (*Started, error) {
 	command.WaitDelay = pipeWaitDelay
 	if err := command.Start(); err != nil {
 		return nil, err

@@ -450,3 +450,100 @@ scenarios:
 		}
 	})
 }
+
+func TestRunAssertHostLogCleanFlag(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	work := t.TempDir()
+	installRoot := filepath.Join(work, "platform")
+	if err := os.MkdirAll(installRoot, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	specFile := filepath.Join(work, "happy.journey.yaml")
+	specYAML := `schema: kb.journey-spec/v1
+name: happy-host-log-check
+scenarios:
+  - id: ping
+    name: Ping healthy host
+    cases:
+      - S-999.1
+    steps:
+      - id: get-health
+        name: GET /health
+        http:
+          method: GET
+          url: "` + srv.URL + `/health"
+        expect:
+          status: 200
+`
+	if err := os.WriteFile(specFile, []byte(specYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Resolve actual host.jsonl path using the session helper.
+	hostSess, err := newPrimitivesAdapter(primitivesAdapterConfig{InstallRoot: installRoot})
+	if err != nil {
+		t.Fatalf("newPrimitivesAdapter: %v", err)
+	}
+	defer func() { _ = hostSess.Close() }()
+	hostLogPath := hostSess.State().Host.HostLogJSONLPath()
+	if err := os.MkdirAll(filepath.Dir(hostLogPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hostLogPath, []byte(`{"level":30,"msg":"ready"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	status := executeForTest([]string{
+		"run",
+		"--spec", specFile,
+		"--install-root", installRoot,
+		"--mode", "local",
+		"--assert-host-log-clean",
+		"--json",
+	}, &stdout, &stderr)
+	if status.Code() != 0 {
+		t.Fatalf("expected clean host.jsonl to pass, got status=%v stderr=%s stdout=%s", status, stderr.String(), stdout.String())
+	}
+
+	// Dirty log fails when --assert-host-log-clean is set, passes with explicit allowlist.
+	if err := os.WriteFile(hostLogPath, []byte(`{"level":50,"code":"KB_EXPECTED_NEG","msg":"intentional error"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	status = executeForTest([]string{
+		"run",
+		"--spec", specFile,
+		"--install-root", installRoot,
+		"--mode", "local",
+		"--assert-host-log-clean",
+		"--json",
+	}, &stdout, &stderr)
+	if status.Code() == 0 {
+		t.Fatalf("expected dirty host.jsonl to fail, got ok: %s", stdout.String())
+	}
+	if !strings.Contains(stdout.String()+stderr.String(), "KB_EXPECTED_NEG") {
+		t.Errorf("expected KB_EXPECTED_NEG in failure output:\n%s\n%s", stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	status = executeForTest([]string{
+		"run",
+		"--spec", specFile,
+		"--install-root", installRoot,
+		"--mode", "local",
+		"--assert-host-log-clean",
+		"--allow-host-error-code", "KB_EXPECTED_NEG",
+		"--json",
+	}, &stdout, &stderr)
+	if status.Code() != 0 {
+		t.Fatalf("expected allowlisted error code to pass, got status=%v stderr=%s stdout=%s", status, stderr.String(), stdout.String())
+	}
+}

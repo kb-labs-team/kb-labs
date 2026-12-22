@@ -7,7 +7,7 @@ process.env.KB_ACCESS_MODE ??= 'local'
 export default defineConfig({
   testDir: './fixture-cases',
   testMatch: '**/*.spec.ts',
-  grep: /@S-(?:182|342|362|363|391)\./,
+  grep: /@S-(?:182|342|362|363|395)\./,
   timeout: 45_000,
   use: { headless: true, serviceWorkers: 'block' },
 })

@@ -246,6 +246,9 @@ func newRunCommand() *cobra.Command {
 		selectIDs          []string
 		scenarioIDs        []string
 		stopOnFailure      bool
+		assertHostLogClean bool
+		allowHostErrCodes  []string
+		allowHostLogMsgs   []string
 	)
 	cmd := &cobra.Command{
 		Use:   "run",
@@ -437,18 +440,21 @@ func newRunCommand() *cobra.Command {
 						specRunID = fmt.Sprintf("%s-%s", runID, sanitizeShardSlug(entry.spec.Name))
 					}
 					specOpts := specExecOptions{
-						WorkspaceRoot:  workspaceRoot,
-						BaseURL:        effectiveBaseURL,
-						ManagedBaseURL: managedBaseURL,
-						InstallRoot:    effectiveInstallRoot,
-						Env:            hostEnv,
-						RunID:          specRunID,
-						Mode:           mode,
-						CandidateID:    candidateID,
-						Selection:      selectIDs,
-						ReportDir:      specReportDir,
-						ConfigPath:     configPath,
-						StopOnFailure:  stopOnFailure,
+						WorkspaceRoot:      workspaceRoot,
+						BaseURL:            effectiveBaseURL,
+						ManagedBaseURL:     managedBaseURL,
+						InstallRoot:        effectiveInstallRoot,
+						Env:                hostEnv,
+						RunID:              specRunID,
+						Mode:               mode,
+						CandidateID:        candidateID,
+						Selection:          selectIDs,
+						ReportDir:          specReportDir,
+						ConfigPath:         configPath,
+						StopOnFailure:      stopOnFailure,
+						AssertHostLogClean: assertHostLogClean,
+						AllowedErrorCodes:  allowHostErrCodes,
+						AllowedMessages:    allowHostLogMsgs,
 					}
 					var (
 						res    *cases.RunResult
@@ -528,19 +534,22 @@ func newRunCommand() *cobra.Command {
 					return err
 				}
 				res, err := executeLoadedSpec(cmd.Context(), loadedSpec, loadedSteps, stepsDir, vars, specExecOptions{
-					WorkspaceRoot:  workspaceRoot,
-					BaseURL:        effectiveBaseURL,
-					ManagedBaseURL: managedBaseURL,
-					InstallRoot:    effectiveInstallRoot,
-					Env:            hostEnv,
-					RunID:          runID,
-					Mode:           mode,
-					CandidateID:    candidateID,
-					Selection:      selectIDs,
-					ScenarioIDs:    scenarioIDs,
-					ReportDir:      reportDir,
-					ConfigPath:     configPath,
-					StopOnFailure:  stopOnFailure,
+					WorkspaceRoot:      workspaceRoot,
+					BaseURL:            effectiveBaseURL,
+					ManagedBaseURL:     managedBaseURL,
+					InstallRoot:        effectiveInstallRoot,
+					Env:                hostEnv,
+					RunID:              runID,
+					Mode:               mode,
+					CandidateID:        candidateID,
+					Selection:          selectIDs,
+					ScenarioIDs:        scenarioIDs,
+					ReportDir:          reportDir,
+					ConfigPath:         configPath,
+					StopOnFailure:      stopOnFailure,
+					AssertHostLogClean: assertHostLogClean,
+					AllowedErrorCodes:  allowHostErrCodes,
+					AllowedMessages:    allowHostLogMsgs,
 				})
 				if err != nil {
 					return err
@@ -612,6 +621,18 @@ func newRunCommand() *cobra.Command {
 				return diag.New("KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Journey suite %q failed.", suiteName),
 					diag.WithHint("Inspect the diagnostic bundle under <report-dir>/diag/."))
 			}
+			if assertHostLogClean && hostStateDir != "" {
+				if err := journeydiag.AssertHostLogClean(filepath.Join(hostStateDir, "host.jsonl"), journeydiag.HostLogCheckOptions{
+					LocalMode:         mode == "local",
+					AllowedErrorCodes: allowHostErrCodes,
+					AllowedMessages:   allowHostLogMsgs,
+					Env:               hostEnv,
+				}); err != nil {
+					return diag.New("KB_RUNTIME_UNEXPECTED",
+						fmt.Sprintf("Host log zero-error gate failed for suite %q: %s", suiteName, err.Error()),
+						diag.WithHint("Fix the unexpected host error/dead-letter/local-auth entry, or allowlist intentional negative-path errors with --allow-host-error-code / --allow-host-log-message."))
+				}
+			}
 			return result.Return(res.Report)
 		},
 	}
@@ -636,23 +657,29 @@ func newRunCommand() *cobra.Command {
 	cmd.Flags().StringSliceVar(&selectIDs, "select", nil, "Optional case/step IDs to run")
 	cmd.Flags().StringSliceVar(&scenarioIDs, "scenario", nil, "Optional scenario IDs to execute when running --spec (comma-separated or repeated)")
 	cmd.Flags().BoolVar(&stopOnFailure, "stop-on-failure", false, "Stop executing remaining steps after the first failure")
+	cmd.Flags().BoolVar(&assertHostLogClean, "assert-host-log-clean", false, "Assert host.jsonl has no level>=50 errors, dead-lettered jobs, or (in local mode) KB_AUTH_REQUIRED entries after a passing run")
+	cmd.Flags().StringSliceVar(&allowHostErrCodes, "allow-host-error-code", nil, "Optional error code(s) to exempt when --assert-host-log-clean is enabled (for negative-path tests)")
+	cmd.Flags().StringSliceVar(&allowHostLogMsgs, "allow-host-log-message", nil, "Optional message substring(s) to exempt when --assert-host-log-clean is enabled (for negative-path tests)")
 	return cmd
 }
 
 type specExecOptions struct {
-	WorkspaceRoot  string
-	BaseURL        string
-	ManagedBaseURL string
-	InstallRoot    string
-	Env            map[string]string
-	RunID          string
-	Mode           string
-	CandidateID    string
-	Selection      []string
-	ScenarioIDs    []string
-	ReportDir      string
-	ConfigPath     string
-	StopOnFailure  bool
+	WorkspaceRoot      string
+	BaseURL            string
+	ManagedBaseURL     string
+	InstallRoot        string
+	Env                map[string]string
+	RunID              string
+	Mode               string
+	CandidateID        string
+	Selection          []string
+	ScenarioIDs        []string
+	ReportDir          string
+	ConfigPath         string
+	StopOnFailure      bool
+	AssertHostLogClean bool
+	AllowedErrorCodes  []string
+	AllowedMessages    []string
 }
 
 func hasNonEmptyString(values []string) bool {
@@ -858,6 +885,18 @@ func executeLoadedSpec(ctx context.Context, loadedSpec *spec.JourneySpec, loaded
 		}
 		if err := cases.WriteServiceJourneyJSON(filepath.Join(opts.ReportDir, "service-journey.json"), res.Report, opts.ReportDir); err != nil {
 			return nil, err
+		}
+	}
+	if opts.AssertHostLogClean && res.Passed && hostStateDir != "" {
+		if err := journeydiag.AssertHostLogClean(filepath.Join(hostStateDir, "host.jsonl"), journeydiag.HostLogCheckOptions{
+			LocalMode:         opts.Mode == "local",
+			AllowedErrorCodes: opts.AllowedErrorCodes,
+			AllowedMessages:   opts.AllowedMessages,
+			Env:               opts.Env,
+		}); err != nil {
+			return nil, diag.New("KB_RUNTIME_UNEXPECTED",
+				fmt.Sprintf("Host log zero-error gate failed for spec %q: %s", loadedSpec.Name, err.Error()),
+				diag.WithHint("Fix the unexpected host error/dead-letter/local-auth entry, or allowlist intentional negative-path errors with --allow-host-error-code / --allow-host-log-message."))
 		}
 	}
 	return res, nil

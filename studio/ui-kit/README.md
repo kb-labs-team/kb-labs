@@ -121,20 +121,20 @@ Field rules use Ant Design Form validation rules. `visibleWhen`, `disabledWhen`,
 
 ## 📊 Component Stats
 
-- **Total Components:** 58
-- **With Tests:** 25/58 (43%)
+- **Total Components:** 62
+- **With Tests:** 30/62 (48%)
 
 **By Category:**
 
 - Primitives: 4
-- Core: 10
+- Core: 11
 - Layout: 1
-- Form: 13
+- Form: 14
 - Navigation: 7
 - Composite: 7
 - Feedback: 6
-- Overlay: 6
-- Content: 4
+- Overlay: 7
+- Content: 5
 
 ## 📚 Component Reference
 
@@ -146,7 +146,7 @@ Foundation components for layout and typography
 |-----------|-------------|-------|
 | **UIBox** | Box component - Layout primitive with spacing tokens | ✅ |
 | **UIFlex** | Flex component - Flexbox layout primitive | ❌ |
-| **UIText** | Text component - Typography primitive with design tokens | ✅ |
+| **UIText** | Text component - Typography primitive with design tokens and spacing rhythm | ✅ |
 | **UITypography** | UITypography components - Rich text display | ❌ |
 
 ### Core
@@ -161,6 +161,7 @@ Essential UI components
 | **UICard** | UICard | ✅ |
 | **UICopyButton** | UICopyButton — one-click copy with built-in visual feedback. | ❌ |
 | **UIIcon** | UIIcon component - Icon wrapper with proper theming | ✅ |
+| **UIKbd** | UIKbd | ✅ |
 | **UIShimmerText** | UIShimmerText - Animated gradient shimmer on text | ✅ |
 | **UIStatusMark** | UIStatusMark component - Quiet semantic status indicator (small dot + subdued text). | ✅ |
 | **UITag** | UITag component - Label/category tag with semantic colors | ✅ |
@@ -184,6 +185,7 @@ Form controls and inputs
 | **UIChoiceGroup** | UIChoiceGroup | ✅ |
 | **UIDatePicker** | UIDatePicker component - Date/time picker | ❌ |
 | **UIDropzone** | UIDropzone wraps content with file drop and an accessible file picker action. | ✅ |
+| **UIField** | Standardized form field wrapper: label + control + quiet hint + semantic error. | ✅ |
 | **UIForm** | UIForm component - Form wrapper with validation | ✅ |
 | **UIFormBuilder** | UIFormBuilder - typed declarative forms for common Studio workflows. | ❌ |
 | **UIInput** | UIInput component - Text input with variants | ✅ |
@@ -219,7 +221,7 @@ Complex composed components
 | **UIFilterBar** | UIFilterBar component - Responsive filter toolbar | ✅ |
 | **UIHeader** | UIHeader component - Page header with title, subtitle, and breadcrumbs | ✅ |
 | **UIPage** | UIPage component - Page container with padding and max-width | ✅ |
-| **UIPageHeader** | UIPageHeader component - Standard page header | ❌ |
+| **UIPageHeader** | UIPageHeader component - Standard page header | ✅ |
 | **UIPageSection** | UIPageSection component - Section within a page | ❌ |
 
 ### Feedback
@@ -242,6 +244,7 @@ Modal and overlay components
 | Component | Description | Tests |
 |-----------|-------------|-------|
 | **UICommandPalette** | UICommandPalette | ✅ |
+| **UIConfirmModal** | Standardized confirmation dialog for destructive or irreversible actions. | ✅ |
 | **UIDrawer** | UIDrawer component - Side panel overlay | ❌ |
 | **UIModal** | UIModal component - Modal dialog | ❌ |
 | **UIPopconfirm** | UIPopconfirm component - Confirmation popover | ❌ |
@@ -254,6 +257,7 @@ Content display components
 
 | Component | Description | Tests |
 |-----------|-------------|-------|
+| **UICodeBlock** | UICodeBlock | ✅ |
 | **UIDiffViewer** | UIDiffViewer | ❌ |
 | **UIJsonViewer** | UIJsonViewer component - JSON content viewer | ✅ |
 | **UIMarkdownEditor** | UIMarkdownEditor | ✅ |
