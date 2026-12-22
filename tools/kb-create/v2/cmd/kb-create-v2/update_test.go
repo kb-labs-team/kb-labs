@@ -3155,3 +3155,134 @@ func TestUpdatePreservesClientServiceProfileAndDeepCopiesComponents(t *testing.T
 		t.Fatalf("explicit client profile inherited local components: profile=%q components=%#v", explicitClient.ServiceProfile, explicitClient.Components)
 	}
 }
+
+// case: S-023.21
+func TestUpdateSameVersionAppliesChangedOptionalComponents(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	indexPath := writeOptionalComponentsUpdateIndex(t, "2.1.0")
+	indexBytes, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var indexed catalog.Catalog
+	if err := json.Unmarshal(indexBytes, &indexed); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "platform")
+	emptyComponents := []string{}
+	writeVersionedReceipt(t, root, contracts.InstallReceipt{
+		ID: "receipt-before-same-version-update",
+		Plan: contracts.ResolvedInstallPlan{
+			Schema: contracts.ResolvedPlanSchema,
+			Request: contracts.InstallRequest{
+				Schema:         contracts.RequestSchema,
+				PlatformRoot:   root,
+				Platform:       contracts.VersionSelector{Version: "2.1.0"},
+				SDK:            contracts.VersionSelector{Version: "2.1.0"},
+				Policy:         contracts.PolicyStrict,
+				ServiceProfile: "default",
+				Components:     &emptyComponents,
+			},
+			ServiceGraph: contracts.ServiceGraph{
+				PlatformVersion: "2.1.0",
+				Profile:         "default",
+				Services: []contracts.Service{
+					{ID: "gateway", Command: "gateway"},
+					{ID: "rest", Command: "rest"},
+				},
+			},
+			Host:           indexed.Platforms[0].Host,
+			Artifacts:      []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb/platform", Version: "2.1.0"}},
+			ReleaseCatalog: indexBytes,
+			PlanHash:       "plan-2.1.0-empty-components",
+		},
+		Verification: contracts.Verification{HostHealthURL: indexed.Platforms[0].Host.HealthURL},
+	})
+
+	activeRoot := platformRootForTest(t, root)
+	receiptPath := receipt.Path(activeRoot)
+	receiptBefore, err := os.ReadFile(receiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runUpdate := func(args ...string) (updateCommandResult, *diag.Diag) {
+		descriptor, ok := lookupOperationDescriptor("update")
+		if !ok {
+			t.Fatal("update descriptor not found")
+		}
+		cmd := &cobra.Command{Use: "kb-create update"}
+		cmd.Flags().Bool("json", true, "emit machine-readable output")
+		values := make(map[string]any, len(descriptor.Flags))
+		registerLocalFlags(cmd, descriptor.Flags, values)
+		if err := cmd.Flags().Parse(args); err != nil {
+			t.Fatalf("parse update flags %v: %v", args, err)
+		}
+		deps := commandDependencies{
+			Runtime:   &runtime.Dependencies{Artifacts: &recordingInstaller{}, Host: installHost{}},
+			NodeCheck: func() error { return nil },
+			Command:   cmd,
+		}
+		out, failure := descriptor.Handler(context.Background(), cmd, newCommandFlagReader(cmd, values), deps)
+		if failure != nil {
+			return updateCommandResult{}, failure
+		}
+		return out.(updateCommandResult), nil
+	}
+
+	// 1. Same version with matching empty components and default profile stays alreadyUpToDate.
+	sameResult, failure := runUpdate("--index", indexPath, "--platform-root", root, "--platform-version", "2.1.0", "--components", "", "--json")
+	if failure != nil {
+		t.Fatalf("same-version matching update failed: code=%s msg=%s cause=%v", failure.Code, failure.Message, failure.Cause)
+	}
+	if !sameResult.OK || !sameResult.AlreadyUpToDate || sameResult.HostRestarted {
+		t.Fatalf("same-version matching update = %#v, want alreadyUpToDate: true", sameResult)
+	}
+	receiptAfterSame, err := os.ReadFile(receiptPath)
+	if err != nil || string(receiptAfterSame) != string(receiptBefore) {
+		t.Fatalf("same-version matching update changed receipt: err=%v", err)
+	}
+
+	// 2. Same version with added optional components proceeds and activates updated plan/config.
+	addedResult, failure := runUpdate("--index", indexPath, "--platform-root", root, "--platform-version", "2.1.0", "--components", "studio,workflow,mcp", "--json")
+	if failure != nil {
+		t.Fatalf("same-version component update failed: code=%s msg=%s cause=%v", failure.Code, failure.Message, failure.Cause)
+	}
+	if !addedResult.OK || addedResult.AlreadyUpToDate {
+		t.Fatalf("same-version component update returned alreadyUpToDate: %#v", addedResult)
+	}
+	wantComponents := []string{"mcp", "studio", "workflow"}
+	if addedResult.Receipt.Plan.Request.Components == nil || !reflect.DeepEqual(*addedResult.Receipt.Plan.Request.Components, wantComponents) {
+		t.Fatalf("updated receipt components = %#v, want %#v", addedResult.Receipt.Plan.Request.Components, wantComponents)
+	}
+	wantServices := []string{"gateway", "mcp-daemon", "rest", "studio", "workflow"}
+	if got := resolvedServiceIDs(addedResult.Receipt.Plan); !reflect.DeepEqual(got, wantServices) {
+		t.Fatalf("updated receipt services = %v, want %v", got, wantServices)
+	}
+	patchJSON, ok := resolvedComponentsConfigPatch(addedResult.Receipt.Plan)
+	if !ok || patchJSON != `["mcp","studio","workflow"]` {
+		t.Fatalf("updated receipt /platform/components patch = (%q, %t), want ([\"mcp\",\"studio\",\"workflow\"], true)", patchJSON, ok)
+	}
+	persisted, err := receipt.Read(activeRoot)
+	if err != nil {
+		t.Fatalf("read persisted updated receipt: %v", err)
+	}
+	if persisted.Plan.PlanHash == "plan-2.1.0-empty-components" {
+		t.Fatalf("updated receipt retained old plan hash %q", persisted.Plan.PlanHash)
+	}
+	if persisted.Plan.Request.Components == nil || !reflect.DeepEqual(*persisted.Plan.Request.Components, wantComponents) {
+		t.Fatalf("persisted receipt components = %#v, want %#v", persisted.Plan.Request.Components, wantComponents)
+	}
+	if got := resolvedServiceIDs(persisted.Plan); !reflect.DeepEqual(got, wantServices) {
+		t.Fatalf("persisted receipt services = %v, want %v", got, wantServices)
+	}
+
+	// 3. Re-running at the same version with reordered matching components is alreadyUpToDate.
+	reorderedResult, failure := runUpdate("--index", indexPath, "--platform-root", root, "--platform-version", "2.1.0", "--components", "workflow,mcp,studio", "--json")
+	if failure != nil {
+		t.Fatalf("same-version reordered update failed: code=%s msg=%s cause=%v", failure.Code, failure.Message, failure.Cause)
+	}
+	if !reorderedResult.OK || !reorderedResult.AlreadyUpToDate {
+		t.Fatalf("same-version reordered update = %#v, want alreadyUpToDate: true", reorderedResult)
+	}
+}
