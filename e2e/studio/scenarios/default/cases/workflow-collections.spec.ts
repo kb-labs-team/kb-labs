@@ -65,7 +65,7 @@ test('background jobs expose readable identity and expandable full diagnostics w
   await expect(page.getByRole('heading', { name: 'Background Jobs' })).toBeVisible()
   const row = page.getByRole('row').filter({ hasText: 'release:publish' })
   await expect(row).toBeVisible()
-  await expect(row).toContainText('FAILED')
+  await expect(row).toContainText('Failed')
   await row.locator('summary').click()
   await expect(row.locator('pre')).toContainText('Request ID: req-123')
   await expect(row.locator('pre')).toBeVisible()
@@ -84,7 +84,8 @@ test('workflow schedules distinguish enabled state and last result with timezone
   await expect(userRow.getByText('FAILED')).toBeVisible()
   await expect(userRow.getByRole('button', { name: 'Disable' })).toBeVisible()
   const pluginRow = page.getByRole('row').filter({ hasText: 'plugin:release:nightly' })
-  await expect(pluginRow).toContainText('Managed by plugin')
+  await expect(pluginRow).toContainText('Plugin')
+  await expect(pluginRow).toContainText('Read only')
   await expect(pluginRow).toContainText('No run yet')
 })
 
