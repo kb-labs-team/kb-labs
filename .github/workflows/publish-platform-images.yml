@@ -46,6 +46,11 @@ on:
         type: boolean
         required: false
         default: true
+      tag_latest:
+        description: Also tag pushed images as :latest (defaults to true on stable/release runs)
+        type: boolean
+        required: false
+        default: true
   workflow_call:
     inputs:
       ref:
@@ -82,6 +87,11 @@ on:
         type: boolean
         required: false
         default: true
+      tag_latest:
+        description: Also tag pushed images as :latest (defaults to true on stable/release runs)
+        type: boolean
+        required: false
+        default: true
     outputs:
       manifest_artifact:
         description: Name of the uploaded platform images manifest artifact
@@ -89,6 +99,12 @@ on:
       manifest_sha256:
         description: SHA-256 hex digest of platform-images.json
         value: ${{ jobs.manifest.outputs.manifest_sha256 }}
+      preview_manifest_artifact:
+        description: Name of the uploaded platform images preview manifest artifact (when push_images is false)
+        value: ${{ jobs.preview_manifest.outputs.preview_manifest_artifact }}
+      preview_manifest_sha256:
+        description: SHA-256 hex digest of platform-images-preview.json (when push_images is false)
+        value: ${{ jobs.preview_manifest.outputs.preview_manifest_sha256 }}
 
 permissions:
   contents: read
@@ -114,6 +130,7 @@ jobs:
       channel: ${{ steps.resolve.outputs.channel }}
       is_stable: ${{ steps.resolve.outputs.is_stable }}
       push_images: ${{ steps.resolve.outputs.push_images }}
+      tag_latest: ${{ steps.resolve.outputs.tag_latest }}
       candidate_id: ${{ steps.resolve.outputs.candidate_id }}
       candidate_run_id: ${{ steps.resolve.outputs.candidate_run_id }}
       bundle_digest: ${{ steps.resolve.outputs.bundle_digest }}
@@ -130,6 +147,7 @@ jobs:
           INPUT_CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
           INPUT_BUNDLE_DIGEST: ${{ inputs.bundle_digest }}
           INPUT_PUSH_IMAGES: ${{ inputs.push_images }}
+          INPUT_TAG_LATEST: ${{ inputs.tag_latest }}
           DEFAULT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -139,6 +157,7 @@ jobs:
             channel="stable"
             is_stable="true"
             push_images="true"
+            tag_latest="true"
           else
             version="$INPUT_VERSION"
             ref="${INPUT_REF:-$DEFAULT_SHA}"
@@ -156,6 +175,11 @@ jobs:
               push_images="false"
             else
               push_images="true"
+            fi
+            if [ "$INPUT_TAG_LATEST" = "false" ]; then
+              tag_latest="false"
+            else
+              tag_latest="true"
             fi
           fi
 
@@ -197,6 +221,7 @@ jobs:
             echo "channel=$channel"
             echo "is_stable=$is_stable"
             echo "push_images=$push_images"
+            echo "tag_latest=$tag_latest"
             echo "candidate_id=$INPUT_CANDIDATE_ID"
             echo "candidate_run_id=$INPUT_CANDIDATE_RUN_ID"
             echo "bundle_digest=$INPUT_BUNDLE_DIGEST"
@@ -258,6 +283,7 @@ jobs:
       IMAGE_TAG: ${{ needs.prepare.outputs.version }}
       IS_STABLE: ${{ needs.prepare.outputs.is_stable }}
       PUSH_IMAGES: ${{ needs.prepare.outputs.push_images }}
+      TAG_LATEST: ${{ needs.prepare.outputs.tag_latest }}
       SOURCE_COMMIT: ${{ needs.prepare.outputs.commit }}
     strategy:
       fail-fast: false
@@ -307,7 +333,9 @@ jobs:
             echo "tags<<EOF"
             echo "ghcr.io/kb-labs-team/${IMAGE_NAME}:${IMAGE_TAG}"
             if [ "$EVENT_NAME" = "release" ] || [ "$IS_STABLE" = "true" ]; then
-              echo "ghcr.io/kb-labs-team/${IMAGE_NAME}:latest"
+              if [ "$TAG_LATEST" = "true" ]; then
+                echo "ghcr.io/kb-labs-team/${IMAGE_NAME}:latest"
+              fi
             fi
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
@@ -335,11 +363,11 @@ jobs:
             exit 1
           fi
           mkdir -p .kb/image-digests
-          node -e '
-            const fs = require("node:fs");
-            const payload = { image: process.env.IMAGE_NAME, digest: process.env.IMAGE_DIGEST };
-            fs.writeFileSync(`.kb/image-digests/${payload.image}.json`, `${JSON.stringify(payload, null, 2)}\n`);
-          '
+          node <<'EOF'
+          const fs = require("node:fs");
+          const payload = { image: process.env.IMAGE_NAME, digest: process.env.IMAGE_DIGEST };
+          fs.writeFileSync(`.kb/image-digests/${payload.image}.json`, `${JSON.stringify(payload, null, 2)}\n`);
+          EOF
       - name: Upload image digest
         if: needs.prepare.outputs.push_images == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -418,6 +446,86 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$RELEASE_TAG" platform-images.json platform-images.sha256 --clobber
 
+  preview_manifest:
+    name: Emit preview image manifest
+    needs: [prepare, images]
+    if: >-
+      needs.prepare.result == 'success' &&
+      needs.images.result == 'success' &&
+      needs.prepare.outputs.push_images == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      preview_manifest_artifact: platform-images-preview-manifest
+      preview_manifest_sha256: ${{ steps.generate.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - name: Generate preview platform image manifest
+        id: generate
+        env:
+          REPOSITORY: ${{ github.repository }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
+          TAG_LATEST: ${{ needs.prepare.outputs.tag_latest }}
+          HAS_CANDIDATE_METADATA: ${{ needs.prepare.outputs.has_candidate_metadata }}
+          CANDIDATE_ID: ${{ needs.prepare.outputs.candidate_id }}
+          CANDIDATE_RUN_ID: ${{ needs.prepare.outputs.candidate_run_id }}
+          BUNDLE_DIGEST: ${{ needs.prepare.outputs.bundle_digest }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'EOF'
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, writeFileSync } from 'node:fs';
+          import { IMAGE_NAMES } from './tools/release/create-image-manifest.mjs';
+
+          const version = process.env.VERSION;
+          const manifest = {
+            schemaVersion: 1,
+            mode: 'preview',
+            pushed: false,
+            source: {
+              repository: process.env.REPOSITORY,
+              commit: process.env.COMMIT,
+            },
+            version,
+            channel: process.env.CHANNEL,
+            tagLatest: process.env.TAG_LATEST === 'true',
+            ...(process.env.HAS_CANDIDATE_METADATA === 'true'
+              ? {
+                  candidateId: process.env.CANDIDATE_ID,
+                  candidateRunId: process.env.CANDIDATE_RUN_ID,
+                  bundleDigest: process.env.BUNDLE_DIGEST,
+                }
+              : {}),
+            imageCount: IMAGE_NAMES.length,
+            images: Object.fromEntries(
+              IMAGE_NAMES.map((name) => [name, `ghcr.io/kb-labs-team/${name}:${version}`]),
+            ),
+          };
+          const serialized = `${JSON.stringify(manifest, null, 2)}\n`;
+          const sha256 = createHash('sha256').update(Buffer.from(serialized, 'utf8')).digest('hex');
+          writeFileSync('platform-images-preview.json', serialized, 'utf8');
+          writeFileSync('platform-images-preview.sha256', `${sha256}\n`, 'utf8');
+          appendFileSync(process.env.GITHUB_OUTPUT, `sha256=${sha256}\n`);
+          EOF
+      - name: Upload preview platform images manifest
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: platform-images-preview-manifest
+          path: |
+            platform-images-preview.json
+            platform-images-preview.sha256
+          retention-days: 14
+          if-no-files-found: error
+
   compose:
     name: Publish compose artifact
     needs: [prepare, images]
@@ -437,11 +545,25 @@ jobs:
           set -euo pipefail
           perl -0pi -e 's/\$\{BASE_IMAGE_TAG:\?[^}]+\}/$ENV{VERSION}/g' infra/docker-compose.backend.yml
           cp infra/docker-compose.backend.yml docker-compose.yml
-          grep -q "kb-gateway" docker-compose.yml
-          if ! grep -q 'CONSUMER_IMAGE_TAG' docker-compose.yml; then
-            echo 'compose artifact lost the consumer image tag contract' >&2
+          if grep -q 'BASE_IMAGE_TAG' docker-compose.yml; then
+            echo 'compose artifact still contains an unrendered BASE_IMAGE_TAG placeholder' >&2
             exit 1
           fi
+          for svc in kb-state-daemon kb-marketplace-registry kb-marketplace kb-gateway kb-rest-api kb-workflow kb-mcp kb-studio; do
+            if ! awk -v target="/${svc}:${VERSION}" '
+              /^[[:space:]]+image:[[:space:]]/ {
+                line = $0
+                sub(/[[:space:]]+$/, "", line)
+                if (length(line) >= length(target) && substr(line, length(line) - length(target) + 1) == target) {
+                  found = 1
+                }
+              }
+              END { exit(found ? 0 : 1) }
+            ' docker-compose.yml; then
+              echo "compose artifact missing image pinned to ${svc}:${VERSION}" >&2
+              exit 1
+            fi
+          done
       - name: Upload compose artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
