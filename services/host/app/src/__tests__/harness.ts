@@ -221,7 +221,45 @@ function isolateEnvironment(home: string): () => void {
   };
 }
 
+const MAX_AUTO_PORT_ATTEMPTS = 3;
+
+function isAddrInUseError(error: unknown): boolean {
+  if ((error as NodeJS.ErrnoException | null | undefined)?.code === "EADDRINUSE") {
+    return true;
+  }
+  return error instanceof Error && error.message.includes("EADDRINUSE");
+}
+
+function hasExplicitGatewayPort(config: HostFixtureConfig): boolean {
+  return Boolean(config.defaultGatewayPort) || config.gateway?.port !== undefined;
+}
+
 export async function startTestHost(
+  config: HostFixtureConfig = {},
+  hostOptions: HostOptions = {},
+): Promise<RunningHost> {
+  const maxAttempts = hasExplicitGatewayPort(config) ? 1 : MAX_AUTO_PORT_ATTEMPTS;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await startTestHostAttempt(config, hostOptions);
+    } catch (error) {
+      if (attempt >= maxAttempts || !isAddrInUseError(error)) {
+        throw error;
+      }
+    }
+  }
+}
+
+function removeNewListeners(
+  signal: "SIGTERM" | "SIGINT",
+  before: ReadonlySet<NodeJS.SignalsListener>,
+): void {
+  for (const listener of process.listeners(signal)) {
+    if (!before.has(listener)) {process.removeListener(signal, listener);}
+  }
+}
+
+async function startTestHostAttempt(
   config: HostFixtureConfig = {},
   hostOptions: HostOptions = {},
 ): Promise<RunningHost> {
@@ -230,11 +268,16 @@ export async function startTestHost(
   let projectRoot: string | undefined;
   let restoreEnv: (() => void) | undefined;
   let restoreExitSpy: (() => void) | undefined;
+  const termBefore = new Set(process.listeners("SIGTERM"));
+  const intBefore = new Set(process.listeners("SIGINT"));
   let cleaned = false;
   const cleanup = async (): Promise<void> => {
     if (cleaned) {return;}
     cleaned = true;
     let firstError: unknown;
+    // runHost registers SIGTERM/SIGINT handlers; drop any added by this attempt.
+    removeNewListeners("SIGTERM", termBefore);
+    removeNewListeners("SIGINT", intBefore);
     try {resetPlatformRuntime();} catch (error) {firstError ??= error;}
     try {restoreExitSpy?.();} catch (error) {firstError ??= error;}
     try {restoreEnv?.();} catch (error) {firstError ??= error;}
@@ -266,8 +309,6 @@ export async function startTestHost(
       return undefined as never;
     });
     restoreExitSpy = () => exitSpy.mockRestore();
-    const termBefore = new Set(process.listeners("SIGTERM"));
-    const intBefore = new Set(process.listeners("SIGINT"));
 
     // launchPlatform is idempotent per process and shutdown does not clear it,
     // so every host starts from a clean process-wide platform.
@@ -302,13 +343,7 @@ export async function startTestHost(
             return Promise.resolve(Reflect.apply(handler, process, []));
           }),
           processExited,
-          async () => {
-            // runHost also registered a SIGINT handler; drop it with the run.
-            for (const listener of process.listeners("SIGINT")) {
-              if (!intBefore.has(listener)) {process.removeListener("SIGINT", listener);}
-            }
-            await cleanup();
-          },
+          cleanup,
         );
         return stopped;
       },
