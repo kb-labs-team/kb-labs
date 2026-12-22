@@ -7,6 +7,7 @@
 - Internal dependencies use `workspace:*` only; never use `link:` or pinned internal versions.
 - Treat every directory in `plugins/` as a plugin. Plugin pages use only `@kb-labs/sdk` and contracts, not Studio internals.
 - Use `ILogger`/`ICache` from `@kb-labs/core-platform`; use `platform.logger` for a no-op logger. Do not use `as any`, `@ts-ignore`, duplicate types, or stub files to hide a problem.
+- In tests, do not hand-roll `noopLogger` (`as unknown as ILogger`), `makeCache()` (`as unknown as ICache`), or `stubTransport` (`as unknown as IServiceTransport`). Reuse `NoOpLogger` (`@kb-labs/core-platform/noop`), `InMemoryCache` (`@kb-labs/core-platform/inmemory`), `@kb-labs/shared-testing` (`mockLogger`, `mockCache`, `mockStorage`, `mockLLM`, `mockServiceTransport`, `noopLogger`), or `@kb-labs/shared-testing-platform` (`createTestContext`, `setupTestPlatform`), and extend `@kb-labs/shared-testing` when a reusable double is missing. Never import `@kb-labs/shared-testing` into `core/*` packages.
 - Do not alter `devservices.yaml` port assignments, `devkit.yaml` categories/presets, or `pnpm-workspace.yaml` globs without a task-specific reason.
 - Do not push directly to protected branches (`main`, `master`, `develop`, `rc/*`, `release/*`) or amend published commits without explicit user permission.
 

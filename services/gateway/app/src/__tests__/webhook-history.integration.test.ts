@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
-import type { ICache, ILogger, IServiceTransport } from '@kb-labs/core-platform';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { mockServiceTransport } from '@kb-labs/shared-testing';
 import type * as CoreRuntimeModule from '@kb-labs/core-runtime';
 import type { ManifestV3, PluginContextV3 } from '@kb-labs/plugin-contracts';
 import { noopTraceContext, noopUI } from '@kb-labs/plugin-contracts';
@@ -59,15 +60,11 @@ const manifest: ManifestV3 = {
   },
 };
 
-const logger: ILogger = {
-  info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(),
-  child: vi.fn(function () { return logger; }),
-} as unknown as ILogger;
-const transport: IServiceTransport = {
-  connectionInfo: () => undefined,
+const logger = new NoOpLogger();
+const transport = mockServiceTransport({
   call: async () => ({ ok: true, statusCode: 200, payload: null }),
   stream: async () => { throw new Error('not used'); },
-} as unknown as IServiceTransport;
+});
 
 function signed(bodyText: string): string {
   return `sha256=${createHmac('sha256', secret).update(bodyText).digest('hex')}`;
@@ -101,7 +98,7 @@ async function makeApp() {
   mockDispatcher.call.mockResolvedValue({ handled: true });
   const app = await createServer(
     { port: 0, access: { mode: 'local' }, upstreams: {}, staticTokens: {} },
-    cache as unknown as ICache,
+    cache,
     logger,
     { secret: 'test-secret-that-is-long-enough' },
     undefined,
@@ -193,7 +190,7 @@ describe('Gateway webhook history through createServer', () => {
       mockDispatcher.call.mockResolvedValue({ handled: true });
       app = await createServer(
         { port: 0, access: { mode: 'local' }, upstreams: {}, staticTokens: {} },
-        cache as unknown as ICache,
+        cache,
         logger,
         { secret: 'test-secret-that-is-long-enough' },
         undefined,

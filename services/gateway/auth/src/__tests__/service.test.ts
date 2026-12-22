@@ -187,12 +187,16 @@ describe('AuthService', () => {
       familyId: 'family-1',
       ttlSec: 3600,
     }, jwtConfig);
-    const machineCache = {
+    const machineCache: ICache = {
       get: async () => { throw new Error('machine refresh-token cache unavailable'); },
       set: async () => {},
       delete: async () => {},
       clear: async () => {},
-    } as unknown as ICache;
+      zadd: async () => {},
+      zrangebyscore: async () => [],
+      zrem: async () => {},
+      setIfNotExists: async () => true,
+    };
     const machineAuth = new AuthService(machineCache, jwtConfig);
 
     await expect(machineAuth.revokeRefreshToken(userRefreshToken)).resolves.toBe(false);

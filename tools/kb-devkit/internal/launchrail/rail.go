@@ -12,7 +12,6 @@ import (
 
 var ownerDirectories = [...]string{
 	"tools/clikit/proc/child",
-	"tools/kb-journey/internal/primitives/pty",
 	"tools/kb-runner/internal/proc",
 }
 

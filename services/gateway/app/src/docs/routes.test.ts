@@ -2,20 +2,15 @@ import { describe, it, expect } from 'vitest';
 import Fastify from 'fastify';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
 import type { ICache, IServiceTransport } from '@kb-labs/core-platform';
+import { mockCache, mockServiceTransport } from '@kb-labs/shared-testing';
 import { platform } from '@kb-labs/core-runtime';
 import type { GatewayConfig } from '@kb-labs/gateway-contracts';
 import { registerGatewayUxBoundary } from '../ux-boundary.js';
 import { registerAggregatedDocsRoutes } from './routes.js';
 
-function makeCache(): { cache: ICache; store: Map<string, unknown> } {
-  const store = new Map<string, unknown>();
-  const cache: ICache = {
-    async get<T>(k: string) { return (store.get(k) as T) ?? null; },
-    async set(k: string, v: unknown) { store.set(k, v); },
-    async delete(k: string) { store.delete(k); },
-    async clear() { store.clear(); },
-  } as unknown as ICache;
-  return { cache, store };
+function makeCache() {
+  const cache = mockCache();
+  return { cache, store: cache.store };
 }
 
 const config = {
@@ -74,8 +69,7 @@ describe('GET /openapi-merged.json', () => {
     // Regression: IServiceTransport.call resolves (doesn't reject) on non-2xx —
     // a booting upstream's 503 error body was indistinguishable from a real
     // spec and got merged in / returned as-is.
-    const transport: IServiceTransport = {
-      connectionInfo: () => undefined,
+    const transport: IServiceTransport = mockServiceTransport({
       call: async (serviceId: string) => {
         if (serviceId === 'a') {
           return { ok: false, statusCode: 503, payload: { error: 'OpenAPI spec not ready' } };
@@ -87,7 +81,7 @@ describe('GET /openapi-merged.json', () => {
         };
       },
       stream: async () => { throw new Error('not used'); },
-    } as unknown as IServiceTransport;
+    });
 
     const app = await buildApp(transport);
     const res = await app.inject({ method: 'GET', url: '/openapi-merged.json' });
@@ -99,11 +93,10 @@ describe('GET /openapi-merged.json', () => {
   });
 
   it('returns a valid merged doc, not a bare error body, when only one upstream answers and it is not ready', async () => {
-    const transport: IServiceTransport = {
-      connectionInfo: () => undefined,
+    const transport: IServiceTransport = mockServiceTransport({
       call: async () => ({ ok: false, statusCode: 503, payload: { error: 'OpenAPI spec not ready' } }),
       stream: async () => { throw new Error('not used'); },
-    } as unknown as IServiceTransport;
+    });
 
     const app = await buildApp(transport);
     const res = await app.inject({ method: 'GET', url: '/openapi-merged.json' });
@@ -114,11 +107,10 @@ describe('GET /openapi-merged.json', () => {
   });
 
   it('does not cache a degraded merge computed from zero real specs', async () => {
-    const transport: IServiceTransport = {
-      connectionInfo: () => undefined,
+    const transport: IServiceTransport = mockServiceTransport({
       call: async () => ({ ok: false, statusCode: 503, payload: { error: 'not ready' } }),
       stream: async () => { throw new Error('not used'); },
-    } as unknown as IServiceTransport;
+    });
     const { cache, store } = makeCache();
 
     const app = await buildApp(transport, cache);
@@ -128,15 +120,14 @@ describe('GET /openapi-merged.json', () => {
   });
 
   it('caches a merge that includes at least one real spec', async () => {
-    const transport: IServiceTransport = {
-      connectionInfo: () => undefined,
+    const transport: IServiceTransport = mockServiceTransport({
       call: async () => ({
         ok: true,
         statusCode: 200,
         payload: { openapi: '3.1.0', info: { title: 'a', version: '1.0.0' }, paths: {} },
       }),
       stream: async () => { throw new Error('not used'); },
-    } as unknown as IServiceTransport;
+    });
     const { cache, store } = makeCache();
 
     const app = await buildApp(transport, cache);

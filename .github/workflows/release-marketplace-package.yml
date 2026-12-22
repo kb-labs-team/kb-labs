@@ -1,0 +1,279 @@
+name: Release — independent Marketplace package
+
+# Publishes, promotes, or rolls back allowlisted official Marketplace adapters
+# and product plugins against the KB Labs Marketplace Registry independently of
+# platform releases. Signing stays strictly server-side Ed25519 inside the
+# Marketplace Registry; this workflow never receives or handles signing keys.
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: JSON array of allowlisted official Marketplace package names
+        required: true
+        type: string
+      channel:
+        description: Target release channel
+        required: true
+        type: choice
+        options: [canary, stable]
+      versions:
+        description: JSON object mapping package names to exact SemVer versions (required for stable or promote/rollback)
+        required: false
+        type: string
+        default: '{}'
+      source_sha:
+        description: Immutable full 40-character commit SHA to build and attest
+        required: true
+        type: string
+      operation:
+        description: Release operation to execute
+        required: true
+        type: choice
+        options: [build-publish, promote, rollback]
+      release_id:
+        description: Optional immutable release identifier
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: Validate, plan, and attest without mutating Marketplace Registry
+        required: false
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      packages:
+        description: JSON array of allowlisted official Marketplace package names
+        required: true
+        type: string
+      channel:
+        description: Target release channel
+        required: true
+        type: string
+      versions:
+        description: JSON object mapping package names to exact SemVer versions
+        required: false
+        type: string
+        default: '{}'
+      source_sha:
+        description: Immutable full 40-character commit SHA to build and attest
+        required: true
+        type: string
+      operation:
+        description: Release operation (build-publish, promote, rollback)
+        required: true
+        type: string
+      release_id:
+        description: Optional immutable release identifier
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: Validate, plan, and attest without mutating Marketplace Registry
+        required: false
+        type: boolean
+        default: true
+    secrets:
+      KB_MARKETPLACE_PUBLISH_TOKEN:
+        description: Short-lived scope-restricted official Marketplace Registry publishing credential
+        required: false
+      KB_MARKETPLACE_REGISTRY_URL:
+        description: Target KB Labs Marketplace Registry base URL
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-marketplace-${{ inputs.channel }}-${{ inputs.operation }}
+  cancel-in-progress: false
+
+jobs:
+  plan-build-attest:
+    name: Plan, build, pack, and attest (unprivileged)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      release_id: ${{ steps.plan.outputs.release_id }}
+      zero_publish: ${{ steps.plan.outputs.zero_publish }}
+      manifest_sha256: ${{ steps.attest.outputs.manifest_sha256 }}
+    steps:
+      - name: Checkout immutable source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 1
+          clean: true
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+
+      - name: Validate selection and generate release plan
+        id: plan
+        env:
+          PACKAGES_JSON: ${{ inputs.packages }}
+          CHANNEL: ${{ inputs.channel }}
+          VERSIONS_JSON: ${{ inputs.versions }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          OPERATION: ${{ inputs.operation }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          BUILD_ID: ${{ github.run_number }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p .kb/marketplace-release
+          node scripts/release/marketplace-package-release.mjs plan \
+            --packages "$PACKAGES_JSON" \
+            --channel "$CHANNEL" \
+            --versions "$VERSIONS_JSON" \
+            --source-sha "$SOURCE_SHA" \
+            --operation "$OPERATION" \
+            --release-id "$RELEASE_ID" \
+            --build-id "$BUILD_ID" \
+            --run-id "$RUN_ID" \
+            --dry-run "$DRY_RUN" \
+            --output .kb/marketplace-release/plan.json
+          node <<'EOF'
+          const fs = require("node:fs");
+          const plan = JSON.parse(fs.readFileSync(".kb/marketplace-release/plan.json", "utf8"));
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${plan.releaseId}\nzero_publish=${plan.zeroPublish}\n`);
+          EOF
+
+      - name: Install frozen dependencies and build selected packages
+        if: inputs.operation == 'build-publish'
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --prefer-offline
+          node <<'EOF'
+          const fs = require("node:fs");
+          const { execFileSync } = require("node:child_process");
+          const plan = JSON.parse(fs.readFileSync(".kb/marketplace-release/plan.json", "utf8"));
+          const filters = plan.packages.flatMap((pkg) => ["--filter", `${pkg.name}...`]);
+          execFileSync("pnpm", [...filters, "run", "build"], { stdio: "inherit" });
+          EOF
+
+      - name: Pack selected tarballs and generate SHA-256 SRI attestation manifest
+        id: attest
+        if: inputs.operation == 'build-publish'
+        run: |
+          set -euo pipefail
+          mkdir -p .kb/marketplace-release/artifacts
+          node <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const crypto = require("node:crypto");
+          const { execFileSync } = require("node:child_process");
+          const plan = JSON.parse(fs.readFileSync(".kb/marketplace-release/plan.json", "utf8"));
+          const artifactsDir = path.resolve(".kb/marketplace-release/artifacts");
+          const entries = [];
+          for (const pkg of plan.packages) {
+            const out = execFileSync("pnpm", ["--filter", pkg.name, "pack", "--pack-destination", artifactsDir], { encoding: "utf8" });
+            const tarballPath = out.trim().split(/\r?\n/).filter(Boolean).at(-1);
+            const tarball = path.basename(tarballPath);
+            const bytes = fs.readFileSync(path.join(artifactsDir, tarball));
+            const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+            const integrity = `sha256-${crypto.createHash("sha256").update(bytes).digest("base64")}`;
+            entries.push({
+              name: pkg.name,
+              identity: pkg.identity,
+              kind: pkg.kind,
+              version: pkg.version,
+              tarball,
+              sha256,
+              integrity,
+            });
+          }
+          fs.writeFileSync(".kb/marketplace-release/artifacts.json", `${JSON.stringify(entries, null, 2)}\n`);
+          EOF
+          node scripts/release/marketplace-package-release.mjs attest \
+            --plan .kb/marketplace-release/plan.json \
+            --artifacts .kb/marketplace-release/artifacts.json \
+            --output .kb/marketplace-release/marketplace-package-release-manifest.json
+          MANIFEST_SHA="$(sha256sum .kb/marketplace-release/marketplace-package-release-manifest.json | awk '{print $1}')"
+          echo "manifest_sha256=$MANIFEST_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Upload unprivileged release plan and attested artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: marketplace-release-${{ steps.plan.outputs.release_id }}
+          path: .kb/marketplace-release/
+          if-no-files-found: error
+          retention-days: 14
+
+  registry-mutation:
+    name: Publish / promote / rollback via Marketplace Registry (protected)
+    needs: [plan-build-attest]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.channel == 'stable' && 'marketplace-release-stable' || 'marketplace-release-canary' }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout release client script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          clean: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+
+      - name: Download attested Marketplace release artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: marketplace-release-${{ needs.plan-build-attest.outputs.release_id }}
+          path: .kb/marketplace-release
+
+      - name: Verify attestation manifest digest
+        if: inputs.operation == 'build-publish'
+        env:
+          EXPECTED_MANIFEST_SHA256: ${{ needs.plan-build-attest.outputs.manifest_sha256 }}
+        run: |
+          set -euo pipefail
+          ACTUAL="$(sha256sum .kb/marketplace-release/marketplace-package-release-manifest.json | awk '{print $1}')"
+          if [[ "$ACTUAL" != "$EXPECTED_MANIFEST_SHA256" ]]; then
+            echo "Attestation manifest digest mismatch: expected $EXPECTED_MANIFEST_SHA256, got $ACTUAL" >&2
+            exit 1
+          fi
+
+      - name: Execute protected Marketplace Registry operation
+        env:
+          OPERATION: ${{ inputs.operation }}
+          KB_MARKETPLACE_REGISTRY_URL: ${{ secrets.KB_MARKETPLACE_REGISTRY_URL }}
+          KB_MARKETPLACE_PUBLISH_TOKEN: ${{ secrets.KB_MARKETPLACE_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          case "$OPERATION" in
+            build-publish)
+              node scripts/release/marketplace-package-release.mjs publish \
+                --manifest .kb/marketplace-release/marketplace-package-release-manifest.json \
+                --artifacts-dir .kb/marketplace-release/artifacts
+              ;;
+            promote)
+              node scripts/release/marketplace-package-release.mjs promote \
+                --plan .kb/marketplace-release/plan.json
+              ;;
+            rollback)
+              node scripts/release/marketplace-package-release.mjs rollback \
+                --plan .kb/marketplace-release/plan.json
+              ;;
+            *)
+              echo "Unsupported operation: $OPERATION" >&2
+              exit 1
+              ;;
+          esac

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { ResourceBroker, InMemoryRateLimitBackend } from '@kb-labs/core-resource-broker';
 import type { ILogger } from '@kb-labs/core-platform';
+import { mockLogger } from '@kb-labs/shared-testing';
 import { GatewayConfigSchema, resolveGatewayPressureConfig, type GatewayConfig } from '@kb-labs/gateway-contracts';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
@@ -10,14 +11,7 @@ import {
   createPressureOnResponse,
 } from '../hooks.js';
 
-function logger(): ILogger {
-  return {
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-    debug: vi.fn(),
-  } as unknown as ILogger;
-}
+const logger = () => mockLogger();
 
 function broker(): ResourceBroker {
   return new ResourceBroker(new InMemoryRateLimitBackend());

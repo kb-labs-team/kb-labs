@@ -80,6 +80,16 @@ type RunConfig struct {
 	StopOnFailure bool
 }
 
+// SidecarArtifact records a sanitized sidecar artifact (such as a PTY screen
+// snapshot or redacted asciinema v2 recording) in a step log manifest while
+// preserving strict kb.qa-case-run/v3 additionalProperties: false.
+type SidecarArtifact struct {
+	Type   string `json:"type"`
+	Kind   string `json:"kind"`
+	Ref    string `json:"ref"`
+	Digest string `json:"digest"`
+}
+
 // Context is passed to every step function.
 type Context struct {
 	Ctx context.Context
@@ -88,6 +98,7 @@ type Context struct {
 	state       map[string]any
 	provided    map[string]bool
 	invocations []diag.InvocationRecord
+	sidecars    []SidecarArtifact
 	configText  string
 	configPath  string
 	stepName    string
@@ -135,6 +146,54 @@ func (c *Context) RecordInvocation(rec diag.InvocationRecord) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.invocations = append(c.invocations, rec)
+}
+
+// EvidenceDir returns <reportDir>/qa-evidence/<sha256(runID)[:16]> for the
+// active run, or "" if reportDir or runID is unset.
+func (c *Context) EvidenceDir() string {
+	c.mu.Lock()
+	reportDir := c.reportDir
+	runID := c.runID
+	c.mu.Unlock()
+	if strings.TrimSpace(reportDir) == "" || strings.TrimSpace(runID) == "" {
+		return ""
+	}
+	return EvidenceDirForRun(reportDir, runID)
+}
+
+// RecordSidecarFile registers an existing sanitized sidecar file located inside
+// reportDir in the current step's log manifest, recording its relative POSIX
+// path and SHA-256 digest.
+func (c *Context) RecordSidecarFile(kind, absPath string) error {
+	kind = strings.TrimSpace(kind)
+	absPath = strings.TrimSpace(absPath)
+	if kind == "" || absPath == "" {
+		return nil
+	}
+	c.mu.Lock()
+	reportDir := c.reportDir
+	c.mu.Unlock()
+	if strings.TrimSpace(reportDir) == "" {
+		return nil
+	}
+	art, err := SidecarForFile(reportDir, absPath)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, existing := range c.sidecars {
+		if existing.Kind == kind && existing.Ref == art.Ref && existing.Digest == art.Digest {
+			return nil
+		}
+	}
+	c.sidecars = append(c.sidecars, SidecarArtifact{
+		Type:   "sidecar",
+		Kind:   kind,
+		Ref:    art.Ref,
+		Digest: art.Digest,
+	})
+	return nil
 }
 
 // CaptureConfig registers raw configuration content for the current step's
@@ -281,6 +340,7 @@ func (s *Suite) Run(ctx context.Context, cfg RunConfig) (*RunResult, error) {
 
 		stepCtx.mu.Lock()
 		stepCtx.invocations = nil
+		stepCtx.sidecars = nil
 		stepCtx.configText = ""
 		stepCtx.stepName = step.Name
 		stepCtx.claimIDs = append([]string(nil), step.ClaimIDs...)
@@ -305,6 +365,7 @@ func (s *Suite) Run(ctx context.Context, cfg RunConfig) (*RunResult, error) {
 
 		stepCtx.mu.Lock()
 		stepInv := append([]diag.InvocationRecord(nil), stepCtx.invocations...)
+		stepSidecars := append([]SidecarArtifact(nil), stepCtx.sidecars...)
 		cfgText := stepCtx.configText
 		stepCtx.mu.Unlock()
 
@@ -322,7 +383,7 @@ func (s *Suite) Run(ctx context.Context, cfg RunConfig) (*RunResult, error) {
 					cfgArt = art
 				}
 			}
-			logPayload := formatStepLog(step.Name, status, errMsg, stepInv)
+			logPayload := formatStepLog(step.Name, status, errMsg, stepInv, stepSidecars)
 			if logPayload != "" {
 				if art, artErr := WriteEvidenceArtifact(cfg.ReportDir, cfg.RunID, slug+".log", logPayload, cfg.Env, cfg.ExtraSecrets...); artErr == nil {
 					logArt = art
@@ -426,7 +487,7 @@ func stepSelected(step StepDef, selected map[string]bool) bool {
 	return false
 }
 
-func formatStepLog(name, status, errMsg string, inv []diag.InvocationRecord) string {
+func formatStepLog(name, status, errMsg string, inv []diag.InvocationRecord, sidecars []SidecarArtifact) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "step=%s status=%s\n", name, status)
 	if errMsg != "" {
@@ -434,6 +495,15 @@ func formatStepLog(name, status, errMsg string, inv []diag.InvocationRecord) str
 	}
 	for _, rec := range inv {
 		if line, err := json.Marshal(rec); err == nil {
+			b.Write(line)
+			b.WriteByte('\n')
+		}
+	}
+	for _, sc := range sidecars {
+		if sc.Type == "" {
+			sc.Type = "sidecar"
+		}
+		if line, err := json.Marshal(sc); err == nil {
 			b.Write(line)
 			b.WriteByte('\n')
 		}

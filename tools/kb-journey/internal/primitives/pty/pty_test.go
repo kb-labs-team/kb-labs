@@ -148,3 +148,118 @@ func TestRealPTYInteractiveSession(t *testing.T) {
 		t.Errorf("real PTY Transcript leaked secret: %s", sess.Transcript())
 	}
 }
+
+func TestRealPTYClitestActionsAndArtifacts(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skipf("real PTY unsupported on %s", runtime.GOOS)
+	}
+	f, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
+			t.Skipf("sandbox blocks opening /dev/ptmx: %v", err)
+		}
+		t.Fatalf("probe /dev/ptmx: %v", err)
+	}
+	_ = f.Close()
+
+	t.Run("wait-for, type-secret, snapshot, cast, exit result, and tty restoration", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		artifactDir := t.TempDir()
+		secret := "adapter-secret-value-8844"
+		script := "printf 'SECRET> '; stty -echo; read s; stty echo; printf '\\nLEN=%s\\n' \"${#s}\""
+		sess, err := Start(ctx, "/bin/sh", []string{"-c", script}, Options{
+			ArtifactDir: artifactDir,
+		})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer func() { _ = sess.Close() }()
+
+		if err := sess.WaitFor(ctx, "SECRET>"); err != nil {
+			t.Fatalf("WaitFor SECRET>: %v", err)
+		}
+		if err := sess.TypeSecret(ctx, []byte(secret)); err != nil {
+			t.Fatalf("TypeSecret: %v", err)
+		}
+		if err := sess.Press("Enter"); err != nil {
+			t.Fatalf("Press Enter: %v", err)
+		}
+		if err := sess.WaitFor(ctx, "LEN=25"); err != nil {
+			t.Fatalf("WaitFor LEN=25: %v\nscreen=%s", err, sess.Screen())
+		}
+		snapPath, err := sess.Snapshot("after-secret")
+		if err != nil || snapPath == "" {
+			t.Fatalf("Snapshot: path=%q err=%v", snapPath, err)
+		}
+		res, err := sess.WaitContext(ctx)
+		if err != nil {
+			t.Fatalf("WaitContext: %v", err)
+		}
+		if res.ExitCode != 0 || res.Signal != "" || !res.TTYRestored {
+			t.Fatalf("unexpected ExitResult: %+v", res)
+		}
+		if err := sess.AssertNoSecret(secret); err != nil {
+			t.Fatalf("AssertNoSecret: %v", err)
+		}
+		castPath := sess.CastPath()
+		if err := sess.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		for _, p := range []string{snapPath, castPath} {
+			data, readErr := os.ReadFile(p)
+			if readErr != nil {
+				t.Fatalf("read artifact %s: %v", p, readErr)
+			}
+			if strings.Contains(string(data), secret) {
+				t.Fatalf("artifact %s leaked raw secret", p)
+			}
+		}
+	})
+
+	t.Run("press CtrlC sends 0x03 and restores tty", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		script := "trap 'printf \"CAUGHT_INT\\n\"; exit 130' INT; printf 'WAITING\\n'; while true; do sleep 1; done"
+		sess, err := Start(ctx, "/bin/sh", []string{"-c", script}, Options{})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer func() { _ = sess.Close() }()
+
+		if err := sess.WaitFor(ctx, "WAITING"); err != nil {
+			t.Fatalf("WaitFor WAITING: %v", err)
+		}
+		if err := sess.Press("CtrlC"); err != nil {
+			t.Fatalf("Press CtrlC: %v", err)
+		}
+		if err := sess.WaitFor(ctx, "CAUGHT_INT"); err != nil {
+			t.Fatalf("WaitFor CAUGHT_INT: %v\nscreen=%s", err, sess.Screen())
+		}
+		res, err := sess.WaitContext(ctx)
+		if err != nil {
+			t.Fatalf("WaitContext: %v", err)
+		}
+		if res.ExitCode != 130 {
+			t.Fatalf("expected exit code 130 after CtrlC trap, got %+v", res)
+		}
+		if !res.TTYRestored {
+			t.Fatalf("expected TTY restored after CtrlC exit, got %+v", res)
+		}
+	})
+
+	t.Run("press rejects unknown key", func(t *testing.T) {
+		outR, outW := io.Pipe()
+		_, inW := io.Pipe()
+		sess := NewPipeSession(outR, inW, Options{})
+		defer func() {
+			_ = outW.Close()
+			_ = sess.Close()
+		}()
+		if err := sess.Press("CtrlZ"); !errors.Is(err, ErrInvalidKey) {
+			t.Fatalf("expected ErrInvalidKey for CtrlZ, got %v", err)
+		}
+	})
+}

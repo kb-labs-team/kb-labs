@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { createHmac } from 'node:crypto';
-import type { ILogger } from '@kb-labs/core-platform';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { ManifestV3, WebhookHandlerDecl } from '@kb-labs/plugin-contracts';
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import { createInMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
@@ -51,13 +51,7 @@ function makeManifest(handlers: WebhookHandlerDecl[]): ManifestV3 {
   };
 }
 
-const noopLogger: ILogger = {
-  info: vi.fn(),
-  warn: vi.fn(),
-  error: vi.fn(),
-  debug: vi.fn(),
-  child: vi.fn(function () { return noopLogger; }),
-} as unknown as ILogger;
+const noopLogger = new NoOpLogger();
 
 function makeMockBroker() {
   return {

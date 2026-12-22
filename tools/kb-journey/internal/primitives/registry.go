@@ -66,6 +66,7 @@ type State struct {
 	WorkspaceRoot    string
 	AllowedRoots     []string
 	LogDir           string
+	PTYArtifactDir   string
 	BaseURL          string
 	Host             *host.Session
 	Auth             *auth.Manager
@@ -405,18 +406,21 @@ func RunAuth(ctx context.Context, p AuthParams, state *State) (any, error) {
 
 // PTYParams defines interactive pseudo-terminal operations managed in State.
 type PTYParams struct {
-	SessionID string   `json:"sessionId,omitempty"`
-	Action    string   `json:"action"` // start | expect | send | send-line | wait | close | transcript | assert-no-secret
-	Command   string   `json:"command,omitempty"`
-	Args      []string `json:"args,omitempty"`
-	Dir       string   `json:"dir,omitempty"`
-	Rows      uint16   `json:"rows,omitempty"`
-	Cols      uint16   `json:"cols,omitempty"`
-	Pattern   string   `json:"pattern,omitempty"`
-	Regex     bool     `json:"regex,omitempty"`
-	Text      string   `json:"text,omitempty"`
-	Secrets   []string `json:"secrets,omitempty"`
-	TimeoutMs int      `json:"timeoutMs,omitempty"`
+	SessionID    string   `json:"sessionId,omitempty"`
+	Action       string   `json:"action"` // start | wait-for | expect | send | send-line | type-secret | press | wait | close | transcript | assert-no-secret
+	Command      string   `json:"command,omitempty"`
+	Args         []string `json:"args,omitempty"`
+	Dir          string   `json:"dir,omitempty"`
+	Rows         uint16   `json:"rows,omitempty"`
+	Cols         uint16   `json:"cols,omitempty"`
+	Pattern      string   `json:"pattern,omitempty"`
+	Regex        bool     `json:"regex,omitempty"`
+	Text         string   `json:"text,omitempty"`
+	SecretEnv    string   `json:"secretEnv,omitempty"`
+	Key          string   `json:"key,omitempty"`
+	Secrets      []string `json:"secrets,omitempty"`
+	TimeoutMs    int      `json:"timeoutMs,omitempty"`
+	AllowNonZero bool     `json:"allowNonZero,omitempty"`
 }
 
 // RunPTY dispatches interactive PTY actions against sessions stored in State.
@@ -442,12 +446,17 @@ func RunPTY(ctx context.Context, p PTYParams, state *State) (any, error) {
 			}
 			dir = resolved
 		}
+		artifactDir := ""
+		if strings.TrimSpace(state.PTYArtifactDir) != "" {
+			artifactDir = filepath.Join(state.PTYArtifactDir, fmt.Sprintf("pty-%s-%d", diag.SanitizeSlug(id), time.Now().UTC().UnixNano()))
+		}
 		sess, err := pty.Start(ctx, p.Command, p.Args, pty.Options{
 			Dir:          dir,
 			Env:          state.Env,
 			ExtraSecrets: state.allSecrets(),
 			Rows:         p.Rows,
 			Cols:         p.Cols,
+			ArtifactDir:  artifactDir,
 		})
 		if err != nil {
 			return nil, err
@@ -461,7 +470,35 @@ func RunPTY(ctx context.Context, p PTYParams, state *State) (any, error) {
 		return nil, fmt.Errorf("pty session %q not found", id)
 	}
 
+	snapshotName := func(suffix string) string {
+		return fmt.Sprintf("%s-%s-%d", diag.SanitizeSlug(id), diag.SanitizeSlug(suffix), time.Now().UTC().UnixNano())
+	}
+	attachFailureSidecars := func(out map[string]any, err error) (map[string]any, error) {
+		if out == nil {
+			out = map[string]any{}
+		}
+		if snap, snapErr := sess.Snapshot(snapshotName(action + "-error")); snapErr == nil && snap != "" {
+			out["snapshotPath"] = snap
+		}
+		return out, err
+	}
+
 	switch action {
+	case "wait-for":
+		waitCtx := ctx
+		var cancel context.CancelFunc
+		if p.TimeoutMs > 0 {
+			waitCtx, cancel = context.WithTimeout(ctx, time.Duration(p.TimeoutMs)*time.Millisecond)
+			defer cancel()
+		}
+		if err := sess.WaitFor(waitCtx, p.Pattern); err != nil {
+			return attachFailureSidecars(nil, err)
+		}
+		out := map[string]any{"matched": true, "pattern": p.Pattern}
+		if snap, snapErr := sess.Snapshot(snapshotName("wait-for")); snapErr == nil && snap != "" {
+			out["snapshotPath"] = snap
+		}
+		return out, nil
 	case "expect":
 		expectCtx := ctx
 		var cancel context.CancelFunc
@@ -473,33 +510,108 @@ func RunPTY(ctx context.Context, p PTYParams, state *State) (any, error) {
 		if p.Regex {
 			re, err := regexp.Compile(p.Pattern)
 			if err != nil {
-				return nil, fmt.Errorf("compile pty regex: %w", err)
+				return attachFailureSidecars(nil, fmt.Errorf("compile pty regex: %w", err))
 			}
 			matcher = re
 		}
 		match, err := sess.Expect(expectCtx, matcher)
 		if err != nil {
-			return nil, err
+			return attachFailureSidecars(nil, err)
 		}
-		return map[string]any{"match": diag.RedactText(match, state.env(), state.allSecrets()...)}, nil
+		out := map[string]any{"match": diag.RedactText(match, state.env(), state.allSecrets()...)}
+		if snap, snapErr := sess.Snapshot(snapshotName("expect")); snapErr == nil && snap != "" {
+			out["snapshotPath"] = snap
+		}
+		return out, nil
 	case "send":
-		return map[string]any{"sent": true}, sess.Send(p.Text)
-	case "send-line":
-		return map[string]any{"sent": true}, sess.SendLine(p.Text)
-	case "wait":
-		err := sess.Wait()
-		if err != nil {
-			return map[string]any{"exited": true}, err
+		if err := sess.Send(p.Text); err != nil {
+			return attachFailureSidecars(nil, err)
 		}
-		return map[string]any{"exited": true}, nil
+		return map[string]any{"sent": true}, nil
+	case "send-line":
+		if err := sess.SendLine(p.Text); err != nil {
+			return attachFailureSidecars(nil, err)
+		}
+		return map[string]any{"sent": true}, nil
+	case "type-secret":
+		envName := strings.TrimSpace(p.SecretEnv)
+		if envName == "" {
+			return attachFailureSidecars(nil, errors.New("pty type-secret requires secretEnv"))
+		}
+		var (
+			secretVal string
+			ok        bool
+		)
+		if state.Env != nil {
+			secretVal, ok = state.Env[envName]
+		}
+		if !ok {
+			secretVal, ok = os.LookupEnv(envName)
+		}
+		if !ok || secretVal == "" {
+			return attachFailureSidecars(nil, fmt.Errorf("pty type-secret environment variable %q is not set or empty", envName))
+		}
+		typeCtx := ctx
+		var cancel context.CancelFunc
+		if p.TimeoutMs > 0 {
+			typeCtx, cancel = context.WithTimeout(ctx, time.Duration(p.TimeoutMs)*time.Millisecond)
+			defer cancel()
+		}
+		if err := sess.TypeSecret(typeCtx, []byte(secretVal)); err != nil {
+			return attachFailureSidecars(nil, err)
+		}
+		return map[string]any{"typed": true, "secretEnv": envName}, nil
+	case "press":
+		if err := sess.Press(p.Key); err != nil {
+			return attachFailureSidecars(nil, err)
+		}
+		return map[string]any{"pressed": true, "key": p.Key}, nil
+	case "wait":
+		waitCtx := ctx
+		var cancel context.CancelFunc
+		if p.TimeoutMs > 0 {
+			waitCtx, cancel = context.WithTimeout(ctx, time.Duration(p.TimeoutMs)*time.Millisecond)
+			defer cancel()
+		}
+		res, err := sess.WaitContext(waitCtx)
+		out := map[string]any{
+			"exited":      true,
+			"exitCode":    res.ExitCode,
+			"signal":      res.Signal,
+			"ttyRestored": res.TTYRestored,
+		}
+		if snap, snapErr := sess.Snapshot(snapshotName("wait")); snapErr == nil && snap != "" {
+			out["snapshotPath"] = snap
+		}
+		if err != nil {
+			return out, err
+		}
+		if !p.AllowNonZero && (res.ExitCode != 0 || res.Signal != "") {
+			if res.Signal != "" {
+				return out, fmt.Errorf("pty process terminated by signal %s (exitCode=%d)", res.Signal, res.ExitCode)
+			}
+			return out, fmt.Errorf("pty process exited with code %d", res.ExitCode)
+		}
+		return out, nil
 	case "close":
+		snap, _ := sess.Snapshot(snapshotName("close"))
+		cast := sess.CastPath()
 		state.SetPTYSession(id, nil)
-		return map[string]any{"closed": true}, nil
+		out := map[string]any{"closed": true}
+		if snap != "" {
+			out["snapshotPath"] = snap
+		}
+		if cast != "" {
+			if _, statErr := os.Stat(cast); statErr == nil {
+				out["castPath"] = cast
+			}
+		}
+		return out, nil
 	case "transcript":
 		return map[string]any{"transcript": sess.Transcript()}, nil
 	case "assert-no-secret":
 		if err := sess.AssertNoSecret(p.Secrets...); err != nil {
-			return nil, err
+			return attachFailureSidecars(nil, err)
 		}
 		return map[string]any{"clean": true}, nil
 	default:

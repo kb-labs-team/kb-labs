@@ -17,10 +17,10 @@ describe('StateDaemonServer', () => {
   let server: StateDaemonServer;
   const logged: unknown[] = [];
   const writeLog = (...args: unknown[]) => { logged.push(args); };
-  const logger = {
+  const logger: ILogger = {
     trace: writeLog, debug: writeLog, info: writeLog, warn: writeLog, error: writeLog, fatal: writeLog,
-    flush: vi.fn().mockResolvedValue(undefined), child: vi.fn(),
-  } as unknown as ILogger;
+    flush: vi.fn(async () => undefined), child: vi.fn(() => logger),
+  };
   const port = 9877;
   const baseURL = `http://localhost:${port}`;
 

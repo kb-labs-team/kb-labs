@@ -13,7 +13,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { HttpServiceTransport } from '@kb-labs/shared-http/service-transport';
-import type { ICache, ILogger, IServiceTransport, ServiceTransportResponse } from '@kb-labs/core-platform';
+import type { IServiceTransport, ServiceTransportResponse } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { mockLogger, mockServiceTransport } from '@kb-labs/shared-testing';
 import { UxFailureResultJsonSchema } from '@kb-labs/core-platform/error-envelope';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
 import type { GatewayConfig } from '@kb-labs/gateway-contracts';
@@ -31,23 +33,9 @@ vi.mock('@kb-labs/core-runtime', () => ({
   getAdapterStatus: () => mockAdapterStatuses,
 }));
 
-function makeCache(): ICache {
-  const store = new Map<string, unknown>();
-  return {
-    async get<T>(k: string) { return (store.get(k) as T) ?? null; },
-    async set(k: string, v: unknown) { store.set(k, v); },
-    async delete(k: string) { store.delete(k); },
-    async clear() { store.clear(); },
-  } as unknown as ICache;
-}
+const makeCache = () => new InMemoryCache();
 
-const noopLogger: ILogger = {
-  info: vi.fn(),
-  warn: vi.fn(),
-  error: vi.fn(),
-  debug: vi.fn(),
-  child: vi.fn(() => noopLogger),
-} as unknown as ILogger;
+const noopLogger = mockLogger();
 
 const stubJwtConfig: JwtConfig = { secret: 'test-secret' };
 
@@ -114,15 +102,10 @@ function invalidSchemaExample(schema: unknown): unknown {
 }
 
 function makeTransport(callResult?: ServiceTransportResponse): IServiceTransport {
-  const mockCall = vi.fn().mockResolvedValue(
-    callResult ?? { ok: true, statusCode: 200, payload: { ok: true } },
-  );
-  return {
-    connectionInfo: vi.fn().mockReturnValue({ baseUrl: 'http://localhost' }),
-    call: mockCall,
-    stream: vi.fn(),
-    health: vi.fn(),
-  } as unknown as IServiceTransport;
+  return mockServiceTransport({
+    connectionInfo: () => ({ baseUrl: 'http://localhost' }),
+    call: async () => callResult ?? { ok: true, statusCode: 200, payload: { ok: true } },
+  });
 }
 
 const absolutePathInResponse = /(?:^|["',\s])\/(?:[^"',\s]+\/)*[^"',\s]*/;
@@ -393,15 +376,14 @@ describe('Gateway /health endpoint', () => {
     mockAdapters = { llm: { complete: vi.fn() } };
     const secret = 'registry-health-test-secret';
     vi.stubEnv('GATEWAY_INTERNAL_SECRET', secret);
-    const transport: IServiceTransport = {
-      connectionInfo: vi.fn().mockReturnValue({ baseUrl: 'http://localhost' }),
-      call: vi.fn(async (serviceId: string, request: { path: string; metadata?: Record<string, string> }) => ({
+    const transport = mockServiceTransport({
+      connectionInfo: () => ({ baseUrl: 'http://localhost' }),
+      call: async (serviceId: string, request: { path: string; metadata?: Record<string, string> }) => ({
         ok: serviceId !== 'marketplace-registry' || request.metadata?.['x-internal-secret'] === secret,
         statusCode: serviceId !== 'marketplace-registry' || request.metadata?.['x-internal-secret'] === secret ? 200 : 401,
         payload: { ok: true },
-      })),
-      stream: vi.fn(),
-    } as unknown as IServiceTransport;
+      }),
+    });
     const projectRouting = {
       acquire: async () => ({ host: '127.0.0.1', port: 1234, headers: {}, release: () => undefined }),
       status: () => ({ limit: 4, active: 0, runtimes: [] }),
@@ -469,11 +451,10 @@ describe('Gateway /health endpoint', () => {
 
   it('logs structured diagnostics when upstream health probe fails', async () => {
     mockAdapters = { llm: { complete: vi.fn() } };
-    const transport: IServiceTransport = {
-      connectionInfo: vi.fn().mockReturnValue({ baseUrl: 'http://localhost' }),
-      call: vi.fn().mockRejectedValue(new Error('connect ETIMEDOUT')),
-      stream: vi.fn(),
-    } as unknown as IServiceTransport;
+    const transport = mockServiceTransport({
+      connectionInfo: () => ({ baseUrl: 'http://localhost' }),
+      call: async () => { throw new Error('connect ETIMEDOUT'); },
+    });
 
     app = await buildHealthApp({
       upstreams: {

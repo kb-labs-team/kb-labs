@@ -37,6 +37,21 @@ export {
   type LogEntry,
 } from './mock-logger.js';
 
+export { NoOpLogger } from '@kb-labs/core-platform/noop';
+
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
+
+/** Create a silent {@link ILogger} with no spy overhead. */
+export function noopLogger(): NoOpLogger {
+  return new NoOpLogger();
+}
+
+export {
+  mockServiceTransport,
+  type MockServiceTransportOptions,
+  type MockServiceTransportInstance,
+} from './mock-service-transport.js';
+
 export { MockEmbeddings } from './mock-embeddings.js';
 
 export {

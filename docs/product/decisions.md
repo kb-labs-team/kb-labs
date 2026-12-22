@@ -1,5 +1,52 @@
 # Product decisions log
 
+## 2026-12-22
+
+### Official Marketplace adapters and plugins publish independently with server-side Ed25519 signing
+
+Superseding the npm-adapter distribution and five-plugin pool wording in the
+[2026-12-20 decision](#platform-and-adapters-use-npmjsorg-plugins-use-the-kb-labs-marketplace-registry)
+(while preserving the separate-artifact boundary and explicit-source override
+rules):
+
+- **Platform ships minimal default adapters via sealed pins.** The platform
+  release consumes immutable, exact Marketplace default references (automatic
+  provisioning of signed, pinned adapters). It never builds, packs, publishes,
+  or promotes Marketplace artifacts. Two consecutive platform releases with
+  unchanged defaults produce zero Marketplace publications and identical
+  artifact digests.
+- **Official plugins and adapters publish exclusively to the KB Labs Marketplace
+  Registry (`kind: "registry"`) independently as ready.** The official release
+  workflow (`.github/workflows/release-marketplace-package.yml`) builds, packs,
+  attests (`sha256-<base64>` SRI), publishes (`POST /api/v1/packages/publish`),
+  and promotes/rolls back explicit channel pointers (`candidate`, `canary`,
+  `stable` with `expectedRevision`) for allowlisted official adapters and the
+  eight configured product plugins (`@kb-labs/mind`, `@kb-labs/agents`,
+  `@kb-labs/review`, `@kb-labs/commit`, `@kb-labs/release`, `@kb-labs/ops`,
+  `@kb-labs/analytics`, and `@kb-labs/viewer`). `@kb-labs/quality`,
+  `@kb-labs/steward`, Journey-only plugins, and fixtures are excluded.
+- **Server-side Ed25519 signing only.** Ed25519 signing keys live exclusively
+  inside the Marketplace Registry (`services/marketplace-registry`) and are
+  never embedded in GitHub workflows, artifacts, or logs. Official namespace
+  ownership and signing authorization are enforced server-side (PR #1007).
+- **Third-party plugins remain installable without login,** clearly marked
+  `unsigned` / `untrusted`, with mandatory integrity verification and no
+  downgrade or escalation of official trust.
+- **SRI alignment & migration compatibility.** New Marketplace manifests and
+  attestations emit `sha256-<base64>` SRI matching Registry Ed25519 signing;
+  historical sealed `sha512-<base64>` npm entries remain accepted for backward
+  compatibility and historical rollback during migration.
+
+> **Rollout note:** Paired Marketplace jobs remain temporarily in
+> `release-build-candidate.yml` and `release-deliver-candidate.yml` until a
+> live public Registry endpoint and verification key are provisioned, the pilot
+> independent publication succeeds, and Phases 4–5 cut over platform CI.
+> `tools/kb-create/config/platform-release.jsonc` keeps
+> `marketplace.sources` honest until then; no placeholder URL or key is
+> committed.
+
+Cases: S-375, S-217, S-338, S-339.
+
 ## 2026-12-21
 
 ### Fast workspace standards gate every PR and merge group; perimeter PRs auto-run Docker E2E
