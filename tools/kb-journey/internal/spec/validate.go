@@ -770,6 +770,10 @@ func validateStep(filePath, field string, st *StepSpec, sNode *yaml.Node, inComp
 			if err := validateCLIAction(filePath, field+".cli", actionInput, false); err != nil {
 				return err
 			}
+		} else if st.action == "pty" {
+			if err := validatePTYAction(filePath, field+".pty", actionInput, false); err != nil {
+				return err
+			}
 		}
 		if err := validateValueInterpolations(filePath, field+"."+st.action, actionInput, inCompositeStep, earlierIDs, true); err != nil {
 			return err
@@ -890,6 +894,177 @@ func toArgvStrings(filePath, field string, raw any) ([]string, error) {
 	}
 }
 
+var allowedPTYKeys = map[string]bool{
+	"Enter":  true,
+	"Escape": true,
+	"Up":     true,
+	"Down":   true,
+	"Space":  true,
+	"Tab":    true,
+	"CtrlC":  true,
+}
+
+func ptyActionAllowedFields(action string) map[string]bool {
+	switch action {
+	case "start":
+		return map[string]bool{"sessionId": true, "action": true, "command": true, "args": true, "dir": true, "rows": true, "cols": true}
+	case "wait-for":
+		return map[string]bool{"sessionId": true, "action": true, "pattern": true, "timeoutMs": true}
+	case "expect":
+		return map[string]bool{"sessionId": true, "action": true, "pattern": true, "regex": true, "timeoutMs": true}
+	case "send", "send-line":
+		return map[string]bool{"sessionId": true, "action": true, "text": true}
+	case "type-secret":
+		return map[string]bool{"sessionId": true, "action": true, "secretEnv": true, "timeoutMs": true}
+	case "press":
+		return map[string]bool{"sessionId": true, "action": true, "key": true}
+	case "wait":
+		return map[string]bool{"sessionId": true, "action": true, "timeoutMs": true}
+	case "close", "transcript", "assert-no-secret":
+		return map[string]bool{"sessionId": true, "action": true}
+	default:
+		return nil
+	}
+}
+
+// validatePTYAction enforces action-specific fields, closed press key enum,
+// env-var-only secret typing, and direct argv anti-shell rules both before and
+// after interpolation.
+func validatePTYAction(filePath, field string, input map[string]any, resolved bool) error {
+	rawAction, ok := input["action"]
+	if !ok {
+		return &ValidationError{File: filePath, Field: field + ".action", Message: "pty.action is required"}
+	}
+	actionStr, ok := rawAction.(string)
+	if !ok || strings.TrimSpace(actionStr) == "" {
+		return &ValidationError{File: filePath, Field: field + ".action", Message: "pty.action must be a non-empty string"}
+	}
+	action := strings.ToLower(strings.TrimSpace(actionStr))
+	if !resolved && strings.Contains(action, "${{") {
+		return nil
+	}
+	allowed := ptyActionAllowedFields(action)
+	if allowed == nil {
+		return &ValidationError{
+			File:    filePath,
+			Field:   field + ".action",
+			Message: fmt.Sprintf("unsupported pty action %q (allowed: start, wait-for, expect, send, send-line, type-secret, press, wait, close, transcript, assert-no-secret)", actionStr),
+		}
+	}
+	for k := range input {
+		if !allowed[k] {
+			return &ValidationError{
+				File:    filePath,
+				Field:   field + "." + k,
+				Message: fmt.Sprintf("field %q is not allowed for pty action %q", k, action),
+			}
+		}
+	}
+	if rawTimeout, has := input["timeoutMs"]; has {
+		if !isPositiveInt(rawTimeout) && (resolved || !containsInterp(rawTimeout)) {
+			return &ValidationError{File: filePath, Field: field + ".timeoutMs", Message: "pty.timeoutMs must be a positive integer"}
+		}
+	}
+	switch action {
+	case "start":
+		rawCmd, hasCmd := input["command"]
+		if !hasCmd {
+			return &ValidationError{File: filePath, Field: field + ".command", Message: "pty start requires command"}
+		}
+		cmdStr, ok := rawCmd.(string)
+		if !ok || strings.TrimSpace(cmdStr) == "" {
+			return &ValidationError{File: filePath, Field: field + ".command", Message: "pty.command must be a non-empty string"}
+		}
+		if resolved || !strings.Contains(cmdStr, "${{") {
+			if err := checkNoShellBinary(filePath, field+".command", cmdStr); err != nil {
+				return err
+			}
+		}
+		if rawArgs, hasArgs := input["args"]; hasArgs {
+			if _, err := toArgvStrings(filePath, field+".args", rawArgs); err != nil {
+				return err
+			}
+		}
+		for _, dim := range []string{"rows", "cols"} {
+			if rawDim, has := input[dim]; has {
+				if !isPositiveInt(rawDim) && (resolved || !containsInterp(rawDim)) {
+					return &ValidationError{File: filePath, Field: field + "." + dim, Message: fmt.Sprintf("pty.%s must be a positive integer", dim)}
+				}
+			}
+		}
+	case "wait-for", "expect":
+		rawPattern, has := input["pattern"]
+		if !has {
+			return &ValidationError{File: filePath, Field: field + ".pattern", Message: fmt.Sprintf("pty %s requires pattern", action)}
+		}
+		pat, ok := rawPattern.(string)
+		if !ok || pat == "" {
+			return &ValidationError{File: filePath, Field: field + ".pattern", Message: "pty.pattern must be a non-empty string"}
+		}
+	case "send", "send-line":
+		rawText, has := input["text"]
+		if !has {
+			return &ValidationError{File: filePath, Field: field + ".text", Message: fmt.Sprintf("pty %s requires text", action)}
+		}
+		if _, ok := rawText.(string); !ok {
+			return &ValidationError{File: filePath, Field: field + ".text", Message: "pty.text must be a string"}
+		}
+	case "type-secret":
+		rawEnv, has := input["secretEnv"]
+		if !has {
+			return &ValidationError{File: filePath, Field: field + ".secretEnv", Message: "pty type-secret requires secretEnv (environment variable name only)"}
+		}
+		envName, ok := rawEnv.(string)
+		if !ok || strings.TrimSpace(envName) == "" {
+			return &ValidationError{File: filePath, Field: field + ".secretEnv", Message: "pty.secretEnv must be a non-empty environment variable name"}
+		}
+		if resolved || !strings.Contains(envName, "${{") {
+			if !identRe.MatchString(envName) {
+				return &ValidationError{File: filePath, Field: field + ".secretEnv", Message: fmt.Sprintf("invalid secretEnv %q (must match ^[A-Za-z_][A-Za-z0-9_]*$)", envName)}
+			}
+		}
+	case "press":
+		rawKey, has := input["key"]
+		if !has {
+			return &ValidationError{File: filePath, Field: field + ".key", Message: "pty press requires key"}
+		}
+		keyStr, ok := rawKey.(string)
+		if !ok || strings.TrimSpace(keyStr) == "" {
+			return &ValidationError{File: filePath, Field: field + ".key", Message: "pty.key must be a non-empty string"}
+		}
+		if resolved || !strings.Contains(keyStr, "${{") {
+			if !allowedPTYKeys[keyStr] {
+				return &ValidationError{
+					File:    filePath,
+					Field:   field + ".key",
+					Message: fmt.Sprintf("unsupported pty key %q (allowed: Enter, Escape, Up, Down, Space, Tab, CtrlC)", keyStr),
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func isPositiveInt(v any) bool {
+	switch n := v.(type) {
+	case int:
+		return n > 0
+	case int64:
+		return n > 0
+	case uint64:
+		return n > 0
+	case float64:
+		return n > 0 && n == float64(int64(n))
+	default:
+		return false
+	}
+}
+
+func containsInterp(v any) bool {
+	s, ok := v.(string)
+	return ok && strings.Contains(s, "${{")
+}
+
 func checkNoShellBinary(filePath, field, command string) error {
 	tokens := strings.Fields(command)
 	if len(tokens) == 0 {
@@ -898,10 +1073,14 @@ func checkNoShellBinary(filePath, field, command string) error {
 	base := strings.ToLower(filepath.Base(tokens[0]))
 	base = strings.TrimSuffix(base, ".exe")
 	if ForbiddenShellBinaries[base] {
+		kind := "cli"
+		if field == "pty.command" || strings.Contains(field, ".pty.") {
+			kind = "pty"
+		}
 		return &ValidationError{
 			File:    filePath,
 			Field:   field,
-			Message: fmt.Sprintf("raw shell invocation %q is forbidden in cli steps; invoke the target binary directly as an argv array", tokens[0]),
+			Message: fmt.Sprintf("raw shell invocation %q is forbidden in %s steps; invoke the target binary directly as an argv array", tokens[0], kind),
 		}
 	}
 	return nil
