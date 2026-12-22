@@ -415,8 +415,9 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
   const master = workflow('ci.yml');
   const nightly = workflow('nightly-user-journey.yml');
 
+  const fullJobCondition = "github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))";
   for (const id of ['release-build-preflight', 'helm-chart-static', 'launcher-v2-contracts', 'build-tools', 'build', 'checks', 'devkit-checks', 'coverage', 'launcher-e2e']) {
-    assert.equal(master.jobs[id].if, "github.event_name == 'workflow_dispatch' || inputs.run-full == true", `${id} must remain available to manual full CI and explicit nightly calls`);
+    assert.equal(master.jobs[id].if, fullJobCondition, `${id} must remain available to manual full CI, explicit nightly calls, and rc/release pushes`);
   }
   assert.equal(master.jobs.deps.if, undefined, 'dependency hygiene still runs on master push');
   assert.ok(master.on.workflow_call, 'the same full CI contract must be reusable by nightly');
@@ -463,7 +464,7 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
   const fullNightly = checks.steps.find((step) => step.name === 'Run ${{ matrix.task }} (full nightly scope)');
   assert.equal(shipped.if, "github.event_name == 'workflow_dispatch' && inputs.run-full != true && (matrix.task == 'test' || matrix.task == 'test:cli')");
   assert.equal(shipped.run, './tools/kb-devkit/kb-devkit run ${{ matrix.task }} --lane shipped --no-cache');
-  assert.equal(fullNightly.if, "inputs.run-full == true && (matrix.task == 'test' || matrix.task == 'test:cli')");
+  assert.equal(fullNightly.if, "(inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))) && (matrix.task == 'test' || matrix.task == 'test:cli')");
   assert.equal(fullNightly.run, './tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache');
   assert.doesNotMatch(fullNightly.run, /--lane/);
   assert.ok(devkit.tasks.test.some((task) => task.categories?.includes('internal-tool')),
