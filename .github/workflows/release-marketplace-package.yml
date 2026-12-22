@@ -176,36 +176,25 @@ jobs:
           node --input-type=module <<'EOF'
           import fs from "node:fs";
           import path from "node:path";
-          import crypto from "node:crypto";
-          import { execFileSync } from "node:child_process";
-          import { verifyPackedTarballIdentity } from "./scripts/release/marketplace-package-release.mjs";
+          import { packMarketplacePackageWithStampedVersion } from "./scripts/release/marketplace-package-release.mjs";
 
           const plan = JSON.parse(fs.readFileSync(".kb/marketplace-release/plan.json", "utf8"));
           const artifactsDir = path.resolve(".kb/marketplace-release/artifacts");
           const entries = [];
           for (const pkg of plan.packages) {
-            const out = execFileSync("pnpm", ["--filter", pkg.name, "pack", "--pack-destination", artifactsDir], { encoding: "utf8" });
-            const tarballPath = out.trim().split(/\r?\n/).filter(Boolean).at(-1);
-            const tarball = path.basename(tarballPath);
-            const fullTarballPath = path.join(artifactsDir, tarball);
-            const packedManifestRaw = execFileSync("tar", ["-xOzf", fullTarballPath, "package/package.json"], { encoding: "utf8" });
-            const packedManifest = JSON.parse(packedManifestRaw);
-            const actual = verifyPackedTarballIdentity({
-              expectedName: pkg.name,
-              expectedVersion: pkg.version,
-              packedManifest,
+            const packed = packMarketplacePackageWithStampedVersion({
+              name: pkg.name,
+              version: pkg.version,
+              artifactsDir,
             });
-            const bytes = fs.readFileSync(fullTarballPath);
-            const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
-            const integrity = `sha256-${crypto.createHash("sha256").update(bytes).digest("base64")}`;
             entries.push({
-              name: actual.name,
-              identity: actual.name,
+              name: packed.name,
+              identity: packed.identity,
               kind: pkg.kind,
-              version: actual.version,
-              tarball,
-              sha256,
-              integrity,
+              version: packed.version,
+              tarball: packed.tarball,
+              sha256: packed.sha256,
+              integrity: packed.integrity,
             });
           }
           fs.writeFileSync(".kb/marketplace-release/artifacts.json", `${JSON.stringify(entries, null, 2)}\n`);
