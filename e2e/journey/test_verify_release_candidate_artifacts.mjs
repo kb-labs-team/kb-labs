@@ -36,6 +36,31 @@ test('S-375.1 binds exactly the two uploaded artifact API records to this run an
   });
 });
 
+test('S-375.1 normalizes bare 64-hex upload-artifact digests to match prefixed API digests', () => {
+  const result = verifyArtifactAPIRecords({
+    records: artifactRows(),
+    candidateId,
+    runId,
+    platformArtifactId: '21',
+    marketplaceArtifactId: '22',
+    platformDigest: '1'.repeat(64).toUpperCase(),
+    marketplaceDigest: '2'.repeat(64),
+  });
+  assert.deepEqual(result, {
+    [`release-candidate-${candidateId}`]: { id: '21', workflowRunId: runId, digest: digestA },
+    [`marketplace-candidate-${candidateId}`]: { id: '22', workflowRunId: runId, digest: digestB },
+  });
+  assert.throws(() => verifyArtifactAPIRecords({
+    records: artifactRows(),
+    candidateId,
+    runId,
+    platformArtifactId: '21',
+    marketplaceArtifactId: '22',
+    platformDigest: 'not-a-digest',
+    marketplaceDigest: digestB,
+  }), /upload metadata is incomplete/);
+});
+
 test('S-375.1 rejects duplicate, stale, differently named, or digest-mismatched artifact records', () => {
   const expected = { candidateId, runId, platformArtifactId: '21', marketplaceArtifactId: '22',
     platformDigest: digestA, marketplaceDigest: digestB };
