@@ -3,7 +3,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { MarketplaceBootstrapRequest, MarketplaceBootstrapRuntimeDependency, MarketplaceSource } from '@kb-labs/marketplace-contracts';
+import type { MarketplaceBootstrapRequest, MarketplaceBootstrapRuntimeDependency, MarketplaceInstallOptions, MarketplaceSource } from '@kb-labs/marketplace-contracts';
 import type { InstalledPackage, ResolvedPackage } from '@kb-labs/marketplace-contracts';
 import type { MarketplaceAdapterEntry, MarketplaceEntry } from '@kb-labs/plugin-contracts';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
@@ -110,7 +110,7 @@ class FixtureMarketplaceSource implements MarketplaceSource {
     };
   }
 
-  async verifyArtifact(pkg: ResolvedPackage, expectedSha256: string): Promise<void> {
+  async verifyArtifact(pkg: ResolvedPackage, expectedSha256: string, _options?: { offline?: boolean }): Promise<void> {
     this.verified.push({ package: pkg.id, sha256: expectedSha256 });
     if (pkg.id === this.failVerifyPackage || expectedSha256 !== this.pins.find(pin => pin.package === pkg.id)?.sha256) {
       throw new Error('verified artifact does not match the candidate pin');
@@ -135,7 +135,7 @@ class FixtureMarketplaceSource implements MarketplaceSource {
     return { ...result.package, source: 'marketplace' };
   }
 
-  async install(pkg: ResolvedPackage, _root: string): Promise<InstalledPackage> {
+  async install(pkg: ResolvedPackage, _root: string, _opts?: MarketplaceInstallOptions): Promise<InstalledPackage> {
     this.installed.push(pkg.id);
     await this.installHook?.();
     if (pkg.id === this.failInstallPackage) { throw new Error('fixture package install failed'); }
