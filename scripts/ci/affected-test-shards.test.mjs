@@ -35,6 +35,20 @@ test('host app integration tests build their adapter and Marketplace plugin fixt
     '@kb-labs/commit',
     '@kb-labs/release',
   ]);
+  assert.deepEqual(buildPrerequisitesForTestPackages(['@kb-labs/release']), [
+    '@kb-labs/adapters-analytics-sqlite',
+    '@kb-labs/adapters-eventbus-cache',
+    '@kb-labs/adapters-fs',
+    '@kb-labs/adapters-log-document',
+    '@kb-labs/adapters-log-ringbuffer',
+    '@kb-labs/adapters-openai',
+    '@kb-labs/adapters-pino',
+    '@kb-labs/adapters-service-transport-http',
+    '@kb-labs/adapters-sqlite',
+    '@kb-labs/adapters-state-broker',
+    '@kb-labs/adapters-vibeproxy',
+    '@kb-labs/cli-bin',
+  ]);
   assert.deepEqual(buildPrerequisitesForTestPackages(['@kb-labs/host-app', '@kb-labs/host-app']), [
     '@kb-labs/adapters-analytics-sqlite',
     '@kb-labs/adapters-eventbus-cache',

@@ -1,5 +1,5 @@
 /**
- * `kb release train changelog` — generate deterministic train changelog with
+ * `kb release train changelog show` — generate deterministic train changelog with
  * Breaking Changes, Compatibility Matrix, and frozen `changelogSha256`.
  */
 

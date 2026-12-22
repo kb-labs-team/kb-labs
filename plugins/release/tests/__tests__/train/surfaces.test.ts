@@ -61,11 +61,11 @@ describe('release train surfaces — manifest, CLI, REST, MCP, credential hygien
     expect(cmdPaths).toContain('release rollback');
     for (const trainCmd of [
       'release train plan',
-      'release train changelog',
+      'release train changelog show',
       'release train dry run',
       'release train run',
       'release train status',
-      'release train resume',
+      'release train resume run',
       'release train rollback',
     ]) {
       expect(cmdPaths).toContain(trainCmd);
