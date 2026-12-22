@@ -102,6 +102,18 @@
       "@kb-labs/ops",
       "@kb-labs/analytics",
       "@kb-labs/viewer"
+    ],
+    "excludedPlugins": [
+      "@kb-labs/clickup",
+      "@kb-labs/devlink",
+      "@kb-labs/github",
+      "@kb-labs/inbox",
+      "@kb-labs/infra-worker",
+      "@kb-labs/marketplace-registry",
+      "@kb-labs/qa",
+      "@kb-labs/quality",
+      "@kb-labs/site-tools",
+      "@kb-labs/steward"
     ]
   },
   "profiles": [
