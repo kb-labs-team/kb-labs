@@ -1,0 +1,837 @@
+name: Release train
+
+# Unified four-track release train orchestrator (`kb.release-train/1`).
+# Coordinates planning, optional Marketplace package release (skipped cleanly
+# with zeroPublish: true when marketplace_packages is empty), 8 platform GHCR
+# images (with :latest deferred until final promotion), native macOS Studio
+# build (without uploading release assets), and aggregate manifest sealing.
+# Defaults to dry_run: true so rehearsals perform zero external mutations.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact SemVer version for the release train (e.g. 1.8.0 or 1.8.0-canary.1)
+        type: string
+        required: true
+      channel:
+        description: Target release channel
+        type: choice
+        options:
+          - canary
+          - stable
+        default: canary
+      source_sha:
+        description: Full 40-character commit SHA to release (defaults to github.sha)
+        type: string
+        required: false
+        default: ''
+      marketplace_packages:
+        description: JSON array of allowlisted official Marketplace package names (empty skips Marketplace)
+        type: string
+        required: false
+        default: '[]'
+      breaking_changes:
+        description: JSON array of explicit { target, breaking, reason, migrationHint? } overrides
+        type: string
+        required: false
+        default: '[]'
+      candidate_id:
+        description: Optional verified platform candidate identifier (all-or-none with candidate_run_id and bundle_digest)
+        type: string
+        required: false
+        default: ''
+      candidate_run_id:
+        description: Optional verified platform candidate workflow run ID (digits)
+        type: string
+        required: false
+        default: ''
+      bundle_digest:
+        description: Optional verified platform candidate bundle SHA-256 hex digest (64 lowercase hex)
+        type: string
+        required: false
+        default: ''
+      dry_run:
+        description: Execute non-mutating dry-run rehearsal with zero external writes
+        type: boolean
+        required: false
+        default: true
+  workflow_call:
+    inputs:
+      version:
+        description: Exact SemVer version for the release train
+        type: string
+        required: true
+      channel:
+        description: Target release channel (canary or stable)
+        type: string
+        required: false
+        default: canary
+      source_sha:
+        description: Full 40-character commit SHA to release (defaults to github.sha)
+        type: string
+        required: false
+        default: ''
+      marketplace_packages:
+        description: JSON array of allowlisted official Marketplace package names
+        type: string
+        required: false
+        default: '[]'
+      breaking_changes:
+        description: JSON array of explicit { target, breaking, reason, migrationHint? } overrides
+        type: string
+        required: false
+        default: '[]'
+      candidate_id:
+        description: Optional verified platform candidate identifier
+        type: string
+        required: false
+        default: ''
+      candidate_run_id:
+        description: Optional verified platform candidate workflow run ID (digits)
+        type: string
+        required: false
+        default: ''
+      bundle_digest:
+        description: Optional verified platform candidate bundle SHA-256 hex digest (64 lowercase hex)
+        type: string
+        required: false
+        default: ''
+      dry_run:
+        description: Execute non-mutating dry-run rehearsal with zero external writes
+        type: boolean
+        required: false
+        default: true
+    secrets:
+      KB_MARKETPLACE_PUBLISH_TOKEN:
+        description: Short-lived Marketplace Registry publishing credential (unused when dry_run is true)
+        required: false
+      KB_MARKETPLACE_REGISTRY_URL:
+        description: Target KB Labs Marketplace Registry base URL (unused when dry_run is true)
+        required: false
+    outputs:
+      train_id:
+        description: Immutable release train identifier
+        value: ${{ jobs.plan.outputs.train_id }}
+      plan_sha256:
+        description: Canonical SHA-256 hex digest of the frozen release train plan
+        value: ${{ jobs.plan.outputs.plan_sha256 }}
+      manifest_artifact:
+        description: Name of the uploaded unified release train evidence bundle artifact
+        value: ${{ jobs.aggregate.outputs.manifest_artifact }}
+      manifest_sha256:
+        description: SHA-256 hex digest of release-train-manifest.json
+        value: ${{ jobs.aggregate.outputs.manifest_sha256 }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-train-${{ inputs.channel || 'canary' }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan release train
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      train_id: ${{ steps.validate.outputs.train_id }}
+      version: ${{ steps.validate.outputs.version }}
+      channel: ${{ steps.validate.outputs.channel }}
+      source_sha: ${{ steps.validate.outputs.source_sha }}
+      marketplace_packages: ${{ steps.validate.outputs.marketplace_packages }}
+      marketplace_count: ${{ steps.validate.outputs.marketplace_count }}
+      candidate_id: ${{ steps.validate.outputs.candidate_id }}
+      candidate_run_id: ${{ steps.validate.outputs.candidate_run_id }}
+      bundle_digest: ${{ steps.validate.outputs.bundle_digest }}
+      has_candidate_metadata: ${{ steps.validate.outputs.has_candidate_metadata }}
+      dry_run: ${{ steps.validate.outputs.dry_run }}
+      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
+      changelog_sha256: ${{ steps.plan.outputs.changelog_sha256 }}
+      upgrade_class: ${{ steps.plan.outputs.upgrade_class }}
+    steps:
+      - name: Validate and resolve release train inputs
+        id: validate
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_SOURCE_SHA: ${{ inputs.source_sha }}
+          DEFAULT_SHA: ${{ github.sha }}
+          INPUT_MARKETPLACE_PACKAGES: ${{ inputs.marketplace_packages }}
+          INPUT_BREAKING_CHANGES: ${{ inputs.breaking_changes }}
+          INPUT_CANDIDATE_ID: ${{ inputs.candidate_id }}
+          INPUT_CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          INPUT_BUNDLE_DIGEST: ${{ inputs.bundle_digest }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'EOF'
+          import { appendFileSync } from 'node:fs';
+
+          const SEMVER_EXACT = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+          const FULL_SHA = /^[a-f0-9]{40}$/;
+          const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+          const DIGITS = /^[0-9]+$/;
+          const SHA256_HEX = /^[a-f0-9]{64}$/;
+
+          const fail = (message) => {
+            console.error(message);
+            process.exit(1);
+          };
+
+          const version = (process.env.INPUT_VERSION ?? '').trim();
+          const channel = (process.env.INPUT_CHANNEL || 'canary').trim();
+          const sourceSha = (process.env.INPUT_SOURCE_SHA || process.env.DEFAULT_SHA || '').trim();
+          const candidateId = (process.env.INPUT_CANDIDATE_ID ?? '').trim();
+          const candidateRunId = (process.env.INPUT_CANDIDATE_RUN_ID ?? '').trim();
+          const bundleDigest = (process.env.INPUT_BUNDLE_DIGEST ?? '').trim();
+          const dryRun = process.env.INPUT_DRY_RUN === 'false' ? 'false' : 'true';
+
+          const semverMatch = SEMVER_EXACT.exec(version);
+          if (!semverMatch) {
+            fail(`Invalid exact SemVer version: ${version}`);
+          }
+          if (channel !== 'canary' && channel !== 'stable') {
+            fail(`Invalid channel: ${channel} (expected canary or stable)`);
+          }
+          if (channel === 'stable' && semverMatch[4] !== undefined) {
+            fail(`Stable release train cannot use prerelease version: ${version}`);
+          }
+          if (!FULL_SHA.test(sourceSha)) {
+            fail(`Invalid source_sha (expected 40 lowercase hex chars): ${sourceSha}`);
+          }
+
+          const candidateFields = [candidateId, candidateRunId, bundleDigest];
+          const presentCount = candidateFields.filter((value) => value.length > 0).length;
+          if (presentCount !== 0 && presentCount !== 3) {
+            fail('candidate_id, candidate_run_id, and bundle_digest must all be set together');
+          }
+          const hasCandidateMetadata = presentCount === 3;
+          if (hasCandidateMetadata) {
+            if (!SAFE_ID.test(candidateId)) fail(`Invalid candidate_id: ${candidateId}`);
+            if (!DIGITS.test(candidateRunId)) fail(`Invalid candidate_run_id: ${candidateRunId}`);
+            if (!SHA256_HEX.test(bundleDigest)) fail(`Invalid bundle_digest: ${bundleDigest}`);
+          }
+
+          let marketplacePackages;
+          try {
+            marketplacePackages = JSON.parse(process.env.INPUT_MARKETPLACE_PACKAGES || '[]');
+          } catch (error) {
+            fail(`Invalid marketplace_packages JSON: ${error.message}`);
+          }
+          if (!Array.isArray(marketplacePackages)) {
+            fail('marketplace_packages must be a JSON array of package names');
+          }
+          const seenPackages = new Set();
+          for (const pkg of marketplacePackages) {
+            if (typeof pkg !== 'string' || pkg.trim().length === 0) {
+              fail('marketplace_packages entries must be non-empty strings');
+            }
+            if (seenPackages.has(pkg)) {
+              fail(`Duplicate package in marketplace_packages: ${pkg}`);
+            }
+            seenPackages.add(pkg);
+          }
+
+          let breakingChanges;
+          try {
+            breakingChanges = JSON.parse(process.env.INPUT_BREAKING_CHANGES || '[]');
+          } catch (error) {
+            fail(`Invalid breaking_changes JSON: ${error.message}`);
+          }
+          if (!Array.isArray(breakingChanges)) {
+            fail('breaking_changes must be a JSON array of override objects');
+          }
+          for (const [index, entry] of breakingChanges.entries()) {
+            if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+              fail(`breaking_changes[${index}] must be an object`);
+            }
+            if (typeof entry.target !== 'string' || entry.target.trim().length === 0) {
+              fail(`breaking_changes[${index}].target must be a non-empty string`);
+            }
+            if (typeof entry.breaking !== 'boolean') {
+              fail(`breaking_changes[${index}].breaking must be a boolean`);
+            }
+            if (typeof entry.reason !== 'string' || entry.reason.trim().length === 0) {
+              fail(`breaking_changes[${index}].reason must be a non-empty string`);
+            }
+            if (
+              entry.migrationHint !== undefined &&
+              (typeof entry.migrationHint !== 'string' || entry.migrationHint.trim().length === 0)
+            ) {
+              fail(`breaking_changes[${index}].migrationHint must be a non-empty string when provided`);
+            }
+          }
+
+          const trainId = `platform-${version}-${sourceSha.slice(0, 7)}`;
+          const normalizedPackages = JSON.stringify(marketplacePackages);
+          const lines = [
+            `train_id=${trainId}`,
+            `version=${version}`,
+            `channel=${channel}`,
+            `source_sha=${sourceSha}`,
+            `marketplace_packages=${normalizedPackages}`,
+            `marketplace_count=${marketplacePackages.length}`,
+            `candidate_id=${candidateId}`,
+            `candidate_run_id=${candidateRunId}`,
+            `bundle_digest=${bundleDigest}`,
+            `has_candidate_metadata=${hasCandidateMetadata}`,
+            `dry_run=${dryRun}`,
+          ];
+          appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join('\n')}\n`);
+          EOF
+
+      - name: Checkout source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.validate.outputs.source_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+
+      - name: Generate frozen plan and deterministic release notes
+        id: plan
+        env:
+          TRAIN_ID: ${{ steps.validate.outputs.train_id }}
+          VERSION: ${{ steps.validate.outputs.version }}
+          CHANNEL: ${{ steps.validate.outputs.channel }}
+          SOURCE_SHA: ${{ steps.validate.outputs.source_sha }}
+          MARKETPLACE_PACKAGES_JSON: ${{ steps.validate.outputs.marketplace_packages }}
+          BREAKING_CHANGES_JSON: ${{ inputs.breaking_changes }}
+          HAS_CANDIDATE_METADATA: ${{ steps.validate.outputs.has_candidate_metadata }}
+          CANDIDATE_ID: ${{ steps.validate.outputs.candidate_id }}
+          CANDIDATE_RUN_ID: ${{ steps.validate.outputs.candidate_run_id }}
+          BUNDLE_DIGEST: ${{ steps.validate.outputs.bundle_digest }}
+          DRY_RUN: ${{ steps.validate.outputs.dry_run }}
+        run: |
+          set -euo pipefail
+          mkdir -p .kb/release-train
+          node --input-type=module <<'EOF'
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, writeFileSync } from 'node:fs';
+          import { IMAGE_NAMES } from './tools/release/create-image-manifest.mjs';
+          import {
+            computePlanSha256,
+            generateCompatibilityMatrix,
+            renderCompatibilityMatrixMarkdown,
+            resolveBreakingChanges,
+          } from './scripts/release/release-train-manifest.mjs';
+
+          const trainId = process.env.TRAIN_ID;
+          const version = process.env.VERSION;
+          const channel = process.env.CHANNEL;
+          const sourceSha = process.env.SOURCE_SHA;
+          const dryRun = process.env.DRY_RUN !== 'false';
+          const marketplacePackages = JSON.parse(process.env.MARKETPLACE_PACKAGES_JSON || '[]');
+          const explicitOverrides = JSON.parse(process.env.BREAKING_CHANGES_JSON || '[]');
+          const hasCandidateMetadata = process.env.HAS_CANDIDATE_METADATA === 'true';
+
+          const breakingChanges = resolveBreakingChanges({ explicit: explicitOverrides, detected: [] });
+          const artifacts = [
+            { target: 'platform', kind: 'platform', version },
+            { target: 'platform-images', kind: 'container-images', version },
+            { target: 'studio-native-macos', kind: 'native-app', version },
+            ...marketplacePackages.map((pkg) => ({
+              target: pkg,
+              kind: 'marketplace-package',
+              version,
+            })),
+          ];
+          const compatibilityMatrix = generateCompatibilityMatrix({
+            platformVersion: version,
+            artifacts,
+            explicitBreakingChanges: breakingChanges,
+          });
+
+          const planBody = {
+            schema: 'kb.release-train-plan/1',
+            trainId,
+            version,
+            channel,
+            commit: sourceSha,
+            dryRun,
+            candidate: hasCandidateMetadata
+              ? {
+                  candidateId: process.env.CANDIDATE_ID,
+                  candidateRunId: process.env.CANDIDATE_RUN_ID,
+                  bundleDigest: process.env.BUNDLE_DIGEST,
+                }
+              : null,
+            tracks: {
+              platform: {
+                enabled: true,
+                hasCandidateMetadata,
+              },
+              images: {
+                enabled: true,
+                count: IMAGE_NAMES.length,
+                images: [...IMAGE_NAMES],
+                pushImages: !dryRun,
+                tagLatest: false,
+              },
+              native: {
+                enabled: true,
+                target: 'macos',
+                uploadRelease: false,
+              },
+              marketplace: {
+                enabled: marketplacePackages.length > 0,
+                zeroPublish: marketplacePackages.length === 0,
+                packages: [...marketplacePackages].sort((a, b) => a.localeCompare(b)),
+              },
+            },
+            breakingChanges,
+            compatibilityMatrix,
+          };
+
+          const planSha256 = computePlanSha256(planBody);
+          const planOutput = `${JSON.stringify({ ...planBody, planSha256 }, null, 2)}\n`;
+          writeFileSync('.kb/release-train/plan.json', planOutput, 'utf8');
+          writeFileSync('.kb/release-train/plan.sha256', `${planSha256}\n`, 'utf8');
+
+          const breakingLines = breakingChanges.length === 0
+            ? ['- None declared.']
+            : breakingChanges.map((entry) => {
+                const status = entry.breaking ? 'BREAKING' : 'non-breaking';
+                const hint = entry.migrationHint ? ` (migration: ${entry.migrationHint})` : '';
+                return `- \`${entry.target}\` — **${status}** [${entry.source}]: ${entry.reason}${hint}`;
+              });
+
+          const releaseNotes = [
+            `# KB Labs Release Train \`${version}\``,
+            '',
+            `- Train ID: \`${trainId}\``,
+            `- Channel: \`${channel}\``,
+            `- Source commit: \`${sourceSha}\``,
+            `- Plan SHA-256: \`${planSha256}\``,
+            `- Mode: \`${dryRun ? 'dry-run' : 'live'}\``,
+            `- Upgrade class: \`${compatibilityMatrix.upgradeClass}\``,
+            `- Marketplace track: \`${marketplacePackages.length === 0 ? 'skipped (zeroPublish: true)' : `${marketplacePackages.length} package(s)`}\``,
+            '',
+            '## Breaking Changes',
+            '',
+            ...breakingLines,
+            '',
+            '## Compatibility Matrix',
+            '',
+            renderCompatibilityMatrixMarkdown(compatibilityMatrix).trimEnd(),
+            '',
+          ].join('\n');
+
+          const changelogSha256 = createHash('sha256')
+            .update(Buffer.from(releaseNotes, 'utf8'))
+            .digest('hex');
+          writeFileSync('.kb/release-train/release-notes.md', releaseNotes, 'utf8');
+          writeFileSync('.kb/release-train/release-notes.sha256', `${changelogSha256}\n`, 'utf8');
+
+          appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `plan_sha256=${planSha256}\nchangelog_sha256=${changelogSha256}\nupgrade_class=${compatibilityMatrix.upgradeClass}\n`,
+          );
+          EOF
+
+      - name: Upload release train plan
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-train-plan
+          path: .kb/release-train/
+          retention-days: 14
+          if-no-files-found: error
+
+  marketplace:
+    name: Marketplace package track
+    needs: plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.marketplace_count) > 0
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-marketplace-package.yml
+    with:
+      packages: ${{ needs.plan.outputs.marketplace_packages }}
+      channel: ${{ needs.plan.outputs.channel }}
+      source_sha: ${{ needs.plan.outputs.source_sha }}
+      operation: build-publish
+      release_id: ${{ needs.plan.outputs.train_id }}
+      dry_run: ${{ inputs.dry_run }}
+    secrets:
+      KB_MARKETPLACE_PUBLISH_TOKEN: ${{ secrets.KB_MARKETPLACE_PUBLISH_TOKEN }}
+      KB_MARKETPLACE_REGISTRY_URL: ${{ secrets.KB_MARKETPLACE_REGISTRY_URL }}
+
+  images:
+    name: Platform images track
+    needs: plan
+    if: needs.plan.result == 'success'
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/publish-platform-images.yml
+    with:
+      ref: ${{ needs.plan.outputs.source_sha }}
+      version: ${{ needs.plan.outputs.version }}
+      channel: ${{ needs.plan.outputs.channel }}
+      candidate_id: ${{ needs.plan.outputs.candidate_id }}
+      candidate_run_id: ${{ needs.plan.outputs.candidate_run_id }}
+      bundle_digest: ${{ needs.plan.outputs.bundle_digest }}
+      push_images: ${{ !inputs.dry_run }}
+      tag_latest: false
+
+  native_macos:
+    name: Native macOS Studio track
+    needs: plan
+    if: needs.plan.result == 'success'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-studio-native-macos.yml
+    with:
+      ref: ${{ needs.plan.outputs.source_sha }}
+      version: ${{ needs.plan.outputs.version }}
+      channel: ${{ needs.plan.outputs.channel }}
+      candidate_id: ${{ needs.plan.outputs.candidate_id }}
+      candidate_run_id: ${{ needs.plan.outputs.candidate_run_id }}
+      bundle_digest: ${{ needs.plan.outputs.bundle_digest }}
+      upload_release: false
+
+  aggregate:
+    name: Assemble release train manifest
+    needs: [plan, marketplace, images, native_macos]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      manifest_artifact: release-train-${{ inputs.version }}
+      manifest_sha256: ${{ steps.assemble.outputs.manifest_sha256 }}
+    steps:
+      - name: Verify producer job results (fail closed)
+        env:
+          MARKETPLACE_COUNT: ${{ needs.plan.outputs.marketplace_count }}
+          MARKETPLACE_RESULT: ${{ needs.marketplace.result }}
+          IMAGES_RESULT: ${{ needs.images.result }}
+          NATIVE_RESULT: ${{ needs.native_macos.result }}
+        run: |
+          set -euo pipefail
+          failed=0
+          if [[ "$IMAGES_RESULT" != "success" ]]; then
+            echo "images track did not succeed (result=$IMAGES_RESULT)" >&2
+            failed=1
+          fi
+          if [[ "$NATIVE_RESULT" != "success" ]]; then
+            echo "native_macos track did not succeed (result=$NATIVE_RESULT)" >&2
+            failed=1
+          fi
+          if [[ "$MARKETPLACE_COUNT" -gt 0 ]]; then
+            if [[ "$MARKETPLACE_RESULT" != "success" ]]; then
+              echo "marketplace track did not succeed (result=$MARKETPLACE_RESULT)" >&2
+              failed=1
+            fi
+          elif [[ "$MARKETPLACE_RESULT" != "skipped" && "$MARKETPLACE_RESULT" != "success" ]]; then
+            echo "unexpected marketplace track result when zero packages selected (result=$MARKETPLACE_RESULT)" >&2
+            failed=1
+          fi
+          if [[ "$failed" -ne 0 ]]; then
+            exit 1
+          fi
+
+      - name: Checkout source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.plan.outputs.source_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+
+      - name: Download release train plan
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-train-plan
+          path: .kb/release-train-in/plan
+
+      - name: Download platform images manifest
+        if: needs.plan.outputs.dry_run == 'false' && needs.plan.outputs.has_candidate_metadata == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ needs.images.outputs.manifest_artifact }}
+          path: .kb/release-train-in/images
+
+      - name: Download platform images preview manifest
+        if: needs.plan.outputs.dry_run == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ needs.images.outputs.preview_manifest_artifact }}
+          path: .kb/release-train-in/images
+
+      - name: Download platform compose artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: platform-compose-artifact
+          path: .kb/release-train-in/compose
+
+      - name: Download native macOS Studio manifest
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ needs.native_macos.outputs.manifest_artifact }}
+          path: .kb/release-train-in/native
+
+      - name: Download Marketplace release artifact
+        if: fromJSON(needs.plan.outputs.marketplace_count) > 0
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: marketplace-release-${{ needs.plan.outputs.train_id }}
+          path: .kb/release-train-in/marketplace
+
+      - name: Assemble and validate unified release-train-manifest.json
+        id: assemble
+        env:
+          RUN_ID: ${{ github.run_id }}
+          MARKETPLACE_COUNT: ${{ needs.plan.outputs.marketplace_count }}
+          EXPECTED_PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
+          EXPECTED_IMAGES_MANIFEST_SHA256: ${{ needs.images.outputs.manifest_sha256 }}
+          EXPECTED_IMAGES_PREVIEW_SHA256: ${{ needs.images.outputs.preview_manifest_sha256 }}
+          EXPECTED_NATIVE_MANIFEST_SHA256: ${{ needs.native_macos.outputs.manifest_sha256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p .kb/release-train-out
+          node --input-type=module <<'EOF'
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+          import { IMAGE_NAMES } from './tools/release/create-image-manifest.mjs';
+          import {
+            RELEASE_TRAIN_MANIFEST_SCHEMA,
+            assertValidReleaseTrainManifest,
+            renderCompatibilityMatrixMarkdown,
+          } from './scripts/release/release-train-manifest.mjs';
+
+          const sha256Hex = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+          const planBytes = readFileSync('.kb/release-train-in/plan/plan.json');
+          const plan = JSON.parse(planBytes.toString('utf8'));
+          if (plan.planSha256 !== process.env.EXPECTED_PLAN_SHA256) {
+            throw new Error(`plan.json digest mismatch: expected ${process.env.EXPECTED_PLAN_SHA256}, got ${plan.planSha256}`);
+          }
+
+          const releaseNotesPath = '.kb/release-train-in/plan/release-notes.md';
+          const releaseNotesBytes = readFileSync(releaseNotesPath);
+          const changelogSha256 = sha256Hex(releaseNotesBytes);
+
+          const dryRun = Boolean(plan.dryRun);
+          const runId = String(process.env.RUN_ID || '0');
+
+          const platform = plan.candidate
+            ? {
+                candidateId: plan.candidate.candidateId,
+                runId: plan.candidate.candidateRunId,
+                bundleSha256: plan.candidate.bundleDigest,
+                releaseIndexSha256: sha256Hex(planBytes),
+              }
+            : {
+                candidateId: dryRun ? 'dry-run' : 'unverified-manual',
+                runId,
+                bundleSha256: sha256Hex(Buffer.from(`${dryRun ? 'dry-run' : 'manual'}-no-candidate:${plan.trainId}`, 'utf8')),
+                releaseIndexSha256: sha256Hex(planBytes),
+              };
+
+          let imagesManifestName;
+          let imagesManifestSha256;
+          if (existsSync('.kb/release-train-in/images/platform-images.json')) {
+            imagesManifestName = 'platform-images.json';
+            imagesManifestSha256 = sha256Hex(readFileSync('.kb/release-train-in/images/platform-images.json'));
+            if (process.env.EXPECTED_IMAGES_MANIFEST_SHA256 && imagesManifestSha256 !== process.env.EXPECTED_IMAGES_MANIFEST_SHA256) {
+              throw new Error(`platform-images.json digest mismatch: expected ${process.env.EXPECTED_IMAGES_MANIFEST_SHA256}, got ${imagesManifestSha256}`);
+            }
+          } else if (existsSync('.kb/release-train-in/images/platform-images-preview.json')) {
+            imagesManifestName = 'platform-images-preview.json';
+            imagesManifestSha256 = sha256Hex(readFileSync('.kb/release-train-in/images/platform-images-preview.json'));
+            if (process.env.EXPECTED_IMAGES_PREVIEW_SHA256 && imagesManifestSha256 !== process.env.EXPECTED_IMAGES_PREVIEW_SHA256) {
+              throw new Error(`platform-images-preview.json digest mismatch: expected ${process.env.EXPECTED_IMAGES_PREVIEW_SHA256}, got ${imagesManifestSha256}`);
+            }
+          } else {
+            imagesManifestName = 'docker-compose.yml';
+            imagesManifestSha256 = sha256Hex(readFileSync('.kb/release-train-in/compose/docker-compose.yml'));
+          }
+
+          const composeSha256 = sha256Hex(readFileSync('.kb/release-train-in/compose/docker-compose.yml'));
+          const nativeManifestBytes = readFileSync('.kb/release-train-in/native/studio-native-macos.json');
+          const nativeManifestSha256 = sha256Hex(nativeManifestBytes);
+          if (process.env.EXPECTED_NATIVE_MANIFEST_SHA256 && nativeManifestSha256 !== process.env.EXPECTED_NATIVE_MANIFEST_SHA256) {
+            throw new Error(`studio-native-macos.json digest mismatch: expected ${process.env.EXPECTED_NATIVE_MANIFEST_SHA256}, got ${nativeManifestSha256}`);
+          }
+
+          const marketplaceCount = Number(process.env.MARKETPLACE_COUNT || '0');
+          let marketplace = {
+            releaseId: null,
+            manifestSha256: null,
+            published: [],
+            reused: [],
+            defaultPins: [],
+          };
+          let marketplaceSummary = 'skipped (`zeroPublish: true`)';
+          let marketplaceShaSummary = '—';
+
+          if (marketplaceCount > 0) {
+            const mpManifestPath = '.kb/release-train-in/marketplace/marketplace-package-release-manifest.json';
+            const mpPlanPath = '.kb/release-train-in/marketplace/plan.json';
+            if (existsSync(mpManifestPath)) {
+              const mpBytes = readFileSync(mpManifestPath);
+              const mpManifest = JSON.parse(mpBytes.toString('utf8'));
+              const mpSha = sha256Hex(mpBytes);
+              const entries = (mpManifest.packages ?? []).map((pkg) => ({
+                name: pkg.name,
+                identity: pkg.identity,
+                version: pkg.version,
+                sha256: pkg.sha256,
+                integrity: pkg.integrity,
+              }));
+              marketplace = {
+                releaseId: mpManifest.releaseId,
+                manifestSha256: mpSha,
+                published: dryRun ? [] : entries,
+                reused: dryRun ? entries : [],
+                defaultPins: [],
+              };
+              marketplaceSummary = `${entries.length} package(s) (${dryRun ? 'attested dry-run' : 'published'})`;
+              marketplaceShaSummary = `\`${mpSha}\``;
+            } else if (existsSync(mpPlanPath)) {
+              const mpPlanBytes = readFileSync(mpPlanPath);
+              const mpPlan = JSON.parse(mpPlanBytes.toString('utf8'));
+              const mpSha = sha256Hex(mpPlanBytes);
+              marketplace = {
+                releaseId: mpPlan.releaseId ?? null,
+                manifestSha256: mpSha,
+                published: [],
+                reused: [],
+                defaultPins: [],
+              };
+              marketplaceSummary = mpPlan.zeroPublish ? 'skipped (`zeroPublish: true`)' : 'planned';
+              marketplaceShaSummary = `\`${mpSha}\``;
+            } else {
+              throw new Error('Marketplace artifact missing both manifest and plan.json');
+            }
+          }
+
+          const evidence = [
+            { kind: 'plan', name: 'plan.json', sha256: plan.planSha256 },
+            { kind: 'compose', name: 'docker-compose.yml', sha256: composeSha256 },
+            { kind: 'images-manifest', name: imagesManifestName, sha256: imagesManifestSha256 },
+            { kind: 'native-manifest', name: 'studio-native-macos.json', sha256: nativeManifestSha256 },
+            { kind: 'release-notes', name: 'release-notes.md', sha256: changelogSha256 },
+          ];
+          if (marketplace.manifestSha256) {
+            evidence.push({
+              kind: 'marketplace-manifest',
+              name: 'marketplace-package-release-manifest.json',
+              sha256: marketplace.manifestSha256,
+            });
+          }
+
+          const manifest = {
+            schema: RELEASE_TRAIN_MANIFEST_SCHEMA,
+            trainId: plan.trainId,
+            channel: plan.channel,
+            version: plan.version,
+            commit: plan.commit,
+            planSha256: plan.planSha256,
+            previousTrainId: null,
+            platform,
+            images: {
+              manifest: imagesManifestName,
+              sha256: imagesManifestSha256,
+              count: IMAGE_NAMES.length,
+            },
+            native: {
+              manifest: 'studio-native-macos.json',
+              sha256: nativeManifestSha256,
+            },
+            marketplace,
+            changelog: {
+              from: plan.commit,
+              to: plan.commit,
+              sha256: changelogSha256,
+            },
+            evidence,
+            previousPointers: {},
+            state: dryRun ? 'dry-run' : 'staged',
+            breakingChanges: plan.breakingChanges,
+            compatibilityMatrix: plan.compatibilityMatrix,
+          };
+
+          assertValidReleaseTrainManifest(manifest);
+
+          const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+          const manifestSha256 = sha256Hex(manifestBytes);
+          writeFileSync('.kb/release-train-out/release-train-manifest.json', manifestBytes);
+          writeFileSync('.kb/release-train-out/release-train-manifest.sha256', `${manifestSha256}\n`, 'utf8');
+          copyFileSync('.kb/release-train-in/plan/plan.json', '.kb/release-train-out/plan.json');
+          copyFileSync('.kb/release-train-in/plan/plan.sha256', '.kb/release-train-out/plan.sha256');
+          copyFileSync(releaseNotesPath, '.kb/release-train-out/release-notes.md');
+          copyFileSync('.kb/release-train-in/plan/release-notes.sha256', '.kb/release-train-out/release-notes.sha256');
+          copyFileSync('.kb/release-train-in/compose/docker-compose.yml', '.kb/release-train-out/docker-compose.yml');
+          copyFileSync('.kb/release-train-in/native/studio-native-macos.json', '.kb/release-train-out/studio-native-macos.json');
+          if (existsSync('.kb/release-train-in/images/platform-images.json')) {
+            copyFileSync('.kb/release-train-in/images/platform-images.json', '.kb/release-train-out/platform-images.json');
+            if (existsSync('.kb/release-train-in/images/platform-images.sha256')) {
+              copyFileSync('.kb/release-train-in/images/platform-images.sha256', '.kb/release-train-out/platform-images.sha256');
+            }
+          } else if (existsSync('.kb/release-train-in/images/platform-images-preview.json')) {
+            copyFileSync('.kb/release-train-in/images/platform-images-preview.json', '.kb/release-train-out/platform-images-preview.json');
+            if (existsSync('.kb/release-train-in/images/platform-images-preview.sha256')) {
+              copyFileSync('.kb/release-train-in/images/platform-images-preview.sha256', '.kb/release-train-out/platform-images-preview.sha256');
+            }
+          }
+
+          const breakingRows = plan.breakingChanges.length === 0
+            ? ['- None declared.']
+            : plan.breakingChanges.map((entry) => {
+                const status = entry.breaking ? 'BREAKING' : 'non-breaking';
+                const hint = entry.migrationHint ? ` (migration: ${entry.migrationHint})` : '';
+                return `- \`${entry.target}\` — **${status}** [${entry.source}]: ${entry.reason}${hint}`;
+              });
+
+          const summary = [
+            `# Release Train \`${plan.version}\` (\`${manifest.state}\`)`,
+            '',
+            `- Train ID: \`${plan.trainId}\``,
+            `- Channel: \`${plan.channel}\``,
+            `- Commit: \`${plan.commit}\``,
+            `- Plan SHA-256: \`${plan.planSha256}\``,
+            `- Manifest SHA-256: \`${manifestSha256}\``,
+            '',
+            '| Track | Status | Artifact / Manifest | SHA-256 |',
+            '|---|---|---|---|',
+            `| Platform | ${plan.candidate ? 'candidate-bound' : (dryRun ? 'dry-run (no candidate)' : 'manual')} | \`${platform.candidateId}\` | \`${platform.bundleSha256}\` |`,
+            `| Images (8) | ${dryRun ? 'preview (no push)' : 'built & pushed'} | \`${imagesManifestName}\` | \`${imagesManifestSha256}\` |`,
+            `| Native macOS | built (no upload) | \`studio-native-macos.json\` | \`${nativeManifestSha256}\` |`,
+            `| Marketplace | ${marketplaceSummary} | ${marketplace.releaseId ? `\`${marketplace.releaseId}\`` : '—'} | ${marketplaceShaSummary} |`,
+            '',
+            '## Breaking Changes',
+            '',
+            ...breakingRows,
+            '',
+            '## Compatibility Matrix',
+            '',
+            renderCompatibilityMatrixMarkdown(plan.compatibilityMatrix).trimEnd(),
+            '',
+          ].join('\n');
+
+          if (process.env.GITHUB_STEP_SUMMARY) {
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary, 'utf8');
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `manifest_sha256=${manifestSha256}\n`);
+          EOF
+
+      - name: Upload unified release train evidence bundle
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-train-${{ inputs.version }}
+          path: .kb/release-train-out/
+          retention-days: 30
+          if-no-files-found: error
