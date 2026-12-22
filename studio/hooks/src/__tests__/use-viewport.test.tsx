@@ -50,7 +50,9 @@ describe('useMediaQuery & useViewport', () => {
   });
 
   it('tracks media query changes', () => {
+    /* eslint-disable @typescript-eslint/naming-convention -- CSS media query keys */
     const media = mockMatchMedia({ '(max-width: 767px)': false });
+    /* eslint-enable @typescript-eslint/naming-convention */
     const { result } = renderHook(() => useMediaQuery('(max-width: 767px)'));
     expect(result.current).toBe(false);
 
@@ -61,12 +63,14 @@ describe('useMediaQuery & useViewport', () => {
   });
 
   it('maps mobile, tablet, desktop, and wide tiers correctly', () => {
+    /* eslint-disable @typescript-eslint/naming-convention -- CSS media query keys */
     const media = mockMatchMedia({
       '(max-width: 767px)': true,
       '(min-width: 768px) and (max-width: 1023px)': false,
       '(min-width: 1280px)': false,
       '(pointer: coarse)': true,
     });
+    /* eslint-enable @typescript-eslint/naming-convention */
 
     const { result } = renderHook(() => useViewport());
     expect(result.current).toEqual({

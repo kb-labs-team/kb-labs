@@ -20,6 +20,7 @@ export interface StudioHostBridge {
 
 declare global {
   interface Window {
+    /* eslint-disable-next-line @typescript-eslint/naming-convention -- injected host global */
     __KB_HOST__?: StudioHostBridge;
   }
 }
