@@ -87,6 +87,11 @@ kb-journey validate --spec ./my-flow.journey.yaml --steps-dir ./steps
 # Run a declarative spec (requires registered PrimitiveExecutor adapters)
 kb-journey run --spec ./my-flow.journey.yaml --steps-dir ./steps --mode local --report-dir ./reports
 
+# Enforce zero silent host errors / dead-lettered jobs / local KB_AUTH_REQUIRED loops
+kb-journey run --spec ./my-flow.journey.yaml --steps-dir ./steps --mode local --install-root <root> --assert-host-log-clean
+# Negative-path specs can allowlist expected entries:
+#   --allow-host-error-code KB_PROJECT_REGISTRY_CORRUPT --allow-host-log-message "expected failure"
+
 # Existing Go suite, Playwright bridge, snapshot, and validation commands remain unchanged
 kb-journey list --json
 kb-journey run --suite smoke --mode local --report-dir ./reports

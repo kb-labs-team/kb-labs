@@ -118,6 +118,22 @@ func (s *Session) Layout() versionroot.Layout { return s.layout }
 // State returns the underlying kb-create host.State.
 func (s *Session) State() createhost.State { return s.state }
 
+// HostLogJSONLPath returns the expected path to the session's structured
+// host.jsonl log inside host state storage.
+func (s *Session) HostLogJSONLPath() string {
+	return filepath.Join(s.state.Dir, "host.jsonl")
+}
+
+// AssertHostLogClean validates the session's structured host.jsonl log via
+// diag.AssertHostLogClean, defaulting Env to the session's configured env map
+// for secret redaction when opts.Env is nil.
+func (s *Session) AssertHostLogClean(opts diag.HostLogCheckOptions) error {
+	if opts.Env == nil && len(s.cfg.Env) > 0 {
+		opts.Env = s.cfg.Env
+	}
+	return diag.AssertHostLogClean(s.HostLogJSONLPath(), opts)
+}
+
 // ReadReceipt loads the active installation receipt.
 func (s *Session) ReadReceipt() (contracts.InstallReceipt, error) {
 	return receipt.Read(s.layout.PlatformRoot())
