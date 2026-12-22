@@ -1902,4 +1902,82 @@ describe('NpmPackageSource', () => {
       .resolve('@kb-labs/missing@1.0.0').catch(value => value as PackageMetadataError);
     expect(error).toMatchObject({ code: 'PACKAGE_NOT_FOUND', packageId: '@kb-labs/missing' });
   });
+
+  // case: S-023.23
+  it('installs from the verified file:// cached tarball during online bootstrap when preferCachedArchive is true', async () => {
+    const fixtureRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-prefer-cache-'));
+    const registry = await createLocalRegistry(fixtureRoot);
+    const { root: temporaryRoot, home } = await createInstallRoot();
+    const root = await fs.realpath(temporaryRoot);
+    const artifactCacheRoot = path.join(home, 'store', 'artifacts');
+    const cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-sealed-cache-'));
+    const packageId = '@kb-labs/prefer-cached-adapter';
+    let registryClosed = false;
+    try {
+      await registry.publish(packageId);
+      const source = new NpmPackageSource({ registryUrl: registry.url, artifactCacheRoot });
+      const resolved = await source.resolve(`${packageId}@1.0.0`);
+      const archive = await fs.readFile(path.join(fixtureRoot, 'publish', `${packageId.replaceAll('/', '__')}-1.0.0.tgz`));
+      const sha256 = crypto.createHash('sha256').update(archive).digest('hex');
+      await source.verifyArtifact(resolved, sha256);
+
+      // Simulate an upstream registry that no longer hosts the original bytes.
+      await registry.close();
+      registryClosed = true;
+
+      const sealedArchive = Buffer.from('local sealed platform artifact');
+      const sealedSHA256 = crypto.createHash('sha256').update(sealedArchive).digest('hex');
+      const sealedDir = path.join(cacheRoot, 'packages');
+      await fs.mkdir(sealedDir, { recursive: true });
+      await fs.writeFile(path.join(sealedDir, `${sealedSHA256}.tgz`), sealedArchive);
+      await fs.mkdir(path.join(root, '.kb', 'v2'), { recursive: true });
+      await fs.symlink(cacheRoot, path.join(root, '.kb', 'v2', 'cache'), 'dir');
+      const canonicalArchive = path.join(await fs.realpath(cacheRoot), 'packages', `${sealedSHA256}.tgz`);
+      await fs.appendFile(path.join(root, 'pnpm-workspace.yaml'), `  "@kb-labs/platform-core": file:${canonicalArchive}\n`);
+
+      const corepackHome = getCorepackHome();
+      const pnpmScript = path.join(corepackHome, 'v1', 'pnpm', '11.4.0', 'bin', 'pnpm.cjs');
+      const wrapper = path.join(home, 'pnpm-capture.cjs');
+      const invocation = path.join(home, 'pnpm-invocation.json');
+      await fs.writeFile(wrapper, [
+        "const fs = require('node:fs');",
+        "const { spawnSync } = require('node:child_process');",
+        `fs.writeFileSync(${JSON.stringify(invocation)}, JSON.stringify(process.argv.slice(2)));`,
+        `const result = spawnSync(process.execPath, [${JSON.stringify(pnpmScript)}, ...process.argv.slice(2)], { stdio: 'inherit' });`,
+        'process.exit(result.status ?? 1);',
+      ].join('\n'));
+      const storeDir = path.join(home, 'pnpm-store');
+      await isolatePnpmEnvironment(home, registry.url, storeDir);
+
+      const installed = await source.install(resolved, root, {
+        bootstrap: {
+          sha256,
+          preferCachedArchive: true,
+          platformRuntimeCacheRoot: path.join(root, '.kb', 'v2', 'cache'),
+          sealedArtifacts: [{ package: '@kb-labs/platform-core', version: '2.120.1', sha256: sealedSHA256 }],
+          platformRuntimeArtifacts: [],
+          pnpm: {
+            node: process.execPath,
+            script: wrapper,
+            corepackHome,
+            offline: false,
+            cacheDir: path.join(home, 'pnpm-cache'),
+            storeDir,
+          },
+        },
+      });
+
+      const recordedArgs = JSON.parse(await fs.readFile(invocation, 'utf8')) as string[];
+      expect(recordedArgs[0]).toBe('add');
+      expect(recordedArgs[1]).toMatch(/^file:.*\.tgz$/);
+      expect(recordedArgs).not.toContain('--offline');
+      expect(installed.artifactSha256).toBe(sha256);
+      expect(installed.integrity).toBe(resolved.integrity);
+    } finally {
+      if (!registryClosed) { await registry.close(); }
+      await fs.rm(fixtureRoot, { recursive: true, force: true });
+      await fs.rm(root, { recursive: true, force: true });
+      await fs.rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
 });

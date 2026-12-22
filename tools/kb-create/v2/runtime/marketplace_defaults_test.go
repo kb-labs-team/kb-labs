@@ -422,3 +422,111 @@ func TestRollbackRestoresTargetMarketplaceLockAndDefaultEntries(t *testing.T) {
 		t.Fatalf("rollback Marketplace lock = %#v", got)
 	}
 }
+
+// case: S-023.23
+func TestBootstrapMarketplaceDefaultsLocalizesNpmPinsAtExecutionBoundary(t *testing.T) {
+	const (
+		catalogNpmURL  = "https://registry.npmjs.org"
+		mirrorNpmURL   = "https://mirror.example.test/npm"
+		registrySrcURL = "https://marketplace.example.test"
+	)
+	npmSHA := strings.Repeat("a", 64)
+	depSHA := strings.Repeat("b", 64)
+	platDepSHA := strings.Repeat("c", 64)
+	regSHA := strings.Repeat("d", 64)
+	npmPin := contracts.MarketplacePackagePin{
+		ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: npmSHA, Integrity: "sha512-npm",
+		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: catalogNpmURL},
+		RuntimeDependencies: []contracts.RuntimeDependency{
+			{
+				From: "@kb-labs/adapters-fs", Package: "@kb-labs/shared-contracts", Version: "2.0.0",
+				SHA256: depSHA, Integrity: "sha512-dep", DependencyType: "dependency", Owner: "marketplace",
+				Source: &contracts.MarketplaceSourcePin{Kind: "npm", URL: catalogNpmURL},
+			},
+			{
+				From: "@kb-labs/adapters-fs", Package: "@kb-labs/core-platform", Version: "2.0.0",
+				SHA256: platDepSHA, Integrity: "sha512-plat", DependencyType: "peer", Owner: "platform",
+				Source: &contracts.MarketplaceSourcePin{Kind: "npm", URL: catalogNpmURL},
+			},
+			{
+				From: "@kb-labs/adapters-fs", Package: "@kb-labs/signed-helper", Version: "2.0.0",
+				SHA256: regSHA, Integrity: "sha256-reg", DependencyType: "dependency", Owner: "marketplace",
+				Source: &contracts.MarketplaceSourcePin{Kind: "registry", URL: registrySrcURL},
+			},
+		},
+	}
+	regPin := contracts.MarketplacePackagePin{
+		ID: "kb-labs/adapter-signed", Package: "@kb-labs/adapter-signed", Version: "2.0.0", SHA256: regSHA, Integrity: "sha256-signed",
+		Source: contracts.MarketplaceSourcePin{Kind: "registry", URL: registrySrcURL},
+	}
+
+	plan := contracts.ResolvedInstallPlan{
+		MarketplaceNpmURL:   mirrorNpmURL,
+		MarketplaceDefaults: []contracts.MarketplacePackagePin{npmPin, regPin},
+	}
+	preserved := []marketplace.PreservedEntry{{
+		ID: npmPin.ID, Kind: "adapter", Package: npmPin.Package, ArtifactSHA256: npmPin.SHA256,
+		Entry: marketplace.Item{
+			Package: npmPin.Package, Version: npmPin.Version, Integrity: npmPin.Integrity, Source: "marketplace",
+			MarketplaceSource: "npm", MarketplaceSourceURL: mirrorNpmURL, ArtifactSHA256: npmPin.SHA256,
+			SignatureStatus: "unsigned", ManagedBy: "release-default", Enabled: true,
+		},
+	}}
+
+	var captured []contracts.MarketplacePackagePin
+	bootstrap := marketplaceBootstrapFunc(func(_ context.Context, _ string, pins []contracts.MarketplacePackagePin, _ []marketplace.PreservedEntry, _ []contracts.Artifact, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+		captured = pins
+		records := make([]contracts.MarketplaceInstallRecord, 0, len(pins))
+		for _, pin := range pins {
+			records = append(records, contracts.MarketplaceInstallRecord{
+				ID: pin.ID, Package: pin.Package, Version: pin.Version, SHA256: pin.SHA256, Integrity: pin.Integrity,
+				Source: pin.Source.Kind, SourceURL: pin.Source.URL, PrimaryKind: "adapter", SignatureStatus: "unsigned",
+			})
+		}
+		return records, nil
+	})
+	records, err := bootstrapMarketplaceDefaults(context.Background(), plan, bootstrap, preserved)
+	if err != nil {
+		t.Fatalf("bootstrapMarketplaceDefaults with localized npm URL: %v", err)
+	}
+	if len(captured) != 2 || len(records) != 2 {
+		t.Fatalf("captured=%d records=%d, want 2/2", len(captured), len(records))
+	}
+	if captured[0].Source.URL != mirrorNpmURL || captured[0].SHA256 != npmSHA || captured[0].Integrity != "sha512-npm" {
+		t.Fatalf("npm pin not localized cleanly: %#v", captured[0])
+	}
+	if captured[0].RuntimeDependencies[0].Source.URL != mirrorNpmURL {
+		t.Fatalf("marketplace npm runtime dep URL = %q, want %q", captured[0].RuntimeDependencies[0].Source.URL, mirrorNpmURL)
+	}
+	if captured[0].RuntimeDependencies[1].Source.URL != catalogNpmURL {
+		t.Fatalf("platform-owned runtime dep URL unexpectedly rewritten: %q", captured[0].RuntimeDependencies[1].Source.URL)
+	}
+	if captured[0].RuntimeDependencies[2].Source.URL != registrySrcURL {
+		t.Fatalf("registry runtime dep URL unexpectedly rewritten: %q", captured[0].RuntimeDependencies[2].Source.URL)
+	}
+	if captured[1].Source.URL != registrySrcURL || captured[1].SHA256 != regSHA || captured[1].Integrity != "sha256-signed" {
+		t.Fatalf("registry pin unexpectedly mutated: %#v", captured[1])
+	}
+	// Sealed plan.MarketplaceDefaults must remain untouched for provenance validation.
+	if plan.MarketplaceDefaults[0].Source.URL != catalogNpmURL || plan.MarketplaceDefaults[0].RuntimeDependencies[0].Source.URL != catalogNpmURL {
+		t.Fatalf("plan.MarketplaceDefaults was mutated in place: %#v", plan.MarketplaceDefaults[0])
+	}
+
+	// Empty MarketplaceNpmURL keeps catalog URLs intact.
+	planUnlocalized := contracts.ResolvedInstallPlan{
+		MarketplaceDefaults: []contracts.MarketplacePackagePin{npmPin},
+	}
+	var unlocalized []contracts.MarketplacePackagePin
+	if _, err := bootstrapMarketplaceDefaults(context.Background(), planUnlocalized, marketplaceBootstrapFunc(func(_ context.Context, _ string, pins []contracts.MarketplacePackagePin, _ []marketplace.PreservedEntry, _ []contracts.Artifact, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+		unlocalized = pins
+		return []contracts.MarketplaceInstallRecord{{
+			ID: pins[0].ID, Package: pins[0].Package, Version: pins[0].Version, SHA256: pins[0].SHA256, Integrity: pins[0].Integrity,
+			Source: pins[0].Source.Kind, SourceURL: pins[0].Source.URL, PrimaryKind: "adapter", SignatureStatus: "unsigned",
+		}}, nil
+	}), nil); err != nil {
+		t.Fatalf("bootstrapMarketplaceDefaults without npm URL override: %v", err)
+	}
+	if unlocalized[0].Source.URL != catalogNpmURL || unlocalized[0].RuntimeDependencies[0].Source.URL != catalogNpmURL {
+		t.Fatalf("empty MarketplaceNpmURL modified catalog URLs: %#v", unlocalized[0])
+	}
+}

@@ -397,12 +397,14 @@ export class NpmPackageSource implements MarketplaceSource {
       : undefined;
     const storeDir = opts?.bootstrap?.pnpm.storeDir ?? managedPlatformStoreDir;
     await assertSealedPlatformOverrides(root, pkg.id, pkg.version, expectedArtifacts, opts?.bootstrap?.platformRuntimeCacheRoot);
-    const artifactSha256 = opts?.bootstrap
-      ? (await this.verifyArtifact(pkg, opts.bootstrap.sha256, { offline: opts.bootstrap.pnpm.offline }), opts.bootstrap.sha256)
+    const bootstrap = opts?.bootstrap;
+    const cached = bootstrap ? await readCachedArtifact(this.artifactCacheRoot, bootstrap.sha256) : undefined;
+    const useCachedArchive = Boolean(cached && bootstrap && (bootstrap.pnpm.offline || bootstrap.preferCachedArchive));
+    const artifactSha256 = bootstrap
+      ? (await this.verifyArtifact(pkg, bootstrap.sha256, { offline: bootstrap.pnpm.offline || useCachedArchive }), bootstrap.sha256)
       : pkg.integrity ? await verifyCatalogTarball(pkg, undefined, this.artifactCacheRoot) : undefined;
-    const cached = opts?.bootstrap ? await readCachedArtifact(this.artifactCacheRoot, opts.bootstrap.sha256) : undefined;
-    const spec = cached && opts?.bootstrap?.pnpm.offline
-      ? pathToFileURL(cachedArtifactPath(this.artifactCacheRoot!, opts.bootstrap.sha256)).href
+    const spec = useCachedArchive && bootstrap && this.artifactCacheRoot
+      ? pathToFileURL(cachedArtifactPath(this.artifactCacheRoot, bootstrap.sha256)).href
       : pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
     // Keep local artifact-cache paths out of public errors. The pnpm invocation still
     // receives `spec`; diagnostics identify the resolved package independently.
@@ -478,7 +480,7 @@ export class NpmPackageSource implements MarketplaceSource {
       const lockIntegrity = pkg.integrity
         ? await readInstalledTarballIntegrity(root, pkg.id, pkg.version)
         : undefined;
-      const verifiedOfflinePin = opts?.bootstrap?.pnpm.offline ? pkg.integrity : undefined;
+      const verifiedOfflinePin = opts?.bootstrap?.pnpm.offline || useCachedArchive ? pkg.integrity : undefined;
       postAddStage = 'post-add-integrity-check';
       if (pkg.integrity && lockIntegrity !== pkg.integrity && !(verifiedOfflinePin && !lockIntegrity)) {
         throw new PackageInstallError('INTEGRITY_MISMATCH', errorSpec,

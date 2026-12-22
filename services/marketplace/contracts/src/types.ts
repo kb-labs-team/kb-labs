@@ -115,6 +115,7 @@ export interface MarketplaceInstallOptions {
     platformRuntimeArtifacts: Array<{ package: string; version: string; sha256: string; integrity: string }>;
     runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[];
     sha256: string;
+    preferCachedArchive?: boolean;
   };
 }
 

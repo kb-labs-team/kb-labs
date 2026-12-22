@@ -187,6 +187,13 @@ func activePlatformRoot(installRoot string) (string, error) {
 func mergeUpdateRequestDefaults(request contracts.InstallRequest, active contracts.ResolvedInstallPlan) contracts.InstallRequest {
 	requestHadMarketplaceSources := request.MarketplaceSources != nil
 	_, requestHadMarketplaceValue := request.Values["marketplace.sources"]
+	if request.Platform.Version == "" && request.Platform.Channel == "" {
+		if active.PlatformChannel != "" {
+			request.Platform.Channel = contracts.Channel(active.PlatformChannel)
+		} else if active.Request.Platform.Channel != "" {
+			request.Platform.Channel = active.Request.Platform.Channel
+		}
+	}
 	if request.ServiceProfile == "" && active.Request.ServiceProfile != "" {
 		request.ServiceProfile = active.Request.ServiceProfile
 	}
@@ -494,14 +501,17 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 				return resolvedPlan{}, explicitCLIFailure(requestErr, input)
 			}
 			if input.Operation == "update" {
-				// direct.normalize() replaces omitted Components with [] and omitted
-				// ServiceProfile with "default"; restore nil/empty so update inherits
-				// the active receipt instead of clearing installed optional components.
+				// direct.normalize() replaces omitted Components with [], omitted
+				// ServiceProfile with "default", and omitted Platform.Channel with
+				// "stable"; restore nil/empty so update inherits the active receipt.
 				if direct.Components == nil {
 					request.Components = nil
 				}
 				if strings.TrimSpace(direct.ServiceProfile) == "" {
 					request.ServiceProfile = ""
+				}
+				if strings.TrimSpace(direct.PlatformVersion) == "" && strings.TrimSpace(direct.PlatformChannel) == "" {
+					request.Platform.Channel = ""
 				}
 			}
 			request = updateRequestDefaults(request)
