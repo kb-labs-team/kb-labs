@@ -222,29 +222,11 @@ func (r InstallRequest) Normalize() (InstallRequest, error) {
 		return InstallRequest{}, err
 	}
 	if r.GatewayURL != "" {
-		parsed, err := url.Parse(r.GatewayURL)
-		if err != nil || parsed.Scheme != "http" || parsed.User != nil || parsed.Port() == "" ||
-			(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
-			// URL parse errors can quote fragments of credentials; the validation
-			// message supplies the safe, actionable reason instead.
-			return InstallRequest{}, invalidRequestField("gatewayUrl",
-				"gateway URL must be an http loopback origin with an explicit port",
-				"Set gatewayUrl to an http loopback origin with an explicit port in the request JSON, then retry.", nil)
+		normalized, err := ValidateGatewayURL(r.GatewayURL)
+		if err != nil {
+			return InstallRequest{}, err
 		}
-		port, err := strconv.Atoi(parsed.Port())
-		if err != nil || port < 1 || port > 65535 {
-			return InstallRequest{}, invalidRequestField("gatewayUrl",
-				"gateway URL port must be between 1 and 65535",
-				"Set gatewayUrl to an http loopback origin with a port from 1 to 65535, then retry.", err)
-		}
-		hostname := parsed.Hostname()
-		ip := net.ParseIP(hostname)
-		if hostname != "localhost" && (ip == nil || !ip.IsLoopback()) {
-			return InstallRequest{}, invalidRequestField("gatewayUrl",
-				"gateway URL must use a loopback host",
-				"Set gatewayUrl to use localhost or a loopback IP address, then retry.", nil)
-		}
-		r.GatewayURL = "http://" + parsed.Host
+		r.GatewayURL = normalized
 	}
 	if r.Policy == "" {
 		r.Policy = PolicyStrict
@@ -325,6 +307,33 @@ func validEnvironmentVariableName(value string) bool {
 		}
 	}
 	return value != ""
+}
+
+// ValidateGatewayURL validates and normalizes a loopback HTTP Gateway origin URL.
+func ValidateGatewayURL(raw string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme != "http" || parsed.User != nil || parsed.Port() == "" ||
+		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
+		// URL parse errors can quote fragments of credentials; the validation
+		// message supplies the safe, actionable reason instead.
+		return "", invalidRequestField("gatewayUrl",
+			"gateway URL must be an http loopback origin with an explicit port",
+			"Set gatewayUrl to an http loopback origin with an explicit port in the request JSON, then retry.", nil)
+	}
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil || port < 1 || port > 65535 {
+		return "", invalidRequestField("gatewayUrl",
+			"gateway URL port must be between 1 and 65535",
+			"Set gatewayUrl to an http loopback origin with a port from 1 to 65535, then retry.", err)
+	}
+	hostname := parsed.Hostname()
+	ip := net.ParseIP(hostname)
+	if hostname != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return "", invalidRequestField("gatewayUrl",
+			"gateway URL must use a loopback host",
+			"Set gatewayUrl to use localhost or a loopback IP address, then retry.", nil)
+	}
+	return "http://" + parsed.Host, nil
 }
 
 // ValidateProjectSelection resolves a project path selected for registration
