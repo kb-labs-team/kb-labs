@@ -43,15 +43,19 @@ export function PluginPageV2() {
             key={`${plugin.remoteName}::${page.entry}`}
             path={relativePath}
             element={
-              !canOpenPluginPage(plugin, page.id, auth.permissions) ? <ForbiddenPage /> : <PageContainer
-                remoteName={plugin.remoteName}
-                entry={page.entry}
-                remoteEntryUrl={plugin.remoteEntryUrl}
-                pageId={page.id}
-                pluginId={plugin.pluginId}
-                permissions={page.permissions}
-                projectId={projectId}
-              />
+              !canOpenPluginPage(plugin, page.id, auth.permissions) ? <ForbiddenPage /> : (
+                <div data-kb-plugin-surface="true" style={{ display: 'contents' }}>
+                  <PageContainer
+                    remoteName={plugin.remoteName}
+                    entry={page.entry}
+                    remoteEntryUrl={plugin.remoteEntryUrl}
+                    pageId={page.id}
+                    pluginId={plugin.pluginId}
+                    permissions={page.permissions}
+                    projectId={projectId}
+                  />
+                </div>
+              )
             }
           />
         );

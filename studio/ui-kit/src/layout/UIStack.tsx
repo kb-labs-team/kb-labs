@@ -9,10 +9,12 @@
 import * as React from 'react';
 import { UIFlex } from '../primitives/UIFlex';
 import type { UIBoxSpacingValue } from '../primitives/UIBox';
+import styles from './UIStack.module.css';
 
 export type UIStackDirection = 'vertical' | 'horizontal';
 export type UIStackSpacing = UIBoxSpacingValue;
 export type UIStackAlign = 'start' | 'end' | 'center' | 'stretch';
+export type UIStackBreakpoint = 'sm' | 'md' | 'lg';
 
 export interface UIStackProps {
   /** Stack direction */
@@ -21,6 +23,8 @@ export interface UIStackProps {
   spacing?: UIStackSpacing;
   /** Align items */
   align?: UIStackAlign;
+  /** Collapse a horizontal stack vertically below the given viewport breakpoint */
+  stackBelow?: UIStackBreakpoint;
   /** Stack content */
   children: React.ReactNode;
   /** HTML element to render */
@@ -30,6 +34,12 @@ export interface UIStackProps {
   /** Additional styles */
   style?: React.CSSProperties;
 }
+
+const STACK_BELOW_CLASS: Record<UIStackBreakpoint, string> = {
+  sm: styles.stackBelowSm ?? '',
+  md: styles.stackBelowMd ?? '',
+  lg: styles.stackBelowLg ?? '',
+};
 
 /**
  * UIStack - Consistent spacing layout
@@ -52,18 +62,24 @@ export function UIStack({
   direction = 'vertical',
   spacing = 2,
   align,
+  stackBelow,
   children,
   as,
   className,
   style,
 }: UIStackProps) {
+  const combinedClassName = [
+    direction === 'horizontal' && stackBelow ? STACK_BELOW_CLASS[stackBelow] : undefined,
+    className,
+  ].filter(Boolean).join(' ') || undefined;
+
   return (
     <UIFlex
       direction={direction === 'vertical' ? 'column' : 'row'}
       gap={spacing}
       align={align}
       as={as}
-      className={className}
+      className={combinedClassName}
       style={style}
     >
       {children}

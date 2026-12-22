@@ -1,0 +1,119 @@
+.formWrap {
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.targetRow {
+  padding: 10px 14px;
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.targetLabel {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.targetValue {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.targetId {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .targetRow {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .targetValue {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+  }
+
+  .targetId {
+    max-width: 100%;
+  }
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.inputRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.inputWrap {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+  margin: 0;
+}
+
+.hint code {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.footer {
+  padding-top: 16px;
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.footerLink {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--border-secondary, var(--border-primary));
+  text-underline-offset: 3px;
+}
+
+.footerLink:hover {
+  text-decoration-color: var(--text-primary);
+}

@@ -752,10 +752,10 @@ function FileChangeRow({ change, sessionId, turnId, onDismiss, token }: FileChan
   };
 
   const opTag = change.isNew
-    ? <UITag color="success">new</UITag>
+    ? <UITag variant="success">new</UITag>
     : change.operation === 'delete'
-    ? <UITag color="error">del</UITag>
-    : <UITag color="blue">mod</UITag>;
+    ? <UITag variant="error">del</UITag>
+    : <UITag variant="info">mod</UITag>;
 
   return (
     <UIListItem style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', padding: '2px 0' }}>

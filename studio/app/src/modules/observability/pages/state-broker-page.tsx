@@ -1,48 +1,20 @@
 import {
+  formatBytes,
+  formatDuration,
   UITable,
   UICard,
-  UIProgress,
   UIAlert,
-  UITag,
   UISkeleton,
+  UIPage,
+  UIPageHeader,
 } from '@kb-labs/studio-ui-kit';
 import { useStateBrokerStats } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import type { NamespaceStats } from '@kb-labs/studio-data-client';
-import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import { AnalyticsSummaryStrip } from '../components/analytics-summary-strip';
 
 /**
- * Format uptime in milliseconds to human-readable string
- */
-function formatUptime(ms: number): string {
-  const hours = Math.floor(ms / 3600000);
-  const minutes = Math.floor((ms % 3600000) / 60000);
-
-  if (hours > 0) {
-    return `${hours}h ${minutes}m`;
-  }
-  return `${minutes}m`;
-}
-
-/**
- * Format bytes to human-readable size
- */
-function formatBytes(bytes: number): string {
-  if (bytes === 0) {return '0 B';}
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${Math.round(bytes / Math.pow(k, i) * 100) / 100} ${sizes[i]}`;
-}
-
-/**
  * State Broker Observability Page
- *
- * Shows real-time statistics from the State Broker daemon:
- * - Cache hit/miss rates
- * - Namespace breakdown
- * - Uptime and entry counts
  */
 export function StateBrokerPage() {
   const sources = useDataSources();
@@ -60,7 +32,6 @@ export function StateBrokerPage() {
           description={error instanceof Error ? error.message : 'Unknown error. Make sure the host StateBroker service is running.'}
           variant="error"
           showIcon
-          style={{ marginBottom: 24 }}
         />
       </UIPage>
     );
@@ -78,64 +49,43 @@ export function StateBrokerPage() {
     );
   }
 
-  const hitRatePercent = Math.round(data.hitRate * 100);
-  const missRatePercent = Math.round(data.missRate * 100);
-
-  const namespaceCount = Object.keys(data.namespaces).length;
+  const hitRatePercent = Math.round((data.hitRate ?? 0) * 100);
+  const namespaces = data.namespaces ?? {};
+  const namespaceCount = Object.keys(namespaces).length;
 
   return (
-    <UIPage width="full">
+    <UIPage>
       <UIPageHeader
         title="State Broker"
-        description="In-memory cache statistics - Auto-refresh every 5s"
+        description="In-memory cache statistics"
       />
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 24 }}>
-        {/* Headline — the numbers you check first: how big, how full, is it leaking */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <AnalyticsSummaryStrip
           metrics={[
-            { label: 'Uptime', value: formatUptime(data.uptime) },
-            { label: 'Cache Entries', value: data.totalEntries },
-            { label: 'Cache Size', value: formatBytes(data.totalSize) },
-            { label: 'Evictions', value: data.evictions, valueColor: data.evictions > 0 ? 'var(--warning)' : undefined },
+            {
+              label: 'Hit rate',
+              value: `${hitRatePercent}%`,
+              valueColor: hitRatePercent >= 70 ? 'var(--success-text)' : hitRatePercent >= 50 ? undefined : 'var(--error-text)',
+            },
+            { label: 'Entries', value: data.totalEntries ?? 0 },
+            { label: 'Size', value: formatBytes(data.totalSize ?? 0) },
+            { label: 'Evictions', value: data.evictions ?? 0, valueColor: (data.evictions ?? 0) > 0 ? 'var(--warning-text)' : undefined },
+            { label: 'Uptime', value: formatDuration(data.uptime ?? 0) },
           ]}
         />
 
-        {/* Hit/Miss Rate */}
-        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-          <UICard title="Cache Hit Rate" style={{ flex: '1 1 320px' }}>
-            <UIProgress
-              percent={hitRatePercent}
-              status={hitRatePercent >= 70 ? 'success' : hitRatePercent >= 50 ? 'normal' : 'exception'}
-              strokeColor={hitRatePercent >= 70 ? 'var(--success)' : hitRatePercent >= 50 ? 'var(--info)' : 'var(--error)'}
-            />
-            <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-tertiary)' }}>
-              {hitRatePercent >= 70 ? 'Excellent cache performance' :
-               hitRatePercent >= 50 ? 'Good cache performance' :
-               'Poor cache performance - consider increasing TTL'}
-            </div>
-          </UICard>
-          <UICard title="Cache Miss Rate" style={{ flex: '1 1 320px' }}>
-            <UIProgress
-              percent={missRatePercent}
-              status={missRatePercent <= 30 ? 'success' : missRatePercent <= 50 ? 'normal' : 'exception'}
-              strokeColor={missRatePercent <= 30 ? 'var(--success)' : missRatePercent <= 50 ? 'var(--warning)' : 'var(--error)'}
-            />
-            <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-tertiary)' }}>
-              {missRatePercent <= 30 ? 'Low miss rate - good cache efficiency' :
-               missRatePercent <= 50 ? 'Moderate miss rate' :
-               'High miss rate - cache not effective'}
-            </div>
-          </UICard>
-        </div>
-
-        {/* Namespaces Table */}
         <UICard
-          title="Namespaces Breakdown"
-          extra={<UITag color="blue">{namespaceCount} namespace{namespaceCount === 1 ? '' : 's'}</UITag>}
+          title="Namespaces"
+          extra={
+            <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+              {namespaceCount} {namespaceCount === 1 ? 'namespace' : 'namespaces'}
+            </span>
+          }
+          styles={{ body: { padding: 0 } }}
         >
-          <UITable<{ key: string; name: string } & NamespaceStats>
-            dataSource={Object.entries(data.namespaces).map(([name, stats]) => ({
+          <UITable<{ key: string; name: string } & Partial<NamespaceStats>>
+            dataSource={Object.entries(namespaces).map(([name, stats]) => ({
               key: name,
               name,
               ...stats,
@@ -145,21 +95,28 @@ export function StateBrokerPage() {
                 title: 'Namespace',
                 dataIndex: 'name',
                 key: 'name',
-                render: (name: string) => <strong>{name}</strong>,
+                render: (name: string) => (
+                  <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{name}</span>
+                ),
               },
               {
                 title: 'Entries',
                 dataIndex: 'entries',
                 key: 'entries',
                 align: 'right' as const,
+                render: (entries?: number) => (
+                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>{(entries ?? 0).toLocaleString()}</span>
+                ),
               },
               {
                 title: 'Hits',
                 dataIndex: 'hits',
                 key: 'hits',
                 align: 'right' as const,
-                render: (hits: number) => (
-                  <span style={{ color: 'var(--success)' }}>{hits}</span>
+                render: (hits?: number) => (
+                  <span style={{ color: typeof hits === 'number' ? 'var(--success-text)' : 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+                    {typeof hits === 'number' ? hits.toLocaleString() : '—'}
+                  </span>
                 ),
               },
               {
@@ -167,18 +124,23 @@ export function StateBrokerPage() {
                 dataIndex: 'misses',
                 key: 'misses',
                 align: 'right' as const,
-                render: (misses: number) => (
-                  <span style={{ color: 'var(--error)' }}>{misses}</span>
+                render: (misses?: number) => (
+                  <span style={{ color: typeof misses === 'number' && misses > 0 ? 'var(--error-text)' : 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+                    {typeof misses === 'number' ? misses.toLocaleString() : '—'}
+                  </span>
                 ),
               },
               {
-                title: 'Hit Rate',
+                title: 'Hit rate',
                 key: 'hitRate',
                 align: 'right' as const,
-                render: (_: unknown, record: { hits: number; misses: number }) => {
+                render: (_: unknown, record: { hits?: number; misses?: number }) => {
+                  if (typeof record.hits !== 'number' || typeof record.misses !== 'number') {
+                    return <span style={{ color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>—</span>;
+                  }
                   const total = record.hits + record.misses;
-                  const rate = total > 0 ? (record.hits / total) * 100 : 0;
-                  return `${Math.round(rate)}%`;
+                  const rate = total > 0 ? Math.round((record.hits / total) * 100) : 0;
+                  return <span style={{ fontVariantNumeric: 'tabular-nums' }}>{rate}%</span>;
                 },
               },
               {
@@ -186,11 +148,32 @@ export function StateBrokerPage() {
                 dataIndex: 'size',
                 key: 'size',
                 align: 'right' as const,
-                render: (size: number) => formatBytes(size),
+                render: (size?: number) => (
+                  <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)' }}>
+                    {formatBytes(size ?? 0)}
+                  </span>
+                ),
               },
             ]}
             pagination={false}
             size="small"
+            scroll={{ x: 'max-content' }}
+            mobileCardRender={(ns) => (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{ns.name}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+                    {(ns.entries ?? 0).toLocaleString()} entries
+                    {typeof ns.hits === 'number' && typeof ns.misses === 'number'
+                      ? ` · ${ns.hits.toLocaleString()} hits · ${ns.misses.toLocaleString()} misses`
+                      : ''}
+                  </div>
+                </div>
+                <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                  {formatBytes(ns.size ?? 0)}
+                </span>
+              </div>
+            )}
           />
         </UICard>
       </div>

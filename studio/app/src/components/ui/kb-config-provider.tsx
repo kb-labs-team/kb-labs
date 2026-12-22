@@ -16,13 +16,13 @@ const KBConfigProviderContext = React.createContext<{
   resolvedTheme: 'light' | 'dark';
   setTheme: (theme: ThemeMode) => void;
 }>({
-  theme: 'light',
+  theme: 'auto',
   resolvedTheme: 'light',
   setTheme: () => {},
 });
 
 export function KBConfigProvider({
-  defaultTheme = 'light',
+  defaultTheme = 'auto',
   storageKey = 'studio-ui-theme',
   children,
   ...configProps
@@ -56,6 +56,11 @@ export function KBConfigProvider({
     root.classList.remove('light', 'dark');
     root.classList.add(actualTheme);
     root.setAttribute('data-theme', actualTheme);
+
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute('content', actualTheme === 'dark' ? '#0F1014' : '#FAFAFA'); // studio-standards-ignore: browser theme-color meta
+    }
   }, [actualTheme]);
 
   // Store theme in localStorage (non-blocking)
@@ -69,7 +74,7 @@ export function KBConfigProvider({
 
   return (
     <KBConfigProviderContext.Provider value={value}>
-      <ConfigProvider theme={themeConfig} {...configProps}>
+      <ConfigProvider theme={themeConfig} wave={{ disabled: true }} {...configProps}>
         <App>
           {children}
         </App>

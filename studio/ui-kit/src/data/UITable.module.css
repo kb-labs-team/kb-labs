@@ -1,3 +1,53 @@
+.tableScrollWrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mobileList {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  width: 100%;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-hairline-strong, var(--border-primary));
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: var(--shadow-card-subtle, none);
+}
+
+:global(.ant-card-body) .mobileList {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.mobileCard {
+  padding: 13px 15px;
+  border: 0;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  border-radius: 0;
+  background: transparent;
+  min-width: 0;
+}
+
+.mobileCard:last-child {
+  border-bottom: 0;
+}
+
+.mobileCardClickable {
+  cursor: pointer;
+  transition: background-color var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.mobileCardClickable:active {
+  background: var(--bg-tertiary);
+}
+
 .table :global(.ant-table) {
   background: transparent;
 }
@@ -12,6 +62,7 @@
 
 .table :global(.ant-table-tbody > tr > td) {
   border-color: var(--border-primary, currentColor);
+  transition: background-color var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
 .unbordered :global(.ant-table-thead > tr > th::before) {
@@ -28,9 +79,11 @@
   background: var(--bg-secondary, transparent);
 }
 
-.table :global(.ant-table-tbody > tr:hover > td),
-.table :global(.ant-table-tbody > tr > td.ant-table-cell-row-hover) {
-  background: var(--bg-tertiary, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .table :global(.ant-table-tbody > tr:hover > td),
+  .table :global(.ant-table-tbody > tr > td.ant-table-cell-row-hover) {
+    background: var(--bg-tertiary, transparent);
+  }
 }
 
 .table :global(.ant-table-thead > tr > th.ant-table-cell-fix-left),

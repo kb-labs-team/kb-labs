@@ -1,5 +1,7 @@
 # Review a Studio screen
 
+> **Full product UX/UI audit:** For cross-viewport reviews (desktop, tablet, mobile) covering IA, state honesty, Linear/Vercel craft calibration, copy/i18n, and prioritized polish waves, use [kb-labs-product-ux-review](../../kb-labs-product-ux-review/SKILL.md).
+
 Report the task, highest-impact findings, concrete corrections and what was checked. For each finding point to a visible element, the decision it interferes with and the smallest fix. Distinguish observed defects from proposals. Do not claim a live test from a screenshot.
 
 ## Check the boundary

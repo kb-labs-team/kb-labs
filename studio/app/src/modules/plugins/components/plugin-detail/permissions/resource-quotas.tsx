@@ -1,4 +1,5 @@
-import { UICard, UIText, useUITheme } from '@kb-labs/studio-ui-kit';
+import { UICard, formatMs, formatNumber } from '@kb-labs/studio-ui-kit';
+import styles from './permissions.module.css';
 
 interface ResourceQuotasProps {
   quotas: {
@@ -9,87 +10,38 @@ interface ResourceQuotasProps {
 }
 
 export function ResourceQuotas({ quotas }: ResourceQuotasProps) {
-  const { token } = useUITheme();
+  const items: Array<{ label: string; value: string; unit?: string }> = [];
+  if (quotas.timeoutMs !== undefined) {
+    items.push({ label: 'Timeout', value: formatMs(quotas.timeoutMs) });
+  }
+  if (quotas.memoryMb !== undefined) {
+    items.push({ label: 'Memory', value: formatNumber(quotas.memoryMb), unit: 'MB' });
+  }
+  if (quotas.cpuMs !== undefined) {
+    items.push({ label: 'CPU time', value: formatMs(quotas.cpuMs) });
+  }
+
+  if (items.length === 0) {
+    return null;
+  }
 
   return (
-    <UICard title="Resource Quotas">
-      <UIText color="secondary" style={{ marginBottom: 16, display: 'block' }}>
-        Maximum resource limits for this plugin to prevent runaway processes and ensure system
-        stability.
-      </UIText>
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: 16,
-        }}
-      >
-        {quotas.timeoutMs && (
-          <UICard size="small">
-            <div style={{ textAlign: 'center' }}>
-              <UIText
-                color="secondary"
-                style={{
-                  fontSize: token.fontSizeSM,
-                  display: 'block',
-                  marginBottom: 8,
-                }}
-              >
-                Timeout
-              </UIText>
-              <UIText weight="semibold" style={{ fontSize: 20 }}>
-                {quotas.timeoutMs}
-              </UIText>
-              <UIText color="secondary" style={{ fontSize: token.fontSizeSM }}>
-                ms
-              </UIText>
+    <UICard
+      title="Resource Quotas"
+      subtitle="Maximum resource limits to prevent runaway processes and ensure system stability."
+    >
+      <div className={styles.quotaStrip}>
+        {items.map((item) => (
+          <div key={item.label} className={styles.quotaCell}>
+            <span className={styles.sectionLabel} style={{ marginBottom: 4 }}>
+              {item.label}
+            </span>
+            <div className={styles.quotaValueRow}>
+              <span className={styles.quotaValue}>{item.value}</span>
+              {item.unit ? <span className={styles.quotaUnit}>{item.unit}</span> : null}
             </div>
-          </UICard>
-        )}
-        {quotas.memoryMb && (
-          <UICard size="small">
-            <div style={{ textAlign: 'center' }}>
-              <UIText
-                color="secondary"
-                style={{
-                  fontSize: token.fontSizeSM,
-                  display: 'block',
-                  marginBottom: 8,
-                }}
-              >
-                Memory
-              </UIText>
-              <UIText weight="semibold" style={{ fontSize: 20 }}>
-                {quotas.memoryMb}
-              </UIText>
-              <UIText color="secondary" style={{ fontSize: token.fontSizeSM }}>
-                MB
-              </UIText>
-            </div>
-          </UICard>
-        )}
-        {quotas.cpuMs && (
-          <UICard size="small">
-            <div style={{ textAlign: 'center' }}>
-              <UIText
-                color="secondary"
-                style={{
-                  fontSize: token.fontSizeSM,
-                  display: 'block',
-                  marginBottom: 8,
-                }}
-              >
-                CPU Time
-              </UIText>
-              <UIText weight="semibold" style={{ fontSize: 20 }}>
-                {quotas.cpuMs}
-              </UIText>
-              <UIText color="secondary" style={{ fontSize: token.fontSizeSM }}>
-                ms
-              </UIText>
-            </div>
-          </UICard>
-        )}
+          </div>
+        ))}
       </div>
     </UICard>
   );

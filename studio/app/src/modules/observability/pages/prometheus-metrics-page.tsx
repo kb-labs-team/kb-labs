@@ -28,6 +28,7 @@ import {
   type OperationMetricSummary,
 } from '@kb-labs/studio-data-client';
 import type { ServiceObservabilityHealth } from '@kb-labs/core-contracts';
+import { useTheme } from '@kb-labs/studio-hooks';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { useProjectContext } from '../../../providers/project-context-provider';
 import styles from './prometheus-metrics-page.module.css';
@@ -223,7 +224,49 @@ export function PrometheusMetricsPage() {
     }));
   }, [latencyHistory.data]);
 
-  const trafficColorMap = palette.mapColors([{ type: 'Requests' }, { type: 'Errors' }], 'type');
+  const requestsColor = palette.getColor(0);
+  const errorsColor = palette.getColor(3);
+  const trafficColorMap: Record<string, string> = {
+    Requests: requestsColor,
+    Errors: errorsColor,
+  };
+
+  const trafficTickSet = React.useMemo(() => {
+    const times = [...new Set(trafficSeries.map((pt) => pt.time))];
+    if (times.length <= 5) { return new Set(times); }
+    const out = new Set<string>();
+    for (let i = 0; i < 5; i += 1) {
+      const idx = Math.round((i * (times.length - 1)) / 4);
+      const t = times[idx];
+      if (t) { out.add(t); }
+    }
+    return out;
+  }, [trafficSeries]);
+
+  const latencyTickSet = React.useMemo(() => {
+    const times = latencySeries.map((pt) => pt.time);
+    if (times.length <= 5) { return new Set(times); }
+    const out = new Set<string>();
+    for (let i = 0; i < 5; i += 1) {
+      const idx = Math.round((i * (times.length - 1)) / 4);
+      const t = times[idx];
+      if (t) { out.add(t); }
+    }
+    return out;
+  }, [latencySeries]);
+
+  const buildTimeAxis = (tickSet: Set<string>) => ({
+    x: {
+      tick: false,
+      labelAutoRotate: false,
+      labelAutoHide: false,
+      labelFormatter: (v: string) => {
+        if (!tickSet.has(v)) { return ''; }
+        return typeof v === 'string' && v.length >= 8 ? v.slice(0, 5) : v;
+      },
+    },
+    y: CHART_AXIS_CONFIG.y,
+  });
 
   const services = React.useMemo<ServiceRow[]>(() => {
     const rows: ServiceRow[] = [];
@@ -264,7 +307,7 @@ export function PrometheusMetricsPage() {
 
   if (metricsQuery.isError) {
     return (
-      <UIPage style={{ maxWidth: 1120 }}>
+      <UIPage>
         <UIPageHeader title="Metrics" />
         <UIErrorState
           layout="panel"
@@ -282,7 +325,7 @@ export function PrometheusMetricsPage() {
 
   if (metricsQuery.isLoading || !data) {
     return (
-      <UIPage style={{ maxWidth: 1120 }}>
+      <UIPage>
         <UIPageHeader title="Metrics" />
         <UISkeleton active lines={10} />
       </UIPage>
@@ -414,12 +457,14 @@ export function PrometheusMetricsPage() {
                 xField="time"
                 yField="value"
                 colorField="type"
+                colors={[requestsColor, errorsColor]}
+                scale={{ color: { domain: ['Requests', 'Errors'], range: [requestsColor, errorsColor] } }}
                 height={200}
                 paddingRight={24}
                 legend={false}
                 style={{ fillOpacity: 0.14 }}
                 line={{ style: { lineWidth: 1.75 } }}
-                axis={CHART_AXIS_CONFIG}
+                axis={buildTimeAxis(trafficTickSet)}
               />
             )}
           </div>
@@ -450,7 +495,7 @@ export function PrometheusMetricsPage() {
                 legend={false}
                 style={{ fillOpacity: 0.14 }}
                 line={{ style: { lineWidth: 1.75 } }}
-                axis={CHART_AXIS_CONFIG}
+                axis={buildTimeAxis(latencyTickSet)}
               />
             )}
           </div>
@@ -852,9 +897,10 @@ export function PrometheusMetricsPage() {
   );
 
   return (
-    <UIPage style={{ maxWidth: 1120 }}>
+    <UIPage>
       <UIPageHeader
         title="Metrics"
+        description="Project REST throughput, latency, and platform fleet health"
         actions={
           <div className={styles.headerActions}>
             <UISegmented
@@ -878,14 +924,15 @@ export function PrometheusMetricsPage() {
             </UIButton>
           </div>
         }
-      />
-
-      <UITabs
-        syncUrl="search"
-        items={[
-          { key: 'overview', label: 'Overview', children: overviewTab },
-          { key: 'routes', label: 'Plugins & Operations', children: pluginsTab },
-        ]}
+        tabs={
+          <UITabs
+            syncUrl="search"
+            items={[
+              { key: 'overview', label: 'Overview', children: overviewTab },
+              { key: 'routes', label: 'Plugins & Operations', children: pluginsTab },
+            ]}
+          />
+        }
       />
 
       <UIDrawer

@@ -12,12 +12,15 @@ import { useHealthStatus } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import styles from './SystemResourcesWidget.module.css';
 
-function formatBytes(bytes: number): string {
-  if (bytes === 0) { return '0 B'; }
+function formatBytesParts(bytes: number): { value: string; unit: string } {
+  if (bytes === 0) { return { value: '0', unit: 'B' }; }
   const k = 1024;
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
+  return {
+    value: parseFloat((bytes / Math.pow(k, i)).toFixed(2)).toString(),
+    unit: sizes[i]!,
+  };
 }
 
 function isFiniteReading(value: number | undefined): value is number {
@@ -47,19 +50,27 @@ function healthTone(status: string): UIStatusMarkTone {
   return 'error';
 }
 
+function formatCollectionState(state: string): string | null {
+  if (state === 'ready' || state === 'ok') { return null; }
+  if (state === 'insufficient_data') { return 'Warming up'; }
+  if (state === 'collecting') { return 'Collecting…'; }
+  const normalized = state.replace(/_/g, ' ').trim();
+  return normalized ? normalized.charAt(0).toUpperCase() + normalized.slice(1) : null;
+}
+
 export function SystemResourcesWidget() {
   const sources = useDataSources();
   const healthQuery = useHealthStatus(sources.system);
   const snapshot = healthQuery.data?.snapshot;
   const resources = snapshot?.snapshot;
   const topOperations = snapshot?.topOperations ?? [];
-  const state = snapshot?.state ?? 'insufficient_data';
+  const stateLabel = snapshot ? formatCollectionState(snapshot.state ?? 'insufficient_data') : null;
 
   const metrics: UIMetricBandItem[] = resources && snapshot
     ? [
         {
           key: 'cpu',
-          label: 'CPU Usage',
+          label: 'CPU usage',
           value: isFiniteReading(resources.cpuPercent) ? resources.cpuPercent.toFixed(1) : 'Unavailable',
           unit: isFiniteReading(resources.cpuPercent) ? '%' : undefined,
           tone: readingTone(resources.cpuPercent, 70, 90),
@@ -67,13 +78,17 @@ export function SystemResourcesWidget() {
         {
           key: 'rss',
           label: 'RSS',
-          value: isFiniteReading(resources.rssBytes) ? formatBytes(resources.rssBytes) : 'Unavailable',
+          ...(isFiniteReading(resources.rssBytes)
+            ? formatBytesParts(resources.rssBytes)
+            : { value: 'Unavailable', unit: undefined }),
           tone: isFiniteReading(resources.rssBytes) ? 'default' : 'muted',
         },
         {
           key: 'heap',
-          label: 'Heap Used',
-          value: isFiniteReading(resources.heapUsedBytes) ? formatBytes(resources.heapUsedBytes) : 'Unavailable',
+          label: 'Heap used',
+          ...(isFiniteReading(resources.heapUsedBytes)
+            ? formatBytesParts(resources.heapUsedBytes)
+            : { value: 'Unavailable', unit: undefined }),
           tone: isFiniteReading(resources.heapUsedBytes) ? 'default' : 'muted',
         },
         {
@@ -84,14 +99,14 @@ export function SystemResourcesWidget() {
         },
         {
           key: 'lag',
-          label: 'Event Loop Lag',
+          label: 'Event loop lag',
           value: isFiniteReading(resources.eventLoopLagMs) ? resources.eventLoopLagMs.toFixed(1) : 'Unavailable',
           unit: isFiniteReading(resources.eventLoopLagMs) ? 'ms' : undefined,
           tone: readingTone(resources.eventLoopLagMs, 100, 200),
         },
         {
           key: 'activeOps',
-          label: 'Active Operations',
+          label: 'Active operations',
           value: isFiniteReading(resources.activeOperations) ? String(resources.activeOperations) : 'Unavailable',
           tone: isFiniteReading(resources.activeOperations) ? 'default' : 'muted',
         },
@@ -105,9 +120,9 @@ export function SystemResourcesWidget() {
         <div className={styles.header}>
           <div className={styles.titleGroup}>
             <span className={styles.title}>Gateway Process Resources</span>
-            {snapshot && (
+            {stateLabel && (
               <span className={styles.collectionState} title="Resource collection state">
-                {state}
+                {stateLabel}
               </span>
             )}
           </div>

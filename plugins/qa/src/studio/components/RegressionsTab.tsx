@@ -74,9 +74,8 @@ export function RegressionsTab() {
           key={idx}
           title={
             <UISpace>
-              <UIIcon name="ExperimentOutlined" />
               <span>{reg.task}</span>
-              <UITag color="error">+{reg.delta} new failure{reg.delta > 1 ? 's' : ''}</UITag>
+              <UITag variant="error">+{reg.delta} new failure{reg.delta > 1 ? 's' : ''}</UITag>
             </UISpace>
           }
           style={{ marginBottom: token.marginMD }}

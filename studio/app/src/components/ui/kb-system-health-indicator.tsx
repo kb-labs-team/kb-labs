@@ -1,7 +1,6 @@
 import * as React from 'react';
-import { Dropdown, Badge, Divider } from 'antd';
 import { Activity, CheckCircle, AlertTriangle, XCircle, Database, Package } from 'lucide-react';
-import { UIButton, UISpinIndicator } from '@kb-labs/studio-ui-kit';
+import { formatRelativeTime, UIBadge, UIButton, UIDivider, UIDropdown, UISpinIndicator } from '@kb-labs/studio-ui-kit';
 
 export interface SystemHealthData {
   status: 'healthy' | 'degraded' | 'down' | 'unknown';
@@ -43,25 +42,12 @@ const STATUS_CONFIG = {
     badgeStatus: 'error' as const,
   },
   unknown: {
-    color: '#8c8c8c',
+    color: 'var(--text-tertiary)',
     icon: Activity,
     label: 'Unknown',
     badgeStatus: 'default' as const,
   },
 } as const;
-
-function formatTimeAgo(isoString: string | null | undefined): string {
-  if (!isoString) {return 'unknown';}
-
-  const now = Date.now();
-  const timestamp = new Date(isoString).getTime();
-  const diffMs = now - timestamp;
-
-  if (diffMs < 60_000) {return 'just now';}
-  if (diffMs < 3600_000) {return `${Math.floor(diffMs / 60_000)}min ago`;}
-  if (diffMs < 86400_000) {return `${Math.floor(diffMs / 3600_000)}h ago`;}
-  return `${Math.floor(diffMs / 86400_000)}d ago`;
-}
 
 export function KBSystemHealthIndicator({
   health,
@@ -109,7 +95,7 @@ export function KBSystemHealthIndicator({
           </div>
         )}
 
-        <Divider style={{ margin: '12px 0' }} />
+        <UIDivider style={{ margin: '12px 0' }} />
 
         {/* Plugins */}
         {(health.pluginsMounted !== undefined || health.pluginsFailed !== undefined) && (
@@ -144,7 +130,7 @@ export function KBSystemHealthIndicator({
                   })()}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                  Updated {formatTimeAgo(health.registryGeneratedAt)}
+                  Updated {formatRelativeTime(health.registryGeneratedAt)}
                 </div>
               </div>
             </div>
@@ -206,24 +192,24 @@ export function KBSystemHealthIndicator({
   );
 
   return (
-    <Dropdown
+    <UIDropdown
       dropdownRender={() => dropdownContent}
       placement="bottomRight"
       trigger={['click']}
     >
       <span style={{ display: 'inline-flex', alignItems: 'center' }}>
         {showBadge ? (
-          <Badge
+          <UIBadge
             dot
-            status={config.badgeStatus}
+            variant={config.badgeStatus}
             offset={[-2, 2]}
           >
             {buttonElement}
-          </Badge>
+          </UIBadge>
         ) : (
           buttonElement
         )}
       </span>
-    </Dropdown>
+    </UIDropdown>
   );
 }

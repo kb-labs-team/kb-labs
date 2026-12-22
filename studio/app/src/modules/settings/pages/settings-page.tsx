@@ -1,4 +1,6 @@
 import { useParams } from 'react-router-dom';
+import { useShellBack } from '@kb-labs/studio-hooks';
+import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import { AppearanceSettings } from '../components/appearance-settings';
 import { DataPrivacySettings } from '../components/data-privacy-settings';
 import { ExperimentalSettings } from '../components/experimental-settings';
@@ -13,6 +15,7 @@ const pages = {
 };
 
 export function SettingsPage() {
+  useShellBack({ hidden: true });
   const { tab } = useParams();
   const page = tab && Object.prototype.hasOwnProperty.call(pages, tab)
     ? pages[tab as keyof typeof pages]
@@ -20,12 +23,11 @@ export function SettingsPage() {
   const Content = page.content;
 
   return (
-    <section className={styles.page}>
-      <header className={styles.header}>
-        <h1>{page.title}</h1>
-        <p>{page.description}</p>
-      </header>
-      <Content />
-    </section>
+    <UIPage width="narrow">
+      <UIPageHeader title={page.title} description={page.description} />
+      <div className={styles.settingsBody}>
+        <Content />
+      </div>
+    </UIPage>
   );
 }

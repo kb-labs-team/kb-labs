@@ -7,7 +7,7 @@ export type UICompatibleSize = UISize | 'small' | 'middle' | 'default' | 'large'
 export type UIAntSize = 'small' | 'middle' | 'large';
 
 export function toAntSize(size: UICompatibleSize | undefined, fallback: UIAntSize = 'middle'): UIAntSize {
-  if (size === undefined) return fallback;
+  if (size === undefined) { return fallback; }
 
   switch (size) {
     case 'sm':

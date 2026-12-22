@@ -12,7 +12,7 @@
   padding: 0 8px;
   z-index: var(--z-sticky);
   font-size: 12px;
-  transition: background-color 150ms ease-in-out, border-color 150ms ease-in-out;
+  transition: background-color var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
 }
 
 .side {
@@ -29,7 +29,7 @@
   font-size: 12px;
   cursor: default;
   color: var(--text-secondary);
-  transition: background-color 150ms ease-in-out, color 150ms ease-in-out;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
   border-radius: 4px;
   user-select: none;
 }

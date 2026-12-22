@@ -1,34 +1,27 @@
 import {
   UICard,
   UIAlert,
-  UIBadge,
-  UITag,
   UITimeline,
-  UIRow,
-  UICol,
-  UIStatistic,
-  UIIcon,
+  UIStatusMark,
+  UISkeleton,
+  UIPage,
+  UIPageHeader,
 } from '@kb-labs/studio-ui-kit';
 import { useSystemEvents } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import type { RegistryEvent, HealthEvent } from '@kb-labs/studio-data-client';
-import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
+import { AnalyticsSummaryStrip } from '../components/analytics-summary-strip';
 
-/**
- * Format timestamp to time string
- */
 function formatTime(timestamp: string): string {
-  return new Date(timestamp).toLocaleTimeString();
+  const parsed = new Date(timestamp);
+  if (Number.isNaN(parsed.getTime())) return timestamp;
+  return parsed.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 /**
  * System Events Live Feed Page
  *
- * Shows real-time system events from /events/registry SSE stream:
- * - Registry updates (plugin registration, checksums)
- * - Health status changes
- * - Redis state transitions
- * - Plugin mount events
+ * Shows real-time system events from /events/registry SSE stream.
  */
 export function SystemEventsPage() {
   const sources = useDataSources();
@@ -37,217 +30,188 @@ export function SystemEventsPage() {
   const latestHealth = events.find((e) => e.type === 'health') as HealthEvent | undefined;
   const latestRegistry = events.find((e) => e.type === 'registry') as RegistryEvent | undefined;
 
+  const summaryMetrics = [
+    {
+      label: 'Status',
+      value: latestHealth ? (latestHealth.ready ? 'Ready' : 'Not ready') : '—',
+      valueColor: latestHealth ? (latestHealth.ready ? 'var(--success-text)' : 'var(--error-text)') : undefined,
+    },
+    {
+      label: 'Plugins mounted',
+      value: latestHealth?.pluginsMounted !== undefined
+        ? (latestHealth.pluginsFailed !== undefined
+          ? `${latestHealth.pluginsMounted}/${latestHealth.pluginsMounted + latestHealth.pluginsFailed}`
+          : latestHealth.pluginsMounted)
+        : '—',
+    },
+    {
+      label: 'Redis',
+      value: latestHealth
+        ? (latestHealth.redisEnabled ? (latestHealth.redisHealthy ? 'Healthy' : 'Unhealthy') : 'Disabled')
+        : '—',
+      valueColor: latestHealth?.redisEnabled
+        ? (latestHealth.redisHealthy ? 'var(--success-text)' : 'var(--error-text)')
+        : 'var(--text-tertiary)',
+    },
+    {
+      label: 'Registry',
+      value: latestRegistry
+        ? `${latestRegistry.stale ? 'Stale' : 'Fresh'} · ${String(latestRegistry.rev).substring(0, 8)}`
+        : '—',
+      valueColor: latestRegistry?.stale ? 'var(--warning-text)' : undefined,
+    },
+  ];
+
   return (
-    <UIPage width="full">
+    <UIPage>
       <UIPageHeader
         title="System Events"
-        description="Real-time system event stream - Auto-updates via Server-Sent Events"
+        description="Real-time health and registry event stream"
+        actions={
+          <UIStatusMark
+            tone={error ? 'error' : isConnected ? 'success' : 'default'}
+            label={error ? 'Disconnected' : isConnected ? 'Live' : 'Connecting…'}
+          />
+        }
       />
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 24 }}>
-        {/* Connection Status */}
-        {!isConnected && !error && (
-          <UIAlert
-            message="Connecting to event stream..."
-            variant="info"
-            showIcon
-            icon={<UIIcon name="SyncOutlined" spin />}
-          />
-        )}
-
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         {error && (
           <UIAlert
-            message="Connection failed"
-            description={error.message + ' - Check that the selected project runtime is available.'}
+            message="Event stream unavailable"
+            description={`${error.message} — Check that the selected project runtime is running.`}
             variant="error"
             showIcon
           />
         )}
 
-        {isConnected && (
-          <UIAlert
-            message="Connected to event stream"
-            variant="success"
-            showIcon
-            icon={<UIIcon name="CheckCircleOutlined" />}
-          />
-        )}
+        <AnalyticsSummaryStrip metrics={summaryMetrics} />
 
-        {/* Current System Status */}
-        <UIRow gutter={[16, 16]}>
-        <UICol xs={24} lg={12}>
-          <UICard
-            title="Latest Health Status"
-            extra={
-              latestHealth ? (
-                <UIBadge
-                  variant={latestHealth.ready ? 'success' : 'error'}
-                >
-                  {latestHealth.ready ? 'Ready' : 'Not Ready'}
-                </UIBadge>
-              ) : null
-            }
-          >
-            {latestHealth ? (
-              <UIRow gutter={16}>
-                <UICol span={8}>
-                  <UIStatistic
-                    title="Status"
-                    value={latestHealth.status}
-                    valueStyle={{ color: latestHealth.status === 'healthy' ? 'var(--success)' : 'var(--error)' }}
-                  />
-                </UICol>
-                <UICol span={8}>
-                  <UIStatistic
-                    title="Plugins Mounted"
-                    value={latestHealth.pluginsMounted ?? 0}
-                    suffix={latestHealth.pluginsMounted !== undefined && latestHealth.pluginsFailed !== undefined
-                      ? `/ ${latestHealth.pluginsMounted + latestHealth.pluginsFailed}`
-                      : ''}
-                  />
-                </UICol>
-                <UICol span={8}>
-                  <UIStatistic
-                    title="Redis"
-                    value={latestHealth.redisEnabled
-                      ? (latestHealth.redisHealthy ? 'Healthy' : 'Unhealthy')
-                      : 'Disabled'}
-                    valueStyle={{
-                      color: !latestHealth.redisEnabled
-                        ? 'var(--text-tertiary)'
-                        : (latestHealth.redisHealthy ? 'var(--success)' : 'var(--error)')
-                    }}
-                  />
-                </UICol>
-              </UIRow>
-            ) : (
-              <UIAlert message="No health data received yet" variant="info" showIcon />
-            )}
-          </UICard>
-        </UICol>
-
-        <UICol xs={24} lg={12}>
-          <UICard
-            title="Latest Registry"
-            extra={
-              latestRegistry ? (
-                <UITag color={latestRegistry.stale ? 'orange' : 'green'}>
-                  {latestRegistry.stale ? 'Stale' : 'Fresh'}
-                </UITag>
-              ) : null
-            }
-          >
-            {latestRegistry ? (
-              <UIRow gutter={16}>
-                <UICol span={12}>
-                  <UIStatistic
-                    title="Revision"
-                    value={String(latestRegistry.rev).substring(0, 8)}
-                    valueStyle={{ fontSize: 18 }}
-                  />
-                </UICol>
-                <UICol span={12}>
-                  <UIStatistic
-                    title="Generated"
-                    value={formatTime(latestRegistry.generatedAt)}
-                    valueStyle={{ fontSize: 18 }}
-                  />
-                </UICol>
-              </UIRow>
-            ) : (
-              <UIAlert message="No registry data received yet" variant="info" showIcon />
-            )}
-          </UICard>
-        </UICol>
-      </UIRow>
-
-      {/* Event Timeline */}
-      <UICard
-        title="Live Event Feed"
-        extra={
-          <UIBadge
-            count={events.length}
-            overflowCount={99}
-            style={{ backgroundColor: 'var(--info)' }}
-          />
-        }
-      >
-        {events.length > 0 ? (
-          <UITimeline
-            items={events.map((event, index) => {
-              if (event.type === 'health') {
-                const healthEvent = event as HealthEvent;
-                return {
-                  key: index,
-                  color: healthEvent.ready ? 'green' : 'red',
-                  dot: healthEvent.ready ? <UIIcon name="CheckCircleOutlined" /> : <UIIcon name="CloseCircleOutlined" />,
-                  children: (
-                    <div>
-                      <div style={{ marginBottom: 4 }}>
-                        <UITag color="blue">HEALTH</UITag>
-                        <UITag color={healthEvent.status === 'healthy' ? 'green' : 'red'}>
-                          {healthEvent.status}
-                        </UITag>
-                        {healthEvent.ready && <UITag variant="success">READY</UITag>}
-                        {!healthEvent.ready && healthEvent.reason && (
-                          <UITag variant="warning">{healthEvent.reason}</UITag>
-                        )}
-                        <span style={{ fontSize: 12, color: 'var(--text-tertiary)', marginLeft: 8 }}>
-                          {formatTime(healthEvent.ts)}
-                        </span>
+        <UICard
+          title="Live event feed"
+          extra={
+            <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
+              {events.length} {events.length === 1 ? 'event' : 'events'}
+            </span>
+          }
+        >
+          {events.length > 0 ? (
+            <UITimeline
+              items={events.map((event, index) => {
+                if (event.type === 'health') {
+                  const healthEvent = event as HealthEvent;
+                  const ok = healthEvent.ready && healthEvent.status === 'healthy';
+                  return {
+                    key: index,
+                    dot: (
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          width: 8,
+                          height: 8,
+                          borderRadius: '999px',
+                          background: ok ? 'var(--success)' : 'var(--error)',
+                        }}
+                      />
+                    ),
+                    children: (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)' }}>
+                            Health · {healthEvent.status}
+                          </span>
+                          {!healthEvent.ready && healthEvent.reason && (
+                            <span style={{ fontSize: 12, color: 'var(--warning-text)' }}>{healthEvent.reason}</span>
+                          )}
+                          <span
+                            style={{
+                              fontSize: 12,
+                              color: 'var(--text-tertiary)',
+                              fontVariantNumeric: 'tabular-nums',
+                              fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+                            }}
+                          >
+                            {formatTime(healthEvent.ts)}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                          {healthEvent.pluginsMounted !== undefined && healthEvent.pluginsFailed !== undefined
+                            ? `${healthEvent.pluginsMounted} mounted, ${healthEvent.pluginsFailed} failed`
+                            : 'Plugin status unavailable'}
+                          {healthEvent.redisEnabled
+                            ? ` · Redis ${healthEvent.redisHealthy ? 'healthy' : 'unhealthy'}`
+                            : ''}
+                        </div>
                       </div>
-                      <div style={{ fontSize: 13 }}>
-                        {healthEvent.pluginsMounted !== undefined && healthEvent.pluginsFailed !== undefined ? (
-                          <>Plugins: {healthEvent.pluginsMounted} mounted, {healthEvent.pluginsFailed} failed</>
-                        ) : (
-                          <>Plugins: status unavailable</>
-                        )}
-                        {healthEvent.redisEnabled && (
-                          <> | Redis: {healthEvent.redisHealthy ? 'healthy' : 'unhealthy'}</>
-                        )}
-                      </div>
-                    </div>
-                  ),
-                };
-              } else {
+                    ),
+                  };
+                }
+
                 const registryEvent = event as RegistryEvent;
                 return {
                   key: index,
-                  color: registryEvent.stale ? 'orange' : 'blue',
-                  dot: <UIIcon name="ApiOutlined" />,
+                  dot: (
+                    <span
+                      style={{
+                        display: 'inline-block',
+                        width: 8,
+                        height: 8,
+                        borderRadius: '999px',
+                        background: registryEvent.stale ? 'var(--warning)' : 'var(--text-tertiary)',
+                      }}
+                    />
+                  ),
                   children: (
-                    <div>
-                      <div style={{ marginBottom: 4 }}>
-                        <UITag color="purple">REGISTRY</UITag>
-                        <UITag>{String(registryEvent.rev).substring(0, 8)}</UITag>
-                        {registryEvent.stale && <UITag variant="warning">STALE</UITag>}
-                        {registryEvent.partial && <UITag variant="warning">PARTIAL</UITag>}
-                        <span style={{ fontSize: 12, color: 'var(--text-tertiary)', marginLeft: 8 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)' }}>
+                          Registry · {String(registryEvent.rev).substring(0, 8)}
+                        </span>
+                        {(registryEvent.stale || registryEvent.partial) && (
+                          <span style={{ fontSize: 12, color: 'var(--warning-text)' }}>
+                            {[registryEvent.stale ? 'stale' : '', registryEvent.partial ? 'partial' : ''].filter(Boolean).join(', ')}
+                          </span>
+                        )}
+                        <span
+                          style={{
+                            fontSize: 12,
+                            color: 'var(--text-tertiary)',
+                            fontVariantNumeric: 'tabular-nums',
+                            fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+                          }}
+                        >
                           {formatTime(registryEvent.generatedAt)}
                         </span>
                       </div>
                       {registryEvent.checksum && (
-                        <div style={{ fontSize: 13 }}>
-                          Checksum: {registryEvent.checksum.substring(0, 16)}...
-                          {registryEvent.previousChecksum && ' (changed)'}
+                        <div
+                          style={{
+                            fontSize: 12,
+                            color: 'var(--text-secondary)',
+                            fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+                          }}
+                        >
+                          {registryEvent.checksum.substring(0, 16)}
+                          {registryEvent.previousChecksum ? ' (updated)' : ''}
                         </div>
                       )}
                     </div>
                   ),
                 };
-              }
-            })}
-          />
-        ) : (
-          <UIAlert
-            message="No events received yet"
-            description="Waiting for system events..."
-            variant="info"
-            showIcon
-            icon={<UIIcon name="SyncOutlined" spin />}
-          />
-        )}
-      </UICard>
+              })}
+            />
+          ) : error ? (
+            <div style={{ padding: '16px 0', fontSize: 13, color: 'var(--text-tertiary)' }}>
+              No events received while disconnected.
+            </div>
+          ) : isConnected ? (
+            <div style={{ padding: '16px 0', fontSize: 13, color: 'var(--text-tertiary)' }}>
+              Listening for health and registry events…
+            </div>
+          ) : (
+            <UISkeleton active lines={4} />
+          )}
+        </UICard>
       </div>
     </UIPage>
   );

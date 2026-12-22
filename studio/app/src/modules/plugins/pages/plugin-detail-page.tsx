@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
   UISkeleton,
   UIButton,
@@ -21,12 +22,12 @@ import { MarketplaceBackLink, permissionLabels } from '../components/marketplace
 import { useProjectContext } from '@/providers/project-context-provider';
 import { useMarketplaceVisit } from '../model/marketplace-recent';
 import { PluginAIAssistantModal } from '../components/plugin-ai-assistant-modal';
-import { PluginStatusStrip } from '../components/plugin-detail/plugin-status-strip';
 import { OverviewTab } from '../components/plugin-detail/overview-tab';
 import { CapabilitiesTab } from '../components/plugin-detail/capabilities-tab';
 import { PermissionsView } from '../components/plugin-detail/permissions-view';
 import { ChangelogTab } from '../components/plugin-detail/changelog-tab';
 import { RawManifestDrawer } from '../components/plugin-detail/raw-manifest-drawer';
+import styles from '../components/marketplace-detail.module.css';
 
 export function PluginDetailPage() {
   const { pluginId: encodedPluginId, tab } = useParams();
@@ -50,14 +51,15 @@ export function PluginDetailPage() {
   const [readmeError, setReadmeError] = useState<string | null>(null);
   const [readmeLoaded, setReadmeLoaded] = useState(false);
 
-  // Changelog state
-  const [changelogContent, setChangelogContent] = useState<string | null>(null);
-  const [changelogLoading, setChangelogLoading] = useState(false);
-  const [changelogError, setChangelogError] = useState<string | null>(null);
-  const [changelogLoaded, setChangelogLoaded] = useState(false);
-  const [hasChangelog, setHasChangelog] = useState<boolean | null>(null);
-
   const pluginId = encodedPluginId ? decodeURIComponent(encodedPluginId) : '';
+  const activeTabKey = tab ?? 'overview';
+  const changelogQuery = useQuery({
+    queryKey: ['marketplace', 'changelog', pluginId],
+    queryFn: () => pluginsSource.getPluginChangelog(pluginId),
+    enabled: Boolean(plugin) && activeTabKey === 'changelog',
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
   const visitedPlugin = plugin?.pluginId === pluginId ? plugin : null;
   useMarketplaceVisit(visitedPlugin?.manifest.display?.name || visitedPlugin?.manifest.id,
     visitedPlugin ? 'plugin:' + visitedPlugin.pluginId : undefined,
@@ -82,28 +84,7 @@ export function PluginDetailPage() {
     loadPlugin();
   }, [loadPlugin]);
 
-  // Probe for changelog on mount — determines whether to show the tab
-  useEffect(() => {
-    if (!plugin || changelogLoaded || changelogLoading) return;
-    setChangelogLoading(true);
-    pluginsSource.getPluginChangelog(plugin.pluginId)
-      .then((content) => {
-        setChangelogContent(content);
-        setHasChangelog(content !== null);
-      })
-      .catch((err) => {
-        console.error('Failed to load changelog:', err);
-        setChangelogError(err instanceof Error ? err.message : 'Failed to load Changelog');
-        setHasChangelog(false);
-      })
-      .finally(() => {
-        setChangelogLoaded(true);
-        setChangelogLoading(false);
-      });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plugin?.pluginId]);
-
-  // Load README on mount alongside the changelog probe — Overview is the default tab
+  // Load README on mount — Overview is the default tab; Changelog is lazy-loaded on tab click
   useEffect(() => {
     if (!plugin || readmeLoaded || readmeLoading) return;
     setReadmeLoading(true);
@@ -170,6 +151,12 @@ export function PluginDetailPage() {
           readmeContent={readmeContent}
           readmeLoading={readmeLoading}
           readmeError={readmeError}
+          installed={installed}
+          onOpenRawManifest={() => setManifestDrawerOpen(true)}
+          onNavigateTab={(nextTab) => navigate({
+            pathname: `/marketplace/${encodeURIComponent(pluginId)}/${nextTab}`,
+            search,
+          })}
         />
       ),
     },
@@ -192,17 +179,18 @@ export function PluginDetailPage() {
       label: 'Permissions',
       children: <PermissionsView permissions={permissions} />,
     }] : []),
-    ...(hasChangelog ? [{
+    {
       key: 'changelog',
       label: 'Changelog',
       children: (
         <ChangelogTab
-          content={changelogContent}
-          loading={changelogLoading}
-          error={changelogError}
+          content={changelogQuery.data ?? null}
+          loading={changelogQuery.isLoading}
+          error={changelogQuery.error instanceof Error ? changelogQuery.error.message : null}
+          onRetry={() => { void changelogQuery.refetch(); }}
         />
       ),
-    }] : []),
+    },
   ];
 
   const handleAskAI = async (question: string) => {
@@ -213,32 +201,32 @@ export function PluginDetailPage() {
   };
 
   return (
-    <UIPage>
+    <UIPage className={styles.page}>
       <UIPageHeader
         title={display?.name || manifest.id}
         description={display?.description}
-        icon={<UIIcon name={display?.icon || 'AppstoreOutlined'} />}
-        breadcrumbs={[
-          { title: 'Home', href: '/' },
-          { title: 'Marketplace', href: '/marketplace' },
-          { title: display?.name || manifest.id },
-        ]}
         actions={
           <>
-            {inventoryError ? <UIButton onClick={() => { void refetch(); }}>Retry inventory</UIButton> : page ? <UIButton variant="primary" onClick={() => navigate(page.route)}>Open</UIButton> : (
-              <UIButton variant="primary" disabled={!canInstall || !projectId || installedPluginsLoading || installed}
-                onClick={() => setInstallRequest({ kind: 'plugin', identity: plugin.pluginId, name: displayName,
-                  version: manifest.version, permissions: permissionLabels(permissions), source: 'gateway' })}>
-                {installed ? `${displayName} Installed` : `Install ${displayName}`}
+            {inventoryError ? (
+              <UIButton onClick={() => { void refetch(); }}>Retry inventory</UIButton>
+            ) : page ? (
+              <UIButton variant="primary" onClick={() => navigate(page.route)}>Open</UIButton>
+            ) : !installed ? (
+              <UIButton
+                variant="primary"
+                disabled={!canInstall || !projectId || installedPluginsLoading}
+                onClick={() => setInstallRequest({
+                  kind: 'plugin',
+                  identity: plugin.pluginId,
+                  name: displayName,
+                  version: manifest.version,
+                  permissions: permissionLabels(permissions),
+                  source: 'gateway',
+                })}
+              >
+                {`Install ${displayName}`}
               </UIButton>
-            )}
-            <UIButton
-              icon={<UIIcon name="CodeOutlined" />}
-              onClick={() => setManifestDrawerOpen(true)}
-              variant="text"
-            >
-              View Raw JSON
-            </UIButton>
+            ) : null}
             <UIButton
               icon={<UIIcon name="QuestionCircleOutlined" />}
               onClick={() => setAiModalOpen(true)}
@@ -257,9 +245,7 @@ export function PluginDetailPage() {
             })}
           />
         }
-      >
-        <PluginStatusStrip plugin={plugin} />
-      </UIPageHeader>
+      />
       <MarketplaceBackLink />
       {installRequest && <MarketplaceInstallDialog request={installRequest} onClose={() => setInstallRequest(null)} />}
 

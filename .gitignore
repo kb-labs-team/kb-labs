@@ -66,6 +66,13 @@ _private/
 .next/
 
 # ───────────────
+# Native Tauri build artifacts
+# ───────────────
+studio/native/target/
+studio/native/src-tauri/target/
+studio/native/src-tauri/gen/
+
+# ───────────────
 # KB Labs runtime data
 # ───────────────
 .kb/dev-stand/

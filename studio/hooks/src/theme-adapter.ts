@@ -172,12 +172,14 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
     marginXS: 8,
     marginXXS: 4,
 
-    // ============ Motion ============
-    motionDurationFast: '0.12s',
-    motionDurationMid: '0.18s',
-    motionDurationSlow: '0.18s',
-    motionEaseInOut: 'cubic-bezier(0.645, 0.045, 0.355, 1)',
-    motionEaseOut: 'cubic-bezier(0.215, 0.61, 0.355, 1)',
+    // ============ Motion (Hybrid precision + soft spring) ============
+    motionDurationFast: '0.14s',
+    motionDurationMid: '0.2s',
+    motionDurationSlow: '0.28s',
+    motionEaseOut: 'cubic-bezier(0.16, 1, 0.3, 1)',
+    motionEaseOutCirc: 'cubic-bezier(0.16, 1, 0.3, 1)',
+    motionEaseOutBack: 'cubic-bezier(0.22, 1.12, 0.36, 1)',
+    motionEaseInOut: 'cubic-bezier(0.2, 0, 0, 1)',
 
     // ============ Link ============
     colorLink: 'var(--link, #0c66ff)',
@@ -260,14 +262,14 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       stickyScrollBarBorderRadius: 4,
     },
     Tag: {
-      borderRadiusSM: 4,
-      colorSuccessBorder: 'var(--border-primary)',
-      colorErrorBorder: 'var(--border-primary)',
-      colorWarningBorder: 'var(--border-primary)',
-      colorInfoBorder: 'var(--border-primary)',
+      borderRadiusSM: 5,
+      colorSuccessBorder: 'var(--status-success-border, var(--border-primary))',
+      colorErrorBorder: 'var(--status-error-border, var(--border-primary))',
+      colorWarningBorder: 'var(--status-warning-border, var(--border-primary))',
+      colorInfoBorder: 'var(--status-info-border, var(--border-primary))',
       defaultBg: 'var(--bg-tertiary)',
       defaultColor: 'var(--text-primary)',
-      colorBorder: 'var(--border-primary)',
+      colorBorder: 'var(--border-hairline-strong, var(--border-primary))',
       colorSuccess: 'var(--success-text)',
       colorError: 'var(--error-text)',
       colorWarning: 'var(--warning-text)',
@@ -285,29 +287,29 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorSuccess: 'var(--success)',
       colorError: 'var(--error)',
       colorWarning: 'var(--warning)',
-      colorInfo: 'var(--info)',
+      colorInfo: 'var(--text-secondary)',
 
       // ============ Text & background ============
       colorText: 'var(--text-primary)',
       colorTextHeading: 'var(--text-primary)',
       colorBgContainer: 'var(--bg-secondary)',
-      colorBorder: 'var(--border-primary)',
+      colorBorder: 'var(--border-hairline-strong, var(--border-primary))',
 
       // ============ Icons (IMPORTANT for close button visibility) ============
       colorIcon: 'var(--text-secondary)', // NEW: Icon color (close button)
       colorIconHover: 'var(--text-primary)', // NEW: Icon hover (close button hover)
 
       // ============ Status-specific backgrounds ============
-      colorSuccessBg: 'var(--bg-tertiary)', // NEW: Success alert background
-      colorErrorBg: 'var(--bg-tertiary)', // NEW: Error alert background
-      colorWarningBg: 'var(--bg-tertiary)', // NEW: Warning alert background
-      colorInfoBg: 'var(--bg-tertiary)', // NEW: Info alert background
+      colorSuccessBg: 'var(--status-success-bg, var(--bg-tertiary))',
+      colorErrorBg: 'var(--status-error-bg, var(--bg-tertiary))',
+      colorWarningBg: 'var(--status-warning-bg, var(--bg-tertiary))',
+      colorInfoBg: 'var(--status-info-bg, var(--bg-tertiary))',
 
       // ============ Status-specific borders ============
-      colorSuccessBorder: 'var(--success)', // NEW: Success alert border
-      colorErrorBorder: 'var(--error)', // NEW: Error alert border
-      colorWarningBorder: 'var(--warning)', // NEW: Warning alert border
-      colorInfoBorder: 'var(--info)', // NEW: Info alert border
+      colorSuccessBorder: 'var(--status-success-border, var(--border-primary))',
+      colorErrorBorder: 'var(--status-error-border, var(--border-primary))',
+      colorWarningBorder: 'var(--status-warning-border, var(--border-primary))',
+      colorInfoBorder: 'var(--status-info-border, var(--border-primary))',
     },
     Card: {
       headerFontSize: 15,
@@ -621,6 +623,7 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
     Checkbox: {
       colorPrimary: 'var(--link)',
       colorText: 'var(--text-primary)',
+      colorBorder: 'var(--border-control, var(--border-secondary))',
     },
     DatePicker: {
       // Base colors
@@ -758,6 +761,7 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
     Segmented: {
       colorText: 'var(--text-primary)',
       colorTextLabel: 'var(--text-secondary)',
+      trackBg: 'var(--bg-tertiary)',
       colorBgLayout: 'var(--bg-tertiary)',
       itemSelectedBg: 'var(--bg-secondary)',
       itemSelectedColor: 'var(--text-primary)',

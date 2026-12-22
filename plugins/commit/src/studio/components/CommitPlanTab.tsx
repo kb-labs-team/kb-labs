@@ -3,16 +3,14 @@
  */
 
 import { useState, useEffect, useRef } from 'react';
-import { theme } from 'antd';
 import {
-  useData, useMutateData, useNotification, useTheme, useElapsedTimer,
+  useData, useMutateData, useNotification, useTheme, useElapsedTimer, useAsyncAction,
   UICard, UIButton, UIEmptyState, UISpin, UISkeleton, UIAlert, UITag,
   UITooltip, UIIcon, UISpace, UICheckbox, UIInput, UIDropdown,
-  UIPopconfirm, UITypographyText, UIModalConfirm, UIModalError, UIFlex,
+  UIConfirmModal, UITypographyText, UIModalConfirm, UIModalError, UIFlex,
   UISkeletonText, UIShimmerText,
 } from '@kb-labs/sdk/studio';
 
-const { useToken } = theme;
 const Text = UITypographyText;
 
 interface CommitPlanTabProps {
@@ -58,7 +56,7 @@ const GENERATE_PHRASES = [
 ];
 
 export function CommitPlanTab({ scope }: CommitPlanTabProps) {
-  const { token } = useToken();
+  const { antdToken: token } = useTheme();
   const { semantic } = useTheme();
   const notify = useNotification();
 
@@ -68,6 +66,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
   const [editMsg, setEditMsg] = useState('');
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
   const [allowSecrets, setAllowSecrets] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [genStartedAt, setGenStartedAt] = useState<string | undefined>(undefined);
   const [phraseIdx, setPhraseIdx] = useState(0);
   const [llmAdapterMissing, setLlmAdapterMissing] = useState(false);
@@ -204,11 +203,24 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
     });
   };
 
+  const resetAction = useAsyncAction(
+    async () => {
+      await reset.mutateAsync({ scope });
+    },
+    {
+      successMessage: 'Plan reset',
+      errorMessage: (e) => `Reset failed: ${e instanceof Error ? e.message : 'Unknown error'}`,
+      onSuccess: () => {
+        setResetConfirmOpen(false);
+        refetchAll();
+        setSelected(new Set());
+        setExpanded(new Set());
+      },
+    },
+  );
+
   const handleReset = () => {
-    reset.mutate({ scope }, {
-      onSuccess: () => { refetchAll(); notify.success('Plan reset'); setSelected(new Set()); setExpanded(new Set()); },
-      onError: (e: Error) => notify.error(`Reset failed: ${e.message}`),
-    });
+    void resetAction.run();
   };
 
   const handleSaveEdit = (commitId: string) => {
@@ -249,8 +261,6 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
     idle: 'No plan', ready: 'Ready to apply', applied: 'Applied', pushed: 'Pushed',
   };
 
-  const dot = <span style={{ display: 'flex', alignItems: 'center', fontSize: 13, color: semantic.textTertiary }}>&middot;</span>;
-
   const isStale = hasPlan && !!statusData?.planStale;
   const pillColor = isStale ? semantic.warning : (statusDot[planStatus] ?? semantic.disabled);
   const pillLabel = isStale ? 'Outdated' : (statusLabel[planStatus] ?? statusLabel.idle);
@@ -261,6 +271,8 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
         padding: '3px 10px', borderRadius: 20, fontSize: 12, fontWeight: 600,
         background: `${pillColor}1F`,
         color: pillColor,
+        whiteSpace: 'nowrap',
+        flexShrink: 0,
       }}
     >
       <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'currentColor', flexShrink: 0 }} />
@@ -271,42 +283,43 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: token.marginSM }}>
       {/* Toolbar */}
-      <UICard size="small" styles={{ body: { padding: '8px 14px' } }}>
+      <UICard size="small" styles={{ body: { padding: '10px 14px' } }}>
         <UIFlex justify="between" align="center" wrap="wrap" gap={12}>
-          <UIFlex align="center" gap={10} style={{ minWidth: 0, flex: '1 1 auto' }}>
+          <UIFlex align="center" wrap="wrap" gap={10} style={{ minWidth: 0, flex: '1 1 220px' }}>
             {isStale ? (
               <UITooltip title={statusData?.planStaleReason ?? 'Plan no longer matches the current changes'}>
                 {pill}
               </UITooltip>
             ) : pill}
             {hasPlan && (
-              <>
-                {dot}
-                <Text type="secondary" style={{ fontSize: 13 }}>
-                  <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>{commits.length}</Text> commit{commits.length !== 1 ? 's' : ''}
-                </Text>
-              </>
+              <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
+                <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>{commits.length}</Text> commit{commits.length !== 1 ? 's' : ''}
+              </Text>
             )}
-            {dot}
-            <Text type="secondary" style={{ fontSize: 13 }}>
+            <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
               <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>{filesChanged}</Text> file{filesChanged !== 1 ? 's' : ''} changed
             </Text>
             {statusData?.branch && (
-              <>
-                {dot}
-                <UITooltip title={statusData.branch}>
-                  <span
-                    style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 4,
-                      fontSize: 12, fontFamily: 'monospace', color: semantic.textSecondary,
-                      maxWidth: 150, minWidth: 0,
-                    }}
-                  >
-                    <UIIcon name="BranchesOutlined" style={{ fontSize: 11, flexShrink: 0 }} />
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{statusData.branch}</span>
-                  </span>
-                </UITooltip>
-              </>
+              <UITooltip title={statusData.branch}>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '2px 8px',
+                    borderRadius: 6,
+                    background: 'var(--bg-tertiary)',
+                    fontSize: 12,
+                    fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+                    color: semantic.textSecondary,
+                    maxWidth: '100%',
+                    minWidth: 0,
+                  }}
+                >
+                  <UIIcon name="BranchesOutlined" style={{ fontSize: 11, flexShrink: 0 }} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{statusData.branch}</span>
+                </span>
+              </UITooltip>
             )}
           </UIFlex>
 
@@ -342,13 +355,26 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
                 <UIButton variant={isStale ? 'primary' : undefined} size="small" icon={<UIIcon name="ReloadOutlined" />} onClick={handleGenerate} loading={generate.isLoading} disabled={isAnyLoading}>
                   Regenerate
                 </UIButton>
-                <UIPopconfirm title="Reset commit plan?" description="This deletes the current plan." onConfirm={handleReset} okText="Reset" okType="danger">
-                  <span>
-                    <UIButton size="small" danger icon={<UIIcon name="DeleteOutlined" />} loading={reset.isLoading} disabled={isAnyLoading}>
-                      Reset
-                    </UIButton>
-                  </span>
-                </UIPopconfirm>
+                <UIButton
+                  size="small"
+                  danger
+                  icon={<UIIcon name="DeleteOutlined" />}
+                  loading={reset.isLoading || resetAction.isPending}
+                  disabled={isAnyLoading}
+                  onClick={() => setResetConfirmOpen(true)}
+                >
+                  Reset
+                </UIButton>
+                <UIConfirmModal
+                  open={resetConfirmOpen}
+                  danger
+                  title="Reset commit plan?"
+                  description="This deletes the current plan."
+                  confirmLabel="Reset"
+                  loading={reset.isLoading || resetAction.isPending}
+                  onConfirm={() => void resetAction.run()}
+                  onCancel={() => setResetConfirmOpen(false)}
+                />
               </>
             )}
           </UISpace>
@@ -402,7 +428,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
 
               <UIIcon
                 name="RightOutlined"
-                style={{ fontSize: 11, cursor: 'pointer', color: token.colorTextTertiary, transform: isExpanded ? 'rotate(90deg)' : undefined, transition: 'transform 0.2s' }}
+                style={{ fontSize: 11, cursor: 'pointer', color: token.colorTextTertiary, transform: isExpanded ? 'rotate(90deg)' : undefined, transition: 'transform var(--motion-normal) var(--ease-out)' }}
                 onClick={() => setExpanded(toggle(expanded, commit.id))}
               />
 
@@ -423,7 +449,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
                 )}
               </div>
 
-              {commit.breaking && <UITag color="red" style={{ margin: 0 }}>BREAKING</UITag>}
+              {commit.breaking && <UITag variant="error" style={{ margin: 0 }}>BREAKING</UITag>}
 
               <UITooltip title={`${commit.files?.length ?? 0} files`}>
                 <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{commit.files?.length ?? 0} files</Text>

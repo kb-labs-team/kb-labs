@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useShellBack } from '@kb-labs/studio-hooks';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -15,7 +16,6 @@ import {
   UIProgress,
   UIModal, UIInputTextArea,
   UIMessage,
-  UISpin,
   UIDivider,
   UIRow,
   UICol,
@@ -157,6 +157,8 @@ export function IncidentDetailPage() {
     navigate('/observability/incidents');
   };
 
+  useShellBack({ onBack: handleGoBack, label: 'Back to Incidents' });
+
   if (incidentLoading) {
     return (
       <UIPage>
@@ -186,7 +188,6 @@ export function IncidentDetailPage() {
         title={incident.title}
         description={`Incident ID: ${incident.id}`}
         actions={[
-          <UIButton key="back" icon={<UIIcon name="ArrowLeftOutlined" />} onClick={handleGoBack} />,
           !incident.resolvedAt && (
             <UIButton
               key="resolve"
@@ -222,7 +223,7 @@ export function IncidentDetailPage() {
           </UIDescriptionsItem>
           <UIDescriptionsItem label="Time">
             {formatTime(incident.timestamp)}
-            <span style={{ marginLeft: 8, color: '#888' }}>
+            <span style={{ marginLeft: 8, color: 'var(--text-tertiary)' }}>
               ({dayjs(incident.timestamp).fromNow()})
             </span>
           </UIDescriptionsItem>
@@ -240,7 +241,7 @@ export function IncidentDetailPage() {
           {incident.resolvedAt && (
             <UIDescriptionsItem label="Resolved At">
               {formatTime(incident.resolvedAt)}
-              <span style={{ marginLeft: 8, color: '#888' }}>
+              <span style={{ marginLeft: 8, color: 'var(--text-tertiary)' }}>
                 (Duration: {Math.floor((incident.resolvedAt - incident.timestamp) / 60000)}m)
               </span>
             </UIDescriptionsItem>
@@ -276,7 +277,7 @@ export function IncidentDetailPage() {
                 dataIndex: 'method',
                 key: 'method',
                 width: 80,
-                render: (method: string) => <UITag color="blue">{method}</UITag>,
+                render: (method: string) => <UITag variant="info">{method}</UITag>,
               },
               {
                 title: 'Endpoint',
@@ -292,7 +293,7 @@ export function IncidentDetailPage() {
                 sorter: (a: any, b: any) => b.durationMs - a.durationMs,
                 render: (ms: number) => (
                   <span style={{ color: ms > 1000 ? 'var(--error-text)' : ms > 500 ? 'var(--warning-text)' : undefined }}>
-                    {ms.toLocaleString()}ms
+                    {ms.toLocaleString()} ms
                   </span>
                 ),
               },
@@ -319,11 +320,30 @@ export function IncidentDetailPage() {
 
       {/* Related Data - Metrics Comparison */}
       {incident.relatedData?.metrics && (
-        <UICard title={<><UIIcon name="LineChartOutlined" /> Metrics Comparison</>} style={{ marginBottom: 16 }}>
-          <UIRow gutter={16}>
+        <UICard title="Metrics Comparison" style={{ marginBottom: 16 }}>
+          <UIRow gutter={[16, 16]}>
             {incident.relatedData.metrics.before && (
-              <UICol span={12}>
-                <UICard type="inner" title="Before Incident">
+              <UICol xs={24} md={12}>
+                <div
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: 8,
+                    background: 'var(--bg-tertiary)',
+                    border: '1px solid var(--border-hairline, var(--border-primary))',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 500,
+                      letterSpacing: '0.05em',
+                      textTransform: 'uppercase',
+                      color: 'var(--text-tertiary)',
+                      marginBottom: 10,
+                    }}
+                  >
+                    Before Incident
+                  </div>
                   {Object.entries(incident.relatedData.metrics.before).map(([key, value]) => (
                     <UIStatistic
                       key={key}
@@ -332,12 +352,31 @@ export function IncidentDetailPage() {
                       style={{ marginBottom: 8 }}
                     />
                   ))}
-                </UICard>
+                </div>
               </UICol>
             )}
             {incident.relatedData.metrics.during && (
-              <UICol span={12}>
-                <UICard type="inner" title="During Incident">
+              <UICol xs={24} md={12}>
+                <div
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: 8,
+                    background: 'var(--bg-tertiary)',
+                    border: '1px solid var(--border-hairline, var(--border-primary))',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 500,
+                      letterSpacing: '0.05em',
+                      textTransform: 'uppercase',
+                      color: 'var(--text-tertiary)',
+                      marginBottom: 10,
+                    }}
+                  >
+                    During Incident
+                  </div>
                   {Object.entries(incident.relatedData.metrics.during).map(([key, value]) => (
                     <UIStatistic
                       key={key}
@@ -354,7 +393,7 @@ export function IncidentDetailPage() {
                       style={{ marginBottom: 8 }}
                     />
                   ))}
-                </UICard>
+                </div>
               </UICol>
             )}
           </UIRow>
@@ -410,7 +449,7 @@ export function IncidentDetailPage() {
                 ellipsis: true,
                 render: (sample: string) => (
                   <UITooltip title={sample}>
-                    <span style={{ color: '#666' }}>{sample}</span>
+                    <span style={{ color: 'var(--text-secondary)' }}>{sample}</span>
                   </UITooltip>
                 ),
               },
@@ -441,15 +480,13 @@ export function IncidentDetailPage() {
 
       {/* AI Analysis */}
       {analysisLoading && (
-        <UICard title={<><UIIcon name="ThunderboltOutlined" /> AI Analysis</>} style={{ marginBottom: 16 }}>
-          <div style={{ textAlign: 'center', padding: '40px 0' }}>
-            <UISpin size="large" tip="Analyzing incident with AI..." />
-          </div>
+        <UICard title="AI Analysis" style={{ marginBottom: 16 }}>
+          <UISkeleton active lines={4} />
         </UICard>
       )}
 
       {analysisError && (
-        <UICard title={<><UIIcon name="ThunderboltOutlined" /> AI Analysis</>} style={{ marginBottom: 16 }}>
+        <UICard title="AI Analysis" style={{ marginBottom: 16 }}>
           <UIAlert
             message="Analysis Failed"
             description={(analysisError as Error).message}
@@ -461,7 +498,7 @@ export function IncidentDetailPage() {
 
       {analysis && !analysisLoading && (
         <UICard
-          title={<><UIIcon name="ThunderboltOutlined" /> AI Analysis</>}
+          title="AI Analysis"
           style={{ marginBottom: 16 }}
           extra={
             analysisData?.data.cached && (
@@ -485,7 +522,15 @@ export function IncidentDetailPage() {
               <UIDivider orientation="left">Root Causes</UIDivider>
               <UISpace direction="vertical" style={{ width: '100%', marginBottom: 16 }}>
                 {analysis.rootCauses.map((cause: RootCauseItem, idx: number) => (
-                  <UICard key={idx} type="inner" size="small">
+                  <div
+                    key={idx}
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: 8,
+                      background: 'var(--bg-tertiary)',
+                      border: '1px solid var(--border-hairline, var(--border-primary))',
+                    }}
+                  >
                     <UISpace direction="vertical" style={{ width: '100%' }}>
                       <div>
                         <strong>{cause.factor}</strong>
@@ -504,7 +549,7 @@ export function IncidentDetailPage() {
                       </div>
                       <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{cause.evidence}</div>
                     </UISpace>
-                  </UICard>
+                  </div>
                 ))}
               </UISpace>
             </>

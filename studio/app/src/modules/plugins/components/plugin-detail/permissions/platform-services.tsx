@@ -1,242 +1,154 @@
-import { UISpace, UICard, UIText, UITag, UIIcon, useUITheme } from '@kb-labs/studio-ui-kit';
+import { UICard } from '@kb-labs/studio-ui-kit';
+import clsx from 'clsx';
+import styles from './permissions.module.css';
+
+interface PlatformServicePermissionObject {
+  models?: string[];
+  collections?: string[];
+  namespaces?: string[];
+  paths?: string[];
+  publish?: string[];
+  subscribe?: string[];
+}
+
+interface PlatformServicesPermissions {
+  llm?: boolean | PlatformServicePermissionObject;
+  vectorStore?: boolean | PlatformServicePermissionObject;
+  cache?: boolean | PlatformServicePermissionObject;
+  storage?: boolean | PlatformServicePermissionObject;
+  analytics?: boolean | PlatformServicePermissionObject;
+  embeddings?: boolean | PlatformServicePermissionObject;
+  events?: boolean | PlatformServicePermissionObject;
+}
 
 interface PlatformServicesProps {
-  permissions: any;
+  permissions: PlatformServicesPermissions;
+}
+
+interface ServiceRow {
+  key: string;
+  label: string;
+  enabled: boolean;
+  scopes: Array<{ label: string; values: string[] }>;
 }
 
 export function PlatformServices({ permissions }: PlatformServicesProps) {
-  const { token } = useUITheme();
+  const rows: ServiceRow[] = [];
+
+  if (permissions.llm !== undefined) {
+    const obj = typeof permissions.llm === 'object' ? permissions.llm : undefined;
+    rows.push({
+      key: 'llm',
+      label: 'LLM Service',
+      enabled: Boolean(permissions.llm),
+      scopes: obj?.models?.length ? [{ label: 'Models', values: obj.models }] : [],
+    });
+  }
+
+  if (permissions.vectorStore !== undefined) {
+    const obj = typeof permissions.vectorStore === 'object' ? permissions.vectorStore : undefined;
+    rows.push({
+      key: 'vectorStore',
+      label: 'Vector Store',
+      enabled: Boolean(permissions.vectorStore),
+      scopes: obj?.collections?.length ? [{ label: 'Collections', values: obj.collections }] : [],
+    });
+  }
+
+  if (permissions.cache !== undefined) {
+    const obj = typeof permissions.cache === 'object' ? permissions.cache : undefined;
+    rows.push({
+      key: 'cache',
+      label: 'Cache',
+      enabled: Boolean(permissions.cache),
+      scopes: obj?.namespaces?.length ? [{ label: 'Namespaces', values: obj.namespaces }] : [],
+    });
+  }
+
+  if (permissions.storage !== undefined) {
+    const obj = typeof permissions.storage === 'object' ? permissions.storage : undefined;
+    rows.push({
+      key: 'storage',
+      label: 'Storage',
+      enabled: Boolean(permissions.storage),
+      scopes: obj?.paths?.length ? [{ label: 'Paths', values: obj.paths }] : [],
+    });
+  }
+
+  if (permissions.analytics !== undefined) {
+    rows.push({
+      key: 'analytics',
+      label: 'Analytics',
+      enabled: Boolean(permissions.analytics),
+      scopes: [],
+    });
+  }
+
+  if (permissions.embeddings !== undefined) {
+    rows.push({
+      key: 'embeddings',
+      label: 'Embeddings',
+      enabled: Boolean(permissions.embeddings),
+      scopes: [],
+    });
+  }
+
+  if (permissions.events !== undefined) {
+    const obj = typeof permissions.events === 'object' ? permissions.events : undefined;
+    const scopes: Array<{ label: string; values: string[] }> = [];
+    if (obj?.publish?.length) {
+      scopes.push({ label: 'Publish', values: obj.publish });
+    }
+    if (obj?.subscribe?.length) {
+      scopes.push({ label: 'Subscribe', values: obj.subscribe });
+    }
+    rows.push({
+      key: 'events',
+      label: 'Event Bus',
+      enabled: Boolean(permissions.events),
+      scopes,
+    });
+  }
+
+  if (rows.length === 0) {
+    return null;
+  }
 
   return (
     <UICard
-      title={
-        <UISpace>
-          <UIIcon name="DatabaseOutlined" />
-          <span>Platform Services</span>
-        </UISpace>
-      }
+      title="Platform Services"
+      subtitle="Access to KB Labs platform services such as LLM, vector store, cache, and analytics."
     >
-      <UIText color="secondary" style={{ marginBottom: 16, display: 'block' }}>
-        Access to KB Labs platform services like LLM, vector store, cache, and analytics.
-      </UIText>
-      <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
-            gap: 12,
-          }}
-        >
-          {/* LLM Service */}
-          {permissions.llm !== undefined && (
-            <UICard size="small">
-              <UISpace direction="vertical" size="small">
-                <UISpace>
-                  {permissions.llm ? (
-                    <UIIcon name="CheckCircleOutlined" style={{ color: token.colorSuccess }} />
-                  ) : (
-                    <UIIcon name="WarningOutlined" style={{ color: token.colorTextDisabled }} />
-                  )}
-                  <UIText weight="semibold">LLM Service</UIText>
-                </UISpace>
-                {typeof permissions.llm === 'object' && permissions.llm.models && (
-                  <div>
-                    <UIText color="secondary" style={{ fontSize: token.fontSizeSM }}>
-                      Models:
-                    </UIText>
-                    <div style={{ marginTop: 4 }}>
-                      <UISpace wrap size="small">
-                        {permissions.llm.models.map((model: string, idx: number) => (
-                          <UITag key={idx} color="blue" style={{ fontSize: 11 }}>
-                            {model}
-                          </UITag>
-                        ))}
-                      </UISpace>
+      <div className={styles.serviceList}>
+        {rows.map((row) => (
+          <div key={row.key} className={styles.serviceRow}>
+            <div className={styles.serviceMeta}>
+              <span
+                className={clsx(styles.serviceDot, row.enabled && styles.serviceDotEnabled)}
+                aria-hidden="true"
+              />
+              <span className={styles.serviceName}>{row.label}</span>
+              <span className={styles.serviceState}>{row.enabled ? 'Enabled' : 'Disabled'}</span>
+            </div>
+            {row.scopes.length > 0 && (
+              <div className={styles.serviceScopes}>
+                {row.scopes.map((scope) => (
+                  <div key={scope.label} className={styles.scopeGroup}>
+                    <span className={styles.scopeLabel}>{scope.label}</span>
+                    <div className={styles.codeList}>
+                      {scope.values.map((val, idx) => (
+                        <code key={idx} className={styles.codeChip}>
+                          {val}
+                        </code>
+                      ))}
                     </div>
                   </div>
-                )}
-              </UISpace>
-            </UICard>
-          )}
-
-          {/* Vector Store */}
-          {permissions.vectorStore !== undefined && (
-            <UICard size="small">
-              <UISpace direction="vertical" size="small">
-                <UISpace>
-                  {permissions.vectorStore ? (
-                    <UIIcon name="CheckCircleOutlined" style={{ color: token.colorSuccess }} />
-                  ) : (
-                    <UIIcon name="WarningOutlined" style={{ color: token.colorTextDisabled }} />
-                  )}
-                  <UIText weight="semibold">Vector Store</UIText>
-                </UISpace>
-                {typeof permissions.vectorStore === 'object' &&
-                  permissions.vectorStore.collections && (
-                    <div>
-                      <UIText color="secondary" style={{ fontSize: token.fontSizeSM }}>
-                        Collections:
-                      </UIText>
-                      <div style={{ marginTop: 4 }}>
-                        <UISpace wrap size="small">
-                          {permissions.vectorStore.collections.map((col: string, idx: number) => (
-                            <UITag key={idx} color="purple" style={{ fontSize: 11 }}>
-                              {col}
-                            </UITag>
-                          ))}
-                        </UISpace>
-                      </div>
-                    </div>
-                  )}
-              </UISpace>
-            </UICard>
-          )}
-
-          {/* Cache */}
-          {permissions.cache !== undefined && (
-            <UICard size="small">
-              <UISpace direction="vertical" size="small">
-                <UISpace>
-                  {permissions.cache ? (
-                    <UIIcon name="CheckCircleOutlined" style={{ color: token.colorSuccess }} />
-                  ) : (
-                    <UIIcon name="WarningOutlined" style={{ color: token.colorTextDisabled }} />
-                  )}
-                  <UIText weight="semibold">Cache</UIText>
-                </UISpace>
-                {typeof permissions.cache === 'object' && permissions.cache.namespaces && (
-                  <div>
-                    <UIText color="secondary" style={{ fontSize: token.fontSizeSM }}>
-                      Namespaces:
-                    </UIText>
-                    <div style={{ marginTop: 4 }}>
-                      <UISpace wrap size="small">
-                        {permissions.cache.namespaces.map((ns: string, idx: number) => (
-                          <UITag key={idx} color="cyan" style={{ fontSize: 11 }}>
-                            {ns}
-                          </UITag>
-                        ))}
-                      </UISpace>
-                    </div>
-                  </div>
-                )}
-              </UISpace>
-            </UICard>
-          )}
-
-          {/* Storage */}
-          {permissions.storage !== undefined && (
-            <UICard size="small">
-              <UISpace direction="vertical" size="small">
-                <UISpace>
-                  {permissions.storage ? (
-                    <UIIcon name="CheckCircleOutlined" style={{ color: token.colorSuccess }} />
-                  ) : (
-                    <UIIcon name="WarningOutlined" style={{ color: token.colorTextDisabled }} />
-                  )}
-                  <UIText weight="semibold">Storage</UIText>
-                </UISpace>
-                {typeof permissions.storage === 'object' && permissions.storage.paths && (
-                  <div>
-                    <UIText color="secondary" style={{ fontSize: token.fontSizeSM }}>
-                      Paths:
-                    </UIText>
-                    <div style={{ marginTop: 4 }}>
-                      <UISpace wrap size="small">
-                        {permissions.storage.paths.map((path: string, idx: number) => (
-                          <UITag key={idx} variant="warning" style={{ fontSize: 11 }}>
-                            {path}
-                          </UITag>
-                        ))}
-                      </UISpace>
-                    </div>
-                  </div>
-                )}
-              </UISpace>
-            </UICard>
-          )}
-
-          {/* Analytics */}
-          {permissions.analytics !== undefined && (
-            <UICard size="small">
-              <UISpace>
-                {permissions.analytics ? (
-                  <UIIcon name="CheckCircleOutlined" style={{ color: token.colorSuccess }} />
-                ) : (
-                  <UIIcon name="WarningOutlined" style={{ color: token.colorTextDisabled }} />
-                )}
-                <UIText weight="semibold">Analytics</UIText>
-              </UISpace>
-            </UICard>
-          )}
-
-          {/* Embeddings */}
-          {permissions.embeddings !== undefined && (
-            <UICard size="small">
-              <UISpace>
-                {permissions.embeddings ? (
-                  <UIIcon name="CheckCircleOutlined" style={{ color: token.colorSuccess }} />
-                ) : (
-                  <UIIcon name="WarningOutlined" style={{ color: token.colorTextDisabled }} />
-                )}
-                <UIText weight="semibold">Embeddings</UIText>
-              </UISpace>
-            </UICard>
-          )}
-
-          {/* Events */}
-          {permissions.events !== undefined && (
-            <UICard size="small">
-              <UISpace direction="vertical" size="small">
-                <UISpace>
-                  {permissions.events ? (
-                    <UIIcon name="CheckCircleOutlined" style={{ color: token.colorSuccess }} />
-                  ) : (
-                    <UIIcon name="WarningOutlined" style={{ color: token.colorTextDisabled }} />
-                  )}
-                  <UIText weight="semibold">Event Bus</UIText>
-                </UISpace>
-                {typeof permissions.events === 'object' && (
-                  <div>
-                    {permissions.events.publish && permissions.events.publish.length > 0 && (
-                      <div style={{ marginBottom: 8 }}>
-                        <UIText color="secondary" style={{ fontSize: token.fontSizeSM }}>
-                          Publish:
-                        </UIText>
-                        <div style={{ marginTop: 4 }}>
-                          <UISpace wrap size="small">
-                            {permissions.events.publish.map((evt: string, idx: number) => (
-                              <UITag key={idx} variant="success" style={{ fontSize: 11 }}>
-                                {evt}
-                              </UITag>
-                            ))}
-                          </UISpace>
-                        </div>
-                      </div>
-                    )}
-                    {permissions.events.subscribe && permissions.events.subscribe.length > 0 && (
-                      <div>
-                        <UIText color="secondary" style={{ fontSize: token.fontSizeSM }}>
-                          Subscribe:
-                        </UIText>
-                        <div style={{ marginTop: 4 }}>
-                          <UISpace wrap size="small">
-                            {permissions.events.subscribe.map((evt: string, idx: number) => (
-                              <UITag key={idx} color="blue" style={{ fontSize: 11 }}>
-                                {evt}
-                              </UITag>
-                            ))}
-                          </UISpace>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </UISpace>
-            </UICard>
-          )}
-        </div>
-      </UISpace>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
     </UICard>
   );
 }

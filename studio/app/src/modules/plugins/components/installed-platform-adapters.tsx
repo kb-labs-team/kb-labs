@@ -1,7 +1,6 @@
-import { UIEmptyState, UISpin, UITable, UITag, type UITableColumn } from '@kb-labs/studio-ui-kit';
+import { UIEmptyState, UIErrorState, UISkeleton, UITable, UITag, UIText, type UITableColumn } from '@kb-labs/studio-ui-kit';
 import { usePlatformAdapters, type MarketplaceInstalledPackage } from '@kb-labs/studio-data-client';
 import { useDataSources } from '@/providers/data-sources-provider';
-import { EmptyState } from '@/components/empty-state';
 
 export function InstalledPlatformAdapters() {
   const { marketplaceInventory } = useDataSources();
@@ -25,22 +24,39 @@ export function InstalledPlatformAdapters() {
   return (
     <section aria-labelledby="installed-adapters-heading" style={{ marginTop: 32 }}>
       <div style={{ marginBottom: 16 }}>
-        <h2 id="installed-adapters-heading" style={{ margin: 0, fontSize: 20 }}>Adapters</h2>
-        <p style={{ margin: '4px 0 0', opacity: 0.7 }}>Installed at platform scope.</p>
+        <UIText as="h2" id="installed-adapters-heading" variant="section-title">Adapters</UIText>
+        <UIText as="p" variant="body-sm" color="secondary" style={{ margin: '2px 0 0' }}>Installed at platform scope.</UIText>
       </div>
       {isLoading ? (
-        <UISpin />
+        <UISkeleton active lines={3} />
       ) : isError ? (
-        <EmptyState
-          kind="unavailable"
+        <UIErrorState
+          layout="panel"
           title="Adapters unavailable"
           description="Installed platform adapters could not be loaded. Try again when the Gateway is available."
-          action={{ label: 'Retry', onClick: () => { void refetch(); } }}
+          onRetry={() => { void refetch(); }}
+          showRetry
+          retryText="Retry"
         />
       ) : !adapters || adapters.length === 0 ? (
         <UIEmptyState title="No adapters installed" description="Platform adapters installed from the marketplace will appear here." />
       ) : (
-        <UITable<MarketplaceInstalledPackage> columns={columns} dataSource={adapters} rowKey="id" pagination={false} />
+        <UITable<MarketplaceInstalledPackage>
+          columns={columns}
+          dataSource={adapters}
+          rowKey="id"
+          pagination={false}
+          scroll={{ x: 'max-content' }}
+          mobileCardRender={(adapter) => (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 500, color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>{adapter.id}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{adapter.version}</div>
+              </div>
+              <UITag>{adapter.source}</UITag>
+            </div>
+          )}
+        />
       )}
     </section>
   );

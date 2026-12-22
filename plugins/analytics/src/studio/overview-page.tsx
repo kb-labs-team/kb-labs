@@ -13,8 +13,11 @@ export default function OverviewPage() {
   const types = [...new Set([...current.keys(), ...previous.keys()])].sort()
     .map(type => ({ type, count: current.get(type) ?? 0, previous: previous.get(type) ?? 0 }));
   return (
-    <UIPage width="full">
-      <UIPageHeader title="Analytics Overview" />
+    <UIPage>
+      <UIPageHeader
+        title="Analytics Overview"
+        description="Product events, model usage, and 7-day trends"
+      />
       {isLoading ? <UISkeleton active lines={5} /> : error || !data ? (
         <UIAlert variant="error" message={error && !error.message.includes('KB_') ? 'Analytics source unavailable' : error?.message ?? 'Analytics data unavailable'}
           description={error && !error.message.includes('KB_') ? <>
@@ -41,22 +44,37 @@ export default function OverviewPage() {
             <UICard title={title} subtitle="Last 7 days · UTC"
               extra={<UIButton variant="link" onClick={() => navigate(path)}>View usage</UIButton>}>
               {usage.calls === 0 ? <UIText color="secondary">No model usage recorded</UIText> :
-                <UIRow gutter={[16, 8]}>
-                  <UICol span={8}><UIStatistic title="Requests" value={usage.calls} /></UICol>
-                  <UICol span={8}><UIStatistic title="Tokens" value={usage.tokens} /></UICol>
-                  <UICol span={8}><UIStatistic title="Estimated spend" value={usd(usage.usd)} /></UICol>
+                <UIRow gutter={[12, 12]}>
+                  <UICol xs={12} sm={8}><UIStatistic title="Requests" value={usage.calls} /></UICol>
+                  <UICol xs={12} sm={8}><UIStatistic title="Tokens" value={usage.tokens} /></UICol>
+                  <UICol xs={24} sm={8}><UIStatistic title="Estimated spend" value={usd(usage.usd)} /></UICol>
                 </UIRow>}
             </UICard>
           </UICol>)}
         </UIRow>
         {data.eventTrends && <UICard title="Event type trends" subtitle="Last 7 days compared with the previous 7 days · UTC">
-          <UITable<(typeof types)[number]> ariaLabel="Event type trends" dataSource={types} rowKey="type" pagination={false}
+          <UITable<(typeof types)[number]>
+            ariaLabel="Event type trends"
+            dataSource={types}
+            rowKey="type"
+            pagination={false}
+            mobileCardRender={(row) => (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ fontWeight: 600, fontSize: 13.5, overflowWrap: 'anywhere' }}>{row.type}</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                  <span>Current: <strong style={{ color: 'var(--text-primary)' }}>{row.count.toLocaleString()}</strong></span>
+                  <span>Previous: {row.previous.toLocaleString()}</span>
+                  <span>Change: {row.previous === 0 ? 'New' : (row.count - row.previous).toLocaleString()}</span>
+                </div>
+              </div>
+            )}
             columns={[
               { key: 'type', title: 'Event type', dataIndex: 'type' },
               { key: 'count', title: 'Current', dataIndex: 'count', align: 'right' },
               { key: 'previous', title: 'Previous', dataIndex: 'previous', align: 'right' },
               { key: 'change', title: 'Change', render: (_, row) => row.previous === 0 ? 'New' : row.count - row.previous },
-            ]} />
+            ]}
+          />
         </UICard>}
       </UIStack>}
     </UIPage>

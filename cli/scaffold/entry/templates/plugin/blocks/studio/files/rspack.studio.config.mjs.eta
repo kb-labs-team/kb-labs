@@ -1,0 +1,8 @@
+import { createStudioRemoteConfig } from '@kb-labs/sdk/studio-build';
+
+export default await createStudioRemoteConfig({
+  name: '<%= it.name.replace(/[^a-zA-Z0-9]/g, '') %>Plugin',
+  exposes: {
+    './OverviewPage': './src/studio/pages/OverviewPage.tsx',
+  },
+});

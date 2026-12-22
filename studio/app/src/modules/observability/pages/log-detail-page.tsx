@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useShellBack } from '@kb-labs/studio-hooks';
 import { ArrowLeft } from 'lucide-react';
 import {
   UIButton,
@@ -66,6 +67,7 @@ const CORRELATION_DEFS: Array<{ param: string; label: string; read: (l: LogRecor
 ];
 
 export function LogDetailPage() {
+  useShellBack({ to: '/observability/logs', label: 'Back to Logs' });
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const sources = useDataSources();
@@ -113,7 +115,7 @@ export function LogDetailPage() {
 
   if (loading) {
     return (
-      <UIPage style={{ maxWidth: 1120 }}>
+      <UIPage>
         <div className={styles.pageStack}>
           <div className={styles.topBar}>
             <Link to="/observability/logs" className={styles.backLink}>
@@ -131,7 +133,7 @@ export function LogDetailPage() {
 
   if (error || !log) {
     return (
-      <UIPage style={{ maxWidth: 1120 }}>
+      <UIPage>
         <div className={styles.pageStack}>
           <div className={styles.topBar}>
             <Link to="/observability/logs" className={styles.backLink}>
@@ -144,7 +146,8 @@ export function LogDetailPage() {
             title={error ? 'Could not load log' : 'Log not found'}
             description={error ? error.message : `No stored log entry matches ID "${id ?? ''}".`}
             onRetry={() => navigate('/observability/logs')}
-            retryLabel="Back to Logs"
+            showRetry
+            retryText="Back to Logs"
           />
         </div>
       </UIPage>
@@ -214,16 +217,11 @@ export function LogDetailPage() {
   );
 
   return (
-    <UIPage style={{ maxWidth: 1120 }}>
+    <UIPage>
       <div className={styles.pageStack}>
         {/* Compact navigation bar */}
         <header className={styles.topBar}>
           <div className={styles.topLeft}>
-            <Link to="/observability/logs" className={styles.backLink}>
-              <ArrowLeft size={14} />
-              <span>Logs</span>
-            </Link>
-            <span className={styles.topSlash}>/</span>
             <span className={styles.logId}>{log.id ?? id}</span>
           </div>
           <div className={styles.topActions}>

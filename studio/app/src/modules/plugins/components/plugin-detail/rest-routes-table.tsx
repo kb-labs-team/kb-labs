@@ -1,4 +1,4 @@
-import { UITable, UIAlert, UICard, UIText, UITag, UITitle, useUITheme, type UITableColumn } from '@kb-labs/studio-ui-kit';
+import { UITable, UICard, UIText, UITag, UITitle, useUITheme, type UITableColumn, type UITagVariant } from '@kb-labs/studio-ui-kit';
 
 interface RestRoutesTableProps {
   routes: any[];
@@ -24,14 +24,14 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
       key: 'method',
       width: 100,
       render: (method) => {
-        const colors: Record<string, string> = {
-          GET: 'green',
-          POST: 'blue',
-          PUT: 'orange',
-          PATCH: 'purple',
-          DELETE: 'red',
+        const variants: Record<string, UITagVariant> = {
+          GET: 'success',
+          POST: 'info',
+          PUT: 'warning',
+          PATCH: 'warning',
+          DELETE: 'error',
         };
-        return <UITag color={colors[method] || 'default'}>{method}</UITag>;
+        return <UITag variant={variants[method] || 'default'}>{method}</UITag>;
       },
     },
     {
@@ -55,14 +55,28 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
       title: 'Timeout',
       dataIndex: 'timeoutMs',
       key: 'timeoutMs',
-      render: (timeout) => (timeout ? `${timeout}ms` : '--'),
+      render: (timeout) => (timeout ? `${Number(timeout).toLocaleString()} ms` : '--'),
     },
     {
       title: 'Handler',
       dataIndex: 'handler',
       key: 'handler',
+      width: 210,
+      ellipsis: true,
       render: (handler) => (
-        <UIText style={{ fontSize: 11, fontFamily: token.fontFamilyCode }}>
+        <UIText
+          title={String(handler ?? '')}
+          style={{
+            display: 'block',
+            maxWidth: 190,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            fontSize: 11.5,
+            color: 'var(--text-tertiary)',
+            fontFamily: token.fontFamilyCode,
+          }}
+        >
           {handler}
         </UIText>
       ),
@@ -86,26 +100,44 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
   };
 
   return (
-    <UICard>
+    <UICard styles={{ body: { padding: 0 } }}>
       {fullBasePath && (
-        <UIAlert
-          message={
-            <span>
-              Base Path:{' '}
-              <UIText style={{ fontFamily: token.fontFamilyCode }}>
-                {fullBasePath}
-              </UIText>
-            </span>
-          }
-          variant="info"
-          style={{ marginBottom: 16 }}
-        />
+        <div
+          style={{
+            padding: '10px 16px',
+            borderBottom: '1px solid var(--border-hairline, var(--border-primary))',
+            fontSize: 12.5,
+            color: 'var(--text-secondary)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+          }}
+        >
+          <span>Base path</span>
+          <UIText style={{ fontFamily: token.fontFamilyCode, fontSize: 12.5 }}>
+            {fullBasePath}
+          </UIText>
+        </div>
       )}
       <UITable
         columns={columns}
         dataSource={routes}
         rowKey={(record) => `${record.method} ${record.path}`}
+        size="small"
+        scroll={{ x: 'max-content' }}
         pagination={false}
+        mobileCardRender={(record: any) => (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <UITag variant={record.method === 'GET' ? 'success' : record.method === 'POST' ? 'info' : record.method === 'DELETE' ? 'error' : 'warning'}>{record.method}</UITag>
+              <UIText style={{ fontFamily: token.fontFamilyCode, fontSize: 12.5, overflowWrap: 'anywhere' }}>{fullBasePath}{record.path}</UIText>
+            </div>
+            {record.description && (
+              <UIText variant="body-sm" color="secondary">{typeof record.description === 'string' ? record.description : JSON.stringify(record.description)}</UIText>
+            )}
+          </div>
+        )}
         expandable={{
           expandedRowRender: (record) => {
             const hasInput = record.input;
@@ -141,7 +173,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
                     <UITitle level={5}>Error Responses</UITitle>
                     {record.errors.map((error: any, idx: number) => (
                       <div key={idx} style={{ marginBottom: 8 }}>
-                        <UITag color="red">{error.code}</UITag>
+                        <UITag variant="error">{error.code}</UITag>
                         <UIText>{error.message || '--'}</UIText>
                       </div>
                     ))}

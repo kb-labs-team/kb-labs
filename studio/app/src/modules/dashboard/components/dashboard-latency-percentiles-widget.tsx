@@ -1,5 +1,4 @@
-import { UICard, UIEmptyState, UISkeletonChart } from '@kb-labs/studio-ui-kit';
-import { HolderOutlined } from '@ant-design/icons';
+import { UICard, UIEmptyState, UIIcon, UISkeletonChart } from '@kb-labs/studio-ui-kit';
 import { Column } from '@ant-design/plots';
 import { usePrometheusMetrics } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
@@ -67,7 +66,7 @@ export function DashboardLatencyPercentilesWidget() {
     <UICard
       title={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <HolderOutlined className="drag-handle" style={{ cursor: 'grab', color: 'var(--text-tertiary)' }} />
+          <UIIcon name="grip-vertical" size="sm" color="tertiary" className="drag-handle" style={{ cursor: 'grab' }} />
           <span>Latency Distribution (ms)</span>
         </div>
       }

@@ -38,11 +38,20 @@ export function BoardView({ runs, onRunClick }: BoardViewProps) {
   }
 
   return (
-    <div style={{ display: 'flex', gap: 16, overflowX: 'auto', paddingBottom: 8 }}>
+    <div
+      style={{
+        display: 'flex',
+        gap: 16,
+        overflowX: 'auto',
+        paddingBottom: 8,
+        scrollSnapType: 'x mandatory',
+        WebkitOverflowScrolling: 'touch',
+      }}
+    >
       {activeCols.map((col) => (
         <div
           key={col.status}
-          style={{ width: 280, minWidth: 0, flex: '0 0 280px' }}
+          style={{ width: 'min(300px, 84vw)', minWidth: 0, flex: '0 0 min(300px, 84vw)', scrollSnapAlign: 'start' }}
         >
           {/* Column header */}
           <div style={{

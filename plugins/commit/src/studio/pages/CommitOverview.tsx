@@ -55,7 +55,7 @@ export default function CommitOverview() {
         actions={
           showScopeSelect ? (
             <UISelect
-              style={{ width: 260 }}
+              style={{ width: 'min(260px, 100%)' }}
               placeholder="Select repository..."
               value={scope || undefined}
               onChange={(v) => setScope(v as string)}

@@ -31,7 +31,8 @@
 }
 
 .choice[data-selected="true"] {
-  border-color: var(--link);
+  border-color: var(--text-primary);
+  background: var(--bg-secondary);
 }
 
 .choice:focus-within {
@@ -59,7 +60,7 @@
 .labelRow input {
   flex: none;
   margin: 0;
-  accent-color: var(--link);
+  accent-color: var(--text-primary);
 }
 
 .label {

@@ -1,8 +1,7 @@
 import { createElement } from 'react';
-import { ArrowRightOutlined, EllipsisOutlined } from '@ant-design/icons';
 import { AVAILABLE_ICONS } from '@/components/ui';
 import { Link, useNavigate } from 'react-router-dom';
-import { UIButton, UIDropdown, UISwitch } from '@kb-labs/studio-ui-kit';
+import { UIButton, UIDropdown, UIIcon, UISwitch } from '@kb-labs/studio-ui-kit';
 import { getKindDescriptor, type PackageKind } from '../model/marketplace-catalog';
 import styles from './marketplace.module.css';
 
@@ -53,12 +52,12 @@ export function PackageRow({ kind, name, identity, version, source, scope, icon,
       <div className={styles.rowActions}>
         {onToggle && <UISwitch aria-label={`Enable ${name}`} checked={enabled} loading={pending} onChange={onToggle} />}
         {openPath && <UIButton variant="default" size="sm" onClick={() => navigate(openPath)}>
-          Open <ArrowRightOutlined aria-hidden />
+          Open <UIIcon name="arrow-right" size="xs" />
         </UIButton>}
         {onRemove && <UIDropdown trigger={['click']} menu={{
           items: [{ key: 'remove', label: 'Remove', danger: true, disabled: pending, onClick: onRemove }],
         }}>
-          <UIButton variant="text" aria-label={`More actions for ${name}`} icon={<EllipsisOutlined />} />
+          <UIButton variant="text" aria-label={`More actions for ${name}`} icon={<UIIcon name="more-horizontal" />} />
         </UIDropdown>}
       </div>
     </article>

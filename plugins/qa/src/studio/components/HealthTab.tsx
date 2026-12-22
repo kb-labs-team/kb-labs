@@ -208,9 +208,9 @@ export function HealthTab() {
             columns={[
               { title: 'Check', dataIndex: 'check', key: 'check' },
               { title: 'Errors', dataIndex: 'errors', key: 'errors',
-                render: (n: number) => n > 0 ? <UITag color="red">{n}</UITag> : <UITag>0</UITag> },
+                render: (n: number) => n > 0 ? <UITag variant="error">{n}</UITag> : <UITag>0</UITag> },
               { title: 'Warnings', dataIndex: 'warnings', key: 'warnings',
-                render: (n: number) => n > 0 ? <UITag color="orange">{n}</UITag> : <UITag>0</UITag> },
+                render: (n: number) => n > 0 ? <UITag variant="warning">{n}</UITag> : <UITag>0</UITag> },
               { title: 'Packages', dataIndex: 'packages', key: 'packages' },
             ]}
           />

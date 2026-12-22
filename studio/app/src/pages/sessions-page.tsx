@@ -9,11 +9,13 @@ import { Link } from 'react-router-dom';
 import {
   UIAlert,
   UIButton,
+  UIConfirmModal,
   UIEmptyState,
   UIPage,
   UIPageHeader,
   UISkeleton,
   UIStatusMark,
+  UITimestamp,
 } from '@kb-labs/studio-ui-kit';
 import { authClient } from '../auth/shared-client.js';
 import styles from './account-pages.module.css';
@@ -30,6 +32,8 @@ export function SessionsPage() {
   const [sessions, setSessions] = React.useState<SessionFamily[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [pendingAction, setPendingAction] = React.useState<{ type: 'one'; familyId: string } | { type: 'all' } | null>(null);
+  const [acting, setActing] = React.useState(false);
 
   const loadSessions = React.useCallback(async () => {
     setLoading(true);
@@ -48,28 +52,30 @@ export function SessionsPage() {
     void loadSessions();
   }, [loadSessions]);
 
-  const handleRevoke = async (familyId: string) => {
-    try {
-      await authClient.fetch<unknown>(`/auth/sessions/${familyId}/revoke`, { method: 'POST' });
-      await loadSessions();
-    } catch {
-      setError('Failed to revoke session');
+  const confirmAction = async () => {
+    if (!pendingAction) {
+      return;
     }
-  };
-
-  const handleRevokeAll = async () => {
+    setActing(true);
     try {
-      await authClient.fetch<unknown>('/auth/sessions/revoke-all', { method: 'POST' });
+      if (pendingAction.type === 'one') {
+        await authClient.fetch<unknown>(`/auth/sessions/${pendingAction.familyId}/revoke`, { method: 'POST' });
+      } else {
+        await authClient.fetch<unknown>('/auth/sessions/revoke-all', { method: 'POST' });
+      }
+      setPendingAction(null);
       await loadSessions();
     } catch {
-      setError('Failed to sign out all devices');
+      setError(pendingAction.type === 'one' ? 'Failed to revoke session' : 'Failed to sign out all devices');
+    } finally {
+      setActing(false);
     }
   };
 
   return (
     <UIPage width="narrow">
       <UIPageHeader
-        title="Active Sessions"
+        title="Active sessions"
         description="Manage your active sessions across devices."
       />
       <p className={styles.linkRow}>
@@ -101,7 +107,7 @@ export function SessionsPage() {
                     {session.isCurrent && <UIStatusMark tone="info" label="Current" />}
                   </div>
                   <div className={styles.sessionMeta}>
-                    {session.ipFirst} · Last used {new Date(session.lastUsedAt).toLocaleString()}
+                    {session.ipFirst} · Last used <UITimestamp value={session.lastUsedAt} mode="relative" />
                   </div>
                 </div>
 
@@ -109,7 +115,7 @@ export function SessionsPage() {
                   <UIButton
                     size="small"
                     danger
-                    onClick={() => void handleRevoke(session.familyId)}
+                    onClick={() => setPendingAction({ type: 'one', familyId: session.familyId })}
                   >
                     Revoke
                   </UIButton>
@@ -120,12 +126,27 @@ export function SessionsPage() {
 
           <UIButton
             danger
-            onClick={() => void handleRevokeAll()}
+            onClick={() => setPendingAction({ type: 'all' })}
           >
             Sign out all other devices
           </UIButton>
         </>
       )}
+
+      <UIConfirmModal
+        open={pendingAction !== null}
+        title={pendingAction?.type === 'all' ? 'Sign out all other devices?' : 'Revoke session?'}
+        description={
+          pendingAction?.type === 'all'
+            ? 'Every other active device will be signed out immediately.'
+            : 'This device will be signed out immediately.'
+        }
+        confirmLabel={pendingAction?.type === 'all' ? 'Sign out all' : 'Revoke'}
+        danger
+        loading={acting}
+        onCancel={() => setPendingAction(null)}
+        onConfirm={confirmAction}
+      />
     </UIPage>
   );
 }

@@ -1,0 +1,20 @@
+@media (max-width: 639px) {
+  .stackBelowSm {
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+}
+
+@media (max-width: 767px) {
+  .stackBelowMd {
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+}
+
+@media (max-width: 1023px) {
+  .stackBelowLg {
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+}

@@ -13,7 +13,7 @@ import styles from './UIPage.module.css';
 
 const { useToken } = theme;
 
-export type UIPageWidth = 'default' | 'wide' | 'full';
+export type UIPageWidth = 'narrow' | 'default' | 'wide' | 'full';
 
 export interface UIPageProps {
   /** Page content */
@@ -61,7 +61,8 @@ export function UIPage({
   const { token } = useToken();
 
   const maxWidthMap: Record<UIPageWidth, string> = {
-    default: '1280px',
+    narrow: '840px',
+    default: '1360px',
     wide: '1600px',
     full: '100%',
   };
@@ -70,8 +71,7 @@ export function UIPage({
 
   const style: React.CSSProperties = {
     maxWidth: maxWidthMap[width],
-    margin: '0 auto',
-    padding: 'var(--ui-page-padding, 24px)',
+    margin: 0,
     ...(isDocument && {
       backgroundColor: token.colorBgContainer,
       borderRadius: token.borderRadiusLG,

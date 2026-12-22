@@ -1,7 +1,7 @@
 .animated-metric-card {
   position: relative;
   overflow: hidden;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: all var(--motion-slow) var(--ease-standard);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
@@ -46,7 +46,7 @@
 }
 
 .metric-icon {
-  transition: all 0.3s ease;
+  transition: all var(--motion-slow) var(--ease-out);
 }
 
 /* Pulse animation for real-time updates */

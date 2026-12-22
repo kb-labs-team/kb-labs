@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   UIButton, UIInput, UISwitch, UITypographyText, UITabs, UIList, UIListItem,
-  UIListItemMeta, UIStack, UIForm, UIFormItem, UIAlert, UIEmptyState, UISpin, UIPageHeader, UIModal, UIMarkdownViewer, UIMarkdownEditor, useData, useMutateData,
+  UIListItemMeta, UIStack, UIForm, UIFormItem, UIAlert, UIEmptyState, UISkeleton, UIPage, UIPageHeader, UIModal, UIMarkdownViewer, UIMarkdownEditor, useData, useMutateData, useShellBack,
 } from '@kb-labs/sdk/studio';
 import type { ProjectSkill, InstructionFile, EffectiveInstructions } from '../../contracts/index.js';
 import { CommandPermissions } from './CommandPermissions';
@@ -22,16 +22,23 @@ export function useProjectSkills() {
 export function AgentProjectSettings({ onBack, section, onSection }: {
   onBack: () => void; section: string; onSection: (value: string) => void;
 }) {
-  return <UIStack as="section" spacing={4} style={{ width: '100%', maxWidth: 860, margin: '0 auto', padding: 20, boxSizing: 'border-box' }}>
-    <UIPageHeader title="Agent settings" description="Settings apply to the selected project."
-      actions={<UIButton variant="text" size="small" onClick={onBack}>Back to chat</UIButton>} />
-    <UITabs activeKey={section} onChange={onSection} items={[
-      { key: 'skills', label: 'Skills', children: <SkillsSettings /> },
-      { key: 'mcp', label: 'MCP servers', children: <McpSettings /> },
-      { key: 'instructions', label: 'Instructions', children: <InstructionsSettings /> },
-      { key: 'commands', label: 'Command permissions', children: <CommandPermissions /> },
-    ]} />
-  </UIStack>;
+  useShellBack({ onBack, label: 'Back to chat' });
+  return (
+    <UIPage width="narrow">
+      <UIPageHeader
+        title="Agent settings"
+        description="Skills, MCP servers, instructions, and command permissions for the selected project."
+        tabs={
+          <UITabs activeKey={section} onChange={onSection} items={[
+            { key: 'skills', label: 'Skills', children: <SkillsSettings /> },
+            { key: 'mcp', label: 'MCP servers', children: <McpSettings /> },
+            { key: 'instructions', label: 'Instructions', children: <InstructionsSettings /> },
+            { key: 'commands', label: 'Command permissions', children: <CommandPermissions /> },
+          ]} />
+        }
+      />
+    </UIPage>
+  );
 }
 
 function SkillsSettings() {
@@ -47,7 +54,7 @@ function SkillsSettings() {
   }
   return <UIStack spacing={3}>
     <UITypographyText type="secondary">Enabled skills appear in the composer after typing $.</UITypographyText>
-    {skills.isLoading && <UISpin />}
+    {skills.isLoading && <UISkeleton active lines={3} />}
     {skills.isError && <UIAlert variant="error" showIcon message={errorText(skills.error)} action={<UIButton onClick={() => void skills.refetch()}>Retry</UIButton>} />}
     {!skills.isLoading && !skills.isError && !skills.data?.skills?.length && <UIEmptyState title="No project skills found" />}
     {!!skills.data?.skills.length && <UIList dataSource={skills.data.skills} renderItem={skill => <UIListItem actions={[
@@ -58,7 +65,7 @@ function SkillsSettings() {
     </UIListItem>} />}
     <UIModal open={!!selected} title={selected ? selected + ' · Skill content' : 'Skill content'} width="large"
       onCancel={() => setSelected(null)} footer={<UIButton autoFocus onClick={() => setSelected(null)}>Close</UIButton>}>
-      {detail.isLoading ? <UISpin /> : detail.isError ? <UIAlert variant="error" message={errorText(detail.error)} />
+      {detail.isLoading ? <UISkeleton active lines={5} /> : detail.isError ? <UIAlert variant="error" message={errorText(detail.error)} />
         : <UIMarkdownViewer content={skillMarkdown(detail.data?.skill.content ?? '')} style={{ padding: 0 }} />}
     </UIModal>
     {error && <UIAlert variant="error" showIcon message={error} />}
@@ -93,7 +100,7 @@ function InstructionsSettings() {
     setEffectivePath(null); setNotice(''); setError('');
   }
   return <UIStack spacing={3}>
-    {files.isLoading && <UISpin />}
+    {files.isLoading && <UISkeleton active lines={3} />}
     {files.isError && <UIAlert variant="error" showIcon message={errorText(files.error)} action={<UIButton onClick={() => void files.refetch()}>Retry</UIButton>} />}
     {!files.isLoading && !files.isError && !files.data?.files.length && <UIEmptyState title="No AGENTS.md files found" />}
     <UIList dataSource={files.data?.files ?? []} renderItem={item => <UIListItem actions={[
@@ -108,7 +115,7 @@ function InstructionsSettings() {
         </UIStack>
       </> : <>
         <div><UIButton disabled={file.isLoading || file.isError} onClick={() => { setEditing(true); setNotice(''); }}>Edit</UIButton></div>
-        {file.isLoading ? <UISpin /> : file.data && <UIMarkdownViewer content={file.data.content ?? ''} style={{ padding: 0 }} />}
+        {file.isLoading ? <UISkeleton active lines={4} /> : file.data && <UIMarkdownViewer content={file.data.content ?? ''} style={{ padding: 0 }} />}
       </>}
     </UIStack>}
     <UIForm layout="vertical">
@@ -121,7 +128,7 @@ function InstructionsSettings() {
     {error && <UIAlert variant="error" message={error} />}
     {notice && <UIAlert variant="success" message={notice} />}
     {effectivePath !== null && <UIStack spacing={2}>
-      {effective.isLoading ? <UISpin /> : effective.isError ? <UIAlert variant="error" message={errorText(effective.error)} /> : <>
+      {effective.isLoading ? <UISkeleton active lines={4} /> : effective.isError ? <UIAlert variant="error" message={errorText(effective.error)} /> : <>
         <UITypographyText strong>{effective.data?.tokenEstimate} tokens</UITypographyText>
         {effective.data?.files.map(item => <UITypographyText key={item.path}>{item.path}</UITypographyText>)}
         <UIMarkdownViewer content={effective.data?.content ?? ''} style={{ padding: 0 }} />

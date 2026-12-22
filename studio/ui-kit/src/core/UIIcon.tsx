@@ -13,7 +13,17 @@ import clsx from 'clsx';
 import styles from './UIIcon.module.css';
 
 export type UIIconSize = 'xs' | 'sm' | 'md' | 'base' | 'lg' | 'xl' | '2xl';
-export type UIIconColor = 'primary' | 'secondary' | 'success' | 'warning' | 'error' | 'info' | 'inherit';
+export type UIIconColor =
+  | 'primary'
+  | 'secondary'
+  | 'tertiary'
+  | 'accent'
+  | 'inverse'
+  | 'success'
+  | 'warning'
+  | 'error'
+  | 'info'
+  | 'inherit';
 
 export interface UIIconProps {
   /** Icon component or icon name (e.g., 'HomeOutlined') */

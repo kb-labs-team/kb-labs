@@ -9,25 +9,18 @@ import {
   UITypographyText,
   UITitle,
   UITag,
-  UISpin,
+  UISkeleton,
   UIEmptyState,
   UITable,
   UIProgress,
   UIButton,
   UIAlert,
-  UIMessage,
   UIIcon,
+  formatBytes,
+  useAsyncAction,
 } from '@kb-labs/sdk/studio';
 import { useData, useMutateData, useTheme } from '@kb-labs/sdk/studio';
 import type { PreviewResponse, BuildRequest, BuildResponse } from '../../../contracts/index.js';
-
-function formatBytes(bytes: number): string {
-  if (bytes === 0) { return '0 B'; }
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
-}
 
 function getFileExtension(path: string): string {
   const parts = path.split('.');
@@ -37,13 +30,13 @@ function getFileExtension(path: string): string {
 function getFileTypeColor(path: string): string {
   const ext = getFileExtension(path);
   switch (ext) {
-    case 'js': case 'mjs': case 'cjs': return '#f5a623';
-    case 'ts': case 'tsx': return '#3178c6';
-    case 'd.ts': return '#235a97';
-    case 'json': return '#5a9c5a';
-    case 'md': return '#083fa1';
-    case 'map': return '#8c8c8c';
-    default: return '#595959';
+    case 'js': case 'mjs': case 'cjs': return 'var(--warning-text)';
+    case 'ts': case 'tsx': return 'var(--info-text)';
+    case 'd.ts': return 'var(--accent-primary)';
+    case 'json': return 'var(--success-text)';
+    case 'md': return 'var(--text-primary)';
+    case 'map': return 'var(--text-tertiary)';
+    default: return 'var(--text-secondary)';
   }
 }
 
@@ -72,29 +65,26 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
     }
   }, [previewData, allBuilt, onPreviewReady]);
 
-  const handleBuild = async () => {
-    try {
+  const buildAction = useAsyncAction(
+    async () => {
       const result = await triggerBuild({ scope: selectedScope });
-      if (result.success) {
-        UIMessage.success(`Build completed: ${result.builtCount}/${result.totalCount} packages`);
-        refetch();
-      } else {
-        UIMessage.error('Build failed');
+      if (!result.success) {
+        throw new Error('Build failed');
       }
-    } catch (err) {
-      UIMessage.error(`Build failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
-    }
-  };
+      return result;
+    },
+    {
+      successMessage: (result) => `Build completed: ${result.builtCount}/${result.totalCount} packages`,
+      errorMessage: (err) => `Build failed: ${err instanceof Error ? err.message : 'Unknown error'}`,
+      onSuccess: () => { void refetch(); },
+    },
+  );
+  const handleBuild = () => { void buildAction.run(); };
 
   if (isLoading) {
     return (
       <UICard>
-        <div style={{ textAlign: 'center', padding: 48 }}>
-          <UISpin size="large" />
-          <div style={{ marginTop: 16 }}>
-            <UITypographyText type="secondary">Analyzing package contents...</UITypographyText>
-          </div>
-        </div>
+        <UISkeleton active lines={5} />
       </UICard>
     );
   }
@@ -231,22 +221,21 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
           key={pkg.name}
           title={
             <UISpace>
-              <UIIcon name="FolderOutlined" />
               <UITypographyText strong>{pkg.name}</UITypographyText>
-              <UITag color="blue">v{pkg.version}</UITag>
+              <UITag variant="info">v{pkg.version}</UITag>
             </UISpace>
           }
           extra={
             <UISpace>
               {pkg.buildStatus === 'ready' ? (
-                <UITag color="success">Built</UITag>
+                <UITag variant="success">Built</UITag>
               ) : pkg.buildStatus === 'building' ? (
-                <UITag color="processing">Building...</UITag>
+                <UITag variant="info">Building...</UITag>
               ) : (
-                <UITag color="warning">Not built</UITag>
+                <UITag variant="warning">Not built</UITag>
               )}
               <UITag>{pkg.fileCount} files</UITag>
-              <UITag color="green">{formatBytes(pkg.totalSize)}</UITag>
+              <UITag variant="success">{formatBytes(pkg.totalSize)}</UITag>
             </UISpace>
           }
           style={{ marginBottom: 16 }}

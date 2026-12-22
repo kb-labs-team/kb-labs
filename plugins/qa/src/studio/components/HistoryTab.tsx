@@ -9,7 +9,7 @@ import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
 
 function renderTaskColumn(snapshot: RunSnapshot, task: string) {
   const results = (snapshot.raw.results ?? []).filter(r => r.Task === task);
-  if (results.length === 0) { return <span style={{ color: '#999' }}>—</span>; }
+  if (results.length === 0) { return <span style={{ color: 'var(--text-tertiary)' }}>—</span>; }
   const failed = results.filter(r => !r.OK && !r.Cached).length;
   const cached = results.filter(r => r.Cached).length;
   const passed = results.filter(r => r.OK && !r.Cached).length;
@@ -128,6 +128,48 @@ export function HistoryTab() {
       rowKey="id"
       pagination={{ pageSize: 15 }}
       size="middle"
+      mobileCardRender={(record) => {
+        const ok = record.raw.ok;
+        return (
+          <div style={{ padding: '12px 14px', border: '1px solid var(--border-primary)', borderRadius: 12, background: 'var(--bg-secondary)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                {new Date(record.timestamp).toLocaleString()}
+              </span>
+              <UITag
+                color={ok ? 'success' : 'error'}
+                icon={ok ? <UIIcon name="CheckCircleOutlined" /> : <UIIcon name="CloseCircleOutlined" />}
+                style={{ marginInlineEnd: 0 }}
+              >
+                {ok ? 'PASSED' : 'FAILED'}
+              </UITag>
+            </div>
+            {record.git && (
+              <div style={{ fontSize: 13, fontWeight: 500, overflowWrap: 'anywhere' }}>
+                <UIIcon name="BranchesOutlined" /> {record.git.branch}{' '}
+                <span style={{ fontFamily: 'monospace', fontSize: 11.5, color: 'var(--text-tertiary)' }}>
+                  {record.git.commit.slice(0, 7)}
+                </span>
+              </div>
+            )}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+              <span style={{ color: 'var(--text-secondary)' }}>
+                Total: <strong style={{ color: 'var(--text-primary)' }}>{record.raw.summary.passed}/{record.raw.summary.total}</strong>
+              </span>
+              {allTasks.map((task) => {
+                const results = (record.raw.results ?? []).filter(r => r.Task === task);
+                if (results.length === 0) return null;
+                return (
+                  <span key={task} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <span style={{ color: 'var(--text-tertiary)' }}>{task}:</span>
+                    {renderTaskColumn(record, task)}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }}
       expandable={{
         expandedRowRender: (record) => {
           const failedResults = record.raw.results.filter(r => !r.OK && !r.Cached);

@@ -9,9 +9,11 @@ import * as React from 'react';
 import { Table as AntTable } from 'antd';
 import type { ColumnType } from 'antd/es/table';
 import type { ExpandableConfig } from 'antd/es/table/interface';
+import { breakpoints } from '@kb-labs/studio-ui-core';
 import { UISkeletonTable } from '../feedback/UISkeleton';
 import { UISpinIndicator } from '../feedback/UISpin';
 import { toAntSize } from '../core/UISize';
+import { useUiKitMediaQuery } from '../internal/use-media-query';
 import styles from './UITable.module.css';
 import type { UICompatibleSize } from '../core/UISize';
 
@@ -75,6 +77,12 @@ export interface UITableProps<T = any> {
   style?: React.CSSProperties;
   /** Scroll config */
   scroll?: { x?: number | string | true; y?: number | string };
+  /** Table layout algorithm */
+  tableLayout?: 'auto' | 'fixed';
+  /** Optional card renderer used below mobileBreakpoint instead of a horizontal table */
+  mobileCardRender?: (record: T, index: number) => React.ReactNode;
+  /** Viewport width below which mobileCardRender activates (defaults to 768) */
+  mobileBreakpoint?: number;
 }
 
 /**
@@ -124,32 +132,77 @@ export function UITable<T extends Record<string, any> = any>({
   className,
   style,
   scroll,
+  tableLayout,
+  mobileCardRender,
+  mobileBreakpoint = breakpoints.md,
 }: UITableProps<T>) {
+  const isMobile = useUiKitMediaQuery(`(max-width: ${mobileBreakpoint - 1}px)`, false);
   const initialLoading = Boolean(loading && dataSource.length === 0);
   const skeletonColumns = columns.map((column) => {
-    if (typeof column.width === 'number') return `${column.width}px`;
+    if (typeof column.width === 'number') { return `${column.width}px`; }
     return column.width ?? '1fr';
   });
 
+  if (mobileCardRender && isMobile) {
+    if (initialLoading) {
+      return <UISkeletonTable columns={['1fr']} rows={4} showHeader={false} label="Loading table" />;
+    }
+    if (dataSource.length === 0) {
+      return (
+        <div className={className} style={{ padding: '24px 12px', textAlign: 'center', color: 'var(--text-secondary)' }}>
+          No data
+        </div>
+      );
+    }
+    return (
+      <div
+        role="list"
+        aria-label={ariaLabel}
+        className={[styles.mobileList, className].filter(Boolean).join(' ')}
+        style={style}
+      >
+        {dataSource.map((record, index) => {
+          const key = typeof rowKey === 'function' ? rowKey(record) : String(record[rowKey] ?? index);
+          const rowHandlers = onRow?.(record);
+          const clickable = Boolean(rowHandlers?.onClick);
+          return (
+            <div
+              key={key}
+              role="listitem"
+              className={[styles.mobileCard, clickable && styles.mobileCardClickable].filter(Boolean).join(' ')}
+              onClick={rowHandlers?.onClick}
+              onDoubleClick={rowHandlers?.onDoubleClick}
+            >
+              {mobileCardRender(record, index)}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
-    <AntTable<T>
-      aria-label={ariaLabel}
-      columns={columns}
-      dataSource={dataSource}
-      rowKey={rowKey}
-      loading={loading && !initialLoading ? { spinning: true, indicator: <UISpinIndicator size="small" /> } : false}
-      locale={initialLoading ? {
-        emptyText: <UISkeletonTable columns={skeletonColumns} rows={5} showHeader={false} label="Loading table" />,
-      } : undefined}
-      pagination={pagination}
-      rowSelection={rowSelection}
-      onRow={onRow}
-      size={toAntSize(size)}
-      bordered={bordered}
-      expandable={expandable}
-      className={[styles.table, !bordered && styles.unbordered, className].filter(Boolean).join(' ')}
-      style={style}
-      scroll={scroll}
-    />
+    <div className={styles.tableScrollWrap}>
+      <AntTable<T>
+        aria-label={ariaLabel}
+        columns={columns}
+        dataSource={dataSource}
+        rowKey={rowKey}
+        loading={loading && !initialLoading ? { spinning: true, indicator: <UISpinIndicator size="small" /> } : false}
+        locale={initialLoading ? {
+          emptyText: <UISkeletonTable columns={skeletonColumns} rows={5} showHeader={false} label="Loading table" />,
+        } : undefined}
+        pagination={pagination}
+        rowSelection={rowSelection}
+        onRow={onRow}
+        size={toAntSize(size)}
+        bordered={bordered}
+        expandable={expandable}
+        className={[styles.table, !bordered && styles.unbordered, className].filter(Boolean).join(' ')}
+        style={style}
+        scroll={scroll ?? { x: 'max-content' }}
+        tableLayout={tableLayout}
+      />
+    </div>
   );
 }

@@ -129,7 +129,7 @@ function matchesCondition<TValues extends object>(
   condition: UIFormBuilderCondition<TValues> | undefined,
   values: Partial<TValues>,
 ): boolean {
-  if (!condition) return false;
+  if (!condition) { return false; }
   const currentValue = values[condition.field];
 
   switch (condition.op) {
@@ -255,7 +255,7 @@ export function UIFormBuilder<TValues extends object>({
             )}
             <div className={styles.fields} style={{ '--form-columns': section.columns ?? 1 } as React.CSSProperties}>
               {section.fields.map((field) => {
-                if (field.visibleWhen && !matchesCondition(field.visibleWhen, watchedValues)) return null;
+                if (field.visibleWhen && !matchesCondition(field.visibleWhen, watchedValues)) { return null; }
 
                 const requiredByCondition = Boolean(field.requiredWhen && matchesCondition(field.requiredWhen, watchedValues));
                 const disabled = field.disabled || Boolean(field.disabledWhen && matchesCondition(field.disabledWhen, watchedValues));

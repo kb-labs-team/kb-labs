@@ -1,5 +1,4 @@
-import { UIEmptyState, UIButton, UIFlex } from '@kb-labs/studio-ui-kit';
-import { PlusOutlined } from '@ant-design/icons';
+import { UIEmptyState, UIButton, UIFlex, UIIcon } from '@kb-labs/studio-ui-kit';
 
 interface DashboardEmptyProps {
   onAddWidget: () => void;
@@ -12,7 +11,7 @@ export function DashboardEmpty({ onAddWidget }: DashboardEmptyProps) {
         useDefaultImage
         description="No widgets added yet"
         action={
-          <UIButton variant="primary" icon={<PlusOutlined />} onClick={onAddWidget}>
+          <UIButton variant="primary" icon={<UIIcon name="plus" size="sm" />} onClick={onAddWidget}>
             Add Widget
           </UIButton>
         }

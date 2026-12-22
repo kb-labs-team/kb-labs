@@ -4,7 +4,7 @@ import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 
 export function DashboardLayout() {
   return (
-    <UIPage width="full">
+    <UIPage>
       <UIPageHeader
         title="Intelligence Dashboard"
         description="Real-time platform observability and performance analytics"

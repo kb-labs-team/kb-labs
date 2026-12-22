@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { UIButton, UIIcon, UIInput, UIModal, UIPopover, UIProgress, UISpin, UISwitch, UITooltip, UITypographyText, useData, useMutateData, useUIMessage, useUITheme } from '@kb-labs/sdk/studio';
+import { UIButton, UIIcon, UIInput, UIModal, UIPopover, UIProgress, UISkeleton, UISwitch, UITooltip, UITypographyText, useData, useMutateData, useUIMessage, useUITheme } from '@kb-labs/sdk/studio';
 import { ContextBreakdown, ContextTimeline, type ContextSnapshot, type ContextSource } from './ContextBreakdown';
 
 interface ContextReport {
@@ -180,7 +180,7 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
     <UIModal open={open} title="Context inspector" onCancel={() => { setOpen(false); setUsageOpen(false); }}
       footer={null} width={620}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 8 }}>
-        {context.isLoading && <UISpin />}
+        {context.isLoading && <UISkeleton active lines={3} />}
         {contextUnavailable && <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <UITypographyText strong>Estimated context · unknown</UITypographyText>
           <UITypographyText type="secondary">Cached input: unknown</UITypographyText>
@@ -232,7 +232,7 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
           </div>
         </section>}
         <UIButton variant="text" aria-expanded={usageOpen} onClick={() => setUsageOpen(value => !value)}>Run usage</UIButton>
-        {usage.isLoading && usageOpen && <UISpin />}
+        {usage.isLoading && usageOpen && <UISkeleton active lines={2} />}
         {usage.isError && usageOpen && <UIButton onClick={() => void usage.refetch()}>Retry usage</UIButton>}
         {usageOpen && usage.data?.categories && usage.data.totals && <div>
           {Object.entries(labels).map(([key, label]) => {

@@ -24,7 +24,7 @@ const queryClient = new QueryClient({
 
 export function App() {
   return (
-    <KBConfigProvider defaultTheme="light" storageKey="studio-ui-theme">
+    <KBConfigProvider defaultTheme="auto" storageKey="studio-ui-theme">
       <SettingsProvider>
         <AuthProvider>
           <QueryClientProvider client={queryClient}>

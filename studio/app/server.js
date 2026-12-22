@@ -11,6 +11,8 @@
  *   KB_EVENTS_BASE_URL – SSE/events base URL (defaults to KB_API_BASE_URL)
  *   PORT              – Studio server port   (default: 3000)
  *   HOST              – bind address (default: 0.0.0.0; set 127.0.0.1 to restrict to loopback)
+ *   KB_LOCAL_PLUGINS_DIR – optional dev-only override directory for serving locally built
+ *                          plugin widgets (<dir>/<plugin>/dist/widgets/*) before proxying
  *
  * In production, put nginx/ALB/Cloudflare in front — they handle proxying.
  * This server only serves static files.
@@ -77,6 +79,23 @@ export function resolveDistPath(distDir, rawUrl) {
   return { path: safePath };
 }
 
+const LOCAL_PLUGIN_WIDGET_RE =
+  /^\/(?:api\/v1\/projects\/[^/]+\/rest\/)?plugins\/(?:@kb-labs(?:\/|%2[fF])|%40kb-labs(?:\/|%2[fF]))([a-z0-9-]+)\/widgets\/(.+)$/;
+
+export function resolveLocalPluginWidgetPath(pluginsDir, rawUrl) {
+  if (!pluginsDir) return null;
+  const pathOnly = (rawUrl ?? '').split('?')[0];
+  const match = LOCAL_PLUGIN_WIDGET_RE.exec(pathOnly);
+  if (!match) return null;
+  const [, pluginName, relFile] = match;
+  const widgetsDir = resolve(pluginsDir, pluginName, 'dist', 'widgets');
+  const resolved = resolveDistPath(widgetsDir, '/' + relFile);
+  if (resolved.status) {
+    return { status: resolved.status };
+  }
+  return { widgetsDir, path: resolved.path };
+}
+
 export function stripInternalHeaders(headers) {
   const cleaned = {};
   for (const [key, value] of Object.entries(headers ?? {})) {
@@ -95,17 +114,75 @@ const runtimeConfig = buildStudioRuntimeConfig(process.env);
 
 const configScript = `<script>window.__KB_STUDIO_CONFIG__ = ${serializeJsonForHtml(runtimeConfig)};</script>`;
 
-// Dev proxy: /api/* → gateway (strips /api prefix so /api/auth/me → gateway:/auth/me)
-let GATEWAY_ORIGIN;
-try {
-  GATEWAY_ORIGIN = new URL(runtimeConfig.KB_API_BASE_URL).origin;
-} catch {
-  console.error(`[studio] Invalid KB_API_BASE_URL: "${runtimeConfig.KB_API_BASE_URL}" — must be a full URL with scheme (e.g. http://localhost:4000). Proxy disabled.`);
-  GATEWAY_ORIGIN = null;
+// Dev proxy: forward /api/* and /plugins/* to the gateway (same-origin mode).
+const proxyTargetCandidate =
+  process.env.API_PROXY_TARGET ||
+  process.env.KB_GATEWAY_ORIGIN ||
+  (/^https?:\/\//i.test(runtimeConfig.KB_API_BASE_URL ?? '') ? runtimeConfig.KB_API_BASE_URL : null);
+let GATEWAY_ORIGIN = null;
+if (proxyTargetCandidate) {
+  try {
+    GATEWAY_ORIGIN = new URL(proxyTargetCandidate).origin;
+  } catch {
+    console.error(`[studio] Invalid proxy target: "${proxyTargetCandidate}" — must be a full URL with scheme (e.g. http://localhost:4000). Proxy disabled.`);
+  }
 }
 
 function isDevProxyEnabled(env = process.env) {
   return env.NODE_ENV !== 'production' || env.KB_STUDIO_ENABLE_DEV_PROXY === 'true';
+}
+
+const LOCAL_PLUGINS_DIR = process.env.KB_LOCAL_PLUGINS_DIR
+  ? resolve(process.env.KB_LOCAL_PLUGINS_DIR)
+  : null;
+
+async function tryServeLocalPluginWidget(req, res) {
+  if (!LOCAL_PLUGINS_DIR || !isDevProxyEnabled()) return false;
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+
+  const match = resolveLocalPluginWidgetPath(LOCAL_PLUGINS_DIR, req.url);
+  if (!match) return false;
+  if (match.status) {
+    res.writeHead(match.status, SECURITY_HEADERS);
+    res.end(match.status === 400 ? 'Bad Request' : 'Forbidden');
+    return true;
+  }
+
+  let realFilePath;
+  try {
+    const s = await stat(match.path);
+    if (!s.isFile()) return false;
+    const [realWidgetsDir, resolvedRealFile] = await Promise.all([
+      realpath(match.widgetsDir),
+      realpath(match.path),
+    ]);
+    if (!resolvedRealFile.startsWith(realWidgetsDir + sep)) {
+      res.writeHead(403, SECURITY_HEADERS);
+      res.end('Forbidden');
+      return true;
+    }
+    realFilePath = resolvedRealFile;
+  } catch {
+    return false;
+  }
+
+  try {
+    const mime = MIME[extname(realFilePath)] ?? 'application/octet-stream';
+    res.writeHead(200, {
+      'Content-Type': mime,
+      'Cache-Control': 'no-store',
+      'X-KB-Local-Plugin': '1',
+      ...SECURITY_HEADERS,
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+    } else {
+      res.end(await readFile(realFilePath));
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function proxyToGateway(req, res) {
@@ -114,7 +191,11 @@ function proxyToGateway(req, res) {
     res.end('Not found');
     return;
   }
-  const targetPath = req.url.replace(/^\/api/, '') || '/';
+  // Match rspack dev proxy routing: Gateway registers auth routes at /auth/*
+  // while REST routes live at /api/v1/* and plugin remotes at /plugins/*.
+  const targetPath = req.url.startsWith('/api/auth')
+    ? (req.url.replace(/^\/api/, '') || '/')
+    : req.url;
   const gw = new URL(GATEWAY_ORIGIN);
   const cleaned = stripInternalHeaders(req.headers);
   const remoteAddr = req.socket?.remoteAddress ?? '127.0.0.1';
@@ -153,8 +234,11 @@ function proxyToGateway(req, res) {
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js':   'application/javascript; charset=utf-8',
+  '.mjs':  'application/javascript; charset=utf-8',
   '.css':  'text/css; charset=utf-8',
   '.json': 'application/json',
+  '.map':  'application/json',
+  '.webmanifest': 'application/manifest+json',
   '.svg':  'image/svg+xml',
   '.png':  'image/png',
   '.ico':  'image/x-icon',
@@ -164,11 +248,14 @@ const MIME = {
 };
 
 const server = createServer(async (req, res) => {
-  // Dev proxy: forward /api/* to gateway (disabled in production unless opted in)
-  if (req.url.startsWith('/api/') && GATEWAY_ORIGIN) {
+  // Dev proxy: forward /api/* and /plugins/* to gateway (disabled in production unless opted in)
+  if ((req.url.startsWith('/api/') || req.url.startsWith('/plugins/')) && GATEWAY_ORIGIN) {
     if (!isDevProxyEnabled()) {
       res.writeHead(404, SECURITY_HEADERS);
       res.end('Not found');
+      return;
+    }
+    if (await tryServeLocalPluginWidget(req, res)) {
       return;
     }
     proxyToGateway(req, res);
@@ -254,5 +341,8 @@ if (await isEntrypoint()) {
   server.listen(PORT, HOST, () => {
     console.log(`Studio  http://localhost:${PORT}`);
     console.log(`API     ${runtimeConfig.KB_API_BASE_URL}`);
+    if (LOCAL_PLUGINS_DIR && isDevProxyEnabled()) {
+      console.log(`Plugins ${LOCAL_PLUGINS_DIR}`);
+    }
   });
 }

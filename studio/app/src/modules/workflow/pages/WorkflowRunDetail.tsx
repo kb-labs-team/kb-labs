@@ -4,15 +4,13 @@
  */
 
 import React from 'react'
-import { useMutateData } from '@kb-labs/studio-hooks';
-import { useSSE } from '@kb-labs/studio-hooks';
+import { useMutateData, useShellBack, useSSE, useData } from '@kb-labs/studio-hooks';
 import { UIPage, UIPageSection, UIDrawer } from '@kb-labs/studio-ui-kit';
 import { useMemo, useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useLocation, Link } from 'react-router-dom'
 import {
   UIButton, UIProgress, UITypographyText, UISkeletonText, UITitle, UIAlert, UIList, UIListItem, UIAccordion, UITabs, UIJsonViewer } from '@kb-labs/studio-ui-kit';
 import type { UIAccordionItem, UITabItem } from '@kb-labs/studio-ui-kit';
-import { useData } from '@kb-labs/studio-hooks';
 import type { WorkflowRun, JobRun, StepRun } from '@kb-labs/workflow-contracts'
 import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api'
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes'
@@ -63,15 +61,15 @@ const STATUS_ICON: Record<string, string> = {
 }
 
 const STATUS_COLOR: Record<string, string> = {
-  'queued': '#8b949e',
-  'running': '#d29922',
-  'success': '#3fb950',
-  'failed': '#f85149',
-  'cancelled': '#8b949e',
-  'skipped': '#8b949e',
-  'waiting_approval': '#d29922',
-  'waiting_child': '#d29922',
-  'interrupted': '#d29922',
+  'queued': 'var(--text-tertiary)',
+  'running': 'var(--warning)',
+  'success': 'var(--success)',
+  'failed': 'var(--error)',
+  'cancelled': 'var(--text-tertiary)',
+  'skipped': 'var(--text-tertiary)',
+  'waiting_approval': 'var(--warning)',
+  'waiting_child': 'var(--warning)',
+  'interrupted': 'var(--warning)',
 }
 
 function eventTypeToStatus(type: string): string {
@@ -312,19 +310,20 @@ function StepPanel({ step, onApprove }: { step: StepLogGroup; onApprove?: () => 
   const hasTabs = hasData || hasInputs || hasError
 
   const logContent = (
-    <div style={{ fontFamily: 'monospace', fontSize: 13 }}>
+    <div style={{ fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 13 }}>
       {step.command && (
-        <div style={{ padding: '4px 12px', color: '#8b949e', fontSize: 12 }}>
+        <div style={{ padding: '4px 12px', color: 'var(--text-secondary)', fontSize: 12 }}>
           $ {step.command}
         </div>
       )}
       {lines.length > 0 ? (
         <pre ref={logRef} style={{
           margin: 0,
-          padding: '8px 12px',
-          background: '#0d1117',
-          color: '#c9d1d9',
-          borderRadius: 4,
+          padding: '10px 14px',
+          background: 'var(--bg-tertiary)',
+          color: 'var(--text-primary)',
+          border: '1px solid var(--border-hairline, var(--border-primary))',
+          borderRadius: 'var(--radius-md, 8px)',
           overflow: 'auto',
           maxHeight: 400,
           whiteSpace: 'pre-wrap',
@@ -333,8 +332,8 @@ function StepPanel({ step, onApprove }: { step: StepLogGroup; onApprove?: () => 
         }}>
           {lines.map((l, i) => (
             <span key={i}>
-              {l.time && <span style={{ color: '#484f58', userSelect: 'none', marginRight: 12 }}>{l.time}</span>}
-              <span style={l.stream === 'stderr' ? { color: '#f85149' } : undefined}>{l.text}</span>
+              {l.time && <span style={{ color: 'var(--text-tertiary)', userSelect: 'none', marginRight: 12 }}>{l.time}</span>}
+              <span style={l.stream === 'stderr' ? { color: 'var(--error)' } : undefined}>{l.text}</span>
               {'\n'}
             </span>
           ))}
@@ -405,7 +404,7 @@ function JobStepLog({ events, run, onApprove }: JobStepLogProps) {
 
   const jobItems: UIAccordionItem[] = groups.map(group => {
     const icon = STATUS_ICON[group.status] ?? '?'
-    const color = STATUS_COLOR[group.status] ?? '#8b949e'
+    const color = STATUS_COLOR[group.status] ?? 'var(--text-tertiary)'
     const duration = group.durationMs ? formatDurationMs(group.durationMs) : null
 
     const activeStepKeys = group.steps
@@ -417,14 +416,14 @@ function JobStepLog({ events, run, onApprove }: JobStepLogProps) {
 
     const stepItems: UIAccordionItem[] = group.steps.map(step => {
       const sIcon = STATUS_ICON[step.status] ?? '?'
-      const sColor = STATUS_COLOR[step.status] ?? '#8b949e'
+      const sColor = STATUS_COLOR[step.status] ?? 'var(--text-tertiary)'
       const sDuration = step.durationMs ? formatDurationMs(step.durationMs) : null
       return {
         key: step.stepId,
         label: step.stepName,
         extra: (
           <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-            {sDuration && <span style={{ color: '#8b949e' }}>{sDuration}</span>}
+            {sDuration && <span style={{ color: 'var(--text-tertiary)' }}>{sDuration}</span>}
             <span style={{ color: sColor, fontWeight: 600, fontSize: 14 }}>{sIcon}</span>
           </span>
         ),
@@ -449,7 +448,7 @@ function JobStepLog({ events, run, onApprove }: JobStepLogProps) {
       label: group.jobName,
       extra: (
         <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-          {duration && <span style={{ color: '#8b949e' }}>{duration}</span>}
+          {duration && <span style={{ color: 'var(--text-tertiary)' }}>{duration}</span>}
           <span style={{ color, fontWeight: 600, fontSize: 14 }}>{icon}</span>
         </span>
       ),
@@ -489,7 +488,7 @@ function JobStepLog({ events, run, onApprove }: JobStepLogProps) {
       items={jobItems}
       defaultActiveKey={defaultJobKeys}
       size="small"
-      style={{ background: 'var(--bg-secondary, #f6f8fa)' }}
+      style={{ background: 'var(--bg-secondary)' }}
     />
   )
 }
@@ -614,6 +613,7 @@ const TERMINAL_STATUSES = new Set(['success', 'failed', 'cancelled', 'skipped', 
 const STATE_EVENT_PREFIXES = ['run.', 'job.', 'step.']
 
 export default function WorkflowRunDetail() {
+  useShellBack({ to: '/p/workflows/runs', label: 'Back to Runs' });
   const params = useParams<{ runId: string }>()
   const location = useLocation()
   const workflowName = (location.state as { workflowName?: string } | null)?.workflowName
@@ -712,10 +712,9 @@ function WorkflowRunDetailContent({ projectId, runId, hasProjects, workflowName 
   return (
     <UIPage>
       <header className={styles.header} aria-label="Run header">
-        <Link className={styles.backLink} to="/p/workflows/runs">← Runs</Link>
         <div className={styles.headerRow}>
           <div className={styles.headerIdentity}>
-            <h2>{run?.name ?? workflowName ?? `Workflow Run ${shortRunId}`}</h2>
+            <h1>{run?.name ?? workflowName ?? `Workflow Run ${shortRunId}`}</h1>
             {run && <><WorkflowStatusBadge status={run.status} /><RunElapsed run={run} /></>}
           </div>
           {run && <div className={styles.headerActions}>

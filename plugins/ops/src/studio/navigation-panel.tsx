@@ -182,7 +182,7 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
                 fontWeight: isActive ? 500 : 400,
                 textAlign: 'left',
                 cursor: 'pointer',
-                transition: 'background 120ms ease, color 120ms ease',
+                transition: 'background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)',
               }}
             >
               <UIIcon
@@ -245,7 +245,7 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
                         fontSize: 13,
                         textAlign: 'left',
                         cursor: 'pointer',
-                        transition: 'background 120ms ease, color 120ms ease',
+                        transition: 'background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)',
                       }}
                     >
                       <StatusDot
@@ -314,7 +314,7 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
                         fontSize: 13,
                         textAlign: 'left',
                         cursor: 'pointer',
-                        transition: 'background 120ms ease, color 120ms ease',
+                        transition: 'background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)',
                       }}
                     >
                       <StatusDot tone={tone} label={`${bucketLabel} ${bucket.thresholdState}`} />
@@ -369,7 +369,7 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
                     fontWeight: 500,
                     textAlign: 'left',
                     cursor: 'pointer',
-                    transition: 'background 120ms ease',
+                    transition: 'background var(--motion-fast) var(--ease-out)',
                   }}
                 >
                   <StatusDot

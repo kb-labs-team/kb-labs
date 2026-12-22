@@ -1,10 +1,11 @@
 import * as React from 'react';
 import { Layout, type MenuProps } from 'antd';
+import { useHostBridge } from '@kb-labs/studio-hooks';
 import { UIDropdown, UIInput, UITooltip } from '@kb-labs/studio-ui-kit';
 import {
-  AudioLines, Blocks, ChevronDown, ChevronRight, CircleGauge, CircleHelp, LayoutGrid,
-  MoreHorizontal, PanelsTopLeft, PanelLeftClose, PanelLeftOpen,
-  Search, Settings2, ShieldCheck, Workflow, type LucideIcon,
+  AudioLines, Blocks, ChevronDown, ChevronRight, CircleGauge, CircleHelp,
+  FlaskConical, MoreHorizontal, PanelsTopLeft, PanelLeftClose, PanelLeftOpen,
+  Search, Settings2, ShieldCheck, Store, Workflow, type LucideIcon,
 } from 'lucide-react';
 import { KBNotificationBell, type KBNotificationBellProps } from './kb-notification-bell';
 import styles from './kb-sidebar.module.css';
@@ -22,6 +23,8 @@ export interface NavigationItem {
   collapsible?: boolean;
   actions?: MenuProps['items'];
   attentionLabel?: string;
+  /** True when the user pinned this app to the rail / mobile bottom bar. */
+  pinned?: boolean;
 }
 
 export function PluginMonogram({ label }: { label: string }) {
@@ -48,11 +51,20 @@ export interface KBSidebarProps {
   userAvatar?: string;
   userName?: string;
   onOpenSearch?: () => void;
+  onOpenShortcuts?: () => void;
   projectSelector?: (collapsed: boolean) => React.ReactNode;
+  mobileProjectSelector?: () => React.ReactNode;
+  barProjectSelector?: () => React.ReactNode;
   contextPanel?: React.ReactNode;
+  renderContextPanel?: (closeOverlay: () => void) => React.ReactNode;
+  hasContextPanel?: boolean;
   contextKey?: string;
+  /** Render the secondary panel as a floating overlay beside the docked rail (tablet mode). */
+  overlayPanel?: boolean;
   expandedKeys?: string[];
   onExpandedChange?: (keys: string[]) => void;
+  /** Reorder pinned apps by key (used by mobile DnD pinned tiles). */
+  onReorderPinned?: (nextPinnedKeys: string[]) => void;
   panelFooter?: React.ReactNode;
   filterThreshold?: number;
   notifications?: KBNotificationBellProps['notifications'];
@@ -66,17 +78,17 @@ export interface KBSidebarProps {
 }
 
 const railIcons: Record<string, LucideIcon> = {
-  home: PanelsTopLeft, plugins: LayoutGrid, apps: Blocks, workflows: Workflow,
+  home: PanelsTopLeft, plugins: Store, apps: Blocks, workflows: Workflow,
   observability: AudioLines, admin: ShieldCheck, settings: Settings2,
 };
 
-function RailIcon({ item }: { item: NavigationItem }) {
+export function RailIcon({ item }: { item: NavigationItem }) {
   if (item.icon) return <>{item.icon}</>;
   const Icon = railIcons[item.key] ?? CircleGauge;
   return <Icon size={17} strokeWidth={1.6} aria-hidden="true" />;
 }
 
-function firstPath(item: NavigationItem): string | undefined {
+export function firstPath(item: NavigationItem): string | undefined {
   if (item.path) return item.path;
   for (const child of item.children ?? []) {
     const path = firstPath(child);
@@ -84,7 +96,7 @@ function firstPath(item: NavigationItem): string | undefined {
   }
 }
 
-function findItem(items: NavigationItem[], key?: string): NavigationItem | undefined {
+export function findItem(items: NavigationItem[], key?: string): NavigationItem | undefined {
   for (const item of items) {
     if (item.key === key) { return item; }
     const child = findItem(item.children ?? [], key);
@@ -92,11 +104,11 @@ function findItem(items: NavigationItem[], key?: string): NavigationItem | undef
   }
 }
 
-function containsItem(item: NavigationItem, key?: string): boolean {
+export function containsItem(item: NavigationItem, key?: string): boolean {
   return Boolean(findItem([item], key));
 }
 
-function findCurrent(items: NavigationItem[], path?: string): NavigationItem[] {
+export function findCurrent(items: NavigationItem[], path?: string): NavigationItem[] {
   if (!path) { return []; }
   let best: NavigationItem[] = [];
   let length = -1;
@@ -114,7 +126,7 @@ function findCurrent(items: NavigationItem[], path?: string): NavigationItem[] {
   return best;
 }
 
-function countApps(entries: NavigationItem[]): number {
+export function countApps(entries: NavigationItem[]): number {
   let total = 0;
   for (const item of entries) {
     if (item.type === 'divider') { continue; }
@@ -127,7 +139,26 @@ function countApps(entries: NavigationItem[]): number {
   return total;
 }
 
-function filterApps(entries: NavigationItem[], rawQuery: string): NavigationItem[] {
+export function shouldAutoCollapsePanel({
+  items,
+  currentPath,
+  contextKey,
+  hasContextPanel,
+}: {
+  items: NavigationItem[];
+  currentPath?: string;
+  contextKey?: string;
+  hasContextPanel?: boolean;
+}): boolean {
+  if (hasContextPanel) { return false; }
+  const current = findCurrent(items, currentPath);
+  const section = findItem(items, contextKey) ?? current[0] ?? items[0];
+  if (!section || section.key === 'apps' || section.pinned) { return false; }
+  const entries = section.children ?? (section.path ? [section] : []);
+  return entries.length <= 1;
+}
+
+export function filterApps(entries: NavigationItem[], rawQuery: string): NavigationItem[] {
   const query = rawQuery.trim().toLowerCase();
   if (!query) { return entries; }
 
@@ -161,7 +192,7 @@ function filterApps(entries: NavigationItem[], rawQuery: string): NavigationItem
 export function KBSidebar({
   items, collapsed: controlledCollapsed, onCollapse, width = 261, collapsedWidth = 50,
   currentPath, currentUrl, scope, onNavigate, onLogout, profileMenuItems, userAvatar, userName = 'User',
-  onOpenSearch, projectSelector, contextPanel, contextKey,
+  onOpenSearch, onOpenShortcuts, projectSelector, contextPanel, renderContextPanel, contextKey, overlayPanel = false,
   expandedKeys = [], onExpandedChange, panelFooter, filterThreshold = 8,
   notifications = [], pendingRequests,
   unreadNotificationsCount = 0, onMarkNotificationAsRead, onMarkAllNotificationsAsRead,
@@ -172,6 +203,7 @@ export function KBSidebar({
   const [sectionOverride, setSectionOverride] = React.useState<{ key: string; url?: string }>();
   const [filterQuery, setFilterQuery] = React.useState('');
   const [openActionsKey, setOpenActionsKey] = React.useState<string>();
+  const hostBridge = useHostBridge();
   const collapsed = controlledCollapsed ?? internalCollapsed;
   const setCollapsed = (value: boolean) => {
     if (controlledCollapsed === undefined) { setInternalCollapsed(value); }
@@ -227,6 +259,37 @@ export function KBSidebar({
     }
   }, [scope, activeRailKey, current, currentLeaf, selectedUrl]);
 
+  const closeOverlay = React.useCallback(() => {
+    if (overlayPanel) {
+      setCollapsed(true);
+    }
+  }, [overlayPanel]);
+
+  const navigateWithOverlay = React.useCallback(
+    (path: string) => {
+      onNavigate?.(path);
+      if (overlayPanel) {
+        setCollapsed(true);
+      }
+    },
+    [onNavigate, overlayPanel],
+  );
+
+  React.useEffect(() => {
+    if (!overlayPanel || collapsed) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setCollapsed(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [overlayPanel, collapsed]);
+
+  const resolvedContextPanel = renderContextPanel ? renderContextPanel(closeOverlay) : contextPanel;
+
   const selectRail = (item: NavigationItem) => {
     if (item.key === 'apps') {
       setSectionOverride({ key: item.key, url: selectedUrl });
@@ -238,7 +301,8 @@ export function KBSidebar({
     const match = previous && findCurrent([item], previous.url.split(/[?#]/)[0]);
     const path = previous && match?.at(-1)?.key === previous.key ? previous.url : firstPath(item);
     if (path && path !== selectedUrl) onNavigate?.(path);
-    if (collapsed) setCollapsed(false);
+    if (collapsed && !overlayPanel) setCollapsed(false);
+    if (overlayPanel && item.children?.length) setCollapsed(false);
   };
 
   const railButton = (item: NavigationItem) => (
@@ -320,7 +384,7 @@ export function KBSidebar({
         {item.path
           ? <button type="button" role="menuitem" aria-label={item.label} className={styles.panelLink}
               aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
-              onClick={() => { setSectionOverride(undefined); onNavigate?.(item.path!); }}>{item.label}</button>
+              onClick={() => { setSectionOverride(undefined); navigateWithOverlay(item.path!); }}>{item.label}</button>
           : <div className={groupClass}>{item.label}</div>}
         <div className={depth > 0 ? styles.nestedLinks : undefined}>{renderLinks(item.children ?? [], depth + 1)}</div>
       </div>;
@@ -331,7 +395,7 @@ export function KBSidebar({
         <div key={item.key} className={styles.linkRow}>
           <button type="button" role="menuitem" aria-label={item.label} className={styles.panelLink}
             aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
-            onClick={() => { setSectionOverride(undefined); if (item.path) { onNavigate?.(item.path); } }}>
+            onClick={() => { setSectionOverride(undefined); if (item.path) { navigateWithOverlay(item.path); } }}>
             {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
             <span className={styles.panelLinkLabel}>{item.label}</span>
           </button>
@@ -342,7 +406,7 @@ export function KBSidebar({
 
     return <button key={item.key} type="button" role="menuitem" aria-label={item.label} className={styles.panelLink}
       aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
-      onClick={() => { setSectionOverride(undefined); if (item.path) { onNavigate?.(item.path); } }}>
+      onClick={() => { setSectionOverride(undefined); if (item.path) { navigateWithOverlay(item.path); } }}>
       {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
       <span className={styles.panelLinkLabel}>{item.label}</span>
     </button>;
@@ -355,84 +419,143 @@ export function KBSidebar({
   const hasNotifications = onMarkNotificationAsRead && onMarkAllNotificationsAsRead &&
     onClearAllNotifications && onClearNotification;
 
-  return <AntSider collapsible collapsed={collapsed} width={width} collapsedWidth={collapsedWidth}
-    trigger={null} className={styles.sider} theme="light">
-    <div className={styles.sidebarBody}>
-      <div className={styles.rail}>
-        {projectSelector && <div className={styles.projectHeader}>{projectSelector(true)}</div>}
-        {collapsed && <UITooltip title="Expand sidebar" placement="right" trigger={['hover', 'focus']}>
-          <button type="button" className={styles.railButton} aria-label="Expand sidebar" onClick={() => setCollapsed(false)}>
-            <PanelLeftOpen size={16} strokeWidth={1.6} />
-          </button>
-        </UITooltip>}
-        {onOpenSearch && <UITooltip title="Search ⌘K" placement="right" trigger={['hover', 'focus']}>
-          <button type="button" aria-label="Search ⌘K" className={styles.railButton} onClick={onOpenSearch}>
-            <Search size={17} strokeWidth={1.6} aria-hidden="true" />
-          </button>
-        </UITooltip>}
-        <div className={styles.railDivider} />
-        <nav className={styles.railScroll} aria-label="Workspace navigation">
-          <div role="menu" aria-label="Workspace">{railItems.map(railButton)}</div>
-        </nav>
-        <div className={styles.railFooter}>
-          {hasNotifications && <div className={styles.bellWrap}>
-            <KBNotificationBell pendingRequests={pendingRequests} notifications={notifications} unreadCount={unreadNotificationsCount}
-              onMarkAsRead={onMarkNotificationAsRead!} onMarkAllAsRead={onMarkAllNotificationsAsRead!}
-              onClearAll={onClearAllNotifications!} onClearNotification={onClearNotification!}
-              onNotificationClick={onNotificationClick} />
-          </div>}
-          <div role="menu" aria-label="Administration and settings">{settingsItems.map(railButton)}</div>
-          <UIDropdown menu={{ items: profileItems }} placement="topLeft" trigger={['click']}
-            open={profileOpen} onOpenChange={setProfileOpen}>
-            <UITooltip title={userName} placement="right" trigger={['hover', 'focus']} open={profileOpen ? false : undefined}>
-              <button type="button" className={styles.avatarButton} aria-label={`Profile menu: ${userName}`}>
-                {userAvatar ? <img src={userAvatar} alt="" /> : <span>{userName.charAt(0).toUpperCase()}</span>}
-              </button>
-            </UITooltip>
-          </UIDropdown>
-        </div>
+  const panelElement = !collapsed && (
+    <section
+      className={overlayPanel ? `${styles.panel} ${styles.overlayPanel}` : styles.panel}
+      aria-label={panelTitle}
+      style={overlayPanel ? { left: collapsedWidth, width: Math.max(width - collapsedWidth, 240) } : undefined}
+      data-testid={overlayPanel ? 'studio-tablet-overlay-panel' : undefined}
+    >
+      <div className={styles.panelHeader}>
+        <span>{panelTitle}</span>
+        <button type="button" className={styles.panelToggle} aria-label="Collapse sidebar"
+          title="Collapse sidebar" onClick={() => setCollapsed(true)}>
+          <PanelLeftClose size={16} strokeWidth={1.6} />
+        </button>
       </div>
-      { !collapsed && <section className={styles.panel} aria-label={panelTitle}>
-        <div className={styles.panelHeader}>
-          <span>{panelTitle}</span>
-          <button type="button" className={styles.panelToggle} aria-label="Collapse sidebar"
-            title="Collapse sidebar" onClick={() => setCollapsed(true)}>
-            <PanelLeftClose size={16} strokeWidth={1.6} />
-          </button>
+      {showFilter && (
+        <div className={styles.panelFilter}>
+          <UIInput
+            aria-label="Filter apps"
+            placeholder="Filter apps"
+            size="small"
+            allowClear
+            prefix={<Search size={13} strokeWidth={1.6} aria-hidden="true" />}
+            value={filterQuery}
+            onChange={(value) => setFilterQuery(value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && filterQuery) {
+                event.stopPropagation();
+                setFilterQuery('');
+              }
+            }}
+          />
         </div>
-        {showFilter && (
-          <div className={styles.panelFilter}>
-            <UIInput
-              aria-label="Filter apps"
-              placeholder="Filter apps"
-              size="small"
-              allowClear
-              prefix={<Search size={13} strokeWidth={1.6} aria-hidden="true" />}
-              value={filterQuery}
-              onChange={(value) => setFilterQuery(value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && filterQuery) {
-                  event.stopPropagation();
-                  setFilterQuery('');
-                }
-              }}
-            />
+      )}
+      <div className={styles.panelScroll} key={activeRailKey}>
+        {(activeRailKey === contextKey ? resolvedContextPanel : undefined) ?? (
+          <div role="menu" aria-label={panelTitle}>
+            {normalizedFilter && panelEntries.length === 0
+              ? <div className={styles.emptyFilter}>No matching apps</div>
+              : renderLinks(panelEntries)}
           </div>
         )}
-        <div className={styles.panelScroll} key={activeRailKey}>
-          {(activeRailKey === contextKey ? contextPanel : undefined) ?? (
-            <div role="menu" aria-label={panelTitle}>
-              {normalizedFilter && panelEntries.length === 0
-                ? <div className={styles.emptyFilter}>No matching apps</div>
-                : renderLinks(panelEntries)}
+      </div>
+      {isAppsPanel && panelFooter && <div className={styles.panelFooter}>{panelFooter}</div>}
+      <UIDropdown
+        trigger={['click']}
+        placement="topLeft"
+        menu={{
+          items: [
+            ...(onOpenShortcuts
+              ? [{ key: 'shortcuts', label: 'Keyboard shortcuts (?)', onClick: () => onOpenShortcuts() }]
+              : []),
+            {
+              key: 'docs',
+              label: 'Documentation',
+              onClick: () => {
+                if (hostBridge.isNative) {
+                  void hostBridge.openExternal('https://github.com/kb-labs');
+                } else {
+                  window.open('https://github.com/kb-labs', '_blank', 'noopener,noreferrer');
+                }
+              },
+            },
+          ],
+        }}
+      >
+        <button type="button" className={styles.helpLink}>
+          <CircleHelp size={16} strokeWidth={1.6} aria-hidden="true" /> Help
+        </button>
+      </UIDropdown>
+    </section>
+  );
+
+  return (
+    <>
+      {overlayPanel && !collapsed && (
+        <div
+          className={styles.overlayBackdrop}
+          aria-hidden="true"
+          onClick={() => setCollapsed(true)}
+        />
+      )}
+      <AntSider collapsible collapsed={overlayPanel ? true : collapsed} width={width} collapsedWidth={collapsedWidth}
+        trigger={null} className={styles.sider} theme="light">
+        <div className={styles.sidebarBody}>
+          <div className={styles.rail}>
+            <div className={styles.projectHeader}>
+              {projectSelector ? projectSelector(true) : (
+                <UITooltip title="KB Labs Studio" placement="right" trigger={['hover', 'focus']}>
+                  <button
+                    type="button"
+                    className={styles.brandButton}
+                    aria-label="KB Labs Studio"
+                    onClick={() => {
+                      setSectionOverride(undefined);
+                      if (selectedUrl !== '/') {
+                        onNavigate?.('/');
+                      }
+                    }}
+                  >
+                    <span className={styles.projectMark} aria-hidden="true">
+                      <FlaskConical size={14} strokeWidth={1.8} />
+                    </span>
+                  </button>
+                </UITooltip>
+              )}
             </div>
-          )}
+            {collapsed && <UITooltip title="Expand sidebar" placement="right" trigger={['hover', 'focus']}>
+              <button type="button" className={styles.railButton} aria-label="Expand sidebar" onClick={() => setCollapsed(false)}>
+                <PanelLeftOpen size={16} strokeWidth={1.6} />
+              </button>
+            </UITooltip>}
+            <div className={styles.railDivider} />
+            <nav className={styles.railScroll} aria-label="Workspace navigation">
+              <div role="menu" aria-label="Workspace">{railItems.map(railButton)}</div>
+            </nav>
+            <div className={styles.railFooter}>
+              {hasNotifications && <div className={styles.bellWrap}>
+                <KBNotificationBell pendingRequests={pendingRequests} notifications={notifications} unreadCount={unreadNotificationsCount}
+                  onMarkAsRead={onMarkNotificationAsRead!} onMarkAllAsRead={onMarkAllNotificationsAsRead!}
+                  onClearAll={onClearAllNotifications!} onClearNotification={onClearNotification!}
+                  onNotificationClick={onNotificationClick} />
+              </div>}
+              <div role="menu" aria-label="Administration and settings">{settingsItems.map(railButton)}</div>
+              <UIDropdown menu={{ items: profileItems }} placement="topLeft" trigger={['click']}
+                open={profileOpen} onOpenChange={setProfileOpen}>
+                <UITooltip title={userName} placement="right" trigger={['hover', 'focus']} open={profileOpen ? false : undefined}>
+                  <button type="button" className={styles.avatarButton} aria-label={`Profile menu: ${userName}`}>
+                    {userAvatar ? <img src={userAvatar} alt="" /> : <span>{userName.charAt(0).toUpperCase()}</span>}
+                  </button>
+                </UITooltip>
+              </UIDropdown>
+            </div>
+          </div>
+          {!overlayPanel && panelElement}
         </div>
-        {isAppsPanel && panelFooter && <div className={styles.panelFooter}>{panelFooter}</div>}
-        <a className={styles.helpLink} href="https://github.com/kb-labs" target="_blank" rel="noreferrer">
-          <CircleHelp size={16} strokeWidth={1.6} /> Help
-        </a>
-      </section>}
-    </div>
-  </AntSider>;
+      </AntSider>
+      {overlayPanel && panelElement}
+    </>
+  );
 }

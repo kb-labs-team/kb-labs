@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { STUDIO_NAVIGATION_SECTIONS } from '@kb-labs/plugin-contracts/studio-navigation';
-import { UIButton, UICheckbox, UIInput, UISelect, UIPopconfirm, UIIcon } from '@kb-labs/studio-ui-kit';
+import { UIButton, UICheckbox, UIConfirmModal, UIIcon, UIInput, UISelect } from '@kb-labs/studio-ui-kit';
 import { useSettings, type CustomNavigationSection } from '@/providers/settings-provider';
 import { useNavigationItems } from '@/providers/navigation-items-provider';
 import { EMPTY_NAVIGATION_PREFERENCES } from '@/utils/navigation-settings-migration';
@@ -26,6 +26,8 @@ export function NavigationSettings() {
     () => new Set(orderedSections.map((section) => section.id)),
     [orderedSections],
   );
+  const [deleteSectionTarget, setDeleteSectionTarget] = React.useState<{ id: string; label: string } | null>(null);
+  const [resetOpen, setResetOpen] = React.useState(false);
 
   const hasCustomizations =
     nav.pinnedKeys.length > 0 ||
@@ -136,18 +138,13 @@ export function NavigationSettings() {
                   onClick={() => moveSection(index, 1)}
                 />
                 {custom && (
-                  <UIPopconfirm
-                    title="Delete this section?"
-                    description="Its Apps will return to their default sections."
-                    onConfirm={() => deleteCustomSection(custom.id)}
-                  >
-                    <UIButton
-                      size="small"
-                      danger
-                      aria-label={`Delete section ${section.label}`}
-                      icon={<UIIcon name="DeleteOutlined" />}
-                    />
-                  </UIPopconfirm>
+                  <UIButton
+                    size="small"
+                    danger
+                    aria-label={`Delete section ${section.label}`}
+                    icon={<UIIcon name="DeleteOutlined" />}
+                    onClick={() => setDeleteSectionTarget({ id: custom.id, label: section.label })}
+                  />
                 )}
               </div>
             </div>
@@ -225,16 +222,40 @@ export function NavigationSettings() {
         })}
         {hasCustomizations && (
           <div className={styles.actions}>
-            <UIPopconfirm
-              title="Reset all navigation customizations?"
-              description="All personal sections, placements, ordering, pins, hidden Apps, and expanded state will be cleared."
-              onConfirm={() => updateSettings({ navigation: EMPTY_NAVIGATION_PREFERENCES })}
-            >
-              <UIButton danger>Reset Navigation</UIButton>
-            </UIPopconfirm>
+            <UIButton danger onClick={() => setResetOpen(true)}>Reset navigation</UIButton>
           </div>
         )}
       </section>
+
+      <UIConfirmModal
+        open={deleteSectionTarget !== null}
+        title="Delete this section?"
+        description="Its Apps will return to their default sections."
+        confirmLabel="Delete"
+        cancelLabel="Cancel"
+        danger
+        onCancel={() => setDeleteSectionTarget(null)}
+        onConfirm={() => {
+          if (deleteSectionTarget) {
+            deleteCustomSection(deleteSectionTarget.id);
+          }
+          setDeleteSectionTarget(null);
+        }}
+      />
+
+      <UIConfirmModal
+        open={resetOpen}
+        title="Reset all navigation customizations?"
+        description="All personal sections, placements, ordering, pins, hidden Apps, and expanded state will be cleared."
+        confirmLabel="Reset"
+        cancelLabel="Cancel"
+        danger
+        onCancel={() => setResetOpen(false)}
+        onConfirm={() => {
+          updateSettings({ navigation: EMPTY_NAVIGATION_PREFERENCES });
+          setResetOpen(false);
+        }}
+      />
     </>
   );
 }

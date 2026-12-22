@@ -1,12 +1,20 @@
 import * as React from 'react';
-import { UIDropdown, UITooltip } from '@kb-labs/studio-ui-kit';
-import { ChevronsUpDown, FlaskConical } from 'lucide-react';
+import { UIDrawer, UIDropdown, UITooltip } from '@kb-labs/studio-ui-kit';
+import { Check, ChevronsUpDown, FlaskConical } from 'lucide-react';
 import { useProjects } from '@kb-labs/studio-data-client';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
 import styles from './ui/kb-sidebar.module.css';
 
-export function ProjectContextSelector({ ariaLabel = 'Active project', collapsed = false }: { ariaLabel?: string; collapsed?: boolean }) {
+export function ProjectContextSelector({
+  ariaLabel = 'Active project',
+  collapsed = false,
+  variant = 'sidebar',
+}: {
+  ariaLabel?: string;
+  collapsed?: boolean;
+  variant?: 'sidebar' | 'compact' | 'bar';
+}) {
   const { projects } = useDataSources();
   const { data, isLoading } = useProjects(projects);
   const { projectId, setProjectId } = useProjectContext();
@@ -22,26 +30,121 @@ export function ProjectContextSelector({ ariaLabel = 'Active project', collapsed
   const activeProject = projectsList.find((project) => project.id === projectId);
   const label = isLoading ? 'Loading projects' : (activeProject?.name ?? (projectsList.length ? 'Select project' : 'No projects'));
 
-  return (
-    <UIDropdown
+  if (variant === 'compact') {
+    const initial = activeProject?.name?.trim().charAt(0).toUpperCase();
+    return (
+      <>
+        <button
+          type="button"
+          className={styles.projectCompact}
+          aria-label={`${ariaLabel}: ${label}`}
+          disabled={isLoading || projectsList.length === 0}
+          onClick={() => setDropdownOpen(true)}
+        >
+          <span className={styles.projectCompactMark} aria-hidden="true">
+            {initial || <FlaskConical size={11} strokeWidth={1.9} />}
+          </span>
+          <span className={styles.projectCompactLabel}>{label}</span>
+          <ChevronsUpDown size={12} strokeWidth={1.8} className={styles.projectSelectorChevron} aria-hidden="true" />
+        </button>
+        <UIDrawer
+          title="Select project"
+          placement="bottom"
+          height="auto"
+          open={dropdownOpen}
+          onClose={() => setDropdownOpen(false)}
+          mobileBottomSheet
+        >
+          <div role="menu" aria-label={ariaLabel} className={styles.projectSheetList}>
+            {projectsList.map((project) => {
+              const selected = project.id === projectId;
+              const mark = project.name?.trim().charAt(0).toUpperCase() || '?';
+              return (
+                <button
+                  key={project.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={selected}
+                  className={[styles.projectSheetItem, selected && styles.projectSheetItemActive].filter(Boolean).join(' ')}
+                  disabled={isLoading}
+                  onClick={() => {
+                    setProjectId(project.id);
+                    setDropdownOpen(false);
+                  }}
+                >
+                  <span className={styles.projectSheetItemMain}>
+                    <span className={styles.projectSheetMark} aria-hidden="true">{mark}</span>
+                    <span className={styles.projectSheetItemLabel}>{project.name}</span>
+                  </span>
+                  {selected && <Check size={16} strokeWidth={2.2} className={styles.projectSheetCheck} aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>
+        </UIDrawer>
+      </>
+    );
+  }
+
+  if (variant === 'bar') {
+    const initial = activeProject?.name?.trim().charAt(0).toUpperCase();
+    return (
+      <UIDropdown
         trigger={['click']}
         open={dropdownOpen}
         onOpenChange={setDropdownOpen}
         placement="bottomLeft"
-        align={collapsed ? { offset: [80, -40] } : undefined}
         menu={{
           selectedKeys: projectId ? [projectId] : [],
-          items: projectsList.map(project => ({
-            key: project.id, label: project.name, disabled: isLoading,
-            onClick: () => { setProjectId(project.id); setDropdownOpen(false); },
+          items: projectsList.map((project) => ({
+            key: project.id,
+            label: project.name,
+            disabled: isLoading,
+            onClick: () => {
+              setProjectId(project.id);
+              setDropdownOpen(false);
+            },
           })),
         }}
       >
-        <UITooltip title={label} placement="right" trigger={['hover', 'focus']} open={dropdownOpen ? false : undefined}><button type="button" className={`${styles.projectSelector} ${collapsed ? styles.projectSelectorCollapsed : ''}`} aria-label={`${ariaLabel}: ${label}`} disabled={isLoading || projectsList.length === 0}>
+        <button
+          type="button"
+          className={styles.projectBar}
+          aria-label={`${ariaLabel}: ${label}`}
+          disabled={isLoading || projectsList.length === 0}
+        >
+          <span className={styles.projectBarMark} aria-hidden="true">
+            {initial || <FlaskConical size={11} strokeWidth={1.9} />}
+          </span>
+          <span className={styles.projectBarLabel}>{label}</span>
+          <ChevronsUpDown size={12} strokeWidth={1.8} className={styles.projectSelectorChevron} aria-hidden="true" />
+        </button>
+      </UIDropdown>
+    );
+  }
+
+  return (
+    <UIDropdown
+      trigger={['click']}
+      open={dropdownOpen}
+      onOpenChange={setDropdownOpen}
+      placement="bottomLeft"
+      align={collapsed ? { offset: [80, -40] } : undefined}
+      menu={{
+        selectedKeys: projectId ? [projectId] : [],
+        items: projectsList.map(project => ({
+          key: project.id, label: project.name, disabled: isLoading,
+          onClick: () => { setProjectId(project.id); setDropdownOpen(false); },
+        })),
+      }}
+    >
+      <UITooltip title={label} placement="right" trigger={['hover', 'focus']} open={dropdownOpen ? false : undefined}>
+        <button type="button" className={`${styles.projectSelector} ${collapsed ? styles.projectSelectorCollapsed : ''}`} aria-label={`${ariaLabel}: ${label}`} disabled={isLoading || projectsList.length === 0}>
           <span className={styles.projectMark}><FlaskConical size={14} strokeWidth={1.8} aria-hidden="true" /></span>
           {!collapsed && <span className={styles.projectSelectorLabel}>{label}</span>}
           {!collapsed && <ChevronsUpDown size={14} className={styles.projectSelectorChevron} aria-hidden="true" />}
-        </button></UITooltip>
+        </button>
+      </UITooltip>
     </UIDropdown>
   );
 }

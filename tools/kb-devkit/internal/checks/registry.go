@@ -19,6 +19,7 @@ func init() {
 		&StructureRule{},
 		&DepsRule{},
 		&ReleaseBoundaryRule{},
+		&StudioStandardsRule{},
 	}
 }
 

@@ -32,11 +32,11 @@ export function ConnectionBadge({ status, lastEventAt }: ConnectionBadgeProps) {
 
   if (status === 'live') {
     return (
-      <span style={{ ...CONTAINER, color: 'var(--color-success, #3fb950)' }} title={tooltip}>
+      <span style={{ ...CONTAINER, color: 'var(--success-text)' }} title={tooltip}>
         <span
           style={{
             ...DOT_STYLE,
-            background: 'var(--color-success, #3fb950)',
+            background: 'var(--success-text)',
             boxShadow: '0 0 0 0 rgba(63,185,80,0.4)',
             animation: 'kb-sse-pulse 2s ease-in-out infinite',
           }}
@@ -55,8 +55,8 @@ export function ConnectionBadge({ status, lastEventAt }: ConnectionBadgeProps) {
 
   if (status === 'reconnecting') {
     return (
-      <span style={{ ...CONTAINER, color: 'var(--color-warning, #d29922)' }} title="Reconnecting to event stream…">
-        <span style={{ ...DOT_STYLE, background: 'var(--color-warning, #d29922)', opacity: 0.9 }} />
+      <span style={{ ...CONTAINER, color: 'var(--warning-text)' }} title="Reconnecting to event stream…">
+        <span style={{ ...DOT_STYLE, background: 'var(--warning-text)', opacity: 0.9 }} />
         Reconnecting…
       </span>
     )
@@ -64,8 +64,8 @@ export function ConnectionBadge({ status, lastEventAt }: ConnectionBadgeProps) {
 
   // connecting
   return (
-    <span style={{ ...CONTAINER, color: 'var(--text-tertiary, #8b949e)' }} title="Connecting to event stream…">
-      <span style={{ ...DOT_STYLE, background: 'var(--text-tertiary, #8b949e)' }} />
+    <span style={{ ...CONTAINER, color: 'var(--text-tertiary)' }} title="Connecting to event stream…">
+      <span style={{ ...DOT_STYLE, background: 'var(--text-tertiary)' }} />
       Connecting…
     </span>
   )
