@@ -2882,3 +2882,276 @@ func TestUpdateCommandNeedsAnInstallation(t *testing.T) {
 		t.Fatalf("update without an active receipt changed install-root bytes: err=%v", err)
 	}
 }
+
+func writeOptionalComponentsUpdateIndex(t *testing.T, version string) string {
+	t.Helper()
+	source := testReleaseCatalog(t, version)
+	source.Platforms[0].Config = []catalog.ConfigRequirement{
+		{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`},
+	}
+	source.Platforms[0].Host = testHostOnFreePort(t)
+	source.Platforms[0].Profiles = map[string]contracts.ServiceGraph{
+		"default": {
+			PlatformVersion: version,
+			Services: []contracts.Service{
+				{ID: "gateway", Command: "gateway", Port: freeLoopbackPort(t)},
+				{ID: "rest", Command: "rest", Port: freeLoopbackPort(t)},
+				{ID: "workflow", Command: "workflow", Port: freeLoopbackPort(t)},
+				{ID: "mcp-daemon", Command: "mcp-daemon", Port: freeLoopbackPort(t)},
+				{ID: "studio", Command: "studio", Port: freeLoopbackPort(t)},
+			},
+		},
+		"client": {PlatformVersion: version, Profile: "client"},
+	}
+	source.Platforms[0].ServiceSelection = &catalog.ServiceSelectionMetadata{
+		BaselineServices: []string{"gateway", "rest"},
+		OptionalComponents: map[string][]string{
+			"workflow": {"workflow"},
+			"mcp":      {"mcp-daemon"},
+			"studio":   {"studio"},
+		},
+	}
+	sealed, err := sealTestCatalog(t, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexPath := filepath.Join(t.TempDir(), "release-index.json")
+	if err := os.WriteFile(indexPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return indexPath
+}
+
+func parseUpdateFlagsForTest(t *testing.T, args ...string) (directRequest, string, string) {
+	t.Helper()
+	descriptor, ok := lookupOperationDescriptor("update")
+	if !ok {
+		t.Fatal("update descriptor not found")
+	}
+	cmd := &cobra.Command{Use: "kb-create update"}
+	values := make(map[string]any, len(descriptor.Flags))
+	registerLocalFlags(cmd, descriptor.Flags, values)
+	if err := cmd.Flags().Parse(args); err != nil {
+		t.Fatalf("parse update flags %v: %v", args, err)
+	}
+	flags := newCommandFlagReader(cmd, values)
+	return readUpdateRequest(flags), flags.String("config"), flags.String("input")
+}
+
+func resolvedServiceIDs(plan contracts.ResolvedInstallPlan) []string {
+	ids := make([]string, 0, len(plan.ServiceGraph.Services))
+	for _, service := range plan.ServiceGraph.Services {
+		ids = append(ids, service.ID)
+	}
+	return ids
+}
+
+func resolvedComponentsConfigPatch(plan contracts.ResolvedInstallPlan) (string, bool) {
+	var value string
+	found := false
+	for _, patch := range plan.ConfigPatches {
+		if patch.Path == "/platform/components" {
+			value = patch.JSON
+			found = true
+		}
+	}
+	return value, found
+}
+
+// case: S-023.20
+func TestUpdatePreservesOptionalComponentsAndRespectsExplicitOverrides(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	indexPath := writeOptionalComponentsUpdateIndex(t, "2.1.0")
+	root := filepath.Join(t.TempDir(), "platform")
+	installedComponents := []string{"mcp", "studio", "workflow"}
+	writeVersionedReceipt(t, root, contracts.InstallReceipt{
+		ID: "receipt-before-update",
+		Plan: contracts.ResolvedInstallPlan{
+			Request: contracts.InstallRequest{
+				Schema:         contracts.RequestSchema,
+				PlatformRoot:   root,
+				ServiceProfile: "default",
+				Components:     &installedComponents,
+			},
+			ServiceGraph: contracts.ServiceGraph{PlatformVersion: "2.0.0", Profile: "default"},
+		},
+	})
+
+	configWithoutComponents := filepath.Join(t.TempDir(), "update-no-components.yaml")
+	if err := os.WriteFile(configWithoutComponents, []byte("platformRoot: "+root+"\nplatform:\n  version: 2.1.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configWithEmptyComponents := filepath.Join(t.TempDir(), "update-empty-components.yaml")
+	if err := os.WriteFile(configWithEmptyComponents, []byte("platformRoot: "+root+"\nplatform:\n  version: 2.1.0\ncomponents: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inputWithoutComponents := filepath.Join(t.TempDir(), "input-no-components.json")
+	inputNoCompBytes, err := json.Marshal(map[string]any{
+		"schema":       contracts.RequestSchema,
+		"platformRoot": root,
+		"platform":     map[string]any{"version": "2.1.0"},
+		"policy":       string(contracts.PolicyStrict),
+		"source":       string(contracts.SourceRegistry),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inputWithoutComponents, inputNoCompBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inputWithEmptyComponents := filepath.Join(t.TempDir(), "input-empty-components.json")
+	inputEmptyCompBytes, err := json.Marshal(map[string]any{
+		"schema":       contracts.RequestSchema,
+		"platformRoot": root,
+		"platform":     map[string]any{"version": "2.1.0"},
+		"policy":       string(contracts.PolicyStrict),
+		"source":       string(contracts.SourceRegistry),
+		"components":   []string{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inputWithEmptyComponents, inputEmptyCompBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name           string
+		args           []string
+		wantComponents []string
+		wantServices   []string
+		wantPatchJSON  string
+	}{
+		{
+			name:           "omitted --components preserves active components",
+			args:           []string{"--platform-root", root, "--platform-version", "2.1.0"},
+			wantComponents: []string{"mcp", "studio", "workflow"},
+			wantServices:   []string{"gateway", "mcp-daemon", "rest", "studio", "workflow"},
+			wantPatchJSON:  `["mcp","studio","workflow"]`,
+		},
+		{
+			name:           "explicit empty --components clears optional components",
+			args:           []string{"--platform-root", root, "--platform-version", "2.1.0", "--components", ""},
+			wantComponents: []string{},
+			wantServices:   []string{"gateway", "rest"},
+			wantPatchJSON:  `[]`,
+		},
+		{
+			name:           "explicit --components studio replaces optional components",
+			args:           []string{"--platform-root", root, "--platform-version", "2.1.0", "--components", "studio"},
+			wantComponents: []string{"studio"},
+			wantServices:   []string{"gateway", "rest", "studio"},
+			wantPatchJSON:  `["studio"]`,
+		},
+		{
+			name:           "--config without components preserves active optional components",
+			args:           []string{"--config", configWithoutComponents},
+			wantComponents: []string{"mcp", "studio", "workflow"},
+			wantServices:   []string{"gateway", "mcp-daemon", "rest", "studio", "workflow"},
+			wantPatchJSON:  `["mcp","studio","workflow"]`,
+		},
+		{
+			name:           "--config with empty components clears optional components",
+			args:           []string{"--config", configWithEmptyComponents},
+			wantComponents: []string{},
+			wantServices:   []string{"gateway", "rest"},
+			wantPatchJSON:  `[]`,
+		},
+		{
+			name:           "--input without components preserves active optional components",
+			args:           []string{"--input", inputWithoutComponents},
+			wantComponents: []string{"mcp", "studio", "workflow"},
+			wantServices:   []string{"gateway", "mcp-daemon", "rest", "studio", "workflow"},
+			wantPatchJSON:  `["mcp","studio","workflow"]`,
+		},
+		{
+			name:           "--input with empty components clears optional components",
+			args:           []string{"--input", inputWithEmptyComponents},
+			wantComponents: []string{},
+			wantServices:   []string{"gateway", "rest"},
+			wantPatchJSON:  `[]`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			direct, cfgFile, reqFile := parseUpdateFlagsForTest(t, tc.args...)
+			resolved, failure := resolvePlan(planInput{
+				Operation:   "update",
+				Index:       indexPath,
+				ConfigFile:  cfgFile,
+				RequestFile: reqFile,
+				Direct:      direct,
+			})
+			if failure != nil {
+				t.Fatalf("resolvePlan(update) failed: code=%s msg=%s cause=%v", failure.Code, failure.Message, failure.Cause)
+			}
+			if resolved.Plan.Request.Components == nil || !reflect.DeepEqual(*resolved.Plan.Request.Components, tc.wantComponents) {
+				t.Fatalf("plan.Request.Components = %#v, want %#v", resolved.Plan.Request.Components, tc.wantComponents)
+			}
+			if got := resolvedServiceIDs(resolved.Plan); !reflect.DeepEqual(got, tc.wantServices) {
+				t.Fatalf("plan.ServiceGraph.Services = %v, want %v", got, tc.wantServices)
+			}
+			patchJSON, ok := resolvedComponentsConfigPatch(resolved.Plan)
+			if !ok || patchJSON != tc.wantPatchJSON {
+				t.Fatalf("plan /platform/components patch = (%q, %t), want (%q, true)", patchJSON, ok, tc.wantPatchJSON)
+			}
+		})
+	}
+}
+
+// case: S-023.20
+func TestUpdatePreservesClientServiceProfileAndDeepCopiesComponents(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	indexPath := writeOptionalComponentsUpdateIndex(t, "2.1.0")
+	root := filepath.Join(t.TempDir(), "client-platform")
+	writeVersionedReceipt(t, root, contracts.InstallReceipt{
+		ID: "receipt-client",
+		Plan: contracts.ResolvedInstallPlan{
+			Request: contracts.InstallRequest{
+				Schema:         contracts.RequestSchema,
+				PlatformRoot:   root,
+				ServiceProfile: "client",
+			},
+			ServiceGraph: contracts.ServiceGraph{PlatformVersion: "2.0.0", Profile: "client"},
+		},
+	})
+	direct, _, _ := parseUpdateFlagsForTest(t, "--platform-root", root, "--platform-version", "2.1.0")
+	resolved, failure := resolvePlan(planInput{
+		Operation: "update",
+		Index:     indexPath,
+		Direct:    direct,
+	})
+	if failure != nil {
+		t.Fatalf("resolvePlan(client update) failed: code=%s msg=%s cause=%v", failure.Code, failure.Message, failure.Cause)
+	}
+	if resolved.Plan.Request.ServiceProfile != "client" || resolved.Plan.Request.Components != nil {
+		t.Fatalf("client update request = profile:%q components:%#v, want client/nil", resolved.Plan.Request.ServiceProfile, resolved.Plan.Request.Components)
+	}
+
+	empty := []string{}
+	mergedEmpty := mergeUpdateRequestDefaults(contracts.InstallRequest{}, contracts.ResolvedInstallPlan{
+		Request: contracts.InstallRequest{ServiceProfile: "default", Components: &empty},
+	})
+	if mergedEmpty.Components == nil || *mergedEmpty.Components == nil || len(*mergedEmpty.Components) != 0 {
+		t.Fatalf("empty active components did not stay non-nil empty slice: %#v", mergedEmpty.Components)
+	}
+	activeComponents := []string{"mcp", "studio"}
+	mergedCopy := mergeUpdateRequestDefaults(contracts.InstallRequest{}, contracts.ResolvedInstallPlan{
+		Request: contracts.InstallRequest{ServiceProfile: "default", Components: &activeComponents},
+	})
+	(*mergedCopy.Components)[0] = "workflow"
+	if activeComponents[0] != "mcp" {
+		t.Fatalf("mergeUpdateRequestDefaults mutated active receipt components slice: %v", activeComponents)
+	}
+	explicitClient := mergeUpdateRequestDefaults(contracts.InstallRequest{ServiceProfile: "client"}, contracts.ResolvedInstallPlan{
+		Request: contracts.InstallRequest{ServiceProfile: "default", Components: &activeComponents},
+	})
+	if explicitClient.ServiceProfile != "client" || explicitClient.Components != nil {
+		t.Fatalf("explicit client profile inherited local components: profile=%q components=%#v", explicitClient.ServiceProfile, explicitClient.Components)
+	}
+}
