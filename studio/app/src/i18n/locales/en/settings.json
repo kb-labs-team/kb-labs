@@ -1,0 +1,91 @@
+{
+  "pages": {
+    "appearance": {
+      "title": "Appearance",
+      "description": "Personalize how Studio looks and which language it uses on this device."
+    },
+    "navigation": {
+      "title": "Navigation",
+      "description": "Organize contributed Apps in your sidebar."
+    },
+    "privacy": {
+      "title": "Data & Privacy",
+      "description": "Manage your locally stored preferences and backups."
+    },
+    "experimental": {
+      "title": "Experimental",
+      "description": "Manage access to in-progress Studio features."
+    }
+  },
+  "theme": {
+    "heading": "Theme",
+    "description": "Choose a color theme or follow your system appearance.",
+    "label": "Theme",
+    "dark": "Dark",
+    "light": "Light",
+    "auto": "Automatic"
+  },
+  "language": {
+    "heading": "Language",
+    "description": "Choose the interface language for Studio. CLI, MCP schemas, and protocol logs remain in English.",
+    "label": "Language",
+    "system": "Automatic",
+    "systemHint": "Matches your system or browser language (currently {resolved}).",
+    "en": "English",
+    "ru": "Русский"
+  },
+  "navigation": {
+    "sectionsHeading": "Sections",
+    "sectionsDescription": "Reorder built-in sections or add personal sections inside Apps. Empty sections are omitted.",
+    "sectionNamePlaceholder": "Section name",
+    "moveSectionUp": "Move {label} up",
+    "moveSectionDown": "Move {label} down",
+    "deleteSectionAria": "Delete section {label}",
+    "addSection": "Add section",
+    "appsHeading": "Apps",
+    "appsDescription": "Choose each App's section, pin it to the rail, or hide it from Apps. Changes are stored locally.",
+    "emptyApps": "No contributed Apps available.",
+    "headerApp": "App",
+    "headerSection": "Section",
+    "headerPin": "Pin",
+    "headerHide": "Hide",
+    "hiddenFromApps": "Hidden from Apps",
+    "sectionForApp": "Section for {label}",
+    "defaultSection": "Default ({section})",
+    "pinSrOnly": "{label} to sidebar",
+    "hideSrOnly": "{label}",
+    "resetNavigation": "Reset navigation",
+    "deleteSectionTitle": "Delete this section?",
+    "deleteSectionDescription": "Its Apps will return to their default sections.",
+    "resetTitle": "Reset all navigation customizations?",
+    "resetDescription": "All personal sections, placements, ordering, pins, hidden Apps, and expanded state will be cleared."
+  },
+  "privacy": {
+    "backupHeading": "Backup & transfer",
+    "exportTitle": "Export settings",
+    "exportDescription": "Download your current preferences as a JSON backup.",
+    "exportAction": "Export settings",
+    "exportSuccess": "Settings exported",
+    "exportError": "Failed to export settings: {error}",
+    "importTitle": "Import settings",
+    "importDescription": "Restore preferences from a JSON file. This overwrites your current settings.",
+    "importAction": "Import settings",
+    "importSuccess": "Settings imported",
+    "importError": "Failed to import settings: {error}",
+    "readError": "Failed to read settings file",
+    "localDataHeading": "Local data",
+    "clearTitle": "Clear local data",
+    "clearDescription": "Remove locally stored preferences and reset Studio defaults. This cannot be undone.",
+    "clearAction": "Clear local data",
+    "clearSuccess": "Local preferences cleared",
+    "clearError": "Failed to clear data: {error}",
+    "confirmTitle": "Clear all local data?",
+    "confirmDescription": "This will reset all preferences, language, and theme settings to defaults. This cannot be undone.",
+    "confirmAction": "Clear"
+  },
+  "experimental": {
+    "heading": "Feature switches",
+    "description": "Optional diagnostics and in-progress controls stored on this device.",
+    "learnMore": "Learn more"
+  }
+}

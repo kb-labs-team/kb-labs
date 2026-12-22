@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Layout as AntLayout } from 'antd';
 import { ArrowLeft, Search } from 'lucide-react';
 import { UIKbd } from '@kb-labs/studio-ui-kit';
-import { useActiveShellBack, useViewport } from '@kb-labs/studio-hooks';
+import { useActiveShellBack, useLocale, useViewport } from '@kb-labs/studio-hooks';
 import { formatShortcut } from '@/utils/hotkeys';
 import {
   findCurrent,
@@ -33,6 +33,7 @@ export function KBPageLayout({
   children,
 }: KBPageLayoutProps) {
   const { isMobile, isTablet } = useViewport();
+  const { t } = useLocale();
   const [internalCollapsed, setInternalCollapsed] = React.useState(false);
   const [sectionCollapseOverride, setSectionCollapseOverride] = React.useState<{
     key?: string;
@@ -47,14 +48,18 @@ export function KBPageLayout({
   const activeSection = findItem(sidebarProps.items, sidebarProps.contextKey) ?? current[0] ?? sidebarProps.items[0];
   const sectionKey = activeSection?.key;
   const currentLeaf = current[current.length - 1];
-  const barSectionTitle = activeSection?.label ?? 'Studio';
+  const barSectionTitle = activeSection?.label ?? t('shell.studio', undefined, 'Studio');
   const barLeafTitle = currentLeaf?.label && currentLeaf.label !== barSectionTitle
     ? currentLeaf.label
     : undefined;
   const activeBack = useActiveShellBack();
   const shellBack = React.useMemo(
-    () => resolveShellBack(activeBack, sidebarProps.currentPath ?? '', currentLeaf),
-    [activeBack, sidebarProps.currentPath, currentLeaf],
+    () =>
+      resolveShellBack(activeBack, sidebarProps.currentPath ?? '', currentLeaf, {
+        back: t('common.back', undefined, 'Back'),
+        backTo: (label) => t('shell.backTo', { label }, 'Back to {label}'),
+      }),
+    [activeBack, sidebarProps.currentPath, currentLeaf, t],
   );
 
   const autoCollapse = React.useMemo(
@@ -189,18 +194,21 @@ export function KBPageLayout({
                 </>
               )}
             </div>
-            {sidebarProps.onOpenSearch && (
-              <button
-                type="button"
-                className={styles.workspaceSearchButton}
-                aria-label="Search ⌘K"
-                onClick={sidebarProps.onOpenSearch}
-              >
-                <Search size={13} strokeWidth={1.7} aria-hidden="true" />
-                <span>Search</span>
-                <UIKbd size="sm">{formatShortcut('commandPalette')}</UIKbd>
-              </button>
-            )}
+            {sidebarProps.onOpenSearch && (() => {
+              const shortcut = formatShortcut('commandPalette');
+              return (
+                <button
+                  type="button"
+                  className={styles.workspaceSearchButton}
+                  aria-label={t('shell.searchShortcut', { shortcut }, 'Search {shortcut}')}
+                  onClick={sidebarProps.onOpenSearch}
+                >
+                  <Search size={13} strokeWidth={1.7} aria-hidden="true" />
+                  <span>{t('common.search', undefined, 'Search')}</span>
+                  <UIKbd size="sm">{shortcut}</UIKbd>
+                </button>
+              );
+            })()}
           </header>
         )}
         <AntContent className={isMobile ? styles.mobileContent : styles.content}>{children}</AntContent>

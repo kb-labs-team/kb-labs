@@ -8,6 +8,7 @@ import {
   UISkeleton,
 } from '@kb-labs/studio-ui-kit';
 import { Search } from 'lucide-react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { parseChangelogSections, type ChangelogSection } from './changelog-parser';
 import styles from './changelog-tab.module.css';
 
@@ -34,6 +35,7 @@ const ChangelogSectionBlock = React.memo(function ChangelogSectionBlock({
 });
 
 export function ChangelogTab({ content, loading, error, onRetry }: ChangelogTabProps) {
+  const { t } = useLocale();
   const [query, setQuery] = React.useState('');
   const deferredQuery = React.useDeferredValue(query);
   const [visibleCount, setVisibleCount] = React.useState(INITIAL_BATCH);
@@ -63,10 +65,10 @@ export function ChangelogTab({ content, loading, error, onRetry }: ChangelogTabP
     return (
       <UIErrorState
         layout="panel"
-        title="Could not load changelog"
+        title={t('plugins.changelog.loadErrorTitle', undefined, 'Could not load changelog')}
         description={error}
         showRetry={Boolean(onRetry)}
-        retryText="Retry"
+        retryText={t('plugins.common.retry', undefined, 'Retry')}
         onRetry={onRetry}
       />
     );
@@ -75,8 +77,8 @@ export function ChangelogTab({ content, loading, error, onRetry }: ChangelogTabP
   if (!content || !content.trim() || sections.length === 0) {
     return (
       <UIEmptyState
-        title="No changelog"
-        description="This plugin has no CHANGELOG.md."
+        title={t('plugins.changelog.emptyTitle', undefined, 'No changelog')}
+        description={t('plugins.changelog.emptyDesc', undefined, 'This plugin has no CHANGELOG.md.')}
       />
     );
   }
@@ -91,8 +93,8 @@ export function ChangelogTab({ content, loading, error, onRetry }: ChangelogTabP
         <div className={styles.toolbar}>
           <div className={styles.search}>
             <UIInput
-              aria-label="Filter releases"
-              placeholder="Filter releases…"
+              aria-label={t('plugins.changelog.filterAria', undefined, 'Filter releases')}
+              placeholder={t('plugins.changelog.filterPlaceholder', undefined, 'Filter releases…')}
               allowClear
               prefix={<Search size={14} strokeWidth={1.6} aria-hidden="true" />}
               value={query}
@@ -101,16 +103,16 @@ export function ChangelogTab({ content, loading, error, onRetry }: ChangelogTabP
           </div>
           <span className={styles.count}>
             {normalizedQuery
-              ? `${filtered.length} matching ${filtered.length === 1 ? 'release' : 'releases'}`
-              : `Showing ${visibleSections.length} of ${sections.length} releases`}
+              ? t('plugins.changelog.matchingReleases', { count: filtered.length }, '{count, plural, one {# matching release} other {# matching releases}}')
+              : t('plugins.changelog.showingReleases', { visible: visibleSections.length, total: sections.length }, 'Showing {visible} of {total} releases')}
           </span>
         </div>
       )}
 
       {visibleSections.length === 0 ? (
         <UIEmptyState
-          title="No matching releases"
-          description="Try a different version number or keyword."
+          title={t('plugins.changelog.noMatchingTitle', undefined, 'No matching releases')}
+          description={t('plugins.changelog.noMatchingDesc', undefined, 'Try a different version number or keyword.')}
         />
       ) : (
         <div className={styles.sections}>
@@ -123,10 +125,10 @@ export function ChangelogTab({ content, loading, error, onRetry }: ChangelogTabP
       {remaining > 0 && (
         <div className={styles.footer}>
           <UIButton onClick={() => setVisibleCount((prev) => prev + LOAD_STEP)}>
-            {`Show ${Math.min(LOAD_STEP, remaining)} more`}
+            {t('plugins.changelog.showMore', { count: Math.min(LOAD_STEP, remaining) }, 'Show {count} more')}
           </UIButton>
           <UIButton variant="text" onClick={() => setVisibleCount(filtered.length)}>
-            {`Show all (${remaining} remaining)`}
+            {t('plugins.changelog.showAll', { count: remaining }, 'Show all ({count} remaining)')}
           </UIButton>
         </div>
       )}

@@ -3,10 +3,11 @@
  */
 
 import * as React from 'react';
-import { useData, UICard, UISelect, UISkeleton, UIAlert, UITree, type UITreeDataNode } from '@kb-labs/sdk/studio';
+import { useData, UICard, UISelect, UISkeleton, UIAlert, UITree, usePluginI18n, type UITreeDataNode } from '@kb-labs/sdk/studio';
 import type { GraphResponse, BuildOrderResponse, GraphMode, GraphNode } from '../../contracts/index.js';
 
 export function GraphTab() {
+  const { t } = usePluginI18n('@kb-labs/quality');
   const [mode, setMode] = React.useState<GraphMode>('stats');
   const [selectedPackage, setSelectedPackage] = React.useState<string | undefined>();
 
@@ -30,7 +31,7 @@ export function GraphTab() {
   }
 
   if (isError) {
-    return <UIAlert message="Failed to load graph" variant="error" showIcon />;
+    return <UIAlert message={t('graph.loadError', undefined, 'Failed to load graph')} variant="error" showIcon />;
   }
 
   const convertToTreeData = (node: GraphNode, path: string = ''): UITreeDataNode => {
@@ -44,7 +45,7 @@ export function GraphTab() {
 
   const renderTreeMode = () => {
     if (!data?.tree) {
-      return <UIAlert message="No tree data available" variant="info" />;
+      return <UIAlert message={t('graph.noTreeData', undefined, 'No tree data available')} variant="info" />;
     }
     return (
       <UITree
@@ -57,7 +58,7 @@ export function GraphTab() {
 
   const renderPackagesMode = () => {
     if (!data?.packages || data.packages.length === 0) {
-      return <UIAlert message="No packages found" variant="info" />;
+      return <UIAlert message={t('graph.noPackages', undefined, 'No packages found')} variant="info" />;
     }
     return (
       <ul>
@@ -70,18 +71,18 @@ export function GraphTab() {
 
   const renderStatsMode = () => {
     if (!data?.stats) {
-      return <UIAlert message="No stats available" variant="info" />;
+      return <UIAlert message={t('graph.noStats', undefined, 'No stats available')} variant="info" />;
     }
     return (
       <div>
         <UICard styles={{ body: { padding: '18px 24px' } }} style={{ marginBottom: 24 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 24, flexWrap: 'wrap' }}>
             {[
-              { label: 'Total Packages', value: data.stats.totalPackages },
-              { label: 'Max Depth', value: data.stats.maxDepth },
-              { label: 'Avg Dependencies', value: data.stats.avgDependencies.toFixed(1) },
+              { key: 'totalPackages', label: t('graph.totalPackages', undefined, 'Total Packages'), value: data.stats.totalPackages },
+              { key: 'maxDepth', label: t('graph.maxDepth', undefined, 'Max Depth'), value: data.stats.maxDepth },
+              { key: 'avgDependencies', label: t('graph.avgDependencies', undefined, 'Avg Dependencies'), value: data.stats.avgDependencies.toFixed(1) },
             ].map((metric, i) => (
-              <div key={metric.label} style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
+              <div key={metric.key} style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
                 {i > 0 && <span style={{ width: 1, alignSelf: 'stretch', background: 'var(--border-primary)' }} />}
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
                   <span style={{
@@ -97,11 +98,12 @@ export function GraphTab() {
           </div>
         </UICard>
         {data.stats.mostDepended && data.stats.mostDepended.length > 0 && (
-          <UICard title="Most Depended On">
+          <UICard title={t('graph.mostDependedOn', undefined, 'Most Depended On')}>
             <ul>
               {data.stats.mostDepended.map((item) => (
                 <li key={item.name}>
-                  <strong>{item.name}</strong> - {item.count} packages depend on it
+                  <strong>{item.name}</strong> -{' '}
+                  {t('graph.dependentsCount', { count: item.count }, `${item.count} packages depend on it`)}
                 </li>
               ))}
             </ul>
@@ -109,6 +111,13 @@ export function GraphTab() {
         )}
       </div>
     );
+  };
+
+  const viewTitleMap: Record<GraphMode, string> = {
+    tree: t('graph.view.tree', undefined, 'Tree View'),
+    reverse: t('graph.view.reverse', undefined, 'Reverse View'),
+    impact: t('graph.view.impact', undefined, 'Impact View'),
+    stats: t('graph.view.stats', undefined, 'Stats View'),
   };
 
   return (
@@ -120,16 +129,20 @@ export function GraphTab() {
           value={mode}
           onChange={(val) => setMode(val as GraphMode)}
           options={[
-            { label: 'Dependency Tree', value: 'tree' },
-            { label: 'Reverse Dependencies', value: 'reverse' },
-            { label: 'Impact Analysis', value: 'impact' },
-            { label: 'Statistics', value: 'stats' },
+            { label: t('graph.mode.tree', undefined, 'Dependency Tree'), value: 'tree' },
+            { label: t('graph.mode.reverse', undefined, 'Reverse Dependencies'), value: 'reverse' },
+            { label: t('graph.mode.impact', undefined, 'Impact Analysis'), value: 'impact' },
+            { label: t('graph.mode.stats', undefined, 'Statistics'), value: 'stats' },
           ]}
         />
         {mode !== 'stats' && (
           <UISelect
             style={{ width: 260 }}
-            placeholder={mode === 'tree' ? 'All packages' : 'Select a package'}
+            placeholder={
+              mode === 'tree'
+                ? t('graph.allPackages', undefined, 'All packages')
+                : t('graph.selectPackage', undefined, 'Select a package')
+            }
             value={selectedPackage}
             onChange={(val) => setSelectedPackage(val as string | undefined)}
             allowClear
@@ -140,7 +153,7 @@ export function GraphTab() {
       </div>
 
       {/* Visualization */}
-      <UICard title={`${mode.charAt(0).toUpperCase() + mode.slice(1)} View`}>
+      <UICard title={viewTitleMap[mode]}>
         {mode === 'tree' && renderTreeMode()}
         {(mode === 'reverse' || mode === 'impact') && renderPackagesMode()}
         {mode === 'stats' && renderStatsMode()}

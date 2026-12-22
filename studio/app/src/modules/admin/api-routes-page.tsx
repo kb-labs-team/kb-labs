@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useLocale } from '@kb-labs/studio-hooks';
 import type { RouteInfo } from '@kb-labs/studio-data-client';
 import {
   UIAlert, UIButton, UIEmptyState, UIInput, UIPage, UIPageHeader, UISegmented, UISelect, UISkeleton, UITypographyText,
@@ -34,6 +35,7 @@ function RouteGroups({ groups }: { groups: ApiRouteGroup[] }) {
 }
 
 export function ApiRoutesPage() {
+  const { t } = useLocale();
   const { system } = useDataSources();
   const routes = useQuery({
     queryKey: ['studio-platform-api-routes'],
@@ -56,38 +58,56 @@ export function ApiRoutesPage() {
 
   return (
     <UIPage width="wide">
-      <UIPageHeader title="API routes" description="Browse the documented routes for this installation." />
+      <UIPageHeader
+        title={t('admin.apiRoutes.title', undefined, 'API routes')}
+        description={t('admin.apiRoutes.description', undefined, 'Browse the documented routes for this installation.')}
+      />
       {routes.isLoading ? <UISkeleton active lines={6} /> : routes.isError ? (
-        <UIAlert variant="error" showIcon message="Failed to load API routes" />
+        <UIAlert variant="error" showIcon message={t('admin.apiRoutes.loadError', undefined, 'Failed to load API routes')} />
       ) : (
         <section className={styles.section}>
           <div className={styles.filters}>
-            <UIInput placeholder="Filter by path" value={path} onChange={setPath} allowClear />
+            <UIInput
+              placeholder={t('admin.apiRoutes.filterPlaceholder', undefined, 'Filter by path')}
+              value={path}
+              onChange={setPath}
+              allowClear
+            />
             <UISelect
-              aria-label="HTTP method"
+              aria-label={t('admin.apiRoutes.httpMethod', undefined, 'HTTP method')}
               value={method || 'all'}
-              options={[{ label: 'All methods', value: 'all' }, ...methods.map(value => ({ label: value, value }))]}
+              options={[
+                { label: t('admin.apiRoutes.allMethods', undefined, 'All methods'), value: 'all' },
+                ...methods.map(value => ({ label: value, value })),
+              ]}
               onChange={value => setMethod(value === 'all' ? '' : String(value))}
             />
             <UISegmented
-              aria-label="Route view"
+              aria-label={t('admin.apiRoutes.routeView', undefined, 'Route view')}
               value={view}
-              options={[{ label: 'List', value: 'list' }, { label: 'Tree', value: 'tree' }]}
+              options={[
+                { label: t('admin.apiRoutes.viewList', undefined, 'List'), value: 'list' },
+                { label: t('admin.apiRoutes.viewTree', undefined, 'Tree'), value: 'tree' },
+              ]}
               onChange={value => setView(value === 'tree' ? 'tree' : 'list')}
             />
-            <UIButton variant="text" onClick={() => { setPath(''); setMethod(''); }}>Clear filters</UIButton>
+            <UIButton variant="text" onClick={() => { setPath(''); setMethod(''); }}>
+              {t('admin.apiRoutes.clearFilters', undefined, 'Clear filters')}
+            </UIButton>
           </div>
-          {allRoutes.length === 0 ? <UITypographyText type="secondary">No API routes available.</UITypographyText>
-            : filtered.length === 0 ? (
-              <UIEmptyState
-                title="No matching routes"
-                description="Adjust or clear the path and method filters."
-              />
-            )
-            : view === 'tree' ? <RouteGroups groups={groupApiRoutes(filtered)} />
-            : <div className={styles.routeList}>
-                {filtered.map(route => <RouteRow key={route.method + route.url} route={route} />)}
-              </div>}
+          {allRoutes.length === 0 ? (
+            <UITypographyText type="secondary">
+              {t('admin.apiRoutes.empty', undefined, 'No API routes available.')}
+            </UITypographyText>
+          ) : filtered.length === 0 ? (
+            <UIEmptyState
+              title={t('admin.apiRoutes.noMatchesTitle', undefined, 'No matching routes')}
+              description={t('admin.apiRoutes.noMatchesDescription', undefined, 'Adjust or clear the path and method filters.')}
+            />
+          ) : view === 'tree' ? <RouteGroups groups={groupApiRoutes(filtered)} />
+          : <div className={styles.routeList}>
+              {filtered.map(route => <RouteRow key={route.method + route.url} route={route} />)}
+            </div>}
         </section>
       )}
     </UIPage>

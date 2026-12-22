@@ -58,3 +58,16 @@ pub fn build_menu<R: Runtime>(app: &App<R>) -> Result<Option<Menu<R>>> {
     #[cfg(target_os = "linux")]
     return linux::build_menu(app).map(Some);
 }
+
+/// Rebuild the native application menu for an allowlisted locale ID (`en` or `ru`).
+#[allow(unused_variables)]
+pub fn rebuild_menu_for_locale<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    locale: &str,
+) -> Result<Option<Menu<R>>> {
+    #[cfg(target_os = "macos")]
+    return macos::build_menu_for_locale(app, locale).map(Some);
+
+    #[cfg(not(target_os = "macos"))]
+    return Ok(None);
+}

@@ -3,10 +3,12 @@ import { useAuth } from '@/auth/auth-provider';
 import { UIButton, UIIcon, UIInput, UIPage, UIPageHeader, UISegmented, UISelect } from '@kb-labs/studio-ui-kit';
 import { MarketplaceInstalled } from '../components/marketplace-installed';
 import { MarketplaceDiscover } from '../components/marketplace-discover';
-import { getKindDescriptor, getKindFilterOptions, parseKindFilter, type SourceFilter } from '../model/marketplace-catalog';
+import { useLocale } from '@kb-labs/studio-hooks';
+import { getKindDescriptor, parseKindFilter, type SourceFilter } from '../model/marketplace-catalog';
 import styles from '../components/marketplace.module.css';
 
 export function PluginsPage() {
+  const { t } = useLocale();
   const auth = useAuth();
   const canInstallPlugin = auth.status === 'authenticated' && auth.permissions.has(getKindDescriptor('plugin').writePermission);
   const [params, setParams] = useSearchParams();
@@ -31,20 +33,30 @@ export function PluginsPage() {
 
   const discover = tab === 'discover';
 
+  const kindOptions = [
+    { label: t('plugins.kind.all', undefined, 'All'), value: 'all' },
+    { label: t('plugins.kind.plugins', undefined, 'Plugins'), value: 'plugin' },
+    { label: t('plugins.kind.adapters', undefined, 'Adapters'), value: 'adapter' },
+  ];
+
   function content() {
     return <>
       <div className={styles.toolbar}>
         <div className={styles.searchControl}>
-          <UIInput placeholder="Search packages" prefix={<UIIcon name="search" size="sm" color="tertiary" />} value={query} onChange={value => update({ q: value })} allowClear />
+          <UIInput placeholder={t('plugins.marketplace.searchPlaceholder', undefined, 'Search packages')} prefix={<UIIcon name="search" size="sm" color="tertiary" />} value={query} onChange={value => update({ q: value })} allowClear />
         </div>
-        <UISegmented aria-label="Package kind" value={kind}
-          options={getKindFilterOptions()}
+        <UISegmented aria-label={t('plugins.marketplace.packageKindAria', undefined, 'Package kind')} value={kind}
+          options={kindOptions}
           onChange={value => update({ kind: String(value) })} />
-        {discover && <div className={styles.sourceControl}><UISelect aria-label="Package source" value={source}
-          options={[{ label: 'All sources', value: 'all' }, { label: 'Gateway', value: 'gateway' }, { label: 'Registry', value: 'registry' }]}
+        {discover && <div className={styles.sourceControl}><UISelect aria-label={t('plugins.marketplace.packageSourceAria', undefined, 'Package source')} value={source}
+          options={[
+            { label: t('plugins.source.all', undefined, 'All sources'), value: 'all' },
+            { label: t('plugins.source.gateway', undefined, 'Gateway'), value: 'gateway' },
+            { label: t('plugins.source.registry', undefined, 'Registry'), value: 'registry' },
+          ]}
           onChange={value => update({ source: String(value) })} /></div>}
         {(query || kind !== 'all' || (discover && source !== 'all')) && (
-          <UIButton variant="text" onClick={() => update({ q: '', kind: 'all', source: 'all' })}>Reset search</UIButton>
+          <UIButton variant="text" onClick={() => update({ q: '', kind: 'all', source: 'all' })}>{t('plugins.marketplace.resetSearch', undefined, 'Reset search')}</UIButton>
         )}
       </div>
       {discover ? <MarketplaceDiscover query={query} kind={kind} source={source} returnTo={returnTo} />
@@ -55,10 +67,10 @@ export function PluginsPage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="Marketplace"
-        description="Discover, inspect, and manage Studio plugins and adapters"
+        title={t('plugins.marketplace.title', undefined, 'Marketplace')}
+        description={t('plugins.marketplace.description', undefined, 'Discover, inspect, and manage Studio plugins and adapters')}
         actions={discover && canInstallPlugin ? (
-          <Link className={styles.directInstall} to={`/plugins?returnTo=${encodeURIComponent(returnTo)}`}>Install by package spec</Link>
+          <Link className={styles.directInstall} to={`/plugins?returnTo=${encodeURIComponent(returnTo)}`}>{t('plugins.marketplace.installBySpec', undefined, 'Install by package spec')}</Link>
         ) : undefined} />
       {content()}
     </UIPage>

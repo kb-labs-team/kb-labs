@@ -5,6 +5,9 @@ export interface StudioFailure {
   message: string;
   hint: string;
   correlationId: string;
+  details?: Readonly<Record<string, unknown>>;
+  actions?: ReadonlyArray<{ id: string; label: string; command?: string }>;
+  diagnostics?: ReadonlyArray<unknown>;
   stack?: string;
 }
 
@@ -15,17 +18,30 @@ export function normalizeStudioFailure(value: unknown): StudioFailure {
   const source = isRecord(value) && isRecord(value.error) ? value.error : value;
   const envelope = toErrorEnvelope(source);
   const error = value instanceof Error ? value : undefined;
+  const rawEnvelope = isRecord(source) && isRecord(source.envelope) ? source.envelope : source;
   const sourceCorrelationId = isRecord(source) && typeof source.correlationId === 'string'
     ? source.correlationId
-    : isRecord(source) && isRecord(source.envelope) && typeof source.envelope.correlationId === 'string'
-      ? source.envelope.correlationId
+    : isRecord(rawEnvelope) && typeof rawEnvelope.correlationId === 'string'
+      ? rawEnvelope.correlationId
       : undefined;
+  const rawDetails = isRecord(rawEnvelope) && isRecord(rawEnvelope.details)
+    ? rawEnvelope.details
+    : undefined;
+  const rawActions = isRecord(rawEnvelope) && Array.isArray(rawEnvelope.actions)
+    ? rawEnvelope.actions as Array<{ id: string; label: string; command?: string }>
+    : undefined;
+  const rawDiagnostics = isRecord(rawEnvelope) && Array.isArray(rawEnvelope.diagnostics)
+    ? rawEnvelope.diagnostics
+    : undefined;
 
   return {
     code: envelope.code,
     message: envelope.code === 'KB_RUNTIME_UNEXPECTED' ? SAFE_UNEXPECTED_MESSAGE : envelope.message,
     hint: envelope.code === 'KB_RUNTIME_UNEXPECTED' ? SAFE_UNEXPECTED_HINT : envelope.hint,
     correlationId: sourceCorrelationId || createCorrelationId(),
+    ...(rawDetails ? { details: rawDetails } : {}),
+    ...(rawActions ? { actions: rawActions } : {}),
+    ...(rawDiagnostics ? { diagnostics: rawDiagnostics } : {}),
     stack: error?.stack,
   };
 }

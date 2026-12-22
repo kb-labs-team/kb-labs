@@ -1,0 +1,10 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "ru",
+  "manifest": {
+    "display": {
+      "name": "AI-ревью",
+      "description": "AI-ревью кода с эвристическими движками и LLM"
+    }
+  }
+}

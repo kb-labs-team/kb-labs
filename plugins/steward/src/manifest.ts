@@ -42,6 +42,9 @@ const baseManifest = {
       'Personal PM/CRM tool-layer for AI agents: projects, people, commitments, and routing across dozens of parallel projects.',
     tags: ['pm', 'crm', 'agents', 'productivity'],
   },
+  i18n: {
+    locales: ['en', 'ru'],
+  },
   platform: {
     requires: ['documentDatabase'],
   },

@@ -7,6 +7,11 @@ export interface ResolvedShellBack {
   label: string;
 }
 
+export interface ResolvedShellBackLabels {
+  back?: string;
+  backTo?: (label: string) => string;
+}
+
 /**
  * Resolve the shared shell top-bar back button.
  *
@@ -19,6 +24,7 @@ export function resolveShellBack(
   activeBack: ShellBackConfig | null,
   currentPath: string,
   currentLeaf?: NavigationItem,
+  labels?: ResolvedShellBackLabels,
 ): ResolvedShellBack | null {
   if (activeBack?.hidden) {
     return null;
@@ -28,7 +34,7 @@ export function resolveShellBack(
     return {
       ...(activeBack.to !== undefined ? { to: activeBack.to } : {}),
       ...(activeBack.onBack !== undefined ? { onBack: activeBack.onBack } : {}),
-      label: activeBack.label || 'Back',
+      label: activeBack.label || labels?.back || 'Back',
     };
   }
 
@@ -41,7 +47,7 @@ export function resolveShellBack(
   ) {
     return {
       to: leafPath,
-      label: `Back to ${currentLeaf.label}`,
+      label: labels?.backTo ? labels.backTo(currentLeaf.label) : `Back to ${currentLeaf.label}`,
     };
   }
 

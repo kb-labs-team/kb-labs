@@ -18,6 +18,7 @@ import {
   UIAccordion,
   useData,
   useTheme,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type { CheckSnapshot, DevkitCheckIssue } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
@@ -47,6 +48,7 @@ interface SummaryResponse {
 
 export function CheckDetailDrawer({ open, onClose }: CheckDetailDrawerProps) {
   const { antdToken: token } = useTheme();
+  const { t } = usePluginI18n('@kb-labs/qa');
   const [search, setSearch] = React.useState('');
 
   const { data: summaryData, isLoading } = useData<SummaryResponse>(
@@ -82,27 +84,34 @@ export function CheckDetailDrawer({ open, onClose }: CheckDetailDrawerProps) {
   const errorCount = filteredIssues.filter(i => i.severity === 'error').length;
   const warningCount = filteredIssues.filter(i => i.severity === 'warning').length;
 
+  const severityLabel = (severity: string) => {
+    if (severity === 'error' || severity === 'warning' || severity === 'info') {
+      return t(`common.severity.${severity}`, undefined, severity);
+    }
+    return severity;
+  };
+
   const columns = [
     {
-      title: 'Severity',
+      title: t('common.severity', undefined, 'Severity'),
       dataIndex: 'severity',
       key: 'severity',
       width: 90,
       filters: [
-        { text: 'Error', value: 'error' },
-        { text: 'Warning', value: 'warning' },
-        { text: 'Info', value: 'info' },
+        { text: t('common.severityFilter.error', undefined, 'Error'), value: 'error' },
+        { text: t('common.severityFilter.warning', undefined, 'Warning'), value: 'warning' },
+        { text: t('common.severityFilter.info', undefined, 'Info'), value: 'info' },
       ],
       onFilter: (value: unknown, record: FlatIssue) => record.severity === value,
       render: (severity: string) => {
         const cfg = SEVERITY_CONFIG[severity];
         return cfg
-          ? <UITag color={cfg.color} icon={<UIIcon name={cfg.iconName} />}>{severity}</UITag>
-          : <UITag>{severity}</UITag>;
+          ? <UITag color={cfg.color} icon={<UIIcon name={cfg.iconName} />}>{severityLabel(severity)}</UITag>
+          : <UITag>{severityLabel(severity)}</UITag>;
       },
     },
     {
-      title: 'Package',
+      title: t('common.package', undefined, 'Package'),
       dataIndex: 'pkg',
       key: 'pkg',
       width: 200,
@@ -112,14 +121,14 @@ export function CheckDetailDrawer({ open, onClose }: CheckDetailDrawerProps) {
       ),
     },
     {
-      title: 'Check',
+      title: t('common.check', undefined, 'Check'),
       dataIndex: 'check',
       key: 'check',
       width: 150,
       render: (check: string) => <UITag style={{ fontSize: token.fontSizeSM }}>{check}</UITag>,
     },
     {
-      title: 'Message',
+      title: t('common.message', undefined, 'Message'),
       dataIndex: 'message',
       key: 'message',
       render: (message: string, record: FlatIssue) => (
@@ -144,7 +153,7 @@ export function CheckDetailDrawer({ open, onClose }: CheckDetailDrawerProps) {
         ghost
         items={[{
           key: '1',
-          label: 'Suggested fix',
+          label: t('checkDrawer.suggestedFix', undefined, 'Suggested fix'),
           children: (
             <pre style={{
               background: token.colorFillTertiary,
@@ -169,9 +178,9 @@ export function CheckDetailDrawer({ open, onClose }: CheckDetailDrawerProps) {
     <UIDrawer
       title={
         <UISpace>
-          <span>Check Issues</span>
-          {errorCount > 0 && <UITag color="error">{errorCount} errors</UITag>}
-          {warningCount > 0 && <UITag color="warning">{warningCount} warnings</UITag>}
+          <span>{t('checkDrawer.title', undefined, 'Check Issues')}</span>
+          {errorCount > 0 && <UITag color="error">{t('common.errorsCount', { count: errorCount }, `${errorCount} errors`)}</UITag>}
+          {warningCount > 0 && <UITag color="warning">{t('common.warningsCount', { count: warningCount }, `${warningCount} warnings`)}</UITag>}
         </UISpace>
       }
       placement="right"
@@ -189,15 +198,15 @@ export function CheckDetailDrawer({ open, onClose }: CheckDetailDrawerProps) {
         <UIAlert
           variant="info"
           showIcon
-          message="No check data available"
-          description="Run 'kb qa check run --save' to generate check results."
+          message={t('checkDrawer.noData', undefined, 'No check data available')}
+          description={t('checkDrawer.noDataDesc', undefined, "Run 'kb qa check run --save' to generate check results.")}
         />
       )}
 
       {!isLoading && latestCheck && (
         <>
           <UIInput
-            placeholder="Filter by package, check, message, or file..."
+            placeholder={t('checkDrawer.filterPlaceholder', undefined, 'Filter by package, check, message, or file...')}
             prefix={<UIIcon name="SearchOutlined" />}
             value={search}
             onChange={(value) => setSearch(value)}
@@ -206,7 +215,13 @@ export function CheckDetailDrawer({ open, onClose }: CheckDetailDrawerProps) {
           />
 
           {filteredIssues.length === 0 ? (
-            <UIEmptyState description={search ? 'No issues match your filter' : 'No issues found'} />
+            <UIEmptyState
+              description={
+                search
+                  ? t('checkDrawer.noMatches', undefined, 'No issues match your filter')
+                  : t('checkDrawer.noIssues', undefined, 'No issues found')
+              }
+            />
           ) : (
             <UITable<FlatIssue>
               dataSource={filteredIssues}

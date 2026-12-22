@@ -25,9 +25,11 @@ import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectPlugins, useSetProjectPluginEnabled, useInstallProjectPlugin, useUninstallProjectPlugin } from '@kb-labs/studio-data-client';
 import type { ProjectPluginEntry } from '@kb-labs/studio-data-client';
 import { KBError } from '@kb-labs/studio-data-client';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { useProjectContext } from '@/providers/project-context-provider';
 
 export function ProjectPluginsPage() {
+  const { t } = useLocale();
   const { projectId } = useProjectContext();
   const [spec, setSpec] = React.useState('');
   const { projectPlugins: source } = useDataSources();
@@ -41,12 +43,16 @@ export function ProjectPluginsPage() {
     async (plugin: ProjectPluginEntry, enabled: boolean) => {
       try {
         await setEnabled.mutateAsync({ packageId: plugin.id, enabled });
-        UIMessage.success(`${enabled ? 'Enabled' : 'Disabled'} ${plugin.id}`);
+        UIMessage.success(
+          enabled
+            ? t('plugins.projectPlugins.enabledToast', { id: plugin.id }, 'Enabled {id}')
+            : t('plugins.projectPlugins.disabledToast', { id: plugin.id }, 'Disabled {id}'),
+        );
       } catch (error) {
-        UIMessage.error(error instanceof Error ? error.message : 'Failed to update the plugin');
+        UIMessage.error(error instanceof Error ? error.message : t('plugins.projectPlugins.updateError', undefined, 'Failed to update the plugin'));
       }
     },
-    [setEnabled],
+    [setEnabled, t],
   );
 
   const handleInstall = React.useCallback(async () => {
@@ -56,28 +62,28 @@ export function ProjectPluginsPage() {
       setInstallError(null);
       await installPlugin.mutateAsync(requested);
       setSpec('');
-      UIMessage.success(`Installed ${requested} for this project`);
+      UIMessage.success(t('plugins.projectPlugins.installedToast', { spec: requested }, 'Installed {spec} for this project'));
     } catch (error) {
       setInstallError({
-        message: error instanceof KBError ? error.message : 'Could not install the requested plugin.',
+        message: error instanceof KBError ? error.message : t('plugins.projectPlugins.installError', undefined, 'Could not install the requested plugin.'),
         ...(error instanceof KBError && error.hint ? { hint: error.hint } : {}),
       });
     }
-  }, [installPlugin, projectId, spec]);
+  }, [installPlugin, projectId, spec, t]);
 
   const handleUninstall = React.useCallback(async (packageId: string) => {
     try {
       await uninstallPlugin.mutateAsync(packageId);
-      UIMessage.success(`Uninstalled ${packageId} from this project`);
+      UIMessage.success(t('plugins.projectPlugins.uninstalledToast', { id: packageId }, 'Uninstalled {id} from this project'));
     } catch (error) {
-      UIMessage.error(error instanceof Error ? error.message : 'Failed to uninstall the plugin');
+      UIMessage.error(error instanceof Error ? error.message : t('plugins.projectPlugins.uninstallError', undefined, 'Failed to uninstall the plugin'));
     }
-  }, [uninstallPlugin]);
+  }, [uninstallPlugin, t]);
 
   const columns: UITableColumn<ProjectPluginEntry>[] = [
     {
       key: 'id',
-      title: 'Plugin',
+      title: t('plugins.common.plugin', undefined, 'Plugin'),
       dataIndex: 'id',
       render: (_value, plugin) => (
         <div>
@@ -88,18 +94,18 @@ export function ProjectPluginsPage() {
     },
     {
       key: 'source',
-      title: 'Source',
+      title: t('plugins.common.source', undefined, 'Source'),
       dataIndex: 'source',
       render: (_value, plugin) => <UITag>{plugin.source}</UITag>,
     },
     {
       key: 'scope',
-      title: 'Scope',
+      title: t('plugins.common.scope', undefined, 'Scope'),
       dataIndex: 'scope',
     },
     {
       key: 'enabled',
-      title: 'Enabled',
+      title: t('plugins.common.enabled', undefined, 'Enabled'),
       width: 100,
       render: (_value, plugin) => (
         <UISwitch
@@ -115,7 +121,7 @@ export function ProjectPluginsPage() {
       width: 120,
       render: (_value, plugin) => (
         <UIButton variant="text" danger loading={uninstallPlugin.isPending} onClick={() => handleUninstall(plugin.id)}>
-          Uninstall
+          {t('plugins.projectPlugins.uninstall', undefined, 'Uninstall')}
         </UIButton>
       ),
     },
@@ -124,19 +130,19 @@ export function ProjectPluginsPage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="Plugins"
-        description="Enable or disable plugins for the selected project."
+        title={t('plugins.projectPlugins.title', undefined, 'Plugins')}
+        description={t('plugins.projectPlugins.description', undefined, 'Enable or disable plugins for the selected project.')}
         actions={(
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <UIInput
-              aria-label="Plugin package and version"
+              aria-label={t('plugins.projectPlugins.specAria', undefined, 'Plugin package and version')}
               placeholder="@scope/plugin@1.2.3"
               value={spec}
               onChange={setSpec}
               style={{ width: 240 }}
             />
             <UIButton variant="primary" disabled={!projectId || !spec.trim()} loading={installPlugin.isPending} onClick={handleInstall}>
-              Install
+              {t('plugins.projectPlugins.install', undefined, 'Install')}
             </UIButton>
           </div>
         )}
@@ -154,8 +160,8 @@ export function ProjectPluginsPage() {
         <UISkeleton active lines={4} />
       ) : !plugins || plugins.length === 0 ? (
         <UIEmptyState
-          title="No plugins found"
-          description="This project has no plugins in its marketplace.lock yet."
+          title={t('plugins.projectPlugins.emptyTitle', undefined, 'No plugins found')}
+          description={t('plugins.projectPlugins.emptyDesc', undefined, 'This project has no plugins in its marketplace.lock yet.')}
         />
       ) : (
         <UITable<ProjectPluginEntry>

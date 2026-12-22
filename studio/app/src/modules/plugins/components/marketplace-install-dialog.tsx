@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { UIButton, UIModal, UIAlert, UIMessage } from '@kb-labs/studio-ui-kit';
 import { useProjects } from '@kb-labs/studio-data-client';
 import { KBError } from '@kb-labs/studio-data-client';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
 import { useAuth } from '@/auth/auth-provider';
@@ -21,14 +22,17 @@ export interface MarketplaceInstallRequest {
   trusted?: boolean;
 }
 
-const operationNames: Record<string, string> = {
-  'fs.read': 'File read',
-  'fs.write': 'File write',
-  'env.read': 'Environment read',
-  'env.write': 'Environment write',
+const operationNameKeys: Record<string, { key: string; fallback: string }> = {
+  'fs.read': { key: 'plugins.install.opFsRead', fallback: 'File read' },
+  'fs.write': { key: 'plugins.install.opFsWrite', fallback: 'File write' },
+  'env.read': { key: 'plugins.install.opEnvRead', fallback: 'Environment read' },
+  'env.write': { key: 'plugins.install.opEnvWrite', fallback: 'Environment write' },
 };
 
-function groupPermissions(permissions: string[]) {
+function groupPermissions(
+  permissions: string[],
+  t: ReturnType<typeof useLocale>['t'],
+) {
   const groups = new Map<string, { label: string; values: string[] }>();
   const standalone: string[] = [];
   const platform: string[] = [];
@@ -36,8 +40,8 @@ function groupPermissions(permissions: string[]) {
   for (const permission of permissions) {
     const separator = permission.indexOf(': ');
     const operation = separator < 0 ? '' : permission.slice(0, separator);
-    const name = Object.hasOwn(operationNames, operation) ? operationNames[operation] : undefined;
-    if (!name) {
+    const meta = Object.hasOwn(operationNameKeys, operation) ? operationNameKeys[operation] : undefined;
+    if (!meta) {
       if (permission.startsWith('platform.')) platform.push(permission);
       else if (permission.startsWith('quotas.')) limits.push(permission);
       else standalone.push(permission);
@@ -45,14 +49,14 @@ function groupPermissions(permissions: string[]) {
     }
     let group = groups.get(operation);
     if (!group) {
-      group = { label: `${name} (${operation})`, values: [] };
+      group = { label: `${t(meta.key, undefined, meta.fallback)} (${operation})`, values: [] };
       groups.set(operation, group);
     }
     group.values.push(permission.slice(separator + 2));
   }
-  if (platform.length) groups.set('platform', { label: 'Platform', values: platform });
-  if (limits.length) groups.set('quotas', { label: 'Resource limits', values: limits });
-  if (standalone.length) groups.set('', { label: 'Other access', values: standalone });
+  if (platform.length) groups.set('platform', { label: t('plugins.install.platformAccess', undefined, 'Platform'), values: platform });
+  if (limits.length) groups.set('quotas', { label: t('plugins.install.resourceLimits', undefined, 'Resource limits'), values: limits });
+  if (standalone.length) groups.set('', { label: t('plugins.install.otherAccess', undefined, 'Other access'), values: standalone });
   return [...groups.values()];
 }
 
@@ -61,29 +65,37 @@ export function MarketplaceInstallReview({ request, projectName, projectId }: {
   projectName: string | null;
   projectId: string | null;
 }) {
+  const { t } = useLocale();
   const isPlatform = getKindDescriptor(request.kind).targetScope === 'platform';
-  const groups = groupPermissions(request.permissions ?? []);
+  const groups = groupPermissions(request.permissions ?? [], t);
+  const sourceText = request.source === 'registry'
+    ? (request.trusted
+      ? t('plugins.source.trustedRegistry', undefined, 'Trusted Registry')
+      : t('plugins.source.registry', undefined, 'Registry'))
+    : request.source === 'gateway'
+      ? t('plugins.source.gatewayManifest', undefined, 'Gateway manifest')
+      : t('plugins.source.packageSpec', undefined, 'Package specification');
   return <div className={styles.review}>
     <dl className={styles.facts}>
       <div className={styles.fact}>
-        <dt>Target</dt>
-        <dd><strong className={styles.target}>{isPlatform ? 'Platform' : projectName ?? 'Select a project'}</strong>
+        <dt>{t('plugins.install.target', undefined, 'Target')}</dt>
+        <dd><strong className={styles.target}>{isPlatform ? t('plugins.scope.platform', undefined, 'Platform') : projectName ?? t('plugins.install.selectProject', undefined, 'Select a project')}</strong>
           {!isPlatform && projectId && projectName !== projectId && <code className={styles.projectId}>{projectId}</code>}
         </dd>
       </div>
-      <div className={styles.fact}><dt>Package</dt><dd><code>{request.identity}</code></dd></div>
-      <div className={styles.fact}><dt>{request.source === 'gateway' ? 'Manifest version' : 'Version'}</dt><dd>{request.version ?? 'Latest resolved release'}</dd></div>
-      <div className={styles.fact}><dt>Source</dt><dd>{request.source === 'registry' ? (request.trusted ? 'Trusted Registry' : 'Registry') : request.source === 'gateway' ? 'Gateway manifest' : 'Package specification'}</dd></div>
+      <div className={styles.fact}><dt>{t('plugins.install.package', undefined, 'Package')}</dt><dd><code>{request.identity}</code></dd></div>
+      <div className={styles.fact}><dt>{request.source === 'gateway' ? t('plugins.detail.manifestVersion', undefined, 'Manifest version') : t('plugins.common.version', undefined, 'Version')}</dt><dd>{request.version ?? t('plugins.install.latestResolved', undefined, 'Latest resolved release')}</dd></div>
+      <div className={styles.fact}><dt>{t('plugins.common.source', undefined, 'Source')}</dt><dd>{sourceText}</dd></div>
     </dl>
     <section className={styles.permissions} aria-labelledby="install-declared-permissions">
-      <h3 id="install-declared-permissions">Declared permissions</h3>
+      <h3 id="install-declared-permissions">{t('plugins.install.declaredPermissions', undefined, 'Declared permissions')}</h3>
       {groups.length > 0 && <dl className={styles.facts}>
         {groups.map(({ label, values }) => <div className={styles.fact} key={label}>
           <dt>{label}</dt>
           <dd><ul className={styles.values}>{values.map((value, index) => <li key={index}><code>{value}</code></li>)}</ul></dd>
         </div>)}
       </dl>}
-      {!groups.length && <p className={styles.empty}>None declared or unavailable</p>}
+      {!groups.length && <p className={styles.empty}>{t('plugins.install.noneDeclared', undefined, 'None declared or unavailable')}</p>}
     </section>
   </div>;
 }
@@ -92,6 +104,7 @@ export function MarketplaceInstallDialog({ request, onClose }: {
   request: MarketplaceInstallRequest | null;
   onClose: () => void;
 }) {
+  const { t } = useLocale();
   const sources = useDataSources();
   const auth = useAuth();
   const { projectId } = useProjectContext();
@@ -127,14 +140,14 @@ export function MarketplaceInstallDialog({ request, onClose }: {
     const spec = request.source === 'registry' && request.version
       ? `${request.identity}@${request.version}` : request.identity;
     const operationKey = `install:${request.kind}:${target ?? 'platform'}:${spec}`;
-    const destination = target ? projectName ?? target : 'the platform';
-    UIMessage.open({ key: operationKey, type: 'loading', content: `Installing ${request.name} for ${destination}`, duration: 0 });
+    const destination = target ? projectName ?? target : t('plugins.install.thePlatform', undefined, 'the platform');
+    UIMessage.open({ key: operationKey, type: 'loading', content: t('plugins.install.installing', { name: request.name, destination }, 'Installing {name} for {destination}'), duration: 0 });
     submitted.current = true;
     setPending(true);
     setError(null);
     const execute = () => {
       if (request.kind === 'adapter') return sources.marketplaceRegistry.installAdapter(spec);
-      if (!target) return Promise.reject(new Error('Select a project before installing a plugin.'));
+      if (!target) return Promise.reject(new Error(t('plugins.install.selectProjectBeforePlugin', undefined, 'Select a project before installing a plugin.')));
       return request.source === 'registry'
         ? sources.marketplaceRegistry.installPlugin(target, spec)
         : sources.projectPlugins.installPlugin(target, spec);
@@ -145,28 +158,28 @@ export function MarketplaceInstallDialog({ request, onClose }: {
       void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'adapters'] });
     };
     const reportFailure = (err: unknown, background: boolean) => {
-      const message = err instanceof Error ? err.message : 'Package installation failed.';
+      const message = err instanceof Error ? err.message : t('plugins.install.failed', undefined, 'Package installation failed.');
       const hint = err instanceof KBError ? err.hint : undefined;
       UIMessage.open({
         key: operationKey, type: 'error', duration: 8,
-        content: <span>Could not install {request.name} for {destination}. {message} {hint}
-          {background && <UIButton size="small" variant="link" onClick={() => { void retryInBackground(); }}>Retry</UIButton>}
+        content: <span>{t('plugins.install.couldNotInstall', { name: request.name, destination, message }, 'Could not install {name} for {destination}. {message}')}{hint ? ` ${hint}` : ''}
+          {background && <UIButton size="small" variant="link" onClick={() => { void retryInBackground(); }}>{t('plugins.common.retry', undefined, 'Retry')}</UIButton>}
         </span>,
       });
     };
     const retryInBackground = async () => {
-      UIMessage.open({ key: operationKey, type: 'loading', content: `Installing ${request.name} for ${destination}`, duration: 0 });
+      UIMessage.open({ key: operationKey, type: 'loading', content: t('plugins.install.installing', { name: request.name, destination }, 'Installing {name} for {destination}'), duration: 0 });
       try {
         await runMarketplaceOperation(operationKey, execute, refresh);
-        UIMessage.open({ key: operationKey, type: 'success', content: `Installed ${request.name} for ${destination}` });
+        UIMessage.open({ key: operationKey, type: 'success', content: t('plugins.install.installed', { name: request.name, destination }, 'Installed {name} for {destination}') });
       } catch (err) { reportFailure(err, true); }
     };
     try {
       await runMarketplaceOperation(operationKey, execute, refresh);
-      UIMessage.open({ key: operationKey, type: 'success', content: `Installed ${request.name} for ${destination}` });
+      UIMessage.open({ key: operationKey, type: 'success', content: t('plugins.install.installed', { name: request.name, destination }, 'Installed {name} for {destination}') });
       if (mounted.current && generation.current === current) onClose();
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Package installation failed.';
+      const message = err instanceof Error ? err.message : t('plugins.install.failed', undefined, 'Package installation failed.');
       reportFailure(err, !mounted.current || generation.current !== current);
       if (mounted.current && generation.current === current) {
         setError(err instanceof KBError && err.hint ? `${message} ${err.hint}` : message);
@@ -180,17 +193,17 @@ export function MarketplaceInstallDialog({ request, onClose }: {
   };
 
   return (
-    <UIModal open={!!request} title={`Install ${request?.name ?? 'package'}`} width={600} onCancel={close}
+    <UIModal open={!!request} title={t('plugins.install.title', { name: request?.name ?? t('plugins.kind.package', undefined, 'package') }, 'Install {name}')} width={600} onCancel={close}
       closable maskClosable={!pending}
       footer={<>
-        <UIButton onClick={close}>{pending ? 'Continue in background' : 'Cancel'}</UIButton>
-        <UIButton variant="primary" loading={pending} disabled={!allowed} onClick={() => { void confirm(); }}>Confirm install</UIButton>
+        <UIButton onClick={close}>{pending ? t('plugins.common.continueInBackground', undefined, 'Continue in background') : t('plugins.common.cancel', undefined, 'Cancel')}</UIButton>
+        <UIButton variant="primary" loading={pending} disabled={!allowed} onClick={() => { void confirm(); }}>{t('plugins.install.confirm', undefined, 'Confirm install')}</UIButton>
       </>}>
       {request && <>
         <MarketplaceInstallReview request={request} projectName={projectName} projectId={projectId} />
-        {request.source === 'registry' && request.trusted !== true && <UIAlert variant="warning" message="Installation unavailable" description="A trusted Registry URL and signing key are required." showIcon />}
-        {getKindDescriptor(request.kind).targetScope === 'project' && !projectId && <UIAlert variant="warning" message="Select a project before installing." showIcon />}
-        {!canManagePackage(auth, request.kind) && <UIAlert variant="warning" message={request.kind === 'adapter' ? 'Platform write permission is required.' : 'Plugin write permission is required.'} showIcon />}
+        {request.source === 'registry' && request.trusted !== true && <UIAlert variant="warning" message={t('plugins.detail.installUnavailable', undefined, 'Installation unavailable')} description={t('plugins.detail.trustedRegistryRequired', undefined, 'A trusted Registry URL and signing key are required.')} showIcon />}
+        {getKindDescriptor(request.kind).targetScope === 'project' && !projectId && <UIAlert variant="warning" message={t('plugins.install.selectProjectBefore', undefined, 'Select a project before installing.')} showIcon />}
+        {!canManagePackage(auth, request.kind) && <UIAlert variant="warning" message={request.kind === 'adapter' ? t('plugins.install.platformWriteRequired', undefined, 'Platform write permission is required.') : t('plugins.install.pluginWriteRequired', undefined, 'Plugin write permission is required.')} showIcon />}
         {error && <UIAlert variant="error" message={error} showIcon />}
       </>}
     </UIModal>

@@ -23,6 +23,10 @@ export const manifest = {
     tags: ['github', 'integration', 'workflow'],
   },
 
+  i18n: {
+    locales: ['en', 'ru'],
+  },
+
   platform: { requires: [], optional: [] },
 
   workflows: {

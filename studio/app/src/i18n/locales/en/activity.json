@@ -1,0 +1,118 @@
+{
+  "page": {
+    "title": "Activity",
+    "description": "Live runs, pending approvals, and workspace history",
+    "selectProject": "Select a project to view activity.",
+    "backToActivity": "Back to Activity",
+    "loading": "Loading activity…",
+    "unavailable": "Activity is unavailable.",
+    "operationUnavailable": "The operation is unavailable.",
+    "treeAria": "Activity tree"
+  },
+  "tabs": {
+    "inbox": "For you",
+    "live": "Live",
+    "history": "History"
+  },
+  "views": {
+    "inboxAria": "Requests",
+    "liveAria": "Live activity",
+    "historyAria": "Activity history",
+    "inboxHeading": "Pending requests",
+    "liveHeading": "Current work",
+    "historyHeading": "Recent history",
+    "inboxEmpty": "No pending requests.",
+    "empty": "No activity to show.",
+    "retry": "Retry",
+    "loadMore": "Load more"
+  },
+  "filters": {
+    "sourceLabel": "Source",
+    "sourcePlaceholder": "Filter by source",
+    "timeRangeLabel": "Time range",
+    "allTime": "All time",
+    "last24h": "Last 24 hours",
+    "last7d": "Last 7 days",
+    "last30d": "Last 30 days",
+    "outcomeLabel": "Outcome",
+    "allOutcomes": "All outcomes"
+  },
+  "status": {
+    "event": "Event",
+    "completed": "completed",
+    "failed": "failed",
+    "cancelled": "cancelled",
+    "waiting": "waiting",
+    "open": "open",
+    "running": "running",
+    "accepted": "accepted",
+    "rejected": "rejected",
+    "expired": "expired"
+  },
+  "row": {
+    "expand": "Expand {title}",
+    "collapse": "Collapse {title}",
+    "childCount": "{count, plural, one {# child} other {# children}}",
+    "loadedSuffix": " (loaded)",
+    "loadingChildren": "Loading children…",
+    "noChildren": "No child activities",
+    "moreChildren": "More children"
+  },
+  "inspector": {
+    "ariaLabel": "Activity details",
+    "eyebrow": "Details",
+    "staleNotice": "Updates are overdue. Last known state shown.",
+    "outcomePrefix": "Outcome · {outcome}",
+    "progress": "Progress",
+    "completedUnit": "completed",
+    "actions": "Actions",
+    "subscribe": "Subscribe",
+    "unsubscribe": "Unsubscribe",
+    "subscribedNotice": "Subscribed.",
+    "unsubscribedNotice": "Unsubscribed.",
+    "controlReceiptUnavailable": "The control receipt is unavailable.",
+    "controlAccepted": "{action} accepted. Waiting for the owner.",
+    "controlApplied": "The owner applied the command.",
+    "controlRejected": "The owner could not apply the command.",
+    "answerAccepted": "Answer accepted. Waiting for the owner.",
+    "answerUnavailable": "Answering is unavailable until permission is verified.",
+    "recordId": "Record ID",
+    "source": "Source",
+    "updated": "Updated",
+    "parent": "Parent",
+    "activity": "Activity",
+    "parentActivity": "Parent activity",
+    "expires": "Expires",
+    "references": "References"
+  },
+  "interaction": {
+    "requestStatus": "Request is {status}.",
+    "requiredField": "Required field: {field}",
+    "acknowledge": "Acknowledge",
+    "selectOption": "Select an option",
+    "submitAnswer": "Submit answer",
+    "answerLabel": "Answer",
+    "unsupportedType": "This request type is not supported."
+  },
+  "notifications": {
+    "heading": "Notifications",
+    "markRead": "Mark notification read"
+  },
+  "pendingRequests": {
+    "ariaLabel": "Pending requests",
+    "heading": "Pending requests",
+    "viewActivity": "View Activity",
+    "loading": "Loading requests…",
+    "empty": "No pending requests.",
+    "unavailable": "Pending requests are unavailable.",
+    "linkUnavailable": "Link unavailable. Review the request in Activity.",
+    "reviewInActivity": "Review in Activity",
+    "openInContext": "Open in context"
+  },
+  "externalLink": {
+    "title": "Open external link?",
+    "description": "You are leaving Studio. Check the destination before continuing.",
+    "cancel": "Cancel",
+    "confirm": "Open external link"
+  }
+}

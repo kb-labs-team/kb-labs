@@ -1,6 +1,24 @@
-// Page context
+// Page & plugin context
 export { PageContextProvider, usePageContext, type PageContext } from './page-context.js';
 export { ProjectScopeProvider, useProjectScope } from './project-scope-context.js';
+export {
+  PluginScopeProvider,
+  usePluginScope,
+  type PluginScopeContextValue,
+} from './plugin-scope-context.js';
+export {
+  StudioLocaleProvider,
+  useLocale,
+  type StudioLocaleContextValue,
+  type LocaleTranslateParams,
+} from './locale-context.js';
+export { formatIcuMessage, type IcuFormatResult } from './icu-format.js';
+export {
+  usePluginI18n,
+  resolveLocalizedText,
+  type UsePluginI18nReturn,
+} from './use-plugin-i18n.js';
+export { useFormatters, type UseFormattersReturn } from './use-formatters.js';
 export {
   ShellBackProvider,
   useShellBack,

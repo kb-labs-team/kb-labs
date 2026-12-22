@@ -12,6 +12,7 @@ import { UIButton } from '../core/UIButton';
 import { UIIcon } from '../core/UIIcon';
 import { UIDrawer } from '../overlay/UIDrawer';
 import { useUiKitMediaQuery } from '../internal/use-media-query';
+import { useUIKitLocale } from '../i18n/locale-context';
 import styles from './UIFilterBar.module.css';
 
 export interface UIFilterBarProps {
@@ -42,15 +43,16 @@ export function UIFilterBar({
   meta,
   actions,
   activeFilterCount = 0,
-  drawerTitle = 'Filters',
+  drawerTitle,
   onReset,
   className,
 }: UIFilterBarProps) {
+  const { messages } = useUIKitLocale();
   const isMobile = useUiKitMediaQuery(MEDIA_QUERIES.mobile, false);
   const [open, setOpen] = React.useState(false);
 
   if (isMobile) {
-    const filterLabel = activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters';
+    const filterLabel = activeFilterCount > 0 ? messages.filters.count(activeFilterCount) : messages.filters.title;
     return (
       <div className={[styles.mobileRoot, className].filter(Boolean).join(' ')}>
         {(search || secondary) && (
@@ -82,7 +84,7 @@ export function UIFilterBar({
         )}
         {secondary && (
           <UIDrawer
-            title={drawerTitle}
+            title={drawerTitle ?? messages.filters.title}
             placement="bottom"
             height="auto"
             open={open}
@@ -92,11 +94,11 @@ export function UIFilterBar({
               <div className={styles.drawerFooter}>
                 {onReset && (
                   <UIButton variant="default" onClick={onReset}>
-                    Reset
+                    {messages.filters.reset}
                   </UIButton>
                 )}
                 <UIButton variant="primary" onClick={() => setOpen(false)}>
-                  Done
+                  {messages.filters.done}
                 </UIButton>
               </div>
             }

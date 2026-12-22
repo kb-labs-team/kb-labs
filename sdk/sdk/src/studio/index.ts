@@ -33,6 +33,14 @@ export {
   useContainerSize,
   useHostBridge,
   getStudioHostBridge,
+  useLocale,
+  usePluginI18n,
+  useFormatters,
+  usePluginScope,
+  PluginScopeProvider,
+  StudioLocaleProvider,
+  formatIcuMessage,
+  resolveLocalizedText,
 } from '@kb-labs/studio-hooks';
 
 export type {
@@ -61,6 +69,12 @@ export type {
   StudioHostBridge,
   StudioHostNotification,
   StudioHostPlatform,
+  StudioLocaleContextValue,
+  LocaleTranslateParams,
+  PluginScopeContextValue,
+  UsePluginI18nReturn,
+  UseFormattersReturn,
+  IcuFormatResult,
 } from '@kb-labs/studio-hooks';
 
 // ─── Design tokens ──────────────────────────────────────────────────
@@ -97,6 +111,23 @@ export type { EventMeta, EventHandler } from '@kb-labs/studio-event-bus';
 // ─── UIKit components ───────────────────────────────────────────────
 
 export * from '@kb-labs/studio-ui-kit';
+
+// ─── Localization contracts ─────────────────────────────────────────
+
+export {
+  SUPPORTED_STUDIO_LOCALES,
+  normalizeStudioLocale,
+} from '@kb-labs/plugin-contracts/i18n';
+
+export type {
+  SupportedStudioLocale,
+  LocalePreference,
+  PluginI18nManifest,
+  PluginI18nManifestOverlay,
+  PluginI18nDictionaryV1,
+  StudioPluginI18nV2,
+  LocalizedText,
+} from '@kb-labs/plugin-contracts/i18n';
 
 // ─── DevTools (for plugin developers) ───────────────────────────────
 

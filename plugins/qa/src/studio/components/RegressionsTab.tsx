@@ -3,12 +3,13 @@
  */
 
 import * as React from 'react';
-import { UIAlert, UICard, UITag, UISkeleton, UISpace, UIEmptyState, UIIcon, UIFlex, useData, useTheme } from '@kb-labs/sdk/studio';
+import { UIAlert, UICard, UITag, UISkeleton, UISpace, UIEmptyState, UIIcon, UIFlex, useData, useTheme, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { RegressionDetection } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
 
 export function RegressionsTab() {
   const { antdToken: token } = useTheme();
+  const { t, locale } = usePluginI18n('@kb-labs/qa');
   const { data, isLoading } = useData<RegressionDetection>(`${QA_BASE_PATH}${QA_ROUTES.REGRESSIONS}`);
 
   if (isLoading) {
@@ -20,11 +21,14 @@ export function RegressionsTab() {
       <UIAlert
         variant="info"
         showIcon
-        message="Not enough data for regression detection"
-        description="Need at least 2 history entries. Run 'kb qa run --save' multiple times."
+        message={t('regressions.notEnoughData', undefined, 'Not enough data for regression detection')}
+        description={t('regressions.notEnoughDataDesc', undefined, "Need at least 2 history entries. Run 'kb qa run --save' multiple times.")}
       />
     );
   }
+
+  const previous = new Date(data.comparedAt.previous).toLocaleString(locale);
+  const current = new Date(data.comparedAt.current).toLocaleString(locale);
 
   if (!data.hasRegressions) {
     return (
@@ -33,19 +37,18 @@ export function RegressionsTab() {
           variant="success"
           showIcon
           icon={<UIIcon name="CheckCircleOutlined" />}
-          message="No regressions detected"
+          message={t('regressions.noneDetected', undefined, 'No regressions detected')}
           description={
             <UISpace direction="vertical" size={0}>
-              <span>All tasks show the same or fewer failures compared to the previous run.</span>
+              <span>{t('regressions.noneDetectedDesc', undefined, 'All tasks show the same or fewer failures compared to the previous run.')}</span>
               <span style={{ color: token.colorTextSecondary, fontSize: token.fontSizeSM }}>
-                Compared: {new Date(data.comparedAt.previous).toLocaleString()} →{' '}
-                {new Date(data.comparedAt.current).toLocaleString()}
+                {t('regressions.compared', { previous, current }, `Compared: ${previous} → ${current}`)}
               </span>
             </UISpace>
           }
           style={{ marginBottom: token.marginLG }}
         />
-        <UIEmptyState description="No regressions to display" />
+        <UIEmptyState description={t('regressions.empty', undefined, 'No regressions to display')} />
       </div>
     );
   }
@@ -56,13 +59,16 @@ export function RegressionsTab() {
         variant="error"
         showIcon
         icon={<UIIcon name="WarningOutlined" />}
-        message={`${data.regressions.length} regression${data.regressions.length > 1 ? 's' : ''} detected`}
+        message={t(
+          'regressions.detectedCount',
+          { count: data.regressions.length },
+          `${data.regressions.length} regression${data.regressions.length > 1 ? 's' : ''} detected`,
+        )}
         description={
           <UISpace direction="vertical" size={0}>
-            <span>The following tasks have new failures compared to the previous run.</span>
+            <span>{t('regressions.detectedDesc', undefined, 'The following tasks have new failures compared to the previous run.')}</span>
             <span style={{ fontSize: token.fontSizeSM, color: token.colorTextSecondary }}>
-              Compared: {new Date(data.comparedAt.previous).toLocaleString()} →{' '}
-              {new Date(data.comparedAt.current).toLocaleString()}
+              {t('regressions.compared', { previous, current }, `Compared: ${previous} → ${current}`)}
             </span>
           </UISpace>
         }
@@ -75,13 +81,19 @@ export function RegressionsTab() {
           title={
             <UISpace>
               <span>{reg.task}</span>
-              <UITag variant="error">+{reg.delta} new failure{reg.delta > 1 ? 's' : ''}</UITag>
+              <UITag variant="error">
+                {t(
+                  'regressions.newFailuresDelta',
+                  { count: reg.delta },
+                  `+${reg.delta} new failure${reg.delta > 1 ? 's' : ''}`,
+                )}
+              </UITag>
             </UISpace>
           }
           style={{ marginBottom: token.marginMD }}
         >
           <div>
-            <strong>New failures:</strong>
+            <strong>{t('regressions.newFailuresLabel', undefined, 'New failures:')}</strong>
             <UIFlex wrap="wrap" gap={1} style={{ marginTop: token.marginXS }}>
               {reg.newFailures.map((pkg) => (
                 <UITag key={pkg} color="error">
@@ -96,14 +108,22 @@ export function RegressionsTab() {
       <UIAlert
         variant="warning"
         showIcon
-        message="Action required"
+        message={t('regressions.actionRequired', undefined, 'Action required')}
         description={
           <div>
-            <p>Fix the regressions above before merging. Recommendations:</p>
+            <p>{t('regressions.actionRequiredDesc', undefined, 'Fix the regressions above before merging. Recommendations:')}</p>
             <ol style={{ margin: 0, paddingLeft: 20 }}>
-              <li>Run <code>kb qa run</code> to see detailed error output</li>
-              <li>Fix the failing packages</li>
-              <li>Re-run <code>kb qa run --save</code> to verify fixes</li>
+              <li>
+                {t('regressions.step1Prefix', undefined, 'Run ')}
+                <code>kb qa run</code>
+                {t('regressions.step1Suffix', undefined, ' to see detailed error output')}
+              </li>
+              <li>{t('regressions.step2', undefined, 'Fix the failing packages')}</li>
+              <li>
+                {t('regressions.step3Prefix', undefined, 'Re-run ')}
+                <code>kb qa run --save</code>
+                {t('regressions.step3Suffix', undefined, ' to verify fixes')}
+              </li>
             </ol>
           </div>
         }

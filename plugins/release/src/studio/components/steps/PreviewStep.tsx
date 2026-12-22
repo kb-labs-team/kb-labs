@@ -18,8 +18,11 @@ import {
   UIIcon,
   formatBytes,
   useAsyncAction,
+  useData,
+  useMutateData,
+  useTheme,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
-import { useData, useMutateData, useTheme } from '@kb-labs/sdk/studio';
 import type { PreviewResponse, BuildRequest, BuildResponse } from '../../../contracts/index.js';
 
 function getFileExtension(path: string): string {
@@ -46,6 +49,7 @@ interface PreviewStepProps {
 }
 
 export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps) {
+  const { t } = usePluginI18n('@kb-labs/release');
   const { antdToken: token } = useTheme();
   const previewUrl = selectedScope ? `/v1/plugins/release/preview?scope=${encodeURIComponent(selectedScope)}` : '';
   const { data: previewData, isLoading, error, refetch } = useData<PreviewResponse>(previewUrl);
@@ -69,13 +73,21 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
     async () => {
       const result = await triggerBuild({ scope: selectedScope });
       if (!result.success) {
-        throw new Error('Build failed');
+        throw new Error(t('preview.buildFailedShort', undefined, 'Build failed'));
       }
       return result;
     },
     {
-      successMessage: (result) => `Build completed: ${result.builtCount}/${result.totalCount} packages`,
-      errorMessage: (err) => `Build failed: ${err instanceof Error ? err.message : 'Unknown error'}`,
+      successMessage: (result) => t(
+        'preview.buildSuccess',
+        { built: result.builtCount, total: result.totalCount },
+        'Build completed: {built}/{total} packages',
+      ),
+      errorMessage: (err) => t(
+        'preview.buildError',
+        { error: err instanceof Error ? err.message : t('common.unknownError', undefined, 'Unknown error') },
+        'Build failed: {error}',
+      ),
       onSuccess: () => { void refetch(); },
     },
   );
@@ -93,7 +105,11 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
     return (
       <UICard>
         <UIEmptyState
-          description={`Failed to load package preview: ${error instanceof Error ? error.message : 'Unknown error'}`}
+          description={t(
+            'preview.loadError',
+            { error: error instanceof Error ? error.message : t('common.unknownError', undefined, 'Unknown error') },
+            'Failed to load package preview: {error}',
+          )}
         />
       </UICard>
     );
@@ -102,7 +118,7 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
   if (!previewData || previewData.packages.length === 0) {
     return (
       <UICard>
-        <UIEmptyState description="No packages found in release plan. Generate a plan first." />
+        <UIEmptyState description={t('preview.empty', undefined, 'No packages found in release plan. Generate a plan first.')} />
       </UICard>
     );
   }
@@ -122,7 +138,7 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
 
   const columns = [
     {
-      title: 'File',
+      title: t('preview.col.file', undefined, 'File'),
       dataIndex: 'path',
       key: 'path',
       render: (path: string) => (
@@ -133,7 +149,7 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
       ),
     },
     {
-      title: 'Size',
+      title: t('preview.col.size', undefined, 'Size'),
       dataIndex: 'size',
       key: 'size',
       width: 100,
@@ -150,23 +166,23 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <UISpace size="large">
             <div>
-              <UITypographyText type="secondary" style={{ display: 'block', fontSize: 12 }}>Total Files</UITypographyText>
+              <UITypographyText type="secondary" style={{ display: 'block', fontSize: 12 }}>{t('preview.totalFiles', undefined, 'Total Files')}</UITypographyText>
               <UITitle level={3} style={{ margin: 0 }}>{totalFiles}</UITitle>
             </div>
             <div>
-              <UITypographyText type="secondary" style={{ display: 'block', fontSize: 12 }}>Total Size</UITypographyText>
+              <UITypographyText type="secondary" style={{ display: 'block', fontSize: 12 }}>{t('preview.totalSize', undefined, 'Total Size')}</UITypographyText>
               <UITitle level={3} style={{ margin: 0 }}>{formatBytes(totalSize)}</UITitle>
             </div>
             <div>
-              <UITypographyText type="secondary" style={{ display: 'block', fontSize: 12 }}>Packages</UITypographyText>
+              <UITypographyText type="secondary" style={{ display: 'block', fontSize: 12 }}>{t('preview.packages', undefined, 'Packages')}</UITypographyText>
               <UITitle level={3} style={{ margin: 0 }}>{previewData.packages.length}</UITitle>
             </div>
           </UISpace>
           <UISpace>
             {allBuilt ? (
-              <UITypographyText strong style={{ color: token.colorSuccess }}>Ready to publish</UITypographyText>
+              <UITypographyText strong style={{ color: token.colorSuccess }}>{t('preview.readyToPublish', undefined, 'Ready to publish')}</UITypographyText>
             ) : (
-              <UITypographyText strong style={{ color: token.colorWarning }}>Build required</UITypographyText>
+              <UITypographyText strong style={{ color: token.colorWarning }}>{t('preview.buildRequired', undefined, 'Build required')}</UITypographyText>
             )}
           </UISpace>
         </div>
@@ -180,7 +196,11 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
               loading={buildLoading}
               size="small"
             >
-              {buildLoading ? 'Building...' : needsBuild ? 'Build' : 'Rebuild'}
+              {buildLoading
+                ? t('preview.building', undefined, 'Building...')
+                : needsBuild
+                  ? t('preview.build', undefined, 'Build')
+                  : t('preview.rebuild', undefined, 'Rebuild')}
             </UIButton>
             <UIButton
               icon={<UIIcon name="ReloadOutlined" />}
@@ -188,13 +208,13 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
               disabled={buildLoading}
               size="small"
             >
-              Refresh
+              {t('preview.refresh', undefined, 'Refresh')}
             </UIButton>
           </UISpace>
           {needsBuild && (
             <UIAlert
               variant="warning"
-              message="Some packages need to be built before publishing"
+              message={t('preview.buildWarning', undefined, 'Some packages need to be built before publishing')}
               style={{ marginTop: 12 }}
               showIcon
             />
@@ -203,7 +223,7 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
 
         <div style={{ marginTop: 24 }}>
           <UITypographyText type="secondary" style={{ display: 'block', marginBottom: 8, fontSize: 12 }}>
-            File Types
+            {t('preview.fileTypes', undefined, 'File Types')}
           </UITypographyText>
           <UISpace wrap>
             {sortedFileTypes.map(([ext, stats]) => (
@@ -228,13 +248,13 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
           extra={
             <UISpace>
               {pkg.buildStatus === 'ready' ? (
-                <UITag variant="success">Built</UITag>
+                <UITag variant="success">{t('preview.status.built', undefined, 'Built')}</UITag>
               ) : pkg.buildStatus === 'building' ? (
-                <UITag variant="info">Building...</UITag>
+                <UITag variant="info">{t('preview.status.building', undefined, 'Building...')}</UITag>
               ) : (
-                <UITag variant="warning">Not built</UITag>
+                <UITag variant="warning">{t('preview.status.notBuilt', undefined, 'Not built')}</UITag>
               )}
-              <UITag>{pkg.fileCount} files</UITag>
+              <UITag>{t('preview.fileCount', { count: pkg.fileCount }, '{count, plural, =0 {0 files} one {# file} other {# files}}')}</UITag>
               <UITag variant="success">{formatBytes(pkg.totalSize)}</UITag>
             </UISpace>
           }

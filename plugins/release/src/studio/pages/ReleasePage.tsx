@@ -16,6 +16,7 @@ import {
   UIDescriptionsItem,
   UITag,
   useData,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import { ReleaseStepper } from '../components/ReleaseStepper';
 import { ReleaseTrainStepper } from '../components/train/ReleaseTrainStepper';
@@ -27,6 +28,7 @@ const DEFAULT_TAB = 'overview';
 type FlowMode = 'train' | 'legacy';
 
 function ReleasePage() {
+  const { t } = usePluginI18n('@kb-labs/release');
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedScope = searchParams.get('scope') ?? '';
   const flowMode: FlowMode = searchParams.get('mode') === 'legacy' ? 'legacy' : 'train';
@@ -93,7 +95,7 @@ function ReleasePage() {
       items={[
         {
           key: 'overview',
-          label: 'Overview',
+          label: t('page.tabs.overview', undefined, 'Overview'),
           children: (
             <OverviewTab
               scope={currentScope}
@@ -106,7 +108,7 @@ function ReleasePage() {
         },
         {
           key: 'flow',
-          label: 'Release Train',
+          label: t('page.tabs.train', undefined, 'Release Train'),
           children: (
             <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
@@ -115,8 +117,8 @@ function ReleasePage() {
                   value={flowMode}
                   onChange={(val) => setFlowMode(val as FlowMode)}
                   options={[
-                    { label: '6-step Release Train', value: 'train' },
-                    { label: 'Legacy Package Flow', value: 'legacy' },
+                    { label: t('page.flowMode.train', undefined, '6-step Release Train'), value: 'train' },
+                    { label: t('page.flowMode.legacy', undefined, 'Legacy Package Flow'), value: 'legacy' },
                   ]}
                 />
               </div>
@@ -138,17 +140,17 @@ function ReleasePage() {
                           extra: <UITag>{currentScope.type}</UITag>,
                           children: (
                             <UIDescriptions size="small" column={1} bordered>
-                              <UIDescriptionsItem label="Package Name">{currentScope.id}</UIDescriptionsItem>
+                              <UIDescriptionsItem label={t('page.scope.packageName', undefined, 'Package Name')}>{currentScope.id}</UIDescriptionsItem>
                               {currentScope.currentVersion && (
-                                <UIDescriptionsItem label="Current Version">{currentScope.currentVersion}</UIDescriptionsItem>
+                                <UIDescriptionsItem label={t('page.scope.currentVersion', undefined, 'Current Version')}>{currentScope.currentVersion}</UIDescriptionsItem>
                               )}
                               {currentScope.description && (
-                                <UIDescriptionsItem label="Description">{currentScope.description}</UIDescriptionsItem>
+                                <UIDescriptionsItem label={t('page.scope.description', undefined, 'Description')}>{currentScope.description}</UIDescriptionsItem>
                               )}
-                              <UIDescriptionsItem label="Path">
+                              <UIDescriptionsItem label={t('page.scope.path', undefined, 'Path')}>
                                 <code style={{ fontSize: 12 }}>{currentScope.path}</code>
                               </UIDescriptionsItem>
-                              <UIDescriptionsItem label="Type">
+                              <UIDescriptionsItem label={t('page.scope.type', undefined, 'Type')}>
                                 <UITag>{currentScope.type}</UITag>
                               </UIDescriptionsItem>
                             </UIDescriptions>
@@ -165,7 +167,7 @@ function ReleasePage() {
         },
         {
           key: 'history',
-          label: 'History',
+          label: t('page.tabs.history', undefined, 'History'),
           children: <HistoryTab selectedScope={selectedScope} />,
         },
       ]}
@@ -175,12 +177,12 @@ function ReleasePage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="Release Manager"
-        description="Plan, execute, and audit releases across your workspace"
+        title={t('page.title', undefined, 'Release Manager')}
+        description={t('page.description', undefined, 'Plan, execute, and audit releases across your workspace')}
         actions={
           <UISelect
             style={{ width: 'min(320px, 100%)' }}
-            placeholder="Select scope (package or monorepo)"
+            placeholder={t('page.scopePlaceholder', undefined, 'Select scope (package or monorepo)')}
             value={selectedScope || undefined}
             onChange={(v) => setSelectedScope(v as string)}
             loading={scopesLoading}

@@ -1,4 +1,5 @@
 import { UICard, UIText } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 import styles from './permissions.module.css';
 
 interface NetworkPermissionsProps {
@@ -8,12 +9,13 @@ interface NetworkPermissionsProps {
 }
 
 export function NetworkPermissions({ permissions }: NetworkPermissionsProps) {
+  const { t } = useLocale();
   return (
     <UICard
-      title="Network Permissions"
-      subtitle="External hosts and APIs that this plugin can communicate with over the network."
+      title={t('plugins.permissions.networkTitle', undefined, 'Network Permissions')}
+      subtitle={t('plugins.permissions.networkSubtitle', undefined, 'External hosts and APIs that this plugin can communicate with over the network.')}
     >
-      <span className={styles.sectionLabel}>Allowed hosts</span>
+      <span className={styles.sectionLabel}>{t('plugins.permissions.allowedHosts', undefined, 'Allowed hosts')}</span>
       <div className={styles.codeList}>
         {permissions.fetch.map((host: string, idx: number) => (
           <UIText key={idx} as="code" className={styles.codeChip}>

@@ -44,6 +44,10 @@ vi.mock('@kb-labs/studio-ui-kit', () => ({
 vi.mock('@kb-labs/studio-hooks', () => ({
   useData: hooks.useData,
   useMutateData: hooks.useMutateData,
+  useLocale: () => ({
+    locale: 'en',
+    t: (key: string, _params?: Record<string, string | number>, fallback?: string) => fallback ?? key,
+  }),
 }));
 
 vi.mock('@/providers/project-context-provider', () => ({

@@ -1,4 +1,5 @@
 import { UITable, UICard, UIText, UITag, UITitle, useUITheme, type UITableColumn, type UITagVariant } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 
 interface RestRoutesTableProps {
   routes: any[];
@@ -7,6 +8,7 @@ interface RestRoutesTableProps {
 }
 
 export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTableProps) {
+  const { locale, t } = useLocale();
   const { token } = useUITheme();
 
   // Combine API base path with plugin base path, avoiding duplicate /v1
@@ -19,7 +21,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
 
   const columns: UITableColumn<any>[] = [
     {
-      title: 'Method',
+      title: t('plugins.capabilities.method', undefined, 'Method'),
       dataIndex: 'method',
       key: 'method',
       width: 100,
@@ -35,7 +37,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
       },
     },
     {
-      title: 'Path',
+      title: t('plugins.capabilities.path', undefined, 'Path'),
       dataIndex: 'path',
       key: 'path',
       render: (path) => (
@@ -46,19 +48,19 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
       ),
     },
     {
-      title: 'Description',
+      title: t('plugins.common.description', undefined, 'Description'),
       dataIndex: 'description',
       key: 'description',
       render: (desc) => (typeof desc === 'string' ? desc : desc ? JSON.stringify(desc) : '--'),
     },
     {
-      title: 'Timeout',
+      title: t('plugins.capabilities.timeout', undefined, 'Timeout'),
       dataIndex: 'timeoutMs',
       key: 'timeoutMs',
-      render: (timeout) => (timeout ? `${Number(timeout).toLocaleString()} ms` : '--'),
+      render: (timeout) => (timeout ? `${Number(timeout).toLocaleString(locale)} ${t('plugins.capabilities.ms', undefined, 'ms')}` : '--'),
     },
     {
-      title: 'Handler',
+      title: t('plugins.common.handler', undefined, 'Handler'),
       dataIndex: 'handler',
       key: 'handler',
       width: 210,
@@ -114,7 +116,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
             flexWrap: 'wrap',
           }}
         >
-          <span>Base path</span>
+          <span>{t('plugins.capabilities.basePath', undefined, 'Base path')}</span>
           <UIText style={{ fontFamily: token.fontFamilyCode, fontSize: 12.5 }}>
             {fullBasePath}
           </UIText>
@@ -153,7 +155,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
                 {hasInput && (
                   <div style={{ marginBottom: 16 }}>
                     <UITitle level={5}>
-                      {record.method === 'GET' ? 'Query Parameters' : 'Request Body'}
+                      {record.method === 'GET' ? t('plugins.capabilities.queryParameters', undefined, 'Query Parameters') : t('plugins.capabilities.requestBody', undefined, 'Request Body')}
                     </UITitle>
                     <UIText style={{ fontFamily: token.fontFamilyCode }}>
                       {formatSchemaRef(record.input)}
@@ -162,7 +164,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
                 )}
                 {hasOutput && (
                   <div style={{ marginBottom: 16 }}>
-                    <UITitle level={5}>Response</UITitle>
+                    <UITitle level={5}>{t('plugins.capabilities.response', undefined, 'Response')}</UITitle>
                     <UIText style={{ fontFamily: token.fontFamilyCode }}>
                       {formatSchemaRef(record.output)}
                     </UIText>
@@ -170,7 +172,7 @@ export function RestRoutesTable({ routes, basePath, apiBasePath }: RestRoutesTab
                 )}
                 {hasErrors && (
                   <div>
-                    <UITitle level={5}>Error Responses</UITitle>
+                    <UITitle level={5}>{t('plugins.capabilities.errorResponses', undefined, 'Error Responses')}</UITitle>
                     {record.errors.map((error: any, idx: number) => (
                       <div key={idx} style={{ marginBottom: 8 }}>
                         <UITag variant="error">{error.code}</UITag>

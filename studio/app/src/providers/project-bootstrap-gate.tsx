@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UIAuthShell, UIButton, UIErrorState, UISkeleton } from '@kb-labs/studio-ui-kit';
 import type { ProjectEntry } from '@kb-labs/core-contracts';
 import { useProjects } from '@kb-labs/studio-data-client';
@@ -9,6 +10,7 @@ import { useDataSources } from './data-sources-provider';
 import { useProjectContext } from './project-context-provider';
 
 export function ProjectBootstrapGate({ children }: { children: React.ReactNode }) {
+  const { t } = useLocale();
   const { projects: source } = useDataSources();
   const query = useProjects(source);
   const { projectId, setProjectId } = useProjectContext();
@@ -37,7 +39,9 @@ export function ProjectBootstrapGate({ children }: { children: React.ReactNode }
   if (query.isLoading || (!hasLoadedRegistry && !query.isError)) {
     return (
       <UIAuthShell testId="project-registry-loading" role="status" maxWidth={420}>
-        <p className={styles.loadingStatus}>Loading registered projects…</p>
+        <p className={styles.loadingStatus}>
+          {t('shell.projectGate.loading', undefined, 'Loading registered projects…')}
+        </p>
         <div style={{ marginTop: 16 }}>
           <UISkeleton active lines={3} />
         </div>
@@ -50,11 +54,15 @@ export function ProjectBootstrapGate({ children }: { children: React.ReactNode }
       <UIAuthShell maxWidth={440}>
         <UIErrorState
           layout="panel"
-          title="Projects unavailable"
-          description="Studio could not load registered projects. Retry to try again."
+          title={t('shell.projectGate.unavailableTitle', undefined, 'Projects unavailable')}
+          description={t(
+            'shell.projectGate.unavailableDescription',
+            undefined,
+            'Studio could not load registered projects. Retry to try again.',
+          )}
           action={(
             <UIButton variant="primary" loading={query.isFetching} onClick={() => void query.refetch()}>
-              Retry
+              {t('common.retry', undefined, 'Retry')}
             </UIButton>
           )}
         />
@@ -80,7 +88,9 @@ export function ProjectBootstrapGate({ children }: { children: React.ReactNode }
   if (!selectedProjectIsValid) {
     return (
       <UIAuthShell testId="project-registry-loading" role="status" maxWidth={420}>
-        <p className={styles.loadingStatus}>Preparing your project…</p>
+        <p className={styles.loadingStatus}>
+          {t('shell.projectGate.preparing', undefined, 'Preparing your project…')}
+        </p>
         <div style={{ marginTop: 16 }}>
           <UISkeleton active lines={2} />
         </div>

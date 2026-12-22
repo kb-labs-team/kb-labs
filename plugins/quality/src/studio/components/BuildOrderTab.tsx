@@ -3,11 +3,12 @@
  */
 
 import * as React from 'react';
-import { useData, UICard, UITable, UITag, UISkeleton, UIAlert, UISelect, UISpace } from '@kb-labs/sdk/studio';
+import { useData, UICard, UITable, UITag, UISkeleton, UIAlert, UISelect, UISpace, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { UITableColumn } from '@kb-labs/sdk/studio';
 import type { BuildOrderResponse, CyclesResponse } from '../../contracts/index.js';
 
 export function BuildOrderTab() {
+  const { t } = usePluginI18n('@kb-labs/quality');
   const [selectedPackage, setSelectedPackage] = React.useState<string | undefined>();
 
   const buildOrderUrl = selectedPackage
@@ -22,19 +23,19 @@ export function BuildOrderTab() {
   }
 
   if (isError) {
-    return <UIAlert message="Failed to load build order" variant="error" showIcon />;
+    return <UIAlert message={t('buildOrder.loadError', undefined, 'Failed to load build order')} variant="error" showIcon />;
   }
 
   const layersColumns: UITableColumn<{ layer: number; packages: string[]; key: number }>[] = [
     {
-      title: 'Layer',
+      title: t('buildOrder.col.layer', undefined, 'Layer'),
       dataIndex: 'layer',
       key: 'layer',
       width: 100,
-      render: (layer: number) => <UITag variant="info">Layer {layer}</UITag>,
+      render: (layer: number) => <UITag variant="info">{t('buildOrder.layerTag', { layer }, `Layer ${layer}`)}</UITag>,
     },
     {
-      title: 'Packages (can build in parallel)',
+      title: t('buildOrder.col.packagesParallel', undefined, 'Packages (can build in parallel)'),
       dataIndex: 'packages',
       key: 'packages',
       render: (packages: string[]) => (
@@ -53,13 +54,20 @@ export function BuildOrderTab() {
     key: idx,
   }));
 
+  const layerCount = data?.layerCount ?? 0;
+  const packageCount = data?.packageCount ?? 0;
+
   return (
     <div>
       {/* Circular Dependencies Warning */}
       {data?.hasCircular && (
         <UIAlert
-          message="Circular Dependencies Detected!"
-          description={`Found ${data.circular.length} circular dependency cycles. Build order may not be correct.`}
+          message={t('buildOrder.circularDetectedTitle', undefined, 'Circular Dependencies Detected!')}
+          description={t(
+            'buildOrder.circularDetectedDesc',
+            { count: data.circular.length },
+            `Found ${data.circular.length} circular dependency cycles. Build order may not be correct.`,
+          )}
           variant="error"
           showIcon
           style={{ marginBottom: 24 }}
@@ -67,10 +75,10 @@ export function BuildOrderTab() {
       )}
 
       {/* Package Filter */}
-      <UICard title="Filter" style={{ marginBottom: 24 }}>
+      <UICard title={t('buildOrder.filter', undefined, 'Filter')} style={{ marginBottom: 24 }}>
         <UISelect
           style={{ width: 400 }}
-          placeholder="Select package to see its build dependencies"
+          placeholder={t('buildOrder.selectPackagePlaceholder', undefined, 'Select package to see its build dependencies')}
           value={selectedPackage}
           onChange={(val) => setSelectedPackage(val as string | undefined)}
           allowClear
@@ -84,7 +92,11 @@ export function BuildOrderTab() {
 
       {/* Build Layers */}
       <UICard
-        title={`Build Layers (${data?.layerCount ?? 0} layers, ${data?.packageCount ?? 0} packages)`}
+        title={t(
+          'buildOrder.layersTitle',
+          { layerCount, packageCount },
+          `Build Layers (${layerCount} layers, ${packageCount} packages)`,
+        )}
         style={{ marginBottom: 24 }}
       >
         <UITable
@@ -94,7 +106,7 @@ export function BuildOrderTab() {
           expandable={{
             expandedRowRender: (record) => (
               <div style={{ padding: '8px 0' }}>
-                <strong>Packages in this layer:</strong>
+                <strong>{t('buildOrder.packagesInLayer', undefined, 'Packages in this layer:')}</strong>
                 <div style={{ marginTop: 8 }}>
                   {record.packages.map((pkg) => (
                     <UITag key={pkg} style={{ marginBottom: 4 }}>
@@ -110,11 +122,17 @@ export function BuildOrderTab() {
 
       {/* Circular Dependencies */}
       {data?.hasCircular && (
-        <UICard title={`Circular Dependencies (${data.circular.length})`}>
+        <UICard
+          title={t(
+            'buildOrder.circularTitle',
+            { count: data.circular.length },
+            `Circular Dependencies (${data.circular.length})`,
+          )}
+        >
           {data.circular.map((cycle, idx) => (
             <UIAlert
               key={idx}
-              message={`Cycle ${idx + 1}`}
+              message={t('buildOrder.cycleLabel', { index: idx + 1 }, `Cycle ${idx + 1}`)}
               description={cycle.join(' → ')}
               variant="warning"
               showIcon

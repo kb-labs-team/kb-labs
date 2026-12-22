@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { UIButton, UIIcon, UIInput, UISkeleton, type StudioPanelProps } from '@kb-labs/sdk/studio';
+import { UIButton, UIIcon, UIInput, UISkeleton, usePluginI18n, type StudioPanelProps } from '@kb-labs/sdk/studio';
 import type { ArchitectureNode } from '../../contracts/index.js';
 import {
   API,
@@ -11,6 +11,7 @@ import {
 import './NavigationPanel.css';
 
 export default function NavigationPanel({ projectId, destinations, search, navigate }: StudioPanelProps) {
+  const { t } = usePluginI18n('@kb-labs/viewer');
   const destination = destinations.find((item) => item.queryKeys?.includes('node')) ?? destinations[0];
   const params = useMemo(() => new URLSearchParams(search), [search]);
   const source = params.get('source') ?? 'workspace';
@@ -97,7 +98,11 @@ export default function NavigationPanel({ projectId, destinations, search, navig
             <button
               type="button"
               className="kb-viewer-panel-chevron"
-              aria-label={isExpanded ? `Collapse ${item.title}` : `Expand ${item.title}`}
+              aria-label={
+                isExpanded
+                  ? t('panel.collapseNode', { title: item.title }, 'Collapse {title}')
+                  : t('panel.expandNode', { title: item.title }, 'Expand {title}')
+              }
               aria-expanded={isExpanded}
               onClick={() => toggleNode(item.id)}
             >
@@ -143,10 +148,10 @@ export default function NavigationPanel({ projectId, destinations, search, navig
     return (
       <div className="kb-viewer-panel">
         <div className="kb-viewer-panel-empty">
-          {error?.message ?? 'No architecture package found.'}
+          {error?.message ?? t('panel.noPackage', undefined, 'No architecture package found.')}
         </div>
         <UIButton size="small" variant="text" onClick={() => void refetch()}>
-          Retry
+          {t('common.retry', undefined, 'Retry')}
         </UIButton>
       </div>
     );
@@ -155,13 +160,13 @@ export default function NavigationPanel({ projectId, destinations, search, navig
   const currentFiles = data.files;
 
   return (
-    <div className="kb-viewer-panel" role="menu" aria-label="Architecture navigation">
+    <div className="kb-viewer-panel" role="menu" aria-label={t('panel.ariaLabel', undefined, 'Architecture navigation')}>
       <div className="kb-viewer-panel-filter">
         <UIInput
           allowClear
           size="small"
-          aria-label="Filter components"
-          placeholder="Filter components"
+          aria-label={t('panel.filterAriaLabel', undefined, 'Filter components')}
+          placeholder={t('panel.filterPlaceholder', undefined, 'Filter components')}
           prefix={<UIIcon name="SearchOutlined" size="xs" />}
           value={filter}
           onChange={(value) => setFilter(value)}
@@ -171,17 +176,17 @@ export default function NavigationPanel({ projectId, destinations, search, navig
       <div className="kb-viewer-panel-section">
         <h2 className="kb-viewer-panel-eyebrow">{data.architecture.title}</h2>
         {rootNode ? renderNode(rootNode) : (
-          <div className="kb-viewer-panel-empty">No components declared.</div>
+          <div className="kb-viewer-panel-empty">{t('panel.noComponents', undefined, 'No components declared.')}</div>
         )}
         {query && rootNode && !matchesSubtree(rootNode) && (
-          <div className="kb-viewer-panel-empty">No matching components.</div>
+          <div className="kb-viewer-panel-empty">{t('panel.noMatchingComponents', undefined, 'No matching components.')}</div>
         )}
       </div>
 
       <div className="kb-viewer-panel-divider" />
 
       <div className="kb-viewer-panel-section">
-        <h2 className="kb-viewer-panel-eyebrow">Package files</h2>
+        <h2 className="kb-viewer-panel-eyebrow">{t('panel.packageFiles', undefined, 'Package files')}</h2>
         {folder && (
           <button
             type="button"
@@ -197,11 +202,11 @@ export default function NavigationPanel({ projectId, destinations, search, navig
             <span className="kb-viewer-panel-icon" aria-hidden="true">
               <UIIcon name="ArrowLeftOutlined" size="xs" />
             </span>
-            <span className="kb-viewer-panel-item-label">Up one level</span>
+            <span className="kb-viewer-panel-item-label">{t('panel.upOneLevel', undefined, 'Up one level')}</span>
           </button>
         )}
         {currentFiles.length === 0 ? (
-          <div className="kb-viewer-panel-empty">No files in this folder.</div>
+          <div className="kb-viewer-panel-empty">{t('panel.noFiles', undefined, 'No files in this folder.')}</div>
         ) : (
           currentFiles.map((item) => {
             const active = selectedFile === item.path;

@@ -96,14 +96,27 @@ pub fn build_host_bridge_script(platform: &str) -> String {
     window.location.assign('{launcher}');
   }};
 
+  const setLocale = function (locale) {{
+    if (locale !== 'en' && locale !== 'ru') {{
+      return Promise.reject(new Error('Unsupported native locale'));
+    }}
+    const invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+    if (typeof invoke === 'function') {{
+      return invoke('set_locale', {{ locale }});
+    }}
+    return Promise.resolve();
+  }};
+
   window.__KB_HOST__ = {{
     platform: '{platform}',
     isNative: true,
     modKey: '{mod_key}',
+    locale: navigator.language || 'en',
     serverUrl: window.location.origin,
     openExternal,
     copyText,
     openServerSwitcher,
+    setLocale,
   }};
 
   window.addEventListener('keydown', function (event) {{
@@ -127,6 +140,18 @@ fn clamp_zoom(value: f64) -> f64 {
     rounded.clamp(MIN_ZOOM, MAX_ZOOM)
 }
 
+#[tauri::command]
+fn set_locale(app: tauri::AppHandle, locale: String) -> std::result::Result<(), String> {
+    let normalized = match locale.as_str() {
+        "en" | "ru" => locale.as_str(),
+        _ => return Err("Unsupported locale".to_string()),
+    };
+    if let Ok(Some(menu)) = platform::rebuild_menu_for_locale(&app, normalized) {
+        app.set_menu(menu).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let platform = platform::platform_id();
@@ -135,6 +160,7 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![set_locale])
         .setup(move |app| {
             if let Some(menu) = platform::build_menu(app)? {
                 app.set_menu(menu)?;

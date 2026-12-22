@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { UIButton } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { Bot, Cable, CheckCircle2, ChevronDown, ChevronRight, Compass, GitCommitHorizontal, Package, PackageCheck } from 'lucide-react';
 import { useRecentMarketplacePackages } from '../model/marketplace-recent';
 import styles from './marketplace-panel.module.css';
@@ -13,6 +14,7 @@ const packageIcons = {
 } as const;
 
 export function MarketplacePanel({ onAfterNavigate }: { onAfterNavigate?: () => void } = {}) {
+  const { t } = useLocale();
   const { pathname, search } = useLocation();
   const recent = useRecentMarketplacePackages();
   const [recentOpen, setRecentOpen] = useState(true);
@@ -31,17 +33,17 @@ export function MarketplacePanel({ onAfterNavigate }: { onAfterNavigate?: () => 
     return '/marketplace' + (query ? '?' + query : '');
   }
 
-  return <nav className={styles.panel} aria-label="Marketplace navigation">
+  return <nav className={styles.panel} aria-label={t('plugins.marketplace.panelAria', undefined, 'Marketplace navigation')}>
     <Link className={styles.link} to={listPath('installed')} aria-current={onList && tab === 'installed' ? 'page' : undefined} onClick={onAfterNavigate}>
-      <PackageCheck aria-hidden size={15} strokeWidth={1.6} /><span>Installed</span>
+      <PackageCheck aria-hidden size={15} strokeWidth={1.6} /><span>{t('plugins.marketplace.installed', undefined, 'Installed')}</span>
     </Link>
     <Link className={styles.link} to={listPath('discover')} aria-current={onList && tab === 'discover' ? 'page' : undefined} onClick={onAfterNavigate}>
-      <Compass aria-hidden size={15} strokeWidth={1.6} /><span>Discover</span>
+      <Compass aria-hidden size={15} strokeWidth={1.6} /><span>{t('plugins.marketplace.discover', undefined, 'Discover')}</span>
     </Link>
     {recent.length > 0 && <section className={styles.group}>
       <UIButton variant="text" size="small" aria-expanded={recentOpen} onClick={() => setRecentOpen(!recentOpen)}
         icon={recentOpen ? <ChevronDown aria-hidden size={13} /> : <ChevronRight aria-hidden size={13} />}>
-        Recent
+        {t('plugins.marketplace.recent', undefined, 'Recent')}
       </UIButton>
       {recentOpen && <div>{recent.map(item => {
         const path = item.path.split('?')[0];

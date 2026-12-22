@@ -1,0 +1,10 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "ru",
+  "manifest": {
+    "display": {
+      "name": "Steward",
+      "description": "Личный PM/CRM-слой для AI-агентов: проекты, люди, обязательства и маршрутизация по параллельным проектам."
+    }
+  }
+}

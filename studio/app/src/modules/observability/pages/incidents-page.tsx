@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UICard,
   UIAlert,
@@ -33,55 +34,60 @@ function formatTime(timestamp: number): string {
   return dayjs(timestamp).format('YYYY-MM-DD HH:mm:ss');
 }
 
-function formatDuration(from: number, to: number): string {
-  const durationMs = to - from;
-  const minutes = Math.floor(durationMs / 60000);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-
-  if (days > 0) {return `${days}d ${hours % 24}h`;}
-  if (hours > 0) {return `${hours}h ${minutes % 60}m`;}
-  return `${minutes}m`;
-}
-
-function getTypeLabel(type: IncidentType): string {
-  switch (type) {
-    case 'error_rate':
-      return 'Error rate';
-    case 'latency_spike':
-      return 'Latency spike';
-    case 'plugin_failure':
-      return 'Plugin failure';
-    case 'adapter_failure':
-      return 'Adapter failure';
-    case 'system_health':
-      return 'System health';
-    case 'custom':
-      return 'Custom';
-  }
-}
-
-function getSeverityMeta(severity: IncidentSeverity): { variant: 'error' | 'warning' | 'info'; label: string } {
-  switch (severity) {
-    case 'critical':
-      return { variant: 'error', label: 'Critical' };
-    case 'warning':
-      return { variant: 'warning', label: 'Warning' };
-    case 'info':
-      return { variant: 'info', label: 'Info' };
-  }
-}
-
 /**
  * Incidents Management Page
  */
 export function IncidentsPage() {
+  const { t } = useLocale();
   const navigate = useNavigate();
   const sources = useDataSources();
   const [filters, setFilters] = useState<IncidentQuery>({
     limit: 50,
     includeResolved: false,
   });
+
+  const formatDurationLocalized = (from: number, to: number): string => {
+    const durationMs = to - from;
+    const minutes = Math.floor(durationMs / 60000);
+    const hours = Math.floor(minutes / 60);
+    const days = Math.floor(hours / 24);
+
+    if (days > 0) {
+      return t('observability.incidents.durationDaysHours', { days, hours: hours % 24 }, '{days}d {hours}h');
+    }
+    if (hours > 0) {
+      return t('observability.incidents.durationHoursMinutes', { hours, minutes: minutes % 60 }, '{hours}h {minutes}m');
+    }
+    return t('observability.incidents.durationMinutes', { minutes }, '{minutes}m');
+  };
+
+  const getTypeLabelLocalized = (type: IncidentType): string => {
+    switch (type) {
+      case 'error_rate':
+        return t('observability.incidents.typeErrorRate', undefined, 'Error rate');
+      case 'latency_spike':
+        return t('observability.incidents.typeLatencySpike', undefined, 'Latency spike');
+      case 'plugin_failure':
+        return t('observability.incidents.typePluginFailure', undefined, 'Plugin failure');
+      case 'adapter_failure':
+        return t('observability.incidents.typeAdapterFailure', undefined, 'Adapter failure');
+      case 'system_health':
+        return t('observability.incidents.typeSystemHealth', undefined, 'System health');
+      case 'custom':
+        return t('observability.incidents.typeCustom', undefined, 'Custom');
+    }
+  };
+
+  const getSeverityMetaLocalized = (severity: IncidentSeverity): { variant: 'error' | 'warning' | 'info'; label: string } => {
+    switch (severity) {
+      case 'critical':
+        return { variant: 'error', label: t('observability.incidents.severityCritical', undefined, 'Critical') };
+      case 'warning':
+        return { variant: 'warning', label: t('observability.incidents.severityWarning', undefined, 'Warning') };
+      case 'info':
+        return { variant: 'info', label: t('observability.incidents.severityInfo', undefined, 'Info') };
+    }
+  };
 
   const {
     data,
@@ -117,47 +123,47 @@ export function IncidentsPage() {
 
   const columns = [
     {
-      title: 'Incident',
+      title: t('observability.incidents.colIncident', undefined, 'Incident'),
       dataIndex: 'title',
       key: 'title',
       render: (title: string, record: Incident) => (
         <div>
           <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{title}</div>
-          <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{getTypeLabel(record.type)}</div>
+          <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{getTypeLabelLocalized(record.type)}</div>
         </div>
       ),
     },
     {
-      title: 'Severity',
+      title: t('observability.incidents.colSeverity', undefined, 'Severity'),
       dataIndex: 'severity',
       key: 'severity',
       width: 110,
       render: (severity: IncidentSeverity) => {
-        const meta = getSeverityMeta(severity);
+        const meta = getSeverityMetaLocalized(severity);
         return <UITag variant={meta.variant}>{meta.label}</UITag>;
       },
     },
     {
-      title: 'Status',
+      title: t('observability.incidents.colStatus', undefined, 'Status'),
       dataIndex: 'resolvedAt',
       key: 'resolvedAt',
       width: 120,
       render: (resolvedAt: number | undefined, record: Incident) => {
         if (resolvedAt) {
-          const duration = formatDuration(record.timestamp, resolvedAt);
+          const duration = formatDurationLocalized(record.timestamp, resolvedAt);
           return (
-            <UITooltip title={`Resolved in ${duration}`}>
+            <UITooltip title={t('observability.incidents.resolvedIn', { duration }, 'Resolved in {duration}')}>
               <span>
-                <UIStatusMark tone="success" label="Resolved" />
+                <UIStatusMark tone="success" label={t('observability.incidents.statusResolved', undefined, 'Resolved')} />
               </span>
             </UITooltip>
           );
         }
-        return <UIStatusMark tone="error" label="Active" />;
+        return <UIStatusMark tone="error" label={t('observability.incidents.statusActive', undefined, 'Active')} />;
       },
     },
     {
-      title: 'Time',
+      title: t('observability.incidents.colTime', undefined, 'Time'),
       dataIndex: 'timestamp',
       key: 'timestamp',
       width: 150,
@@ -180,7 +186,7 @@ export function IncidentsPage() {
           size="small"
           onClick={() => handleViewIncident(record.id)}
         >
-          View
+          {t('observability.incidents.view', undefined, 'View')}
         </UIButton>
       ),
     },
@@ -189,11 +195,11 @@ export function IncidentsPage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="Incidents"
-        description="System incident history and analysis"
+        title={t('observability.incidents.title', undefined, 'Incidents')}
+        description={t('observability.incidents.description', undefined, 'System incident history and analysis')}
         actions={
           <UIButton
-            aria-label="Refresh incidents"
+            aria-label={t('observability.incidents.refreshAria', undefined, 'Refresh incidents')}
             icon={<UIIcon name="ReloadOutlined" spin={isLoading} />}
             onClick={() => refetch()}
           />
@@ -203,7 +209,7 @@ export function IncidentsPage() {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         {error && (
           <UIAlert
-            message="Failed to load incidents"
+            message={t('observability.incidents.loadErrorTitle', undefined, 'Failed to load incidents')}
             description={(error as Error).message}
             variant="error"
             showIcon
@@ -213,23 +219,23 @@ export function IncidentsPage() {
         {summary && (
           <AnalyticsSummaryStrip
             metrics={[
-              { label: 'Total', value: summary.total },
+              { label: t('observability.incidents.summaryTotal', undefined, 'Total'), value: summary.total },
               {
-                label: 'Unresolved',
+                label: t('observability.incidents.summaryUnresolved', undefined, 'Unresolved'),
                 value: summary.unresolved,
                 valueColor: summary.unresolved > 0 ? 'var(--error-text)' : undefined,
               },
               {
-                label: 'Critical',
+                label: t('observability.incidents.summaryCritical', undefined, 'Critical'),
                 value: summary.bySeverity.critical,
                 valueColor: summary.bySeverity.critical > 0 ? 'var(--error-text)' : undefined,
               },
               {
-                label: 'Warning',
+                label: t('observability.incidents.summaryWarning', undefined, 'Warning'),
                 value: summary.bySeverity.warning,
                 valueColor: summary.bySeverity.warning > 0 ? 'var(--warning-text)' : undefined,
               },
-              { label: 'Info', value: summary.bySeverity.info },
+              { label: t('observability.incidents.summaryInfo', undefined, 'Info'), value: summary.bySeverity.info },
             ]}
           />
         )}
@@ -237,29 +243,29 @@ export function IncidentsPage() {
         <UISpace size="small" wrap>
           <UISelect
             style={{ width: 140 }}
-            placeholder="All severities"
+            placeholder={t('observability.incidents.filterAllSeverities', undefined, 'All severities')}
             allowClear
             value={filters.severity}
             onChange={handleSeverityChange}
             options={[
-              { label: 'Critical', value: 'critical' },
-              { label: 'Warning', value: 'warning' },
-              { label: 'Info', value: 'info' },
+              { label: t('observability.incidents.severityCritical', undefined, 'Critical'), value: 'critical' },
+              { label: t('observability.incidents.severityWarning', undefined, 'Warning'), value: 'warning' },
+              { label: t('observability.incidents.severityInfo', undefined, 'Info'), value: 'info' },
             ]}
           />
           <UISelect
             style={{ width: 160 }}
-            placeholder="All types"
+            placeholder={t('observability.incidents.filterAllTypes', undefined, 'All types')}
             allowClear
             value={filters.type}
             onChange={handleTypeChange}
             options={[
-              { label: 'Error rate', value: 'error_rate' },
-              { label: 'Latency spike', value: 'latency_spike' },
-              { label: 'Plugin failure', value: 'plugin_failure' },
-              { label: 'Adapter failure', value: 'adapter_failure' },
-              { label: 'System health', value: 'system_health' },
-              { label: 'Custom', value: 'custom' },
+              { label: t('observability.incidents.typeErrorRate', undefined, 'Error rate'), value: 'error_rate' },
+              { label: t('observability.incidents.typeLatencySpike', undefined, 'Latency spike'), value: 'latency_spike' },
+              { label: t('observability.incidents.typePluginFailure', undefined, 'Plugin failure'), value: 'plugin_failure' },
+              { label: t('observability.incidents.typeAdapterFailure', undefined, 'Adapter failure'), value: 'adapter_failure' },
+              { label: t('observability.incidents.typeSystemHealth', undefined, 'System health'), value: 'system_health' },
+              { label: t('observability.incidents.typeCustom', undefined, 'Custom'), value: 'custom' },
             ]}
           />
           <UISelect
@@ -267,8 +273,8 @@ export function IncidentsPage() {
             value={filters.includeResolved ? 'true' : 'false'}
             onChange={handleIncludeResolvedChange}
             options={[
-              { label: 'Active only', value: 'false' },
-              { label: 'Include resolved', value: 'true' },
+              { label: t('observability.incidents.filterActiveOnly', undefined, 'Active only'), value: 'false' },
+              { label: t('observability.incidents.filterIncludeResolved', undefined, 'Include resolved'), value: 'true' },
             ]}
           />
         </UISpace>

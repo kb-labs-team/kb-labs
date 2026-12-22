@@ -9,6 +9,7 @@ export default defineConfig({
     index: 'src/index.ts',
     'project-service-path': 'src/project-service-path.ts',
     'studio-navigation': 'src/studio-navigation.ts',
+    i18n: 'src/i18n.ts',
   },
   external: ['@kb-labs/core-contracts'],
 })

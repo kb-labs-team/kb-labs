@@ -6,6 +6,7 @@
 
 import * as React from 'react';
 import { Link } from 'react-router-dom';
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UIAlert,
   UIButton,
@@ -29,6 +30,7 @@ interface SessionFamily {
 }
 
 export function SessionsPage() {
+  const { t } = useLocale();
   const [sessions, setSessions] = React.useState<SessionFamily[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -42,11 +44,11 @@ export function SessionsPage() {
       const data = await authClient.fetch<SessionFamily[]>('/auth/sessions');
       setSessions(data);
     } catch {
-      setError('Failed to load sessions');
+      setError(t('auth.sessions.loadError', undefined, 'Failed to load sessions'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   React.useEffect(() => {
     void loadSessions();
@@ -66,7 +68,11 @@ export function SessionsPage() {
       setPendingAction(null);
       await loadSessions();
     } catch {
-      setError(pendingAction.type === 'one' ? 'Failed to revoke session' : 'Failed to sign out all devices');
+      setError(
+        pendingAction.type === 'one'
+          ? t('auth.sessions.revokeError', undefined, 'Failed to revoke session')
+          : t('auth.sessions.revokeAllError', undefined, 'Failed to sign out all devices'),
+      );
     } finally {
       setActing(false);
     }
@@ -75,11 +81,11 @@ export function SessionsPage() {
   return (
     <UIPage width="narrow">
       <UIPageHeader
-        title="Active sessions"
-        description="Manage your active sessions across devices."
+        title={t('auth.sessions.title', undefined, 'Active sessions')}
+        description={t('auth.sessions.description', undefined, 'Manage your active sessions across devices.')}
       />
       <p className={styles.linkRow}>
-        <Link to="/account/tokens">Manage API tokens</Link>
+        <Link to="/account/tokens">{t('auth.sessions.manageApiTokens', undefined, 'Manage API tokens')}</Link>
       </p>
 
       {loading && <UISkeleton active avatar lines={4} />}
@@ -91,8 +97,8 @@ export function SessionsPage() {
 
       {!loading && sessions.length === 0 && !error && (
         <UIEmptyState
-          title="No active sessions"
-          description="Signed-in devices will appear here."
+          title={t('auth.sessions.emptyTitle', undefined, 'No active sessions')}
+          description={t('auth.sessions.emptyDescription', undefined, 'Signed-in devices will appear here.')}
         />
       )}
 
@@ -104,10 +110,12 @@ export function SessionsPage() {
                 <div className={styles.sessionInfo}>
                   <div className={styles.sessionTitle}>
                     <span>{session.userAgent}</span>
-                    {session.isCurrent && <UIStatusMark tone="info" label="Current" />}
+                    {session.isCurrent && (
+                      <UIStatusMark tone="info" label={t('auth.sessions.current', undefined, 'Current')} />
+                    )}
                   </div>
                   <div className={styles.sessionMeta}>
-                    {session.ipFirst} · Last used <UITimestamp value={session.lastUsedAt} mode="relative" />
+                    {session.ipFirst} · {t('auth.sessions.lastUsed', undefined, 'Last used')} <UITimestamp value={session.lastUsedAt} mode="relative" />
                   </div>
                 </div>
 
@@ -117,7 +125,7 @@ export function SessionsPage() {
                     danger
                     onClick={() => setPendingAction({ type: 'one', familyId: session.familyId })}
                   >
-                    Revoke
+                    {t('auth.sessions.revoke', undefined, 'Revoke')}
                   </UIButton>
                 )}
               </li>
@@ -128,20 +136,24 @@ export function SessionsPage() {
             danger
             onClick={() => setPendingAction({ type: 'all' })}
           >
-            Sign out all other devices
+            {t('auth.sessions.signOutAll', undefined, 'Sign out all other devices')}
           </UIButton>
         </>
       )}
 
       <UIConfirmModal
         open={pendingAction !== null}
-        title={pendingAction?.type === 'all' ? 'Sign out all other devices?' : 'Revoke session?'}
+        title={pendingAction?.type === 'all'
+          ? t('auth.sessions.confirmRevokeAllTitle', undefined, 'Sign out all other devices?')
+          : t('auth.sessions.confirmRevokeTitle', undefined, 'Revoke session?')}
         description={
           pendingAction?.type === 'all'
-            ? 'Every other active device will be signed out immediately.'
-            : 'This device will be signed out immediately.'
+            ? t('auth.sessions.confirmRevokeAllDescription', undefined, 'Every other active device will be signed out immediately.')
+            : t('auth.sessions.confirmRevokeDescription', undefined, 'This device will be signed out immediately.')
         }
-        confirmLabel={pendingAction?.type === 'all' ? 'Sign out all' : 'Revoke'}
+        confirmLabel={pendingAction?.type === 'all'
+          ? t('auth.sessions.confirmRevokeAllLabel', undefined, 'Sign out all')
+          : t('auth.sessions.revoke', undefined, 'Revoke')}
         danger
         loading={acting}
         onCancel={() => setPendingAction(null)}

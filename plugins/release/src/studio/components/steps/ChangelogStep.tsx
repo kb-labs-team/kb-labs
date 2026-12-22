@@ -16,8 +16,10 @@ import {
   UIIcon,
   UIMarkdownViewer,
   useAsyncAction,
+  useData,
+  useMutateData,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
-import { useData, useMutateData } from '@kb-labs/sdk/studio';
 import type {
   ChangelogResponse,
   GenerateChangelogRequest,
@@ -32,6 +34,7 @@ interface ChangelogStepProps {
 }
 
 export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStepProps) {
+  const { t } = usePluginI18n('@kb-labs/release');
   const [editMode, setEditMode] = React.useState(true);
   const [markdown, setMarkdown] = React.useState('');
   const [hasUnsavedChanges, setHasUnsavedChanges] = React.useState(false);
@@ -69,13 +72,27 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
     {
       successMessage: (result) => {
         const parts: string[] = [];
-        if (result.commitsCount) { parts.push(`${result.commitsCount} commits`); }
-        if (result.tokensUsed) { parts.push(`${result.tokensUsed} tokens`); }
-        const method = result.usedLLM ? 'AI-enhanced' : useLLM ? 'Template' : 'Simple';
-        const details = parts.length > 0 ? ` (${parts.join(', ')})` : '';
-        return `${method} changelog generated${details}`;
+        if (result.commitsCount) {
+          parts.push(t('changelog.commitsPart', { count: result.commitsCount }, '{count, plural, one {# commit} other {# commits}}'));
+        }
+        if (result.tokensUsed) {
+          parts.push(t('changelog.tokensPart', { count: result.tokensUsed }, '{count, plural, one {# token} other {# tokens}}'));
+        }
+        const method = result.usedLLM
+          ? t('changelog.method.ai', undefined, 'AI-enhanced')
+          : useLLM
+            ? t('changelog.method.template', undefined, 'Template')
+            : t('changelog.method.simple', undefined, 'Simple');
+        if (parts.length > 0) {
+          return t('changelog.generatedSuccessWithDetails', { method, details: parts.join(', ') }, '{method} changelog generated ({details})');
+        }
+        return t('changelog.generatedSuccess', { method }, '{method} changelog generated');
       },
-      errorMessage: (error) => `Failed to generate changelog: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      errorMessage: (error) => t(
+        'changelog.generatedError',
+        { error: error instanceof Error ? error.message : t('common.unknownError', undefined, 'Unknown error') },
+        'Failed to generate changelog: {error}',
+      ),
       onSuccess: (result) => {
         setMarkdown(result.markdown);
         setHasUnsavedChanges(true);
@@ -86,8 +103,12 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
   const saveAction = useAsyncAction(
     async () => saveChangelog({ scope: selectedScope, markdown }),
     {
-      successMessage: 'Changelog saved',
-      errorMessage: (error) => `Failed to save: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      successMessage: () => t('changelog.savedSuccess', undefined, 'Changelog saved'),
+      errorMessage: (error) => t(
+        'changelog.savedError',
+        { error: error instanceof Error ? error.message : t('common.unknownError', undefined, 'Unknown error') },
+        'Failed to save: {error}',
+      ),
       onSuccess: () => setHasUnsavedChanges(false),
     },
   );
@@ -113,12 +134,12 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
     return (
       <UICard>
         <UIEmptyState
-          description="No changelog generated yet"
+          description={t('changelog.empty', undefined, 'No changelog generated yet')}
           image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
         >
           <UISpace direction="vertical" size="middle" style={{ display: 'flex', alignItems: 'center' }}>
             <UICheckbox checked={useLLM} onChange={(checked) => setUseLLM(checked)}>
-              Use AI-powered generation (requires LLM)
+              {t('changelog.useAiLong', undefined, 'Use AI-powered generation (requires LLM)')}
             </UICheckbox>
             <UIButton
               variant="primary"
@@ -127,12 +148,12 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
               loading={generateLoading}
               size="large"
             >
-              Generate Changelog
+              {t('changelog.generate', undefined, 'Generate Changelog')}
             </UIButton>
             <UITypographyText type="secondary" style={{ fontSize: 12 }}>
               {useLLM
-                ? 'AI will analyze git commits and generate a detailed changelog'
-                : 'Generate a simple changelog from package versions'}
+                ? t('changelog.hint.ai', undefined, 'AI will analyze git commits and generate a detailed changelog')
+                : t('changelog.hint.simple', undefined, 'Generate a simple changelog from package versions')}
             </UITypographyText>
           </UISpace>
         </UIEmptyState>
@@ -145,30 +166,30 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
       title={
         <UISpace>
           {hasUnsavedChanges ? (
-            <UITag color="warning">Unsaved</UITag>
+            <UITag color="warning">{t('changelog.unsaved', undefined, 'Unsaved')}</UITag>
           ) : (
-            <UITag color="success">Saved</UITag>
+            <UITag color="success">{t('changelog.saved', undefined, 'Saved')}</UITag>
           )}
-          <span>Changelog</span>
+          <span>{t('changelog.title', undefined, 'Changelog')}</span>
         </UISpace>
       }
       extra={
         <UISpace>
-          <UICheckbox checked={useLLM} onChange={(checked) => setUseLLM(checked)}>Use AI</UICheckbox>
+          <UICheckbox checked={useLLM} onChange={(checked) => setUseLLM(checked)}>{t('common.useAi', undefined, 'Use AI')}</UICheckbox>
           <UIButton
             icon={<UIIcon name="ThunderboltOutlined" />}
             onClick={() => void handleGenerate()}
             loading={generateLoading}
             size="small"
           >
-            Regenerate
+            {t('common.regenerate', undefined, 'Regenerate')}
           </UIButton>
           <UIButton
             icon={editMode ? <UIIcon name="EyeOutlined" /> : <UIIcon name="EditOutlined" />}
             onClick={() => setEditMode(!editMode)}
             size="small"
           >
-            {editMode ? 'Preview' : 'Edit'}
+            {editMode ? t('changelog.preview', undefined, 'Preview') : t('changelog.edit', undefined, 'Edit')}
           </UIButton>
           <UIButton
             variant="primary"
@@ -178,7 +199,7 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
             disabled={!hasUnsavedChanges}
             size="small"
           >
-            Save
+            {t('changelog.save', undefined, 'Save')}
           </UIButton>
         </UISpace>
       }
@@ -189,8 +210,8 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
           onChange={handleMarkdownChange}
           preview="split"
           rows={20}
-          aria-label="Changelog Markdown"
-          placeholder="Write your changelog in Markdown..."
+          aria-label={t('changelog.editorAria', undefined, 'Changelog Markdown')}
+          placeholder={t('changelog.editorPlaceholder', undefined, 'Write your changelog in Markdown...')}
         />
       ) : (
         <div style={{ maxHeight: 500, overflow: 'auto' }}>
@@ -201,7 +222,7 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
       {hasUnsavedChanges && (
         <div style={{ marginTop: 16, textAlign: 'center' }}>
           <UITypographyText type="warning" style={{ fontSize: 12 }}>
-            Save changelog to proceed to the next step
+            {t('changelog.saveToProceed', undefined, 'Save changelog to proceed to the next step')}
           </UITypographyText>
         </div>
       )}

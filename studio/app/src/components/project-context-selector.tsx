@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UIDrawer, UIDropdown, UITooltip } from '@kb-labs/studio-ui-kit';
 import { Check, ChevronsUpDown, FlaskConical } from 'lucide-react';
 import { useProjects } from '@kb-labs/studio-data-client';
@@ -7,7 +8,7 @@ import { useProjectContext } from '@/providers/project-context-provider';
 import styles from './ui/kb-sidebar.module.css';
 
 export function ProjectContextSelector({
-  ariaLabel = 'Active project',
+  ariaLabel: ariaLabelProp,
   collapsed = false,
   variant = 'sidebar',
 }: {
@@ -15,6 +16,8 @@ export function ProjectContextSelector({
   collapsed?: boolean;
   variant?: 'sidebar' | 'compact' | 'bar';
 }) {
+  const { t } = useLocale();
+  const ariaLabel = ariaLabelProp ?? t('shell.activeProject', undefined, 'Active project');
   const { projects } = useDataSources();
   const { data, isLoading } = useProjects(projects);
   const { projectId, setProjectId } = useProjectContext();
@@ -28,7 +31,11 @@ export function ProjectContextSelector({
 
   const projectsList = data ?? [];
   const activeProject = projectsList.find((project) => project.id === projectId);
-  const label = isLoading ? 'Loading projects' : (activeProject?.name ?? (projectsList.length ? 'Select project' : 'No projects'));
+  const label = isLoading
+    ? t('shell.loadingProjects', undefined, 'Loading projects')
+    : (activeProject?.name ?? (projectsList.length
+      ? t('shell.selectProject', undefined, 'Select project')
+      : t('shell.noProjects', undefined, 'No projects')));
 
   if (variant === 'compact') {
     const initial = activeProject?.name?.trim().charAt(0).toUpperCase();
@@ -48,7 +55,7 @@ export function ProjectContextSelector({
           <ChevronsUpDown size={12} strokeWidth={1.8} className={styles.projectSelectorChevron} aria-hidden="true" />
         </button>
         <UIDrawer
-          title="Select project"
+          title={t('shell.selectProject', undefined, 'Select project')}
           placement="bottom"
           height="auto"
           open={dropdownOpen}

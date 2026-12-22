@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Modal } from 'antd';
+import { useUIKitLocale } from '../i18n/locale-context';
 import styles from './UICommandPalette.module.css';
 
 export interface UICommandPaletteItem {
@@ -42,7 +43,8 @@ function relevance(item: UICommandPaletteItem, query: string): number {
 }
 
 /** Searchable, keyboard-accessible command dialog for Studio surfaces. */
-export function UICommandPalette({ open, onClose, items, placeholder = 'Search commands...' }: UICommandPaletteProps) {
+export function UICommandPalette({ open, onClose, items, placeholder }: UICommandPaletteProps) {
+  const { messages } = useUIKitLocale();
   const [query, setQuery] = React.useState('');
   const [active, setActive] = React.useState(0);
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -122,18 +124,18 @@ export function UICommandPalette({ open, onClose, items, placeholder = 'Search c
   let index = 0;
   return (
     <Modal open={open} onCancel={onClose} footer={null} closable={false} width={600}
-      title={<span>Search Studio</span>} className={styles.modal}
+      title={<span>{messages.commandPalette.title}</span>} className={styles.modal}
       afterOpenChange={shown => { if (shown) { inputRef.current?.focus(); } }}>
       <div className={styles.search}>
         <SearchIcon />
-        <input ref={inputRef} autoFocus role="combobox" aria-label="Search Studio"
+        <input ref={inputRef} autoFocus role="combobox" aria-label={messages.commandPalette.ariaLabel}
           aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list"
           aria-activedescendant={visible[active] ? `${id}-option-${active}` : undefined}
-          placeholder={placeholder} value={query} onKeyDown={onKeyDown}
+          placeholder={placeholder ?? messages.commandPalette.placeholder} value={query} onKeyDown={onKeyDown}
           onChange={event => { setQuery(event.target.value); setActive(0); }} />
         <kbd>Esc</kbd>
       </div>
-      <div ref={listRef} className={styles.list} id={`${id}-list`} role="listbox" aria-label="Commands">
+      <div ref={listRef} className={styles.list} id={`${id}-list`} role="listbox" aria-label={messages.commandPalette.listLabel}>
         {groups.map(({ section, entries }, sectionIndex) => (
           <div className={styles.section} role="group" aria-labelledby={`${id}-section-${sectionIndex}`} key={section}>
             <div className={styles.sectionLabel} id={`${id}-section-${sectionIndex}`}>{section}</div>
@@ -152,11 +154,11 @@ export function UICommandPalette({ open, onClose, items, placeholder = 'Search c
             })}
           </div>
         ))}
-        {visible.length === 0 && <div className={styles.empty}>No results for “{query}”</div>}
+        {visible.length === 0 && <div className={styles.empty}>{messages.commandPalette.empty(query)}</div>}
       </div>
       <div className={styles.footer} aria-hidden="true">
-        <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
-        <span><kbd>↵</kbd> Select</span>
+        <span><kbd>↑</kbd><kbd>↓</kbd> {messages.commandPalette.navigateHint}</span>
+        <span><kbd>↵</kbd> {messages.commandPalette.selectHint}</span>
       </div>
     </Modal>
   );

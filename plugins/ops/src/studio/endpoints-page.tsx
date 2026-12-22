@@ -9,6 +9,7 @@ import {
   UIStack,
   UITable,
   useData,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import {
   formatRelativeTime,
@@ -31,6 +32,7 @@ function tlsTone(days: number): StatusTone {
 }
 
 export default function EndpointsPage() {
+  const { t, locale } = usePluginI18n('@kb-labs/ops');
   const { data, isLoading, error, refetch } = useData<EndpointsPayload>('/v1/plugins/ops/endpoints', { retry: false });
 
   const healthyCount = (data?.endpoints ?? []).filter((ep) => ep.ok).length;
@@ -44,15 +46,15 @@ export default function EndpointsPage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="Endpoints & TLS"
+        title={t('endpoints.title', undefined, 'Endpoints & TLS')}
         description={
           data
-            ? `${healthyCount}/${totalCount} reachable${minTls !== undefined ? ` · nearest TLS expiry ${minTls}d` : ''} · checked ${formatRelativeTime(data.endpoints[0]?.checkedAt ?? data.checkedAt)}`
+            ? `${t('endpoints.summary', { healthy: healthyCount, total: totalCount }, '{healthy}/{total} reachable')}${minTls !== undefined ? t('endpoints.summaryMinTls', { days: minTls }, ' · nearest TLS expiry {days}d') : ''}${t('endpoints.summaryChecked', { time: formatRelativeTime(data.endpoints[0]?.checkedAt ?? data.checkedAt, t) }, ' · checked {time}')}`
             : undefined
         }
         actions={
           <UIButton icon={<UIIcon name="ReloadOutlined" />} onClick={() => void refetch()}>
-            Refresh
+            {t('common.refresh', undefined, 'Refresh')}
           </UIButton>
         }
       />
@@ -61,26 +63,26 @@ export default function EndpointsPage() {
       ) : error || !data ? (
         <UIAlert
           variant="error"
-          message="Endpoint probes unavailable"
+          message={t('endpoints.unavailable', undefined, 'Endpoint probes unavailable')}
           description={error?.message}
-          action={<UIButton onClick={() => void refetch()}>Retry</UIButton>}
+          action={<UIButton onClick={() => void refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>}
         />
       ) : (
         <UIStack spacing={5} align="stretch">
           <Surface
-            title="HTTPS Endpoints"
-            subtitle={`${totalCount} configured`}
+            title={t('endpoints.httpsTitle', undefined, 'HTTPS Endpoints')}
+            subtitle={t('endpoints.httpsSubtitle', { count: totalCount }, '{count} configured')}
             noPadding
           >
             <UITable<EndpointSummary>
-              ariaLabel="HTTPS endpoints"
+              ariaLabel={t('endpoints.tableAriaLabel', undefined, 'HTTPS endpoints')}
               dataSource={data.endpoints}
               rowKey="endpointId"
               pagination={false}
               columns={[
                 {
                   key: 'endpointId',
-                  title: 'Endpoint',
+                  title: t('endpoints.colEndpoint', undefined, 'Endpoint'),
                   render: (_, row) => (
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
@@ -116,7 +118,7 @@ export default function EndpointsPage() {
                 },
                 {
                   key: 'status',
-                  title: 'Status',
+                  title: t('endpoints.colStatus', undefined, 'Status'),
                   width: 120,
                   render: (_, row) => (
                     <span
@@ -130,25 +132,30 @@ export default function EndpointsPage() {
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      <StatusDot tone={row.ok ? 'ok' : 'error'} label={row.ok ? 'reachable' : 'error'} />
-                      {row.statusCode !== undefined ? `HTTP ${row.statusCode}` : 'ERROR'}
+                      <StatusDot
+                        tone={row.ok ? 'ok' : 'error'}
+                        label={row.ok ? t('status.reachable', undefined, 'reachable') : t('status.error', undefined, 'error')}
+                      />
+                      {row.statusCode !== undefined
+                        ? t('common.httpCode', { code: row.statusCode }, 'HTTP {code}')
+                        : t('endpoints.errorStatus', undefined, 'ERROR')}
                     </span>
                   ),
                 },
                 {
                   key: 'latencyMs',
-                  title: 'Latency',
+                  title: t('endpoints.colLatency', undefined, 'Latency'),
                   width: 96,
                   align: 'right',
                   render: (_, row) => (
                     <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                      {row.latencyMs !== undefined ? `${row.latencyMs} ms` : '—'}
+                      {row.latencyMs !== undefined ? t('common.ms', { value: row.latencyMs }, '{value} ms') : '—'}
                     </span>
                   ),
                 },
                 {
                   key: 'tls',
-                  title: 'TLS expiry',
+                  title: t('endpoints.colTlsExpiry', undefined, 'TLS expiry'),
                   width: 180,
                   render: (_, row) => {
                     if (row.tlsDaysRemaining !== undefined) {
@@ -162,16 +169,16 @@ export default function EndpointsPage() {
                             whiteSpace: 'nowrap',
                           }}
                         >
-                          {row.tlsDaysRemaining}d
+                          {t('common.daysShort', { count: row.tlsDaysRemaining }, '{count}d')}
                           {row.tlsNotAfter ? (
-                            <span style={{ color: 'var(--text-tertiary)' }}> · {formatShortDate(row.tlsNotAfter)}</span>
+                            <span style={{ color: 'var(--text-tertiary)' }}> · {formatShortDate(row.tlsNotAfter, locale)}</span>
                           ) : null}
                         </span>
                       );
                     }
                     return row.tlsError ? (
                       <span title={row.tlsError} style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
-                        unavailable
+                        {t('common.unavailable', undefined, 'unavailable')}
                       </span>
                     ) : (
                       <span style={{ color: 'var(--text-tertiary)' }}>—</span>
@@ -180,15 +187,15 @@ export default function EndpointsPage() {
                 },
                 {
                   key: 'checkedAt',
-                  title: 'Checked',
-                  width: 110,
+                  title: t('endpoints.colChecked', undefined, 'Checked'),
+                  width: 120,
                   align: 'right',
                   dataIndex: 'checkedAt',
                   render: (val: unknown) => {
                     const iso = String(val);
                     return (
                       <span title={iso} style={{ fontSize: 12, color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>
-                        {formatRelativeTime(iso)}
+                        {formatRelativeTime(iso, t)}
                       </span>
                     );
                   },
@@ -199,19 +206,19 @@ export default function EndpointsPage() {
 
           {hostCerts.length > 0 && (
             <Surface
-              title="Host TLS Certificates"
-              subtitle={`${hostCerts.length} discovered on hosts`}
+              title={t('endpoints.hostCertsTitle', undefined, 'Host TLS Certificates')}
+              subtitle={t('endpoints.hostCertsSubtitle', { count: hostCerts.length }, '{count} discovered on hosts')}
               noPadding
             >
               <UITable<HostCertRow>
-                ariaLabel="Host TLS certificates"
+                ariaLabel={t('endpoints.hostCertsAriaLabel', undefined, 'Host TLS certificates')}
                 dataSource={hostCerts}
                 rowKey={(r) => `${r.hostId}:${r.name}`}
                 pagination={false}
                 columns={[
                   {
                     key: 'hostLabel',
-                    title: 'Host',
+                    title: t('endpoints.colHost', undefined, 'Host'),
                     width: 180,
                     render: (_, row) => (
                       <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
@@ -221,7 +228,7 @@ export default function EndpointsPage() {
                   },
                   {
                     key: 'name',
-                    title: 'Certificate',
+                    title: t('endpoints.colCertificate', undefined, 'Certificate'),
                     dataIndex: 'name',
                     render: (val: unknown) => (
                       <span style={{ fontFamily: MONO_FONT, fontSize: 12.5, color: 'var(--text-primary)' }}>
@@ -231,17 +238,17 @@ export default function EndpointsPage() {
                   },
                   {
                     key: 'notAfter',
-                    title: 'Expires',
+                    title: t('endpoints.colExpires', undefined, 'Expires'),
                     width: 150,
                     render: (_, row) => (
                       <span style={{ fontSize: 12.5, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)' }}>
-                        {formatShortDate(row.notAfter)}
+                        {formatShortDate(row.notAfter, locale)}
                       </span>
                     ),
                   },
                   {
                     key: 'daysRemaining',
-                    title: 'Days remaining',
+                    title: t('endpoints.colDaysRemaining', undefined, 'Days remaining'),
                     width: 140,
                     align: 'right',
                     render: (_, row) => {
@@ -257,8 +264,11 @@ export default function EndpointsPage() {
                             color: tone === 'error' ? 'var(--error)' : tone === 'warn' ? 'var(--warning)' : 'var(--text-secondary)',
                           }}
                         >
-                          <StatusDot tone={tone} label={`${row.daysRemaining} days left`} />
-                          {row.daysRemaining}d
+                          <StatusDot
+                            tone={tone}
+                            label={t('endpoints.daysLeftAria', { days: row.daysRemaining }, '{days, plural, one {# day left} other {# days left}}')}
+                          />
+                          {t('common.daysShort', { count: row.daysRemaining }, '{count}d')}
                         </span>
                       );
                     },

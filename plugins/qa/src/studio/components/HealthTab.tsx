@@ -2,7 +2,7 @@ import * as React from 'react';
 import {
   UICard, UITag, UIAlert,
   UISkeleton, UISpace, UITable,
-  useData, useTheme,
+  useData, useTheme, usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type { StatsSnapshot, BaselineCheckDiff } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
@@ -28,6 +28,7 @@ function gradeValueColor(grade: string, token: ReturnType<typeof useTheme>['antd
 
 export function HealthTab() {
   const { antdToken: token } = useTheme();
+  const { t } = usePluginI18n('@kb-labs/qa');
 
   const { data: summary, isLoading: summaryLoading } = useData<SummaryResponse>(
     `${QA_BASE_PATH}${QA_ROUTES.SUMMARY}`,
@@ -48,8 +49,8 @@ export function HealthTab() {
       <UIAlert
         variant="info"
         showIcon
-        message="No health data"
-        description="Run 'kb qa stats show' to collect health data."
+        message={t('health.noData', undefined, 'No health data')}
+        description={t('health.noDataDesc', undefined, "Run 'kb qa stats show' to collect health data.")}
         style={{ marginBottom: token.marginLG }}
       />
     );
@@ -84,6 +85,13 @@ export function HealthTab() {
     packages: v.packages,
   }));
 
+  const severityLabel = (severity: string) => {
+    if (severity === 'error' || severity === 'warning' || severity === 'info') {
+      return t(`common.severity.${severity}`, undefined, severity);
+    }
+    return severity;
+  };
+
   return (
     <UISpace direction="vertical" style={{ width: '100%' }} size="large">
 
@@ -95,13 +103,17 @@ export function HealthTab() {
           message={
             <UISpace>
               {validDiff.newIssueCount > 0 && (
-                <UITag color="error">{validDiff.newIssueCount} new issues</UITag>
+                <UITag color="error">
+                  {t('common.newIssuesPlainCount', { count: validDiff.newIssueCount }, `${validDiff.newIssueCount} new issues`)}
+                </UITag>
               )}
               {validDiff.fixedIssueCount > 0 && (
-                <UITag color="success">{validDiff.fixedIssueCount} fixed</UITag>
+                <UITag color="success">
+                  {t('common.fixedCount', { count: validDiff.fixedIssueCount }, `${validDiff.fixedIssueCount} fixed`)}
+                </UITag>
               )}
               <UITag color={validDiff.scoreDelta >= 0 ? 'green' : 'red'}>
-                score {validDiff.scoreDelta > 0 ? '+' : ''}{validDiff.scoreDelta}
+                {t('health.scoreBadge', { delta: `${validDiff.scoreDelta > 0 ? '+' : ''}${validDiff.scoreDelta}` }, `score ${validDiff.scoreDelta > 0 ? '+' : ''}${validDiff.scoreDelta}`)}
               </UITag>
               <UITag>{validDiff.gradeDelta}</UITag>
             </UISpace>
@@ -120,15 +132,15 @@ export function HealthTab() {
             }}>
               {stats.score}
             </span>
-            <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>/ 100 health score</span>
+            <span style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>{t('health.scoreSuffix', undefined, '/ 100 health score')}</span>
             <UITag color={gradeTagColor(stats.grade)}>{stats.grade}</UITag>
           </div>
           {[
-            { label: 'Healthy', value: stats.summary.healthy, color: token.colorSuccess },
-            { label: 'Warning', value: stats.summary.warning, color: token.colorWarning },
-            { label: 'Error', value: stats.summary.error, color: token.colorError },
+            { key: 'healthy', label: t('health.metric.healthy', undefined, 'Healthy'), value: stats.summary.healthy, color: token.colorSuccess },
+            { key: 'warning', label: t('health.metric.warning', undefined, 'Warning'), value: stats.summary.warning, color: token.colorWarning },
+            { key: 'error', label: t('health.metric.error', undefined, 'Error'), value: stats.summary.error, color: token.colorError },
           ].map((metric) => (
-            <div key={metric.label} style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
+            <div key={metric.key} style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
               <span style={{ width: 1, alignSelf: 'stretch', background: 'var(--border-primary)' }} />
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
                 <span style={{
@@ -146,26 +158,26 @@ export function HealthTab() {
       </UICard>
 
       {/* Category breakdown */}
-      <UICard title="By Category">
+      <UICard title={t('health.byCategory', undefined, 'By Category')}>
         <UITable
           dataSource={categoryRows}
           size="small"
           pagination={false}
           columns={[
-            { title: 'Category', dataIndex: 'category', key: 'category' },
+            { title: t('health.column.category', undefined, 'Category'), dataIndex: 'category', key: 'category' },
             {
-              title: 'Grade',
+              title: t('health.column.grade', undefined, 'Grade'),
               dataIndex: 'grade',
               key: 'grade',
               render: (g: string) => (
                 <UITag color={gradeTagColor(g)}>{g}</UITag>
               ),
             },
-            { title: 'Healthy', dataIndex: 'healthy', key: 'healthy' },
-            { title: 'Total', dataIndex: 'total', key: 'total' },
-            { title: 'Issues', dataIndex: 'issues', key: 'issues' },
+            { title: t('health.column.healthy', undefined, 'Healthy'), dataIndex: 'healthy', key: 'healthy' },
+            { title: t('common.total', undefined, 'Total'), dataIndex: 'total', key: 'total' },
+            { title: t('health.column.issues', undefined, 'Issues'), dataIndex: 'issues', key: 'issues' },
             {
-              title: 'Coverage',
+              title: t('health.column.coverage', undefined, 'Coverage'),
               dataIndex: 'pct',
               key: 'pct',
               render: (pct: number) => `${pct}%`,
@@ -176,17 +188,17 @@ export function HealthTab() {
 
       {/* Coverage */}
       {coverageRows.length > 0 && (
-        <UICard title="Coverage">
+        <UICard title={t('health.coverage', undefined, 'Coverage')}>
           <UITable
             dataSource={coverageRows}
             size="small"
             pagination={false}
             columns={[
-              { title: 'Check', dataIndex: 'name', key: 'name' },
-              { title: 'Pass', dataIndex: 'pass', key: 'pass' },
-              { title: 'Total', dataIndex: 'total', key: 'total' },
+              { title: t('common.check', undefined, 'Check'), dataIndex: 'name', key: 'name' },
+              { title: t('health.column.pass', undefined, 'Pass'), dataIndex: 'pass', key: 'pass' },
+              { title: t('common.total', undefined, 'Total'), dataIndex: 'total', key: 'total' },
               {
-                title: 'Pct',
+                title: t('health.column.pct', undefined, 'Pct'),
                 dataIndex: 'pct',
                 key: 'pct',
                 render: (pct: number) => (
@@ -200,18 +212,18 @@ export function HealthTab() {
 
       {/* Issues by type */}
       {issueTypeRows.length > 0 && (
-        <UICard title="Issues by Type">
+        <UICard title={t('common.issuesByType', undefined, 'Issues by Type')}>
           <UITable
             dataSource={issueTypeRows}
             size="small"
             pagination={false}
             columns={[
-              { title: 'Check', dataIndex: 'check', key: 'check' },
-              { title: 'Errors', dataIndex: 'errors', key: 'errors',
+              { title: t('common.check', undefined, 'Check'), dataIndex: 'check', key: 'check' },
+              { title: t('common.errors', undefined, 'Errors'), dataIndex: 'errors', key: 'errors',
                 render: (n: number) => n > 0 ? <UITag variant="error">{n}</UITag> : <UITag>0</UITag> },
-              { title: 'Warnings', dataIndex: 'warnings', key: 'warnings',
+              { title: t('common.warnings', undefined, 'Warnings'), dataIndex: 'warnings', key: 'warnings',
                 render: (n: number) => n > 0 ? <UITag variant="warning">{n}</UITag> : <UITag>0</UITag> },
-              { title: 'Packages', dataIndex: 'packages', key: 'packages' },
+              { title: t('common.packages', undefined, 'Packages'), dataIndex: 'packages', key: 'packages' },
             ]}
           />
         </UICard>
@@ -219,23 +231,23 @@ export function HealthTab() {
 
       {/* Baseline new issues */}
       {validDiff && validDiff.newIssues.length > 0 && (
-        <UICard title={`New Issues (${validDiff.newIssues.length})`}>
+        <UICard title={t('common.newIssuesTitle', { count: validDiff.newIssues.length }, `New Issues (${validDiff.newIssues.length})`)}>
           <UITable
             dataSource={validDiff.newIssues.map((i, idx) => ({ ...i, key: idx }))}
             size="small"
             pagination={{ pageSize: 10 }}
             columns={[
-              { title: 'Package', dataIndex: 'pkg', key: 'pkg' },
-              { title: 'Check', dataIndex: 'check', key: 'check' },
+              { title: t('common.package', undefined, 'Package'), dataIndex: 'pkg', key: 'pkg' },
+              { title: t('common.check', undefined, 'Check'), dataIndex: 'check', key: 'check' },
               {
-                title: 'Severity',
+                title: t('common.severity', undefined, 'Severity'),
                 dataIndex: 'severity',
                 key: 'severity',
                 render: (s: string) => (
-                  <UITag color={s === 'error' ? 'red' : s === 'warning' ? 'orange' : 'blue'}>{s}</UITag>
+                  <UITag color={s === 'error' ? 'red' : s === 'warning' ? 'orange' : 'blue'}>{severityLabel(s)}</UITag>
                 ),
               },
-              { title: 'Message', dataIndex: 'message', key: 'message' },
+              { title: t('common.message', undefined, 'Message'), dataIndex: 'message', key: 'message' },
             ]}
           />
         </UICard>

@@ -1,0 +1,80 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "en",
+  "manifest": {
+    "display": {
+      "name": "Docs & architecture",
+      "description": "Browse project architecture maps, Markdown, PDF, and Office documents"
+    },
+    "pages": {
+      "viewer.overview": { "title": "Docs & architecture" }
+    },
+    "menus": {
+      "viewer": { "label": "Docs & architecture" }
+    }
+  },
+  "ui": {
+    "common.retry": "Retry",
+    "common.importZip": "Import ZIP",
+    "common.exportFolder": "Export folder",
+
+    "panel.ariaLabel": "Architecture navigation",
+    "panel.filterPlaceholder": "Filter components",
+    "panel.filterAriaLabel": "Filter components",
+    "panel.collapseNode": "Collapse {title}",
+    "panel.expandNode": "Expand {title}",
+    "panel.noPackage": "No architecture package found.",
+    "panel.noComponents": "No components declared.",
+    "panel.noMatchingComponents": "No matching components.",
+    "panel.packageFiles": "Package files",
+    "panel.upOneLevel": "Up one level",
+    "panel.noFiles": "No files in this folder.",
+
+    "page.title": "Docs & architecture",
+    "page.description": "Architecture map and project documents",
+    "page.sourceAriaLabel": "Document source",
+    "page.loadErrorTitle": "Unable to load architecture package",
+    "page.contentAriaLabel": "Document content",
+    "page.breadcrumbsAriaLabel": "Architecture breadcrumbs",
+    "page.folderLabel": "Folder: {folder}",
+    "page.relatedCases": "Related cases:",
+    "page.defaultDocTitle": "Document",
+    "page.correlationId": "Correlation ID: {id}",
+    "page.noDocSelectedTitle": "No document selected",
+    "page.noDocSelectedDescription": "Select a diagram or document from the sidebar",
+    "page.packageNotFoundTitle": "Architecture package not found",
+    "page.packageNotFoundDescription": "No architecture.yaml found in the selected package.",
+
+    "diagram.renderError": "Unable to render diagram.",
+
+    "export.successTitle": "Exported {fileName}",
+    "export.successExcluded": "{count, plural, one {Included # file; } other {Included # files; }}{excluded, plural, one {excluded # hidden or sensitive file.} other {excluded # hidden or sensitive files.}}",
+    "export.successIncluded": "{count, plural, one {Included # file.} other {Included # files.}}",
+    "export.errorTitle": "Failed to export package",
+
+    "import.sizeLimitError": "ZIP archive exceeds the 24 MB limit.",
+    "import.successTitle": "Imported \"{title}\"",
+    "import.successDescription": "{count, plural, one {# file added.} other {# files added.}}",
+    "import.skippedTitle": "Some files were skipped",
+    "import.skippedDescription": "{count, plural, one {Excluded # hidden or sensitive file.} other {Excluded # hidden or sensitive files.}}",
+    "import.errorTitle": "Failed to import package",
+    "import.readError": "Failed to read ZIP archive.",
+
+    "office.prompt": "This document will be converted to PDF for preview. The original file remains unchanged.",
+    "office.convertButton": "Convert & open PDF",
+
+    "preview.unavailableTitle": "Preview unavailable",
+    "preview.unavailableDescription": "This file format cannot be previewed yet. Open or download the source file directly.",
+
+    "pdf.canvasUnsupported": "This browser does not support canvas PDF rendering.",
+    "pdf.previous": "Previous",
+    "pdf.next": "Next",
+    "pdf.loading": "Loading…",
+    "pdf.zoomOutAria": "Zoom out",
+    "pdf.zoomInAria": "Zoom in",
+    "pdf.download": "Download PDF",
+    "pdf.renderError": "Unable to render PDF: {error}",
+    "pdf.pageAria": "PDF page {page}"
+  },
+  "errors": {}
+}

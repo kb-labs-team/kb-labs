@@ -41,5 +41,8 @@ export * from './data-contracts';
 // Shared formatting & utility helpers
 export * from './utils';
 
+// Built-in UIKit localization provider
+export * from './i18n';
+
 // Generated inventory used by the documentation component catalog.
 export { uiKitCatalog } from './catalog.generated';

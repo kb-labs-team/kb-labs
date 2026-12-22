@@ -20,8 +20,11 @@ import {
   UIIcon,
   UISkeleton,
   useAsyncAction,
+  useData,
+  useMutateData,
+  useTheme,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
-import { useData, useMutateData, useTheme } from '@kb-labs/sdk/studio';
 import type {
   PlanResponse,
   GetChecksResponse,
@@ -50,6 +53,7 @@ interface ReleaseStepProps {
 }
 
 export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepProps) {
+  const { t } = usePluginI18n('@kb-labs/release');
   const { antdToken: token } = useTheme();
   const [otp, setOtp] = React.useState('');
   const [otpError, setOtpError] = React.useState('');
@@ -100,10 +104,14 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
         });
       });
       setChecksComplete(result.success);
-      if (!result.success) { UIMessage.error('Some checks failed'); }
+      if (!result.success) { UIMessage.error(t('release.checks.someFailed', undefined, 'Some checks failed')); }
     } catch (error) {
       setChecks((prev) => prev.map((c) => ({ ...c, status: 'pending' as const })));
-      UIMessage.error(`Checks failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      UIMessage.error(t(
+        'release.checks.failedError',
+        { error: error instanceof Error ? error.message : t('common.unknownError', undefined, 'Unknown error') },
+        'Checks failed: {error}',
+      ));
     } finally {
       setChecksRunning(false);
     }
@@ -111,7 +119,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
 
   const validateOtp = (): boolean => {
     if (otp && !/^\d{6}$/.test(otp)) {
-      setOtpError('OTP must be 6 digits');
+      setOtpError(t('release.otp.invalid', undefined, 'OTP must be 6 digits'));
       return false;
     }
     setOtpError('');
@@ -126,19 +134,19 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
       const result = await runRelease({ scope: selectedScope, dryRun: false, otp });
       if (result.success) {
         setReleaseComplete(true);
-        UIMessage.success('Release published successfully!');
+        UIMessage.success(t('release.publish.success', undefined, 'Release published successfully!'));
         onReleaseComplete();
       } else {
-        const errorMessage = result.errors?.join(', ') || 'Unknown publish error';
+        const errorMessage = result.errors?.join(', ') || t('release.publish.unknownError', undefined, 'Unknown publish error');
         setReleaseError(errorMessage);
         setReleaseStarted(false);
-        UIMessage.error(`Release failed: ${errorMessage}`);
+        UIMessage.error(t('release.publish.failedError', { error: errorMessage }, 'Release failed: {error}'));
       }
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      const errorMessage = error instanceof Error ? error.message : t('common.unknownError', undefined, 'Unknown error');
       setReleaseError(errorMessage);
       setReleaseStarted(false);
-      UIMessage.error(`Release failed: ${errorMessage}`);
+      UIMessage.error(t('release.publish.failedError', { error: errorMessage }, 'Release failed: {error}'));
     }
   };
 
@@ -147,8 +155,12 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
       await rollback({ scope: selectedScope });
     },
     {
-      successMessage: 'Rollback completed successfully',
-      errorMessage: (error) => `Rollback failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      successMessage: () => t('release.rollback.success', undefined, 'Rollback completed successfully'),
+      errorMessage: (error) => t(
+        'release.rollback.failedError',
+        { error: error instanceof Error ? error.message : t('common.unknownError', undefined, 'Unknown error') },
+        'Rollback failed: {error}',
+      ),
       onSuccess: () => {
         setRollbackOpen(false);
         setReleaseComplete(false);
@@ -189,8 +201,12 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
       <UICard>
         <UIResult
           status="success"
-          title="Release Published!"
-          subTitle={`${planData?.plan?.packages.length ?? 0} package(s) published to npm`}
+          title={t('release.published.title', undefined, 'Release Published!')}
+          subTitle={t(
+            'release.published.subtitle',
+            { count: planData?.plan?.packages.length ?? 0 },
+            '{count, plural, =0 {0 packages published to npm} one {# package published to npm} other {# packages published to npm}}',
+          )}
           extra={[
             <UIButton
               key="rollback"
@@ -199,16 +215,16 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
               danger
               onClick={() => setRollbackOpen(true)}
             >
-              Rollback
+              {t('release.rollback.button', undefined, 'Rollback')}
             </UIButton>,
           ]}
         />
         <UIConfirmModal
           open={rollbackOpen}
           danger
-          title="Rollback release"
-          description="This will unpublish the packages. Are you sure?"
-          confirmLabel="Rollback"
+          title={t('release.rollback.confirmTitle', undefined, 'Rollback release')}
+          description={t('release.rollback.confirmDescription', undefined, 'This will unpublish the packages. Are you sure?')}
+          confirmLabel={t('release.rollback.button', undefined, 'Rollback')}
           loading={rollbackLoading || rollbackAction.isPending}
           onConfirm={() => void handleRollback()}
           onCancel={() => setRollbackOpen(false)}
@@ -222,9 +238,9 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
       <UICard
         title={
           <UISpace>
-            <span>Pre-release Checks</span>
-            {allChecksPassed && <UIBadge variant="success">All Passed</UIBadge>}
-            {anyCheckFailed && <UIBadge variant="error">Failed</UIBadge>}
+            <span>{t('release.checks.title', undefined, 'Pre-release Checks')}</span>
+            {allChecksPassed && <UIBadge variant="success">{t('release.checks.allPassed', undefined, 'All Passed')}</UIBadge>}
+            {anyCheckFailed && <UIBadge variant="error">{t('release.checks.failed', undefined, 'Failed')}</UIBadge>}
           </UISpace>
         }
         style={{ marginBottom: 16 }}
@@ -232,7 +248,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
         <UISpace direction="vertical" style={{ width: '100%' }} size="middle">
           {checksConfigLoading && checks.length === 0 && <UISkeleton active lines={4} title={false} />}
           {!checksConfigLoading && checks.length === 0 && (
-            <UITypographyText type="secondary">No checks configured in kb.config.json release.checks</UITypographyText>
+            <UITypographyText type="secondary">{t('release.checks.noneConfigured', undefined, 'No checks configured in kb.config.json release.checks')}</UITypographyText>
           )}
           {checks.map((check) => (
             <div
@@ -250,7 +266,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
                   <div>
                     <UISpace>
                       <UITypographyText strong>{check.name}</UITypographyText>
-                      {check.optional && <UITag>optional</UITag>}
+                      {check.optional && <UITag>{t('release.checks.optional', undefined, 'optional')}</UITag>}
                     </UISpace>
                     {check.error && (
                       <div style={{ marginTop: 4 }}>
@@ -277,20 +293,20 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
               loading={checksRunning}
               disabled={checksComplete}
             >
-              {checksRunning ? 'Running Checks...' : 'Run Checks'}
+              {checksRunning ? t('release.checks.running', undefined, 'Running Checks...') : t('release.checks.run', undefined, 'Run Checks')}
             </UIButton>
             {(checksComplete || anyCheckFailed) && (
-              <UIButton onClick={resetChecks}>Reset</UIButton>
+              <UIButton onClick={resetChecks}>{t('release.checks.reset', undefined, 'Reset')}</UIButton>
             )}
           </div>
         </UISpace>
       </UICard>
 
-      <UICard title="npm Publish">
+      <UICard title={t('release.publish.title', undefined, 'npm Publish')}>
         {!allChecksPassed && (
           <UIAlert
-            message="Complete pre-release checks first"
-            description="All checks must pass before you can publish to npm."
+            message={t('release.publish.checksFirstTitle', undefined, 'Complete pre-release checks first')}
+            description={t('release.publish.checksFirstDesc', undefined, 'All checks must pass before you can publish to npm.')}
             variant="info"
             showIcon
             style={{ marginBottom: 16 }}
@@ -298,7 +314,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
         )}
         {releaseError && (
           <UIAlert
-            message="Release Failed"
+            message={t('release.publish.failedTitle', undefined, 'Release Failed')}
             description={releaseError}
             variant="error"
             showIcon
@@ -313,8 +329,8 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
               size="small"
               items={[{
                 key: 'summary',
-                label: 'Release Summary',
-                extra: <UITag variant="info">{planData.plan.packages.length} package(s)</UITag>,
+                label: t('release.publish.summary', undefined, 'Release Summary'),
+                extra: <UITag variant="info">{t('plan.packageCount', { count: planData.plan.packages.length }, '{count, plural, =0 {0 packages} one {# package} other {# packages}}')}</UITag>,
                 children: (
                   <div>
                     {planData.plan.packages.map((pkg) => (
@@ -332,11 +348,11 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
           <UIDivider style={{ margin: '8px 0' }} />
           <div>
             <UITypographyText strong style={{ display: 'block', marginBottom: 8 }}>
-              npm One-Time Password (OTP){' '}
-              <UITypographyText type="secondary" style={{ fontWeight: 'normal' }}>— optional</UITypographyText>
+              {t('release.publish.otpLabel', undefined, 'npm One-Time Password (OTP)')}{' '}
+              <UITypographyText type="secondary" style={{ fontWeight: 'normal' }}>{t('release.publish.otpOptional', undefined, '— optional')}</UITypographyText>
             </UITypographyText>
             <UITypographyText type="secondary" style={{ display: 'block', marginBottom: 8, fontSize: 12 }}>
-              Required only if your npm account uses 2FA. Leave empty to publish via NPM_TOKEN.
+              {t('release.publish.otpHint', undefined, 'Required only if your npm account uses 2FA. Leave empty to publish via NPM_TOKEN.')}
             </UITypographyText>
             <UIInput
               prefix={<UIIcon name="LockOutlined" />}
@@ -364,10 +380,10 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
             disabled={!allChecksPassed || releaseStarted}
             block
           >
-            Publish to npm
+            {t('release.publish.button', undefined, 'Publish to npm')}
           </UIButton>
           <UITypographyText type="secondary" style={{ textAlign: 'center', display: 'block', fontSize: 12 }}>
-            This action will publish packages to the npm registry
+            {t('release.publish.footerHint', undefined, 'This action will publish packages to the npm registry')}
           </UITypographyText>
         </UISpace>
       </UICard>

@@ -1,0 +1,10 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "ru",
+  "manifest": {
+    "display": {
+      "name": "Шаблон плагина (V3)",
+      "description": "Эталонный плагин V3, демонстрирующий архитектуру плагинов KB Labs."
+    }
+  }
+}

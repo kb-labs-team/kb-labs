@@ -1,0 +1,10 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "en",
+  "manifest": {
+    "display": {
+      "name": "Marketplace Registry",
+      "description": "Publish and manage plugins in KB Labs Registry"
+    }
+  }
+}

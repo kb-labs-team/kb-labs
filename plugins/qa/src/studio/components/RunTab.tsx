@@ -2,7 +2,7 @@ import * as React from 'react';
 import {
   UIRow, UICol, UICard, UIButton, UITag, UIAlert,
   UISpace, UIIcon, UIDivider, UITable, UIProgress, UIBadge, UISkeleton,
-  useMutateData, useData, useTheme, useNotification,
+  useMutateData, useData, useTheme, useNotification, usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
 import type { DevkitRunOutput, DevkitCheckOutput, DevkitGateOutput } from '../../contracts/index.js';
@@ -24,6 +24,7 @@ type BaselineResult = { baseline: { timestamp: string; stats: { score: number; g
 
 function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: string[]; defaultTasks: string[] | null }) {
   const { antdToken: token } = useTheme();
+  const { t } = usePluginI18n('@kb-labs/qa');
   const notify = useNotification();
 
   const initial = defaultTasks ?? availableTasks.slice(0, 4);
@@ -41,10 +42,16 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
 
   const handleRun = () => {
     const tasks = [...selected];
-    if (tasks.length === 0) { notify.error('Select at least one task'); return; }
+    if (tasks.length === 0) {
+      notify.error(t('run.selectAtLeastOne', undefined, 'Select at least one task'));
+      return;
+    }
     run.mutate({ tasks }, {
       onSuccess: (data) => setResult(data),
-      onError: (err: unknown) => notify.error(`Run failed: ${err instanceof Error ? err.message : String(err)}`),
+      onError: (err: unknown) => {
+        const error = err instanceof Error ? err.message : String(err);
+        notify.error(t('run.runFailed', { error }, `Run failed: ${error}`));
+      },
     });
   };
 
@@ -64,7 +71,7 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
 
   return (
     <UICard
-      title="Run Tasks"
+      title={t('run.tasksTitle', undefined, 'Run Tasks')}
       extra={
         <UIButton
           variant="primary"
@@ -73,7 +80,9 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
           onClick={handleRun}
           icon={<UIIcon name="PlayCircleOutlined" />}
         >
-          Run {selected.size > 0 ? `(${selected.size})` : ''}
+          {selected.size > 0
+            ? t('run.runButtonCount', { count: selected.size }, `Run (${selected.size})`)
+            : t('run.runButton', undefined, 'Run')}
         </UIButton>
       }
     >
@@ -123,18 +132,26 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                       <span style={{ fontWeight: 600, fontSize: token.fontSizeSM }}>{task}</span>
                       <span style={{ fontSize: 11, color: token.colorTextSecondary }}>
-                        {counts.passed > 0 && `${counts.passed} pass`}
+                        {counts.passed > 0 && t('run.passShort', { count: counts.passed }, `${counts.passed} pass`)}
                         {counts.passed > 0 && counts.failed > 0 && ' · '}
-                        {counts.failed > 0 && <span style={{ color: token.colorError }}>{counts.failed} fail</span>}
+                        {counts.failed > 0 && (
+                          <span style={{ color: token.colorError }}>
+                            {t('run.failShort', { count: counts.failed }, `${counts.failed} fail`)}
+                          </span>
+                        )}
                         {(counts.passed > 0 || counts.failed > 0) && counts.cached > 0 && ' · '}
-                        {counts.cached > 0 && `${counts.cached} cached`}
+                        {counts.cached > 0 && t('common.cachedCount', { count: counts.cached }, `${counts.cached} cached`)}
                       </span>
                     </div>
                     <UIProgress percent={pct} size="small" status={failed ? 'exception' : 'success'} showInfo={false} />
                     {counts.failures.length > 0 && (
                       <div style={{ marginTop: 4, fontSize: 11, color: token.colorError }}>
                         {counts.failures.slice(0, 2).map(p => <div key={p}>✗ {p}</div>)}
-                        {counts.failures.length > 2 && <div style={{ color: token.colorTextSecondary }}>+{counts.failures.length - 2} more</div>}
+                        {counts.failures.length > 2 && (
+                          <div style={{ color: token.colorTextSecondary }}>
+                            {t('common.moreCount', { count: counts.failures.length - 2 }, `+${counts.failures.length - 2} more`)}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -144,9 +161,11 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
             <UICol xs={24}>
               <span style={{ fontSize: 11, color: token.colorTextSecondary }}>
                 <UITag color={result.ok ? 'success' : 'error'} style={{ fontSize: 11 }}>
-                  {result.ok ? '✓ passed' : '✗ failed'}
+                  {result.ok
+                    ? t('run.statusPassed', undefined, '✓ passed')
+                    : t('run.statusFailed', undefined, '✗ failed')}
                 </UITag>
-                {' '}{formatElapsed(result.raw.elapsed)} · {result.raw.summary.total} pkgs
+                {' '}{formatElapsed(result.raw.elapsed)} · {t('run.pkgsCount', { count: result.raw.summary.total ?? 0 }, `${result.raw.summary.total ?? 0} pkgs`)}
               </span>
             </UICol>
           </UIRow>
@@ -160,6 +179,7 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
 
 function CheckCard() {
   const { antdToken: token } = useTheme();
+  const { t } = usePluginI18n('@kb-labs/qa');
   const notify = useNotification();
   const [result, setResult] = React.useState<CheckResult>(null);
   const check = useMutateData<Record<string, never>, CheckResult>(`${QA_BASE_PATH}${QA_ROUTES.CHECK}`);
@@ -176,33 +196,36 @@ function CheckCard() {
 
   return (
     <UICard
-      title="Structural Check"
+      title={t('run.checkTitle', undefined, 'Structural Check')}
       extra={
         <UIButton loading={check.isLoading} icon={<UIIcon name="CheckCircleOutlined" />}
           onClick={() => check.mutate({}, {
             onSuccess: (d) => setResult(d),
-            onError: (err: unknown) => notify.error(`Check failed: ${err instanceof Error ? err.message : String(err)}`),
+            onError: (err: unknown) => {
+              const error = err instanceof Error ? err.message : String(err);
+              notify.error(t('run.checkFailed', { error }, `Check failed: ${error}`));
+            },
           })}
         >
-          Run Check
+          {t('run.runCheck', undefined, 'Run Check')}
         </UIButton>
       }
     >
       <div style={{ color: token.colorTextSecondary, fontSize: token.fontSizeSM, marginBottom: token.marginMD }}>
-        <code>kb-devkit check</code> — validates README, tsconfig, engines, dependencies, and package structure.
+        <code>kb-devkit check</code> {t('run.checkDesc', undefined, '— validates README, tsconfig, engines, dependencies, and package structure.')}
       </div>
       {result && (
         <>
           <UIDivider style={{ margin: `${token.marginSM}px 0` }} />
           {!issuePackages?.length
-            ? <UIAlert variant="success" showIcon message="All packages pass structural checks" />
+            ? <UIAlert variant="success" showIcon message={t('run.checkAllPass', undefined, 'All packages pass structural checks')} />
             : <UITable dataSource={issuePackages} size="small"
                 pagination={issuePackages.length > 8 ? { pageSize: 8 } : false}
                 columns={[
-                  { title: 'Package', dataIndex: 'pkg', key: 'pkg', ellipsis: true },
-                  { title: 'Errors', dataIndex: 'errors', key: 'errors', width: 80,
+                  { title: t('common.package', undefined, 'Package'), dataIndex: 'pkg', key: 'pkg', ellipsis: true },
+                  { title: t('common.errors', undefined, 'Errors'), dataIndex: 'errors', key: 'errors', width: 80,
                     render: (n: number) => n > 0 ? <UIBadge count={n} style={{ backgroundColor: token.colorError }} /> : '—' },
-                  { title: 'Warnings', dataIndex: 'warnings', key: 'warnings', width: 90,
+                  { title: t('common.warnings', undefined, 'Warnings'), dataIndex: 'warnings', key: 'warnings', width: 90,
                     render: (n: number) => n > 0 ? <UIBadge count={n} style={{ backgroundColor: token.colorWarning }} /> : '—' },
                 ]}
               />
@@ -217,44 +240,64 @@ function CheckCard() {
 
 function GateCard() {
   const { antdToken: token } = useTheme();
+  const { t } = usePluginI18n('@kb-labs/qa');
   const notify = useNotification();
   const [result, setResult] = React.useState<GateResult>(null);
   const gate = useMutateData<Record<string, never>, GateResult>(`${QA_BASE_PATH}${QA_ROUTES.GATE}`);
 
   const violations = result?.raw.violations ?? [];
 
+  const severityLabel = (severity: string) => {
+    if (severity === 'error' || severity === 'warning' || severity === 'info') {
+      return t(`common.severity.${severity}`, undefined, severity);
+    }
+    return severity;
+  };
+
   return (
     <UICard
-      title="Gate Check"
+      title={t('run.gateTitle', undefined, 'Gate Check')}
       extra={
         <UIButton loading={gate.isLoading} icon={<UIIcon name="ThunderboltOutlined" />}
           onClick={() => gate.mutate({}, {
             onSuccess: (d) => setResult(d),
-            onError: (err: unknown) => notify.error(`Gate failed: ${err instanceof Error ? err.message : String(err)}`),
+            onError: (err: unknown) => {
+              const error = err instanceof Error ? err.message : String(err);
+              notify.error(t('run.gateFailed', { error }, `Gate failed: ${error}`));
+            },
           })}
         >
-          Run Gate
+          {t('run.runGate', undefined, 'Run Gate')}
         </UIButton>
       }
     >
       <div style={{ color: token.colorTextSecondary, fontSize: token.fontSizeSM, marginBottom: token.marginMD }}>
-        <code>kb-devkit gate</code> — pre-commit validation on staged files.
-        {result ? ` Staged: ${result.raw.staged_files}` : ''}
+        <code>kb-devkit gate</code> {t('run.gateDesc', undefined, '— pre-commit validation on staged files.')}
+        {result ? <> {t('run.gateStaged', { count: result.raw.staged_files }, `Staged: ${result.raw.staged_files}`)}</> : ''}
       </div>
       {result && (
         <>
           <UIDivider style={{ margin: `${token.marginSM}px 0` }} />
           {result.ok
-            ? <UIAlert variant="success" showIcon message="Gate passed — safe to commit" />
+            ? <UIAlert variant="success" showIcon message={t('run.gatePassed', undefined, 'Gate passed — safe to commit')} />
             : <>
-                <UIAlert variant="error" showIcon message={`${violations.length} violation${violations.length !== 1 ? 's' : ''}`} style={{ marginBottom: token.marginSM }} />
+                <UIAlert
+                  variant="error"
+                  showIcon
+                  message={t(
+                    'run.violationsCount',
+                    { count: violations.length },
+                    `${violations.length} violation${violations.length !== 1 ? 's' : ''}`,
+                  )}
+                  style={{ marginBottom: token.marginSM }}
+                />
                 <UITable dataSource={violations.map((v, i) => ({ ...v, key: i }))} size="small" pagination={false}
                   columns={[
-                    { title: 'Package', dataIndex: 'package', key: 'package', ellipsis: true },
-                    { title: 'Check', dataIndex: 'check', key: 'check' },
-                    { title: 'Severity', dataIndex: 'severity', key: 'severity', width: 90,
-                      render: (s: string) => <UITag color={s === 'error' ? 'error' : 'warning'}>{s}</UITag> },
-                    { title: 'Message', dataIndex: 'message', key: 'message', ellipsis: true },
+                    { title: t('common.package', undefined, 'Package'), dataIndex: 'package', key: 'package', ellipsis: true },
+                    { title: t('common.check', undefined, 'Check'), dataIndex: 'check', key: 'check' },
+                    { title: t('common.severity', undefined, 'Severity'), dataIndex: 'severity', key: 'severity', width: 90,
+                      render: (s: string) => <UITag color={s === 'error' ? 'error' : 'warning'}>{severityLabel(s)}</UITag> },
+                    { title: t('common.message', undefined, 'Message'), dataIndex: 'message', key: 'message', ellipsis: true },
                   ]}
                 />
               </>
@@ -269,6 +312,7 @@ function GateCard() {
 
 function BaselineCard() {
   const { antdToken: token } = useTheme();
+  const { t, locale } = usePluginI18n('@kb-labs/qa');
   const notify = useNotification();
   const [result, setResult] = React.useState<BaselineResult>(null);
   const update = useMutateData<Record<string, never>, BaselineResult>(`${QA_BASE_PATH}${QA_ROUTES.BASELINE_UPDATE}`);
@@ -277,31 +321,40 @@ function BaselineCard() {
 
   return (
     <UICard
-      title="Baseline"
+      title={t('run.baselineTitle', undefined, 'Baseline')}
       extra={
         <UIButton loading={update.isLoading} icon={<UIIcon name="SaveOutlined" />}
           onClick={() => update.mutate({}, {
-            onSuccess: (d) => { setResult(d); notify.success('Baseline updated'); },
-            onError: (err: unknown) => notify.error(`Failed: ${err instanceof Error ? err.message : String(err)}`),
+            onSuccess: (d) => {
+              setResult(d);
+              notify.success(t('run.baselineUpdated', undefined, 'Baseline updated'));
+            },
+            onError: (err: unknown) => {
+              const error = err instanceof Error ? err.message : String(err);
+              notify.error(t('run.baselineFailed', { error }, `Failed: ${error}`));
+            },
           })}
         >
-          Update Baseline
+          {t('run.updateBaseline', undefined, 'Update Baseline')}
         </UIButton>
       }
     >
       <div style={{ color: token.colorTextSecondary, fontSize: token.fontSizeSM, marginBottom: token.marginMD }}>
-        <code>kb-devkit check</code> + <code>kb-devkit stats</code> — saves current metrics as the new diff baseline.
+        <code>kb-devkit check</code> + <code>kb-devkit stats</code> {t('run.baselineDesc', undefined, '— saves current metrics as the new diff baseline.')}
       </div>
       {baseline && (
         <>
           <UIDivider style={{ margin: `${token.marginSM}px 0` }} />
-          <UIAlert variant="success" showIcon message="Baseline saved"
+          <UIAlert
+            variant="success"
+            showIcon
+            message={t('run.baselineSaved', undefined, 'Baseline saved')}
             description={
               <UISpace>
-                <span>Score: <strong>{baseline.stats?.score}/100</strong></span>
+                <span>{t('run.baselineScore', undefined, 'Score:')} <strong>{baseline.stats?.score}/100</strong></span>
                 <UITag color="processing">{baseline.stats?.grade}</UITag>
                 <span style={{ color: token.colorTextSecondary, fontSize: token.fontSizeSM }}>
-                  {new Date(baseline.timestamp).toLocaleString()}
+                  {new Date(baseline.timestamp).toLocaleString(locale)}
                   {baseline.git ? ` · ${baseline.git.branch} (${baseline.git.commit.slice(0, 7)})` : ''}
                 </span>
               </UISpace>
@@ -317,6 +370,7 @@ function BaselineCard() {
 
 export function RunTab() {
   const { antdToken: token } = useTheme();
+  const { t } = usePluginI18n('@kb-labs/qa');
   const { data: tasksData, isLoading } = useData<TasksResponse>(`${QA_BASE_PATH}${QA_ROUTES.TASKS}`);
 
   if (isLoading) {
@@ -328,8 +382,11 @@ export function RunTab() {
   return (
     <UISpace direction="vertical" style={{ width: '100%' }} size="large">
       {availableTasks.length === 0 ? (
-        <UIAlert variant="warning" showIcon message="devkit.yaml not found"
-          description="Add a devkit.yaml to the root of your repository to configure available tasks."
+        <UIAlert
+          variant="warning"
+          showIcon
+          message={t('run.devkitNotFound', undefined, 'devkit.yaml not found')}
+          description={t('run.devkitNotFoundDesc', undefined, 'Add a devkit.yaml to the root of your repository to configure available tasks.')}
         />
       ) : (
         <TaskRunnerCard availableTasks={availableTasks} defaultTasks={tasksData?.defaultTasks ?? null} />

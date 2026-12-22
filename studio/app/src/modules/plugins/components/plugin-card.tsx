@@ -7,16 +7,23 @@ import {
   UITooltip,
   UIIcon,
 } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 import type { PluginManifestEntry } from '@kb-labs/studio-data-client';
+import type { ManifestI18nMap } from '@/utils/plugin-navigation';
 
 interface PluginCardProps {
   plugin: PluginManifestEntry;
   onClick: () => void;
+  manifestI18n?: ManifestI18nMap;
 }
 
-export function PluginCard({ plugin, onClick }: PluginCardProps) {
+export function PluginCard({ plugin, onClick, manifestI18n }: PluginCardProps) {
+  const { locale, t } = useLocale();
   const { manifest } = plugin;
   const display = manifest.display;
+  const localizedDisplay = locale !== 'en' ? manifestI18n?.[plugin.pluginId]?.manifest?.display : undefined;
+  const name = localizedDisplay?.name || display?.name || manifest.id;
+  const description = localizedDisplay?.description || display?.description;
 
   const cliCount = manifest.cli?.commands.length ?? 0;
   const restCount = manifest.rest?.routes.length ?? 0;
@@ -40,7 +47,7 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
           </span>
           <div style={{ flex: 1, minWidth: 0 }}>
             <UITypographyText strong>
-              {display?.name || manifest.id}
+              {name}
             </UITypographyText>
             <br />
             <UITypographyText type="secondary">
@@ -50,12 +57,12 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
         </UISpace>
 
         {/* Description */}
-        {display?.description && (
+        {description && (
           <UITypographyParagraph
             type="secondary"
-            ellipsis={{ rows: 2, tooltip: display.description }}
+            ellipsis={{ rows: 2, tooltip: description }}
           >
-            {display.description}
+            {description}
           </UITypographyParagraph>
         )}
 
@@ -76,28 +83,28 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
         {/* Capabilities */}
         <UISpace wrap size={4}>
           {cliCount > 0 && (
-            <UITooltip title={`${cliCount} CLI command${cliCount > 1 ? 's' : ''}`}>
+            <UITooltip title={t('plugins.card.cliTooltip', { count: cliCount }, '{count, plural, one {# CLI command} other {# CLI commands}}')}>
               <UITag icon={<UIIcon name="CodeOutlined" />} variant="info">
                 {cliCount}
               </UITag>
             </UITooltip>
           )}
           {restCount > 0 && (
-            <UITooltip title={`${restCount} REST route${restCount > 1 ? 's' : ''}`}>
+            <UITooltip title={t('plugins.card.restTooltip', { count: restCount }, '{count, plural, one {# REST route} other {# REST routes}}')}>
               <UITag icon={<UIIcon name="ApiOutlined" />} variant="success">
                 {restCount}
               </UITag>
             </UITooltip>
           )}
           {workflowCount > 0 && (
-            <UITooltip title={`${workflowCount} workflow${workflowCount > 1 ? 's' : ''}`}>
+            <UITooltip title={t('plugins.card.workflowTooltip', { count: workflowCount }, '{count, plural, one {# workflow} other {# workflows}}')}>
               <UITag icon={<UIIcon name="NodeIndexOutlined" />} variant="default">
                 {workflowCount}
               </UITag>
             </UITooltip>
           )}
           {jobCount > 0 && (
-            <UITooltip title={`${jobCount} scheduled job${jobCount > 1 ? 's' : ''}`}>
+            <UITooltip title={t('plugins.card.jobTooltip', { count: jobCount }, '{count, plural, one {# scheduled job} other {# scheduled jobs}}')}>
               <UITag icon={<UIIcon name="ClockCircleOutlined" />} variant="warning">
                 {jobCount}
               </UITag>
@@ -108,18 +115,18 @@ export function PluginCard({ plugin, onClick }: PluginCardProps) {
         {/* Indicators */}
         <UISpace wrap size={4} style={{ marginTop: 'auto' }}>
           {hasValidationErrors && (
-            <UITooltip title={`${plugin.validation!.errors.length} validation error${plugin.validation!.errors.length > 1 ? 's' : ''}`}>
-              <UITag icon={<UIIcon name="CloseCircleOutlined" />} variant="error">Invalid</UITag>
+            <UITooltip title={t('plugins.card.validationErrorsTooltip', { count: plugin.validation!.errors.length }, '{count, plural, one {# validation error} other {# validation errors}}')}>
+              <UITag icon={<UIIcon name="CloseCircleOutlined" />} variant="error">{t('plugins.card.invalid', undefined, 'Invalid')}</UITag>
             </UITooltip>
           )}
           {hasPermissions && (
-            <UITooltip title="Requires permissions">
-              <UITag icon={<UIIcon name="WarningOutlined" />} variant="warning">Permissions</UITag>
+            <UITooltip title={t('plugins.card.requiresPermissions', undefined, 'Requires permissions')}>
+              <UITag icon={<UIIcon name="WarningOutlined" />} variant="warning">{t('plugins.card.permissionsTag', undefined, 'Permissions')}</UITag>
             </UITooltip>
           )}
           {requiresPlatform && (
-            <UITooltip title={`Requires: ${manifest.platform!.requires!.join(', ')}`}>
-              <UITag icon={<UIIcon name="CheckCircleOutlined" />} variant="info">Platform</UITag>
+            <UITooltip title={t('plugins.card.requiresTooltip', { requires: manifest.platform!.requires!.join(', ') }, 'Requires: {requires}')}>
+              <UITag icon={<UIIcon name="CheckCircleOutlined" />} variant="info">{t('plugins.card.platformTag', undefined, 'Platform')}</UITag>
             </UITooltip>
           )}
         </UISpace>

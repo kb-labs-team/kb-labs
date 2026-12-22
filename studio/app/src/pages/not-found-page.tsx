@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UIButton } from '@kb-labs/studio-ui-kit';
 import {
   ArrowLeft,
@@ -32,6 +33,7 @@ function getShortcutLabel(): string {
 }
 
 export function NotFoundPage() {
+  const { t } = useLocale();
   const navigate = useNavigate();
   const location = useLocation();
   const commandPalette = useOptionalCommandPalette();
@@ -42,8 +44,21 @@ export function NotFoundPage() {
   const isPluginRoute = location.pathname.startsWith('/p/');
   const primaryTarget = isPluginRoute ? '/plugins' : '/';
   const destinations = React.useMemo(
-    () => QUICK_DESTINATIONS.filter((item) => item.to !== primaryTarget),
-    [primaryTarget],
+    () => QUICK_DESTINATIONS
+      .filter((item) => item.to !== primaryTarget)
+      .map((item) => ({
+        ...item,
+        label: item.to === '/'
+          ? t('auth.notFound.destinations.dashboard', undefined, 'Dashboard')
+          : item.to === '/projects'
+            ? t('auth.notFound.destinations.projects', undefined, 'Projects')
+            : item.to === '/plugins'
+              ? t('auth.notFound.destinations.plugins', undefined, 'Plugins')
+              : item.to === '/observability/prometheus-metrics'
+                ? t('auth.notFound.destinations.metrics', undefined, 'Metrics')
+                : t('auth.notFound.destinations.logs', undefined, 'Logs'),
+      })),
+    [primaryTarget, t],
   );
   const shortcutLabel = React.useMemo(() => getShortcutLabel(), []);
 
@@ -76,17 +91,23 @@ export function NotFoundPage() {
         <div className={styles.eyebrow}>
           <span className={styles.statusCode}>404</span>
           <span className={styles.contextLabel}>
-            {isPluginRoute ? 'Plugin route unavailable' : 'Route not found'}
+            {isPluginRoute
+              ? t('auth.notFound.pluginRouteUnavailable', undefined, 'Plugin route unavailable')
+              : t('auth.notFound.routeNotFound', undefined, 'Route not found')}
           </span>
         </div>
 
         <h1 id="not-found-title" className={styles.title}>
-          Page not found
+          {t('auth.notFound.title', undefined, 'Page not found')}
         </h1>
         <p className={styles.description}>
           {isPluginRoute
-            ? 'This plugin page is not registered for the active project or the plugin may be disabled.'
-            : "The route you requested doesn't exist or has been moved."}
+            ? t(
+                'auth.notFound.pluginDescription',
+                undefined,
+                'This plugin page is not registered for the active project or the plugin may be disabled.',
+              )
+            : t('auth.notFound.description', undefined, "The route you requested doesn't exist or has been moved.")}
         </p>
 
         {location.pathname !== '/' && (
@@ -96,8 +117,12 @@ export function NotFoundPage() {
               type="button"
               className={styles.copyBtn}
               onClick={handleCopyPath}
-              aria-label={copied ? 'Path copied' : 'Copy path'}
-              title={copied ? 'Path copied' : 'Copy path'}
+              aria-label={copied
+                ? t('auth.notFound.pathCopied', undefined, 'Path copied')
+                : t('auth.notFound.copyPath', undefined, 'Copy path')}
+              title={copied
+                ? t('auth.notFound.pathCopied', undefined, 'Path copied')
+                : t('auth.notFound.copyPath', undefined, 'Copy path')}
             >
               {copied ? <Check size={14} /> : <Copy size={14} />}
             </button>
@@ -111,7 +136,7 @@ export function NotFoundPage() {
               icon={<Blocks size={14} />}
               onClick={() => navigate('/plugins')}
             >
-              Open Plugins
+              {t('auth.notFound.openPlugins', undefined, 'Open Plugins')}
             </UIButton>
           ) : (
             <UIButton
@@ -119,14 +144,14 @@ export function NotFoundPage() {
               icon={<Home size={14} />}
               onClick={() => navigate('/')}
             >
-              Go to Dashboard
+              {t('auth.notFound.goToDashboard', undefined, 'Go to Dashboard')}
             </UIButton>
           )}
           <UIButton
             icon={<ArrowLeft size={14} />}
             onClick={() => navigate(-1)}
           >
-            Go back
+            {t('auth.notFound.goBack', undefined, 'Go back')}
           </UIButton>
           {commandPalette && (
             <UIButton
@@ -135,14 +160,14 @@ export function NotFoundPage() {
               icon={<Search size={14} />}
               onClick={() => commandPalette.open()}
             >
-              Search
+              {t('auth.notFound.search', undefined, 'Search')}
               <kbd className={styles.kbd}>{shortcutLabel}</kbd>
             </UIButton>
           )}
         </div>
 
-        <nav className={styles.destinations} aria-label="Quick navigation">
-          <p className={styles.destinationsLabel}>Jump to</p>
+        <nav className={styles.destinations} aria-label={t('auth.notFound.quickNavigation', undefined, 'Quick navigation')}>
+          <p className={styles.destinationsLabel}>{t('auth.notFound.jumpTo', undefined, 'Jump to')}</p>
           <div className={styles.destinationList}>
             {destinations.map(({ to, label, icon: Icon }) => (
               <Link key={to} to={to} className={styles.destinationLink}>

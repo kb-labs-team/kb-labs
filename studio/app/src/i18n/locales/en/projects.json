@@ -1,0 +1,81 @@
+{
+  "page": {
+    "title": "Projects",
+    "description": "Registered workspaces and local runtime status",
+    "addProject": "Add project",
+    "retry": "Retry",
+    "requestFailed": "Project request failed. Please try again.",
+    "tableAria": "Registered projects",
+    "emptyTitle": "No projects registered",
+    "emptyDescription": "Add a project folder to see it here."
+  },
+  "columns": {
+    "project": "Project",
+    "runtime": "Runtime",
+    "declaration": ".kb/",
+    "lastUsed": "Last used",
+    "actions": "Actions"
+  },
+  "status": {
+    "folderMissing": "Folder missing",
+    "keptRunningSchedules": "{count, plural, one {# schedule keeps it running} other {# schedules keep it running}}",
+    "never": "Never",
+    "current": "Current"
+  },
+  "actions": {
+    "switch": "Switch",
+    "rename": "Rename",
+    "start": "Start",
+    "restart": "Restart",
+    "remove": "Remove",
+    "save": "Save",
+    "unregister": "Unregister",
+    "cancel": "Cancel",
+    "menuAria": "Actions for {name}"
+  },
+  "dialogs": {
+    "renameTitle": "Rename project",
+    "confirmTitle": "{action} {name}?",
+    "projectNameLabel": "Project name",
+    "nameInvalid": "Use 1–64 letters, numbers, dots, underscores or hyphens. Start with a letter or number.",
+    "renameNote": "Only the registered name changes. The folder stays at",
+    "restartBody": "Restarting this project’s runtime may interrupt active work. Other projects will keep running.",
+    "removeBody": "This removes the project from Studio. Files and runtime state are kept.",
+    "unregisteredNotice": "Unregistered {name}; files were not touched.",
+    "startedNotice": "{name} started.",
+    "restartedNotice": "{name} restarted."
+  },
+  "declaration": {
+    "present": "present",
+    "missing": "missing"
+  },
+  "modal": {
+    "modeAria": "Project setup mode",
+    "createNew": "Create new",
+    "connectExisting": "Connect existing",
+    "projectNameLabel": "Project name (optional)",
+    "projectNamePlaceholder": "Defaults to folder name",
+    "projectNameHelp": "Alias: start with a letter or number; use only letters, numbers, dots, underscores, or hyphens (up to 64 characters).",
+    "projectNameInvalid": "Project name must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens (up to 64 characters).",
+    "parentFolderLabel": "Parent folder",
+    "pathPlaceholder": "/absolute/path/visible-to-host",
+    "openingPicker": "Opening folder picker…",
+    "chooseParentFolder": "Choose parent folder",
+    "newFolderNameLabel": "New folder name",
+    "newFolderNamePlaceholder": "project-folder",
+    "newFolderNameHelp": "Spaces and Unicode are allowed; this must be a single folder name.",
+    "folderNameInvalid": "Folder name must be one valid folder name: no separators or control characters, not . or .., no Windows-reserved names or characters, no trailing dot or space, and at most 255 UTF-8 bytes.",
+    "projectFolderLabel": "Project folder",
+    "chooseProjectFolder": "Choose project folder",
+    "pickerUnavailable": "Folder picker unavailable on this Host. Enter an absolute path visible to Host.",
+    "saveFailed": "Failed to save the project",
+    "createdNotice": "Created {name}",
+    "connectedNotice": "Connected {name}",
+    "createTitle": "Create project",
+    "connectTitle": "Connect existing project",
+    "createAction": "Create project",
+    "connectAction": "Connect project",
+    "onboardingTitle": "Set up your first project",
+    "onboardingDescription": "Create a project folder or connect one that already exists to continue to Studio."
+  }
+}

@@ -618,6 +618,7 @@ tasks:
       command: pnpm run build
       inputs:
         - "src/**"
+        - "locales/**"
         - "tsup.config.ts"
         - "tsup.config.js"
         - "tsconfig*.json"

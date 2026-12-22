@@ -34,7 +34,7 @@
   "sideEffects": false,
   "scripts": {
     "clean": "rimraf dist",
-    "build": "tsup --config tsup.config.ts",
+    "build": "tsup --config tsup.config.ts && node -e \"const fs=require('node:fs');fs.rmSync('dist/locales',{recursive:true,force:true});fs.cpSync('locales','dist/locales',{recursive:true});\"",
     "dev": "tsup --watch",
     "lint": "eslint src --ext .ts",
     "lint:fix": "eslint . --fix",

@@ -1,4 +1,5 @@
 import { UICard } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 import clsx from 'clsx';
 import styles from './permissions.module.css';
 
@@ -33,15 +34,16 @@ interface ServiceRow {
 }
 
 export function PlatformServices({ permissions }: PlatformServicesProps) {
+  const { t } = useLocale();
   const rows: ServiceRow[] = [];
 
   if (permissions.llm !== undefined) {
     const obj = typeof permissions.llm === 'object' ? permissions.llm : undefined;
     rows.push({
       key: 'llm',
-      label: 'LLM Service',
+      label: t('plugins.permissions.llmService', undefined, 'LLM Service'),
       enabled: Boolean(permissions.llm),
-      scopes: obj?.models?.length ? [{ label: 'Models', values: obj.models }] : [],
+      scopes: obj?.models?.length ? [{ label: t('plugins.permissions.models', undefined, 'Models'), values: obj.models }] : [],
     });
   }
 
@@ -49,9 +51,9 @@ export function PlatformServices({ permissions }: PlatformServicesProps) {
     const obj = typeof permissions.vectorStore === 'object' ? permissions.vectorStore : undefined;
     rows.push({
       key: 'vectorStore',
-      label: 'Vector Store',
+      label: t('plugins.permissions.vectorStore', undefined, 'Vector Store'),
       enabled: Boolean(permissions.vectorStore),
-      scopes: obj?.collections?.length ? [{ label: 'Collections', values: obj.collections }] : [],
+      scopes: obj?.collections?.length ? [{ label: t('plugins.permissions.collections', undefined, 'Collections'), values: obj.collections }] : [],
     });
   }
 
@@ -59,9 +61,9 @@ export function PlatformServices({ permissions }: PlatformServicesProps) {
     const obj = typeof permissions.cache === 'object' ? permissions.cache : undefined;
     rows.push({
       key: 'cache',
-      label: 'Cache',
+      label: t('plugins.permissions.cache', undefined, 'Cache'),
       enabled: Boolean(permissions.cache),
-      scopes: obj?.namespaces?.length ? [{ label: 'Namespaces', values: obj.namespaces }] : [],
+      scopes: obj?.namespaces?.length ? [{ label: t('plugins.permissions.namespaces', undefined, 'Namespaces'), values: obj.namespaces }] : [],
     });
   }
 
@@ -69,16 +71,16 @@ export function PlatformServices({ permissions }: PlatformServicesProps) {
     const obj = typeof permissions.storage === 'object' ? permissions.storage : undefined;
     rows.push({
       key: 'storage',
-      label: 'Storage',
+      label: t('plugins.permissions.storage', undefined, 'Storage'),
       enabled: Boolean(permissions.storage),
-      scopes: obj?.paths?.length ? [{ label: 'Paths', values: obj.paths }] : [],
+      scopes: obj?.paths?.length ? [{ label: t('plugins.permissions.paths', undefined, 'Paths'), values: obj.paths }] : [],
     });
   }
 
   if (permissions.analytics !== undefined) {
     rows.push({
       key: 'analytics',
-      label: 'Analytics',
+      label: t('plugins.permissions.analytics', undefined, 'Analytics'),
       enabled: Boolean(permissions.analytics),
       scopes: [],
     });
@@ -87,7 +89,7 @@ export function PlatformServices({ permissions }: PlatformServicesProps) {
   if (permissions.embeddings !== undefined) {
     rows.push({
       key: 'embeddings',
-      label: 'Embeddings',
+      label: t('plugins.permissions.embeddings', undefined, 'Embeddings'),
       enabled: Boolean(permissions.embeddings),
       scopes: [],
     });
@@ -97,14 +99,14 @@ export function PlatformServices({ permissions }: PlatformServicesProps) {
     const obj = typeof permissions.events === 'object' ? permissions.events : undefined;
     const scopes: Array<{ label: string; values: string[] }> = [];
     if (obj?.publish?.length) {
-      scopes.push({ label: 'Publish', values: obj.publish });
+      scopes.push({ label: t('plugins.permissions.publish', undefined, 'Publish'), values: obj.publish });
     }
     if (obj?.subscribe?.length) {
-      scopes.push({ label: 'Subscribe', values: obj.subscribe });
+      scopes.push({ label: t('plugins.permissions.subscribe', undefined, 'Subscribe'), values: obj.subscribe });
     }
     rows.push({
       key: 'events',
-      label: 'Event Bus',
+      label: t('plugins.permissions.eventBus', undefined, 'Event Bus'),
       enabled: Boolean(permissions.events),
       scopes,
     });
@@ -116,8 +118,8 @@ export function PlatformServices({ permissions }: PlatformServicesProps) {
 
   return (
     <UICard
-      title="Platform Services"
-      subtitle="Access to KB Labs platform services such as LLM, vector store, cache, and analytics."
+      title={t('plugins.permissions.platformTitle', undefined, 'Platform Services')}
+      subtitle={t('plugins.permissions.platformSubtitle', undefined, 'Access to KB Labs platform services such as LLM, vector store, cache, and analytics.')}
     >
       <div className={styles.serviceList}>
         {rows.map((row) => (
@@ -128,7 +130,7 @@ export function PlatformServices({ permissions }: PlatformServicesProps) {
                 aria-hidden="true"
               />
               <span className={styles.serviceName}>{row.label}</span>
-              <span className={styles.serviceState}>{row.enabled ? 'Enabled' : 'Disabled'}</span>
+              <span className={styles.serviceState}>{row.enabled ? t('plugins.common.enabled', undefined, 'Enabled') : t('plugins.common.disabled', undefined, 'Disabled')}</span>
             </div>
             {row.scopes.length > 0 && (
               <div className={styles.serviceScopes}>

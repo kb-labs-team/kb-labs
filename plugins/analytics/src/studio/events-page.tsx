@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { UIAlert, UIButton, UICard, UIDescriptions, UIDescriptionsItem, UIDrawer, UIFilterBar, UIInput, UIPage, UIPageHeader, UISelect, UIFlex, UIStack, UITable, UIText, UIJsonViewer, UITitle, useData } from '@kb-labs/sdk/studio';
+import { UIAlert, UIButton, UICard, UIDescriptions, UIDescriptionsItem, UIDrawer, UIFilterBar, UIInput, UIPage, UIPageHeader, UISelect, UIFlex, UIStack, UITable, UIText, UIJsonViewer, UITitle, useData, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { AnalyticsEvent, EventsResponse } from '@kb-labs/sdk/adapters';
 import type { Overview } from './types.js';
 
@@ -7,6 +7,7 @@ const pageSize = 50;
 type EventSummary = Omit<AnalyticsEvent, 'payload'>;
 
 export default function EventsPage() {
+  const { t, locale } = usePluginI18n('@kb-labs/analytics');
   const [type, setType] = useState('');
   const [source, setSource] = useState('');
   const [actor, setActor] = useState('');
@@ -34,9 +35,9 @@ export default function EventsPage() {
   const reset = () => { setOffset(0); setSelected(null); };
   return <UIPage>
     <UIPageHeader
-      title="Event Log"
-      description="Recent product events and payload explorer"
-      actions={<UIButton onClick={() => void events.refetch()}>Refresh</UIButton>}
+      title={t('events.title', undefined, 'Event Log')}
+      description={t('events.description', undefined, 'Recent product events and payload explorer')}
+      actions={<UIButton onClick={() => void events.refetch()}>{t('common.refresh', undefined, 'Refresh')}</UIButton>}
     />
     <UIStack spacing={4} align="stretch">
       <UIFilterBar
@@ -44,8 +45,8 @@ export default function EventsPage() {
         onClear={() => { setType(''); setSource(''); setActor(''); setFrom(''); setTo(''); reset(); }}
         primary={
           <UIInput
-            aria-label="Actor"
-            placeholder="Filter by actor ID"
+            aria-label={t('events.filter.actorAria', undefined, 'Actor')}
+            placeholder={t('events.filter.actorPlaceholder', undefined, 'Filter by actor ID')}
             value={actor}
             onChange={value => { setActor(value); reset(); }}
             style={{ flex: '1 1 180px', minWidth: 0 }}
@@ -53,23 +54,23 @@ export default function EventsPage() {
         }
         filters={
           <>
-            <UISelect fullWidth wrapLabels aria-label="Event type" placeholder="All event types" allowClear showSearch value={type || undefined}
+            <UISelect fullWidth wrapLabels aria-label={t('events.filter.typeAria', undefined, 'Event type')} placeholder={t('events.filter.typePlaceholder', undefined, 'All event types')} allowClear showSearch value={type || undefined}
               options={Object.keys(options.data?.stats.byType ?? {}).sort().map(value => ({ label: value, value }))}
               onChange={value => { setType(typeof value === 'string' ? value : ''); reset(); }} />
-            <UISelect fullWidth wrapLabels aria-label="Source" placeholder="All sources" allowClear showSearch value={source || undefined}
+            <UISelect fullWidth wrapLabels aria-label={t('events.filter.sourceAria', undefined, 'Source')} placeholder={t('events.filter.sourcePlaceholder', undefined, 'All sources')} allowClear showSearch value={source || undefined}
               options={Object.keys(options.data?.stats.bySource ?? {}).sort().map(value => ({ label: value, value }))}
               onChange={value => { setSource(typeof value === 'string' ? value : ''); reset(); }} />
-            <UIInput aria-label="From date" type="date" value={from} onChange={value => { setFrom(value); reset(); }} />
-            <UIInput aria-label="To date" type="date" value={to} onChange={value => { setTo(value); reset(); }} />
+            <UIInput aria-label={t('events.filter.fromDateAria', undefined, 'From date')} type="date" value={from} onChange={value => { setFrom(value); reset(); }} />
+            <UIInput aria-label={t('events.filter.toDateAria', undefined, 'To date')} type="date" value={to} onChange={value => { setTo(value); reset(); }} />
           </>
         }
       />
       {options.error && <UIAlert variant="warning" message={options.error.message} />}
       {events.error ? <UIAlert variant="error" message={events.error.message}
-        action={<UIButton onClick={() => void events.refetch()}>Retry</UIButton>} /> :
-        <UICard title="Events">
+        action={<UIButton onClick={() => void events.refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>} /> :
+        <UICard title={t('events.cardTitle', undefined, 'Events')}>
           <UITable<EventSummary>
-            ariaLabel="Events"
+            ariaLabel={t('events.cardTitle', undefined, 'Events')}
             dataSource={events.data?.events ?? []}
             rowKey="id"
             loading={events.isLoading}
@@ -86,7 +87,7 @@ export default function EventsPage() {
                   </UIButton>
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
-                  {new Date(row.ts).toLocaleString()}
+                  {new Date(row.ts).toLocaleString(locale)}
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', fontSize: 12, color: 'var(--text-tertiary)' }}>
                   <span>{row.source.product}</span>
@@ -95,41 +96,45 @@ export default function EventsPage() {
               </div>
             )}
             columns={[
-              { key: 'type', title: 'Type', render: (_, row) =>
+              { key: 'type', title: t('events.col.type', undefined, 'Type'), render: (_, row) =>
                 <UIButton variant="link" onClick={() => setSelected(row)}>{row.type}</UIButton> },
-              { key: 'time', title: 'Time', render: (_, row) => new Date(row.ts).toLocaleString() },
-              { key: 'source', title: 'Source', render: (_, row) => row.source.product },
-              { key: 'actor', title: 'Actor', render: (_, row) => row.actor?.name ?? row.actor?.id ?? row.actor?.type ?? '—' },
+              { key: 'time', title: t('events.col.time', undefined, 'Time'), render: (_, row) => new Date(row.ts).toLocaleString(locale) },
+              { key: 'source', title: t('events.col.source', undefined, 'Source'), render: (_, row) => row.source.product },
+              { key: 'actor', title: t('events.col.actor', undefined, 'Actor'), render: (_, row) => row.actor?.name ?? row.actor?.id ?? row.actor?.type ?? '—' },
             ]}
           />
           <UIFlex direction="row" gap={2} align="center" wrap="wrap" style={{ marginTop: 12 }}>
-            <UIButton disabled={!offset} onClick={() => setOffset(Math.max(0, offset - pageSize))}>Previous</UIButton>
-            <UIText color="secondary">{events.data?.total.toLocaleString() ?? '—'} events</UIText>
-            <UIButton disabled={!events.data?.hasMore} onClick={() => setOffset(offset + pageSize)}>Next</UIButton>
+            <UIButton disabled={!offset} onClick={() => setOffset(Math.max(0, offset - pageSize))}>{t('events.pagination.previous', undefined, 'Previous')}</UIButton>
+            <UIText color="secondary">
+              {events.data?.total !== undefined
+                ? t('events.pagination.total', { count: events.data.total }, '{count, plural, =0 {0 events} one {# event} other {# events}}')
+                : t('events.pagination.totalUnknown', undefined, '— events')}
+            </UIText>
+            <UIButton disabled={!events.data?.hasMore} onClick={() => setOffset(offset + pageSize)}>{t('events.pagination.next', undefined, 'Next')}</UIButton>
           </UIFlex>
         </UICard>}
     </UIStack>
-    <UIDrawer title="Event detail" open={!!selected} onClose={() => setSelected(null)} width={520} mobileBottomSheet height="88dvh">
-      {detail.isLoading ? <UIText>Loading event…</UIText> : detail.error ? <UIAlert variant="error" message={detail.error.message} /> :
+    <UIDrawer title={t('events.drawer.title', undefined, 'Event detail')} open={!!selected} onClose={() => setSelected(null)} width={520} mobileBottomSheet height="88dvh">
+      {detail.isLoading ? <UIText>{t('events.drawer.loading', undefined, 'Loading event…')}</UIText> : detail.error ? <UIAlert variant="error" message={detail.error.message} /> :
         event ? <UIStack spacing={4} align="stretch">
           <UIDescriptions column={1} size="small" bordered wrapValues>
-            <UIDescriptionsItem label="Type">{event.type}</UIDescriptionsItem>
-            <UIDescriptionsItem label="Time">{event.ts}</UIDescriptionsItem>
-            <UIDescriptionsItem label="Source">{event.source.product} v{event.source.version}</UIDescriptionsItem>
-            <UIDescriptionsItem label="Actor">{event.actor
+            <UIDescriptionsItem label={t('events.col.type', undefined, 'Type')}>{event.type}</UIDescriptionsItem>
+            <UIDescriptionsItem label={t('events.col.time', undefined, 'Time')}>{event.ts}</UIDescriptionsItem>
+            <UIDescriptionsItem label={t('events.col.source', undefined, 'Source')}>{event.source.product} v{event.source.version}</UIDescriptionsItem>
+            <UIDescriptionsItem label={t('events.col.actor', undefined, 'Actor')}>{event.actor
               ? [event.actor.name ?? event.actor.type, event.actor.id].filter(Boolean).join(' · ') : '—'}</UIDescriptionsItem>
-            <UIDescriptionsItem label="Event ID">{event.id}</UIDescriptionsItem>
-            <UIDescriptionsItem label="Run ID">{event.runId}</UIDescriptionsItem>
+            <UIDescriptionsItem label={t('events.drawer.eventId', undefined, 'Event ID')}>{event.id}</UIDescriptionsItem>
+            <UIDescriptionsItem label={t('events.drawer.runId', undefined, 'Run ID')}>{event.runId}</UIDescriptionsItem>
           </UIDescriptions>
           <UIStack spacing={2} align="stretch">
-            <UITitle level={5}>Payload</UITitle>
+            <UITitle level={5}>{t('events.drawer.payload', undefined, 'Payload')}</UITitle>
             <UIJsonViewer data={event.payload ?? null} wrapLines />
           </UIStack>
           {event.ctx && <UIStack spacing={2} align="stretch">
-            <UITitle level={5}>Context</UITitle>
+            <UITitle level={5}>{t('events.drawer.context', undefined, 'Context')}</UITitle>
             <UIJsonViewer data={event.ctx} wrapLines />
           </UIStack>}
-        </UIStack> : <UIText color="secondary">Event is no longer available.</UIText>}
+        </UIStack> : <UIText color="secondary">{t('events.drawer.unavailable', undefined, 'Event is no longer available.')}</UIText>}
     </UIDrawer>
   </UIPage>;
 }

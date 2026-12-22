@@ -5,6 +5,7 @@
 
 import * as React from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { useUIMessage } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from './data-sources-provider';
 import { useStudioTheme } from '@/hooks/use-studio-theme';
@@ -31,6 +32,7 @@ const CommandPaletteContext = React.createContext<CommandPaletteContextValue | u
 );
 
 export function CommandPaletteProvider({ children }: { children: React.ReactNode }) {
+  const { t } = useLocale();
   const [isOpen, setIsOpen] = React.useState(false);
   const [messageApi, contextHolder] = useUIMessage();
   const navigate = useNavigate();
@@ -42,11 +44,17 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
   const copyRegistryUrl = React.useCallback(async () => {
     try {
       await navigator.clipboard.writeText(new URL(registryUrl, window.location.origin).href);
-      messageApi.success('Registry URL copied');
+      messageApi.success(t('shell.palette.registryUrlCopied', undefined, 'Registry URL copied'));
     } catch (error) {
-      messageApi.error(`Failed to copy registry URL: ${error instanceof Error ? error.message : String(error)}`);
+      messageApi.error(
+        t(
+          'shell.palette.copyRegistryFailed',
+          { error: error instanceof Error ? error.message : String(error) },
+          'Failed to copy registry URL: {error}',
+        ),
+      );
     }
-  }, [registryUrl, messageApi]);
+  }, [registryUrl, messageApi, t]);
 
   const pluginItems = React.useMemo(
     () => getPluginPaletteItems(registry, auth.permissions),
@@ -68,15 +76,24 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
         toggleTheme: () => {
           const newTheme = resolvedTheme === 'dark' ? 'light' : 'dark';
           setTheme(newTheme);
-          messageApi.success(`Switched to ${newTheme} mode`);
+          const themeLabel = newTheme === 'dark'
+            ? t('shell.palette.themeDark', undefined, 'dark')
+            : t('shell.palette.themeLight', undefined, 'light');
+          messageApi.success(
+            t('shell.palette.switchedTheme', { theme: themeLabel }, 'Switched to {theme} mode'),
+          );
         },
         refreshRegistry: async () => {
           try {
             await refreshRegistry();
-            messageApi.success('Registry refreshed successfully');
+            messageApi.success(t('shell.palette.registryRefreshed', undefined, 'Registry refreshed successfully'));
           } catch (error) {
             messageApi.error(
-              `Failed to refresh registry: ${error instanceof Error ? error.message : String(error)}`
+              t(
+                'shell.palette.refreshRegistryFailed',
+                { error: error instanceof Error ? error.message : String(error) },
+                'Failed to refresh registry: {error}',
+              ),
             );
           }
         },
@@ -84,11 +101,19 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
           try {
             const result = await sources.cache.invalidateCache();
             messageApi.success(
-              `Cache invalidated! Rev: ${result.previousRev ?? 'N/A'} → ${result.newRev}`
+              t(
+                'shell.palette.cacheInvalidated',
+                { prev: result.previousRev ?? 'N/A', next: result.newRev },
+                'Cache invalidated! Rev: {prev} → {next}',
+              ),
             );
           } catch (error) {
             messageApi.error(
-              `Failed to invalidate cache: ${error instanceof Error ? error.message : String(error)}`
+              t(
+                'shell.palette.invalidateCacheFailed',
+                { error: error instanceof Error ? error.message : String(error) },
+                'Failed to invalidate cache: {error}',
+              ),
             );
             return;
           }
@@ -96,12 +121,16 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
             await refreshRegistry();
           } catch (error) {
             messageApi.error(
-              `Failed to refresh registry: ${error instanceof Error ? error.message : String(error)}`
+              t(
+                'shell.palette.refreshRegistryFailed',
+                { error: error instanceof Error ? error.message : String(error) },
+                'Failed to refresh registry: {error}',
+              ),
             );
           }
         },
       }),
-    [access, auth, navigate, resolvedTheme, setTheme, refreshRegistry, sources, registryUrl, copyRegistryUrl, messageApi]
+    [access, auth, navigate, resolvedTheme, setTheme, refreshRegistry, sources, registryUrl, copyRegistryUrl, messageApi, t]
   );
 
   // Get recent commands and merge with all commands
@@ -110,16 +139,26 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
     const seenPaths = new Set<string>();
     const commandItems: SearchableItem[] = [...allCommands]
       .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
-      .map((cmd) => ({
-        id: cmd.id,
-        title: cmd.title,
-        description: cmd.description,
-        category: cmd.category,
-        path: cmd.action ? `command:${cmd.id}` : cmd.path,
-        icon: cmd.icon,
-        badge: cmd.shortcut,
-        keywords: cmd.tags,
-      }));
+      .map((cmd) => {
+        const title = cmd.id === 'action-toggle-theme'
+          ? (resolvedTheme === 'dark'
+              ? t('shell.palette.commands.action-toggle-theme.titleLight', undefined, cmd.title)
+              : t('shell.palette.commands.action-toggle-theme.titleDark', undefined, cmd.title))
+          : t(`shell.palette.commands.${cmd.id}.title`, undefined, cmd.title);
+        const description = cmd.description
+          ? t(`shell.palette.commands.${cmd.id}.description`, undefined, cmd.description)
+          : undefined;
+        return {
+          id: cmd.id,
+          title,
+          description,
+          category: cmd.category,
+          path: cmd.action ? `command:${cmd.id}` : cmd.path,
+          icon: cmd.icon,
+          badge: cmd.shortcut,
+          keywords: [...(cmd.tags ?? []), cmd.title],
+        };
+      });
     const unique = [...commandItems, ...pluginItems].filter(item => {
       if (seenPaths.has(item.path)) { return false; }
       seenPaths.add(item.path);
@@ -127,7 +166,7 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
     });
     const recent = recentIds.flatMap(id => unique.filter(item => item.id === id));
     return [...recent, ...unique.filter(item => !recentIds.includes(item.id))];
-  }, [allCommands, pluginItems, isOpen]);
+  }, [allCommands, pluginItems, isOpen, resolvedTheme, t]);
 
   // Handle command execution
   const handleNavigate = React.useCallback(
@@ -196,7 +235,7 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
         onClose={() => setIsOpen(false)}
         items={items}
         onNavigate={handleNavigate}
-        placeholder="Search pages and commands…"
+        placeholder={t('shell.palette.placeholder', undefined, 'Search pages and commands…')}
       />
     </CommandPaletteContext.Provider>
   );

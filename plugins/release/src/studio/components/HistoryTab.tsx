@@ -21,7 +21,7 @@ import {
   UIMarkdownViewer,
   UITable,
 } from '@kb-labs/sdk/studio';
-import { useData, useTheme } from '@kb-labs/sdk/studio';
+import { useData, useTheme, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { HistoryResponse, HistoryReportResponse, HistoryPlanResponse, HistoryChangelogResponse } from '../../contracts/index.js';
 
 interface HistoryTabProps {
@@ -33,55 +33,8 @@ interface HistoryDetailPanelProps {
   releaseScope: string;
 }
 
-const PLAN_PACKAGE_COLUMNS = [
-  {
-    title: 'Package',
-    dataIndex: 'name',
-    key: 'name',
-    ellipsis: true,
-  },
-  {
-    title: 'Current',
-    dataIndex: 'currentVersion',
-    key: 'currentVersion',
-    width: 180,
-    ellipsis: true,
-    render: (version: string) => version ? (
-      <UITag variant="info" title={version} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-        {version}
-      </UITag>
-    ) : '-',
-  },
-  {
-    title: 'Next',
-    dataIndex: 'nextVersion',
-    key: 'nextVersion',
-    width: 180,
-    ellipsis: true,
-    render: (version: string) => version ? (
-      <UITag variant="success" title={version} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-        {version}
-      </UITag>
-    ) : '-',
-  },
-  {
-    title: 'Bump',
-    dataIndex: 'bump',
-    key: 'bump',
-    width: 90,
-  },
-  {
-    title: 'Reason',
-    dataIndex: 'reason',
-    key: 'reason',
-    ellipsis: true,
-    render: (reason: string) => (
-      <UITypographyText type="secondary" style={{ fontSize: 12 }}>{reason || '-'}</UITypographyText>
-    ),
-  },
-];
-
 function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps) {
+  const { t, locale } = usePluginI18n('@kb-labs/release');
   const { data: reportData } = useData<HistoryReportResponse>(
     `/v1/plugins/release/history/${encodeURIComponent(releaseScope)}/${encodeURIComponent(releaseId)}/report`,
   );
@@ -92,28 +45,76 @@ function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps
     `/v1/plugins/release/history/${encodeURIComponent(releaseScope)}/${encodeURIComponent(releaseId)}/changelog`,
   );
 
+  const planPackageColumns = [
+    {
+      title: t('common.package', undefined, 'Package'),
+      dataIndex: 'name',
+      key: 'name',
+      ellipsis: true,
+    },
+    {
+      title: t('common.current', undefined, 'Current'),
+      dataIndex: 'currentVersion',
+      key: 'currentVersion',
+      width: 180,
+      ellipsis: true,
+      render: (version: string) => version ? (
+        <UITag variant="info" title={version} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {version}
+        </UITag>
+      ) : '-',
+    },
+    {
+      title: t('common.next', undefined, 'Next'),
+      dataIndex: 'nextVersion',
+      key: 'nextVersion',
+      width: 180,
+      ellipsis: true,
+      render: (version: string) => version ? (
+        <UITag variant="success" title={version} style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {version}
+        </UITag>
+      ) : '-',
+    },
+    {
+      title: t('common.bump', undefined, 'Bump'),
+      dataIndex: 'bump',
+      key: 'bump',
+      width: 90,
+    },
+    {
+      title: t('common.reason', undefined, 'Reason'),
+      dataIndex: 'reason',
+      key: 'reason',
+      ellipsis: true,
+      render: (reason: string) => (
+        <UITypographyText type="secondary" style={{ fontSize: 12 }}>{reason || '-'}</UITypographyText>
+      ),
+    },
+  ];
+
   const tabItems = [
     {
       key: 'report',
-      label: 'Report',
+      label: t('history.tab.report', undefined, 'Report'),
       children: reportData?.report ? (
         <UIDescriptions bordered column={1} size="small">
-          <UIDescriptionsItem label="Release ID">{reportData.id}</UIDescriptionsItem>
-          <UIDescriptionsItem label="Scope">{reportData.report.scope}</UIDescriptionsItem>
-          <UIDescriptionsItem label="Stage">{reportData.report.stage}</UIDescriptionsItem>
-          <UIDescriptionsItem label="Timestamp">
-            {new Date(reportData.report.ts).toLocaleString()}
+          <UIDescriptionsItem label={t('history.report.releaseId', undefined, 'Release ID')}>{reportData.id}</UIDescriptionsItem>
+          <UIDescriptionsItem label={t('common.scope', undefined, 'Scope')}>{reportData.report.scope}</UIDescriptionsItem>
+          <UIDescriptionsItem label={t('history.report.stage', undefined, 'Stage')}>{reportData.report.stage}</UIDescriptionsItem>
+          <UIDescriptionsItem label={t('history.report.timestamp', undefined, 'Timestamp')}>
+            {new Date(reportData.report.ts).toLocaleString(locale)}
           </UIDescriptionsItem>
-          <UIDescriptionsItem label="Status">
+          <UIDescriptionsItem label={t('history.report.status', undefined, 'Status')}>
             <UITag color={reportData.report.result?.ok ? 'success' : 'error'}>
-              {reportData.report.result?.ok ? 'Success' : 'Failed'}
+              {reportData.report.result?.ok ? t('status.success', undefined, 'Success') : t('status.failed', undefined, 'Failed')}
             </UITag>
           </UIDescriptionsItem>
           {reportData.report.result?.timingMs && (
-            <UIDescriptionsItem label="Duration">{reportData.report.result.timingMs}ms</UIDescriptionsItem>
+            <UIDescriptionsItem label={t('history.report.duration', undefined, 'Duration')}>{reportData.report.result.timingMs}ms</UIDescriptionsItem>
           )}
           {reportData.report.result?.published && (
-            <UIDescriptionsItem label="Packages Published">
+            <UIDescriptionsItem label={t('history.report.packagesPublished', undefined, 'Packages Published')}>
               {reportData.report.result.published.length}
             </UIDescriptionsItem>
           )}
@@ -122,19 +123,21 @@ function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps
     },
     {
       key: 'plan',
-      label: 'Plan',
+      label: t('history.tab.plan', undefined, 'Plan'),
       children: planData?.plan ? (
         <div>
           <UIDescriptions bordered column={2} size="small" style={{ marginBottom: 16 }}>
-            <UIDescriptionsItem label="Scope">{planData.plan.scope}</UIDescriptionsItem>
-            <UIDescriptionsItem label="Strategy">{planData.plan.strategy}</UIDescriptionsItem>
-            <UIDescriptionsItem label="Packages">{planData.plan.packages.length}</UIDescriptionsItem>
-            <UIDescriptionsItem label="Rollback">
-              {planData.plan.rollbackEnabled ? 'Enabled' : 'Disabled'}
+            <UIDescriptionsItem label={t('common.scope', undefined, 'Scope')}>{planData.plan.scope}</UIDescriptionsItem>
+            <UIDescriptionsItem label={t('history.plan.strategy', undefined, 'Strategy')}>{planData.plan.strategy}</UIDescriptionsItem>
+            <UIDescriptionsItem label={t('history.plan.packages', undefined, 'Packages')}>{planData.plan.packages.length}</UIDescriptionsItem>
+            <UIDescriptionsItem label={t('history.plan.rollback', undefined, 'Rollback')}>
+              {planData.plan.rollbackEnabled
+                ? t('history.plan.rollbackEnabled', undefined, 'Enabled')
+                : t('history.plan.rollbackDisabled', undefined, 'Disabled')}
             </UIDescriptionsItem>
           </UIDescriptions>
           <UITable
-            columns={PLAN_PACKAGE_COLUMNS}
+            columns={planPackageColumns}
             dataSource={planData.plan.packages}
             rowKey="name"
             size="small"
@@ -146,12 +149,12 @@ function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps
     },
     {
       key: 'changelog',
-      label: 'Changelog',
+      label: t('history.tab.changelog', undefined, 'Changelog'),
       children: changelogData === undefined ? <UISkeleton active lines={4} /> : changelogData.markdown ? (
         <UIMarkdownViewer content={changelogData.markdown} />
       ) : (
         <UIEmptyState
-          description="No changelog for this release"
+          description={t('history.changelog.empty', undefined, 'No changelog for this release')}
           image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
         />
       ),
@@ -162,6 +165,7 @@ function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps
 }
 
 export function HistoryTab({ selectedScope }: HistoryTabProps) {
+  const { t, locale } = usePluginI18n('@kb-labs/release');
   const { antdToken: token } = useTheme();
   const [selectedReleaseId, setSelectedReleaseId] = useState<string | null>(null);
   const [selectedReleaseScope, setSelectedReleaseScope] = useState<string>('');
@@ -191,7 +195,7 @@ export function HistoryTab({ selectedScope }: HistoryTabProps) {
     return (
       <UICard>
         <UIEmptyState
-          description={`Failed to load history: ${historyError instanceof Error ? historyError.message : 'Unknown error'}`}
+          description={t('history.loadError', { error: historyError instanceof Error ? historyError.message : t('common.unknownError', undefined, 'Unknown error') }, 'Failed to load history: {error}')}
           image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
         />
       </UICard>
@@ -208,7 +212,9 @@ export function HistoryTab({ selectedScope }: HistoryTabProps) {
     return (
       <UICard>
         <UIEmptyState
-          description={selectedScope ? `No release history for scope "${selectedScope}" yet` : 'No release history yet'}
+          description={selectedScope
+            ? t('history.emptyScope', { scope: selectedScope }, 'No release history for scope "{scope}" yet')
+            : t('history.empty', undefined, 'No release history yet')}
           image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
         />
       </UICard>
@@ -224,16 +230,16 @@ export function HistoryTab({ selectedScope }: HistoryTabProps) {
         <UISpace direction="vertical" style={{ width: '100%' }}>
           <UISpace wrap>
             <UITag variant="info">{release.scope}</UITag>
-            <UITag variant={release.success ? 'success' : 'error'}>{release.success ? 'Success' : 'Failed'}</UITag>
-            <UITypographyText type="secondary">{new Date(release.timestamp).toLocaleString()}</UITypographyText>
+            <UITag variant={release.success ? 'success' : 'error'}>{release.success ? t('status.success', undefined, 'Success') : t('status.failed', undefined, 'Failed')}</UITag>
+            <UITypographyText type="secondary">{new Date(release.timestamp).toLocaleString(locale)}</UITypographyText>
           </UISpace>
-          <UITypographyText>Released {release.packages.length} package(s)</UITypographyText>
+          <UITypographyText>{t('history.releasedPackages', { count: release.packages.length }, '{count, plural, =0 {Released 0 packages} one {Released # package} other {Released # packages}}')}</UITypographyText>
           <UIButton
             icon={<UIIcon name="EyeOutlined" />}
             onClick={() => handleViewDetails(release.id, release.scope)}
             size="small"
           >
-            View Details
+            {t('history.viewDetails', undefined, 'View Details')}
           </UIButton>
         </UISpace>
       </UICard>
@@ -241,11 +247,11 @@ export function HistoryTab({ selectedScope }: HistoryTabProps) {
   }));
 
   return (
-    <UICard title={<UITitle level={4} style={{ margin: 0 }}>Release History</UITitle>}>
+    <UICard title={<UITitle level={4} style={{ margin: 0 }}>{t('history.title', undefined, 'Release History')}</UITitle>}>
       <UITimeline items={timelineItems} />
 
       <UIModal
-        title={`Release Details - ${selectedReleaseId}`}
+        title={t('history.modalTitle', { id: selectedReleaseId ?? '—' }, 'Release Details - {id}')}
         open={modalVisible}
         onCancel={handleModalClose}
         footer={null}

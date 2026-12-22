@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useShellBack } from '@kb-labs/studio-hooks';
+import { useLocale, useShellBack } from '@kb-labs/studio-hooks';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -62,31 +62,12 @@ function getSeverityConfig(severity: IncidentSeverity): { icon: React.ReactEleme
 }
 
 /**
- * Get incident type label
- */
-function getTypeLabel(type: IncidentType): string {
-  switch (type) {
-    case 'error_rate':
-      return 'Error Rate';
-    case 'latency_spike':
-      return 'Latency Spike';
-    case 'plugin_failure':
-      return 'Plugin Failure';
-    case 'adapter_failure':
-      return 'Adapter Failure';
-    case 'system_health':
-      return 'System Health';
-    case 'custom':
-      return 'Custom';
-  }
-}
-
-/**
  * Incident Detail Page
  *
  * Shows detailed information about an incident including AI analysis
  */
 export function IncidentDetailPage() {
+  const { t } = useLocale();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const sources = useDataSources();
@@ -94,6 +75,23 @@ export function IncidentDetailPage() {
 
   const [resolveModalVisible, setResolveModalVisible] = useState(false);
   const [resolutionNotes, setResolutionNotes] = useState('');
+
+  const getTypeLabelLocalized = (type: IncidentType): string => {
+    switch (type) {
+      case 'error_rate':
+        return t('observability.incidentDetail.typeErrorRate', undefined, 'Error Rate');
+      case 'latency_spike':
+        return t('observability.incidentDetail.typeLatencySpike', undefined, 'Latency Spike');
+      case 'plugin_failure':
+        return t('observability.incidentDetail.typePluginFailure', undefined, 'Plugin Failure');
+      case 'adapter_failure':
+        return t('observability.incidentDetail.typeAdapterFailure', undefined, 'Adapter Failure');
+      case 'system_health':
+        return t('observability.incidentDetail.typeSystemHealth', undefined, 'System Health');
+      case 'custom':
+        return t('observability.incidentDetail.typeCustom', undefined, 'Custom');
+    }
+  };
 
   // Fetch incident details
   const {
@@ -135,13 +133,15 @@ export function IncidentDetailPage() {
       return sources.observability.resolveIncident(id, resolutionNotes);
     },
     onSuccess: () => {
-      UIMessage.success('Incident resolved successfully');
+      UIMessage.success(t('observability.incidentDetail.resolveSuccess', undefined, 'Incident resolved successfully'));
       setResolveModalVisible(false);
       setResolutionNotes('');
       queryClient.invalidateQueries({ queryKey: ['incidents'] });
     },
     onError: (error: Error) => {
-      UIMessage.error(`Failed to resolve incident: ${error.message}`);
+      UIMessage.error(
+        t('observability.incidentDetail.resolveError', { error: error.message }, 'Failed to resolve incident: {error}'),
+      );
     },
   });
 
@@ -157,7 +157,10 @@ export function IncidentDetailPage() {
     navigate('/observability/incidents');
   };
 
-  useShellBack({ onBack: handleGoBack, label: 'Back to Incidents' });
+  useShellBack({
+    onBack: handleGoBack,
+    label: t('observability.incidentDetail.backToIncidents', undefined, 'Back to Incidents'),
+  });
 
   if (incidentLoading) {
     return (
@@ -171,8 +174,8 @@ export function IncidentDetailPage() {
     return (
       <UIPage>
         <UIAlert
-          message="Failed to load incident"
-          description={(incidentError as Error)?.message ?? 'Incident not found'}
+          message={t('observability.incidentDetail.loadErrorTitle', undefined, 'Failed to load incident')}
+          description={(incidentError as Error)?.message ?? t('observability.incidentDetail.notFound', undefined, 'Incident not found')}
           variant="error"
           showIcon
         />
@@ -186,7 +189,7 @@ export function IncidentDetailPage() {
     <UIPage>
       <UIPageHeader
         title={incident.title}
-        description={`Incident ID: ${incident.id}`}
+        description={t('observability.incidentDetail.incidentId', { id: incident.id }, 'Incident ID: {id}')}
         actions={[
           !incident.resolvedAt && (
             <UIButton
@@ -195,7 +198,7 @@ export function IncidentDetailPage() {
               icon={<UIIcon name="CheckCircleOutlined" />}
               onClick={() => setResolveModalVisible(true)}
             >
-              Resolve
+              {t('observability.incidentDetail.resolve', undefined, 'Resolve')}
             </UIButton>
           ),
           <UIButton
@@ -205,49 +208,55 @@ export function IncidentDetailPage() {
             loading={analysisLoading}
             disabled={!!analysis && !analysisData?.data.cached}
           >
-            {analysis ? 'Re-analyze' : 'Analyze with AI'}
+            {analysis
+              ? t('observability.incidentDetail.reAnalyze', undefined, 'Re-analyze')
+              : t('observability.incidentDetail.analyzeWithAi', undefined, 'Analyze with AI')}
           </UIButton>,
         ].filter(Boolean)}
       />
 
       {/* Overview */}
-      <UICard title="Overview" style={{ marginBottom: 16 }}>
+      <UICard title={t('observability.incidentDetail.overview', undefined, 'Overview')} style={{ marginBottom: 16 }}>
         <UIDescriptions column={2} bordered>
-          <UIDescriptionsItem label="Severity">
+          <UIDescriptionsItem label={t('observability.incidentDetail.labelSeverity', undefined, 'Severity')}>
             <UITag color={severityConfig.color} icon={severityConfig.icon}>
               {incident.severity.toUpperCase()}
             </UITag>
           </UIDescriptionsItem>
-          <UIDescriptionsItem label="Type">
-            <UITag>{getTypeLabel(incident.type)}</UITag>
+          <UIDescriptionsItem label={t('observability.incidentDetail.labelType', undefined, 'Type')}>
+            <UITag>{getTypeLabelLocalized(incident.type)}</UITag>
           </UIDescriptionsItem>
-          <UIDescriptionsItem label="Time">
+          <UIDescriptionsItem label={t('observability.incidentDetail.labelTime', undefined, 'Time')}>
             {formatTime(incident.timestamp)}
             <span style={{ marginLeft: 8, color: 'var(--text-tertiary)' }}>
               ({dayjs(incident.timestamp).fromNow()})
             </span>
           </UIDescriptionsItem>
-          <UIDescriptionsItem label="Status">
+          <UIDescriptionsItem label={t('observability.incidentDetail.labelStatus', undefined, 'Status')}>
             {incident.resolvedAt ? (
               <UITag color="success" icon={<UIIcon name="CheckCircleOutlined" />}>
-                RESOLVED
+                {t('observability.incidentDetail.statusResolved', undefined, 'RESOLVED')}
               </UITag>
             ) : (
               <UITag color="error" icon={<UIIcon name="ClockCircleOutlined" />}>
-                ACTIVE
+                {t('observability.incidentDetail.statusActive', undefined, 'ACTIVE')}
               </UITag>
             )}
           </UIDescriptionsItem>
           {incident.resolvedAt && (
-            <UIDescriptionsItem label="Resolved At">
+            <UIDescriptionsItem label={t('observability.incidentDetail.labelResolvedAt', undefined, 'Resolved At')}>
               {formatTime(incident.resolvedAt)}
               <span style={{ marginLeft: 8, color: 'var(--text-tertiary)' }}>
-                (Duration: {Math.floor((incident.resolvedAt - incident.timestamp) / 60000)}m)
+                {t(
+                  'observability.incidentDetail.durationMinutes',
+                  { minutes: Math.floor((incident.resolvedAt - incident.timestamp) / 60000) },
+                  '(Duration: {minutes}m)',
+                )}
               </span>
             </UIDescriptionsItem>
           )}
           {incident.affectedServices && incident.affectedServices.length > 0 && (
-            <UIDescriptionsItem label="Affected Services" span={2}>
+            <UIDescriptionsItem label={t('observability.incidentDetail.labelAffectedServices', undefined, 'Affected Services')} span={2}>
               <UISpace wrap>
                 {incident.affectedServices.map((service) => (
                   <UITag key={service}>{service}</UITag>
@@ -255,11 +264,11 @@ export function IncidentDetailPage() {
               </UISpace>
             </UIDescriptionsItem>
           )}
-          <UIDescriptionsItem label="Details" span={2}>
+          <UIDescriptionsItem label={t('observability.incidentDetail.labelDetails', undefined, 'Details')} span={2}>
             {incident.details}
           </UIDescriptionsItem>
           {incident.resolutionNotes && (
-            <UIDescriptionsItem label="Resolution Notes" span={2}>
+            <UIDescriptionsItem label={t('observability.incidentDetail.labelResolutionNotes', undefined, 'Resolution Notes')} span={2}>
               {incident.resolutionNotes}
             </UIDescriptionsItem>
           )}
@@ -268,37 +277,37 @@ export function IncidentDetailPage() {
 
       {/* Related Data - Slow Requests (for latency incidents) */}
       {incident.type === 'latency_spike' && incident.relatedData?.metrics?.topSlowest && incident.relatedData.metrics.topSlowest.length > 0 && (
-        <UICard title="Slowest Requests" style={{ marginBottom: 16 }}>
+        <UICard title={t('observability.incidentDetail.slowestRequests', undefined, 'Slowest Requests')} style={{ marginBottom: 16 }}>
           <UITable
             dataSource={incident.relatedData.metrics.topSlowest}
             columns={[
               {
-                title: 'Method',
+                title: t('observability.incidentDetail.colMethod', undefined, 'Method'),
                 dataIndex: 'method',
                 key: 'method',
                 width: 80,
                 render: (method: string) => <UITag variant="info">{method}</UITag>,
               },
               {
-                title: 'Endpoint',
+                title: t('observability.incidentDetail.colEndpoint', undefined, 'Endpoint'),
                 dataIndex: 'endpoint',
                 key: 'endpoint',
                 render: (endpoint: string) => <code>{endpoint}</code>,
               },
               {
-                title: 'Duration',
+                title: t('observability.incidentDetail.colDuration', undefined, 'Duration'),
                 dataIndex: 'durationMs',
                 key: 'durationMs',
                 width: 120,
                 sorter: (a: any, b: any) => b.durationMs - a.durationMs,
                 render: (ms: number) => (
                   <span style={{ color: ms > 1000 ? 'var(--error-text)' : ms > 500 ? 'var(--warning-text)' : undefined }}>
-                    {ms.toLocaleString()} ms
+                    {t('observability.incidentDetail.msValue', { value: ms.toLocaleString() }, '{value} ms')}
                   </span>
                 ),
               },
               {
-                title: 'Status',
+                title: t('observability.incidentDetail.colStatus', undefined, 'Status'),
                 dataIndex: 'statusCode',
                 key: 'statusCode',
                 width: 80,
@@ -320,7 +329,7 @@ export function IncidentDetailPage() {
 
       {/* Related Data - Metrics Comparison */}
       {incident.relatedData?.metrics && (
-        <UICard title="Metrics Comparison" style={{ marginBottom: 16 }}>
+        <UICard title={t('observability.incidentDetail.metricsComparison', undefined, 'Metrics Comparison')} style={{ marginBottom: 16 }}>
           <UIRow gutter={[16, 16]}>
             {incident.relatedData.metrics.before && (
               <UICol xs={24} md={12}>
@@ -342,7 +351,7 @@ export function IncidentDetailPage() {
                       marginBottom: 10,
                     }}
                   >
-                    Before Incident
+                    {t('observability.incidentDetail.beforeIncident', undefined, 'Before Incident')}
                   </div>
                   {Object.entries(incident.relatedData.metrics.before).map(([key, value]) => (
                     <UIStatistic
@@ -375,7 +384,7 @@ export function IncidentDetailPage() {
                       marginBottom: 10,
                     }}
                   >
-                    During Incident
+                    {t('observability.incidentDetail.duringIncident', undefined, 'During Incident')}
                   </div>
                   {Object.entries(incident.relatedData.metrics.during).map(([key, value]) => (
                     <UIStatistic
@@ -402,7 +411,7 @@ export function IncidentDetailPage() {
 
       {/* Related Data - Timeline */}
       {incident.relatedData?.timeline && incident.relatedData.timeline.length > 0 && (
-        <UICard title="Event Timeline" style={{ marginBottom: 16 }}>
+        <UICard title={t('observability.incidentDetail.eventTimeline', undefined, 'Event Timeline')} style={{ marginBottom: 16 }}>
           <UITimeline mode="left">
             {incident.relatedData.timeline.map((event, idx) => (
               <UITimelineItem
@@ -422,18 +431,18 @@ export function IncidentDetailPage() {
 
       {/* Related Data - Error Breakdown (top endpoints with errors) */}
       {incident.relatedData?.logs?.topEndpoints && incident.relatedData.logs.topEndpoints.length > 0 && (
-        <UICard title="Error Breakdown by Endpoint" style={{ marginBottom: 16 }}>
+        <UICard title={t('observability.incidentDetail.errorBreakdown', undefined, 'Error Breakdown by Endpoint')} style={{ marginBottom: 16 }}>
           <UITable
             dataSource={incident.relatedData.logs.topEndpoints}
             columns={[
               {
-                title: 'Endpoint',
+                title: t('observability.incidentDetail.colEndpoint', undefined, 'Endpoint'),
                 dataIndex: 'endpoint',
                 key: 'endpoint',
                 render: (endpoint: string) => <code>{endpoint}</code>,
               },
               {
-                title: 'Error Count',
+                title: t('observability.incidentDetail.colErrorCount', undefined, 'Error Count'),
                 dataIndex: 'count',
                 key: 'count',
                 width: 120,
@@ -443,7 +452,7 @@ export function IncidentDetailPage() {
                 ),
               },
               {
-                title: 'Sample Error',
+                title: t('observability.incidentDetail.colSampleError', undefined, 'Sample Error'),
                 dataIndex: 'sample',
                 key: 'sample',
                 ellipsis: true,
@@ -463,12 +472,19 @@ export function IncidentDetailPage() {
 
       {/* Related Data - Error Logs */}
       {incident.relatedData?.logs && incident.relatedData.logs.sampleErrors.length > 0 && (
-        <UICard title={`Error Logs (${incident.relatedData.logs.errorCount} total)`} style={{ marginBottom: 16 }}>
+        <UICard
+          title={t(
+            'observability.incidentDetail.errorLogsTitle',
+            { count: incident.relatedData.logs.errorCount },
+            'Error Logs ({count} total)',
+          )}
+          style={{ marginBottom: 16 }}
+        >
           <UISpace direction="vertical" style={{ width: '100%' }}>
             {incident.relatedData.logs.sampleErrors.map((error, idx) => (
               <UIAlert
                 key={idx}
-                message={`Error ${idx + 1}`}
+                message={t('observability.incidentDetail.errorItem', { index: idx + 1 }, 'Error {index}')}
                 description={<pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: 12 }}>{error}</pre>}
                 variant="error"
                 showIcon
@@ -480,15 +496,15 @@ export function IncidentDetailPage() {
 
       {/* AI Analysis */}
       {analysisLoading && (
-        <UICard title="AI Analysis" style={{ marginBottom: 16 }}>
+        <UICard title={t('observability.incidentDetail.aiAnalysis', undefined, 'AI Analysis')} style={{ marginBottom: 16 }}>
           <UISkeleton active lines={4} />
         </UICard>
       )}
 
       {analysisError && (
-        <UICard title="AI Analysis" style={{ marginBottom: 16 }}>
+        <UICard title={t('observability.incidentDetail.aiAnalysis', undefined, 'AI Analysis')} style={{ marginBottom: 16 }}>
           <UIAlert
-            message="Analysis Failed"
+            message={t('observability.incidentDetail.analysisFailed', undefined, 'Analysis Failed')}
             description={(analysisError as Error).message}
             variant="error"
             showIcon
@@ -498,17 +514,17 @@ export function IncidentDetailPage() {
 
       {analysis && !analysisLoading && (
         <UICard
-          title="AI Analysis"
+          title={t('observability.incidentDetail.aiAnalysis', undefined, 'AI Analysis')}
           style={{ marginBottom: 16 }}
           extra={
             analysisData?.data.cached && (
-              <UIBadge variant="success">Cached</UIBadge>
+              <UIBadge variant="success">{t('observability.incidentDetail.cached', undefined, 'Cached')}</UIBadge>
             )
           }
         >
           {/* Summary */}
           <UIAlert
-            message="Summary"
+            message={t('observability.incidentDetail.summary', undefined, 'Summary')}
             description={analysis.summary}
             variant="info"
             showIcon
@@ -519,7 +535,7 @@ export function IncidentDetailPage() {
           {/* Root Causes */}
           {analysis.rootCauses && analysis.rootCauses.length > 0 && (
             <>
-              <UIDivider orientation="left">Root Causes</UIDivider>
+              <UIDivider orientation="left">{t('observability.incidentDetail.rootCauses', undefined, 'Root Causes')}</UIDivider>
               <UISpace direction="vertical" style={{ width: '100%', marginBottom: 16 }}>
                 {analysis.rootCauses.map((cause: RootCauseItem, idx: number) => (
                   <div
@@ -558,7 +574,7 @@ export function IncidentDetailPage() {
           {/* Patterns */}
           {analysis.patterns && analysis.patterns.length > 0 && (
             <>
-              <UIDivider orientation="left">Detected Patterns</UIDivider>
+              <UIDivider orientation="left">{t('observability.incidentDetail.detectedPatterns', undefined, 'Detected Patterns')}</UIDivider>
               <ul style={{ marginBottom: 16 }}>
                 {analysis.patterns.map((pattern: string, idx: number) => (
                   <li key={idx}>{pattern}</li>
@@ -570,12 +586,12 @@ export function IncidentDetailPage() {
           {/* Recommendations */}
           {analysis.recommendations && analysis.recommendations.length > 0 && (
             <>
-              <UIDivider orientation="left">Recommendations</UIDivider>
+              <UIDivider orientation="left">{t('observability.incidentDetail.recommendations', undefined, 'Recommendations')}</UIDivider>
               <UISpace direction="vertical" style={{ width: '100%' }}>
                 {analysis.recommendations.map((rec: string, idx: number) => (
                   <UIAlert
                     key={idx}
-                    message={`Recommendation ${idx + 1}`}
+                    message={t('observability.incidentDetail.recommendationItem', { index: idx + 1 }, 'Recommendation {index}')}
                     description={rec}
                     variant="success"
                     showIcon
@@ -586,25 +602,25 @@ export function IncidentDetailPage() {
           )}
 
           {analysis.rootCauses.length === 0 && analysis.patterns.length === 0 && analysis.recommendations.length === 0 && (
-            <UIEmptyState description="No detailed analysis available" />
+            <UIEmptyState description={t('observability.incidentDetail.noDetailedAnalysis', undefined, 'No detailed analysis available')} />
           )}
         </UICard>
       )}
 
       {/* Resolve Modal */}
       <UIModal
-        title="Resolve Incident"
+        title={t('observability.incidentDetail.resolveModalTitle', undefined, 'Resolve Incident')}
         open={resolveModalVisible}
         onOk={handleResolve}
         onCancel={() => setResolveModalVisible(false)}
         confirmLoading={resolveMutation.isPending}
-        okText="Resolve"
+        okText={t('observability.incidentDetail.resolve', undefined, 'Resolve')}
       >
         <UISpace direction="vertical" style={{ width: '100%' }}>
-          <p>Are you sure you want to mark this incident as resolved?</p>
+          <p>{t('observability.incidentDetail.resolveModalConfirm', undefined, 'Are you sure you want to mark this incident as resolved?')}</p>
           <UIInputTextArea
             rows={4}
-            placeholder="Resolution notes (optional)"
+            placeholder={t('observability.incidentDetail.resolveNotesPlaceholder', undefined, 'Resolution notes (optional)')}
             value={resolutionNotes}
             onChange={(e) => setResolutionNotes(e.target.value)}
           />

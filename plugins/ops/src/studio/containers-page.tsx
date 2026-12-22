@@ -15,6 +15,7 @@ import {
   UITable,
   UIText,
   useData,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import { formatBytes, type ContainerRow } from './types';
 import { MONO_FONT, StatusDot, Surface, type StatusTone } from './ui-primitives';
@@ -41,6 +42,7 @@ function containerTone(row: ContainerRow): StatusTone {
 }
 
 export default function ContainersPage() {
+  const { t } = usePluginI18n('@kb-labs/ops');
   const { data, isLoading, error, refetch } = useData<ContainersPayload>('/v1/plugins/ops/containers', { retry: false });
   const [selected, setSelected] = useState<ContainerRow | null>(null);
   const [search, setSearch] = useState('');
@@ -90,15 +92,24 @@ export default function ContainersPage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="Containers"
+        title={t('containers.title', undefined, 'Containers')}
         description={
           data
-            ? `${summary.running} running · ${summary.unhealthy} unhealthy · ${summary.restarts} restarts · ${summary.rootless} rootless`
+            ? t(
+                'containers.summary',
+                {
+                  running: summary.running,
+                  unhealthy: summary.unhealthy,
+                  restarts: summary.restarts,
+                  rootless: summary.rootless,
+                },
+                '{running} running · {unhealthy} unhealthy · {restarts, plural, one {# restart} other {# restarts}} · {rootless} rootless',
+              )
             : undefined
         }
         actions={
           <UIButton icon={<UIIcon name="ReloadOutlined" />} onClick={() => void refetch()}>
-            Refresh
+            {t('common.refresh', undefined, 'Refresh')}
           </UIButton>
         }
       />
@@ -107,9 +118,9 @@ export default function ContainersPage() {
       ) : error || !data ? (
         <UIAlert
           variant="error"
-          message="Containers unavailable"
+          message={t('containers.unavailable', undefined, 'Containers unavailable')}
           description={error?.message}
-          action={<UIButton onClick={() => void refetch()}>Retry</UIButton>}
+          action={<UIButton onClick={() => void refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>}
         />
       ) : (
         <UIStack spacing={4} align="stretch">
@@ -126,7 +137,7 @@ export default function ContainersPage() {
               <UIInput
                 value={search}
                 allowClear
-                placeholder="Filter by name, image, or host…"
+                placeholder={t('containers.searchPlaceholder', undefined, 'Filter by name, image, or host…')}
                 prefix={<UIIcon name="SearchOutlined" style={{ color: 'var(--text-tertiary)' }} />}
                 onChange={(val) => setSearch(val)}
               />
@@ -135,23 +146,23 @@ export default function ContainersPage() {
               value={filterMode}
               onChange={(val) => setFilterMode(val as FilterMode)}
               options={[
-                { label: `All (${summary.total})`, value: 'all' },
-                { label: `Attention (${summary.unhealthy})`, value: 'attention' },
-                { label: `Rootless (${summary.rootless})`, value: 'rootless' },
+                { label: t('containers.filterAll', { count: summary.total }, 'All ({count})'), value: 'all' },
+                { label: t('containers.filterAttention', { count: summary.unhealthy }, 'Attention ({count})'), value: 'attention' },
+                { label: t('containers.filterRootless', { count: summary.rootless }, 'Rootless ({count})'), value: 'rootless' },
               ]}
             />
           </div>
 
           <Surface noPadding>
             <UITable<ContainerRow>
-              ariaLabel="Docker containers"
+              ariaLabel={t('containers.tableAriaLabel', undefined, 'Docker containers')}
               dataSource={filtered}
               rowKey={(r) => `${r.hostId}:${r.runtime}:${r.name}`}
               pagination={filtered.length > 20 ? { pageSize: 20 } : false}
               columns={[
                 {
                   key: 'name',
-                  title: 'Container',
+                  title: t('containers.colContainer', undefined, 'Container'),
                   render: (_, row) => (
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontFamily: MONO_FONT, fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
@@ -176,7 +187,7 @@ export default function ContainersPage() {
                 },
                 {
                   key: 'hostId',
-                  title: 'Host',
+                  title: t('containers.colHost', undefined, 'Host'),
                   render: (_, row) => (
                     <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
                       {row.hostLabel ?? row.hostId}
@@ -185,7 +196,7 @@ export default function ContainersPage() {
                 },
                 {
                   key: 'runtime',
-                  title: 'Runtime',
+                  title: t('containers.colRuntime', undefined, 'Runtime'),
                   width: 90,
                   dataIndex: 'runtime',
                   render: (val: unknown) => (
@@ -196,7 +207,7 @@ export default function ContainersPage() {
                 },
                 {
                   key: 'state',
-                  title: 'Status',
+                  title: t('containers.colStatus', undefined, 'Status'),
                   width: 150,
                   render: (_, row) => {
                     const tone = containerTone(row);
@@ -220,8 +231,8 @@ export default function ContainersPage() {
                 },
                 {
                   key: 'restartCount',
-                  title: 'Restarts',
-                  width: 84,
+                  title: t('containers.colRestarts', undefined, 'Restarts'),
+                  width: 100,
                   dataIndex: 'restartCount',
                   align: 'right',
                   render: (val: unknown) => {
@@ -241,7 +252,7 @@ export default function ContainersPage() {
                 },
                 {
                   key: 'cpuPct',
-                  title: 'CPU',
+                  title: t('containers.colCpu', undefined, 'CPU'),
                   width: 72,
                   align: 'right',
                   render: (_, row) => (
@@ -252,7 +263,7 @@ export default function ContainersPage() {
                 },
                 {
                   key: 'mem',
-                  title: 'Memory',
+                  title: t('containers.colMemory', undefined, 'Memory'),
                   width: 96,
                   align: 'right',
                   render: (_, row) => (
@@ -263,7 +274,7 @@ export default function ContainersPage() {
                 },
                 {
                   key: 'digest',
-                  title: 'Digest',
+                  title: t('containers.colDigest', undefined, 'Digest'),
                   width: 170,
                   render: (_, row) =>
                     row.imageDigest ? (
@@ -277,7 +288,7 @@ export default function ContainersPage() {
                         <UICopyButton
                           value={row.imageDigest}
                           size="small"
-                          aria-label={`Copy digest for ${row.name}`}
+                          aria-label={t('containers.copyDigestAria', { name: row.name }, 'Copy digest for {name}')}
                         />
                       </span>
                     ) : (
@@ -287,7 +298,7 @@ export default function ContainersPage() {
                 {
                   key: 'actions',
                   title: '',
-                  width: 84,
+                  width: 92,
                   align: 'right',
                   render: (_, row) => (
                     <UIButton
@@ -296,7 +307,7 @@ export default function ContainersPage() {
                       icon={<UIIcon name="FileTextOutlined" />}
                       onClick={() => setSelected(row)}
                     >
-                      Logs
+                      {t('containers.logsButton', undefined, 'Logs')}
                     </UIButton>
                   ),
                 },
@@ -308,7 +319,7 @@ export default function ContainersPage() {
 
       <UIDrawer
         open={Boolean(selected)}
-        title={selected ? `${selected.name} · ${selected.hostLabel ?? selected.hostId}` : 'Container logs'}
+        title={selected ? `${selected.name} · ${selected.hostLabel ?? selected.hostId}` : t('containers.logsDrawerTitle', undefined, 'Container logs')}
         width={780}
         onClose={() => setSelected(null)}
       >
@@ -318,7 +329,7 @@ export default function ContainersPage() {
               <UIInput
                 value={grep}
                 allowClear
-                placeholder="Filter log lines…"
+                placeholder={t('containers.logsFilterPlaceholder', undefined, 'Filter log lines…')}
                 prefix={<UIIcon name="SearchOutlined" style={{ color: 'var(--text-tertiary)' }} />}
                 onChange={(val) => setGrep(val)}
               />
@@ -334,20 +345,24 @@ export default function ContainersPage() {
                   { label: '300', value: '300' },
                 ]}
               />
-              <UICopyButton value={logs.data?.raw ?? ''} label="Copy" size="small" />
+              <UICopyButton value={logs.data?.raw ?? ''} label={t('common.copy', undefined, 'Copy')} size="small" />
               <UIButton
                 size="small"
                 icon={<UIIcon name="ReloadOutlined" />}
                 onClick={() => void logs.refetch()}
               >
-                Reload
+                {t('common.reload', undefined, 'Reload')}
               </UIButton>
             </UIFlex>
           </UIFlex>
           {logs.isLoading ? (
             <UISkeleton active lines={8} />
           ) : logs.error ? (
-            <UIAlert variant="error" message="Failed to load logs" description={logs.error.message} />
+            <UIAlert
+              variant="error"
+              message={t('containers.logsLoadError', undefined, 'Failed to load logs')}
+              description={logs.error.message}
+            />
           ) : (
             <pre
               style={{
@@ -366,11 +381,11 @@ export default function ContainersPage() {
                 overflow: 'auto',
               }}
             >
-              {logs.data?.raw || 'No matching log lines.'}
+              {logs.data?.raw || t('containers.logsEmpty', undefined, 'No matching log lines.')}
             </pre>
           )}
           {logs.data?.truncated && (
-            <UIText size="xs" color="secondary">Output truncated to trailing lines.</UIText>
+            <UIText size="xs" color="secondary">{t('containers.logsTruncated', undefined, 'Output truncated to trailing lines.')}</UIText>
           )}
         </UIStack>
       </UIDrawer>

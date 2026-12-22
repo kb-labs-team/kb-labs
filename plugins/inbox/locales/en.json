@@ -1,0 +1,10 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "en",
+  "manifest": {
+    "display": {
+      "name": "Inbox",
+      "description": "Manage email via IMAP/SMTP — list, search, send, move, delete from CLI and REST API"
+    }
+  }
+}

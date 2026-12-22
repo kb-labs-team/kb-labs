@@ -58,6 +58,10 @@ export const manifest = {
     tags: ['quality', 'architecture', 'coupling', 'monorepo'],
   },
 
+  i18n: {
+    locales: ['en', 'ru'],
+  },
+
   platform: {
     requires: ['storage', 'cache'],
     optional: ['analytics', 'logger'],

@@ -2,6 +2,7 @@
  * A compact, keyboard accessible workflow run row used by triage and board views.
  */
 
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UITag } from '@kb-labs/studio-ui-kit';
 import type { WorkflowRun } from '@kb-labs/workflow-contracts';
 import { formatDuration } from '../pipeline/shared';
@@ -10,28 +11,29 @@ import { usePipelineModel } from '../../hooks/use-pipeline-graph';
 import type { PhaseStatus } from '../shared/PhaseProgressBar';
 import styles from './run-card.module.css';
 
-function timeAgo(iso: string): string {
+function timeAgo(iso: string, t: (key: string, params?: Record<string, string | number>, fallback?: string) => string): string {
   const timestamp = new Date(iso).getTime();
   if (!Number.isFinite(timestamp)) return iso;
   const minutes = Math.floor((Date.now() - timestamp) / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 1) return t('workflow.runs.timeAgo.justNow', undefined, 'just now');
+  if (minutes < 60) return t('workflow.runs.timeAgo.minutesAgo', { count: minutes }, `${minutes}m ago`);
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
+  if (hours < 24) return t('workflow.runs.timeAgo.hoursAgo', { count: hours }, `${hours}h ago`);
+  const days = Math.floor(hours / 24);
+  return t('workflow.runs.timeAgo.daysAgo', { count: days }, `${days}d ago`);
 }
 
-const STATUS_TAG: Record<string, { color: string; label: string }> = {
-  failed: { color: 'error', label: 'Failed' },
-  dlq: { color: 'error', label: 'Dead letter' },
-  waiting_approval: { color: 'warning', label: 'Waiting for approval' },
-  waiting_child: { color: 'warning', label: 'Waiting for child' },
-  running: { color: 'processing', label: 'Running' },
-  queued: { color: 'default', label: 'Queued' },
-  success: { color: 'success', label: 'Success' },
-  cancelled: { color: 'default', label: 'Cancelled' },
-  skipped: { color: 'default', label: 'Skipped' },
-  interrupted: { color: 'warning', label: 'Interrupted' },
+const STATUS_TAG: Record<string, { color: string; labelKey: string; label: string }> = {
+  failed: { color: 'error', labelKey: 'workflow.status.failed', label: 'Failed' },
+  dlq: { color: 'error', labelKey: 'workflow.status.dlqSentence', label: 'Dead letter' },
+  waiting_approval: { color: 'warning', labelKey: 'workflow.status.waitingForApproval', label: 'Waiting for approval' },
+  waiting_child: { color: 'warning', labelKey: 'workflow.status.waitingChild', label: 'Waiting for child' },
+  running: { color: 'processing', labelKey: 'workflow.status.running', label: 'Running' },
+  queued: { color: 'default', labelKey: 'workflow.status.queued', label: 'Queued' },
+  success: { color: 'success', labelKey: 'workflow.status.success', label: 'Success' },
+  cancelled: { color: 'default', labelKey: 'workflow.status.cancelled', label: 'Cancelled' },
+  skipped: { color: 'default', labelKey: 'workflow.status.skipped', label: 'Skipped' },
+  interrupted: { color: 'warning', labelKey: 'workflow.status.interrupted', label: 'Interrupted' },
 };
 
 function getCurrentStepInfo(run: WorkflowRun): { name: string; summary?: string; status: string } | null {
@@ -58,6 +60,7 @@ interface RunCardProps {
 }
 
 export function RunCard({ run, onClick, variant = 'triage', showStatus = false }: RunCardProps) {
+  const { locale, t } = useLocale();
   const model = usePipelineModel(run);
   const phases: PhaseStatus[] = model.phases.map((phase) => {
     const allDone = phase.steps.every((step) => step.stepRun.status === 'success');
@@ -69,12 +72,15 @@ export function RunCard({ run, onClick, variant = 'triage', showStatus = false }
   const startedAt = run.startedAt ?? run.jobs[0]?.startedAt ?? run.queuedAt ?? null;
   const finishedAt = run.finishedAt ?? run.jobs[0]?.finishedAt ?? null;
   const duration = startedAt ? formatDuration((finishedAt ? new Date(finishedAt).getTime() : Date.now()) - new Date(startedAt).getTime()) : null;
-  const statusTag = STATUS_TAG[run.status] ?? { color: 'default', label: run.status };
+  const rawStatusTag = STATUS_TAG[run.status];
+  const statusTag = rawStatusTag
+    ? { color: rawStatusTag.color, label: t(rawStatusTag.labelKey, undefined, rawStatusTag.label) }
+    : { color: 'default', label: run.status };
   const error = run.status === 'failed' ? run.result?.error?.message : undefined;
 
   return (
     <button type="button" className={`${styles.runRow} ${variant === 'board' ? styles.boardCard : ''}`}
-      aria-label={`Open ${run.name}, ${statusTag.label}, run ${run.id}`} onClick={onClick}>
+      aria-label={t('workflow.runs.cardAria', { name: run.name, status: statusTag.label, id: run.id }, `Open ${run.name}, ${statusTag.label}, run ${run.id}`)} onClick={onClick}>
       <span className={styles.runSummary}>
         <span className={styles.runName}>{run.name}</span>
         {variant === 'triage' && <span className={styles.runId} title={run.id}>#{run.id.slice(-8)}</span>}
@@ -87,7 +93,7 @@ export function RunCard({ run, onClick, variant = 'triage', showStatus = false }
       </span>
       <span className={styles.runTiming}>
         {variant === 'board' && <span className={styles.runId} title={run.id}>#{run.id.slice(-8)}</span>}
-        {startedAt && <time dateTime={startedAt} title={new Date(startedAt).toLocaleString()}>{timeAgo(startedAt)}</time>}
+        {startedAt && <time dateTime={startedAt} title={new Date(startedAt).toLocaleString(locale)}>{timeAgo(startedAt, t)}</time>}
         {duration && <span>{duration}</span>}
       </span>
       {error && <span className={styles.runError}>{error}</span>}

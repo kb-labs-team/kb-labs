@@ -4,6 +4,7 @@
  * never disagree about what a given status looks like.
  */
 
+import { useLocale } from '@kb-labs/studio-hooks';
 import { Handle, Position, type NodeProps } from 'reactflow'
 import type { WorkflowGraphNodeData } from '../../hooks/use-workflow-graph'
 
@@ -16,6 +17,16 @@ const S_COLOR: Record<string, string> = {
   cancelled:        'var(--text-tertiary)',
   skipped:          'var(--text-tertiary)',
   waiting_approval: 'var(--info)',
+}
+
+const S_LABEL_KEY: Record<string, string> = {
+  queued:           'workflow.status.queued',
+  running:          'workflow.status.running',
+  success:          'workflow.status.done',
+  failed:           'workflow.status.failed',
+  cancelled:        'workflow.status.cancelled',
+  skipped:          'workflow.status.skipped',
+  waiting_approval: 'workflow.status.review',
 }
 
 const S_LABEL: Record<string, string> = {
@@ -39,6 +50,7 @@ function formatDuration(ms?: number): string | null {
 const NODE_WIDTH = 224
 
 export function StepNode({ data }: NodeProps<WorkflowGraphNodeData>) {
+  const { t } = useLocale()
   const { stepRun, nodeType, iterations, maxIterations, branchCount } = data
   const status = stepRun.status
   const color = S_COLOR[status] ?? 'var(--text-tertiary)'
@@ -47,12 +59,17 @@ export function StepNode({ data }: NodeProps<WorkflowGraphNodeData>) {
   const isGate = nodeType === 'gate'
   const isApproval = nodeType === 'approval'
   const hasBranches = isGate && (branchCount ?? 0) > 0
+  const statusLabel = S_LABEL_KEY[status] ? t(S_LABEL_KEY[status], undefined, S_LABEL[status] ?? status) : status
 
   return (
     <div
       title={
         hasBranches
-          ? `${branchCount} alternate route${branchCount === 1 ? '' : 's'} — hover to see them`
+          ? t(
+              'workflow.graph.alternateRoutes',
+              { count: branchCount ?? 0 },
+              `${branchCount} alternate route${branchCount === 1 ? '' : 's'} — hover to see them`,
+            )
           : (isSkipped && stepRun.skipReason ? stepRun.skipReason : undefined)
       }
       style={{
@@ -111,7 +128,7 @@ export function StepNode({ data }: NodeProps<WorkflowGraphNodeData>) {
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
         <span style={{ fontSize: 12, color, textTransform: 'capitalize' }}>
-          {S_LABEL[status] ?? status}
+          {statusLabel}
         </span>
         {formatDuration(stepRun.durationMs) && (
           <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Activity, CheckCircle, AlertTriangle, XCircle, Database, Package } from 'lucide-react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { formatRelativeTime, UIBadge, UIButton, UIDivider, UIDropdown, UISpinIndicator } from '@kb-labs/studio-ui-kit';
 
 export interface SystemHealthData {
@@ -26,25 +27,29 @@ const STATUS_CONFIG = {
   healthy: {
     color: 'var(--success)',
     icon: CheckCircle,
-    label: 'Healthy',
+    labelKey: 'shell.systemHealth.status.healthy',
+    defaultLabel: 'Healthy',
     badgeStatus: 'success' as const,
   },
   degraded: {
     color: 'var(--warning)',
     icon: AlertTriangle,
-    label: 'Degraded',
+    labelKey: 'shell.systemHealth.status.degraded',
+    defaultLabel: 'Degraded',
     badgeStatus: 'warning' as const,
   },
   down: {
     color: 'var(--error)',
     icon: XCircle,
-    label: 'Down',
+    labelKey: 'shell.systemHealth.status.down',
+    defaultLabel: 'Down',
     badgeStatus: 'error' as const,
   },
   unknown: {
     color: 'var(--text-tertiary)',
     icon: Activity,
-    label: 'Unknown',
+    labelKey: 'shell.systemHealth.status.unknown',
+    defaultLabel: 'Unknown',
     badgeStatus: 'default' as const,
   },
 } as const;
@@ -54,9 +59,11 @@ export function KBSystemHealthIndicator({
   loading = false,
   onClick,
 }: KBSystemHealthIndicatorProps) {
+  const { locale, t } = useLocale();
   const status = health?.status ?? 'unknown';
   const config = STATUS_CONFIG[status];
   const StatusIcon = config.icon;
+  const statusLabel = t(config.labelKey, undefined, config.defaultLabel);
 
   // Build dropdown content
   const dropdownContent = React.useMemo(() => {
@@ -70,7 +77,7 @@ export function KBSystemHealthIndicator({
           boxShadow: '0 2px 8px rgba(0, 0, 0, 0.15)',
         }}>
           <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-            No health data available
+            {t('shell.systemHealth.noData', undefined, 'No health data available')}
           </div>
         </div>
       );
@@ -87,11 +94,13 @@ export function KBSystemHealthIndicator({
         {/* Status */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
           <StatusIcon size={18} color={config.color} />
-          <strong style={{ fontSize: 14 }}>System Status: {config.label}</strong>
+          <strong style={{ fontSize: 14 }}>
+            {t('shell.systemHealth.title', { status: statusLabel }, 'System Status: {status}')}
+          </strong>
         </div>
         {!health.ready && health.reason && (
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 12, paddingLeft: 26 }}>
-            Reason: {health.reason}
+            {t('shell.systemHealth.reason', { reason: health.reason }, 'Reason: {reason}')}
           </div>
         )}
 
@@ -103,10 +112,12 @@ export function KBSystemHealthIndicator({
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 12 }}>
               <Package size={16} style={{ marginTop: 2, flexShrink: 0 }} />
               <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 13 }}>Plugins: {health.pluginsMounted ?? 0} mounted</div>
+                <div style={{ fontSize: 13 }}>
+                  {t('shell.systemHealth.pluginsMounted', { count: health.pluginsMounted ?? 0 }, 'Plugins: {count} mounted')}
+                </div>
                 {(health.pluginsFailed ?? 0) > 0 && (
                   <div style={{ color: 'var(--error-text)', fontSize: 12, marginTop: 2 }}>
-                    {health.pluginsFailed} failed
+                    {t('shell.systemHealth.pluginsFailed', { count: health.pluginsFailed ?? 0 }, '{count} failed')}
                   </div>
                 )}
               </div>
@@ -121,16 +132,24 @@ export function KBSystemHealthIndicator({
               <Database size={16} style={{ marginTop: 2, flexShrink: 0 }} />
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 13 }}>
-                  Registry: rev #{health.registryRev ?? 'unknown'}
+                  {t(
+                    'shell.systemHealth.registryRev',
+                    { rev: health.registryRev ?? t('common.unknown', undefined, 'unknown') },
+                    'Registry: rev #{rev}',
+                  )}
                   {(() => {
                     const badges: string[] = [];
-                    if (health.registryStale) {badges.push('stale');}
-                    if (health.registryPartial) {badges.push('partial');}
+                    if (health.registryStale) {badges.push(t('shell.systemHealth.stale', undefined, 'stale'));}
+                    if (health.registryPartial) {badges.push(t('shell.systemHealth.partial', undefined, 'partial'));}
                     return badges.length > 0 ? ` (${badges.join(', ')})` : '';
                   })()}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                  Updated {formatRelativeTime(health.registryGeneratedAt)}
+                  {t(
+                    'shell.systemHealth.updated',
+                    { time: formatRelativeTime(health.registryGeneratedAt, Date.now(), locale) },
+                    'Updated {time}',
+                  )}
                 </div>
               </div>
             </div>
@@ -144,11 +163,15 @@ export function KBSystemHealthIndicator({
               <Database size={16} style={{ marginTop: 2, flexShrink: 0 }} />
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 13 }}>
-                  Redis: {health.redisEnabled ? 'enabled' : 'disabled'}
+                  {health.redisEnabled
+                    ? t('shell.systemHealth.redisEnabled', undefined, 'Redis: enabled')
+                    : t('shell.systemHealth.redisDisabled', undefined, 'Redis: disabled')}
                 </div>
                 {health.redisEnabled && (
                   <div style={{ fontSize: 12, color: health.redisHealthy ? 'var(--success-text)' : 'var(--error-text)', marginTop: 2 }}>
-                    {health.redisHealthy ? 'healthy ✓' : 'unhealthy ✗'}
+                    {health.redisHealthy
+                      ? t('shell.systemHealth.redisHealthy', undefined, 'healthy ✓')
+                      : t('shell.systemHealth.redisUnhealthy', undefined, 'unhealthy ✗')}
                   </div>
                 )}
               </div>
@@ -157,7 +180,7 @@ export function KBSystemHealthIndicator({
         )}
       </div>
     );
-  }, [health, config, StatusIcon]);
+  }, [health, config, StatusIcon, statusLabel, locale, t]);
 
   if (loading) {
     return (
@@ -167,7 +190,7 @@ export function KBSystemHealthIndicator({
         icon={<UISpinIndicator size="small" tone="inherit" />}
         style={{ display: 'flex', alignItems: 'center', gap: 6 }}
       >
-        Loading...
+        {t('shell.systemHealth.loading', undefined, 'Loading...')}
       </UIButton>
     );
   }
@@ -187,7 +210,7 @@ export function KBSystemHealthIndicator({
       icon={<StatusIcon size={18} color={config.color} strokeWidth={2} />}
       style={{ display: 'flex', alignItems: 'center', gap: 4 }}
     >
-      System
+      {t('shell.systemHealth.buttonLabel', undefined, 'System')}
     </UIButton>
   );
 

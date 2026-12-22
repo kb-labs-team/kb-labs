@@ -1,0 +1,232 @@
+{
+  "layout": {
+    "title": "Intelligence Dashboard",
+    "description": "Real-time platform observability and performance analytics"
+  },
+  "common": {
+    "unavailable": "Unavailable",
+    "unavailableLower": "unavailable",
+    "retry": "Retry",
+    "unknown": "unknown",
+    "requests": "Requests",
+    "errors": "Errors",
+    "errorRate": "Error Rate",
+    "uptime": "Uptime",
+    "ms": "ms",
+    "notAvailable": "N/A",
+    "copy": "Copy",
+    "copied": "Copied"
+  },
+  "status": {
+    "healthy": "healthy",
+    "degraded": "degraded",
+    "unhealthy": "unhealthy",
+    "critical": "critical",
+    "unknown": "unknown"
+  },
+  "units": {
+    "uptimeDhm": "{days}d {hours}h {minutes}m",
+    "uptimeDh": "{days}d {hours}h",
+    "uptimeHm": "{hours}h {minutes}m",
+    "uptimeM": "{minutes}m",
+    "reqCount": "{count} req",
+    "avgMs": "{value} ms avg"
+  },
+  "resources": {
+    "title": "Gateway Process Resources",
+    "collectionStateTitle": "Resource collection state",
+    "warmingUp": "Warming up",
+    "collecting": "Collecting…",
+    "empty": "Gateway process resource metrics are unavailable",
+    "cpuUsage": "CPU usage",
+    "rss": "RSS",
+    "heapUsed": "Heap used",
+    "uptime": "Uptime",
+    "eventLoopLag": "Event loop lag",
+    "activeOperations": "Active operations",
+    "topOperations": "Top Operations",
+    "noSamples": "No operation samples available"
+  },
+  "timeline": {
+    "title": "Project REST Request History",
+    "loading": "Loading request metrics",
+    "errorTitle": "Failed to load metrics",
+    "errorDescription": "Project request history could not be fetched.",
+    "empty": "No data available",
+    "requestsCumulative": "Requests (cumulative {value})",
+    "errorsCumulative": "Errors (cumulative {value})",
+    "ranges": {
+      "1m": "1 min",
+      "5m": "5 min",
+      "10m": "10 min",
+      "30m": "30 min"
+    }
+  },
+  "plugins": {
+    "title": "Plugins",
+    "summary": "{total} total · {rest} REST · {studio} Studio",
+    "errorSummary": "· {count, plural, one {# error} other {# errors}}",
+    "registryUnavailable": "Plugin registry unavailable",
+    "empty": "No plugins discovered",
+    "validationNotReported": "Validation not reported",
+    "validationPassed": "Validation passed",
+    "validationFailed": "Validation failed",
+    "showLess": "Show less",
+    "showAll": "Show all ({count})",
+    "viewInMarketplace": "View in Marketplace",
+    "jobs": "Jobs"
+  },
+  "pulse": {
+    "healthy": "Platform healthy",
+    "degraded": "Platform degraded",
+    "critical": "Platform critical",
+    "uptime": "uptime",
+    "requests": "requests",
+    "runtime": "runtime",
+    "live": "LIVE"
+  },
+  "platformStatus": {
+    "title": "Platform Status",
+    "empty": "Platform health unavailable",
+    "totalPlugins": "Total Plugins",
+    "withRest": "With REST",
+    "withStudio": "With Studio",
+    "registryStale": "Registry snapshot is stale",
+    "registryPartial": "Registry snapshot is partial",
+    "registryDegradedHint": "Some plugins may not be fully loaded. Restart kb-dev to refresh.",
+    "loadErrors": "Plugin load errors",
+    "allOperational": "All systems operational"
+  },
+  "metricCard": {
+    "fromPrevious": "from previous"
+  },
+  "empty": {
+    "description": "No widgets added yet",
+    "addWidget": "Add Widget"
+  },
+  "kpis": {
+    "title": "System Status",
+    "statusLabel": "Status",
+    "healthy": "Healthy",
+    "degraded": "Degraded",
+    "unhealthy": "Unhealthy",
+    "disabled": "Disabled",
+    "pluginsMounted": "Plugins Mounted",
+    "mountedOfTotal": "{mounted} of {total}",
+    "failed": "Failed",
+    "redis": "Redis",
+    "auditStatus": "Audit Status",
+    "packagesOk": "Packages OK",
+    "warnings": "Warnings"
+  },
+  "latency": {
+    "title": "Latency Distribution (ms)",
+    "loading": "Loading latency metrics",
+    "empty": "No latency metrics available",
+    "min": "Min",
+    "avg": "Avg",
+    "max": "Max"
+  },
+  "metrics": {
+    "title": "Performance Metrics",
+    "requests": "Requests",
+    "errorRate": "Error Rate",
+    "latencyAvg": "Latency (avg)",
+    "latencyP95": "Latency (p95/p99)",
+    "uptime": "Uptime"
+  },
+  "pluginPerformance": {
+    "title": "Plugin Performance",
+    "plugin": "Plugin",
+    "requests": "Requests",
+    "avgMs": "Avg (ms)",
+    "maxMs": "Max (ms)"
+  },
+  "topOperations": {
+    "title": "Top Operations",
+    "empty": "No operation data available"
+  },
+  "aiWidget": {
+    "title": "AI Insights",
+    "beta": "Beta",
+    "emptyTitle": "Ask me anything about your system",
+    "emptyDescription": "I can analyze costs, performance, health metrics, and suggest optimizations.",
+    "analyzing": "Analyzing...",
+    "placeholder": "Ask about costs, performance, health...",
+    "suggestions": {
+      "cost": "Why is LLM cost higher than usual?",
+      "latency": "What's causing latency spikes?",
+      "health": "Is the system healthy?",
+      "optimize": "How can I reduce API costs?",
+      "endpoints": "Which endpoints are slowest?",
+      "anomalies": "Are there any anomalies?"
+    },
+    "contextLabels": {
+      "llmUsage": "LLM Usage",
+      "costAttribution": "Cost Attribution",
+      "prometheusMetrics": "Prometheus Metrics",
+      "performanceData": "Performance Data",
+      "systemHealth": "System Health",
+      "errorRates": "Error Rates",
+      "usagePatterns": "Usage Patterns",
+      "costAnalysis": "Cost Analysis",
+      "generalMetrics": "General Metrics"
+    },
+    "mock": {
+      "cost": "Based on your current metrics, total costs are **${totalCost}** today.\n\n**Key findings:**\n- Your most expensive model is **{topModel}** accounting for ~65% of costs\n- Cost per 1K requests: ${costPerThousand}\n\n**Recommendations:**\n1. Consider using a smaller model for simple queries\n2. Implement response caching for repeated questions\n3. Batch similar requests to reduce API overhead",
+      "latency": "Current average latency is **{avgLatency}ms**.\n\n**Analysis:**\n- P95 latency is approximately {p95Latency}ms\n- {thresholdNote}\n\n**Potential causes:**\n1. LLM API response times (external dependency)\n2. Database query complexity\n3. Network latency to vector store\n\n**Suggestions:**\n- Enable response streaming for large outputs\n- Implement request timeouts at 5s\n- Consider caching frequent queries",
+      "latencyHigh": "⚠️ Latency is above recommended threshold (200ms)",
+      "latencyOk": "✅ Latency is within acceptable range",
+      "health": "System status: **{status}**\n\n**Current metrics:**\n- Error rate: {errorRate}% {errorIndicator}\n- Total requests: {totalRequests}\n- Uptime: {uptime}%\n\n**Health breakdown:**\n- API Gateway: ✅ Healthy\n- LLM Adapter: {llmStatus}\n- Cache Layer: ✅ Healthy\n- Vector Store: ✅ Healthy",
+      "llmHealthy": "✅ Healthy",
+      "llmSlow": "⚠️ Slow",
+      "optimize": "Here are optimization recommendations based on your usage:\n\n**Cost Optimization:**\n1. Switch to gpt-3.5-turbo for classification tasks (-40% cost)\n2. Implement semantic caching for similar queries (-25% requests)\n3. Use shorter system prompts (-15% tokens)\n\n**Performance Optimization:**\n1. Enable connection pooling for DB queries\n2. Implement request batching for embeddings\n3. Add Redis caching for hot paths\n\n**Estimated savings:** ${savings}/day with these changes",
+      "default": "Based on your dashboard data:\n\n- **Total Requests:** {totalRequests}\n- **Error Rate:** {errorRate}%\n- **Avg Latency:** {avgLatency}ms\n- **Total Cost:** ${totalCost}\n\nIs there something specific you'd like me to analyze? Try asking about:\n- Cost breakdown and optimization\n- Performance and latency issues\n- System health status\n- Specific endpoint analysis"
+    }
+  },
+  "aiPage": {
+    "title": "AI Assistant",
+    "clearConversation": "Clear conversation",
+    "configureContext": "Configure context",
+    "emptyDescription": "Ask me anything about your system's performance, errors, or health. I'll analyze real-time metrics and provide actionable insights.",
+    "suggestedQuestions": "Suggested questions:",
+    "analyzing": "Analyzing...",
+    "errorMessage": "Sorry, I encountered an error analyzing your request. Please try again.",
+    "copiedToClipboard": "Copied to clipboard",
+    "placeholder": "Ask about your system...",
+    "send": "Send",
+    "inputHint": "Press Enter to send, Shift+Enter for new line",
+    "contextTitle": "Context",
+    "systemSummary": "System Summary",
+    "p99Latency": "P99 Latency",
+    "incidents": "Incidents",
+    "recentIncidents": "Recent Incidents",
+    "contextSettings": "Context Settings",
+    "includeMetrics": "Include current metrics",
+    "includeIncidents": "Include incidents",
+    "includeHistory": "Include historical trends",
+    "timeRange": "Time Range",
+    "focusPlugins": "Focus on plugins",
+    "allPlugins": "All plugins",
+    "quickQuestions": "Quick Questions",
+    "contextChips": {
+      "metrics": "metrics",
+      "incidents": "incidents",
+      "history": "history"
+    },
+    "timeRanges": {
+      "1h": "Last 1 hour",
+      "6h": "Last 6 hours",
+      "24h": "Last 24 hours",
+      "7d": "Last 7 days"
+    },
+    "suggestions": {
+      "latency": "Why is latency higher than usual?",
+      "optimize": "Which plugin should I optimize first?",
+      "anomalies": "Are there any anomalies in the last 24 hours?",
+      "errors": "What caused the recent error spike?",
+      "health": "How is the system health compared to yesterday?",
+      "resources": "What are the most resource-intensive operations?"
+    }
+  }
+}

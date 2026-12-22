@@ -79,7 +79,7 @@ function schemaExample(input: unknown): unknown {
 
 function pathForRoute(url: string, paramsSchema: unknown): string {
   const params = (paramsSchema as { properties?: Record<string, unknown> } | undefined)?.properties ?? {};
-  return url.replace(/:([^/]+)/g, (_match, name: string) => encodeURIComponent(String(schemaExample(params[name])))).replace(/\*/g, 'fixture');
+  return url.replace(/:([A-Za-z0-9_]+)/g, (_match, name: string) => encodeURIComponent(name === 'locale' ? 'en' : String(schemaExample(params[name])))).replace(/\*/g, 'fixture');
 }
 
 type FixtureMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';

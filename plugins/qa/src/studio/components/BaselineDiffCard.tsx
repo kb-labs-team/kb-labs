@@ -13,6 +13,7 @@ import {
   UISkeleton,
   useData,
   useTheme,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type { QABaselineDiffResponse, BaselineCheckDiff, CheckIssueDiff } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
@@ -23,6 +24,7 @@ function isError(data: QABaselineDiffResponse): data is { error: 'no-baseline' |
 
 function IssueList({ issues, color }: { issues: CheckIssueDiff[]; color: 'error' | 'success' | 'warning' }) {
   const { antdToken: token } = useTheme();
+  const { t } = usePluginI18n('@kb-labs/qa');
   const shown = issues.slice(0, 5);
   return (
     <div>
@@ -37,7 +39,7 @@ function IssueList({ issues, color }: { issues: CheckIssueDiff[]; color: 'error'
       ))}
       {issues.length > 5 && (
         <UITypographyText type="secondary" style={{ fontSize: token.fontSizeSM }}>
-          +{issues.length - 5} more
+          {t('common.moreCount', { count: issues.length - 5 }, `+${issues.length - 5} more`)}
         </UITypographyText>
       )}
     </div>
@@ -46,6 +48,7 @@ function IssueList({ issues, color }: { issues: CheckIssueDiff[]; color: 'error'
 
 function DiffContent({ diff }: { diff: BaselineCheckDiff }) {
   const { antdToken: token } = useTheme();
+  const { t } = usePluginI18n('@kb-labs/qa');
   const hasNewIssues = diff.newIssueCount > 0;
   const hasFixed = diff.fixedIssueCount > 0;
 
@@ -59,11 +62,12 @@ function DiffContent({ diff }: { diff: BaselineCheckDiff }) {
     <UICard
       title={
         <UISpace>
-          <span>Baseline Diff</span>
-          {hasNewIssues && <UITag variant="error">+{diff.newIssueCount} new issues</UITag>}
-          {hasFixed && <UITag variant="success">{diff.fixedIssueCount} fixed</UITag>}
+          <span>{t('baselineDiff.title', undefined, 'Baseline Diff')}</span>
+          {hasNewIssues && <UITag variant="error">{t('common.newIssuesCount', { count: diff.newIssueCount }, `+${diff.newIssueCount} new issues`)}</UITag>}
+          {hasFixed && <UITag variant="success">{t('common.fixedCount', { count: diff.fixedIssueCount }, `${diff.fixedIssueCount} fixed`)}</UITag>}
           <span style={{ color: scoreDeltaColor, fontWeight: 600, fontSize: 13 }}>
-            {diff.scoreDelta > 0 ? '▲' : diff.scoreDelta < 0 ? '▼' : '–'} {Math.abs(diff.scoreDelta)} score
+            {diff.scoreDelta > 0 ? '▲' : diff.scoreDelta < 0 ? '▼' : '–'}{' '}
+            {t('baselineDiff.score', { value: Math.abs(diff.scoreDelta) }, `${Math.abs(diff.scoreDelta)} score`)}
             {diff.gradeDelta ? ` (${diff.gradeDelta})` : ''}
           </span>
         </UISpace>
@@ -73,7 +77,9 @@ function DiffContent({ diff }: { diff: BaselineCheckDiff }) {
         {/* New issues */}
         {diff.newIssues.length > 0 && (
           <div style={{ flex: '1 1 260px' }}>
-            <UITypographyText type="danger" strong>New Issues ({diff.newIssues.length})</UITypographyText>
+            <UITypographyText type="danger" strong>
+              {t('common.newIssuesTitle', { count: diff.newIssues.length }, `New Issues (${diff.newIssues.length})`)}
+            </UITypographyText>
             <div style={{ marginTop: token.marginXS }}>
               <IssueList issues={diff.newIssues} color="error" />
             </div>
@@ -83,7 +89,9 @@ function DiffContent({ diff }: { diff: BaselineCheckDiff }) {
         {/* Fixed issues */}
         {diff.fixedIssues.length > 0 && (
           <div style={{ flex: '1 1 260px' }}>
-            <UITypographyText type="success" strong>Fixed Issues ({diff.fixedIssues.length})</UITypographyText>
+            <UITypographyText type="success" strong>
+              {t('common.fixedIssuesTitle', { count: diff.fixedIssues.length }, `Fixed Issues (${diff.fixedIssues.length})`)}
+            </UITypographyText>
             <div style={{ marginTop: token.marginXS }}>
               <IssueList issues={diff.fixedIssues} color="success" />
             </div>
@@ -95,6 +103,7 @@ function DiffContent({ diff }: { diff: BaselineCheckDiff }) {
 }
 
 export function BaselineDiffCard() {
+  const { t } = usePluginI18n('@kb-labs/qa');
   const { data: diffData, isLoading } = useData<QABaselineDiffResponse>(`${QA_BASE_PATH}${QA_ROUTES.BASELINE_DIFF}`);
 
   if (isLoading) { return <UISkeleton active lines={4} />; }
@@ -107,8 +116,8 @@ export function BaselineDiffCard() {
         <UIAlert
           variant="warning"
           showIcon
-          message="No baseline set"
-          description="Run QA checks and save a baseline to enable diff tracking."
+          message={t('baselineDiff.noBaseline', undefined, 'No baseline set')}
+          description={t('baselineDiff.noBaselineDesc', undefined, 'Run QA checks and save a baseline to enable diff tracking.')}
         />
       );
     }
@@ -117,8 +126,8 @@ export function BaselineDiffCard() {
         <UIAlert
           variant="info"
           showIcon
-          message="No check snapshot"
-          description="Run 'kb qa check run --save' to generate a check snapshot."
+          message={t('baselineDiff.noCheck', undefined, 'No check snapshot')}
+          description={t('baselineDiff.noCheckDesc', undefined, "Run 'kb qa check run --save' to generate a check snapshot.")}
         />
       );
     }
@@ -126,8 +135,8 @@ export function BaselineDiffCard() {
       <UIAlert
         variant="info"
         showIcon
-        message="No stats snapshot"
-        description="Run 'kb qa stats show --save' to generate a stats snapshot."
+        message={t('baselineDiff.noStats', undefined, 'No stats snapshot')}
+        description={t('baselineDiff.noStatsDesc', undefined, "Run 'kb qa stats show --save' to generate a stats snapshot.")}
       />
     );
   }
@@ -135,13 +144,18 @@ export function BaselineDiffCard() {
   const hasChanges = diffData.newIssueCount > 0 || diffData.fixedIssueCount > 0;
 
   if (!hasChanges) {
+    const delta = `${diffData.scoreDelta >= 0 ? '+' : ''}${diffData.scoreDelta}`;
     return (
       <UIAlert
         variant="success"
         showIcon
         icon={<UIIcon name="CheckCircleOutlined" />}
-        message="No changes since baseline"
-        description={`Score delta: ${diffData.scoreDelta >= 0 ? '+' : ''}${diffData.scoreDelta}${diffData.gradeDelta ? ` (grade: ${diffData.gradeDelta})` : ''}`}
+        message={t('baselineDiff.noChanges', undefined, 'No changes since baseline')}
+        description={
+          diffData.gradeDelta
+            ? t('baselineDiff.scoreDeltaWithGrade', { delta, grade: diffData.gradeDelta }, `Score delta: ${delta} (grade: ${diffData.gradeDelta})`)
+            : t('baselineDiff.scoreDelta', { delta }, `Score delta: ${delta}`)
+        }
       />
     );
   }

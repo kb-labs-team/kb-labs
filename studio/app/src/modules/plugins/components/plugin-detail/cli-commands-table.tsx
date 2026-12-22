@@ -1,15 +1,17 @@
 import { UITable, UISpace, UICard, UIText, UITag, UITitle, useUITheme, type UITableColumn } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 
 interface CLICommandsTableProps {
   commands: any[];
 }
 
 export function CLICommandsTable({ commands }: CLICommandsTableProps) {
+  const { t } = useLocale();
   const { token } = useUITheme();
 
   const columns: UITableColumn<any>[] = [
     {
-      title: 'Command',
+      title: t('plugins.capabilities.command', undefined, 'Command'),
       dataIndex: 'path',
       key: 'path',
       width: '26%',
@@ -20,20 +22,20 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
       ),
     },
     {
-      title: 'Description',
+      title: t('plugins.common.description', undefined, 'Description'),
       dataIndex: 'describe',
       key: 'describe',
       width: '32%',
       render: (desc) => (typeof desc === 'string' ? desc : desc ? JSON.stringify(desc) : '--'),
     },
     {
-      title: 'Flags',
+      title: t('plugins.common.flags', undefined, 'Flags'),
       dataIndex: 'flags',
       key: 'flags',
       width: '24%',
       render: (flags) => {
         if (!flags?.length) {
-          return <UIText color="secondary">None</UIText>;
+          return <UIText color="secondary">{t('plugins.common.none', undefined, 'None')}</UIText>;
         }
         const visible = flags.slice(0, 4);
         const remaining = flags.length - visible.length;
@@ -53,7 +55,7 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
       },
     },
     {
-      title: 'Handler',
+      title: t('plugins.common.handler', undefined, 'Handler'),
       dataIndex: 'handler',
       key: 'handler',
       width: '18%',
@@ -108,7 +110,7 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
           expandedRowRender: (record) =>
             record.flags && record.flags.length > 0 ? (
               <div style={{ margin: 0, paddingLeft: 48 }}>
-                <UITitle level={5}>Flags</UITitle>
+                <UITitle level={5}>{t('plugins.common.flags', undefined, 'Flags')}</UITitle>
                 {record.flags.map((flag: any) => (
                   <div key={flag.name} style={{ marginBottom: 8 }}>
                     <UISpace wrap size={6}>
@@ -116,16 +118,16 @@ export function CLICommandsTable({ commands }: CLICommandsTableProps) {
                         --{flag.name}
                       </UIText>
                       {flag.alias && <UIText color="secondary">(-{flag.alias})</UIText>}
-                      {flag.required && <UITag variant="error">Required</UITag>}
+                      {flag.required && <UITag variant="error">{t('plugins.common.required', undefined, 'Required')}</UITag>}
                       <UITag>{flag.type}</UITag>
                       {flag.default !== undefined && (
                         <UITag>
-                          Default: {typeof flag.default === 'object' ? JSON.stringify(flag.default) : String(flag.default)}
+                          {t('plugins.capabilities.defaultValue', { value: typeof flag.default === 'object' ? JSON.stringify(flag.default) : String(flag.default) }, 'Default: {value}')}
                         </UITag>
                       )}
                       {flag.choices && flag.choices.length > 0 && (
                         <UITag>
-                          Choices: {flag.choices.join(', ')}
+                          {t('plugins.capabilities.choices', { values: flag.choices.join(', ') }, 'Choices: {values}')}
                         </UITag>
                       )}
                     </UISpace>

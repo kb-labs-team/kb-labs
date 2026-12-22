@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UIAlert,
   UIButton,
@@ -28,6 +29,7 @@ interface TokenList {
 }
 
 export function ApiTokensPage() {
+  const { t } = useLocale();
   const [tokens, setTokens] = React.useState<ApiToken[]>([]);
   const [name, setName] = React.useState('');
   const [expiresInDays, setExpiresInDays] = React.useState('');
@@ -40,15 +42,15 @@ export function ApiTokensPage() {
     try {
       setTokens((await authClient.fetch<TokenList>('/auth/tokens')).tokens);
     } catch {
-      setError('Could not load API tokens. Refresh the page and try again.');
+      setError(t('auth.tokens.loadError', undefined, 'Could not load API tokens. Refresh the page and try again.'));
     }
-  }, []);
+  }, [t]);
 
   React.useEffect(() => { void load(); }, [load]);
 
   const create = async () => {
     if (!name.trim()) {
-      setError('Enter a name for the API token.');
+      setError(t('auth.tokens.nameRequired', undefined, 'Enter a name for the API token.'));
       return;
     }
     try {
@@ -64,7 +66,7 @@ export function ApiTokensPage() {
       setError(null);
       await load();
     } catch {
-      setError('Could not create the API token. Check your connection and try again.');
+      setError(t('auth.tokens.createError', undefined, 'Could not create the API token. Check your connection and try again.'));
     }
   };
 
@@ -78,7 +80,9 @@ export function ApiTokensPage() {
       setRevokeTarget(null);
       await load();
     } catch {
-      setError(`Could not revoke ${revokeTarget.name}. Refresh the list and try again.`);
+      setError(
+        t('auth.tokens.revokeError', { name: revokeTarget.name }, 'Could not revoke {name}. Refresh the list and try again.'),
+      );
     } finally {
       setRevoking(false);
     }
@@ -87,8 +91,12 @@ export function ApiTokensPage() {
   return (
     <UIPage width="narrow">
       <UIPageHeader
-        title="API tokens"
-        description="Create personal tokens for agents and CI. They use your current account permissions. Expiry is optional."
+        title={t('auth.tokens.title', undefined, 'API tokens')}
+        description={t(
+          'auth.tokens.description',
+          undefined,
+          'Create personal tokens for agents and CI. They use your current account permissions. Expiry is optional.',
+        )}
       />
 
       {error && (
@@ -98,9 +106,9 @@ export function ApiTokensPage() {
       )}
 
       {newToken && (
-        <section aria-label="New API token" className={styles.tokenReveal}>
+        <section aria-label={t('auth.tokens.newTokenAriaLabel', undefined, 'New API token')} className={styles.tokenReveal}>
           <p className={styles.tokenRevealText}>
-            Copy this token now. It will not be shown again.
+            {t('auth.tokens.copyNow', undefined, 'Copy this token now. It will not be shown again.')}
           </p>
           <div className={styles.tokenCodeRow}>
             <code className={styles.tokenCode}>{newToken}</code>
@@ -108,48 +116,48 @@ export function ApiTokensPage() {
               size="small"
               onClick={() => void navigator.clipboard.writeText(newToken)}
             >
-              Copy
+              {t('auth.tokens.copy', undefined, 'Copy')}
             </UIButton>
           </div>
         </section>
       )}
 
       <div className={styles.tokenForm}>
-        <UIField label="Token name" htmlFor="api-token-name">
+        <UIField label={t('auth.tokens.nameLabel', undefined, 'Token name')} htmlFor="api-token-name">
           <UIInput
             id="api-token-name"
             value={name}
             onChange={setName}
             maxLength={80}
-            placeholder="e.g. nightly CI"
+            placeholder={t('auth.tokens.namePlaceholder', undefined, 'e.g. nightly CI')}
           />
         </UIField>
 
-        <UIField label="Expiry" htmlFor="api-token-expiry">
+        <UIField label={t('auth.tokens.expiryLabel', undefined, 'Expiry')} htmlFor="api-token-expiry">
           <UISelect
             id="api-token-expiry"
             style={{ width: '100%', minWidth: 140 }}
             value={expiresInDays}
             onChange={(value) => setExpiresInDays(String(value ?? ''))}
             options={[
-              { value: '', label: 'Never' },
-              { value: '30', label: '30 days' },
-              { value: '90', label: '90 days' },
-              { value: '365', label: '365 days' },
+              { value: '', label: t('auth.tokens.expiryNever', undefined, 'Never') },
+              { value: '30', label: t('auth.tokens.expiry30', undefined, '30 days') },
+              { value: '90', label: t('auth.tokens.expiry90', undefined, '90 days') },
+              { value: '365', label: t('auth.tokens.expiry365', undefined, '365 days') },
             ]}
           />
         </UIField>
 
         <UIButton variant="primary" onClick={() => void create()}>
-          Create token
+          {t('auth.tokens.create', undefined, 'Create token')}
         </UIButton>
       </div>
 
-      <h2 className={styles.sectionHeading}>Your tokens</h2>
+      <h2 className={styles.sectionHeading}>{t('auth.tokens.sectionHeading', undefined, 'Your tokens')}</h2>
       {tokens.length === 0 ? (
         <UIEmptyState
-          title="No API tokens"
-          description="Create a token above to authenticate agents or CI jobs."
+          title={t('auth.tokens.emptyTitle', undefined, 'No API tokens')}
+          description={t('auth.tokens.emptyDescription', undefined, 'Create a token above to authenticate agents or CI jobs.')}
         />
       ) : (
         <ul className={styles.tokenList}>
@@ -158,16 +166,16 @@ export function ApiTokensPage() {
               <span>
                 {token.name} ·{' '}
                 {token.expiresAt ? (
-                  <>expires <UITimestamp value={token.expiresAt} mode="compact" /></>
+                  <>{t('auth.tokens.expires', undefined, 'expires')} <UITimestamp value={token.expiresAt} mode="compact" /></>
                 ) : (
-                  'no expiry'
+                  t('auth.tokens.noExpiry', undefined, 'no expiry')
                 )}
               </span>
               {token.revokedAt ? (
-                <UIStatusMark tone="error" label="Revoked" />
+                <UIStatusMark tone="error" label={t('auth.tokens.revoked', undefined, 'Revoked')} />
               ) : (
                 <UIButton size="small" danger onClick={() => setRevokeTarget(token)}>
-                  Revoke
+                  {t('auth.tokens.revoke', undefined, 'Revoke')}
                 </UIButton>
               )}
             </li>
@@ -177,9 +185,11 @@ export function ApiTokensPage() {
 
       <UIConfirmModal
         open={revokeTarget !== null}
-        title={revokeTarget ? `Revoke "${revokeTarget.name}"?` : 'Revoke token?'}
-        description="Agents or CI jobs using this token will immediately lose access."
-        confirmLabel="Revoke"
+        title={revokeTarget
+          ? t('auth.tokens.confirmRevokeTitle', { name: revokeTarget.name }, 'Revoke "{name}"?')
+          : t('auth.tokens.confirmRevokeFallbackTitle', undefined, 'Revoke token?')}
+        description={t('auth.tokens.confirmRevokeDescription', undefined, 'Agents or CI jobs using this token will immediately lose access.')}
+        confirmLabel={t('auth.tokens.revoke', undefined, 'Revoke')}
         danger
         loading={revoking}
         onCancel={() => setRevokeTarget(null)}

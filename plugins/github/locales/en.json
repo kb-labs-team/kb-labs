@@ -1,0 +1,10 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "en",
+  "manifest": {
+    "display": {
+      "name": "GitHub",
+      "description": "GitHub integration for issues, PRs, and branches"
+    }
+  }
+}

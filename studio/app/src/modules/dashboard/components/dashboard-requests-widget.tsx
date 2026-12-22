@@ -1,8 +1,10 @@
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UICard, UIIcon, UILineChart } from '@kb-labs/studio-ui-kit';
 import { useHealthStatus } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 
 export function DashboardRequestsWidget() {
+  const { t } = useLocale();
   const sources = useDataSources();
   const { data: health, isLoading: loading } = useHealthStatus(sources.system);
 
@@ -41,7 +43,7 @@ export function DashboardRequestsWidget() {
       title={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <UIIcon name="grip-vertical" size="sm" color="tertiary" className="drag-handle" style={{ cursor: 'grab' }} />
-          <span>Top Operations</span>
+          <span>{t('dashboard.topOperations.title', undefined, 'Top Operations')}</span>
         </div>
       }
       style={{ height: '100%' }}
@@ -51,7 +53,7 @@ export function DashboardRequestsWidget() {
         <UILineChart {...config} />
       ) : (
         <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-tertiary)' }}>
-          No operation data available
+          {t('dashboard.topOperations.empty', undefined, 'No operation data available')}
         </div>
       )}
     </UICard>

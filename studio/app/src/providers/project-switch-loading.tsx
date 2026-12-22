@@ -1,10 +1,12 @@
 import * as React from 'react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UISpinIndicator } from '@kb-labs/studio-ui-kit';
 import { useIsFetching, useQueryClient, type Query } from '@tanstack/react-query';
 import { useProjectContext } from './project-context-provider';
 
 /** Hides the previous page while queries for the newly selected project settle. */
 export function ProjectSwitchLoading({ children }: { children: React.ReactNode }) {
+  const { t } = useLocale();
   const {
     projectId,
     isSwitchingProject,
@@ -19,6 +21,7 @@ export function ProjectSwitchLoading({ children }: { children: React.ReactNode }
   }, [projectId]);
   const fetching = useIsFetching({ predicate: isProjectQuery });
   const loading = isSwitchingProject;
+  const loadingLabel = t('shell.projectSwitchLoading', undefined, 'Loading project data');
 
   React.useEffect(() => {
     // Children remain mounted while hidden so their query observers can subscribe.
@@ -31,10 +34,10 @@ export function ProjectSwitchLoading({ children }: { children: React.ReactNode }
   return (
     <div style={{ position: 'relative', flex: '1 1 auto', minHeight: '100%', display: 'flex', flexDirection: 'column' }} aria-busy={loading}>
       {loading && (
-        <div role="status" aria-label="Loading project data" style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 72, background: 'var(--bg-primary)' }}>
+        <div role="status" aria-label={loadingLabel} style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 72, background: 'var(--bg-primary)' }}>
           <div style={{ display: 'grid', justifyItems: 'center', gap: 8 }}>
             <UISpinIndicator size="large" />
-            <span>Loading project data</span>
+            <span>{loadingLabel}</span>
           </div>
         </div>
       )}

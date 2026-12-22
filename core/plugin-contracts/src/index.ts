@@ -326,6 +326,11 @@ export {
 export {
   STUDIO_NAVIGATION_SECTIONS,
   normalizeStudioNavigationSection,
+  SUPPORTED_STUDIO_LOCALES,
+  isValidBcp47LocaleTag,
+  normalizeStudioLocale,
+  sanitizePluginI18nDictionary,
+  mergePluginI18nDictionaries,
 } from "./studio.js";
 export type {
   StudioConfig,
@@ -340,6 +345,15 @@ export type {
   StudioAttentionModule,
   StudioPluginEntryV2,
   StudioRegistryV2,
+  SupportedStudioLocale,
+  LocalePreference,
+  PluginI18nManifest,
+  PluginI18nManifestOverlay,
+  PluginI18nErrorEntry,
+  PluginI18nDictionaryV1,
+  StudioPluginI18nV2,
+  StudioManifestI18nBundleV1,
+  LocalizedText,
 } from "./studio.js";
 
 // CLI Command Archetypes (opt-in interfaces for plugin authors)

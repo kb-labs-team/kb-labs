@@ -1,0 +1,1230 @@
+{
+  "KB_DEPLOYMENT_TOPOLOGY_REQUIRED": {
+    "message": "В конфигурации отсутствует топология развёртывания platform.deployment.topology.",
+    "hint": "Укажите platform.deployment.topology в конфигурации: kb-create записывает local, релизные образы используют cloud, а Helm задаёт k8s."
+  },
+  "KB_DEPLOYMENT_AUTH_REQUIRED": {
+    "message": "Для развёртываний cloud и Kubernetes требуется аутентификация Gateway.",
+    "hint": "Установите gateway.access.mode в значение secured и удалите gateway.auth.enabled=false из конфигурации развёртывания."
+  },
+  "KB_ADAPTER_CREDENTIALS_MISSING": {
+    "message": "Адаптер {service} подключён, но отсутствует обязательный секрет или ключ {credential}.",
+    "hint": "Задайте {credential} или настройте его на уровне платформы в {path} командой `{command}`. Запрос не отправлялся."
+  },
+  "KB_ADAPTER_MANIFEST_LOAD": {
+    "message": "Не удалось загрузить манифест пакета адаптера.",
+    "hint": "Исправьте манифест адаптера, пересоберите пакет и выполните `kb marketplace plugins doctor --scope platform` для проверки."
+  },
+  "KB_ADAPTER_NOT_CONFIGURED": {
+    "message": "Сервис {service} не настроен.",
+    "hint": "Выполните `{command}`, чтобы привязать установленный адаптер к этой возможности."
+  },
+  "KB_ADAPTER_NOT_INSTALLED": {
+    "message": "Пакет адаптера {package} не установлен на этой платформе.",
+    "hint": "Выполните `kb marketplace install {package} --scope platform`."
+  },
+  "KB_ADAPTER_OPERATION_FAILED": {
+    "message": "Ошибка адаптера {slot} при выполнении операции {operation}.",
+    "hint": "Выполните `kb logs query`, чтобы изучить ошибку адаптера, устраните причину и повторите операцию."
+  },
+  "KB_ADAPTER_PROJECT_SCOPE": {
+    "message": "Конфигурация адаптеров на уровне проекта по пути {path} не поддерживается.",
+    "hint": "Перенесите `platform.adapters` и `platform.adapterOptions` в конфигурацию платформы и повторите попытку."
+  },
+  "KB_ADAPTER_SLOT_MISMATCH": {
+    "message": "Пакет адаптера {package} не объявляет платформенный слот {slot}.",
+    "hint": "Установите провайдер, объявляющий {slot}, командой `kb marketplace install <pkg> --scope platform`, затем повторите попытку."
+  },
+  "KB_AGENT_NOT_FOUND": {
+    "message": "Агент с ID {agentId} не зарегистрирован в плагине Agents.",
+    "hint": "Укажите ID агента, зарегистрированного в плагине Agents, и повторите запрос."
+  },
+  "KB_ANALYTICS_STATS_UNSUPPORTED": {
+    "message": "Адаптер аналитики не поддерживает чтение агрегированной статистики.",
+    "hint": "Настройте `platform.adapters.analytics` в `kb.config.json`, указав адаптер с реализацией `getStats()`."
+  },
+  "KB_ANALYTICS_PERSISTENCE_VOLATILE": {
+    "message": "История аналитики хранится в памяти и сбрасывается при перезапуске хоста.",
+    "hint": "Выполните `kb marketplace install @kb-labs/adapters-analytics-sqlite --scope platform`, затем `kb adapter bind analytics @kb-labs/adapters-analytics-sqlite`, чтобы сохранять историю между перезапусками."
+  },
+  "KB_STATE_BROKER_PERSISTENCE_CORRUPT": {
+    "message": "Журнал StateBroker повреждён: проверенный префикс восстановлен, последующие записи не загружены.",
+    "hint": "Выполните `kb logs search KB_STATE_BROKER_PERSISTENCE_CORRUPT`, чтобы просмотреть диагностику восстановления StateDaemon."
+  },
+  "KB_AUTH_CLOCK_SKEW": {
+    "message": "Время токена не совпадает с системными часами.",
+    "hint": "Проверьте системное время и часовой пояс."
+  },
+  "KB_AUTH_FORBIDDEN": {
+    "message": "Недостаточно прав: {permission}",
+    "hint": "Запросите у администратора права, необходимые для выполнения этой операции."
+  },
+  "KB_AUTH_GATEWAY_UNREACHABLE": {
+    "message": "Gateway недоступен.",
+    "hint": "Убедитесь, что хост запущен (см. KB_HOST_UNREACHABLE)."
+  },
+  "KB_AUTH_INVALID_CREDENTIALS": {
+    "message": "Неверные учётные данные.",
+    "hint": "Повторите попытку или сбросьте учётные данные."
+  },
+  "KB_AUTH_INVALID_CURRENT_PASSWORD": {
+    "message": "Неверный текущий пароль.",
+    "hint": "Проверьте текущий пароль и повторите смену пароля."
+  },
+  "KB_AUTH_INVALID_INVITE": {
+    "message": "Приглашение недействительно, истекло или уже использовано.",
+    "hint": "Попросите администратора отправить новое приглашение."
+  },
+  "KB_AUTH_INVALID_PASSWORD_RESET": {
+    "message": "Ссылка для сброса пароля недействительна, истекла или уже использована.",
+    "hint": "Попросите администратора выпустить новую ссылку для сброса пароля."
+  },
+  "KB_AUTH_LAST_ADMIN": {
+    "message": "Нельзя понизить роль или отключить последнего активного администратора.",
+    "hint": "Добавьте другого активного администратора тенанта перед изменением этой учётной записи."
+  },
+  "KB_AUTH_LOCKED_OUT": {
+    "message": "Нет доступной учётной записи администратора.",
+    "hint": "Выполните \"kb-create doctor --recover\"."
+  },
+  "KB_AUTH_MODE_MISMATCH": {
+    "message": "Клиент ожидает режим аутентификации {expected}, но хост работает в режиме {actual}.",
+    "hint": "Согласуйте режим аутентификации клиента с режимом установленного хоста."
+  },
+  "KB_AUTH_REQUIRED": {
+    "message": "Требуется авторизация.",
+    "hint": "Выполните \"kb auth login --gateway-url {gatewayUrl} --email <email>\" и введите пароль по запросу или передайте его через --password-stdin."
+  },
+  "KB_AUTH_TOKEN_REISSUE_REQUIRED": {
+    "message": "Этот токен доступа больше не соответствует контракту токенов Gateway.",
+    "hint": "Для машинного клиента обменяйте clientId и clientSecret через POST /auth/token или обновите refreshToken через POST /auth/refresh. Для пользовательского клиента обновите сессию через POST /auth/refresh/cli или войдите снова командой \"kb auth login --gateway-url {gatewayUrl} --email <email>\"."
+  },
+  "KB_AUTH_MCP_CREDENTIAL_REQUIRED": {
+    "message": "Эти учётные данные не подходят для аутентификации в защищённом MCP.",
+    "hint": "Используйте пользовательский токен доступа из \"kb auth login --gateway-url {gatewayUrl} --email <email>\", API-токен из \"kb auth tokens\" или машинный токен из POST /auth/token. Непрозрачный ключ из POST /hosts/register предназначен только для подключения хостов."
+  },
+  "KB_AUTH_SESSION_REVOKED": {
+    "message": "Сохранённая сессия Gateway была отозвана.",
+    "hint": "Выполните \"kb auth login --gateway-url {gatewayUrl} --email <email>\" и введите пароль по запросу или передайте его через --password-stdin."
+  },
+  "KB_AUTH_TOKEN_EXPIRED": {
+    "message": "Срок действия токена сессии истёк, и его не удалось обновить.",
+    "hint": "Выполните \"kb auth login --gateway-url {gatewayUrl} --email <email>\" и введите пароль по запросу или передайте его через --password-stdin."
+  },
+  "KB_AUTH_USER_INACTIVE": {
+    "message": "Учётная запись для этой сессии Gateway деактивирована.",
+    "hint": "Попросите администратора снова активировать учётную запись, затем выполните \"kb auth login --gateway-url {gatewayUrl} --email <email>\" и введите пароль по запросу или передайте его через --password-stdin."
+  },
+  "KB_RUNTIME_EXECUTABLE_PATH_UNAVAILABLE": {
+    "message": "Не удалось определить путь к текущему исполняемому файлу.",
+    "hint": "Убедитесь, что исполняемый файл доступен на диске, и повторите команду."
+  },
+  "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": {
+    "message": "Для супервизии процесса требуется отменяемый контекст.",
+    "hint": "Передайте контекст с непустым каналом Done, например из context.WithCancel или signal.NotifyContext."
+  },
+  "KB_RUNTIME_RUN_DIRTY": {
+    "message": "Запуск завершился с ошибкой очистки ресурсов или временной директории.",
+    "hint": "Проверьте проблемный ресурс или путь scratch в записи запуска, осмотрите оставшиеся ресурсы и повторите очистку указанными ниже командами."
+  },
+  "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": {
+    "message": "Путь временной директории запуска слишком длинный для требуемого имени Unix-сокета.",
+    "hint": "При корне {root} имя Unix-сокета длиной {socketNameBytes} байт даёт путь длиной {pathBytes} байт с учётом терминатора; допустимый предел — {maxBytes} байт. Выполните `realpath /tmp`, проверьте путь, исправьте цель /tmp и повторите попытку."
+  },
+  "KB_RUNTIME_RUN_SCRATCH_CREATE_REFUSED": {
+    "message": "Не удалось безопасно создать временную директорию запуска.",
+    "hint": "Проверьте оставшийся путь командой `ls -ld -- {path}`, устраните причину отказа удаления, безопасно удалите препятствие и повторите запуск."
+  },
+  "KB_RUNTIME_WAIT_NOT_FINISHED": {
+    "message": "Результат ожидания запрошен до завершения запуска.",
+    "hint": "Проверьте запись запуска указанной ниже командой и повторите ожидание после перехода в конечное состояние."
+  },
+  "KB_CONFIG_APPLY_FAILED": {
+    "message": "Не удалось применить оверлей конфигурации.",
+    "hint": "Проверьте путь к оверлею и лог `kb-env`, затем повторите операцию с профилем."
+  },
+  "KB_CONFIG_CONFLICT": {
+    "message": "Файл конфигурации {path} был изменён другим процессом.",
+    "hint": "Перечитайте файл и повторите изменение."
+  },
+  "KB_CONFIG_INVALID": {
+    "message": "Значение конфигурации {path} некорректно.",
+    "hint": "Укажите корректное значение для {path} (см. причину) и повторите операцию; текущее значение покажет команда \"kb config get {path}\"."
+  },
+  "KB_ADAPTER_CONFIG_REQUIRED": {
+    "message": "Отсутствует обязательный параметр конфигурации адаптера {path}.",
+    "hint": "Выполните `{nextCommand}`, чтобы задать обязательный параметр адаптера."
+  },
+  "KB_CONFIG_LLM_KEY_INVALID": {
+    "message": "LLM-провайдер {provider} отклонил API-ключ.",
+    "hint": "Замените ключ в настройках LLM в файле kb.config.json."
+  },
+  "KB_CONFIG_LLM_PROVIDER_TIMEOUT": {
+    "message": "LLM-провайдер не ответил до истечения времени ожидания.",
+    "hint": "Проверьте доступность провайдера и platform.adapterOptions.llm.baseURL командой `kb config get platform.adapterOptions.llm.baseURL --scope platform --json`, затем повторите попытку."
+  },
+  "KB_CONFIG_LLM_PROVIDER_UNAVAILABLE": {
+    "message": "Не удалось связаться с LLM-провайдером или он вернул некорректный ответ.",
+    "hint": "Проверьте platform.adapterOptions.llm.baseURL командой `kb config get platform.adapterOptions.llm.baseURL --scope platform --json`, затем повторите попытку."
+  },
+  "KB_CONFIG_LLM_QUOTA": {
+    "message": "Квота или бюджет LLM-провайдера {provider} исчерпаны.",
+    "hint": "Пополните баланс квоты или переключитесь на другую модель."
+  },
+  "KB_CONFIG_LOAD_FAILED": {
+    "message": "Не удалось загрузить конфигурацию развёртывания.",
+    "hint": "Проверьте путь, переданный в `kb-deploy --config`, и убедитесь, что файл доступен для чтения."
+  },
+  "KB_CONFIG_OVERLAY_NOT_FOUND": {
+    "message": "Оверлей конфигурации не найден.",
+    "hint": "Проверьте путь `config:` в профиле и повторно выполните `kb-env up <profile> --fresh`."
+  },
+  "KB_CONFIG_SECRET_MISSING": {
+    "message": "Конфигурация ссылается на переменную {variable}, но она не задана.",
+    "hint": "Задайте переменную окружения или сохраните секрет и повторите попытку."
+  },
+  "KB_RUNNER_ZAI_KEY_FILE_INVALID": {
+    "message": "Файл ключа z.ai отсутствует, пуст, недоступен для чтения или открыт другим пользователям.",
+    "hint": "Укажите в KB_RUNNER_ZAI_KEY_FILE непустой файл с правами 0600 (только для владельца), затем выполните {binary} agent --help для просмотра обязательных флагов запуска."
+  },
+  "KB_RUNNER_ZCODE_SANDBOX_UNAVAILABLE": {
+    "message": "Не удалось запустить агент ZCode в обязательной песочнице macOS.",
+    "hint": "Восстановите macOS sandbox-exec; если Command Line Tools отсутствуют, выполните `xcode-select --install`. Затем повторите {binary} agent start с провайдером ZCode."
+  },
+  "KB_CONFIG_SECRET_PLAINTEXT": {
+    "message": "Отказ сохранять секрет в открытом виде в {path}.",
+    "hint": "Поместите секрет в переменную окружения и сохраните ссылку: {example}. Используйте --allow-plain-secret только для временных локальных значений."
+  },
+  "KB_CONFIG_UNKNOWN_KEY": {
+    "message": "Неизвестный ключ конфигурации {path}.",
+    "hint": "{suggestion} Выполните \"kb config show\", чтобы увидеть список заданных ключей."
+  },
+  "KB_DEPLOY_CONFIG_DELIVERY": {
+    "message": "Не удалось доставить конфигурацию на все хосты развёртывания.",
+    "hint": "Проверьте SSH-подключение и свободное место на диске, затем повторите `kb-deploy apply`."
+  },
+  "KB_DEPLOY_HOST_UNDEFINED": {
+    "message": "План развёртывания ссылается на неопределённый хост.",
+    "hint": "Добавьте указанный хост в секцию `hosts:` конфигурации развёртывания и повторите `kb-deploy plan`."
+  },
+  "KB_DEPLOY_LOCK_WRITE_FAILED": {
+    "message": "Развёртывание завершено, но не удалось записать файл блокировки состояния.",
+    "hint": "Проверьте права на запись рядом с манифестом развёртывания и проверьте результат командой `kb-deploy status`."
+  },
+  "KB_DEPLOY_WAVE_FAILED": {
+    "message": "Волна развёртывания не завершилась.",
+    "hint": "Изучите ошибки указанных сервисов, устраните их причину и повторите `kb-deploy apply`."
+  },
+  "KB_DEVKIT_CHECK_EXECUTION_FAILED": {
+    "message": "Проверка {check} завершилась с кодом {exitCode}. Конец stderr: {stderrTail}",
+    "hint": "Повторите проверку командой `{nextCommand}`."
+  },
+  "KB_DEVKIT_TASK_FAILED": {
+    "message": "Задача рабочего пространства завершилась с ошибкой.",
+    "hint": "Прочитайте лог задачи командой `cat {logPath}`, устраните причину и повторите `kb-devkit run {task} --packages {package}`."
+  },
+  "KB_DEVKIT_TASK_LOG_UNAVAILABLE": {
+    "message": "Задача рабочего пространства завершилась с ошибкой, но её лог не удалось сохранить.",
+    "hint": "Проверьте права на запись в {logDirectory} и повторите `kb-devkit run {task} --packages {package}`."
+  },
+  "KB_DEVKIT_TASK_GRAPH_INVALID": {
+    "message": "Граф задач рабочего пространства неполон.",
+    "hint": "Добавьте вариант {dependencyTask} для {dependency} в devkit.yaml и повторите `kb-devkit run {task}`."
+  },
+  "KB_DEVKIT_RUN_INCOMPLETE": {
+    "message": "Не удалось классифицировать все запланированные задачи рабочего пространства.",
+    "hint": "Проверьте манифесты перечисленных пакетов на наличие цикла зависимостей, устраните его и повторите `kb-devkit run {task}`."
+  },
+  "KB_DEVKIT_TASK_GRAPH_CYCLE": {
+    "message": "Граф задач рабочего пространства содержит цикл: {cycle}.",
+    "hint": "Разорвите одну из перечисленных зависимостей и повторите `kb-devkit run {task}`."
+  },
+  "KB_DEVKIT_STANDARDS_VIOLATIONS": {
+    "message": "Обнаружены нарушения стандартов рабочего пространства.",
+    "hint": "Просмотрите найденные замечания, исправьте их и повторите `kb-devkit check`."
+  },
+  "KB_ENV_PROFILE_MISMATCH": {
+    "message": "Запущенное окружение нельзя переключить на профиль с другим набором плагинов.",
+    "hint": "Выполните `kb-env up <profile> --fresh`, чтобы установить нужный набор плагинов."
+  },
+  "KB_HOST_ADAPTER_UNAVAILABLE": {
+    "message": "Адаптер {slot} недоступен: {reason}.",
+    "hint": "Запустите или настройте адаптер в секции adapters.{slot} файла kb.config.json."
+  },
+  "KB_HOST_ALREADY_RUNNING": {
+    "message": "Хост KB Labs уже запущен.",
+    "hint": "Используйте `{nextCommand}`, чтобы проверить или остановить запущенный хост."
+  },
+  "KB_HOST_FOLDER_PICKER_UNAVAILABLE": {
+    "message": "Хосту не удалось открыть системный диалог выбора папки.",
+    "hint": "Введите абсолютный путь, видимый хосту, или запустите хост в графической сессии. В Linux установите zenity или kdialog."
+  },
+  "KB_RUNNER_SCHEDULER_ALREADY_RUNNING": {
+    "message": "Другой процесс планировщика уже использует эту директорию состояния.",
+    "hint": "Дождитесь его завершения, затем выполните `{nextCommand}`."
+  },
+  "KB_RUNNER_STATE_INSIDE_WORKTREE": {
+    "message": "Директория состояния раннера находится внутри рабочего дерева Git.",
+    "hint": "Выберите директорию состояния за пределами всех рабочих деревьев Git, затем выполните `{nextCommand}`."
+  },
+  "KB_RUNNER_LAND_BASE_REPORT_TRACKED": {
+    "message": "Базовая ветка отслеживает файлы отчётов потока: {paths}.",
+    "hint": "Удалите эти файлы из базовой ветки, закоммитьте изменение и выполните {nextCommand}."
+  },
+  "KB_HOST_CONTROL_UNAUTHORIZED": {
+    "message": "Канал управления лаунчера отклонил токен запроса.",
+    "hint": "Прочитайте актуальный токен из файла control.json в директории состояния лаунчера."
+  },
+  "KB_HOST_CONTROL_UNAVAILABLE": {
+    "message": "Канал управления лаунчера недоступен.",
+    "hint": "Запустите лаунчер или десктопную оболочку."
+  },
+  "KB_HOST_EXPOSURE_REFUSED": {
+    "message": "Отказ открывать хост без аутентификации на не-loopback адресе.",
+    "hint": "Включите аутентификацию или привяжите хост к loopback-адресу."
+  },
+  "KB_HOST_IDENTITY_MISMATCH": {
+    "message": "Gateway представляется как установка {actualInstallationId}, а не активный корень платформы {expectedPlatformRoot} ({expectedInstallationId}).",
+    "hint": "Выполните \"kb-create start --platform-root {expectedPlatformRoot}\" и повторите команду."
+  },
+  "KB_HOST_PROCESS_IDENTITY_STALE": {
+    "message": "Записанный идентификатор процесса хоста устарел; безопасно отправить сигнал процессу нельзя.",
+    "hint": "Проверьте записанный health URL Gateway, чтобы определить активный процесс. Не отправляйте сигналы непроверенному процессу. Убедившись, что он посторонний, или остановив его через владельца, удалите только указанную устаревшую запись и повторите; занятый порт Gateway вернёт KB_INSTALL_PORT_IN_USE."
+  },
+  "KB_HOST_SERVICE_ADDRESS_INVALID": {
+    "message": "Адрес сервиса хоста {service}, переданный этому рантайму, не является корректным HTTP URL.",
+    "hint": "Запустите хост командой kb-create start, чтобы он передал рантайму актуальные адреса сервисов."
+  },
+  "KB_HOST_SERVICE_ADDRESS_MISSING": {
+    "message": "Адрес сервиса хоста {service} не был передан этому рантайму.",
+    "hint": "Запустите хост командой kb-create start, чтобы он передал рантайму актуальные адреса сервисов."
+  },
+  "KB_HOST_OPERATION_LOCK_UNSUPPORTED": {
+    "message": "Блокировки операций установки поддерживаются только в Linux и macOS.",
+    "hint": "Запустите эту команду на хосте с Linux или macOS."
+  },
+  "KB_HOST_SPEC_INVALID": {
+    "message": "Спецификация хоста в квитанции установки некорректна: {reason}.",
+    "hint": "Выполните \"kb-create doctor --fix\" или переустановите платформу командой \"kb-create apply\"."
+  },
+  "KB_HOST_START_FAILED": {
+    "message": "Процесс хоста завершился с ошибкой при запуске.",
+    "hint": "Прочитайте причину в логе и укажите correlationId при обращении за помощью."
+  },
+  "KB_HOST_STATE_DIR_UNWRITABLE": {
+    "message": "Невозможно записать в директорию состояния {path}.",
+    "hint": "Исправьте права доступа к директории или освободите место на диске."
+  },
+  "KB_HOST_STOP_FAILED": {
+    "message": "Процесс хоста {pid} не остановился.",
+    "hint": "Повторите \"kb-create stop\" либо завершите процесс вручную и удалите устаревший pid-файл."
+  },
+  "KB_HOST_STUDIO_ASSETS_MISSING": {
+    "message": "Studio включена, но её собранные файлы не найдены: {dir}.",
+    "hint": "Переустановите или обновите KB Labs, чтобы восстановить сборку Studio, укажите gateway.studio.dir на собранную директорию Studio или отключите gateway.studio."
+  },
+  "KB_HOST_UNHEALTHY": {
+    "message": "Хост отвечает, но модуль {module} неисправен.",
+    "hint": "Выполните \"kb-create restart\" или \"kb-create doctor\"."
+  },
+  "KB_RESTART_WORK_IN_FLIGHT": {
+    "message": "На хосте выполняются активные задачи, перезапуск невозможен.",
+    "hint": "Дождитесь завершения активных задач или повторите с `{interruptCommand}`."
+  },
+  "KB_HOST_UNREACHABLE": {
+    "message": "Хост KB Labs недоступен: не удалось подключиться к {address}.",
+    "hint": "Запустите хост командой \"kb-create start\" или проверьте состояние командой \"kb-create doctor\"."
+  },
+  "KB_HOST_VERSION_SKEW": {
+    "message": "Версия лаунчера или CLI ({client}) не совпадает с версией хоста ({host}).",
+    "hint": "Выполните \"kb-create update\"."
+  },
+  "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": {
+    "message": "Индекс адресов Gateway в {path} нельзя использовать: {reason}.",
+    "hint": "Удалите производный индекс командой `{removeCommand}`, затем выполните `{repairCommand}`, чтобы пересобрать его из квитанции установки."
+  },
+  "KB_TOOLCHAIN_PNPM_UNAVAILABLE": {
+    "message": "Закреплённая версия pnpm {version} отсутствует в кэше Corepack.",
+    "hint": "Выполните `{nextCommand}` из корня рабочего пространства, чтобы заполнить кэш тулчейна, и повторите команду."
+  },
+  "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": {
+    "message": "Внешний инструмент {tool} завис после {elapsed} при выполнении {argsSummary}.",
+    "hint": "Проверьте вывод инструмента и повторите `{nextCommand}`."
+  },
+  "KB_INSTALL_APPLY_FAILED": {
+    "message": "Операция не привела к подтверждённой установке.",
+    "hint": "Проверьте локальный лог и диагностическое досье, устраните указанную проблему или выполните \"kb-create doctor --fix\"."
+  },
+  "KB_INSTALL_ARTIFACT_MANIFEST_MISMATCH": {
+    "message": "Манифест артефакта не соответствует установленному артефакту {artifact}.",
+    "hint": "Повторите установку; если ошибка сохранится, сообщите correlationId."
+  },
+  "KB_INSTALL_CONFIG_REQUIRED": {
+    "message": "Обязательный параметр конфигурации отсутствует или конфликтует: {field}.",
+    "hint": "Укажите значение конфигурации или завершите настройку через мастер."
+  },
+  "KB_INSTALL_CONFIRMATION_REQUIRED": {
+    "message": "Для этой операции требуется явное подтверждение.",
+    "hint": "Запустите команду в интерактивном терминале и подтвердите операцию по запросу."
+  },
+  "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": {
+    "message": "Операция завершилась с ошибкой, и не удалось записать диагностическое досье.",
+    "hint": "Проверьте локальный лог операции."
+  },
+  "KB_INSTALL_DOCTOR_INPUT_INVALID": {
+    "message": "Не удалось подготовить диагностику установленных манифестов.",
+    "hint": "Установите точные артефакты с согласованными манифестами."
+  },
+  "KB_INSTALL_INCOMPATIBLE_COMPONENTS": {
+    "message": "Выбранные компоненты несовместимы.",
+    "hint": "Выберите совместимые версии или явно укажите поддерживаемого провайдера."
+  },
+  "KB_INSTALL_INDEX_SCHEMA_UNSUPPORTED": {
+    "message": "Индекс релизов использует схему, не поддерживаемую этим лаунчером.",
+    "hint": "Обновите лаунчер командой `kb-create update` (или скачайте актуальный) и повторите попытку."
+  },
+  "KB_INSTALL_INPUT_REQUIRED": {
+    "message": "Отсутствует обязательный входной параметр установки.",
+    "hint": "Передайте недостающий параметр через флаг, JSON-запрос или мастер настройки."
+  },
+  "KB_INSTALL_INTERRUPTED": {
+    "message": "Установка была прервана.",
+    "hint": "Повторите \"kb-create apply\" — установка продолжится с места остановки."
+  },
+  "KB_INSTALL_LAUNCHER_TOO_OLD": {
+    "message": "Платформа {platform} требует лаунчер версии {minLauncherVersion} или новее, но используется {launcher}.",
+    "hint": "Выполните kb-create update или скачайте актуальный лаунчер, затем повторите попытку."
+  },
+  "KB_INSTALL_LAYOUT_UNSUPPORTED": {
+    "message": "Корень платформы не соответствует поддерживаемой версионированной структуре.",
+    "hint": "Переустановите платформу в новую доступную для записи директорию командой `kb-create install --platform-root NEW_ROOT`."
+  },
+  "KB_INSTALL_LOG_UNAVAILABLE": {
+    "message": "Не удалось создать локальный лог операции.",
+    "hint": "Убедитесь, что корень платформы доступен для записи."
+  },
+  "KB_INSTALL_MANIFEST_PROJECTION_INVALID": {
+    "message": "Манифест установки содержит поля, которые нельзя спроецировать.",
+    "hint": "Исправьте указанные поля манифеста и повторите `kb-create doctor`."
+  },
+  "KB_INSTALL_MEMORY_INSUFFICIENT": {
+    "message": "Для установки платформы требуется не менее {minimum} свободной памяти; доступно {available}.",
+    "hint": "Закройте ресурсоёмкие приложения или увеличьте объём памяти, затем повторите `kb-create install`."
+  },
+  "KB_INSTALL_NETWORK_UNREACHABLE": {
+    "message": "Не удалось подключиться к индексу релизов или реестру по адресу {url}.",
+    "hint": "Проверьте настройки сети или прокси и повторите попытку."
+  },
+  "KB_INSTALL_NODE_MISSING": {
+    "message": "Отсутствует требуемая версия Node.js или пакетного менеджера: {requirement}.",
+    "hint": "Установите требуемую версию или используйте встроенный рантайм."
+  },
+  "KB_NODE_VERSION_UNSUPPORTED": {
+    "message": "Node.js {actualVersion} не поддерживается; KB Labs требует мажорную версию {requiredMajor}.",
+    "hint": "Переключитесь на Node.js {requiredMajor}: выполните `nvm install {requiredMajor} && nvm use {requiredMajor}`, затем повторите команду."
+  },
+  "KB_INSTALL_NO_DISK_SPACE": {
+    "message": "Недостаточно места на диске в {path}: требуется {needed}, доступно {available}.",
+    "hint": "Освободите место или выберите другую директорию с флагом --platform-root."
+  },
+  "KB_INSTALL_NO_WRITE_ACCESS": {
+    "message": "Нет прав на запись в директорию платформы {path}.",
+    "hint": "Выберите другую директорию с флагом --platform-root или исправьте права доступа."
+  },
+  "KB_INSTALL_OFFLINE_ARTIFACT_MISSING": {
+    "message": "Артефакт {artifact} отсутствует в локальном кэше.",
+    "hint": "Запустите команду без --offline, чтобы загрузить артефакт, или восстановите проверенную по контрольной сумме запись в кэше V2."
+  },
+  "KB_INSTALL_OPERATION_CANCELLED": {
+    "message": "Операция была отменена.",
+    "hint": "Повторите команду и подтвердите продолжение по запросу."
+  },
+  "KB_INSTALL_OPERATION_FAILED": {
+    "message": "Операция завершилась с ошибкой.",
+    "hint": "Проверьте локальный лог и укажите correlationId в отчёте."
+  },
+  "KB_INSTALL_OPERATION_IN_PROGRESS": {
+    "message": "Другая операция лаунчера уже выполняется (процесс {pid}).",
+    "hint": "Дождитесь её завершения и повторите команду."
+  },
+  "KB_INSTALL_PACKAGE_MANAGER_KILLED": {
+    "message": "Пакетный менеджер был принудительно завершён, вероятно из-за нехватки памяти. Пиковое потребление при настроенной установке — 992.3 MiB RSS (без ограничений — 1.14 GiB); требуется 1.20 GiB доступной памяти.",
+    "hint": "Освободите память и повторите `kb-create install`."
+  },
+  "KB_INSTALL_PLAN_ARTIFACT_IDENTITY_INVALID": {
+    "message": "Сформированный план содержит более одной записи для артефакта {artifact}.",
+    "hint": "Используйте актуальный запечатанный индекс релизов и лаунчер kb-create; если ошибка сохранится, сообщите correlationId."
+  },
+  "KB_INSTALL_PORT_IN_USE": {
+    "message": "Порт {port} уже используется другим приложением.",
+    "hint": "Проверьте порт {port} командой `lsof -nP -iTCP:{port} -sTCP:LISTEN`, затем повторите `kb-create {operation}`."
+  },
+  "KB_INSTALL_PROJECT_REGISTRATION_FAILED": {
+    "message": "Платформа установлена, но выбранный проект не зарегистрирован.",
+    "hint": "Выполните команды регистрации проекта для этой установки."
+  },
+  "KB_INSTALL_PROJECT_SELECTION_CHANGED": {
+    "message": "Выбранный проект отличается от проекта, записанного в этой установке.",
+    "hint": "Выполните команды регистрации проекта для этой установки."
+  },
+  "KB_INSTALL_PROVIDER_AMBIGUOUS": {
+    "message": "Для возможности {capability} найдено несколько совместимых провайдеров.",
+    "hint": "Укажите нужного провайдера явно с флагом --provider."
+  },
+  "KB_INSTALL_PROVIDER_UNRESOLVED": {
+    "message": "Ни один адаптер не предоставляет требуемую возможность {capability}.",
+    "hint": "Выберите провайдер явно с флагом --provider."
+  },
+  "KB_INSTALL_RECEIPT_UNAVAILABLE": {
+    "message": "Не удалось прочитать активную квитанцию установки.",
+    "hint": "Выполните `kb-create install` для установки платформы или восстановите именованный снимок."
+  },
+  "KB_INSTALL_RECOVERY_FAILED": {
+    "message": "Операция восстановления не привела к подтверждённому состоянию.",
+    "hint": "Проверьте локальный лог и диагностическое досье, затем повторите с указанной квитанцией или снимком."
+  },
+  "KB_INSTALL_RECOVERY_HOST_RUNNING": {
+    "message": "Для восстановления требуется остановленный хост, но он сейчас запущен.",
+    "hint": "Выполните \"kb-create stop\", проведите восстановление, затем запустите \"kb-create start\"."
+  },
+  "KB_INSTALL_RECOVERY_UNAVAILABLE": {
+    "message": "В установленной платформе отсутствует инструмент восстановления.",
+    "hint": "Обновите платформу командой \"kb-create update\" и повторите попытку."
+  },
+  "KB_INSTALL_RELEASE_ID_MISSING": {
+    "message": "Результат установки не содержит идентификатор релиза.",
+    "hint": "Проверьте удалённый лог установки и устраните причину сбоя перед повтором."
+  },
+  "KB_INSTALL_RELEASE_INDEX_INVALID": {
+    "message": "Индекс релизов повреждён или его подпись не совпадает.",
+    "hint": "Повторите команду; если ошибка сохранится, сообщите correlationId (проблема на стороне KB Labs)."
+  },
+  "KB_INSTALL_RELEASE_INDEX_UNREADABLE": {
+    "message": "Не удалось прочитать индекс релизов по пути {path}.",
+    "hint": "Проверьте путь --index и права доступа к файлу."
+  },
+  "KB_INSTALL_RESOURCE_CHECK_FAILED": {
+    "message": "Лаунчеру не удалось проверить доступную память и место на диске.",
+    "hint": "Убедитесь, что корень платформы находится на смонтированной файловой системе с правом записи, и повторите `kb-create install`."
+  },
+  "KB_INSTALL_ROLLBACK_FAILED": {
+    "message": "Откат не удался; снимок сохранён в {snapshot}.",
+    "hint": "Восстановите снимок вручную и сообщите correlationId."
+  },
+  "KB_INSTALL_SCENARIO_INVALID": {
+    "message": "Не удалось скомпилировать сценарий.",
+    "hint": "Проверьте ответы сценария и требования манифеста."
+  },
+  "KB_INSTALL_SECRET_INPUT_INVALID": {
+    "message": "Не удалось сохранить входной секрет.",
+    "hint": "Передайте --secret-env requirement=ENV_VAR и задайте переменную окружения."
+  },
+  "KB_INSTALL_SECRET_STATE_CHANGED": {
+    "message": "Состояние секретов установки изменилось во время выполнения этой операции.",
+    "hint": "Повторите `kb-create apply --platform-root <platform-root>`, чтобы применить изменения к текущему состоянию."
+  },
+  "KB_INSTALL_SECRET_STORE_UNSUPPORTED": {
+    "message": "Хранилище секретов платформы использует формат, который этот лаунчер не может безопасно прочитать.",
+    "hint": "Сохраните текущий корень платформы и выполните `kb-create install --platform-root NEW_ROOT` с новой пустой директорией."
+  },
+  "KB_INSTALL_BOOTSTRAP_CREDENTIAL_LOCKED": {
+    "message": "Учётные данные первого администратора нельзя заменить после завершения начальной настройки.",
+    "hint": "Остановите хост, выполните `kb-create doctor --platform-root <platform-root> --recover --email <email> --generate --yes`, затем перезапустите командой `kb-create start --platform-root <platform-root>`."
+  },
+  "KB_INSTALL_SERVICE_GRAPH_MISMATCH": {
+    "message": "Сгенерированный граф сервисов не соответствует плану или запущенным сервисам.",
+    "hint": "Выполните \"kb-create doctor --fix\", чтобы пересобрать сгенерированные файлы из квитанции установки."
+  },
+  "KB_INSTALL_SHIM_DANGLING": {
+    "message": "Управляемая команда `kb` указывает на корень платформы без действительной квитанции установки.",
+    "hint": "Выполните `kb-create doctor --fix --platform-root <platform-root>`, чтобы направить команду на рабочую установку."
+  },
+  "KB_CLI_RESULT_UNAVAILABLE": {
+    "message": "Команда {binary} не смогла вернуть результат: {cause}.",
+    "hint": "Выполните `kb logs query` для проверки диагностики процесса, устраните причину и повторите команду."
+  },
+  "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": {
+    "message": "Не удалось прочитать версию платформы из корня установки.",
+    "hint": "Выполните `kb-create doctor --platform-root <platform-root>` для проверки корня, затем восстановите квитанцию платформы или манифест пакета core-runtime."
+  },
+  "KB_INSTALL_TOOLCHAIN_UNSUPPORTED": {
+    "message": "Предварительная проверка рантайма не пройдена: установленный тулчейн не поддерживается.",
+    "hint": "Используйте поддерживаемую мажорную версию Node.js и pnpm 11.x или обновите рантайм и повторите попытку."
+  },
+  "KB_INSTALL_UNSUPPORTED_PLATFORM": {
+    "message": "Платформа {os}/{arch} не поддерживается.",
+    "hint": "Выполните ту же команду на поддерживаемой системе Linux или macOS."
+  },
+  "KB_INSTALL_WIZARD_INPUT_INVALID": {
+    "message": "Некорректный ответ в мастере настройки.",
+    "hint": "Выберите один из показанных совместимых вариантов."
+  },
+  "KB_MARKETPLACE_MUTATION_BUSY": {
+    "message": "Для этой платформы уже выполняется другая операция Marketplace.",
+    "hint": "Дождитесь завершения текущей установки, обновления или удаления и повторите команду Marketplace."
+  },
+  "KB_MARKETPLACE_INSTALL_FAILED": {
+    "message": "Marketplace не удалось установить {package} через {sourceName}.",
+    "hint": "Изучите связанный лог Marketplace, устраните ошибку пакетного менеджера и выполните `kb marketplace install {package} --scope {scope}`."
+  },
+  "KB_MARKETPLACE_AUTH_FAILED": {
+    "message": "Marketplace не удалось пройти аутентификацию в настроенном источнике.",
+    "hint": "Проверьте учётные данные источника и выполните `kb marketplace install {package} --scope {scope}`."
+  },
+  "KB_MARKETPLACE_ADAPTER_SELECTED": {
+    "message": "Адаптер {package} выбран для платформенного слота {slot}.",
+    "hint": "Выполните `kb adapter unbind {slot}`, затем повторите удаление через Marketplace."
+  },
+  "KB_MARKETPLACE_IDENTITY_RESERVED": {
+    "message": "Реестр резервирует этот идентификатор и не публикует пакет для него.",
+    "hint": "Опубликуйте зарезервированный идентификатор в реестре и выполните `kb marketplace install {package} --scope {scope}`."
+  },
+  "KB_MARKETPLACE_INTEGRITY_MISMATCH": {
+    "message": "Запрошенная версия пакета не соответствует неизменяемой контрольной сумме Marketplace.",
+    "hint": "Не используйте эту версию. Проверьте публикацию в источнике, исправьте её и выполните `kb marketplace install {package} --scope {scope}`."
+  },
+  "KB_MARKETPLACE_PACKAGE_INVALID": {
+    "message": "Marketplace не смог использовать запрошенный пакет.",
+    "hint": "Проверьте метаданные и классификацию пакета, затем повторите операцию Marketplace."
+  },
+  "KB_MARKETPLACE_PACKAGE_TOO_FRESH": {
+    "message": "Запрошенный пакет или одна из его зависимостей опубликованы слишком недавно для политики реестра.",
+    "hint": "Дождитесь истечения минимального возраста релиза для пакета и зависимостей, затем выполните `kb marketplace install {package} --scope {scope}`."
+  },
+  "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING": {
+    "message": "В установленной платформе отсутствуют запечатанные переопределения артефактов kb-create. Пакет не установлен.",
+    "hint": "Восстановите запечатанные переопределения командой kb-create update, затем повторите точную команду установки из сообщения Marketplace."
+  },
+  "KB_MARKETPLACE_REGISTRY_INTEGRITY": {
+    "message": "Не удалось проверить целостность пакета в реестре.",
+    "hint": "Опубликуйте пакет в настроенном реестре и проверьте метаданные целостности перед повтором развёртывания."
+  },
+  "KB_MARKETPLACE_RESOLUTION_FAILED": {
+    "message": "Marketplace не удалось разрешить запрошенный пакет.",
+    "hint": "Проверьте URL настроенного источника и выполните `kb marketplace install {package} --scope {scope}`."
+  },
+  "KB_MARKETPLACE_LOCK_INVALID": {
+    "message": "Lock-файл Marketplace {path} некорректен: {reason}",
+    "hint": "Исправьте файл и выполните `kb marketplace sync --scope {scope}`."
+  },
+  "KB_MARKETPLACE_PROVENANCE_REQUIRED": {
+    "message": "Запись в lock-файле Marketplace не содержит сведений об источнике происхождения.",
+    "hint": "Переустановите пакет для записи происхождения: `kb marketplace install {package} --scope {scope}`."
+  },
+  "KB_MARKETPLACE_SIGNATURE_INVALID": {
+    "message": "Не удалось проверить подпись реестра Marketplace.",
+    "hint": "Проверьте ключ подписи реестра и публикацию, затем выполните `kb marketplace install {package} --scope {scope}`."
+  },
+  "KB_MARKETPLACE_TRANSPORT_FAILED": {
+    "message": "Marketplace не удалось подключиться к настроенному источнику.",
+    "hint": "Проверьте URL источника и доступ к сети, затем выполните `kb marketplace install {package} --scope {scope}`."
+  },
+  "KB_MARKETPLACE_VERSION_IMMUTABLE": {
+    "message": "Опубликованная версия {installedVersion} неизменяема, а её контрольная сумма в реестре отличается от установленной.",
+    "hint": "Опубликуйте более высокую версию и выполните `kb marketplace install {package}@latest --scope {scope}`."
+  },
+  "KB_MARKETPLACE_VERSION_NOT_HIGHER": {
+    "message": "Marketplace может установить только версию новее установленной ({installedVersion}).",
+    "hint": "Опубликуйте версию выше {installedVersion}, затем выполните `kb marketplace update {package} --scope {scope}`."
+  },
+  "KB_PLUGIN_ABORTED": {
+    "message": "Операция плагина была отменена до завершения.",
+    "hint": "Повторите команду. Если отмена была неожиданной, проверьте логи плагина и повторите."
+  },
+  "KB_PLUGIN_COMMAND_SHADOWED": {
+    "message": "Команда {command} скрыта: плагин {plugin} перекрыт встроенной командой.",
+    "hint": "Выполните \"kb marketplace plugins doctor\" для подробностей."
+  },
+  "KB_PLUGIN_CONTRACT_VIOLATION": {
+    "message": "Плагин нарушил контракт результата команды.",
+    "hint": "Возвращайте данные команды из обработчика либо типизированную ошибку с кодом из каталога, сообщением и подсказкой."
+  },
+  "KB_PLUGIN_CRASHED": {
+    "message": "Плагин {plugin} аварийно завершился во время работы.",
+    "hint": "Повторите попытку; если сбой повторится, укажите correlationId в отчёте."
+  },
+  "KB_PLUGIN_INSTALL_FAILED": {
+    "message": "Не удалось установить плагин {plugin}.",
+    "hint": "Проверьте сеть и реестр, затем повторите попытку."
+  },
+  "KB_PLUGIN_INTEGRITY_MISMATCH": {
+    "message": "Запись в хранилище для плагина {plugin} имеет контрольную сумму {actual}, ожидалась {expected}.",
+    "hint": "Удалите запись из хранилища и переустановите закреплённую версию."
+  },
+  "KB_PLUGIN_LOAD_FAILED": {
+    "message": "Не удалось загрузить плагин {plugin}.",
+    "hint": "Выполните \"kb marketplace plugins doctor\", чтобы узнать о проблеме с манифестом или зависимостями."
+  },
+  "KB_PLUGIN_NAMESPACE_RESERVED": {
+    "message": "Пространство имён {namespace} зарезервировано.",
+    "hint": "Выберите другое пространство имён, например acme-{namespace}."
+  },
+  "KB_PLUGIN_NAMESPACE_TAKEN": {
+    "message": "Пространство имён {namespace} занято пакетом {owner}.",
+    "hint": "Выберите другое пространство имён или используйте пакет-владелец."
+  },
+  "KB_PLUGIN_NOT_FOUND": {
+    "message": "Плагин {plugin} не найден в реестре.",
+    "hint": "Проверьте точное имя пакета и источник. Если пакет доступен, выполните `kb marketplace install {plugin}`; список установленных покажет `kb marketplace plugins list`."
+  },
+  "KB_PLUGIN_NOT_INSTALLED": {
+    "message": "Плагин не установлен в {scopeDescription}.",
+    "hint": "Выполните `kb marketplace plugins list --scope {scope}`, чтобы увидеть установленные плагины."
+  },
+  "KB_PLUGIN_PERMISSION_DENIED": {
+    "message": "Плагину {plugin} отказано в разрешении {permission}.",
+    "hint": "Если вы доверяете плагину, выдайте разрешение в его настройках."
+  },
+  "KB_PLUGIN_PLATFORM_DUPLICATE": {
+    "message": "Плагин {plugin} загружает собственную копию платформенного пакета {package}.",
+    "hint": "Сделайте платформенный пакет peer-зависимостью плагина и переустановите его; подробности покажет \"kb marketplace plugins doctor\"."
+  },
+  "KB_PLUGIN_SDK_INCOMPATIBLE": {
+    "message": "Плагину {plugin} требуется SDK {required}, но установлена версия {installed}.",
+    "hint": "Обновите плагин или платформу до совместимых версий."
+  },
+  "KB_PLUGIN_SETTINGS_INVALID": {
+    "message": "Некорректное значение настройки плагина {path}.",
+    "hint": "Исправьте значение {path} согласно схеме настроек плагина и повторите попытку."
+  },
+  "KB_PLUGIN_SETTINGS_SCHEMA_INVALID": {
+    "message": "Не удалось загрузить схему настроек плагина {plugin}.",
+    "hint": "Исправьте схему настроек в манифесте плагина и повторите команду конфигурации."
+  },
+  "KB_PLUGIN_TIMEOUT": {
+    "message": "Плагин {plugin} не успел завершиться вовремя.",
+    "hint": "Повторите попытку или увеличьте таймаут."
+  },
+  "KB_PROJECT_ALREADY_REGISTERED": {
+    "message": "Проект {path} уже зарегистрирован.",
+    "hint": "Используйте \"kb project show\", чтобы просмотреть его."
+  },
+  "KB_PROJECT_DECLARATION_INVALID": {
+    "message": "Конфигурация .kb проекта некорректна в поле {field}: {expected}.",
+    "hint": "Исправьте поле {field} в конфигурации .kb проекта."
+  },
+  "KB_PROJECT_NAME_TAKEN": {
+    "message": "Имя проекта {name} уже используется другим зарегистрированным проектом.",
+    "hint": "Выберите другое имя с флагом --name или выполните \"kb project list\" для просмотра занятых имён."
+  },
+  "KB_PROJECT_NOT_A_DIRECTORY": {
+    "message": "Путь проекта {path} не является директорией.",
+    "hint": "Укажите папку проекта, а не файл."
+  },
+  "KB_PROJECT_NO_ACCESS": {
+    "message": "Нет прав на чтение пути проекта {path}.",
+    "hint": "Исправьте права доступа к папке или выберите другую."
+  },
+  "KB_PROJECT_PATH_NOT_FOUND": {
+    "message": "Путь проекта {path} не существует.",
+    "hint": "Проверьте путь и снова выполните \"kb project add <path>\"."
+  },
+  "KB_PROJECT_REGISTRY_CORRUPT": {
+    "message": "Реестр проектов {file} не читается: {reason}.",
+    "hint": "Проверьте или перенесите {file} в сторону, затем снова зарегистрируйте проекты командой \"kb project add <path>\"; файл никогда не перезаписывается автоматически."
+  },
+  "KB_PROJECT_REGISTRY_LOCKED": {
+    "message": "Реестр проектов заблокирован другим процессом KB Labs (ожидание {timeoutMs} мс).",
+    "hint": "Повторите попытку через мгновение; если других команд KB Labs не запущено, удалите устаревший файл projects.json.lock рядом с реестром."
+  },
+  "KB_PROJECT_REGISTRY_SCHEMA_UNSUPPORTED": {
+    "message": "Реестр проектов {file} использует схему версии {found}, но эта сборка KB Labs поддерживает версию {supported}.",
+    "hint": "Обновите KB Labs до сборки с поддержкой этой схемы реестра; файл оставлен без изменений."
+  },
+  "KB_PROJECT_RUNTIME_IDENTITY_MISMATCH": {
+    "message": "Идентификатор рантайма проекта {projectId} не соответствует зарегистрированному пути проекта.",
+    "hint": "Выполните `kb project list`, чтобы проверить зарегистрированный путь, затем перезапустите хост."
+  },
+  "KB_PROJECT_RUNTIME_LIMIT": {
+    "message": "Достигнут лимит активных рантаймов проектов ({limit}).",
+    "hint": "Закройте неактивный проект и повторите попытку."
+  },
+  "KB_PROJECT_RUNTIME_RELOAD_FAILED": {
+    "message": "Рантайм проекта {projectId} не смог перезагрузиться после изменения набора плагинов.",
+    "hint": "Проверьте логи рантайма командой `kb logs query` или в `.kb/logs` проекта, затем выполните `kb marketplace plugins doctor --scope project`."
+  },
+  "KB_PROJECT_RUNTIME_START_FAILED": {
+    "message": "Сервис {serviceId} проекта {projectId} не смог обработать запрос.",
+    "hint": "Выполните `kb logs query --source {serviceId} --level error --limit 20`, чтобы просмотреть ошибки, и повторите запрос."
+  },
+  "KB_PROJECT_RUNTIME_PROCESS_START_FAILED": {
+    "message": "Не удалось запустить рантайм проекта {projectId}.",
+    "hint": "Выполните `kb logs query` для проверки ошибок рантайма, устраните причину и повторите попытку."
+  },
+  "KB_PROJECT_SERVICE_NOT_FOUND": {
+    "message": "Сервис {serviceId} не объявлен для проекта {projectId}.",
+    "hint": "Выполните `kb project show {projectId}` для проверки проекта и используйте объявленный ID сервиса."
+  },
+  "KB_PROJECT_UNKNOWN": {
+    "message": "Проект {path} отсутствует в реестре (возможно, папка была перемещена).",
+    "hint": "Зарегистрируйте его командой \"kb project add {path}\"."
+  },
+  "KB_RELEASE_VERSION_CONFLICT": {
+    "message": "Пакет {package}@{version} уже существует в неизменяемом реестре.",
+    "hint": "После назначения новой версии пакета в исходниках выполните `bash e2e/journey/prepare-candidate.sh` для пересборки неизменяемого кандидата."
+  },
+  "KB_INSTALL_PROVENANCE_MISMATCH": {
+    "message": "Установленный пакет {package} отличается в поле {field}: ожидалось {expected}, фактически {actual} (путь {packagePath}; версия дайджеста {digestVersion}).",
+    "hint": "Проверьте {packagePath}; сравните {field}, ожидаемое {expected} и фактическое {actual} с использованием {digestVersion}, затем повторите kb-create install."
+  },
+  "KB_RELEASE_BASELINE_DRIFT": {
+    "message": "Стабильный тег и базовая версия npm разошлись.",
+    "hint": "Устраните расхождение между тегом и версией npm, затем повторите предварительную проверку релиза."
+  },
+  "KB_RELEASE_BRANCH_NOT_MASTER": {
+    "message": "Релиз должен запускаться из ветки master.",
+    "hint": "Запустите команду релиза из ветки master и повторите попытку."
+  },
+  "KB_RELEASE_BUILD_FAILED": {
+    "message": "Не удалось собрать релиз-кандидат.",
+    "hint": "Исправьте ошибку сборки из отчёта и повторите `kb release checks run`."
+  },
+  "KB_RELEASE_CHECK_FAILED": {
+    "message": "Проверка релиза завершилась с ошибкой.",
+    "hint": "Устраните ошибку провалившейся проверки из отчёта и повторите `kb release checks run`."
+  },
+  "KB_RELEASE_CHECK_TIMEOUT": {
+    "message": "Проверка релиза превысила время ожидания.",
+    "hint": "Проверьте вывод проверки и ресурсы раннера, затем повторите `kb release checks run`."
+  },
+  "KB_RELEASE_DOCKER_UNAVAILABLE": {
+    "message": "Docker недоступен.",
+    "hint": "Запустите Docker Desktop, убедитесь, что `docker info` выполняется успешно, и повторите попытку."
+  },
+  "KB_RELEASE_GIT_PUSH_REJECTED": {
+    "message": "Отправка изменений (git push) отклонена.",
+    "hint": "Устраните причину отклонения удалённой ветки и повторите команду релиза."
+  },
+  "KB_RELEASE_INDEX_SEAL_FAILED": {
+    "message": "Не удалось запечатать индекс релизов.",
+    "hint": "Исправьте указанные в причине входные данные релиза и повторите подготовку индекса релизов."
+  },
+  "KB_RELEASE_PLAN_INVALID": {
+    "message": "План релиза некорректен.",
+    "hint": "Исправьте указанный в причине параметр плана релиза и повторите команду релиза."
+  },
+  "KB_RELEASE_PROMOTE_FAILED": {
+    "message": "Не удалось продвинуть кандидат в канал релиза.",
+    "hint": "Проверьте реестр и учётные данные релиза, затем повторите продвижение."
+  },
+  "KB_RELEASE_REGISTRY_BINDING_FAILED": {
+    "message": "Не удалось привязать доставленные байты к реестру.",
+    "hint": "Проверьте доступность реестра и учётные данные релиза, затем повторите доставку."
+  },
+  "KB_RELEASE_REGISTRY_UNREACHABLE": {
+    "message": "Реестр релизов недоступен.",
+    "hint": "Выполните `./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.verdaccio.yaml --net-offset <N>` и повторите попытку."
+  },
+  "KB_RELEASE_SMOKE_FAILED": {
+    "message": "Дымовая установка публичного кандидата не удалась.",
+    "hint": "Проверьте отчёт дымовой установки, устраните проблему с кандидатом или реестром и повторите попытку."
+  },
+  "KB_RELEASE_STAGING_FAILED": {
+    "message": "Не удалось подготовить (stage) запланированные версии.",
+    "hint": "Проверьте вывод команды подготовки, устраните указанную проблему и повторите попытку."
+  },
+  "KB_RELEASE_TOKEN_MISSING": {
+    "message": "Отсутствует обязательный токен реестра или GitHub.",
+    "hint": "Настройте требуемый токен реестра или выполните `gh auth login`, затем повторите попытку."
+  },
+  "KB_RELEASE_TREE_DIRTY": {
+    "message": "В рабочем дереве есть незакоммиченные изменения.",
+    "hint": "Закоммитьте или отмените посторонние изменения и повторите команду релиза."
+  },
+  "KB_RUNTIME_APPROVAL_INPUT_INVALID": {
+    "message": "Некорректный запрос подтверждения.",
+    "hint": "Передайте jobId, stepId и действие approve или reject, затем повторите попытку."
+  },
+  "KB_RUNTIME_APPROVAL_LIST_FAILED": {
+    "message": "Не удалось получить список ожидающих подтверждений.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_APPROVAL_NOT_PENDING": {
+    "message": "Шаг workflow не ожидает подтверждения.",
+    "hint": "Выполните \"kb workflow runs view <run-id>\", чтобы проверить состояние шага."
+  },
+  "KB_RUNTIME_APPROVAL_RESOLVE_FAILED": {
+    "message": "Не удалось обработать подтверждение workflow.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_COMMAND_FAILED": {
+    "message": "Не удалось выполнить команду.",
+    "hint": "Выполните `{binary} --help` для просмотра доступных команд и повторите запуск."
+  },
+  "KB_RUNTIME_CONTAINER_UNAVAILABLE": {
+    "message": "Контейнерному рантайму не удалось запустить окружение выполнения плагина.",
+    "hint": "Сбой запуска контейнера: {cause}. Для исправления: {fix}"
+  },
+  "KB_RUNTIME_CONTAINER_NETWORK_UNSUPPORTED": {
+    "message": "Режим контейнера не поддерживает плагины, запрашивающие доступ к сети.",
+    "hint": "Контейнерный режим пока поддерживает только плагины без доступа к сети. Запустите плагин в режиме subprocess или дождитесь реализации сетевого брокера."
+  },
+  "KB_RUNTIME_CONTAINER_TEARDOWN_FAILED": {
+    "message": "Не удалось удалить контейнерное окружение выполнения.",
+    "hint": "Выполните `docker rm -f {container}`, чтобы удалить оставшийся контейнер, и повторите запуск."
+  },
+  "KB_RUNTIME_CONFIRMATION_REQUIRED": {
+    "message": "Это деструктивное действие требует явного подтверждения.",
+    "hint": "Проверьте цель и последствия операции, затем повторите команду с флагом --yes."
+  },
+  "KB_RUNTIME_CRON_LIST_FAILED": {
+    "message": "Не удалось получить список расписаний cron.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_CRON_MUTATION_FAILED": {
+    "message": "Не удалось изменить расписание cron.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_CRON_NOT_FOUND": {
+    "message": "Запрошенное расписание cron не найдено.",
+    "hint": "Выполните \"kb workflow crons list\", чтобы просмотреть доступные расписания."
+  },
+  "KB_RUNTIME_CRON_PLUGIN_READ_ONLY": {
+    "message": "Расписания cron плагинов нельзя изменять через API проекта.",
+    "hint": "Отредактируйте манифест плагина-владельца для изменения этого cron, затем выполните \"kb workflow crons list\"."
+  },
+  "KB_RUNTIME_CRON_SCHEDULER_UNAVAILABLE": {
+    "message": "Планировщик cron недоступен.",
+    "hint": "Выполните \"kb workflow health\" для проверки состояния сервиса и повторите попытку после его готовности."
+  },
+  "KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION": {
+    "message": "Диагностика {originalCode} нарушает объявленный контракт деталей для полей {fields}.",
+    "hint": "Исправьте объявленные детали в источнике диагностики и повторите команду."
+  },
+  "KB_RUNTIME_DISK_FULL": {
+    "message": "Нет свободного места на диске в {path}.",
+    "hint": "Освободите место или очистите кэш и логи в этой директории."
+  },
+  "KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE": {
+    "message": "Для этого пространства имён не подключён хост выполнения.",
+    "hint": "Выполните \"kb logs query --correlation-id {correlationId}\", чтобы проверить запись диспетчеризации Gateway, и убедитесь, что RuntimeServer подключён к Gateway.",
+    "hintWithoutCorrelationId": "Убедитесь, что RuntimeServer запущен и подключён к Gateway, затем повторите команду."
+  },
+  "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE": {
+    "message": "Gateway вернул некорректный результат UX.",
+    "hint": "Выполните \"kb-create doctor\" для проверки Gateway и повторите команду."
+  },
+  "KB_RUNTIME_INPUT_INVALID": {
+    "message": "Переданы некорректные входные данные.",
+    "hint": "Исправьте указанные поля и повторите попытку."
+  },
+  "KB_RUNTIME_UNKNOWN_COMMAND": {
+    "message": "Запрошенная команда недоступна.",
+    "hint": "Выполните `{binary} --help` для просмотра доступных команд и повторите попытку с зарегистрированной командой."
+  },
+  "KB_RUNTIME_PAYLOAD_TOO_LARGE": {
+    "message": "Тело запроса превышает допустимый размер {limit}.",
+    "hint": "Уменьшите размер тела запроса до {limit} и отправьте его повторно."
+  },
+  "KB_RUNTIME_JOB_CANCEL_FAILED": {
+    "message": "Не удалось отменить задачу.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_JOB_GET_FAILED": {
+    "message": "Не удалось загрузить задачу.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_JOB_INPUT_INVALID": {
+    "message": "Некорректный запрос на отправку задачи.",
+    "hint": "Исправьте поля отправки задачи и повторите попытку."
+  },
+  "KB_RUNTIME_JOB_LIST_FAILED": {
+    "message": "Не удалось получить список задач.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_JOB_LOGS_FAILED": {
+    "message": "Не удалось загрузить логи задачи.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_JOB_NOT_FOUND": {
+    "message": "Запрошенная задача не найдена.",
+    "hint": "Выполните \"kb workflow job list\", чтобы просмотреть доступные задачи."
+  },
+  "KB_RUNTIME_JOB_STEPS_FAILED": {
+    "message": "Не удалось загрузить шаги задачи.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_JOB_SUBMIT_FAILED": {
+    "message": "Не удалось отправить задачу.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_LOGS_UNAVAILABLE": {
+    "message": "Хранилище логов недоступно.",
+    "hint": "Сначала попробуйте \"kb logs query\", затем проверьте исходные файлы логов в .kb/logs."
+  },
+  "KB_RUNTIME_MCP_INVALID_ARGUMENTS": {
+    "message": "Аргумент {argument} должен соответствовать ожидаемому формату {expected}.",
+    "hint": "Вызовите tools/list для проверки inputSchema инструмента, исправьте {argument} и повторите вызов."
+  },
+  "KB_RUNTIME_MCP_TOOL_FORBIDDEN": {
+    "message": "API-токен не имеет прав на вызов MCP-инструмента {tool}.",
+    "hint": "Используйте API-токен с ролью, разрешающей вызов этого инструмента, и повторите запрос."
+  },
+  "KB_RUNTIME_MCP_UNKNOWN_TOOL": {
+    "message": "MCP-инструмент {tool} недоступен в этом проекте.",
+    "hint": "Вызовите tools/list, чтобы узнать список доступных инструментов проекта."
+  },
+  "KB_RUNTIME_RATE_LIMITED": {
+    "message": "Достигнут лимит запросов; повторите через {retryAfter}.",
+    "hint": "Подождите и повторите попытку либо снизьте частоту запросов."
+  },
+  "KB_RUNTIME_RESOURCE_NOT_FOUND": {
+    "message": "Запрошенный ресурс не найден.",
+    "hint": "Проверьте идентификатор или имя ресурса и повторите команду."
+  },
+  "KB_RUNTIME_REQUEST_CANCELLED": {
+    "message": "Клиент отменил запрос до его завершения.",
+    "hint": "Повторите запрос, когда будете готовы."
+  },
+  "KB_RUNTIME_PROCESS_LIMIT_EXCEEDED": {
+    "message": "Управляемый процесс {process} в {cwd} превысил лимит {resource}: зафиксировано {observed}, разрешено {allowed}.",
+    "hint": "Снизьте потребление ресурсов или увеличьте объявленную квоту плагина-владельца, затем перезапустите {process} из {cwd}."
+  },
+  "KB_RUNTIME_TIMEOUT": {
+    "message": "Превышено время ожидания операции.",
+    "hint": "Выполните \"kb logs query --correlation-id {correlationId}\", чтобы проанализировать таймаут, затем повторите операцию или увеличьте таймаут.",
+    "hintWithoutCorrelationId": "Выполните `kb logs query`, чтобы проанализировать таймаут, затем повторите операцию или увеличьте таймаут."
+  },
+  "KB_RUNTIME_UNEXPECTED": {
+    "message": "Операция завершилась неожиданной ошибкой.",
+    "hint": "Выполните \"kb logs query --correlation-id {correlationId}\", чтобы просмотреть детали сбоя и стек вызовов.",
+    "hintWithoutCorrelationId": "Выполните `kb logs query`, чтобы просмотреть детали сбоя и стек вызовов."
+  },
+  "KB_RUNTIME_WORKFLOW_API_FAILURE": {
+    "message": "API workflow не смог выполнить запрос.",
+    "hint": "Выполните \"kb workflow health\" для проверки состояния сервиса и повторите попытку после устранения проблемы."
+  },
+  "KB_RUNTIME_WORKFLOW_CONFLICT": {
+    "message": "Операция workflow конфликтует с текущим состоянием запуска.",
+    "hint": "Выполните \"kb workflow runs view <run-id>\", чтобы проверить текущее состояние перед повтором."
+  },
+  "KB_RUNTIME_WORKFLOW_GET_FAILED": {
+    "message": "Не удалось загрузить определение workflow.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_WORKFLOW_INPUT_INVALID": {
+    "message": "Входные данные запуска workflow некорректны.",
+    "hint": "Укажите все обязательные входные параметры workflow и повторите запуск."
+  },
+  "KB_RUNTIME_WORKFLOW_LIST_FAILED": {
+    "message": "Не удалось получить список определений workflow.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_WORKFLOW_NOT_FOUND": {
+    "message": "Запрошенный workflow не найден.",
+    "hint": "Выполните \"kb workflow defs list\", чтобы просмотреть доступные идентификаторы workflow."
+  },
+  "KB_RUNTIME_WORKFLOW_PROJECT_ID_REQUIRED": {
+    "message": "Демон workflow не получил идентификатор зарегистрированного проекта.",
+    "hint": "Выполните \"kb-dev start --help\", затем запустите демон workflow через лаунчер рантайма проекта."
+  },
+  "KB_RUNTIME_WORKFLOW_REFRESH_FAILED": {
+    "message": "Не удалось обновить определения workflow.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_WORKFLOW_RERUN_NOT_APPLICABLE": {
+    "message": "В запуске workflow нет завершившихся с ошибкой задач для повторного запуска.",
+    "hint": "Выполните \"kb workflow runs view <run-id>\", чтобы проверить запуск перед повтором."
+  },
+  "KB_RUNTIME_WORKFLOW_RUNS_LIST_FAILED": {
+    "message": "Не удалось получить список запусков для этого workflow.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_WORKFLOW_RUN_CANCEL_CONFLICT": {
+    "message": "Запуск workflow уже завершён и не может быть отменён.",
+    "hint": "Выполните \"kb workflow runs view <run-id>\", чтобы проверить его текущее состояние."
+  },
+  "KB_RUNTIME_WORKFLOW_RUN_CANCEL_FAILED": {
+    "message": "Не удалось отменить запуск workflow.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_WORKFLOW_RUN_GET_FAILED": {
+    "message": "Не удалось загрузить запуск workflow.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_WORKFLOW_RUN_LIST_FAILED": {
+    "message": "Не удалось получить список запусков workflow.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_WORKFLOW_RUN_LOGS_FAILED": {
+    "message": "Не удалось загрузить логи запуска workflow.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND": {
+    "message": "Запуск workflow {runId} не найден.",
+    "hint": "Выполните \"kb workflow runs list\", чтобы просмотреть доступные запуски."
+  },
+  "KB_RUNTIME_WORKFLOW_RUN_RERUN_FAILED": {
+    "message": "Не удалось перезапустить выполнение workflow.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_WORKFLOW_RUN_RESTART_CONFLICT": {
+    "message": "Активный запуск workflow нельзя перезапустить.",
+    "hint": "Дождитесь завершения запуска workflow и повторите перезапуск."
+  },
+  "KB_RUNTIME_WORKFLOW_RUN_RESTART_FAILED": {
+    "message": "Не удалось перезапустить запуск workflow.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_WORKFLOW_RUN_START_FAILED": {
+    "message": "Не удалось запустить workflow.",
+    "hint": "Выполните \"kb logs query\" для проверки сервиса workflow, устраните причину и повторите попытку."
+  },
+  "KB_RUNTIME_WORKFLOW_SNAPSHOT_NOT_FOUND": {
+    "message": "Снимок запуска workflow не найден.",
+    "hint": "Выполните \"kb workflow runs list\", чтобы выбрать запуск с доступным снимком."
+  },
+  "KB_RUNTIME_WORKFLOW_STEP_NOT_FOUND": {
+    "message": "Шаг workflow {stepId} не найден.",
+    "hint": "Выполните \"kb workflow runs view <run-id>\", чтобы просмотреть шаги workflow."
+  },
+  "KB_SERVICE_HEALTH_TIMEOUT": {
+    "message": "Сервисы не перешли в исправное состояние до истечения таймаута готовности.",
+    "hint": "Выполните `kb-env status`, проверьте логи сервисов и повторите попытку после устранения сбоя."
+  },
+  "KB_SERVICE_UNAVAILABLE": {
+    "message": "Контролируемый сервис сообщил о сбое.",
+    "hint": "Выполните `kb-dev status`, чтобы проверить состояние сервиса и его health-проверки."
+  },
+  "KB_UPDATE_APPLY_FAILED": {
+    "message": "Не удалось применить обновление; восстановлена предыдущая версия {version}.",
+    "hint": "Проверьте локальный лог и диагностическое досье, устраните причину и повторите \"kb-create update\"."
+  },
+  "KB_UPDATE_DOWNGRADE_REFUSED": {
+    "message": "Запрошенная версия платформы {target} старше установленной версии {installed}.",
+    "hint": "Используйте `kb-create rollback`."
+  },
+  "KB_UPDATE_DOWNLOAD_FAILED": {
+    "message": "Не удалось загрузить обновление.",
+    "hint": "Проверьте подключение к сети и повторите обновление."
+  },
+  "KB_UPDATE_HOST_NOT_HEALTHY": {
+    "message": "Хост не вышел в исправное состояние после обновления; восстановление вернуло последнюю рабочую версию либо требует внимания.",
+    "hint": "Проверьте установленную и запущенную версии командой `kb-create doctor --platform-root ROOT`, затем сообщите correlationId."
+  },
+  "KB_UPDATE_INCOMPATIBLE": {
+    "message": "Обновление несовместимо с установленным {kind} {id} версии {selectedVersion}; объявленный диапазон совместимости: {requiredRange}.",
+    "hint": "Сначала обновите или удалите {kind} {id}, затем повторите `kb-create update`."
+  },
+  "KB_UPDATE_NO_SNAPSHOT": {
+    "message": "Нет снимка для отката.",
+    "hint": "Переустановите предыдущую версию командой \"kb-create apply\"."
+  },
+  "KB_UPDATE_SECRET_REFUSED": {
+    "message": "Обновление не может изменить или создать секрет установки {secret}.",
+    "hint": "Остановите хост и выполните `kb-create apply` с требуемым параметром `--secret-env`."
+  },
+  "KB_UPDATE_VERIFY_FAILED": {
+    "message": "Проверка после обновления не пройдена; выполнен откат к версии {version}.",
+    "hint": "Изучите диагностическое досье и сообщите correlationId."
+  },
+  "KB_PLUGIN_COMMAND_FAILED": {
+    "message": "Команда плагина {command} в {plugin}: {failureReason}.",
+    "hint": "Выполните \"kb logs query --correlation-id {correlationId}\", чтобы просмотреть детали сбоя и стек вызовов, затем исправьте указанную проблему плагина.",
+    "hintWithoutCorrelationId": "Выполните `kb logs query`, чтобы просмотреть детали сбоя и стек вызовов, затем исправьте указанную проблему плагина."
+  },
+  "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": {
+    "message": "WebSocket-соединение {connectionId} неизвестно или закрыто.",
+    "hint": "Переподключите WebSocket-клиент для получения активного соединения и повторите операцию."
+  },
+  "ACQUIRE_TIMEOUT": {
+    "message": "Свободный воркер не появился в течение {acquireTimeoutMs} мс.",
+    "hint": "Выполните `kb health`, чтобы проверить ёмкость пула воркеров, и повторите попытку, когда воркер освободится."
+  },
+  "QUEUE_FULL": {
+    "message": "Очередь пула воркеров заполнена ({queueSize}/{maxQueueSize}).",
+    "hint": "Выполните `kb health`, чтобы проверить ёмкость пула воркеров, и повторите попытку, когда воркер освободится."
+  },
+  "WORKER_CRASHED": {
+    "message": "Процесс воркера аварийно завершился.",
+    "hint": "Выполните `kb health`, чтобы проверить состояние пула воркеров, и повторите попытку после их восстановления."
+  },
+  "WORKER_START_FAILED": {
+    "message": "Не удалось запустить воркер.",
+    "hint": "Выполните `kb health`, чтобы узнать записанную причину сбоя запуска воркера ({failureCode}), и повторите попытку после указанной задержки."
+  },
+  "WORKER_TREE_UNVERIFIED": {
+    "message": "Не удалось проверить дерево процессов воркера после завершения.",
+    "hint": "Выполните `kb health`, чтобы проверить состояние пула воркеров и неподтверждённые деревья процессов."
+  },
+  "WORKER_UNAVAILABLE": {
+    "message": "Нет доступных воркеров, и запуск новых воркеров завершается ошибкой.",
+    "hint": "Выполните `kb health`, чтобы узнать записанную причину сбоя запуска воркера ({failureCode}), и повторите попытку после восстановления воркеров."
+  },
+  "KB_RUNTIME_FRAME_TOO_LARGE": {
+    "message": "Дочерний процесс отправил управляющий кадр больше допустимого размера.",
+    "hint": "Уменьшите размер полезной нагрузки platform RPC плагина и повторите команду."
+  },
+  "KB_RELEASE_CANDIDATE_POLICY_REJECTED": {
+    "message": "Кандидат {candidateId} не удовлетворяет политике доставки для цели {target}.",
+    "hint": "Проверьте политику ворот канала и тип цели: каналы с обязательной проверкой требуют пройденного release-case gate для каждой цели, а публичные цели требуют такой канал."
+  },
+  "KB_RELEASE_DELIVERY_TARGET_INVALID": {
+    "message": "Релизный поток {flow} не объявляет цель доставки {target}.",
+    "hint": "Объявите release.flows.{flow}.deliveryTargets.{target} с registry и типом test или public, затем повторите kb release artifact publish --target {target}."
+  },
+  "KB_ACTIVITY_CONFLICT": {
+    "message": "Запись активности была изменена.",
+    "hint": "Перечитайте текущую запись и повторите попытку."
+  },
+  "KB_ACTIVITY_EXPIRED": {
+    "message": "Запрос активности истёк.",
+    "hint": "Попросите владельца открыть новый запрос."
+  },
+  "KB_ACTIVITY_FORBIDDEN": {
+    "message": "Операция с активностью не разрешена.",
+    "hint": "Проверьте ваши права доступа к проекту."
+  },
+  "KB_ACTIVITY_INVALID_INPUT": {
+    "message": "Некорректные входные данные активности.",
+    "hint": "Исправьте входные данные и повторите попытку."
+  },
+  "KB_ACTIVITY_NOT_FOUND": {
+    "message": "Ресурс активности недоступен.",
+    "hint": "Проверьте идентификатор ресурса и доступ к проекту."
+  },
+  "KB_ACTIVITY_UNAUTHENTICATED": {
+    "message": "Требуется подтверждённая идентификация проекта.",
+    "hint": "Выполните аутентификацию и выберите проект."
+  },
+  "KB_ACTIVITY_UNAVAILABLE": {
+    "message": "Владелец активности недоступен.",
+    "hint": "Дождитесь повторного подключения владельца."
+  },
+  "KB_ACTIVITY_RESYNC_REQUIRED": {
+    "message": "Курсор активности недоступен.",
+    "hint": "Запросите свежий снимок активности."
+  },
+  "KB_GATEWAY_RECOVERY_FAILED": {
+    "message": "Не удалось восстановить Gateway.",
+    "hint": "Проверьте диагностику восстановления и состояние базы данных Gateway, затем повторите попытку."
+  },
+  "KB_WORKSPACE_PATCH_EXPORT_FAILED": {
+    "message": "Git не смог подготовить патч рабочего пространства.",
+    "hint": "Проверьте состояние репозитория, чистоту рабочего дерева и конфигурацию Git, затем повторите попытку."
+  },
+  "KB_WORKSPACE_PATCH_BASE_MISMATCH": {
+    "message": "Базовый коммит рабочего пространства не соответствует запрошенному source ref.",
+    "hint": "Используйте существующее рабочее пространство с его записанным source ref или создайте новое для запрошенного source ref."
+  },
+  "KB_WORKSPACE_PATCH_BASE_MISSING": {
+    "message": "Метаданные базового коммита рабочего пространства отсутствуют или некорректны.",
+    "hint": "Пересоздайте рабочее пространство, чтобы записать метаданные базового коммита перед экспортом патча."
+  },
+  "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED": {
+    "message": "Не удалось подтвердить владельца рабочего пространства.",
+    "hint": "Убедитесь, что рабочее пространство принадлежит текущему ID запуска, прежде чем обращаться к нему или экспортировать патч."
+  },
+  "KB_WORKSPACE_PATCH_ROOT_MISMATCH": {
+    "message": "Корень Git рабочего пространства не соответствует запрошенному рабочему пространству или проекту-владельцу.",
+    "hint": "Проверьте ID рабочего пространства, корень проекта и конфигурацию директории worktree перед повтором."
+  },
+  "KB_WORKSPACE_PATCH_WORKSPACE_MISSING": {
+    "message": "Директория рабочего пространства не существует.",
+    "hint": "Материализуйте рабочее пространство перед экспортом патча или проверьте, не было ли оно очищено."
+  },
+  "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED": {
+    "message": "Настроенный провайдер рабочих пространств не поддерживает Git source ref.",
+    "hint": "Настройте провайдер рабочих пространств с поддержкой Git source ref (например, workspace-worktree) или не указывайте target.sourceRef."
+  }
+}

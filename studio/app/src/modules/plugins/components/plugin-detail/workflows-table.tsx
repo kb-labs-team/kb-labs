@@ -1,27 +1,29 @@
 import { UITable, UICard, UIText, useUITheme, type UITableColumn } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 
 interface WorkflowsTableProps {
   handlers: any[];
 }
 
 export function WorkflowsTable({ handlers }: WorkflowsTableProps) {
+  const { t } = useLocale();
   const { token } = useUITheme();
 
   const columns: UITableColumn<any>[] = [
     {
-      title: 'ID',
+      title: t('plugins.common.id', undefined, 'ID'),
       dataIndex: 'id',
       key: 'id',
       render: (id) => <UIText style={{ fontFamily: token.fontFamilyCode }}>{id}</UIText>,
     },
     {
-      title: 'Description',
+      title: t('plugins.common.description', undefined, 'Description'),
       dataIndex: 'describe',
       key: 'describe',
       render: (desc) => (typeof desc === 'string' ? desc : desc ? JSON.stringify(desc) : '--'),
     },
     {
-      title: 'Handler',
+      title: t('plugins.common.handler', undefined, 'Handler'),
       dataIndex: 'handler',
       key: 'handler',
       render: (handler) => (

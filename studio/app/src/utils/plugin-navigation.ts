@@ -1,4 +1,5 @@
 import { normalizeStudioNavigationSection, type StudioNavigationSection } from '@kb-labs/plugin-contracts/studio-navigation';
+import type { PluginI18nManifestOverlay } from '@kb-labs/plugin-contracts/i18n';
 import type { StudioRegistryV2 } from '@kb-labs/studio-federation';
 import { canAccessPluginMenu } from './plugin-access';
 
@@ -20,20 +21,40 @@ export type PluginNavModel = {
   routes: PluginNavRoute[];
 };
 
-export function buildPluginNavModel(registry: StudioRegistryV2, permissions: ReadonlySet<string>): PluginNavModel[] {
+export type ManifestI18nMap = Readonly<Record<string, {
+  revision: string;
+  manifest: PluginI18nManifestOverlay;
+}>>;
+
+export function buildPluginNavModel(
+  registry: StudioRegistryV2,
+  permissions: ReadonlySet<string>,
+  options?: {
+    manifestI18n?: ManifestI18nMap;
+    locale?: string;
+  },
+): PluginNavModel[] {
   const groups = new Map<string, PluginNavModel>();
+  const manifestI18n = options?.manifestI18n;
+  const collator = new Intl.Collator(options?.locale ?? 'en', { sensitivity: 'base' });
 
   for (const plugin of registry.plugins) {
-    if (!plugin.menus || plugin.menus.length === 0) {continue;}
+    if (!plugin.menus || plugin.menus.length === 0) { continue; }
 
-    const menus = plugin.menus.filter(menu => canAccessPluginMenu(plugin, menu, permissions));
+    const menus = plugin.menus.filter((menu) => canAccessPluginMenu(plugin, menu, permissions));
     if (!menus.length) { continue; }
-    const parentMenu = menus.find(m => !m.parentId);
+    const parentMenu = menus.find((m) => !m.parentId);
+    const overlay = manifestI18n?.[plugin.pluginId]?.manifest;
 
     if (!groups.has(plugin.pluginId)) {
+      const localizedParentLabel = parentMenu ? overlay?.menus?.[parentMenu.id]?.label : undefined;
       groups.set(plugin.pluginId, {
         pluginId: plugin.pluginId,
-        displayName: parentMenu?.label ?? plugin.displayName ?? plugin.pluginId,
+        displayName: localizedParentLabel
+          ?? overlay?.display?.name
+          ?? parentMenu?.label
+          ?? plugin.displayName
+          ?? plugin.pluginId,
         icon: parentMenu?.icon,
         section: normalizeStudioNavigationSection(plugin.navigation?.section),
         routes: [],
@@ -45,13 +66,15 @@ export function buildPluginNavModel(registry: StudioRegistryV2, permissions: Rea
     for (const menu of menus) {
       // A group may target its first page for navigation. Its child already
       // supplies that destination with the page's own label.
-      if (menus.some(child => child.parentId === menu.id && child.target === menu.target)) { continue; }
-      const targetPage = plugin.pages.find(p => p.id === menu.target);
+      if (menus.some((child) => child.parentId === menu.id && child.target === menu.target)) { continue; }
+      const targetPage = plugin.pages.find((p) => p.id === menu.target);
       const path = targetPage?.route ?? `/p/${menu.target}`;
+      const localizedMenuLabel = overlay?.menus?.[menu.id]?.label
+        ?? (targetPage ? overlay?.pages?.[targetPage.id]?.title : undefined);
 
       group.routes.push({
         key: menu.id,
-        label: menu.label,
+        label: localizedMenuLabel ?? menu.label,
         path,
         pageId: targetPage!.id,
         queryKeys: targetPage?.queryKeys,
@@ -65,5 +88,5 @@ export function buildPluginNavModel(registry: StudioRegistryV2, permissions: Rea
     group.routes.sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
   }
 
-  return Array.from(groups.values()).sort((a, b) => a.displayName.localeCompare(b.displayName));
+  return Array.from(groups.values()).sort((a, b) => collator.compare(a.displayName, b.displayName));
 }

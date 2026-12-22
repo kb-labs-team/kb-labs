@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { useData, UIDropdown, UIButton, UITypographyText, UISpin, UITooltip, UIIcon, useUITheme } from '@kb-labs/sdk/studio';
+import { useData, usePluginI18n, UIDropdown, UIButton, UITypographyText, UISpin, UITooltip, UIIcon, useUITheme } from '@kb-labs/sdk/studio';
 import type { AgentSessionInfo } from '../../contracts/index.js';
 
 interface SessionSelectorProps {
@@ -12,7 +12,11 @@ interface SessionSelectorProps {
   onNewChat: () => void;
 }
 
-function formatRelativeTime(dateStr: string): string {
+function formatRelativeTime(
+  dateStr: string,
+  t: (key: string, params?: Record<string, string | number>, fallback?: string) => string,
+  locale: string,
+): string {
   const date = new Date(dateStr);
   const now = new Date();
   const diffMs = now.getTime() - date.getTime();
@@ -20,11 +24,11 @@ function formatRelativeTime(dateStr: string): string {
   const diffHours = Math.floor(diffMs / 3600000);
   const diffDays = Math.floor(diffMs / 86400000);
 
-  if (diffMins < 1) { return 'just now'; }
-  if (diffMins < 60) { return `${diffMins}m ago`; }
-  if (diffHours < 24) { return `${diffHours}h ago`; }
-  if (diffDays < 7) { return `${diffDays}d ago`; }
-  return date.toLocaleDateString();
+  if (diffMins < 1) { return t('sessionSelector.justNow', undefined, 'just now'); }
+  if (diffMins < 60) { return t('sessionSelector.minutesAgo', { count: diffMins }, `${diffMins}m ago`); }
+  if (diffHours < 24) { return t('sessionSelector.hoursAgo', { count: diffHours }, `${diffHours}h ago`); }
+  if (diffDays < 7) { return t('sessionSelector.daysAgo', { count: diffDays }, `${diffDays}d ago`); }
+  return date.toLocaleDateString(locale);
 }
 
 export function SessionSelector({
@@ -33,27 +37,29 @@ export function SessionSelector({
   onNewChat,
 }: SessionSelectorProps) {
   const { token } = useUITheme();
+  const { t, locale } = usePluginI18n('@kb-labs/agents');
   const { data: sessionsData, isLoading } = useData<{ sessions: AgentSessionInfo[]; total: number }>(
     '/v1/plugins/agents/sessions?limit=20',
   );
 
   const sessions = sessionsData?.sessions ?? [];
   const current = sessions.find((s) => s.id === currentSessionId);
-  const label = current ? (current.name || current.task || 'Untitled') : 'New chat';
+  const untitled = t('chatList.untitled', undefined, 'Untitled');
+  const label = current ? (current.name || current.task || untitled) : t('chatList.newChat', undefined, 'New chat');
 
   const items = isLoading
     ? [{ key: 'loading', label: <UISpin size="small" />, disabled: true }]
     : sessions.length === 0
-    ? [{ key: 'empty', label: <UITypographyText type="secondary">No sessions yet</UITypographyText>, disabled: true }]
+    ? [{ key: 'empty', label: <UITypographyText type="secondary">{t('sessionSelector.empty', undefined, 'No sessions yet')}</UITypographyText>, disabled: true }]
     : sessions.map((session) => ({
         key: session.id,
         label: (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, minWidth: 220 }}>
             <UITypographyText ellipsis style={{ maxWidth: 190 }}>
-              {session.name || session.task || 'Untitled'}
+              {session.name || session.task || untitled}
             </UITypographyText>
             <UITypographyText type="secondary" style={{ fontSize: 11, flexShrink: 0 }}>
-              {formatRelativeTime(session.lastActivityAt)}
+              {formatRelativeTime(session.lastActivityAt, t, locale)}
             </UITypographyText>
           </div>
         ),
@@ -71,9 +77,9 @@ export function SessionSelector({
         </UIButton>
       </UIDropdown>
 
-      <UITooltip title="New chat">
+      <UITooltip title={t('chatList.newChat', undefined, 'New chat')}>
         <UIButton
-          aria-label="New chat"
+          aria-label={t('chatList.newChat', undefined, 'New chat')}
           shape="circle"
           size="small"
           variant="primary"

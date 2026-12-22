@@ -4,8 +4,7 @@
 
 import * as React from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { UIButton, UICard, UIResult, useTheme } from '@kb-labs/sdk/studio';
-import { useMutateData } from '@kb-labs/sdk/studio';
+import { UIButton, UICard, UIResult, useTheme, useMutateData, usePluginI18n } from '@kb-labs/sdk/studio';
 import { PlanStep } from './steps/PlanStep';
 import { ChangelogStep } from './steps/ChangelogStep';
 import { PreviewStep } from './steps/PreviewStep';
@@ -14,13 +13,7 @@ import type { ResetPlanRequest, ResetPlanResponse } from '../../contracts/index.
 
 type StepKey = 'plan' | 'changelog' | 'preview' | 'release';
 
-const STEPS: Array<{ key: StepKey; title: string }> = [
-  { key: 'plan', title: 'Plan' },
-  { key: 'changelog', title: 'Changelog' },
-  { key: 'preview', title: 'Preview' },
-  { key: 'release', title: 'Release' },
-];
-const STEP_KEYS: StepKey[] = STEPS.map((s) => s.key);
+const STEP_KEYS: StepKey[] = ['plan', 'changelog', 'preview', 'release'];
 const STEP_INDEX: Record<StepKey, number> = { plan: 0, changelog: 1, preview: 2, release: 3 };
 
 interface ReleaseStepperProps {
@@ -29,9 +22,17 @@ interface ReleaseStepperProps {
 }
 
 export function ReleaseStepper({ selectedScope, selectedScopePath }: ReleaseStepperProps) {
+  const { t } = usePluginI18n('@kb-labs/release');
   const [searchParams, setSearchParams] = useSearchParams();
   const { antdToken: token } = useTheme();
   const { mutateAsync: resetPlan } = useMutateData<ResetPlanRequest, ResetPlanResponse>('/v1/plugins/release/plan', 'DELETE');
+
+  const steps: Array<{ key: StepKey; title: string }> = [
+    { key: 'plan', title: t('stepper.step.plan', undefined, 'Plan') },
+    { key: 'changelog', title: t('stepper.step.changelog', undefined, 'Changelog') },
+    { key: 'preview', title: t('stepper.step.preview', undefined, 'Preview') },
+    { key: 'release', title: t('stepper.step.release', undefined, 'Release') },
+  ];
 
   const stepParam = searchParams.get('step') as StepKey | null;
   const currentStep = STEP_INDEX[stepParam as StepKey] ?? 0;
@@ -57,7 +58,7 @@ export function ReleaseStepper({ selectedScope, selectedScopePath }: ReleaseStep
   };
 
   const handleNext = () => {
-    if (currentStep < STEPS.length - 1) { setCurrentStep(currentStep + 1); }
+    if (currentStep < steps.length - 1) { setCurrentStep(currentStep + 1); }
   };
 
   const handlePrev = () => {
@@ -78,8 +79,8 @@ export function ReleaseStepper({ selectedScope, selectedScopePath }: ReleaseStep
       <UICard>
         <UIResult
           status="info"
-          title="Select a scope"
-          subTitle="Please select a package or monorepo scope to start the release process."
+          title={t('stepper.noScope.title', undefined, 'Select a scope')}
+          subTitle={t('stepper.noScope.subtitle', undefined, 'Please select a package or monorepo scope to start the release process.')}
         />
       </UICard>
     );
@@ -90,11 +91,11 @@ export function ReleaseStepper({ selectedScope, selectedScopePath }: ReleaseStep
       <UICard>
         <UIResult
           status="success"
-          title="Release Complete!"
-          subTitle="Your packages have been published successfully."
+          title={t('stepper.complete.title', undefined, 'Release Complete!')}
+          subTitle={t('stepper.complete.subtitle', undefined, 'Your packages have been published successfully.')}
           extra={[
             <UIButton key="new" variant="primary" onClick={handleStartOver}>
-              Start New Release
+              {t('stepper.complete.startNew', undefined, 'Start New Release')}
             </UIButton>,
           ]}
         />
@@ -126,7 +127,7 @@ export function ReleaseStepper({ selectedScope, selectedScopePath }: ReleaseStep
       }}
       >
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 13 }}>
-          {STEPS.map((step, index) => {
+          {steps.map((step, index) => {
             const isCurrent = index === currentStep;
             const isDone = index < currentStep;
             const clickable = isDone;
@@ -149,11 +150,11 @@ export function ReleaseStepper({ selectedScope, selectedScopePath }: ReleaseStep
         </div>
         <div style={{ display: 'flex', gap: 4 }}>
           <UIButton variant="text" onClick={handlePrev} disabled={currentStep === 0} size="small">
-            Back
+            {t('stepper.back', undefined, 'Back')}
           </UIButton>
-          {currentStep < STEPS.length - 1 && (
+          {currentStep < steps.length - 1 && (
             <UIButton variant="link" onClick={handleNext} disabled={!canGoNext()} size="small">
-              Next
+              {t('stepper.next', undefined, 'Next')}
             </UIButton>
           )}
         </div>

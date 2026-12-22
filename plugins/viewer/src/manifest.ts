@@ -16,6 +16,9 @@ export const manifest = {
     description: 'Browse project architecture maps, Markdown, PDF, and Office documents',
     tags: ['studio', 'architecture', 'documents', 'viewer'],
   },
+  i18n: {
+    locales: ['en', 'ru'],
+  },
   platform: { requires: [], optional: ['cache', 'logger'] },
   rest: {
     basePath: '/v1/plugins/viewer',
