@@ -5,6 +5,12 @@ import { getListenOptions } from "@kb-labs/shared-http";
 import { RegistryService } from "@kb-labs/marketplace-registry-core";
 import { createRegistryServer } from "@kb-labs/marketplace-registry-api";
 
+function parseCsvEnv(value: string | undefined): string[] | undefined {
+  if (!value) { return undefined; }
+  const entries = value.split(',').map((item) => item.trim()).filter(Boolean);
+  return entries.length > 0 ? entries : undefined;
+}
+
 async function main(): Promise<void> {
   await runService({
     appId: "marketplace-registry",
@@ -26,6 +32,8 @@ async function main(): Promise<void> {
         logger: platform.logger,
         baseUrl: process.env.KB_REGISTRY_URL ?? `http://localhost:${port}`,
         signingPrivateKey: process.env.KB_REGISTRY_SIGNING_KEY,
+        officialNamespaces: parseCsvEnv(process.env.KB_REGISTRY_OFFICIAL_NAMESPACES),
+        officialPublisherNamespaces: parseCsvEnv(process.env.KB_REGISTRY_OFFICIAL_PUBLISHER_NAMESPACES),
         siteUrl: process.env.KB_SITE_URL ?? "https://kblabs.ru",
       });
 

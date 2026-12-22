@@ -1,9 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { createHash, generateKeyPairSync, verify as cryptoVerify } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import multipart from '@fastify/multipart';
-import type { ILogger } from '@kb-labs/core-platform';
+import type { ICache, ILogger, IStorage } from '@kb-labs/core-platform';
+import { RegistryService } from '@kb-labs/marketplace-registry-core';
 import { registerPackageRoutes } from '../routes/packages.js';
 import { createRegistryAuthMiddleware } from '../auth-middleware.js';
+import { createRegistryServer } from '../server.js';
 
 const REGISTRY_INTERNAL_SECRET = 'registry-test-internal-secret';
 const gatewayHeaders = (authCtx?: { namespaceId: string; permissions?: string[] }): Record<string, string> => ({
@@ -800,6 +803,230 @@ describe('S-380.4 — API search query length limit and Content-Disposition sani
       });
       expect(res403.statusCode).toBe(403);
       expect(res403.json()).toMatchObject({ code: 'FORBIDDEN' });
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('official signing and channel HTTP integration', () => {
+  function createMemoryStorage(): IStorage {
+    const store = new Map<string, Buffer>();
+    return {
+      read: async (path) => store.get(path) ?? null,
+      write: async (path, data) => { store.set(path, Buffer.isBuffer(data) ? data : Buffer.from(data)); },
+      delete: async (path) => { store.delete(path); },
+      list: async (prefix) => [...store.keys()].filter(k => k.startsWith(prefix)),
+      exists: async (path) => store.has(path),
+    };
+  }
+
+  function createMemoryCache(): ICache {
+    const store = new Map<string, unknown>();
+    return {
+      get: async (key) => (store.get(key) as any) ?? null,
+      set: async (key, value) => { store.set(key, value); },
+      delete: async (key) => { store.delete(key); },
+      clear: async () => { store.clear(); },
+      setIfNotExists: async (key, value) => {
+        if (store.has(key)) { return false; }
+        store.set(key, value);
+        return true;
+      },
+      zadd: async () => {},
+      zrangebyscore: async () => [],
+      zrem: async () => {},
+    };
+  }
+
+  it('enforces official-only Ed25519 signing, returns 403+hint on impersonation, and supports channel promotion', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const registry = new RegistryService({
+      storage: createMemoryStorage(),
+      cache: createMemoryCache(),
+      logger: noopLog,
+      baseUrl: 'https://registry.test',
+      signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      officialPublisherNamespaces: ['ns-official'],
+    });
+    const app = await createRegistryServer({
+      logger: noopLog,
+      registry,
+      internalSecret: REGISTRY_INTERNAL_SECRET,
+    });
+
+    try {
+      // 1. Unauthorized publisher impersonating @kb-labs is rejected with 403 + hint.
+      const spoof = publishMultipartBody(Buffer.from('evil'), {
+        meta: { name: '@kb-labs/spoof', version: '1.0.0', identity: '@kb-labs/spoof' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+      });
+      const spoofRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: spoof.payload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'ns-attacker' }),
+          'x-author-handle': 'attacker',
+          'content-type': `multipart/form-data; boundary=${spoof.boundary}`,
+        },
+      });
+      expect(spoofRes.statusCode).toBe(403);
+      expect(spoofRes.json()).toMatchObject({ code: 'OFFICIAL_NAMESPACE_FORBIDDEN' });
+      expect(spoofRes.json().hint).toBeTruthy();
+
+      // 2. Third-party upload succeeds unsigned with intact SHA-256.
+      const thirdPartyBytes = Buffer.from('community-pkg');
+      const thirdParty = publishMultipartBody(thirdPartyBytes, {
+        meta: { name: 'tool', version: '1.0.0', identity: '@community/tool' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+      });
+      const thirdPartyRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: thirdParty.payload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'ns-community' }),
+          'x-author-handle': 'community',
+          'content-type': `multipart/form-data; boundary=${thirdParty.boundary}`,
+        },
+      });
+      expect(thirdPartyRes.statusCode).toBe(201);
+      expect(thirdPartyRes.json().trust).toBe('untrusted');
+      expect(thirdPartyRes.json().signature).toBeUndefined();
+
+      // 3. Invalid channel on publish returns 422.
+      const badChannel = publishMultipartBody(Buffer.from('bad-ch'), {
+        meta: { name: 'tool', version: '1.0.1', identity: '@community/tool' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+        channel: 'nightly',
+      });
+      const badChannelRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: badChannel.payload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'ns-community' }),
+          'x-author-handle': 'community',
+          'content-type': `multipart/form-data; boundary=${badChannel.boundary}`,
+        },
+      });
+      expect(badChannelRes.statusCode).toBe(422);
+      expect(badChannelRes.json()).toMatchObject({ code: 'INVALID_CHANNEL' });
+
+      // 4. Official publisher uploads stable 1.0.0, canary 1.1.0-canary.1, and candidate 1.1.0.
+      const stableBytes = Buffer.from('official-stable-1.0.0');
+      const stable = publishMultipartBody(stableBytes, {
+        meta: { name: 'adapter', version: '1.0.0', identity: '@kb-labs/adapter' },
+        visibility: 'public',
+        primaryKind: 'adapter',
+        channel: 'stable',
+      });
+      const stableRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: stable.payload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'ns-official' }),
+          'x-author-handle': 'kb-labs',
+          'content-type': `multipart/form-data; boundary=${stable.boundary}`,
+        },
+      });
+      expect(stableRes.statusCode).toBe(201);
+      const stableBody = stableRes.json();
+      expect(stableBody.trust).toBe('trusted');
+      const integrity = `sha256-${createHash('sha256').update(stableBytes).digest('base64')}`;
+      expect(cryptoVerify(
+        null,
+        Buffer.from(JSON.stringify({ integrity, pkg: 'kb-labs/adapter@1.0.0' })),
+        publicKey,
+        Buffer.from(stableBody.signature.value, 'base64'),
+      )).toBe(true);
+
+      const canary = publishMultipartBody(Buffer.from('official-canary-1.1.0'), {
+        meta: { name: 'adapter', version: '1.1.0-canary.1', identity: '@kb-labs/adapter' },
+        visibility: 'public',
+        primaryKind: 'adapter',
+        channel: 'canary',
+      });
+      expect((await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: canary.payload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'ns-official' }),
+          'x-author-handle': 'kb-labs',
+          'content-type': `multipart/form-data; boundary=${canary.boundary}`,
+        },
+      })).statusCode).toBe(201);
+
+      const candidate = publishMultipartBody(Buffer.from('official-candidate-1.1.0'), {
+        meta: { name: 'adapter', version: '1.1.0', identity: '@kb-labs/adapter' },
+        visibility: 'public',
+        primaryKind: 'adapter',
+        channel: 'candidate',
+      });
+      expect((await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: candidate.payload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'ns-official' }),
+          'x-author-handle': 'kb-labs',
+          'content-type': `multipart/form-data; boundary=${candidate.boundary}`,
+        },
+      })).statusCode).toBe(201);
+
+      // Default resolve stays on 1.0.0; explicit channel=canary returns 1.1.0-canary.1.
+      const defaultResolve = await app.inject({
+        method: 'GET',
+        url: '/api/v1/resolve?identity=%40kb-labs%2Fadapter',
+        headers: gatewayHeaders(),
+      });
+      expect(defaultResolve.statusCode).toBe(200);
+      expect(defaultResolve.json()).toMatchObject({ status: 'found', package: { version: '1.0.0' } });
+
+      const canaryResolve = await app.inject({
+        method: 'GET',
+        url: '/api/v1/resolve?identity=%40kb-labs%2Fadapter&channel=canary',
+        headers: gatewayHeaders(),
+      });
+      expect(canaryResolve.statusCode).toBe(200);
+      expect(canaryResolve.json()).toMatchObject({ status: 'found', package: { version: '1.1.0-canary.1' } });
+
+      // Stale revision fails with 409; valid promotion moves stable to 1.1.0.
+      const conflictRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/kb-labs/adapter/channels/stable/promote',
+        headers: gatewayHeaders({ namespaceId: 'ns-official' }),
+        payload: { version: '1.1.0', expectedRevision: 5 },
+      });
+      expect(conflictRes.statusCode).toBe(409);
+      expect(conflictRes.json()).toMatchObject({ code: 'CHANNEL_REVISION_CONFLICT' });
+
+      const promoteRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/kb-labs/adapter/channels/stable/promote',
+        headers: gatewayHeaders({ namespaceId: 'ns-official' }),
+        payload: { version: '1.1.0', expectedRevision: 1 },
+      });
+      expect(promoteRes.statusCode).toBe(200);
+      expect(promoteRes.json()).toMatchObject({ channel: 'stable', version: '1.1.0', previousVersion: '1.0.0', revision: 2 });
+
+      const channelsRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/packages/kb-labs/adapter/channels',
+        headers: gatewayHeaders(),
+      });
+      expect(channelsRes.statusCode).toBe(200);
+      expect(channelsRes.json()).toMatchObject({
+        stable: { version: '1.1.0', revision: 2 },
+        canary: { version: '1.1.0-canary.1', revision: 1 },
+        candidate: { version: '1.1.0', revision: 1 },
+      });
     } finally {
       await app.close();
     }

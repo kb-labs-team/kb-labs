@@ -68,7 +68,13 @@ function makePkg(overrides?: Partial<Parameters<RegistryService['publish']>[1]['
   };
 }
 
-function makeService(extraOpts?: { signingPrivateKey?: string; cache?: ICache; storage?: IStorage }): RegistryService {
+function makeService(extraOpts?: {
+  signingPrivateKey?: string;
+  officialNamespaces?: readonly string[];
+  officialPublisherNamespaces?: readonly string[];
+  cache?: ICache;
+  storage?: IStorage;
+}): RegistryService {
   return new RegistryService({
     storage: extraOpts?.storage ?? createMemoryStorage(),
     cache: extraOpts?.cache ?? createMemoryCache(),
@@ -87,6 +93,7 @@ describe('RegistryService.publish', () => {
     const svc = new RegistryService({
       storage: createMemoryStorage(), cache: createMemoryCache(), logger: noopLogger,
       baseUrl: '/api/v1/marketplace-registry', siteUrl: 'https://kblabs.ru',
+      officialPublisherNamespaces: ['journey-namespace'],
     });
     await svc.publish(SMALL_TARBALL, makePkg({ name: '@kb-labs/commit', identity: '@kb-labs/commit' }),
       'journey', 'journey-namespace');
@@ -100,7 +107,7 @@ describe('RegistryService.publish', () => {
   });
 
   it('resolves canonical identity and returns Registry ownership results', async () => {
-    const svc = makeService();
+    const svc = makeService({ officialPublisherNamespaces: ['ns-kirill'] });
     await svc.publish(SMALL_TARBALL, makePkg({ name: '@kb-labs/commit', identity: '@kb-labs/commit' }), 'kirill', 'ns-kirill');
 
     await expect(svc.resolveIdentity('@kb-labs/commit')).resolves.toMatchObject({
@@ -113,7 +120,7 @@ describe('RegistryService.publish', () => {
 
   // case: S-338.2, S-338.3, S-338.7
   it('resolves an exact version using that version’s published canonical identity', async () => {
-    const svc = makeService();
+    const svc = makeService({ officialPublisherNamespaces: ['ns-kirill'] });
     await svc.publish(SMALL_TARBALL, makePkg({
       name: '@vendor/adapter-artifact', version: '1.0.0', identity: '@kb-labs/adapters-old',
     }), 'kirill', 'ns-kirill');
@@ -134,21 +141,29 @@ describe('RegistryService.publish', () => {
   });
 
   // case: S-268.21
-  it('signs private releases for an owner or share token without granting anonymous access', async () => {
+  it('signs official private releases for an owner or share token without granting anonymous access', async () => {
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-    const svc = makeService({ signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() });
-    await svc.publish(SMALL_TARBALL, { ...makePkg(), visibility: 'private' }, 'author', 'owner');
-    const entry = await svc.getEntry('author', 'my-plugin');
+    const svc = makeService({
+      signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      officialPublisherNamespaces: ['owner'],
+    });
+    await svc.publish(
+      SMALL_TARBALL,
+      { ...makePkg({ name: '@kb-labs/my-plugin', identity: '@kb-labs/my-plugin' }), visibility: 'private' },
+      'kb-labs',
+      'owner',
+    );
+    const entry = await svc.getEntry('kb-labs', '@kb-labs/my-plugin');
     expect(entry && svc.getVisibleEntry(entry, null)).toBeNull();
-    const share = await svc.createShareToken('author', 'my-plugin');
+    const share = await svc.createShareToken('kb-labs', '@kb-labs/my-plugin');
     const shared = await svc.resolveShareToken(share.token);
-    const ownerResult = await svc.resolveIdentity('@test/my-plugin', 'owner');
-    const sharedResult = await svc.resolveIdentity('@test/my-plugin', null, shared);
+    const ownerResult = await svc.resolveIdentity('@kb-labs/my-plugin', 'owner');
+    const sharedResult = await svc.resolveIdentity('@kb-labs/my-plugin', null, shared);
     if (ownerResult.status !== 'found' || sharedResult.status !== 'found') { throw new Error('private package did not resolve'); }
     expect(sharedResult.package.signature).toEqual(ownerResult.package.signature);
     const signature = ownerResult.package.signature;
     expect(signature?.algorithm).toBe('ed25519');
-    const payload = Buffer.from(JSON.stringify({ integrity: ownerResult.package.integrity, pkg: 'author/my-plugin@1.0.0' }));
+    const payload = Buffer.from(JSON.stringify({ integrity: ownerResult.package.integrity, pkg: 'kb-labs/@kb-labs/my-plugin@1.0.0' }));
     expect(cryptoVerify(null, payload, publicKey, Buffer.from(signature!.value, 'base64'))).toBe(true);
   });
 
@@ -492,15 +507,27 @@ describe('RegistryService.publish', () => {
     expect(err.code).toBe('TARBALL_TOO_LARGE');
   });
 
-  it('RS-04: public + signing key → entry has trust=trusted, signature present', async () => {
-    const { privateKey } = generateKeyPairSync('ed25519');
+  it('RS-04: official public + authorized publisher + signing key → trust=trusted, signature present', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
-    const svc = makeService({ signingPrivateKey: pem });
+    const svc = makeService({
+      signingPrivateKey: pem,
+      officialPublisherNamespaces: ['ns-official'],
+    });
 
-    const result = await svc.publish(SMALL_TARBALL, makePkg({ ...makePkg().meta }), 'kirill', 'ns-kirill');
+    const result = await svc.publish(
+      SMALL_TARBALL,
+      makePkg({ name: '@kb-labs/my-plugin', identity: '@kb-labs/my-plugin' }),
+      'kb-labs',
+      'ns-official',
+    );
     expect(result.trust).toBe('trusted');
     expect(result.signature).toBeDefined();
+    expect(result.signature?.algorithm).toBe('ed25519');
     expect(result.signature?.signer).toBe('kb-labs-platform');
+    const integrity = `sha256-${createHash('sha256').update(SMALL_TARBALL).digest('base64')}`;
+    const payload = Buffer.from(JSON.stringify({ integrity, pkg: 'kb-labs/@kb-labs/my-plugin@1.0.0' }));
+    expect(cryptoVerify(null, payload, publicKey, Buffer.from(result.signature!.value, 'base64'))).toBe(true);
   });
 
   it('RS-05: public without signing key → trust=untrusted, no signature', async () => {
@@ -562,7 +589,7 @@ describe('RegistryService.publish', () => {
     expect(await svc.getEntry('shared-handle', 'my-plugin')).toEqual(originalEntry);
     await expect(svc.getTarball('shared-handle', 'my-plugin', '1.0.0')).resolves.toMatchObject({
       tarball: SMALL_TARBALL,
-      signature: expect.objectContaining({ value: expect.any(String) }),
+      signature: undefined,
     });
 
     const ownerUpdate = await svc.publish(Buffer.from('owner release'), makePkg({ version: '1.1.0' }),
@@ -607,9 +634,9 @@ describe('RegistryService.publish', () => {
     expect(cacheSet).not.toHaveBeenCalled();
 
     await svc.publish(SMALL_TARBALL, makePkg({
-      name: '@kb-labs/test_widget.v2', version: '1.2.3-rc.1+build.7',
+      name: '@acme/test_widget.v2', version: '1.2.3-rc.1+build.7',
     }), 'valid-handle', 'ns-owner');
-    const scoped = await svc.getEntry('valid-handle', '@kb-labs/test_widget.v2');
+    const scoped = await svc.getEntry('valid-handle', '@acme/test_widget.v2');
     expect(scoped?.versions.map(version => version.version)).toEqual(['1.2.3-rc.1+build.7']);
   });
 
@@ -627,19 +654,20 @@ describe('RegistryService.publish', () => {
     const svc = new RegistryService({
       storage, cache: createMemoryCache(), logger: noopLogger, baseUrl: 'http://localhost:5071',
       signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      officialPublisherNamespaces: ['ns-owner'],
     });
     const alphaUpper = Buffer.from('alpha upper release');
     const alphaLower = Buffer.from('alpha lower release');
     const versionUpper = '1.0.0-Alpha+Build.7';
     const versionLower = '1.0.0-alpha+build.7';
 
-    await svc.publish(alphaUpper, makePkg({ version: versionUpper }), 'portable-owner', 'ns-owner');
-    await svc.publish(alphaLower, makePkg({ version: versionLower }), 'portable-owner', 'ns-owner');
+    await svc.publish(alphaUpper, makePkg({ name: '@kb-labs/my-plugin', identity: '@kb-labs/my-plugin', version: versionUpper }), 'kb-labs', 'ns-owner');
+    await svc.publish(alphaLower, makePkg({ name: '@kb-labs/my-plugin', identity: '@kb-labs/my-plugin', version: versionLower }), 'kb-labs', 'ns-owner');
 
-    const entry = await svc.getEntry('portable-owner', 'my-plugin');
+    const entry = await svc.getEntry('kb-labs', '@kb-labs/my-plugin');
     expect(entry?.versions.map(version => version.version)).toEqual([versionUpper, versionLower]);
-    expect((await svc.getTarball('portable-owner', 'my-plugin', versionUpper)).tarball).toEqual(alphaUpper);
-    expect((await svc.getTarball('portable-owner', 'my-plugin', versionLower)).tarball).toEqual(alphaLower);
+    expect((await svc.getTarball('kb-labs', '@kb-labs/my-plugin', versionUpper)).tarball).toEqual(alphaUpper);
+    expect((await svc.getTarball('kb-labs', '@kb-labs/my-plugin', versionLower)).tarball).toEqual(alphaLower);
     expect(entry?.versions.every(version => version.signature?.value)).toBe(true);
     const signatureFiles = [...values.entries()].filter(([path]) => path.endsWith('.sig'));
     expect(signatureFiles).toHaveLength(2);
@@ -799,7 +827,10 @@ describe('RegistryService.publish', () => {
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     const svc = new RegistryService({ storage, cache: createMemoryCache(), logger: noopLogger,
       baseUrl: 'http://localhost:5071',
-      signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() });
+      signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      officialNamespaces: ['canonical-author'],
+      officialPublisherNamespaces: ['ns-canonical'],
+    });
 
     await svc.getEntry(canonicalHandle, pkgName);
     await svc.getEntry(canonicalHandle, pkgName.toLowerCase());
@@ -1363,5 +1394,272 @@ describe('S-380.4 — Registry handle ownership, metadata allowlist, address val
 
     // resolveIdentity folds handle case consistently
     await expect(svc.resolveIdentity('TEAM/missing')).resolves.toEqual({ status: 'not-found-owned' });
+  });
+});
+
+describe('RegistryService official-only signing and channels', () => {
+  it('signs authorized official publisher uploads for reserved identities with Ed25519', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const svc = makeService({
+      signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      officialPublisherNamespaces: ['ns-official'],
+    });
+
+    const result = await svc.publish(
+      SMALL_TARBALL,
+      makePkg({ name: '@kb-labs/official-adapter', identity: '@kb-labs/official-adapter', version: '2.0.0' }),
+      'kb-labs',
+      'ns-official',
+    );
+    expect(result.trust).toBe('trusted');
+    expect(result.signature?.algorithm).toBe('ed25519');
+    const integrity = `sha256-${createHash('sha256').update(SMALL_TARBALL).digest('base64')}`;
+    const payload = Buffer.from(JSON.stringify({ integrity, pkg: 'kb-labs/@kb-labs/official-adapter@2.0.0' }));
+    expect(cryptoVerify(null, payload, publicKey, Buffer.from(result.signature!.value, 'base64'))).toBe(true);
+  });
+
+  it('accepts third-party uploads unsigned with exact SHA-256 integrity even when signing key is configured', async () => {
+    const storage = createMemoryStorage();
+    const { privateKey } = generateKeyPairSync('ed25519');
+    const svc = makeService({
+      storage,
+      signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      officialPublisherNamespaces: ['ns-official'],
+    });
+
+    const payload = Buffer.from('third-party-tarball-bytes');
+    const expectedIntegrity = `sha256-${createHash('sha256').update(payload).digest('base64')}`;
+
+    const thirdParty = await svc.publish(
+      payload,
+      makePkg({ name: 'community-plugin', identity: '@community/community-plugin', version: '1.0.0' }),
+      'community',
+      'ns-community',
+    );
+    expect(thirdParty.trust).toBe('untrusted');
+    expect(thirdParty.signature).toBeUndefined();
+
+    const sigFiles = (await storage.list('marketplace-registry/')).filter(p => p.endsWith('.sig'));
+    expect(sigFiles).toHaveLength(0);
+
+    const entry = await svc.getEntry('community', 'community-plugin');
+    expect(entry?.versions[0]?.integrity).toBe(expectedIntegrity);
+    expect(entry?.versions[0]?.signature).toBeUndefined();
+
+    const resolved = await svc.resolveIdentity('@community/community-plugin');
+    expect(resolved).toMatchObject({
+      status: 'found',
+      package: { integrity: expectedIntegrity },
+    });
+    if (resolved.status === 'found') {
+      expect(resolved.package.signature).toBeUndefined();
+    }
+
+    // Even an official publisher uploading a non-official identity stays unsigned.
+    const officialNonReserved = await svc.publish(
+      payload,
+      makePkg({ name: 'personal-tool', identity: '@personal/personal-tool', version: '1.0.0' }),
+      'personal',
+      'ns-official',
+    );
+    expect(officialNonReserved.trust).toBe('untrusted');
+    expect(officialNonReserved.signature).toBeUndefined();
+  });
+
+  it('rejects unauthorized publishers targeting reserved official namespaces with 403 and hint', async () => {
+    const storage = createMemoryStorage();
+    const { privateKey } = generateKeyPairSync('ed25519');
+    const svc = makeService({
+      storage,
+      signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      officialPublisherNamespaces: ['ns-official'],
+    });
+
+    const attempts: Array<{ handle: string; name: string; identity: string }> = [
+      { handle: 'kb-labs', name: 'spoofed', identity: '@attacker/spoofed' },
+      { handle: 'attacker', name: '@kb-labs/spoofed', identity: '@attacker/spoofed' },
+      { handle: 'attacker', name: 'spoofed', identity: '@kb-labs/spoofed' },
+      { handle: 'attacker', name: 'spoofed', identity: 'KB-LABS/spoofed' },
+    ];
+
+    for (const attempt of attempts) {
+      const error = await svc.publish(
+        SMALL_TARBALL,
+        makePkg({ name: attempt.name, identity: attempt.identity }),
+        attempt.handle,
+        'ns-attacker',
+      ).catch(err => err);
+      expect(error).toMatchObject({
+        code: 'OFFICIAL_NAMESPACE_FORBIDDEN',
+        statusCode: 403,
+      });
+      expect(typeof error.hint).toBe('string');
+      expect(error.hint.trim().length).toBeGreaterThan(0);
+    }
+
+    expect(await storage.list('marketplace-registry/')).toEqual([]);
+
+    // Custom officialNamespaces configuration is enforced as well.
+    const customSvc = makeService({
+      officialNamespaces: ['@acme', 'acme'],
+      officialPublisherNamespaces: ['ns-acme-ci'],
+    });
+    const customError = await customSvc.publish(
+      SMALL_TARBALL,
+      makePkg({ name: 'widget', identity: '@acme/widget' }),
+      'outsider',
+      'ns-outsider',
+    ).catch(err => err);
+    expect(customError).toMatchObject({ code: 'OFFICIAL_NAMESPACE_FORBIDDEN', statusCode: 403 });
+    expect(customError.hint).toBeTruthy();
+  });
+
+  it('rejects duplicate immutable (identity, version) without mutating stored bytes', async () => {
+    const { privateKey } = generateKeyPairSync('ed25519');
+    const svc = makeService({
+      signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      officialPublisherNamespaces: ['ns-official'],
+    });
+    const original = Buffer.from('original-official-release');
+    await svc.publish(
+      original,
+      makePkg({ name: '@kb-labs/immutable', identity: '@kb-labs/immutable', version: '1.0.0' }),
+      'kb-labs',
+      'ns-official',
+    );
+    const err = await svc.publish(
+      Buffer.from('mutated-official-release'),
+      makePkg({ name: '@kb-labs/immutable', identity: '@kb-labs/immutable', version: '1.0.0' }),
+      'kb-labs',
+      'ns-official',
+    ).catch(e => e);
+    expect(err.code).toBe('VERSION_ALREADY_EXISTS');
+    expect((await svc.getTarball('kb-labs', '@kb-labs/immutable', '1.0.0')).tarball).toEqual(original);
+  });
+
+  it('isolates canary and candidate publications from default stable resolution and catalog index', async () => {
+    const svc = makeService();
+
+    // Canary-only package is not exposed on default stable resolution or catalog.
+    await svc.publish(
+      Buffer.from('canary-only'),
+      { ...makePkg({ name: 'beta-pkg', identity: '@acme/beta-pkg', version: '0.1.0-canary.1' }), channel: 'canary' },
+      'acme',
+      'ns-acme',
+    );
+    await expect(svc.resolveIdentity('@acme/beta-pkg')).resolves.toEqual({ status: 'not-found-owned' });
+    await expect(svc.resolveIdentity('@acme/beta-pkg', null, null, undefined, 'canary')).resolves.toMatchObject({
+      status: 'found',
+      package: { version: '0.1.0-canary.1' },
+    });
+    expect(await svc.listPublicPackages()).toEqual([]);
+
+    // Package with stable 1.0.0 followed by canary 1.1.0-canary.1 keeps default stable at 1.0.0.
+    await svc.publish(
+      Buffer.from('stable-1.0.0'),
+      { ...makePkg({ name: 'app-pkg', identity: '@acme/app-pkg', version: '1.0.0', description: 'stable desc' }), channel: 'stable' },
+      'acme',
+      'ns-acme',
+    );
+    await svc.publish(
+      Buffer.from('canary-1.1.0'),
+      { ...makePkg({ name: 'app-pkg', identity: '@acme/app-pkg', version: '1.1.0-canary.1', description: 'canary desc' }), channel: 'canary' },
+      'acme',
+      'ns-acme',
+    );
+    await svc.publish(
+      Buffer.from('candidate-1.1.0'),
+      { ...makePkg({ name: 'app-pkg', identity: '@acme/app-pkg', version: '1.1.0', description: 'candidate desc' }), channel: 'candidate' },
+      'acme',
+      'ns-acme',
+    );
+
+    await expect(svc.resolveIdentity('@acme/app-pkg')).resolves.toMatchObject({
+      status: 'found',
+      package: { version: '1.0.0' },
+    });
+    await expect(svc.resolveIdentity('@acme/app-pkg', null, null, undefined, 'canary')).resolves.toMatchObject({
+      status: 'found',
+      package: { version: '1.1.0-canary.1' },
+    });
+    await expect(svc.resolveIdentity('@acme/app-pkg', null, null, undefined, 'candidate')).resolves.toMatchObject({
+      status: 'found',
+      package: { version: '1.1.0' },
+    });
+    await expect(svc.resolveIdentity('@acme/app-pkg', null, null, '1.1.0-canary.1')).resolves.toMatchObject({
+      status: 'found',
+      package: { version: '1.1.0-canary.1' },
+    });
+
+    const catalog = await svc.listPublicPackages();
+    expect(catalog).toHaveLength(1);
+    expect(catalog[0]).toMatchObject({ name: 'app-pkg', version: '1.0.0', description: 'stable desc' });
+  });
+
+  it('promotes channels cleanly with expectedRevision checks and blocks prerelease promotions to stable', async () => {
+    const svc = makeService();
+    await svc.publish(
+      Buffer.from('stable-1.0.0'),
+      { ...makePkg({ name: 'promotable', identity: '@acme/promotable', version: '1.0.0' }), channel: 'stable' },
+      'acme',
+      'ns-acme',
+    );
+    await svc.publish(
+      Buffer.from('canary-1.1.0'),
+      { ...makePkg({ name: 'promotable', identity: '@acme/promotable', version: '1.1.0-canary.1' }), channel: 'canary' },
+      'acme',
+      'ns-acme',
+    );
+    await svc.publish(
+      Buffer.from('candidate-1.1.0'),
+      { ...makePkg({ name: 'promotable', identity: '@acme/promotable', version: '1.1.0' }), channel: 'candidate' },
+      'acme',
+      'ns-acme',
+    );
+
+    // Prerelease cannot be promoted to stable.
+    const preErr = await svc.promoteChannel('acme', 'promotable', 'stable', { version: '1.1.0-canary.1' }).catch(e => e);
+    expect(preErr).toMatchObject({ code: 'INVALID_CHANNEL', statusCode: 422 });
+
+    // Stale expectedRevision fails with 409 CHANNEL_REVISION_CONFLICT.
+    const conflictErr = await svc.promoteChannel(
+      'acme', 'promotable', 'stable', { version: '1.1.0', expectedRevision: 99 }, 'ns-acme',
+    ).catch(e => e);
+    expect(conflictErr).toMatchObject({ code: 'CHANNEL_REVISION_CONFLICT', statusCode: 409 });
+    expect(conflictErr.hint).toBeTruthy();
+
+    // Valid promotion updates stable pointer, revision, default resolution, and catalog.
+    const promoted = await svc.promoteChannel(
+      'acme', 'promotable', 'stable', { version: '1.1.0', expectedRevision: 1 }, 'ns-acme',
+    );
+    expect(promoted).toMatchObject({
+      handle: 'acme',
+      name: 'promotable',
+      channel: 'stable',
+      version: '1.1.0',
+      previousVersion: '1.0.0',
+      revision: 2,
+    });
+    expect(await svc.getChannel('acme', 'promotable', 'stable')).toMatchObject({
+      channel: 'stable',
+      version: '1.1.0',
+      revision: 2,
+      updatedBy: 'ns-acme',
+    });
+    await expect(svc.resolveIdentity('@acme/promotable')).resolves.toMatchObject({
+      status: 'found',
+      package: { version: '1.1.0' },
+    });
+    expect((await svc.listPublicPackages())[0]).toMatchObject({ name: 'promotable', version: '1.1.0' });
+
+    // Rollback to previous non-prerelease version succeeds.
+    const rolledBack = await svc.promoteChannel(
+      'acme', 'promotable', 'stable', { version: '1.0.0', expectedRevision: 2 }, 'ns-acme',
+    );
+    expect(rolledBack).toMatchObject({ version: '1.0.0', previousVersion: '1.1.0', revision: 3 });
+    await expect(svc.resolveIdentity('@acme/promotable')).resolves.toMatchObject({
+      status: 'found',
+      package: { version: '1.0.0' },
+    });
   });
 });
