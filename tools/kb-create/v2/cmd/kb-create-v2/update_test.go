@@ -3286,3 +3286,105 @@ func TestUpdateSameVersionAppliesChangedOptionalComponents(t *testing.T) {
 		t.Fatalf("same-version reordered update = %#v, want alreadyUpToDate: true", reorderedResult)
 	}
 }
+
+// case: S-023.22
+func TestUpdateAllowsSameBaseCanaryAcrossGitSHAs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const (
+		installedVersion = "2.122.0-canary.8b2db11c6"
+		targetVersion    = "2.122.0-canary.0f8728191"
+	)
+	installedIndexPath := writeOptionalComponentsUpdateIndex(t, installedVersion)
+	installedIndexBytes, err := os.ReadFile(installedIndexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var installedIndex catalog.Catalog
+	if err := json.Unmarshal(installedIndexBytes, &installedIndex); err != nil {
+		t.Fatal(err)
+	}
+	targetIndexPath := writeOptionalComponentsUpdateIndex(t, targetVersion)
+
+	root := filepath.Join(t.TempDir(), "platform")
+	emptyComponents := []string{}
+	writeVersionedReceipt(t, root, contracts.InstallReceipt{
+		ID: "receipt-before-canary-update",
+		Plan: contracts.ResolvedInstallPlan{
+			Schema: contracts.ResolvedPlanSchema,
+			Request: contracts.InstallRequest{
+				Schema:         contracts.RequestSchema,
+				PlatformRoot:   root,
+				Platform:       contracts.VersionSelector{Version: installedVersion},
+				SDK:            contracts.VersionSelector{Version: installedVersion},
+				Policy:         contracts.PolicyStrict,
+				ServiceProfile: "default",
+				Components:     &emptyComponents,
+			},
+			ServiceGraph: contracts.ServiceGraph{
+				PlatformVersion: installedVersion,
+				Profile:         "default",
+				Services: []contracts.Service{
+					{ID: "gateway", Command: "gateway"},
+					{ID: "rest", Command: "rest"},
+				},
+			},
+			Host:           installedIndex.Platforms[0].Host,
+			Artifacts:      []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb/platform", Version: installedVersion}},
+			ReleaseCatalog: installedIndexBytes,
+			PlanHash:       "plan-canary-8b2db11c6",
+		},
+		Verification: contracts.Verification{HostHealthURL: installedIndex.Platforms[0].Host.HealthURL},
+	})
+
+	runUpdate := func(args ...string) (updateCommandResult, *diag.Diag) {
+		descriptor, ok := lookupOperationDescriptor("update")
+		if !ok {
+			t.Fatal("update descriptor not found")
+		}
+		cmd := &cobra.Command{Use: "kb-create update"}
+		cmd.Flags().Bool("json", true, "emit machine-readable output")
+		values := make(map[string]any, len(descriptor.Flags))
+		registerLocalFlags(cmd, descriptor.Flags, values)
+		if err := cmd.Flags().Parse(args); err != nil {
+			t.Fatalf("parse update flags %v: %v", args, err)
+		}
+		deps := commandDependencies{
+			Runtime:   &runtime.Dependencies{Artifacts: &recordingInstaller{}, Host: installHost{}},
+			NodeCheck: func() error { return nil },
+			Command:   cmd,
+		}
+		out, failure := descriptor.Handler(context.Background(), cmd, newCommandFlagReader(cmd, values), deps)
+		if failure != nil {
+			return updateCommandResult{}, failure
+		}
+		return out.(updateCommandResult), nil
+	}
+
+	result, failure := runUpdate("--index", targetIndexPath, "--platform-root", root, "--platform-version", targetVersion, "--components", "", "--json")
+	if failure != nil {
+		t.Fatalf("same-base canary update failed: code=%s msg=%s cause=%v", failure.Code, failure.Message, failure.Cause)
+	}
+	if !result.OK || result.AlreadyUpToDate {
+		t.Fatalf("same-base canary update = %#v, want updated result", result)
+	}
+	if got := result.Receipt.Plan.ServiceGraph.PlatformVersion; got != targetVersion {
+		t.Fatalf("updated receipt platform version = %q, want %q", got, targetVersion)
+	}
+	activeRoot := platformRootForTest(t, root)
+	persisted, err := receipt.Read(activeRoot)
+	if err != nil {
+		t.Fatalf("read persisted receipt: %v", err)
+	}
+	if got := persisted.Plan.ServiceGraph.PlatformVersion; got != targetVersion {
+		t.Fatalf("persisted receipt platform version = %q, want %q", got, targetVersion)
+	}
+
+	// Re-running with the exact same canary version and selection returns alreadyUpToDate.
+	sameResult, failure := runUpdate("--index", targetIndexPath, "--platform-root", root, "--platform-version", targetVersion, "--components", "", "--json")
+	if failure != nil {
+		t.Fatalf("same canary repeat update failed: code=%s msg=%s cause=%v", failure.Code, failure.Message, failure.Cause)
+	}
+	if !sameResult.OK || !sameResult.AlreadyUpToDate {
+		t.Fatalf("same canary repeat update = %#v, want alreadyUpToDate: true", sameResult)
+	}
+}
