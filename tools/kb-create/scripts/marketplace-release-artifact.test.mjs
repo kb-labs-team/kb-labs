@@ -72,8 +72,29 @@ test('emits exact Marketplace pins and adapter metadata from verified staged byt
     }]);
     assert.deepEqual(manifest.marketplaceDefaults, [{
       id: 'fs-storage', package: '@kb-labs/adapters-fs', version: '2.7.0', platformVersion: '2.0.0', sha256: f.sha256,
-      integrity: `sha256-${createHash('sha256').update(readFileSync(join(f.stage, f.tarball))).digest('base64')}`,
+      integrity: `sha512-${createHash('sha512').update(readFileSync(join(f.stage, f.tarball))).digest('base64')}`,
       source: config.marketplaceSources[0],
+    }]);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('emits sha256 SRI for registry source marketplaceDefaults', () => {
+  const f = fixture();
+  try {
+    const registrySource = { kind: 'registry', url: 'https://marketplace.example.test' };
+    const output = createMarketplaceReleaseManifest({
+      artifactsDir: f.stage,
+      config: { ...config, marketplaceSources: [registrySource] },
+      candidate,
+      outputPath: join(f.stage, 'marketplace-release-manifest.json'),
+    });
+    const manifest = JSON.parse(readFileSync(output, 'utf8'));
+    assert.deepEqual(manifest.marketplaceDefaults, [{
+      id: 'fs-storage', package: '@kb-labs/adapters-fs', version: '2.7.0', platformVersion: '2.0.0', sha256: f.sha256,
+      integrity: `sha256-${createHash('sha256').update(readFileSync(join(f.stage, f.tarball))).digest('base64')}`,
+      source: registrySource,
     }]);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
