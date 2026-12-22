@@ -54,7 +54,7 @@ var flagCatalog = map[string]flagDefinition{
 	"tenant":                              {Name: "tenant", Usage: "tenant ID for recovery"},
 	"password-stdin":                      {Name: "password-stdin", Usage: "read recovery password from stdin", Kind: boolFlag},
 	"generate":                            {Name: "generate", Usage: "generate and print a recovery password once", Kind: boolFlag},
-	"yes":                                 {Name: "yes", Usage: "confirm recovery, uninstall, or rollback", Kind: boolFlag},
+	"yes":                                 {Name: "yes", Usage: "confirm doctor --fix, recovery, uninstall, or rollback", Kind: boolFlag},
 	"platform-root":                       {Name: "platform-root", Usage: "platform root for an install request or lifecycle operation"},
 	"resume-version-root":                 {Name: "resume-version-root", Usage: "physical version root of the previously running host"},
 	"resume-receipt":                      {Name: "resume-receipt", Usage: "receipt identity of the previously running host"},

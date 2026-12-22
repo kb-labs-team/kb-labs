@@ -13,6 +13,8 @@ import (
 
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
+	"github.com/kb-labs/create/v2/scenario"
+	"github.com/kb-labs/create/v2/secrets"
 )
 
 // case: S-284.19
@@ -249,5 +251,80 @@ func selectionMetadata() *catalog.ServiceSelectionMetadata {
 			"mcp":      {"mcp-daemon"},
 			"studio":   {"studio"},
 		},
+	}
+}
+
+func TestRequestScenarioResumesSavedNonSecretAnswersAndNeverTrustsSecrets(t *testing.T) {
+	source, err := catalog.Seal(catalog.Catalog{
+		Channels:  map[contracts.Channel]string{contracts.ChannelStable: "2.0.0"},
+		Platforms: []catalog.PlatformBundle{{ID: "platform", Version: "2.0.0", Package: "@kb/platform", Tarball: "https://example.test/platform.tgz", SHA256: "platform", Host: &contracts.HostSpec{Command: "kb-host", HealthURL: "http://127.0.0.1:4000/health"}, Profiles: selectionProfiles(), ServiceSelection: selectionMetadata()}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "platform")
+	def, err := scenario.Load("explore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := scenario.New(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = scenario.Answer(def, state, "access.mode", []byte(`"secured"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = scenario.Answer(def, state, "admin.email", []byte(`"resume@example.com"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = scenario.Answer(def, state, "admin.tenant", []byte(`"acme"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scenario.SaveState(root, def, state); err != nil {
+		t.Fatal(err)
+	}
+	// Inject a bogus secret directly into the state file on disk to ensure resume ignores it.
+	rawPath := filepath.Join(root, "state", "scenarios", "explore.json")
+	if err := os.WriteFile(rawPath, []byte(`{"scenarioId":"explore","answers":{"access.mode":"secured","admin.email":"resume@example.com","admin.tenant":"acme","admin.password":"injected-secret"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var output bytes.Buffer
+	pending := map[string]secrets.PendingSecret{}
+	// Project directory (blank), channel (default), optional components (none),
+	// admin password (x2), and jwt secret (blank=generate).
+	// access.mode, admin.email, and admin.tenant must NOT be re-prompted.
+	req, err := RequestScenario(source, root, "", "", IO{
+		In:             bytes.NewBufferString("\n\n\nnew-strong-password\nnew-strong-password\n\n"),
+		Out:            &output,
+		PendingSecrets: pending,
+		Resume:         true,
+		SaveState: func(d scenario.Scenario, s scenario.State) error {
+			return scenario.SaveState(root, d, s)
+		},
+	})
+	if err != nil {
+		t.Fatalf("RequestScenario resume failed: %v\noutput:\n%s", err, output.String())
+	}
+	if req.ScenarioID != "explore" {
+		t.Fatalf("scenario = %q, want explore", req.ScenarioID)
+	}
+	if req.Values["gateway.access.mode"] != `"secured"` || req.Values["gateway.bootstrap.adminEmail"] != `"resume@example.com"` || req.Values["gateway.bootstrap.tenantId"] != `"acme"` {
+		t.Fatalf("unexpected resumed values: %#v", req.Values)
+	}
+	if pending[secrets.BootstrapPassword].Value != "new-strong-password" {
+		t.Fatalf("resume trusted secret from disk instead of prompting")
+	}
+	text := output.String()
+	for _, skipped := range []string{"Scenario [", "Studio access [", "Admin email:", "Admin tenant:"} {
+		if strings.Contains(text, skipped) {
+			t.Fatalf("resume re-prompted %q:\n%s", skipped, text)
+		}
+	}
+	if !strings.Contains(text, "Admin password:") || !strings.Contains(text, "Resuming saved answers") {
+		t.Fatalf("expected resume notice and password prompt:\n%s", text)
 	}
 }

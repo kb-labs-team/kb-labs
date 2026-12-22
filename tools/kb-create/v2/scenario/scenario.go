@@ -262,25 +262,83 @@ func New(value Scenario) (State, error) {
 // LoadState resumes a prior non-secret scenario state. Missing state starts a
 // new journey with defaults; an unrelated/corrupt state is never accepted.
 func LoadState(platformRoot string, value Scenario) (State, error) {
+	state, _, err := LoadSavedState(platformRoot, value)
+	return state, err
+}
+
+// LoadSavedState resumes a prior non-secret scenario state and reports whether
+// a persisted state file existed on disk.
+func LoadSavedState(platformRoot string, value Scenario) (State, bool, error) {
 	path, err := statePath(platformRoot, value.ID)
 	if err != nil {
-		return State{}, err
+		return State{}, false, err
 	}
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return New(value)
+		fresh, newErr := New(value)
+		return fresh, false, newErr
 	}
 	if err != nil {
-		return State{}, err
+		return State{}, false, err
 	}
 	var state State
 	if err := json.Unmarshal(data, &state); err != nil {
-		return State{}, fmt.Errorf("decode scenario state: %w", err)
+		return State{}, false, fmt.Errorf("decode scenario state: %w", err)
 	}
 	if state.ScenarioID != value.ID {
-		return State{}, fmt.Errorf("scenario state belongs to %q", state.ScenarioID)
+		return State{}, false, fmt.Errorf("scenario state belongs to %q", state.ScenarioID)
 	}
-	return state, nil
+	return state, true, nil
+}
+
+// DeleteState removes persisted non-secret resume state for a scenario if present.
+func DeleteState(platformRoot, id string) error {
+	path, err := statePath(platformRoot, id)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// SavedScenarioIDs returns sorted built-in scenario IDs that have persisted
+// resume state under platformRoot.
+func SavedScenarioIDs(platformRoot string) ([]string, error) {
+	layout, err := versionroot.New(platformRoot)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := layout.SharedRuntimePath(".kb/v2/scenarios")
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), ".json")
+		if _, err := Load(id); err != nil {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
+// Fields returns all declared fields across the scenario in definition order.
+func Fields(value Scenario) []Field {
+	return allFields(value)
 }
 
 // SaveState persists only non-secret answers. Secret values must live in the
