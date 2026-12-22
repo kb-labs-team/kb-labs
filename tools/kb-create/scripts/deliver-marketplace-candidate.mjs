@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import semver from 'semver';
 import { readPlatformReleaseConfig } from './platform-release-config.mjs';
 import { configuredAdapterPackageNames, readMarketplaceReleaseManifest } from './marketplace-release-manifest.mjs';
-import { readMarketplacePackageJSON } from './marketplace-release-artifact.mjs';
+import { readMarketplacePackageJSON, verifyIntegrity } from './marketplace-release-artifact.mjs';
 
 export async function deliverMarketplaceCandidate({
   artifactsDir,
@@ -64,12 +64,13 @@ export async function deliverMarketplaceCandidate({
     const bytes = readFileSync(tarballPath);
     const expectedSHA = createHash('sha256').update(bytes).digest('hex');
     const expectedIntegrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+    const allowSha512 = releaseConfig.marketplaceSources[0]?.kind === 'npm';
     if (expectedSHA !== packageRecord.sha256.toLowerCase()) throw new Error(`Marketplace bytes changed after verification for ${packageRecord.package}`);
-    if (packageRecord.integrity && packageRecord.integrity !== expectedIntegrity) {
+    if (packageRecord.integrity && !verifyIntegrity(bytes, packageRecord.integrity, { allowSha512 })) {
       throw new Error(`Marketplace runtime dependency integrity does not match verified bytes for ${packageRecord.package}`);
     }
     const pin = pinsByPackage.get(packageRecord.package);
-    if (pin && (pin.sha256.toLowerCase() !== expectedSHA || pin.integrity !== expectedIntegrity)) {
+    if (pin && (pin.sha256.toLowerCase() !== expectedSHA || !verifyIntegrity(bytes, pin.integrity, { allowSha512 }))) {
       throw new Error(`Marketplace default pin does not match verified bytes for ${packageRecord.package}`);
     }
 
@@ -182,7 +183,8 @@ export async function verifyMarketplaceCandidateRegistry({
     const bytes = readFileSync(join(stageDirectory, staged.tarball));
     const expectedSHA = createHash('sha256').update(bytes).digest('hex');
     const expectedIntegrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
-    if (expectedSHA !== packageRecord.sha256.toLowerCase() || (packageRecord.integrity && packageRecord.integrity !== expectedIntegrity)) {
+    const allowSha512 = releaseConfig.marketplaceSources[0]?.kind === 'npm';
+    if (expectedSHA !== packageRecord.sha256.toLowerCase() || (packageRecord.integrity && !verifyIntegrity(bytes, packageRecord.integrity, { allowSha512 }))) {
       throw new Error(`Marketplace candidate package bytes differ from verified runtime dependency evidence for ${packageRecord.package}`);
     }
     const actual = await retryRegistryDigest({ registry, packageName: packageRecord.package, version: packageRecord.version, fetchImpl, retryDelayMs, maxAttempts });
