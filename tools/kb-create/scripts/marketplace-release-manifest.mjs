@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, isAbsolute, relative, resolve, sep, join } from 'node:path';
-import { createMarketplaceReleaseManifest, computeMarketplaceArtifactClosure, readMarketplacePackageJSON } from './marketplace-release-artifact.mjs';
+import {
+  computeSha256Integrity,
+  createMarketplaceReleaseManifest,
+  computeMarketplaceArtifactClosure,
+  readMarketplacePackageJSON,
+  verifyIntegrity,
+} from './marketplace-release-artifact.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import semver from 'semver';
 
@@ -120,7 +126,25 @@ export function readMarketplaceReleaseManifest({ path, artifactsDir, platformArt
     },
     candidate: input.candidate,
   });
-  if (!isDeepStrictEqual(adapters, derived.adapters) || !isDeepStrictEqual(plugins, derived.plugins) || !isDeepStrictEqual(marketplaceDefaults, derived.marketplaceDefaults)) {
+  const stageDir = resolve(artifactsDir);
+  const stageEntriesByName = new Map(
+    JSON.parse(readFileSync(join(stageDir, 'manifest.json'), 'utf8')).map(entry => [entry.name, entry]),
+  );
+  const normalizedDefaults = marketplaceDefaults.map((pin, index) => {
+    const derivedPin = derived.marketplaceDefaults[index];
+    if (!derivedPin) return pin;
+    const allowSha512 = pin.source?.kind === 'npm';
+    const stagedEntry = stageEntriesByName.get(pin.package);
+    if (pin.integrity !== derivedPin.integrity) {
+      if (!allowSha512 || !stagedEntry) return pin;
+      const tarballBytes = readFileSync(stageTarballPath(stageDir, stagedEntry.tarball, pin.package));
+      if (!verifyIntegrity(tarballBytes, pin.integrity, { allowSha512: true })) return pin;
+      // Preserve verified historical sha512 npm integrity while comparing all other fields strictly.
+      return { ...pin, integrity: derivedPin.integrity };
+    }
+    return pin;
+  });
+  if (!isDeepStrictEqual(adapters, derived.adapters) || !isDeepStrictEqual(plugins, derived.plugins) || !isDeepStrictEqual(normalizedDefaults, derived.marketplaceDefaults)) {
     throw new Error('verified Marketplace metadata and pins are not derived from verified Marketplace tarball bytes');
   }
   const runtimeDependencies = platformArtifactsDir
@@ -159,7 +183,7 @@ function deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsD
       const target = {
         version: row.version,
         sha256,
-        integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+        integrity: computeSha256Integrity(bytes),
         packageJSON,
       };
       const previous = destination.get(row.name);
@@ -217,7 +241,7 @@ function deriveRuntimeDependencies({ platformArtifactsDir, marketplaceArtifactsD
           }
           const key = `${owner}\0${name}\0${range}\0${dependencyType}`;
           const ownerType = platformNames.has(name) ? 'platform' : 'marketplace';
-          if (ownerType === 'marketplace' && dependencyType === 'peer' && marketplaceSource?.kind !== 'npm') {
+          if (ownerType === 'marketplace' && dependencyType === 'peer' && !['npm', 'registry'].includes(marketplaceSource?.kind)) {
             throw new Error(`Marketplace-owned peer ${name} required by ${owner} cannot be materialized from the configured ${marketplaceSource?.kind ?? 'unknown'} source; use a source that supports exact runtime providers or remove the required peer edge.`);
           }
           rows.set(key, {

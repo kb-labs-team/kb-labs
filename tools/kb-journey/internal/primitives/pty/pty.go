@@ -1,5 +1,6 @@
-// Package pty provides a pure-Go POSIX pseudo-terminal harness for driving
-// interactive CLIs with deadline-driven expectations and redacted transcripts.
+// Package pty adapts the shared github.com/kb-labs/clikit/clitest harness for
+// Journey's declarative PTY primitive and pipe-backed unit tests. It owns zero
+// process-group/session setup or direct pseudo-terminal syscalls.
 package pty
 
 import (
@@ -8,76 +9,97 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
 
+	"github.com/kb-labs/clikit/clitest"
 	"github.com/kb-labs/kb-journey/internal/diag"
 )
 
 const (
 	// DefaultRows is the default terminal row count when Options.Rows is 0.
-	DefaultRows uint16 = 24
+	DefaultRows uint16 = clitest.DefaultRows
 	// DefaultCols is the default terminal column count when Options.Cols is 0.
-	DefaultCols uint16 = 80
+	DefaultCols uint16 = clitest.DefaultCols
 	// DefaultTailBytes bounds the redacted buffer excerpt included in Expect errors.
 	DefaultTailBytes = 512
 )
 
 var (
 	// ErrUnsupported is returned on platforms without POSIX PTY support.
-	ErrUnsupported = errors.New("pty is not supported on this platform")
+	ErrUnsupported = clitest.ErrUnsupported
 	// ErrClosed indicates the PTY session has already been closed.
-	ErrClosed = errors.New("pty session is closed")
+	ErrClosed = clitest.ErrClosed
 	// ErrInvalidMatcher indicates Expect received an unsupported matcher type.
 	ErrInvalidMatcher = errors.New("matcher must be string, *regexp.Regexp, or MatcherFunc")
+	// ErrInvalidKey indicates Press received a key outside the closed enum.
+	ErrInvalidKey = clitest.ErrInvalidKey
 )
+
+// ValidKeys returns the closed set of supported Press key names.
+var ValidKeys = map[string]clitest.Key{
+	"Enter":  clitest.KeyEnter,
+	"Escape": clitest.KeyEscape,
+	"Up":     clitest.KeyUp,
+	"Down":   clitest.KeyDown,
+	"Space":  clitest.KeySpace,
+	"Tab":    clitest.KeyTab,
+	"CtrlC":  clitest.KeyCtrlC,
+}
 
 // MatcherFunc inspects unread output starting at the current expect cursor.
 // It returns the matched substring, the byte offset immediately after the match
 // (relative to the input slice), and whether a match occurred.
 type MatcherFunc func(unread string) (match string, end int, ok bool)
 
-// Options configures a PTY session.
+// Options configures a PTY or pipe-backed session.
 type Options struct {
 	Dir          string
 	Env          map[string]string
+	CompleteEnv  bool
 	ExtraSecrets []string
 	Rows         uint16
 	Cols         uint16
-	// LineEnding overrides the newline sequence used by SendLine (defaults to "\r").
+	ArtifactDir  string
+	// LineEnding overrides the newline sequence used by SendLine (defaults to "\r" on PTY, "\n" on pipe).
 	LineEnding string
 }
 
-// Session manages an interactive child process (or a pipe-backed test stream)
-// with concurrent buffered reading, deadline-driven Expect, and redacted transcripts.
+// ExitResult captures termination status and terminal restoration outcome.
+type ExitResult struct {
+	ExitCode    int    `json:"exitCode"`
+	Signal      string `json:"signal,omitempty"`
+	TTYRestored bool   `json:"ttyRestored"`
+}
+
+// Session wraps either a real *clitest.Session or a pipe-backed stream pair
+// for unit tests.
 type Session struct {
-	cmd        *exec.Cmd
-	master     io.ReadWriteCloser
-	reader     io.ReadCloser
-	writer     io.WriteCloser
+	cli        *clitest.Session
 	opts       Options
-	processGrp bool
 	lineEnding string
 
+	// Pipe-backed state (only populated by NewPipeSession).
+	reader    io.ReadCloser
+	writer    io.WriteCloser
 	mu        sync.Mutex
 	rawBuf    strings.Builder
 	cursor    int
+	outputSeq uint64
+	reqSeq    uint64
 	notify    chan struct{}
 	readErr   error
 	eof       bool
 	closed    bool
-	waitOnce  sync.Once
-	waitErr   error
-	waitDone  chan struct{}
 	readDone  chan struct{}
 	closeOnce sync.Once
-	cancel    context.CancelFunc
+	lastExit  *ExitResult
 }
 
-// Start spawns cmd with args attached to a new POSIX pseudo-terminal.
-// On platforms without PTY support it returns ErrUnsupported.
+// Start spawns name with args attached to a new POSIX pseudo-terminal via
+// github.com/kb-labs/clikit/clitest.
 func Start(ctx context.Context, name string, args []string, opts Options) (*Session, error) {
 	if strings.TrimSpace(name) == "" {
 		return nil, errors.New("pty command name is required")
@@ -92,75 +114,66 @@ func Start(ctx context.Context, name string, args []string, opts Options) (*Sess
 		opts.LineEnding = "\r"
 	}
 
-	master, slave, err := openPTY(opts.Rows, opts.Cols)
+	var cmdEnv map[string]string
+	if opts.CompleteEnv {
+		cmdEnv = copyEnvMap(opts.Env)
+	} else if len(opts.Env) > 0 {
+		cmdEnv = mergeEnvMaps(os.Environ(), opts.Env)
+	}
+	redactEnv := opts.Env
+	if len(redactEnv) == 0 {
+		redactEnv = cmdEnv
+	}
+
+	var secrets []string
+	secrets = append(secrets, diag.CollectSecrets(redactEnv, opts.ExtraSecrets)...)
+	for _, s := range opts.ExtraSecrets {
+		if s != "" {
+			secrets = append(secrets, s)
+		}
+	}
+
+	cliSess, err := clitest.Start(ctx, clitest.Command{
+		Path: name,
+		Args: args,
+		Dir:  opts.Dir,
+		Env:  cmdEnv,
+	}, clitest.Options{
+		Rows:        opts.Rows,
+		Cols:        opts.Cols,
+		Secrets:     secrets,
+		ArtifactDir: opts.ArtifactDir,
+		Redact: func(s string) string {
+			return diag.RedactText(s, redactEnv, opts.ExtraSecrets...)
+		},
+	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("start pty command %q: %s", name, diag.RedactText(err.Error(), redactEnv, opts.ExtraSecrets...))
 	}
 
-	runCtx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(runCtx, name, args...)
-	if opts.Dir != "" {
-		cmd.Dir = opts.Dir
-	}
-	if len(opts.Env) > 0 {
-		cmd.Env = mergeEnv(os.Environ(), opts.Env)
-	}
-	cmd.Stdin = slave
-	cmd.Stdout = slave
-	cmd.Stderr = slave
-	cmd.SysProcAttr = sysProcAttr()
-
-	if err := cmd.Start(); err != nil {
-		cancel()
-		_ = slave.Close()
-		_ = master.Close()
-		return nil, fmt.Errorf("start pty command %q: %s", name, diag.RedactText(err.Error(), opts.Env, opts.ExtraSecrets...))
-	}
-	// Close slave in parent so master reads observe EOF/EIO when the child exits.
-	_ = slave.Close()
-
-	s := newSession(cmd, master, master, master, opts, true, cancel)
-	return s, nil
+	return &Session{
+		cli:        cliSess,
+		opts:       opts,
+		lineEnding: opts.LineEnding,
+	}, nil
 }
 
 // NewPipeSession constructs a Session backed by caller-provided reader/writer
-// streams (and an optional *exec.Cmd). It uses the exact same matcher, broadcast,
-// transcript redaction, and cleanup logic as a real PTY session.
+// streams for deterministic unit tests without spawning a PTY.
 func NewPipeSession(reader io.ReadCloser, writer io.WriteCloser, opts Options) *Session {
 	if opts.LineEnding == "" {
 		opts.LineEnding = "\n"
 	}
-	_, cancel := context.WithCancel(context.Background())
-	return newSession(nil, nil, reader, writer, opts, false, cancel)
-}
-
-func newSession(
-	cmd *exec.Cmd,
-	master io.ReadWriteCloser,
-	reader io.ReadCloser,
-	writer io.WriteCloser,
-	opts Options,
-	processGrp bool,
-	cancel context.CancelFunc,
-) *Session {
 	s := &Session{
-		cmd:        cmd,
-		master:     master,
+		opts:       opts,
+		lineEnding: opts.LineEnding,
 		reader:     reader,
 		writer:     writer,
-		opts:       opts,
-		processGrp: processGrp,
-		lineEnding: opts.LineEnding,
 		notify:     make(chan struct{}),
-		waitDone:   make(chan struct{}),
 		readDone:   make(chan struct{}),
-		cancel:     cancel,
-	}
-	if cmd == nil {
-		close(s.waitDone)
 	}
 	if reader != nil {
-		go s.readLoop()
+		go s.readPipeLoop()
 	} else {
 		s.eof = true
 		close(s.readDone)
@@ -168,7 +181,7 @@ func newSession(
 	return s
 }
 
-func (s *Session) readLoop() {
+func (s *Session) readPipeLoop() {
 	defer close(s.readDone)
 	buf := make([]byte, 4096)
 	for {
@@ -176,6 +189,7 @@ func (s *Session) readLoop() {
 		if n > 0 {
 			s.mu.Lock()
 			s.rawBuf.Write(buf[:n])
+			s.outputSeq++
 			ch := s.notify
 			s.notify = make(chan struct{})
 			close(ch)
@@ -184,7 +198,7 @@ func (s *Session) readLoop() {
 		if err != nil {
 			s.mu.Lock()
 			s.eof = true
-			if !isBenignPTYReadErr(err) {
+			if !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
 				s.readErr = err
 			}
 			ch := s.notify
@@ -196,25 +210,15 @@ func (s *Session) readLoop() {
 	}
 }
 
-func isBenignPTYReadErr(err error) bool {
-	if err == nil {
-		return true
-	}
-	if errors.Is(err, io.EOF) || errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
-		return true
-	}
-	// On Linux, reading from a PTY master after the slave closes yields EIO.
-	return isPTYClosedErr(err)
-}
-
 // Expect waits until matcher matches unread output after the previous Expect
 // cursor, or until ctx is cancelled / EOF is reached.
-// matcher may be a literal string, *regexp.Regexp, or MatcherFunc.
-// It is completely event-driven via channels and never sleeps.
 func (s *Session) Expect(ctx context.Context, matcher any) (string, error) {
 	fn, desc, err := compileMatcher(matcher)
 	if err != nil {
 		return "", err
+	}
+	if s.cli != nil {
+		return s.cli.ExpectUnread(ctx, fn, desc)
 	}
 	for {
 		s.mu.Lock()
@@ -224,6 +228,12 @@ func (s *Session) Expect(ctx context.Context, matcher any) (string, error) {
 			unread = full[s.cursor:]
 		}
 		if match, end, ok := fn(unread); ok {
+			if end < 0 {
+				end = 0
+			}
+			if end > len(unread) {
+				end = len(unread)
+			}
 			s.cursor += end
 			s.mu.Unlock()
 			return match, nil
@@ -266,6 +276,264 @@ func (s *Session) ExpectRegexp(ctx context.Context, re *regexp.Regexp) (string, 
 	return s.Expect(ctx, re)
 }
 
+// WaitFor waits until pattern appears in the normalized visible screen buffer.
+// After any input call, fresh output is required before matching.
+func (s *Session) WaitFor(ctx context.Context, pattern string) error {
+	if s.cli != nil {
+		return s.cli.WaitFor(ctx, pattern)
+	}
+	if pattern == "" {
+		return errors.New("pty wait-for: pattern must not be empty")
+	}
+	for {
+		s.mu.Lock()
+		seq := s.outputSeq
+		req := s.reqSeq
+		full := s.rawBuf.String()
+		eof := s.eof
+		readErr := s.readErr
+		ch := s.notify
+		s.mu.Unlock()
+
+		if seq >= req && strings.Contains(full, pattern) {
+			return nil
+		}
+		if eof {
+			tail := s.redactedTail(full)
+			if readErr != nil {
+				return fmt.Errorf("pty wait-for %q failed on read error (%s); tail=%q", pattern, diag.RedactText(readErr.Error(), s.opts.Env, s.opts.ExtraSecrets...), tail)
+			}
+			return fmt.Errorf("pty wait-for %q reached EOF; tail=%q", pattern, tail)
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			s.mu.Lock()
+			rem := s.rawBuf.String()
+			s.mu.Unlock()
+			return fmt.Errorf("pty wait-for %q timed out (%w); tail=%q", pattern, ctx.Err(), s.redactedTail(rem))
+		}
+	}
+}
+
+// Send writes public text to the PTY master or pipe writer.
+func (s *Session) Send(text string) error {
+	if s.cli != nil {
+		return s.cli.Type(text)
+	}
+	s.mu.Lock()
+	closed := s.closed
+	w := s.writer
+	if !closed && w != nil {
+		s.reqSeq = s.outputSeq + 1
+	}
+	s.mu.Unlock()
+	if closed || w == nil {
+		return ErrClosed
+	}
+	if _, err := io.WriteString(w, text); err != nil {
+		return fmt.Errorf("pty send: %w", err)
+	}
+	return nil
+}
+
+// SendLine writes line followed by the configured line ending ("\r" on real PTY, "\n" on pipe).
+func (s *Session) SendLine(line string) error {
+	return s.Send(line + s.lineEnding)
+}
+
+// TypeSecret registers secret before writing, waits for slave ECHO to be disabled,
+// and writes secret without appending Enter.
+func (s *Session) TypeSecret(ctx context.Context, secret []byte) error {
+	if s.cli == nil {
+		return fmt.Errorf("%w: type-secret requires a real PTY session", ErrUnsupported)
+	}
+	return s.cli.TypeSecret(ctx, secret)
+}
+
+// Press sends a named key from the closed ValidKeys enum (including CtrlC).
+func (s *Session) Press(key string) error {
+	mapped, ok := ValidKeys[key]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrInvalidKey, key)
+	}
+	if s.cli != nil {
+		return s.cli.Press(mapped)
+	}
+	switch mapped {
+	case clitest.KeyEnter:
+		return s.Send(s.lineEnding)
+	case clitest.KeyEscape:
+		return s.Send("\x1b")
+	case clitest.KeyUp:
+		return s.Send("\x1b[A")
+	case clitest.KeyDown:
+		return s.Send("\x1b[B")
+	case clitest.KeySpace:
+		return s.Send(" ")
+	case clitest.KeyTab:
+		return s.Send("\t")
+	case clitest.KeyCtrlC:
+		return s.Send("\x03")
+	default:
+		return fmt.Errorf("%w: %q", ErrInvalidKey, key)
+	}
+}
+
+// WaitContext waits for the child process to exit and returns its structured
+// ExitResult (including TTY restoration status). Nonzero exit codes yield a
+// nil error from WaitContext so callers can assert on ExitCode explicitly.
+func (s *Session) WaitContext(ctx context.Context) (ExitResult, error) {
+	if s.cli == nil {
+		res := ExitResult{ExitCode: 0, TTYRestored: true}
+		s.mu.Lock()
+		s.lastExit = &res
+		s.mu.Unlock()
+		return res, nil
+	}
+	exit, err := s.cli.Wait(ctx)
+	if err != nil {
+		return ExitResult{}, err
+	}
+	restored := s.cli.TTYRestored() == nil
+	res := ExitResult{
+		ExitCode:    exit.Code,
+		Signal:      exit.Signal,
+		TTYRestored: restored,
+	}
+	s.mu.Lock()
+	s.lastExit = &res
+	s.mu.Unlock()
+	return res, nil
+}
+
+// Wait preserves the legacy signature: returns nil only when exit code is 0
+// and no terminating signal was observed.
+func (s *Session) Wait() error {
+	res, err := s.WaitContext(context.Background())
+	if err != nil {
+		return err
+	}
+	if res.Signal != "" {
+		return fmt.Errorf("pty process terminated by signal %s (exitCode=%d)", res.Signal, res.ExitCode)
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("pty process exited with code %d", res.ExitCode)
+	}
+	return nil
+}
+
+// Snapshot writes a redacted visible screen snapshot to ArtifactDir and returns
+// the absolute path of the written snapshot file (or "" if recording is disabled).
+func (s *Session) Snapshot(name string) (string, error) {
+	if s.cli == nil {
+		return "", nil
+	}
+	dir := s.cli.ArtifactDir()
+	if dir == "" {
+		return "", nil
+	}
+	relName, err := s.cli.WriteSnapshot(name)
+	if err != nil || relName == "" {
+		return "", err
+	}
+	return filepath.Join(dir, relName), nil
+}
+
+// CastPath returns the absolute path to the session's redacted session.cast file,
+// or "" if artifact recording was not enabled.
+func (s *Session) CastPath() string {
+	if s.cli == nil {
+		return ""
+	}
+	dir := s.cli.ArtifactDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "session.cast")
+}
+
+// Screen returns the current normalized visible screen text with registered
+// secrets redacted.
+func (s *Session) Screen() string {
+	if s.cli != nil {
+		return s.cli.Screen()
+	}
+	return s.Transcript()
+}
+
+// Transcript returns the accumulated terminal output redacted through diag.RedactText.
+func (s *Session) Transcript() string {
+	if s.cli != nil {
+		return s.cli.Transcript()
+	}
+	s.mu.Lock()
+	raw := s.rawBuf.String()
+	s.mu.Unlock()
+	return diag.RedactText(raw, s.opts.Env, s.opts.ExtraSecrets...)
+}
+
+// AssertNoSecret fails without echoing any secret value if any registered secret
+// or caller-provided secret appears in the raw output captured from the session.
+func (s *Session) AssertNoSecret(secrets ...string) error {
+	if s.cli != nil {
+		return s.cli.AssertSecrets(secrets...)
+	}
+	s.mu.Lock()
+	raw := s.rawBuf.String()
+	s.mu.Unlock()
+	for i, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		if strings.Contains(raw, secret) {
+			return fmt.Errorf("secret #%d (len=%d) leaked in PTY output", i, len(secret))
+		}
+	}
+	return nil
+}
+
+// TTYRestored verifies that slave terminal flags match their initial state.
+func (s *Session) TTYRestored() error {
+	if s.cli == nil {
+		return nil
+	}
+	return s.cli.TTYRestored()
+}
+
+// Close cancels the managed process tree, closes PTY handles, flushes cast
+// artifacts, and waits for reader teardown. It is idempotent.
+func (s *Session) Close() error {
+	if s.cli != nil {
+		return s.cli.Close()
+	}
+	var firstErr error
+	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		s.closed = true
+		s.mu.Unlock()
+		if s.writer != nil {
+			if err := s.writer.Close(); err != nil && !errors.Is(err, os.ErrClosed) && firstErr == nil {
+				firstErr = err
+			}
+		}
+		if s.reader != nil {
+			if err := s.reader.Close(); err != nil && !errors.Is(err, os.ErrClosed) && firstErr == nil {
+				firstErr = err
+			}
+		}
+		<-s.readDone
+	})
+	return firstErr
+}
+
+func (s *Session) redactedTail(raw string) string {
+	if len(raw) > DefaultTailBytes {
+		raw = raw[len(raw)-DefaultTailBytes:]
+	}
+	return diag.RedactText(raw, s.opts.Env, s.opts.ExtraSecrets...)
+}
+
 func compileMatcher(matcher any) (MatcherFunc, string, error) {
 	switch m := matcher.(type) {
 	case string:
@@ -305,139 +573,23 @@ func compileMatcher(matcher any) (MatcherFunc, string, error) {
 	}
 }
 
-// Send writes raw text to the child stdin/PTY master.
-func (s *Session) Send(text string) error {
-	s.mu.Lock()
-	closed := s.closed
-	w := s.writer
-	s.mu.Unlock()
-	if closed || w == nil {
-		return ErrClosed
+func copyEnvMap(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
 	}
-	if _, err := io.WriteString(w, text); err != nil {
-		return fmt.Errorf("pty send: %w", err)
-	}
-	return nil
+	return out
 }
 
-// SendLine writes line followed by the configured line ending ("\r" on real PTY, "\n" on pipe).
-func (s *Session) SendLine(line string) error {
-	return s.Send(line + s.lineEnding)
-}
-
-// Signal delivers sig to the child process (or its process group when spawned on a PTY).
-func (s *Session) Signal(sig os.Signal) error {
-	if s.cmd == nil || s.cmd.Process == nil {
-		return errors.New("pty session has no running process")
-	}
-	if s.processGrp {
-		if err := killProcessGroup(s.cmd.Process.Pid, sig); err == nil {
-			return nil
-		}
-	}
-	return s.cmd.Process.Signal(sig)
-}
-
-// Wait waits for the child process to exit and returns its exit error, if any.
-// Multiple calls return the same outcome safely.
-func (s *Session) Wait() error {
-	if s.cmd == nil {
-		return nil
-	}
-	s.waitOnce.Do(func() {
-		s.waitErr = s.cmd.Wait()
-		close(s.waitDone)
-	})
-	<-s.waitDone
-	return s.waitErr
-}
-
-// Close cancels the process context, closes PTY handles, terminates any running
-// child process group, waits for exit, and waits for the reader goroutine.
-func (s *Session) Close() error {
-	var firstErr error
-	s.closeOnce.Do(func() {
-		s.mu.Lock()
-		s.closed = true
-		s.mu.Unlock()
-
-		if s.cancel != nil {
-			s.cancel()
-		}
-		if s.cmd != nil && s.cmd.Process != nil {
-			if s.processGrp {
-				_ = killProcessGroup(s.cmd.Process.Pid, os.Kill)
-			}
-			_ = s.cmd.Process.Kill()
-		}
-		if s.master != nil {
-			if err := s.master.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-				firstErr = err
-			}
-		} else {
-			if s.writer != nil {
-				if err := s.writer.Close(); err != nil && !errors.Is(err, os.ErrClosed) && firstErr == nil {
-					firstErr = err
-				}
-			}
-			if s.reader != nil {
-				if err := s.reader.Close(); err != nil && !errors.Is(err, os.ErrClosed) && firstErr == nil {
-					firstErr = err
-				}
-			}
-		}
-		_ = s.Wait()
-		<-s.readDone
-	})
-	return firstErr
-}
-
-// Transcript returns the accumulated terminal output redacted through diag.RedactText.
-func (s *Session) Transcript() string {
-	s.mu.Lock()
-	raw := s.rawBuf.String()
-	s.mu.Unlock()
-	return diag.RedactText(raw, s.opts.Env, s.opts.ExtraSecrets...)
-}
-
-// AssertNoSecret fails without echoing any secret value if any provided secret
-// appears in the raw output captured from the PTY session.
-func (s *Session) AssertNoSecret(secrets ...string) error {
-	s.mu.Lock()
-	raw := s.rawBuf.String()
-	s.mu.Unlock()
-	for i, secret := range secrets {
-		if secret == "" {
-			continue
-		}
-		if strings.Contains(raw, secret) {
-			return fmt.Errorf("secret #%d (len=%d) leaked in PTY output", i, len(secret))
-		}
-	}
-	return nil
-}
-
-func (s *Session) redactedTail(raw string) string {
-	if len(raw) > DefaultTailBytes {
-		raw = raw[len(raw)-DefaultTailBytes:]
-	}
-	return diag.RedactText(raw, s.opts.Env, s.opts.ExtraSecrets...)
-}
-
-func mergeEnv(base []string, extra map[string]string) []string {
+func mergeEnvMaps(base []string, extra map[string]string) map[string]string {
 	m := make(map[string]string, len(base)+len(extra))
 	for _, entry := range base {
-		k, v, ok := strings.Cut(entry, "=")
-		if ok {
+		if k, v, ok := strings.Cut(entry, "="); ok {
 			m[k] = v
 		}
 	}
 	for k, v := range extra {
 		m[k] = v
 	}
-	out := make([]string, 0, len(m))
-	for k, v := range m {
-		out = append(out, k+"="+v)
-	}
-	return out
+	return m
 }

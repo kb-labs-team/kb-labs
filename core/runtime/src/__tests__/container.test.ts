@@ -15,7 +15,8 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { platform, PlatformContainer } from '../container.js';
-import type { ILLM, ICache, IVectorStore } from '@kb-labs/core-platform';
+import type { ILLM, IVectorStore } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 
 describe('PlatformContainer', () => {
   beforeEach(() => {
@@ -74,11 +75,7 @@ describe('PlatformContainer', () => {
         stream: async function* () { yield 'test'; },
       };
 
-      const mockCache = {
-        get: async () => null,
-        set: async () => {},
-        delete: async () => {},
-      } as unknown as ICache;
+      const mockCache = new InMemoryCache();
 
       platform.setAdapter('llm', mockLLM);
       platform.setAdapter('cache', mockCache);
@@ -344,16 +341,8 @@ describe('PlatformContainer', () => {
     });
 
     it('overwriting via setAdapter() replaces the previous instance', () => {
-      const mockCache1 = {
-        get: async () => 'a' as never,
-        set: async () => {},
-        delete: async () => {},
-      } as unknown as ICache;
-      const mockCache2 = {
-        get: async () => 'b' as never,
-        set: async () => {},
-        delete: async () => {},
-      } as unknown as ICache;
+      const mockCache1 = new InMemoryCache();
+      const mockCache2 = new InMemoryCache();
       platform.setAdapter('cache', mockCache1);
       platform.setAdapter('cache', mockCache2);
       expect(platform.cache).toBe(mockCache2);

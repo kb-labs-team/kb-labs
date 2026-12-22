@@ -441,7 +441,7 @@ func readSecret(reader *bufio.Reader, terminal IO) (string, error) {
 		return terminal.ReadSecret()
 	}
 	if file, ok := terminal.In.(*os.File); ok && term.IsTerminal(file.Fd()) {
-		value, err := term.ReadPassword(file.Fd())
+		value, err := readPasswordRestoringTTY(file.Fd(), terminal.Out)
 		fmt.Fprintln(terminal.Out) // the newline the user typed was not echoed
 		return string(value), err
 	}

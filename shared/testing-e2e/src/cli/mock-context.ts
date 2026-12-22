@@ -47,11 +47,14 @@ export function createMockContext(opts: MockContextOptions = {}): PluginContextV
   const ui: UIFacade = opts.ui ? { ...noopUI, ...opts.ui } : noopUI;
 
   // Minimal logger stub — commands may call ctx.platform.logger.*
-  const noopLogger = {
+  const loggerStub = {
+    trace: vi.fn(),
+    debug: vi.fn(),
     info: vi.fn(),
     warn: vi.fn(),
     error: vi.fn(),
-    debug: vi.fn(),
+    fatal: vi.fn(),
+    flush: vi.fn(async () => {}),
     child: vi.fn().mockReturnThis(),
   };
 
@@ -59,7 +62,7 @@ export function createMockContext(opts: MockContextOptions = {}): PluginContextV
   // APIs remain empty stubs.
   // CLI commands that need LLM/cache/storage should use @kb-labs/shared-testing.
   const platform = {
-    logger: noopLogger,
+    logger: loggerStub,
     config: { getRawConfig: vi.fn().mockResolvedValue(opts.platformConfig ?? {}) },
   } as unknown as PluginContextV3['platform'];
 

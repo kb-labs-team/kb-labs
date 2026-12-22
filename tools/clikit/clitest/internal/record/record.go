@@ -121,6 +121,14 @@ func (r *Recorder) Flush() error {
 	return r.flushLocked(true)
 }
 
+// Dir returns the artifact directory configured for this recorder, or empty if disabled.
+func (r *Recorder) Dir() string {
+	if r == nil {
+		return ""
+	}
+	return r.dir
+}
+
 // WriteSnapshot writes a sanitized, redacted visible screen snapshot to dir and
 // returns its relative filename.
 func (r *Recorder) WriteSnapshot(name, screenText string) (string, error) {

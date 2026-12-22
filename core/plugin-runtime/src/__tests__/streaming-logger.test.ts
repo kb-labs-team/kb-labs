@@ -21,11 +21,12 @@ function createMockLogger(): ILogger {
     warn: vi.fn(),
     error: vi.fn(),
     fatal: vi.fn(),
-    getLogBuffer: vi.fn(() => []),
+    flush: vi.fn(async () => {}),
+    getLogBuffer: vi.fn(() => undefined),
     child: vi.fn(function (this: ILogger) {
       return createMockLogger();
     }),
-  } as unknown as ILogger;
+  };
 }
 
 describe('createStreamingLogger', () => {

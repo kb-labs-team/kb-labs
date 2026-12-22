@@ -1,17 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { HostRegistry } from '../hosts/registry.js';
 import type { ICache } from '@kb-labs/core-platform';
+import { mockCache } from '@kb-labs/shared-testing';
 import type { HostDescriptor, IHostStore } from '@kb-labs/gateway-contracts';
 
-function makeCache(): { cache: ICache; store: Map<string, unknown> } {
-  const store = new Map<string, unknown>();
-  const cache: ICache = {
-    get: vi.fn(async (key: string) => store.get(key) ?? null),
-    set: vi.fn(async (key: string, value: unknown) => { store.set(key, value); }),
-    delete: vi.fn(async (key: string) => { store.delete(key); }),
-    clear: vi.fn(async () => { store.clear(); }),
-  } as unknown as ICache;
-  return { cache, store };
+function makeCache() {
+  const cache = mockCache();
+  return { cache, store: cache.store };
 }
 
 describe('HostRegistry.register', () => {
@@ -53,7 +48,7 @@ describe('HostRegistry.register', () => {
     expect(store.has(registryKey)).toBe(true);
     expect(store.has(tokenKey)).toBe(true);
 
-    const tokenEntry = store.get(tokenKey) as { hostId: string; namespaceId: string };
+    const tokenEntry = store.get(tokenKey)?.value as { hostId: string; namespaceId: string };
     expect(tokenEntry.hostId).toBe(result.descriptor.hostId);
     expect(tokenEntry.namespaceId).toBe('ns-2');
   });
@@ -73,7 +68,7 @@ describe('HostRegistry.register', () => {
 
 describe('HostRegistry.setOnline / setOffline', () => {
   let cache: ICache;
-  let store: Map<string, unknown>;
+  let store: ReturnType<typeof mockCache>['store'];
   let registry: HostRegistry;
   let hostId: string;
 
@@ -88,7 +83,7 @@ describe('HostRegistry.setOnline / setOffline', () => {
 
   it('sets status to online and adds connectionId', async () => {
     await registry.setOnline(hostId, 'ns-1', 'conn-a');
-    const host = store.get(`host:registry:ns-1:${hostId}`) as HostDescriptor;
+    const host = store.get(`host:registry:ns-1:${hostId}`)?.value as HostDescriptor;
     expect(host.status).toBe('online');
     expect(host.connections).toContain('conn-a');
   });
@@ -96,14 +91,14 @@ describe('HostRegistry.setOnline / setOffline', () => {
   it('deduplicates connections on repeated setOnline', async () => {
     await registry.setOnline(hostId, 'ns-1', 'conn-a');
     await registry.setOnline(hostId, 'ns-1', 'conn-a');
-    const host = store.get(`host:registry:ns-1:${hostId}`) as HostDescriptor;
+    const host = store.get(`host:registry:ns-1:${hostId}`)?.value as HostDescriptor;
     expect(host.connections).toHaveLength(1);
   });
 
   it('each setOnline replaces connections with the new connectionId', async () => {
     await registry.setOnline(hostId, 'ns-1', 'conn-a');
     await registry.setOnline(hostId, 'ns-1', 'conn-b');
-    const host = store.get(`host:registry:ns-1:${hostId}`) as HostDescriptor;
+    const host = store.get(`host:registry:ns-1:${hostId}`)?.value as HostDescriptor;
     // New connection replaces stale ones — no accumulation across reconnects
     expect(host.connections).toEqual(['conn-b']);
     expect(host.status).toBe('online');
@@ -112,7 +107,7 @@ describe('HostRegistry.setOnline / setOffline', () => {
   it('enters reconnecting status when last connection removed (grace period)', async () => {
     await registry.setOnline(hostId, 'ns-1', 'conn-a');
     await registry.setOffline(hostId, 'ns-1', 'conn-a');
-    const host = store.get(`host:registry:ns-1:${hostId}`) as HostDescriptor;
+    const host = store.get(`host:registry:ns-1:${hostId}`)?.value as HostDescriptor;
     expect(host.status).toBe('reconnecting');
     expect(host.connections).toHaveLength(0);
   });
@@ -123,7 +118,7 @@ describe('HostRegistry.setOnline / setOffline', () => {
     await registry.setOnline(hostId, 'ns-1', 'conn-a');
     await registry.setOnline(hostId, 'ns-1', 'conn-b');
     await registry.setOffline(hostId, 'ns-1', 'conn-a');
-    const host = store.get(`host:registry:ns-1:${hostId}`) as HostDescriptor;
+    const host = store.get(`host:registry:ns-1:${hostId}`)?.value as HostDescriptor;
     expect(host.status).toBe('online');
     expect(host.connections).toEqual(['conn-b']);
   });
@@ -147,7 +142,7 @@ describe('HostRegistry.heartbeat', () => {
     await new Promise((r) => { setTimeout(r, 5); }); // small delay
     await registry.heartbeat(descriptor.hostId, 'ns');
 
-    const host = store.get(`host:registry:ns:${descriptor.hostId}`) as HostDescriptor;
+    const host = store.get(`host:registry:ns:${descriptor.hostId}`)?.value as HostDescriptor;
     expect(host.lastSeen).toBeGreaterThan(before);
   });
 });
@@ -275,12 +270,12 @@ describe('HostRegistry with IHostStore (dual-layer)', () => {
       expect(count).toBe(2);
 
       // Both in cache, but as offline with no connections
-      const cached1 = cacheMap.get('host:registry:ns:h1') as HostDescriptor;
+      const cached1 = cacheMap.get('host:registry:ns:h1')?.value as HostDescriptor;
       expect(cached1.status).toBe('offline');
       expect(cached1.connections).toEqual([]);
       expect(cached1.name).toBe('host-one');
 
-      const cached2 = cacheMap.get('host:registry:ns:h2') as HostDescriptor;
+      const cached2 = cacheMap.get('host:registry:ns:h2')?.value as HostDescriptor;
       expect(cached2.status).toBe('offline');
       expect(cached2.connections).toEqual([]);
     });
@@ -339,9 +334,12 @@ describe('HostRegistry with IHostStore (dual-layer)', () => {
 
       // Same host in both, different names
       cacheMap.set('host:registry:ns:h1', {
-        hostId: 'h1', name: 'cache-version', namespaceId: 'ns',
-        capabilities: [], status: 'online', lastSeen: 200,
-        connections: ['live-conn'],
+        value: {
+          hostId: 'h1', name: 'cache-version', namespaceId: 'ns',
+          capabilities: [], status: 'online', lastSeen: 200,
+          connections: ['live-conn'],
+        },
+        expiresAt: null,
       });
       hosts.set('h1:ns', {
         hostId: 'h1', name: 'store-version', namespaceId: 'ns',
@@ -393,9 +391,12 @@ describe('HostRegistry with IHostStore (dual-layer)', () => {
 
       // h1 is online in cache
       cacheMap.set('host:registry:ns:h1', {
-        hostId: 'h1', name: 'one', namespaceId: 'ns',
-        capabilities: [], status: 'online', lastSeen: 200,
-        connections: ['conn-live'],
+        value: {
+          hostId: 'h1', name: 'one', namespaceId: 'ns',
+          capabilities: [], status: 'online', lastSeen: 200,
+          connections: ['conn-live'],
+        },
+        expiresAt: null,
       });
 
       const registry = new HostRegistry(cache, hostStore);
@@ -495,7 +496,7 @@ describe('HostRegistry grace period', () => {
     await registry.setOnline(descriptor.hostId, 'ns', 'conn-1');
     await registry.setOffline(descriptor.hostId, 'ns', 'conn-1');
 
-    const host = cacheMap.get(`host:registry:ns:${descriptor.hostId}`) as HostDescriptor;
+    const host = cacheMap.get(`host:registry:ns:${descriptor.hostId}`)?.value as HostDescriptor;
     expect(host.status).toBe('reconnecting');
   });
 
@@ -512,13 +513,13 @@ describe('HostRegistry grace period', () => {
     // Reconnect before grace expires
     await registry.setOnline(descriptor.hostId, 'ns', 'conn-2');
 
-    const host = cacheMap.get(`host:registry:ns:${descriptor.hostId}`) as HostDescriptor;
+    const host = cacheMap.get(`host:registry:ns:${descriptor.hostId}`)?.value as HostDescriptor;
     expect(host.status).toBe('online');
     expect(host.connections).toEqual(['conn-2']);
 
     // Wait past grace — should still be online (timer was cancelled)
     await new Promise(r => { setTimeout(r, 250); });
-    const after = cacheMap.get(`host:registry:ns:${descriptor.hostId}`) as HostDescriptor;
+    const after = cacheMap.get(`host:registry:ns:${descriptor.hostId}`)?.value as HostDescriptor;
     expect(after.status).toBe('online');
   });
 
@@ -535,7 +536,7 @@ describe('HostRegistry grace period', () => {
     // Wait for grace to expire
     await new Promise(r => { setTimeout(r, 100); });
 
-    const host = cacheMap.get(`host:registry:ns:${descriptor.hostId}`) as HostDescriptor;
+    const host = cacheMap.get(`host:registry:ns:${descriptor.hostId}`)?.value as HostDescriptor;
     expect(host.status).toBe('offline');
   });
 
@@ -549,12 +550,12 @@ describe('HostRegistry grace period', () => {
     await registry.setOnline(descriptor.hostId, 'ns', 'conn-1');
     // setOnline replaces connections, so simulate by directly setting
     const key = `host:registry:ns:${descriptor.hostId}`;
-    const h = cacheMap.get(key) as HostDescriptor;
-    cacheMap.set(key, { ...h, connections: ['conn-1', 'conn-2'] });
+    const h = cacheMap.get(key)?.value as HostDescriptor;
+    cacheMap.set(key, { value: { ...h, connections: ['conn-1', 'conn-2'] }, expiresAt: null });
 
     await registry.setOffline(descriptor.hostId, 'ns', 'conn-1');
 
-    const host = cacheMap.get(key) as HostDescriptor;
+    const host = cacheMap.get(key)?.value as HostDescriptor;
     expect(host.status).toBe('online');
     expect(host.connections).toEqual(['conn-2']);
   });

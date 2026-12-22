@@ -9,6 +9,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ILogger } from '@kb-labs/core-platform';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { RegisteredCommand } from './types';
 import {
   TrieRouter,
@@ -35,16 +36,7 @@ function validateSegments(segs: readonly string[]): string | null {
 
 // ─── Noop logger fallback ─────────────────────────────────────────────────────
 
-const noopLogger: ILogger = {
-  debug: () => {},
-  trace: () => {},
-  info:  () => {},
-  warn:  () => {},
-  error: () => {},
-  fatal: () => {},
-  flush: async () => {},
-  child: () => noopLogger,
-};
+const noopLogger = new NoOpLogger();
 
 type PlatformComponentSelections = Map<TrieBackedRegistry, readonly PlatformComponent[] | undefined>;
 const platformComponentContext = new AsyncLocalStorage<PlatformComponentSelections>();

@@ -7,7 +7,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
-import type { ICache, ILogger, IServiceTransport } from "@kb-labs/core-platform";
+import type { IServiceTransport } from "@kb-labs/core-platform";
+import { InMemoryCache } from "@kb-labs/core-platform/inmemory";
+import { NoOpLogger } from "@kb-labs/core-platform/noop";
+import { mockServiceTransport } from "@kb-labs/shared-testing";
 import type { GatewayConfig } from "@kb-labs/gateway-contracts";
 import { AuthConfigSchema } from "@kb-labs/gateway-contracts";
 import { createServer } from "../server.js";
@@ -18,45 +21,16 @@ import {
   resolveStudioDir,
 } from "../studio/static.js";
 
-function makeCache(): ICache {
-  const store = new Map<string, unknown>();
-  return {
-    async get<T>(k: string) {
-      return (store.get(k) as T) ?? null;
-    },
-    async set(k: string, v: unknown) {
-      store.set(k, v);
-    },
-    async delete(k: string) {
-      store.delete(k);
-    },
-    async clear() {
-      store.clear();
-    },
-  } as unknown as ICache;
-}
+const makeCache = () => new InMemoryCache();
 
-function makeLogger(): ILogger {
-  const noop = () => undefined;
-  const logger: Record<string, unknown> = {
-    info: noop,
-    warn: noop,
-    error: noop,
-    debug: noop,
-    trace: noop,
-    fatal: noop,
-  };
-  logger.child = () => logger;
-  return logger as unknown as ILogger;
-}
+const makeLogger = () => new NoOpLogger();
 
-const transport = {
-  connectionInfo: () => undefined,
+const transport: IServiceTransport = mockServiceTransport({
   call: async () => ({ ok: true, statusCode: 200, payload: null }),
   stream: async () => {
     throw new Error("not used");
   },
-} as unknown as IServiceTransport;
+});
 
 const jwtConfig = { secret: "test-secret-at-least-32-chars-long!" };
 

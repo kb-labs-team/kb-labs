@@ -54,6 +54,7 @@
   "devDependencies": {
     "@kb-labs/adapters-service-transport-http": "workspace:*",
     "@kb-labs/devkit": "workspace:*",
+    "@kb-labs/shared-testing": "workspace:*",
     "@kb-labs/shared-testing-e2e": "workspace:*",
     "@types/bcryptjs": "^2.4.6",
     "@types/ws": "^8.5.14",

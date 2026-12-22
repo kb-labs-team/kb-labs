@@ -9,7 +9,8 @@
  */
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { createErrorEnvelope, ErrorEnvelopeError, type ILogger } from '@kb-labs/core-platform';
+import { createErrorEnvelope, ErrorEnvelopeError } from '@kb-labs/core-platform';
+import { mockLogger } from '@kb-labs/shared-testing';
 
 // ── Mock heavy deps before importing routes ───────────────────────────────────
 // Use vi.hoisted() so variables are available when vi.mock() factory runs
@@ -45,13 +46,7 @@ import { registerGatewayUxErrorResponses } from '../ux-boundary.js';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-const noopLogger: ILogger = {
-  info: vi.fn(),
-  warn: vi.fn(),
-  error: vi.fn(),
-  debug: vi.fn(),
-  child: vi.fn(() => noopLogger),
-} as unknown as ILogger;
+const noopLogger = mockLogger();
 
 function makeAuthContext(namespaceId = 'ns-test') {
   return {

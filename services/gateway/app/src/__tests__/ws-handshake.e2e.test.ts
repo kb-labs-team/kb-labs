@@ -9,12 +9,13 @@ import fastifyWebsocket from '@fastify/websocket';
 import fastifyCors from '@fastify/cors';
 import { WebSocket, type RawData } from 'ws';
 import type { ICache } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { HostRegistrationSchema } from '@kb-labs/gateway-contracts';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
 import { createAuthMiddleware } from '../auth/middleware.js';
 import { HostRegistry } from '../hosts/registry.js';
 import { createWsHandler } from '../hosts/ws-handler.js';
-import type { ILogger } from '@kb-labs/core-platform';
 
 // Minimal jwtConfig for tests — JWT auth is disabled (empty secret forces fallback to cache tokens)
 afterEach(() => vi.restoreAllMocks());
@@ -23,23 +24,7 @@ const testJwtConfig: JwtConfig = { secret: 'test-secret-do-not-use' };
 
 // ── In-memory ICache ─────────────────────────────────────────────────────────
 
-function makeInMemoryCache(): ICache {
-  const store = new Map<string, unknown>();
-  return {
-    async get<T>(key: string): Promise<T | null> {
-      return (store.get(key) as T) ?? null;
-    },
-    async set(key: string, value: unknown): Promise<void> {
-      store.set(key, value);
-    },
-    async delete(key: string): Promise<void> {
-      store.delete(key);
-    },
-    async clear(): Promise<void> {
-      store.clear();
-    },
-  } as unknown as ICache;
-}
+const makeInMemoryCache = (): ICache => new InMemoryCache();
 
 // ── Server setup ─────────────────────────────────────────────────────────────
 
@@ -47,13 +32,7 @@ let app: FastifyInstance;
 let baseUrl: string;
 let wsUrl: string;
 let cache: ICache;
-const noopLogger: ILogger = {
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  debug: () => {},
-  child: () => noopLogger,
-} as unknown as ILogger;
+const noopLogger = new NoOpLogger();
 
 beforeAll(async () => {
   cache = makeInMemoryCache();

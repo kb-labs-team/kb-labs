@@ -15,14 +15,17 @@ import type { ILogger } from '@kb-labs/core-platform';
 
 function makeCapturingLogger(): ILogger & { warns: string[] } {
   const warns: string[] = [];
-  const logger = {
+  const logger: ILogger & { warns: string[] } = {
     warns,
+    trace: () => {},
     debug: () => {},
     info:  () => {},
     warn:  (msg: string) => { warns.push(msg); },
     error: () => {},
+    fatal: () => {},
+    flush: async () => {},
     child: () => logger,
-  } as unknown as ILogger & { warns: string[] };
+  };
   return logger;
 }
 
