@@ -32,6 +32,7 @@ import { PERMISSIONS } from "@kb-labs/core-contracts";
 import type { IServiceTransport, ProjectServiceConnectionInfo } from "@kb-labs/core-platform";
 import { validateProjectServiceDeclarations, type ProjectServiceDeclaration } from "@kb-labs/plugin-contracts";
 import { createUxFailureResult, createUxSuccessResult } from "@kb-labs/core-platform/ux-result";
+import { gatewayRequestUrl } from "./auth/tokens.js";
 import { isTrustedGatewayOrigin, type ProjectOriginTrustOptions } from "./project-origin.js";
 
 /** Path prefix under which project-scoped APIs are served. */
@@ -452,23 +453,16 @@ export async function registerProjectRoutes(
         const query = rawUrl.includes("?") ? `?${rawUrl.split("?").slice(1).join("?")}` : "";
         const suffix = `/${suffixPath}${query}`;
         const isHealthRequest = request.method === "GET" && suffixPath === "health";
-        const sendRuntimeFailure = (
-          reason: string,
-          upstreamStatus?: number,
-        ): FastifyReply => {
+        const sendRuntimeFailure = (reason: string): FastifyReply => {
           const error = createErrorEnvelope("KB_PROJECT_RUNTIME_START_FAILED", {
-            details: {
-              projectId,
-              serviceId,
-              ...(upstreamStatus === undefined ? {} : { upstreamStatus: String(upstreamStatus) }),
-            },
+            details: { projectId, serviceId },
             correlationId: String(request.id),
             cause: reason,
           });
           return reply.code(502).send(createUxFailureResult(error));
         };
-        const sendHealthFailure = (reason: string, upstreamStatus?: number): FastifyReply =>
-          sendRuntimeFailure(reason, upstreamStatus);
+        const sendHealthFailure = (reason: string): FastifyReply =>
+          sendRuntimeFailure(reason);
 
         let upstream: ProjectServiceConnectionInfo | undefined;
         try {
@@ -565,7 +559,6 @@ export async function registerProjectRoutes(
           if (isHealthRequest) {
             return sendHealthFailure(
               `The declared health endpoint returned HTTP ${response.statusCode ?? 502}.`,
-              response.statusCode,
             );
           }
           let parsed: unknown;
@@ -602,25 +595,32 @@ export async function registerProjectRoutes(
             return reply.code(upstreamStatus).send(failure);
           }
           const upstreamStatus = response.statusCode ?? 502;
-          const code = upstreamStatus === 404 ? "KB_RUNTIME_RESOURCE_NOT_FOUND"
-            : upstreamStatus === 400 ? "KB_RUNTIME_INPUT_INVALID"
-              : upstreamStatus === 401 ? "KB_AUTH_REQUIRED"
-                : upstreamStatus === 403 ? "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE"
-                  : "KB_RUNTIME_COMMAND_FAILED";
           const route = `${request.method} ${path.split("?", 1)[0]}`;
-          const error = createErrorEnvelope(code, {
-            ...(code === "KB_RUNTIME_COMMAND_FAILED" ? { templateValues: { binary: "kb" } } : {}),
-            ...(code === "KB_RUNTIME_INPUT_INVALID"
-              ? {}
-              : {
-                  details: code === "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE"
-                    ? { requestStage: route, httpStatus: String(upstreamStatus) }
-                    : code === "KB_RUNTIME_COMMAND_FAILED"
-                      ? { upstreamStatus: String(upstreamStatus), route }
-                      : { upstreamStatus: String(upstreamStatus) },
-                }),
-            correlationId: String(request.id),
-          });
+          const correlationId = String(request.id);
+          const error = upstreamStatus === 404
+            ? createErrorEnvelope("KB_RUNTIME_RESOURCE_NOT_FOUND", {
+                details: { upstreamStatus: String(upstreamStatus) },
+                correlationId,
+              })
+            : upstreamStatus === 400
+              ? createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+                  correlationId,
+                })
+              : upstreamStatus === 401
+                ? createErrorEnvelope("KB_AUTH_REQUIRED", {
+                    details: { gatewayUrl: gatewayRequestUrl(request) },
+                    correlationId,
+                  })
+                : upstreamStatus === 403
+                  ? createErrorEnvelope("KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE", {
+                      details: { requestStage: route, httpStatus: String(upstreamStatus) },
+                      correlationId,
+                    })
+                  : createErrorEnvelope("KB_RUNTIME_COMMAND_FAILED", {
+                      templateValues: { binary: "kb" },
+                      details: { upstreamStatus: String(upstreamStatus), route },
+                      correlationId,
+                    });
           return reply.code(upstreamStatus).send(createUxFailureResult(error));
         }
 
