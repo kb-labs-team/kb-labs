@@ -17,8 +17,8 @@ import type { IExtensionStore, InstallPackageRequest, ResolvedStoreEntry } from 
 import { IntegrityMismatchError } from '@kb-labs/core-extension-store';
 import { readMarketplaceLock, DiagnosticCollector, createMarketplaceEntry, computePackageIntegrity } from '@kb-labs/core-discovery';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
-import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
-import { MarketplaceService, mergeScopedEntries, type MarketplaceServiceOptions } from '../marketplace-service.js';
+import { createErrorEnvelope, toErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
+import { MarketplaceService, MarketplaceVersionError, mergeScopedEntries, type MarketplaceServiceOptions } from '../marketplace-service.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -717,9 +717,301 @@ describe('MarketplaceService', () => {
       await expect(service.install({ scope: 'project', projectRoot }, [packageId]))
         .rejects.toMatchObject({ envelope: {
           code: 'KB_MARKETPLACE_INTEGRITY_MISMATCH', details: { package: packageId, scope: 'project' },
+          hint: expect.stringMatching(/\S/),
         } });
       await expect(fs.access(path.join(projectRoot, '.kb', 'marketplace.lock')))
         .rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    // case: S-225.2
+    it('purges and replaces an orphaned mismatched store entry unreferenced by any active lock', async () => {
+      const kbHome = path.join(tmpDir, 'home');
+      const platformRoot = path.join(tmpDir, 'platform');
+      const projectRoot = path.join(tmpDir, 'project');
+      await fs.mkdir(path.join(platformRoot, '.kb'), { recursive: true });
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(projectRoot, '.kb', 'kb.config.json'), '{}');
+      await createProjectRegistry({ root: kbHome }).add(projectRoot);
+
+      const packageId = '@kb-labs/orphan-plugin';
+      const version = '1.0.0';
+      const { dir, integrity: freshIntegrity } = await createPluginDir(tmpDir, 'orphan-plugin', packageId, version);
+      const staleIntegrity = computeIntegrity('stale-orphaned-tarball');
+      const storeRoot = path.join(kbHome, 'store');
+      const entriesDir = path.join(storeRoot, 'entries');
+      const entryDir = path.join(entriesDir, '@kb-labs+orphan-plugin@1.0.0');
+      await fs.mkdir(entryDir, { recursive: true });
+      await fs.writeFile(path.join(entryDir, 'entry.json'), JSON.stringify({
+        schema: 'kb.store-entry/1',
+        name: packageId,
+        version,
+        kind: 'plugin',
+        integrity: staleIntegrity,
+        installedAt: new Date(0).toISOString(),
+      }));
+
+      // Simulate orphaned entry left behind after uninstall: both locks exist and are empty.
+      await fs.writeFile(path.join(platformRoot, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: {},
+      }));
+      await fs.writeFile(path.join(projectRoot, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+      }));
+
+      const source = createMockSource(new Map([
+        [packageId, { dir, version, integrity: freshIntegrity }],
+      ]));
+      const artifactSha256 = 'a'.repeat(64);
+      let resolveCalls = 0;
+      const store: IExtensionStore = {
+        root: storeRoot,
+        casDir: path.join(storeRoot, 'cas'),
+        entriesDir,
+        async lookup(ref) {
+          try {
+            const raw = JSON.parse(await fs.readFile(path.join(entryDir, 'entry.json'), 'utf8'));
+            if (ref.expectedIntegrity && raw.integrity !== ref.expectedIntegrity) {
+              throw new IntegrityMismatchError({ plugin: ref.name, expected: ref.expectedIntegrity, actual: raw.integrity });
+            }
+            return { entry: raw, entryDir, packageRoot: dir };
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return undefined; }
+            throw error;
+          }
+        },
+        async resolve(request) {
+          resolveCalls += 1;
+          const existing = await this.lookup(request);
+          if (existing) { return existing; }
+          const freshEntry = {
+            schema: 'kb.store-entry/1' as const,
+            name: request.name,
+            version: request.version,
+            kind: request.kind,
+            integrity: request.expectedIntegrity ?? freshIntegrity,
+            artifactSha256,
+            installedAt: new Date().toISOString(),
+          };
+          await fs.mkdir(entryDir, { recursive: true });
+          await fs.writeFile(path.join(entryDir, 'entry.json'), JSON.stringify(freshEntry));
+          return { entry: freshEntry, entryDir, packageRoot: dir };
+        },
+        async listEntries() { return []; },
+      };
+      const service = makeMarketplaceService({
+        platformRoot,
+        registrySource: source,
+        extensionStore: store,
+      });
+
+      const result = await service.install({ scope: 'platform' }, [packageId]);
+
+      expect(resolveCalls).toBe(2);
+      expect(result.installed).toHaveLength(1);
+      expect(result.installed[0]).toMatchObject({ id: packageId, version });
+      const lock = await readMarketplaceLock(platformRoot, new DiagnosticCollector(), 'platform');
+      expect(lock?.plugins[packageId]).toMatchObject({ version, integrity: freshIntegrity });
+      const storedEntry = JSON.parse(await fs.readFile(path.join(entryDir, 'entry.json'), 'utf8'));
+      expect(storedEntry.integrity).toBe(freshIntegrity);
+    });
+
+    // case: S-225.3
+    it('fails closed when a mismatched store entry is referenced by an active platform or registered project lock', async () => {
+      const kbHome = path.join(tmpDir, 'home');
+      const platformRoot = path.join(tmpDir, 'platform');
+      const projectRoot = path.join(tmpDir, 'project');
+      await fs.mkdir(path.join(platformRoot, '.kb'), { recursive: true });
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(projectRoot, '.kb', 'kb.config.json'), '{}');
+      await createProjectRegistry({ root: kbHome }).add(projectRoot);
+
+      const packageId = '@kb-labs/shared-plugin';
+      const version = '1.0.0';
+      const { dir, integrity: freshIntegrity } = await createPluginDir(tmpDir, 'shared-plugin', packageId, version);
+      const staleIntegrity = computeIntegrity('active-pinned-tarball');
+      const storeRoot = path.join(kbHome, 'store');
+      const entriesDir = path.join(storeRoot, 'entries');
+      const entryDir = path.join(entriesDir, '@kb-labs+shared-plugin@1.0.0');
+      await fs.mkdir(entryDir, { recursive: true });
+      await fs.writeFile(path.join(entryDir, 'entry.json'), JSON.stringify({
+        schema: 'kb.store-entry/1',
+        name: packageId,
+        version,
+        kind: 'plugin',
+        integrity: staleIntegrity,
+        installedAt: new Date(0).toISOString(),
+      }));
+
+      // Active pin lives in the registered project lock, NOT in platform lock.
+      await fs.writeFile(path.join(platformRoot, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: {},
+      }));
+      await fs.writeFile(path.join(projectRoot, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          [packageId]: {
+            source: 'marketplace',
+            package: packageId,
+            version,
+            integrity: staleIntegrity,
+            artifactSha256: 'b'.repeat(64),
+            marketplaceSource: 'registry',
+            signatureStatus: 'verified',
+            enabled: true,
+          },
+        },
+      }));
+
+      const source = createMockSource(new Map([
+        [packageId, { dir, version, integrity: freshIntegrity }],
+      ]));
+      let resolveCalls = 0;
+      const store: IExtensionStore = {
+        root: storeRoot,
+        casDir: path.join(storeRoot, 'cas'),
+        entriesDir,
+        async lookup(ref) {
+          try {
+            const raw = JSON.parse(await fs.readFile(path.join(entryDir, 'entry.json'), 'utf8'));
+            if (ref.expectedIntegrity && raw.integrity !== ref.expectedIntegrity) {
+              throw new IntegrityMismatchError({ plugin: ref.name, expected: ref.expectedIntegrity, actual: raw.integrity });
+            }
+            return { entry: raw, entryDir, packageRoot: dir };
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return undefined; }
+            throw error;
+          }
+        },
+        async resolve(request) {
+          resolveCalls += 1;
+          const existing = await this.lookup(request);
+          if (existing) { return existing; }
+          throw new Error('Must not reinstall while referenced by an active lock');
+        },
+        async listEntries() { return []; },
+      };
+      const service = makeMarketplaceService({
+        platformRoot,
+        registrySource: source,
+        extensionStore: store,
+      });
+
+      await expect(service.install({ scope: 'platform' }, [packageId]))
+        .rejects.toMatchObject({ envelope: {
+          code: 'KB_MARKETPLACE_INTEGRITY_MISMATCH',
+          details: { package: packageId, scope: 'platform' },
+          hint: expect.stringMatching(/\S/),
+        } });
+      expect(resolveCalls).toBe(1);
+      // Existing entry remains untouched on disk.
+      expect(JSON.parse(await fs.readFile(path.join(entryDir, 'entry.json'), 'utf8')).integrity).toBe(staleIntegrity);
+
+      // Corrupt project registry must also fail closed and keep the store entry intact.
+      await fs.writeFile(path.join(kbHome, 'projects.json'), '{corrupt');
+      resolveCalls = 0;
+      await expect(service.install({ scope: 'platform' }, [packageId]))
+        .rejects.toMatchObject({ envelope: {
+          code: 'KB_MARKETPLACE_INTEGRITY_MISMATCH',
+          details: { package: packageId, scope: 'platform' },
+          hint: expect.stringMatching(/\S/),
+        } });
+      expect(resolveCalls).toBe(1);
+      expect(JSON.parse(await fs.readFile(path.join(entryDir, 'entry.json'), 'utf8')).integrity).toBe(staleIntegrity);
+
+      // MarketplaceVersionError('INTEGRITY_MISMATCH') must carry a non-empty hint and never trigger KB_PLUGIN_CONTRACT_VIOLATION.
+      const versionError = new MarketplaceVersionError('INTEGRITY_MISMATCH', packageId, '1.0.0', '1.0.0');
+      expect(versionError.hint).toMatch(/\S/);
+      const envelope = toErrorEnvelope(versionError);
+      expect(envelope.code).not.toBe('KB_PLUGIN_CONTRACT_VIOLATION');
+      expect(envelope.hint).toMatch(/\S/);
+    });
+
+    // case: S-225.3
+    it('fails closed when a project install hits a store entry referenced by the platform lock', async () => {
+      const kbHome = path.join(tmpDir, 'home');
+      const platformRoot = path.join(tmpDir, 'platform');
+      const projectRoot = path.join(tmpDir, 'project');
+      await fs.mkdir(path.join(platformRoot, '.kb'), { recursive: true });
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(projectRoot, '.kb', 'kb.config.json'), '{}');
+
+      const packageId = '@kb-labs/platform-pinned';
+      const version = '1.0.0';
+      const { dir, integrity: freshIntegrity } = await createPluginDir(tmpDir, 'platform-pinned', packageId, version);
+      const staleIntegrity = computeIntegrity('platform-pinned-tarball');
+      const storeRoot = path.join(kbHome, 'store');
+      const entriesDir = path.join(storeRoot, 'entries');
+      const entryDir = path.join(entriesDir, '@kb-labs+platform-pinned@1.0.0');
+      await fs.mkdir(entryDir, { recursive: true });
+      await fs.writeFile(path.join(entryDir, 'entry.json'), JSON.stringify({
+        schema: 'kb.store-entry/1',
+        name: packageId,
+        version,
+        kind: 'plugin',
+        integrity: staleIntegrity,
+        installedAt: new Date(0).toISOString(),
+      }));
+
+      await fs.writeFile(path.join(platformRoot, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          [packageId]: {
+            source: 'marketplace',
+            package: packageId,
+            version,
+            integrity: staleIntegrity,
+            artifactSha256: 'c'.repeat(64),
+            marketplaceSource: 'registry',
+            signatureStatus: 'verified',
+            enabled: true,
+          },
+        },
+        adapters: {},
+      }));
+
+      const source = createMockSource(new Map([
+        [packageId, { dir, version, integrity: freshIntegrity }],
+      ]));
+      let resolveCalls = 0;
+      const store: IExtensionStore = {
+        root: storeRoot,
+        casDir: path.join(storeRoot, 'cas'),
+        entriesDir,
+        async lookup(ref) {
+          const raw = JSON.parse(await fs.readFile(path.join(entryDir, 'entry.json'), 'utf8'));
+          if (ref.expectedIntegrity && raw.integrity !== ref.expectedIntegrity) {
+            throw new IntegrityMismatchError({ plugin: ref.name, expected: ref.expectedIntegrity, actual: raw.integrity });
+          }
+          return { entry: raw, entryDir, packageRoot: dir };
+        },
+        async resolve(request) {
+          resolveCalls += 1;
+          const existing = await this.lookup(request);
+          if (existing) { return existing; }
+          throw new Error('Must not reinstall while referenced by platform lock');
+        },
+        async listEntries() { return []; },
+      };
+      const service = makeMarketplaceService({
+        platformRoot,
+        projectRoot,
+        registrySource: source,
+        extensionStore: store,
+      });
+
+      await expect(service.install({ scope: 'project', projectRoot }, [packageId]))
+        .rejects.toMatchObject({ envelope: {
+          code: 'KB_MARKETPLACE_INTEGRITY_MISMATCH',
+          details: { package: packageId, scope: 'project' },
+          hint: expect.stringMatching(/\S/),
+        } });
+      expect(resolveCalls).toBe(1);
+      expect(JSON.parse(await fs.readFile(path.join(entryDir, 'entry.json'), 'utf8')).integrity).toBe(staleIntegrity);
     });
 
     it('installs a plugin and writes to marketplace.lock', async () => {

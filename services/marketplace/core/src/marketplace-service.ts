@@ -98,6 +98,7 @@ export interface MarketplaceServiceOptions {
 
 export class MarketplaceVersionError extends Error {
   readonly code: 'INTEGRITY_MISMATCH' | 'VERSION_NOT_HIGHER' | 'INVALID_VERSION';
+  readonly hint: string;
 
   constructor(
     code: MarketplaceVersionError['code'],
@@ -112,7 +113,30 @@ export class MarketplaceVersionError extends Error {
         : `Marketplace resolved invalid version ${requestedVersion} for ${packageId}; installed version is ${installedVersion}.`);
     this.name = 'MarketplaceVersionError';
     this.code = code;
+    this.hint = code === 'INTEGRITY_MISMATCH'
+      ? `Do not replace ${packageId}@${installedVersion}; publish a higher version, then run "kb marketplace install ${packageId}@latest".`
+      : code === 'VERSION_NOT_HIGHER'
+        ? `Only a version higher than ${installedVersion} can be installed. Publish one, then run "kb marketplace update ${packageId}".`
+        : `Check the registry version metadata for ${packageId}, then retry the Marketplace operation.`;
   }
+}
+
+type StoreReferenceCheck = 'unreferenced' | 'referenced' | 'unverifiable';
+
+function lockReferencesPackageVersion(
+  lock: MarketplaceLock | null,
+  packageId: string,
+  version: string,
+): boolean {
+  if (!lock) { return false; }
+  const entries = [
+    ...Object.entries(lock.plugins),
+    ...Object.entries(lock.adapters ?? {}),
+  ];
+  return entries.some(([id, entry]) =>
+    entry.source === 'marketplace'
+    && entry.version === version
+    && (id === packageId || ('package' in entry && entry.package === packageId)));
 }
 
 function verifyResolvedArtifact(
@@ -775,6 +799,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           ctx.scope === 'project' ? source.dependencyRegistryUrl : undefined,
           ctx.scope === 'platform',
           resolved.downloadUrl ? source.getArtifactRequestHeaders?.(resolved.downloadUrl) : undefined,
+          { scopeRoot, scope: ctx.scope, lockPath, lock },
         )
         : await source.install(resolved, scopeRoot, bootstrap ? {
           bootstrap: { pnpm: bootstrap.pnpm, platformRuntimeCacheRoot: bootstrap.platformRuntimeCacheRoot, sealedArtifacts: bootstrap.sealedArtifacts, platformRuntimeArtifacts: bootstrap.platformRuntimeArtifacts, runtimeDependencies: bootstrap.runtimeDependencies, sha256: bootstrap.sha256 },
@@ -1165,31 +1190,48 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     registryUrl?: string,
     usePlatformNpmrc = false,
     artifactHeaders?: Record<string, string>,
+    currentLock?: { scopeRoot: string; scope: MarketplaceScope; lockPath: string; lock: MarketplaceLock | null },
   ): Promise<InstalledPackage> {
     const store = this.extensionStore;
     if (!store) {
       throw new Error('Extension store is not configured. Restart the platform with `kb-create start`.');
     }
+    const request = {
+      name: resolved.id,
+      version: resolved.version,
+      kind: 'plugin' as const,
+      ...(resolved.downloadUrl ? { spec: resolved.downloadUrl } : {}),
+      ...(resolved.integrity ? { expectedIntegrity: resolved.integrity } : {}),
+      ...(registryUrl ? { registryUrl } : {}),
+      ...(usePlatformNpmrc ? { usePlatformNpmrc: true } : {}),
+      ...(usePlatformNpmrc ? { requireExplicitSpec: true } : {}),
+      ...(artifactHeaders && Object.keys(artifactHeaders).length > 0 ? { artifactHeaders } : {}),
+    };
     let entry: Awaited<ReturnType<typeof store.resolve>>;
     try {
-      entry = await store.resolve({
-        name: resolved.id,
-        version: resolved.version,
-        kind: 'plugin',
-        ...(resolved.downloadUrl ? { spec: resolved.downloadUrl } : {}),
-        ...(resolved.integrity ? { expectedIntegrity: resolved.integrity } : {}),
-        ...(registryUrl ? { registryUrl } : {}),
-        ...(usePlatformNpmrc ? { usePlatformNpmrc: true } : {}),
-        ...(usePlatformNpmrc ? { requireExplicitSpec: true } : {}),
-        ...(artifactHeaders && Object.keys(artifactHeaders).length > 0 ? { artifactHeaders } : {}),
-      });
+      entry = await store.resolve(request);
     } catch (error) {
-      if (error instanceof IntegrityMismatchError) {
+      if (!(error instanceof IntegrityMismatchError)) {
+        throw error;
+      }
+      const healed = await this.tryHealOrphanedStoreEntry(store, resolved, scope, currentLock);
+      if (!healed) {
         throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_INTEGRITY_MISMATCH', {
           details: { package: resolved.id, scope },
+          hint: `Do not replace ${resolved.id}@${resolved.version} if it is referenced by an active lock. Verify the source publication and active marketplace locks, then run "kb marketplace install ${resolved.id} --scope ${scope}" after resolving the mismatch.`,
         }));
       }
-      throw error;
+      try {
+        entry = await store.resolve(request);
+      } catch (retryError) {
+        if (retryError instanceof IntegrityMismatchError) {
+          throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_INTEGRITY_MISMATCH', {
+            details: { package: resolved.id, scope },
+            hint: `Do not use this version. Verify the source publication for "${resolved.id}@${resolved.version}", then run "kb marketplace install ${resolved.id} --scope ${scope}" after correcting it.`,
+          }));
+        }
+        throw retryError;
+      }
     }
     return {
       id: entry.entry.name,
@@ -1198,6 +1240,135 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       integrity: entry.entry.integrity,
       artifactSha256: entry.entry.artifactSha256,
     };
+  }
+
+  private async tryHealOrphanedStoreEntry(
+    store: IExtensionStore,
+    resolved: Awaited<ReturnType<PackageSource['resolve']>>,
+    scope: MarketplaceScope,
+    currentLock?: { scopeRoot: string; scope: MarketplaceScope; lockPath: string; lock: MarketplaceLock | null },
+  ): Promise<boolean> {
+    if (!resolved.integrity) { return false; }
+    let existing: Awaited<ReturnType<typeof store.lookup>>;
+    try {
+      existing = await store.lookup({ name: resolved.id, version: resolved.version });
+    } catch {
+      return false;
+    }
+    if (!existing || existing.entry.integrity === resolved.integrity) {
+      return false;
+    }
+    const refStatus = await this.checkStoreEntryReferences(store, resolved.id, resolved.version, currentLock);
+    if (refStatus === 'referenced') {
+      throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_INTEGRITY_MISMATCH', {
+        details: { package: resolved.id, scope },
+        hint: `Do not replace ${resolved.id}@${resolved.version} while it is referenced by an active lock. Verify the source publication or run "kb marketplace uninstall ${resolved.id} --scope ${scope}" first, then retry installation.`,
+      }));
+    }
+    if (refStatus === 'unverifiable') {
+      throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_INTEGRITY_MISMATCH', {
+        details: { package: resolved.id, scope },
+        hint: `Verify all active marketplace locks and project registry entries before retrying "kb marketplace install ${resolved.id}@${resolved.version} --scope ${scope}".`,
+      }));
+    }
+    const resolvedEntriesDir = path.resolve(store.entriesDir);
+    const resolvedEntryDir = path.resolve(existing.entryDir);
+    if (!isPathInside(resolvedEntriesDir, resolvedEntryDir) || path.dirname(resolvedEntryDir) !== resolvedEntriesDir) {
+      return false;
+    }
+    try {
+      const stat = await fs.lstat(resolvedEntryDir);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) {
+        return false;
+      }
+      await fs.rm(resolvedEntryDir, { recursive: true, force: true });
+    } catch {
+      return false;
+    }
+    this.logger.warn('Purged orphaned extension-store entry with mismatched integrity before reinstall', {
+      package: resolved.id,
+      version: resolved.version,
+      scope,
+      entryDir: resolvedEntryDir,
+      staleIntegrity: existing.entry.integrity,
+      expectedIntegrity: resolved.integrity,
+    });
+    return true;
+  }
+
+  private async checkStoreEntryReferences(
+    store: IExtensionStore,
+    packageId: string,
+    version: string,
+    current?: { scopeRoot: string; scope: MarketplaceScope; lockPath: string; lock: MarketplaceLock | null },
+  ): Promise<StoreReferenceCheck> {
+    const checkedLockPaths = new Set<string>();
+    if (current) {
+      checkedLockPaths.add(path.resolve(current.lockPath));
+      if (lockReferencesPackageVersion(current.lock, packageId, version)) {
+        return 'referenced';
+      }
+    }
+
+    const platformRootResolved = path.resolve(this.roots.platformRoot);
+    const targets: Array<{ root: string; scope: MarketplaceScope }> = [
+      { root: this.roots.platformRoot, scope: 'platform' },
+    ];
+    if (this.roots.projectRoot && path.resolve(this.roots.projectRoot) !== platformRootResolved) {
+      targets.push({ root: this.roots.projectRoot, scope: 'project' });
+    }
+    if (current && path.resolve(current.scopeRoot) !== platformRootResolved) {
+      targets.push({ root: current.scopeRoot, scope: current.scope });
+    }
+
+    // Check every project registered alongside the shared store (<KB_HOME>/projects.json).
+    const projectsJsonPath = path.join(path.dirname(store.root), 'projects.json');
+    try {
+      const raw = await fs.readFile(projectsJsonPath, 'utf-8');
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { projects?: unknown }).projects)) {
+        return 'unverifiable';
+      }
+      for (const record of (parsed as { projects: unknown[] }).projects) {
+        if (!record || typeof record !== 'object' || typeof (record as { path?: unknown }).path !== 'string') {
+          return 'unverifiable';
+        }
+        const projectPath = (record as { path: string }).path;
+        if (!path.isAbsolute(projectPath)) {
+          return 'unverifiable';
+        }
+        if (path.resolve(projectPath) !== platformRootResolved) {
+          targets.push({ root: projectPath, scope: 'project' });
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        return 'unverifiable';
+      }
+    }
+
+    for (const target of targets) {
+      let lockPath: string;
+      try {
+        lockPath = await resolveMarketplaceLockPath(target.root, target.scope);
+      } catch {
+        return 'unverifiable';
+      }
+      const normalizedLockPath = path.resolve(lockPath);
+      if (checkedLockPaths.has(normalizedLockPath)) { continue; }
+      checkedLockPaths.add(normalizedLockPath);
+      let targetLock: MarketplaceLock | null;
+      try {
+        targetLock = await readLockOrThrow(target.root, target.scope, target.scope, lockPath);
+      } catch {
+        return 'unverifiable';
+      }
+      if (lockReferencesPackageVersion(targetLock, packageId, version)) {
+        return 'referenced';
+      }
+    }
+
+    return 'unreferenced';
   }
 
   // -------------------------------------------------------------------------
