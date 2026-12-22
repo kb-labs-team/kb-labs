@@ -168,6 +168,9 @@ function validatePublishRequest(req: unknown): asserts req is PublishRequest {
   if (req.channel !== undefined) {
     validateChannel(req.channel);
   }
+  if (req.meta.identity !== undefined && typeof req.meta.identity !== 'string') {
+    rejectInvalidMetadata('Metadata field identity must be a string');
+  }
   validateMetaFieldValues(req.meta);
 }
 
@@ -267,10 +270,11 @@ export class RegistryService {
     this.siteUrl = opts.siteUrl;
   }
 
-  private isReservedOfficialTarget(authorHandle: string, name: string, identity: string): boolean {
+  private isReservedOfficialTarget(authorHandle: string, name: string, identity?: string): boolean {
     if (this.officialHandles.has(authorHandle.toLowerCase())) { return true; }
     const pkgScope = canonicalIdentityNamespace(name)?.toLowerCase();
     if (pkgScope && this.officialScopes.has(pkgScope)) { return true; }
+    if (typeof identity !== 'string' || !identity) { return false; }
     const idScope = canonicalIdentityNamespace(identity)?.toLowerCase();
     if (idScope && this.officialScopes.has(idScope)) { return true; }
     const idHandle = identityHandle(identity)?.toLowerCase();
@@ -322,7 +326,7 @@ export class RegistryService {
     if (isOfficialTarget && !isOfficialPublisher) {
       throw Object.assign(
         new Error(
-          `Namespace ${authorNamespaceId} is not authorized to publish to reserved official namespace (${authorHandle}/${name}, identity ${req.meta.identity}).`,
+          `Namespace ${authorNamespaceId} is not authorized to publish to reserved official namespace (${authorHandle}/${name}, identity ${req.meta.identity ?? name}).`,
         ),
         {
           code: 'OFFICIAL_NAMESPACE_FORBIDDEN',
@@ -476,7 +480,7 @@ export class RegistryService {
       visibility,
       trust: entry.trust,
       signature,
-      installCommand: `kb marketplace install ${entry.meta.identity}`,
+      installCommand: `kb marketplace install ${entry.meta.identity ?? fullName}`,
       pageUrl: this.siteUrl ? `${this.siteUrl}/ru/marketplace/${fullName}` : undefined,
     };
   }
