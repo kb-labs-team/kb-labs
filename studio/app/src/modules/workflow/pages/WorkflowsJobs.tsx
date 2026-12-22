@@ -22,10 +22,6 @@ function capitalize(status: string): string {
   return status ? status.charAt(0).toUpperCase() + status.slice(1).toLowerCase() : status;
 }
 
-function shortId(id: string): string {
-  return id.length > 10 ? `#${id.slice(-8)}` : `#${id}`;
-}
-
 function formatElapsed(start?: Date | string, end?: Date | string) {
   if (!start) return '—';
   const elapsedMs = new Date(end ?? Date.now()).getTime() - new Date(start).getTime();
@@ -46,9 +42,9 @@ export default function WorkflowsJobs() {
     {
       title: 'Job', dataIndex: 'type', key: 'type', width: 280,
       render: (type: string, job: JobStatusInfo) => (
-        <div className={styles.cellInlineMeta} title={job.id}>
+        <div>
           <span className={styles.cellPrimary}>{type}</span>
-          <span className={styles.cellMonoMuted}>{shortId(job.id)}</span>
+          <div className={styles.cellMonoMuted} title={job.id}>{job.id}</div>
         </div>
       ),
     },
@@ -125,9 +121,9 @@ export default function WorkflowsJobs() {
                 {job.progress}%{job.progressMessage ? ` · ${job.progressMessage}` : ''}
               </div>
             )}
+            <div className={styles.mobileCardCode}>{job.id}</div>
             <div className={styles.mobileCardMeta}>
-              <span className={styles.cellMonoMuted}>{shortId(job.id)}</span>
-              <span>· {formatCompactDateTime(job.createdAt)}</span>
+              <span>{formatCompactDateTime(job.createdAt)}</span>
               <span>· {formatElapsed(job.startedAt, job.finishedAt)}</span>
               <span>· {job.attempt ?? 0}/{job.maxRetries ?? 3}</span>
             </div>
