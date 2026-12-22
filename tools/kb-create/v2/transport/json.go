@@ -20,7 +20,10 @@ type PlanResponse struct {
 	Error *diag.Diag                     `json:"error,omitempty"`
 }
 
-func DecodeRequest(data []byte) (contracts.InstallRequest, error) {
+// DecodeRequestRaw unwraps request and plan envelopes into an InstallRequest
+// without applying Normalize defaults, so callers such as update can distinguish
+// omitted fields (nil/empty) from explicit overrides (for example components: []).
+func DecodeRequestRaw(data []byte) (contracts.InstallRequest, error) {
 	// Accept request envelopes and CLI plan output. A saved plan is only a
 	// convenient source of the original request; callers must resolve it again
 	// against the supplied release catalog before applying anything.
@@ -45,6 +48,14 @@ func DecodeRequest(data []byte) (contracts.InstallRequest, error) {
 	var request contracts.InstallRequest
 	if err := json.Unmarshal(data, &request); err != nil {
 		return contracts.InstallRequest{}, fmt.Errorf("decode V2 request: %w", err)
+	}
+	return request, nil
+}
+
+func DecodeRequest(data []byte) (contracts.InstallRequest, error) {
+	request, err := DecodeRequestRaw(data)
+	if err != nil {
+		return contracts.InstallRequest{}, err
 	}
 	return request.Normalize()
 }

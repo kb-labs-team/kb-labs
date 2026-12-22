@@ -187,6 +187,14 @@ func activePlatformRoot(installRoot string) (string, error) {
 func mergeUpdateRequestDefaults(request contracts.InstallRequest, active contracts.ResolvedInstallPlan) contracts.InstallRequest {
 	requestHadMarketplaceSources := request.MarketplaceSources != nil
 	_, requestHadMarketplaceValue := request.Values["marketplace.sources"]
+	if request.ServiceProfile == "" && active.Request.ServiceProfile != "" {
+		request.ServiceProfile = active.Request.ServiceProfile
+	}
+	if request.Components == nil && request.ServiceProfile != "client" && active.Request.Components != nil {
+		components := make([]string, len(*active.Request.Components))
+		copy(components, *active.Request.Components)
+		request.Components = &components
+	}
 	if len(active.Request.ServiceTransportURLs) > 0 {
 		if request.ServiceTransportURLs == nil {
 			request.ServiceTransportURLs = map[string]string{}
@@ -418,9 +426,21 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 		}
 		response = transport.PlanWith(data, source, planOptions)
 	} else if input.RequestFile != "" {
-		request, decodeErr := transport.DecodeRequest(requestData)
+		request, decodeErr := transport.DecodeRequestRaw(requestData)
 		if decodeErr != nil {
 			return resolvedPlan{}, failure(contracts.CodeInputRequired, "request could not be read", "supply a V2 request or saved kb-create plan JSON", decodeErr)
+		}
+		if input.Operation != "update" {
+			request, decodeErr = request.Normalize()
+			if decodeErr != nil {
+				var validation *contracts.RequestValidationError
+				if errors.As(decodeErr, &validation) {
+					diagnostic := validation.Diagnostic()
+					setRequestRetryHint(diagnostic, input, validation.Field)
+					return resolvedPlan{}, diagnostic
+				}
+				return resolvedPlan{}, failure(contracts.CodeInputRequired, "request could not be read", "supply a V2 request or saved kb-create plan JSON", decodeErr)
+			}
 		}
 		request = updateRequestDefaults(request)
 		if input.ConfigFile != "" {
@@ -472,6 +492,17 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 			request, requestErr = direct.normalize()
 			if requestErr != nil {
 				return resolvedPlan{}, explicitCLIFailure(requestErr, input)
+			}
+			if input.Operation == "update" {
+				// direct.normalize() replaces omitted Components with [] and omitted
+				// ServiceProfile with "default"; restore nil/empty so update inherits
+				// the active receipt instead of clearing installed optional components.
+				if direct.Components == nil {
+					request.Components = nil
+				}
+				if strings.TrimSpace(direct.ServiceProfile) == "" {
+					request.ServiceProfile = ""
+				}
 			}
 			request = updateRequestDefaults(request)
 			request = mergeExplicitMarketplaceSources(request, marketplaceSources)
