@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { RegistryService } from '@kb-labs/marketplace-registry-core';
-import type { PublishRequest } from '@kb-labs/marketplace-registry-contracts';
+import type { PublishRequest, PromoteChannelRequest, RegistryChannel } from '@kb-labs/marketplace-registry-contracts';
 import { requireRegistryAuth } from '../auth-middleware.js';
 import { parseMultipart } from '../multipart.js';
 
@@ -33,8 +33,14 @@ function validateMetaFieldValues(meta: Record<string, unknown>): string | null {
   return null;
 }
 
+const VALID_CHANNELS = new Set<RegistryChannel>(['stable', 'canary', 'candidate']);
+
+function isRegistryChannel(value: unknown): value is RegistryChannel {
+  return typeof value === 'string' && VALID_CHANNELS.has(value as RegistryChannel);
+}
+
 export function registerPackageRoutes(app: FastifyInstance, registry: RegistryService): void {
-  app.get<{ Querystring: { identity: string; version?: string; token?: string } }>(
+  app.get<{ Querystring: { identity: string; version?: string; channel?: RegistryChannel; token?: string } }>(
     '/api/v1/resolve',
     {
       config: { registryAccess: 'public' },
@@ -45,6 +51,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
           properties: {
             identity: { type: 'string', minLength: 1, maxLength: 256 },
             version: { type: 'string', minLength: 1, maxLength: 128 },
+            channel: { type: 'string', enum: ['stable', 'canary', 'candidate'] },
             token: { type: 'string', minLength: 1, maxLength: 256 },
           },
           additionalProperties: false,
@@ -57,7 +64,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
           const rawQuery = hashIdx === -1
             ? req.raw.url!.slice(queryIdx + 1)
             : req.raw.url!.slice(queryIdx + 1, hashIdx);
-          const allowedParams = new Set(['identity', 'version', 'token']);
+          const allowedParams = new Set(['identity', 'version', 'channel', 'token']);
           for (const key of new URLSearchParams(rawQuery).keys()) {
             if (!allowedParams.has(key)) {
               return reply.code(400).send({ error: `Unexpected query parameter: ${key}` });
@@ -70,7 +77,9 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
       const identity = req.query.identity;
       const token = extractShareToken(req);
       const resolvedToken = token ? await registry.resolveShareToken(token) : null;
-      const result = await registry.resolveIdentity(identity, req.authContext?.namespaceId ?? null, resolvedToken, req.query.version);
+      const result = req.query.channel !== undefined
+        ? await registry.resolveIdentity(identity, req.authContext?.namespaceId ?? null, resolvedToken, req.query.version, req.query.channel)
+        : await registry.resolveIdentity(identity, req.authContext?.namespaceId ?? null, resolvedToken, req.query.version);
       if (result.status !== 'found') { return reply.send(result); }
       const [handle, ...nameParts] = result.package.signatureSubject?.split('/') ?? [];
       const entry = handle && nameParts.length ? await registry.getEntry(handle, nameParts.join('/')) : null;
@@ -175,6 +184,14 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
     if (!isPlainObject(parsedMeta.meta)) {
       return reply.code(422).send({ error: 'UnprocessableEntity', code: 'INVALID_METADATA', message: 'Publish request meta must be a JSON object' });
     }
+    if (parsedMeta.channel !== undefined && !isRegistryChannel(parsedMeta.channel)) {
+      return reply.code(422).send({
+        error: 'UnprocessableEntity',
+        code: 'INVALID_CHANNEL',
+        message: `Invalid release channel '${String(parsedMeta.channel)}'`,
+        hint: "Use one of: 'stable', 'canary', 'candidate'.",
+      });
+    }
     const metaErr = validateMetaFieldValues(parsedMeta.meta);
     if (metaErr) {
       return reply.code(422).send({ error: 'UnprocessableEntity', code: 'INVALID_METADATA', message: metaErr });
@@ -184,6 +201,60 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
     const result = await registry.publish(tarball, publishReq, handle, namespaceId);
     return reply.code(201).send(result);
   });
+
+  // ── Public: get accessible package channel pointers ──────────────────────
+  app.get<{ Params: { handle: string; name: string } }>(
+    '/api/v1/packages/:handle/:name/channels',
+    { config: { registryAccess: 'public' } },
+    async (req, reply) => {
+      const { handle, name } = req.params;
+      const entry = await registry.getEntry(handle, name);
+      if (!entry) { return reply.code(404).send({ error: 'Package not found' }); }
+
+      const token = extractShareToken(req);
+      const resolvedToken = token ? await registry.resolveShareToken(token) : null;
+      const callerNs = req.authContext?.namespaceId ?? null;
+
+      if (!registry.canAccess(entry, callerNs, resolvedToken)) {
+        return reply.code(403).send({ error: 'Access denied' });
+      }
+      const visibleEntry = registry.getVisibleEntry(entry, callerNs, resolvedToken);
+      if (!visibleEntry) { return reply.code(403).send({ error: 'Access denied' }); }
+      return reply.send(visibleEntry.channels ?? {});
+    },
+  );
+
+  // ── Auth: promote package channel pointer ────────────────────────────────
+  app.post<{ Params: { handle: string; name: string; channel: string } }>(
+    '/api/v1/packages/:handle/:name/channels/:channel/promote',
+    { config: { registryAccess: 'user' } },
+    async (req, reply) => {
+      const { handle, name, channel } = req.params;
+      const { namespaceId } = requireRegistryAuth(req).authContext;
+      await assertOwner(req, registry, handle, name);
+      if (!isRegistryChannel(channel)) {
+        return reply.code(422).send({
+          error: 'UnprocessableEntity',
+          code: 'INVALID_CHANNEL',
+          message: `Invalid release channel '${channel}'`,
+          hint: "Use one of: 'stable', 'canary', 'candidate'.",
+        });
+      }
+      if (!isPlainObject(req.body) || typeof req.body.version !== 'string') {
+        return reply.code(422).send({
+          error: 'UnprocessableEntity',
+          code: 'INVALID_CHANNEL',
+          message: 'Promote request must include a version string',
+        });
+      }
+      const promoteReq: PromoteChannelRequest = {
+        version: req.body.version,
+        ...(req.body.expectedRevision !== undefined ? { expectedRevision: req.body.expectedRevision as number } : {}),
+      };
+      const result = await registry.promoteChannel(handle, name, channel, promoteReq, namespaceId);
+      return reply.code(200).send(result);
+    },
+  );
 
   // ── Auth: publish metadata only ───────────────────────────────────────────
   app.patch<{ Params: { handle: string; name: string } }>(
