@@ -595,4 +595,173 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     expect(source.rolledBack).toEqual([pin.package]);
     expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toBeNull();
   });
+
+  // case: S-023.23
+  it('re-materializes a preserved plugin from verified local cache when sourceUrl changed without calling resolveIdentity', async () => {
+    const oldSourceUrl = 'http://127.0.0.1:4100';
+    const plugin = { id: '@kb-labs/commit', package: '@vendor/commit-entry', version: '2.119.0', sha256, integrity, kind: 'plugin' as const };
+    const { service, source, root } = await createService([plugin]);
+    const resolveSpy = vi.spyOn(source, 'resolveIdentity').mockRejectedValue(new Error('should not hit upstream network'));
+    const verifyArgs: Array<{ offline?: boolean }> = [];
+    const installOpts: Array<unknown> = [];
+    const origVerify = source.verifyArtifact.bind(source);
+    source.verifyArtifact = async (pkg, expectedSha256, options) => {
+      verifyArgs.push(options ?? {});
+      return origVerify(pkg, expectedSha256);
+    };
+    const origInstall = source.install.bind(source);
+    source.install = async (pkg, targetRoot, opts) => {
+      installOpts.push(opts);
+      return origInstall(pkg, targetRoot);
+    };
+
+    const result = await service.bootstrapAdapters(request([], {
+      preservedEntries: [{
+        id: plugin.id,
+        kind: 'plugin',
+        entry: {
+          source: 'marketplace', package: plugin.package, version: plugin.version, integrity: plugin.integrity,
+          primaryKind: 'plugin', provides: ['plugin'],
+          resolvedPath: createInstallOwnedRelativePath('node_modules/@vendor/commit-entry'), enabled: false,
+          marketplaceSource: 'npm', marketplaceSourceUrl: oldSourceUrl, signatureStatus: 'unsigned', artifactSha256: plugin.sha256,
+        } as MarketplaceEntry,
+      }],
+    }));
+
+    expect(resolveSpy).not.toHaveBeenCalled();
+    expect(verifyArgs.some(arg => arg.offline === true)).toBe(true);
+    expect(installOpts[0]).toMatchObject({ bootstrap: { preferCachedArchive: true } });
+    expect(result.installed).toMatchObject([{ id: plugin.id, kind: 'plugin', package: plugin.package }]);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toMatchObject({
+      plugins: { [plugin.id]: { package: plugin.package, version: plugin.version, enabled: false, marketplaceSourceUrl: oldSourceUrl } },
+    });
+  });
+
+  // case: S-023.23
+  it('fails closed with entity kind and expected vs actual mismatch when local cache misses and upstream metadata differs', async () => {
+    const plugin = { id: '@kb-labs/commit', package: '@vendor/commit-entry', version: '2.119.0', sha256, integrity, kind: 'plugin' as const };
+    const { service, source } = await createService([plugin]);
+    const upstreamIntegrity = `sha512-${Buffer.alloc(64, 9).toString('base64')}`;
+    const origVerify = source.verifyArtifact.bind(source);
+    source.verifyArtifact = async (pkg, expectedSha256, options) => {
+      if (options?.offline) { throw new Error('Verified Marketplace archive is missing from the offline cache.'); }
+      return origVerify(pkg, expectedSha256);
+    };
+    vi.spyOn(source, 'resolveIdentity').mockResolvedValue({
+      status: 'found',
+      package: { id: plugin.package, version: plugin.version, integrity: upstreamIntegrity, primaryKind: 'plugin' },
+    });
+
+    await expect(service.bootstrapAdapters(request([], {
+      preservedEntries: [{
+        id: plugin.id,
+        kind: 'plugin',
+        entry: {
+          source: 'marketplace', package: plugin.package, version: plugin.version, integrity: plugin.integrity,
+          primaryKind: 'plugin', provides: ['plugin'],
+          resolvedPath: createInstallOwnedRelativePath('node_modules/@vendor/commit-entry'), enabled: true,
+          marketplaceSource: 'npm', marketplaceSourceUrl: sourceUrl, signatureStatus: 'unsigned', artifactSha256: plugin.sha256,
+        } as MarketplaceEntry,
+      }],
+    }))).rejects.toThrow(new RegExp(`Resolved plugin metadata does not match the candidate pin for ${plugin.package}@${plugin.version}.*integrity: expected ${plugin.integrity.replaceAll('+', '\\+')}, got ${upstreamIntegrity.replaceAll('+', '\\+')}`));
+  });
+
+  // case: S-023.23
+  it('enforces Registry keyFingerprint and Ed25519 signature when preserved registry plugin uses local cache', async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+    const pubPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const otherPubPem = crypto.generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const regUrl = 'https://registry.example.test';
+    const regArchive = Buffer.from('signed plugin archive');
+    const regIntegrity = `sha256-${crypto.createHash('sha256').update(regArchive).digest('base64')}`;
+    const regSha256 = crypto.createHash('sha256').update(regArchive).digest('hex');
+    const subject = 'kb-labs/commit';
+    const version = '2.120.0';
+    const pkgName = '@kb-labs/commit';
+    const payload = Buffer.from(JSON.stringify({ integrity: regIntegrity, pkg: `${subject}@${version}` }));
+    const signature = { algorithm: 'ed25519' as const, value: crypto.sign(null, payload, privateKey).toString('base64') };
+    const pubFingerprint = `sha256-${crypto.createHash('sha256').update(pubPem).digest('hex')}`;
+
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-reg-cache-'));
+    const guardPath = path.join(root, '.kb', 'v2', 'marketplace.lock.guard');
+    await fs.mkdir(path.dirname(guardPath), { recursive: true });
+    await fs.writeFile(guardPath, JSON.stringify({ schema: 'kb.marketplace.mutation-lock/v1', token: mutationToken, pid: process.pid }), { mode: 0o600 });
+    const packageRoot = path.join(root, 'source-packages', pkgName);
+    await fs.mkdir(packageRoot, { recursive: true });
+    await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ name: pkgName, version, kb: { manifest: './kb.plugin.json' } }));
+    await fs.writeFile(path.join(packageRoot, 'kb.plugin.json'), JSON.stringify({ schema: 'kb.plugin/3', id: pkgName, version }));
+
+    const makeRegistrySource = (verificationKey: string, overrideUrl = regUrl): MarketplaceSource => ({
+      kind: 'registry',
+      sourceUrl: overrideUrl,
+      verificationKey,
+      resolveIdentity: async () => { throw new Error('must not call resolveIdentity on cache hit'); },
+      verifyArtifact: async (_pkg, expectedSha256, options) => {
+        if (!options?.offline || expectedSha256 !== regSha256) { throw new Error('expected offline cache verification'); }
+      },
+      verifyBootstrapStage: async () => {},
+      resolve: async () => { throw new Error('unused'); },
+      install: async (pkg) => ({ id: pkg.id, version: pkg.version, packageRoot, integrity: pkg.integrity, artifactSha256: regSha256 }),
+      commitInstall: async () => {},
+      rollbackInstall: async () => {},
+      remove: async () => {},
+    });
+
+    const preservedRegistryEntry: MarketplaceBootstrapRequest['preservedEntries'] = [{
+      id: pkgName,
+      kind: 'plugin',
+      entry: {
+        source: 'marketplace', package: pkgName, version, integrity: regIntegrity, artifactSha256: regSha256,
+        primaryKind: 'plugin', provides: ['plugin'],
+        resolvedPath: createInstallOwnedRelativePath(`node_modules/${pkgName}`), enabled: true,
+        marketplaceSource: 'registry', marketplaceSourceUrl: regUrl, marketplaceSourceChannel: 'ordered',
+        marketplaceSourceKeyFingerprint: pubFingerprint, marketplaceSignatureSubject: subject,
+        signature, signatureStatus: 'verified',
+      } as MarketplaceEntry,
+    }];
+
+    try {
+      // Mismatched signing key fingerprint fails closed.
+      const wrongKeyService = new MarketplaceService({
+        platformRoot: root,
+        sources: [makeRegistrySource(otherPubPem)],
+        logger: new NoOpLogger(),
+        resolveSelectedAdapterSlot: async () => null,
+      });
+      await expect(wrongKeyService.bootstrapAdapters({
+        schema: 'kb.marketplace.bootstrap/v1',
+        adapters: [],
+        preservedEntries: preservedRegistryEntry,
+        sealedArtifacts: [{ package: '@kb-labs/platform-core', version: '2.120.1', sha256: '1'.repeat(64) }],
+        platformRuntimeArtifacts: [],
+        platformRuntimeCacheRoot: path.join(path.dirname(guardPath), 'cache'),
+        pnpm: { node: '/runtime/node', script: '/runtime/pnpm.cjs', corepackHome: '/runtime/corepack', offline: false, cacheDir: '/runtime/cache', storeDir: '/runtime/store' },
+        mutationLock: { path: guardPath, token: mutationToken },
+      })).rejects.toThrow('Configured Registry key does not match preserved provenance');
+
+      // Matching key + cached archive succeeds even when Registry URL changed, retaining recorded marketplaceSourceUrl.
+      const validService = new MarketplaceService({
+        platformRoot: root,
+        sources: [makeRegistrySource(pubPem, 'https://mirror-registry.example.test')],
+        logger: new NoOpLogger(),
+        resolveSelectedAdapterSlot: async () => null,
+      });
+      const ok = await validService.bootstrapAdapters({
+        schema: 'kb.marketplace.bootstrap/v1',
+        adapters: [],
+        preservedEntries: preservedRegistryEntry,
+        sealedArtifacts: [{ package: '@kb-labs/platform-core', version: '2.120.1', sha256: '1'.repeat(64) }],
+        platformRuntimeArtifacts: [],
+        platformRuntimeCacheRoot: path.join(path.dirname(guardPath), 'cache'),
+        pnpm: { node: '/runtime/node', script: '/runtime/pnpm.cjs', corepackHome: '/runtime/corepack', offline: false, cacheDir: '/runtime/cache', storeDir: '/runtime/store' },
+        mutationLock: { path: guardPath, token: mutationToken },
+      });
+      expect(ok.installed).toMatchObject([{ id: pkgName, signatureStatus: 'verified' }]);
+      expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toMatchObject({
+        plugins: { [pkgName]: { marketplaceSourceUrl: regUrl, signatureStatus: 'verified' } },
+      });
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });

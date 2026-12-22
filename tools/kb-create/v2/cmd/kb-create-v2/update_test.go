@@ -3388,3 +3388,173 @@ func TestUpdateAllowsSameBaseCanaryAcrossGitSHAs(t *testing.T) {
 		t.Fatalf("same canary repeat update = %#v, want alreadyUpToDate: true", sameResult)
 	}
 }
+
+// case: S-023.23
+func TestUpdateInheritsActivePlatformChannelUnlessOverridden(t *testing.T) {
+	// Unit checks for mergeUpdateRequestDefaults inheritance and fallback.
+	inherited := mergeUpdateRequestDefaults(contracts.InstallRequest{}, contracts.ResolvedInstallPlan{
+		PlatformChannel: string(contracts.ChannelCanary),
+		Request:         contracts.InstallRequest{Platform: contracts.VersionSelector{Channel: contracts.ChannelStable}},
+	})
+	if inherited.Platform.Channel != contracts.ChannelCanary {
+		t.Fatalf("inherited channel = %q, want %q", inherited.Platform.Channel, contracts.ChannelCanary)
+	}
+
+	fallback := mergeUpdateRequestDefaults(contracts.InstallRequest{}, contracts.ResolvedInstallPlan{
+		Request: contracts.InstallRequest{Platform: contracts.VersionSelector{Channel: contracts.ChannelCanary}},
+	})
+	if fallback.Platform.Channel != contracts.ChannelCanary {
+		t.Fatalf("fallback channel = %q, want %q", fallback.Platform.Channel, contracts.ChannelCanary)
+	}
+
+	overridden := mergeUpdateRequestDefaults(contracts.InstallRequest{
+		Platform: contracts.VersionSelector{Channel: contracts.ChannelStable},
+	}, contracts.ResolvedInstallPlan{
+		PlatformChannel: string(contracts.ChannelCanary),
+	})
+	if overridden.Platform.Channel != contracts.ChannelStable {
+		t.Fatalf("overridden channel = %q, want %q", overridden.Platform.Channel, contracts.ChannelStable)
+	}
+
+	versionPinned := mergeUpdateRequestDefaults(contracts.InstallRequest{
+		Platform: contracts.VersionSelector{Version: "2.123.0"},
+	}, contracts.ResolvedInstallPlan{
+		PlatformChannel: string(contracts.ChannelCanary),
+	})
+	if versionPinned.Platform.Channel != "" {
+		t.Fatalf("version-pinned request unexpectedly inherited channel %q", versionPinned.Platform.Channel)
+	}
+
+	// End-to-end update command check against a multi-channel index.
+	t.Setenv("HOME", t.TempDir())
+	const (
+		installedCanary = "2.122.0-canary.111111111"
+		nextCanary      = "2.122.0-canary.222222222"
+		stableVersion   = "2.123.0"
+	)
+	buildIndex := func(canaryVer, stableVer string) (string, []byte) {
+		cat := testReleaseCatalog(t, canaryVer)
+		cat.Platforms[0].Config = []catalog.ConfigRequirement{
+			{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`},
+		}
+		cat.Platforms[0].Host = testHostOnFreePort(t)
+		cat.Platforms[0].Profiles = map[string]contracts.ServiceGraph{
+			"default": {PlatformVersion: canaryVer, Services: []contracts.Service{{ID: "gateway", Command: "gateway", Port: freeLoopbackPort(t)}}},
+		}
+		if stableVer != "" {
+			stableCat := testReleaseCatalog(t, stableVer)
+			stableCat.Platforms[0].Config = cat.Platforms[0].Config
+			stableCat.Platforms[0].Host = cat.Platforms[0].Host
+			stableCat.Platforms[0].Profiles = map[string]contracts.ServiceGraph{
+				"default": {PlatformVersion: stableVer, Services: []contracts.Service{{ID: "gateway", Command: "gateway", Port: freeLoopbackPort(t)}}},
+			}
+			cat.Platforms = append(cat.Platforms, stableCat.Platforms...)
+			cat.SDKs = append(cat.SDKs, stableCat.SDKs...)
+			if cat.Compatibility != nil && stableCat.Compatibility != nil {
+				cat.Compatibility.Labels = append(cat.Compatibility.Labels, stableCat.Compatibility.Labels...)
+			}
+			cat.Channels = map[contracts.Channel]string{
+				contracts.ChannelCanary: canaryVer,
+				contracts.ChannelStable: stableVer,
+			}
+		} else {
+			cat.Channels = map[contracts.Channel]string{contracts.ChannelCanary: canaryVer}
+		}
+		sealed, err := sealTestCatalog(t, cat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(sealed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		indexPath := filepath.Join(t.TempDir(), "release-index.json")
+		if err := os.WriteFile(indexPath, encoded, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return indexPath, encoded
+	}
+
+	_, installedIndexBytes := buildIndex(installedCanary, "")
+	var installedIndex catalog.Catalog
+	if err := json.Unmarshal(installedIndexBytes, &installedIndex); err != nil {
+		t.Fatal(err)
+	}
+	targetIndexPath, _ := buildIndex(nextCanary, stableVersion)
+
+	root := filepath.Join(t.TempDir(), "platform")
+	emptyComponents := []string{}
+	writeVersionedReceipt(t, root, contracts.InstallReceipt{
+		ID: "receipt-canary-channel",
+		Plan: contracts.ResolvedInstallPlan{
+			Schema:          contracts.ResolvedPlanSchema,
+			PlatformChannel: string(contracts.ChannelCanary),
+			Request: contracts.InstallRequest{
+				Schema:         contracts.RequestSchema,
+				PlatformRoot:   root,
+				Platform:       contracts.VersionSelector{Channel: contracts.ChannelCanary},
+				Policy:         contracts.PolicyStrict,
+				ServiceProfile: "default",
+				Components:     &emptyComponents,
+			},
+			ServiceGraph: contracts.ServiceGraph{
+				PlatformVersion: installedCanary,
+				Profile:         "default",
+				Services:        []contracts.Service{{ID: "gateway", Command: "gateway"}},
+			},
+			Host:           installedIndex.Platforms[0].Host,
+			Artifacts:      []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb/platform", Version: installedCanary}},
+			ReleaseCatalog: installedIndexBytes,
+			PlanHash:       "plan-canary-channel",
+		},
+		Verification: contracts.Verification{HostHealthURL: installedIndex.Platforms[0].Host.HealthURL},
+	})
+
+	runUpdate := func(args ...string) (updateCommandResult, *diag.Diag) {
+		descriptor, ok := lookupOperationDescriptor("update")
+		if !ok {
+			t.Fatal("update descriptor not found")
+		}
+		cmd := &cobra.Command{Use: "kb-create update"}
+		cmd.Flags().Bool("json", true, "emit machine-readable output")
+		values := make(map[string]any, len(descriptor.Flags))
+		registerLocalFlags(cmd, descriptor.Flags, values)
+		if err := cmd.Flags().Parse(args); err != nil {
+			t.Fatalf("parse update flags %v: %v", args, err)
+		}
+		deps := commandDependencies{
+			Runtime:   &runtime.Dependencies{Artifacts: &recordingInstaller{}, Host: installHost{}},
+			NodeCheck: func() error { return nil },
+			Command:   cmd,
+		}
+		out, failure := descriptor.Handler(context.Background(), cmd, newCommandFlagReader(cmd, values), deps)
+		if failure != nil {
+			return updateCommandResult{}, failure
+		}
+		return out.(updateCommandResult), nil
+	}
+
+	// Omitting --platform-channel inherits canary.
+	canaryResult, failure := runUpdate("--index", targetIndexPath, "--platform-root", root, "--json")
+	if failure != nil {
+		t.Fatalf("update omitting --platform-channel failed: code=%s msg=%s cause=%v", failure.Code, failure.Message, failure.Cause)
+	}
+	if got := canaryResult.Receipt.Plan.ServiceGraph.PlatformVersion; got != nextCanary {
+		t.Fatalf("update omitting --platform-channel resolved %q, want canary %q", got, nextCanary)
+	}
+	if got := canaryResult.Receipt.Plan.PlatformChannel; got != string(contracts.ChannelCanary) {
+		t.Fatalf("updated receipt platformChannel = %q, want %q", got, contracts.ChannelCanary)
+	}
+
+	// Explicit --platform-channel stable overrides inherited canary.
+	stableResult, failure := runUpdate("--index", targetIndexPath, "--platform-root", root, "--platform-channel", "stable", "--json")
+	if failure != nil {
+		t.Fatalf("update with --platform-channel stable failed: code=%s msg=%s cause=%v", failure.Code, failure.Message, failure.Cause)
+	}
+	if got := stableResult.Receipt.Plan.ServiceGraph.PlatformVersion; got != stableVersion {
+		t.Fatalf("update with --platform-channel stable resolved %q, want stable %q", got, stableVersion)
+	}
+	if got := stableResult.Receipt.Plan.PlatformChannel; got != string(contracts.ChannelStable) {
+		t.Fatalf("updated receipt platformChannel = %q, want %q", got, contracts.ChannelStable)
+	}
+}

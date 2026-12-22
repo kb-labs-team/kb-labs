@@ -190,6 +190,10 @@ export class RegistryPackageSource implements MarketplaceSource {
 
   async install(pkg: ResolvedPackage, root: string, opts?: MarketplaceInstallOptions): Promise<InstalledPackage> {
     const cached = opts?.bootstrap ? await readCachedArtifact(this.artifactCacheRoot, opts.bootstrap.sha256) : undefined;
+    const useCachedArchive = Boolean(cached && (opts?.bootstrap?.pnpm.offline || opts?.bootstrap?.preferCachedArchive));
+    if (!useCachedArchive && opts?.bootstrap?.pnpm.offline) {
+      throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Verified Marketplace archive is missing from the offline cache.', pkg.id);
+    }
     if (!pkg.downloadUrl && !cached) {
       throw new RegistryPackageError('RESOLUTION_FAILED', 'Missing downloadUrl in ResolvedPackage', pkg.id);
     }
