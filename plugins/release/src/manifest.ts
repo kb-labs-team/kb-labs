@@ -756,7 +756,7 @@ export const manifest = {
 
       // release:train:changelog - Generate deterministic train changelog
       {
-        path: 'release train changelog',
+        path: 'release train changelog show',
         category: 'Release Train',
         describe: 'Generate deterministic changelog, breaking changes, and compatibility matrix for a train',
         operationType: 'read' as const,
@@ -777,8 +777,8 @@ export const manifest = {
         }),
 
         examples: [
-          'kb release train changelog --plan platform-1.8.0-canary.42-abc1234',
-          'kb release train changelog --plan platform-1.8.0-abc1234 --non-breaking @kb-labs/mind --json',
+          'kb release train changelog show --plan platform-1.8.0-canary.42-abc1234',
+          'kb release train changelog show --plan platform-1.8.0-abc1234 --non-breaking @kb-labs/mind --json',
         ],
       },
 
@@ -839,7 +839,7 @@ export const manifest = {
 
       // release:train:resume - Idempotently resume from checkpoint
       {
-        path: 'release train resume',
+        path: 'release train resume run',
         category: 'Release Train',
         describe: 'Idempotently resume a release train from its last completed track checkpoint',
         operationType: 'execute' as const,
@@ -852,7 +852,7 @@ export const manifest = {
           json: { type: 'boolean', description: 'Output a single JSON envelope' },
         }),
 
-        examples: ['kb release train resume --plan platform-1.8.0-abc1234 --approval ./approval.json --json'],
+        examples: ['kb release train resume run --plan platform-1.8.0-abc1234 --approval ./approval.json --json'],
       },
 
       // release:train:rollback - Record rollback receipt & restore previous pointers

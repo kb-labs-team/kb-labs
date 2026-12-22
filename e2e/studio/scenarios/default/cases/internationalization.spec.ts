@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test, expect } from '@playwright/test';
+import { runProcessSync } from '../../../kb-command';
 
 const gateway = (process.env.GATEWAY_URL ?? 'http://localhost:3040').replace(/\/+$/, '');
 const enabled = process.env.KB_STUDIO_FRESH_HOST_JOURNEY === '1';
@@ -50,11 +50,11 @@ test('live Studio Russian mobile shell has no horizontal overflow @S-397.7', asy
 
 test('CLI output remains English regardless of Studio locale @S-397.12', async () => {
   const cliBin = join(repoRoot, 'cli/bin/dist/bin.js');
-  const versionRaw = execFileSync(process.execPath, [cliBin, 'version', '--json'], { encoding: 'utf8' });
+  const versionRaw = runProcessSync(process.execPath, [cliBin, 'version', '--json']);
   const versionJson = JSON.parse(versionRaw) as { ok?: boolean };
   expect(versionJson.ok).toBe(true);
 
-  const helpOut = execFileSync(process.execPath, [cliBin, '--help'], { encoding: 'utf8' });
+  const helpOut = runProcessSync(process.execPath, [cliBin, '--help']);
   expect(helpOut).toMatch(/Usage|Commands/i);
   expect(helpOut).not.toMatch(/[А-Яа-яЁё]/);
 });
