@@ -11,7 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createErrorEnvelope } from "@kb-labs/core-platform";
+import type { AuthContext } from "@kb-labs/gateway-contracts";
 import Fastify, { type FastifyInstance } from "fastify";
+import { Writable } from "node:stream";
 import { createProjectRegistry } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import { createPluginsRoutes } from "../plugins-routes.js";
@@ -65,8 +67,29 @@ describe("createPluginsRoutes", () => {
     await rm(projectDir, { recursive: true, force: true });
   });
 
-  async function setup(marketplace: MarketplaceClient, platformRoot?: string) {
-    app = Fastify();
+  async function setup(
+    marketplace: MarketplaceClient,
+    platformRoot?: string,
+    opts?: { authContext?: AuthContext; logs?: Array<Record<string, unknown>> },
+  ) {
+    const logStream = opts?.logs
+      ? new Writable({
+          write(chunk, _enc, cb) {
+            for (const line of chunk.toString("utf8").split("\n")) {
+              if (line.trim()) {
+                opts.logs!.push(JSON.parse(line) as Record<string, unknown>);
+              }
+            }
+            cb();
+          },
+        })
+      : undefined;
+    app = Fastify(logStream ? { logger: { stream: logStream, level: "error" } } : {});
+    if (opts?.authContext) {
+      app.addHook("onRequest", async (request) => {
+        (request as unknown as { authContext?: AuthContext }).authContext = opts.authContext;
+      });
+    }
     await app.register(createPluginsRoutes({ registry, marketplace, platformRoot }));
     await app.ready();
     return app;
@@ -374,5 +397,108 @@ describe("createPluginsRoutes", () => {
     expect(marketplace.uninstallPackages).toHaveBeenCalledWith({
       packageIds: ["@kb/demo"], scope: "project", projectRoot: projectDir,
     });
+  });
+
+  // case: S-251.1, S-381.2
+  it("forwards request.authContext to MarketplaceClient for GET and mutations", async () => {
+    const authContext: AuthContext = {
+      type: "user",
+      userId: "admin-1",
+      namespaceId: "tenant-1",
+      tier: "pro",
+      permissions: ["plugins:write"],
+    };
+    const marketplace = stubMarketplace();
+    const instance = await setup(marketplace, undefined, { authContext });
+
+    await instance.inject({ method: "GET", url: `/api/v1/plugins?projectId=${projectId}` });
+    await instance.inject({ method: "POST", url: "/api/v1/plugins/enable", payload: { projectId, packageId: "@kb/demo" } });
+    await instance.inject({ method: "POST", url: "/api/v1/plugins/disable", payload: { projectId, packageId: "@kb/demo" } });
+    await instance.inject({ method: "POST", url: "/api/v1/plugins/install", payload: { projectId, spec: "@kb/demo@1.0.0" } });
+    await instance.inject({ method: "POST", url: "/api/v1/plugins/uninstall", payload: { projectId, packageId: "@kb/demo" } });
+
+    expect(marketplace.listPackages).toHaveBeenCalledWith(
+      { kind: "plugin", scope: "project", projectRoot: projectDir },
+      authContext,
+    );
+    expect(marketplace.setEnabled).toHaveBeenNthCalledWith(
+      1,
+      { packageId: "@kb/demo", scope: "project", projectRoot: projectDir },
+      true,
+      authContext,
+    );
+    expect(marketplace.setEnabled).toHaveBeenNthCalledWith(
+      2,
+      { packageId: "@kb/demo", scope: "project", projectRoot: projectDir },
+      false,
+      authContext,
+    );
+    expect(marketplace.installPackages).toHaveBeenCalledWith(
+      { specs: ["@kb/demo@1.0.0"], scope: "project", projectRoot: projectDir },
+      authContext,
+    );
+    expect(marketplace.uninstallPackages).toHaveBeenCalledWith(
+      { packageIds: ["@kb/demo"], scope: "project", projectRoot: projectDir },
+      authContext,
+    );
+  });
+
+  // case: S-251.1
+  it("GET preserves a validated Marketplace error envelope instead of returning 500 KB_RUNTIME_UNEXPECTED", async () => {
+    const authError = createErrorEnvelope("KB_AUTH_REQUIRED", {
+      message: "Authenticated identity is required.",
+      hint: "Send Marketplace requests through Gateway with a verified identity.",
+    });
+    const marketplace = stubMarketplace({
+      listPackages: vi.fn().mockRejectedValue(
+        new MarketplaceClientError(401, JSON.stringify({ ok: false, error: authError })),
+      ),
+    });
+    const instance = await setup(marketplace);
+
+    const res = await instance.inject({ method: "GET", url: `/api/v1/plugins?projectId=${projectId}` });
+
+    expect(res.statusCode).toBe(401);
+    expect((res.json() as ErrorBody).error.code).toBe("KB_AUTH_REQUIRED");
+  });
+
+  // case: S-251.1
+  it("logs structured sanitized error details when plugins routes return HTTP 500", async () => {
+    const logs: Array<Record<string, unknown>> = [];
+    const marketplace = stubMarketplace({
+      listPackages: vi.fn()
+        .mockRejectedValueOnce(new MarketplaceClientError(500, "private-upstream-secret-body"))
+        .mockRejectedValueOnce(new Error("boom token=super-secret-value")),
+    });
+    const instance = await setup(marketplace, undefined, { logs });
+
+    const upstreamRes = await instance.inject({ method: "GET", url: `/api/v1/plugins?projectId=${projectId}` });
+    expect(upstreamRes.statusCode).toBe(500);
+    const upstreamBody = upstreamRes.json() as { error: { code: string; correlationId: string } };
+    expect(upstreamBody.error.code).toBe("KB_RUNTIME_UNEXPECTED");
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      level: 50,
+      correlationId: upstreamBody.error.correlationId,
+      errorCode: "KB_RUNTIME_UNEXPECTED",
+      statusCode: 500,
+      upstreamStatus: 500,
+      errorName: "MarketplaceClientError",
+    });
+    expect(JSON.stringify(logs[0])).not.toContain("private-upstream-secret-body");
+
+    const localRes = await instance.inject({ method: "GET", url: `/api/v1/plugins?projectId=${projectId}` });
+    expect(localRes.statusCode).toBe(500);
+    const localBody = localRes.json() as { error: { code: string; correlationId: string } };
+    expect(logs).toHaveLength(2);
+    expect(logs[1]).toMatchObject({
+      level: 50,
+      correlationId: localBody.error.correlationId,
+      errorCode: "KB_RUNTIME_UNEXPECTED",
+      statusCode: 500,
+      errorName: "Error",
+    });
+    expect(String(logs[1]?.stack)).toContain("Error: boom");
+    expect(JSON.stringify(logs[1])).not.toContain("super-secret-value");
   });
 });

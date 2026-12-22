@@ -1,4 +1,4 @@
-import { forwardedIdentityHeaders } from "@kb-labs/gateway-contracts";
+import { forwardedIdentityHeaders, type AuthContext } from "@kb-labs/gateway-contracts";
 
 /**
  * @module @kb-labs/host-app/marketplace-client
@@ -77,6 +77,7 @@ export class MarketplaceClient {
 
   async listPackages(
     params: ListPackagesParams,
+    auth?: AuthContext,
   ): Promise<{ entries: MarketplacePackageEntry[]; total: number }> {
     const url = this.endpoint("/packages");
     if (params.kind) {
@@ -88,15 +89,21 @@ export class MarketplaceClient {
     }
     return this.request<{ entries: MarketplacePackageEntry[]; total: number }>(
       url,
-      { method: "GET" },
+      {
+        method: "GET",
+        headers: forwardedIdentityHeaders(auth, this.internalSecret),
+      },
     );
   }
 
-  async setEnabled(params: SetEnabledParams, enabled: boolean): Promise<void> {
+  async setEnabled(params: SetEnabledParams, enabled: boolean, auth?: AuthContext): Promise<void> {
     const url = this.endpoint(`/packages/${enabled ? "enable" : "disable"}`);
     await this.request<unknown>(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...forwardedIdentityHeaders(auth, this.internalSecret),
+      },
       body: JSON.stringify({
         packageId: params.packageId,
         scope: params.scope,
@@ -105,11 +112,14 @@ export class MarketplaceClient {
     });
   }
 
-  async installPackages(params: InstallPackagesParams): Promise<unknown> {
+  async installPackages(params: InstallPackagesParams, auth?: AuthContext): Promise<unknown> {
     const url = this.endpoint("/packages/install");
     return this.request<unknown>(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...forwardedIdentityHeaders(auth, this.internalSecret),
+      },
       body: JSON.stringify(params),
     });
   }
@@ -126,11 +136,14 @@ export class MarketplaceClient {
     });
   }
 
-  async uninstallPackages(params: UninstallPackagesParams): Promise<void> {
+  async uninstallPackages(params: UninstallPackagesParams, auth?: AuthContext): Promise<void> {
     const url = this.endpoint("/packages/uninstall");
     await this.request<unknown>(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...forwardedIdentityHeaders(auth, this.internalSecret),
+      },
       body: JSON.stringify(params),
     });
   }
