@@ -12,6 +12,7 @@
  * This script never accepts, reads, writes, or embeds any private signing key.
  */
 
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
@@ -588,6 +589,132 @@ export function selectChangedMarketplacePackages({
     reasons,
     zeroPublish: selectedPackages.length === 0,
     publishCount: selectedPackages.length,
+  };
+}
+
+export function stampManifestVersionText(rawText, version, { expectedName } = {}) {
+  if (!parseSemver(version)) {
+    throw new Error(`Invalid SemVer version for manifest stamping: ${String(version)}`);
+  }
+  const manifest = JSON.parse(rawText);
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    throw new Error('package.json must contain a JSON object');
+  }
+  if (expectedName && manifest.name !== expectedName) {
+    throw new Error(
+      `Package manifest name mismatch: expected ${expectedName}, got ${manifest.name}`,
+    );
+  }
+  manifest.version = version;
+  const eol = rawText.includes('\r\n') ? '\r\n' : '\n';
+  const hasTrailingNewline = rawText.endsWith('\n');
+  const indentMatch = /^{\r?\n([ \t]+)"/.exec(rawText);
+  const indent = indentMatch ? indentMatch[1] : undefined;
+  let serialized = JSON.stringify(manifest, null, indent);
+  if (eol === '\r\n') {
+    serialized = serialized.replace(/\n/g, '\r\n');
+  }
+  return hasTrailingNewline ? `${serialized}${eol}` : serialized;
+}
+
+export function withStampedPackageVersion({ packageDir, expectedName, version }, fn) {
+  if (!packageDir || typeof packageDir !== 'string') {
+    throw new Error('withStampedPackageVersion requires a packageDir');
+  }
+  const resolvedPackageDir = resolve(packageDir);
+  const packageJsonPath = resolve(resolvedPackageDir, 'package.json');
+  const originalBytes = readFileSync(packageJsonPath);
+  const stamped = stampManifestVersionText(originalBytes.toString('utf8'), version, { expectedName });
+  try {
+    writeFileSync(packageJsonPath, stamped, 'utf8');
+    return fn({ packageDir: resolvedPackageDir, packageJsonPath });
+  } finally {
+    writeFileSync(packageJsonPath, originalBytes);
+  }
+}
+
+export function resolveWorkspacePackageDir(
+  packageName,
+  { cwd = process.cwd(), execFileSyncImpl = execFileSync } = {},
+) {
+  if (!packageName || typeof packageName !== 'string') {
+    throw new Error('resolveWorkspacePackageDir requires a packageName');
+  }
+  const out = execFileSyncImpl(
+    'pnpm',
+    ['--filter', packageName, 'list', '--depth', '-1', '--json'],
+    { cwd, encoding: 'utf8' },
+  );
+  const parsed = JSON.parse(String(out ?? ''));
+  const list = Array.isArray(parsed) ? parsed : [parsed];
+  const match = list.find(
+    (entry) => entry?.name === packageName && typeof entry?.path === 'string' && entry.path.length > 0,
+  );
+  if (!match) {
+    throw new Error(`Could not resolve workspace directory for package ${packageName}`);
+  }
+  return resolve(match.path);
+}
+
+export function packMarketplacePackageWithStampedVersion({
+  name,
+  version,
+  packageDir,
+  artifactsDir,
+  cwd = process.cwd(),
+  execFileSyncImpl = execFileSync,
+}) {
+  if (!name || typeof name !== 'string') {
+    throw new Error('packMarketplacePackageWithStampedVersion requires a package name');
+  }
+  if (!parseSemver(version)) {
+    throw new Error(`Invalid SemVer version for packing ${name}: ${String(version)}`);
+  }
+  if (!artifactsDir || typeof artifactsDir !== 'string') {
+    throw new Error('packMarketplacePackageWithStampedVersion requires an artifactsDir');
+  }
+  const resolvedArtifactsDir = resolve(artifactsDir);
+  const resolvedPackageDir = packageDir
+    ? resolve(packageDir)
+    : resolveWorkspacePackageDir(name, { cwd, execFileSyncImpl });
+
+  const out = withStampedPackageVersion(
+    { packageDir: resolvedPackageDir, expectedName: name, version },
+    () => execFileSyncImpl(
+      'pnpm',
+      ['pack', '--pack-destination', resolvedArtifactsDir],
+      { cwd: resolvedPackageDir, encoding: 'utf8' },
+    ),
+  );
+
+  const tarballPath = String(out ?? '').trim().split(/\r?\n/).filter(Boolean).at(-1);
+  if (!tarballPath) {
+    throw new Error(`pnpm pack did not report a tarball path for ${name}@${version}`);
+  }
+  const tarball = basename(tarballPath);
+  const fullTarballPath = resolve(resolvedArtifactsDir, tarball);
+  const packedManifestRaw = execFileSyncImpl(
+    'tar',
+    ['-xOzf', fullTarballPath, 'package/package.json'],
+    { encoding: 'utf8' },
+  );
+  const packedManifest = JSON.parse(packedManifestRaw);
+  const actual = verifyPackedTarballIdentity({
+    expectedName: name,
+    expectedVersion: version,
+    packedManifest,
+  });
+  const bytes = readFileSync(fullTarballPath);
+  const sha256 = computeSha256Hex(bytes);
+  const integrity = computeSha256Sri(bytes);
+  return {
+    name: actual.name,
+    identity: actual.name,
+    version: actual.version,
+    tarball,
+    fullTarballPath,
+    sha256,
+    integrity,
   };
 }
 
