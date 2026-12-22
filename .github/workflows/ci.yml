@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, 'rc/*', 'release/*']
     # Skip workflow on changes that cannot affect lint / type-check / tests.
     # Sites code is intentionally NOT ignored here — it's part of the
     # monorepo and is type-checked / linted by CI even though it deploys
@@ -46,7 +46,7 @@ jobs:
   # master, using a throwaway version derived from this commit.
   release-build-preflight:
     name: Packaging / Release preflight
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -67,7 +67,7 @@ jobs:
   # The chart's render-time config/security contract is a static release gate.
   helm-chart-static:
     name: Quality / Helm topology
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -92,7 +92,7 @@ jobs:
   # recovery regression has a small, stable failure domain.
   launcher-v2-contracts:
     name: Tests / kb-create contracts / ${{ matrix.shard }}
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -137,7 +137,7 @@ jobs:
   # same task graph and cache semantics apply everywhere.
   build-tools:
     name: Build
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     uses: ./.github/workflows/build-go-tools.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref || github.sha }}
@@ -146,7 +146,7 @@ jobs:
   # ── 2. Build all TS packages via devkit (topological order) ──────────────────
   build:
     name: Build / TypeScript
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     runs-on: ubuntu-latest
     needs: build-tools
     steps:
@@ -226,7 +226,7 @@ jobs:
   # ── 3. Lint / Type-check / Test — all packages ──────────────────────────────
   checks:
     name: ${{ matrix.label }}
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     runs-on: ubuntu-latest
     needs: build
     strategy:
@@ -279,13 +279,13 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.run-full != true && (matrix.task == 'test' || matrix.task == 'test:cli')
         run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --lane shipped --no-cache
       - name: Run ${{ matrix.task }} (full nightly scope)
-        if: inputs.run-full == true && (matrix.task == 'test' || matrix.task == 'test:cli')
+        if: (inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))) && (matrix.task == 'test' || matrix.task == 'test:cli')
         run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache
 
   # ── 4. Repository checks — script gates and workspace standards ────────────
   devkit-checks:
     name: Quality / Workspace checks
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     runs-on: ubuntu-latest
     needs: [build-tools, build]
     steps:
@@ -340,7 +340,7 @@ jobs:
   # ── 5. Coverage — run tests with instrumentation + check thresholds ─────────
   coverage:
     name: Quality / TypeScript coverage
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     runs-on: ubuntu-latest
     needs: build
     steps:
@@ -386,7 +386,7 @@ jobs:
   # The same reusable workflow runs nightly from the full-workspace dist artifact.
   launcher-e2e:
     name: E2E / kb-create source-built shards
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true
+    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     needs: [build-tools, build]
     uses: ./.github/workflows/reusable-master-launcher-e2e.yml
     with:
