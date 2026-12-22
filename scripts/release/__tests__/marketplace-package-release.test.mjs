@@ -4,15 +4,20 @@ import { createHash } from 'node:crypto';
 import {
   buildAttestationManifest,
   checkUnchangedDefaults,
+  computePackageInputFingerprint,
   computeSha256Hex,
   computeSha256Sri,
   generateCanaryVersion,
   loadOfficialAllowlist,
   planMarketplaceRelease,
+  preflightMarketplaceBatch,
   promotePackageChannel,
+  publishMarketplaceBatch,
   publishPackageToRegistry,
   rollbackPackageChannel,
+  selectChangedMarketplacePackages,
   validateReleaseSelection,
+  verifyPackedTarballIdentity,
   verifySha256Sri,
 } from '../marketplace-package-release.mjs';
 
@@ -379,4 +384,220 @@ test('checkUnchangedDefaults enforces zero-publish invariant when defaults are i
   assert.equal(changed.publishCount, 1);
   assert.equal(changed.zeroPublishSatisfied, false);
   assert.deepEqual(changed.changedPackages, ['@kb-labs/adapters-fs']);
+});
+
+test('selectChangedMarketplacePackages compares pre-injection fingerprints, propagates deps, and skips empty batch with zeroPublish', () => {
+  const allowlist = loadOfficialAllowlist();
+  const baseInputs = {
+    packageFiles: { 'dist/index.js': 'sha256-aaa' },
+    manifest: { name: '@kb-labs/adapters-fs', version: '2.122.0', main: './dist/index.js' },
+    dependencyClosure: { '@kb-labs/core-platform': '1.0.0' },
+    packagingConfig: { files: ['dist'] },
+    lockfileResolutions: { foo: '1.2.3' },
+  };
+  const fpBefore = computePackageInputFingerprint(baseInputs);
+  // Train-injected version bump alone must NOT alter the pre-injection fingerprint.
+  const fpAfterVersionInjection = computePackageInputFingerprint({
+    ...baseInputs,
+    manifest: { ...baseInputs.manifest, version: '2.122.0-canary.99.ga1b2c3d' },
+  });
+  assert.equal(fpBefore, fpAfterVersionInjection);
+
+  const commitFp = computePackageInputFingerprint({
+    packageFiles: { 'dist/index.js': 'sha256-commit' },
+    manifest: { name: '@kb-labs/commit', version: '2.10.0' },
+  });
+  const reviewFp = computePackageInputFingerprint({
+    packageFiles: { 'dist/index.js': 'sha256-review' },
+    manifest: { name: '@kb-labs/review', version: '2.10.0' },
+  });
+
+  // 1) All unchanged -> empty selection with zeroPublish: true
+  const noneChanged = selectChangedMarketplacePackages({
+    packages: ['@kb-labs/adapters-fs', '@kb-labs/commit', '@kb-labs/review'],
+    previousFingerprints: {
+      '@kb-labs/adapters-fs': fpBefore,
+      '@kb-labs/commit': commitFp,
+      '@kb-labs/review': reviewFp,
+    },
+    currentFingerprints: {
+      '@kb-labs/adapters-fs': fpAfterVersionInjection,
+      '@kb-labs/commit': commitFp,
+      '@kb-labs/review': reviewFp,
+    },
+    allowlist,
+  });
+  assert.equal(noneChanged.zeroPublish, true);
+  assert.equal(noneChanged.publishCount, 0);
+  assert.deepEqual(noneChanged.selectedPackages, []);
+  assert.deepEqual(noneChanged.reusedPackages, ['@kb-labs/adapters-fs', '@kb-labs/commit', '@kb-labs/review']);
+
+  const emptyPlan = planMarketplaceRelease({
+    packages: noneChanged.selectedPackages,
+    channel: 'canary',
+    operation: 'build-publish',
+    sourceSha: FULL_SHA,
+    allowEmpty: true,
+    allowlist,
+  });
+  assert.equal(emptyPlan.zeroPublish, true);
+  assert.equal(emptyPlan.selectedCount, 0);
+  assert.deepEqual(emptyPlan.packages, []);
+
+  // 2) Changed dependency propagates to dependent Marketplace package while unrelated package is reused
+  const fsChangedFp = computePackageInputFingerprint({
+    ...baseInputs,
+    packageFiles: { 'dist/index.js': 'sha256-changed' },
+  });
+  const depChanged = selectChangedMarketplacePackages({
+    packages: ['@kb-labs/adapters-fs', '@kb-labs/commit', '@kb-labs/review'],
+    previousFingerprints: {
+      '@kb-labs/adapters-fs': fpBefore,
+      '@kb-labs/commit': commitFp,
+      '@kb-labs/review': reviewFp,
+    },
+    currentFingerprints: {
+      '@kb-labs/adapters-fs': fsChangedFp,
+      '@kb-labs/commit': commitFp,
+      '@kb-labs/review': reviewFp,
+    },
+    dependencyGraph: {
+      '@kb-labs/commit': ['@kb-labs/adapters-fs'],
+    },
+    allowlist,
+  });
+  assert.equal(depChanged.zeroPublish, false);
+  assert.deepEqual(depChanged.selectedPackages, ['@kb-labs/adapters-fs', '@kb-labs/commit']);
+  assert.deepEqual(depChanged.reusedPackages, ['@kb-labs/review']);
+  assert.equal(depChanged.reasons['@kb-labs/adapters-fs'], 'input-changed');
+  assert.equal(depChanged.reasons['@kb-labs/commit'], 'dependency-changed');
+});
+
+test('whole-batch preflight aborts before first POST on version conflict and reuses identical digests', async () => {
+  const bytesA = Buffer.from('pkg-a-bytes');
+  const bytesB = Buffer.from('pkg-b-bytes');
+  const integrityA = computeSha256Sri(bytesA);
+  const integrityB = computeSha256Sri(bytesB);
+
+  // 1) Package A is brand new, Package B conflicts -> ZERO POST requests allowed!
+  const conflictCalls = [];
+  await assert.rejects(() => publishMarketplaceBatch({
+    registryUrl: 'https://registry.example.test',
+    authToken: 'tok-batch',
+    channel: 'candidate',
+    packages: [
+      {
+        tarballBytes: bytesA,
+        meta: { name: 'adapters-fs', version: '2.123.0', identity: '@kb-labs/adapters-fs' },
+        primaryKind: 'adapter',
+      },
+      {
+        tarballBytes: bytesB,
+        meta: { name: 'commit', version: '2.10.0', identity: '@kb-labs/commit' },
+        primaryKind: 'plugin',
+      },
+    ],
+    fetchImpl: async (url, init = {}) => {
+      conflictCalls.push({ url, method: init.method });
+      if (init.method === 'POST') {
+        throw new Error('POST must not be called when any package in the batch conflicts');
+      }
+      if (url.includes('adapters-fs')) {
+        return new Response(JSON.stringify({ status: 'not_found' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        status: 'found',
+        package: { id: '@kb-labs/commit', version: '2.10.0', integrity: computeSha256Sri(Buffer.from('different')) },
+      }), { status: 200 });
+    },
+  }), (err) => err.code === 'VERSION_CONFLICT' && Array.isArray(err.conflicts) && err.conflicts.length === 1);
+  assert.equal(conflictCalls.filter((c) => c.method === 'POST').length, 0);
+  assert.equal(conflictCalls.filter((c) => c.method === 'GET').length, 2);
+
+  // 2) Package A is new, Package B already exists with identical digest -> POST only for A, reuse B
+  const mixedCalls = [];
+  const outcome = await publishMarketplaceBatch({
+    registryUrl: 'https://registry.example.test',
+    authToken: 'tok-batch',
+    channel: 'candidate',
+    packages: [
+      {
+        tarballBytes: bytesA,
+        meta: { name: 'adapters-fs', version: '2.123.0', identity: '@kb-labs/adapters-fs' },
+        primaryKind: 'adapter',
+      },
+      {
+        tarballBytes: bytesB,
+        meta: { name: 'commit', version: '2.10.0', identity: '@kb-labs/commit' },
+        primaryKind: 'plugin',
+      },
+    ],
+    fetchImpl: async (url, init = {}) => {
+      mixedCalls.push({ url, method: init.method });
+      if (init.method === 'GET') {
+        if (url.includes('adapters-fs')) {
+          return new Response(JSON.stringify({ status: 'not_found' }), { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          status: 'found',
+          package: { id: '@kb-labs/commit', version: '2.10.0', integrity: integrityB, trust: 'trusted' },
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        handle: 'kb-labs',
+        name: 'adapters-fs',
+        version: '2.123.0',
+        trust: 'trusted',
+        signature: { keyId: 'official-1', algorithm: 'ed25519', signature: 'sig-b64' },
+      }), { status: 201 });
+    },
+  });
+  assert.equal(outcome.publishedCount, 1);
+  assert.equal(outcome.reusedCount, 1);
+  assert.equal(outcome.zeroPublish, false);
+  assert.equal(mixedCalls.filter((c) => c.method === 'POST').length, 1);
+  assert.ok(outcome.results.some((r) => r.status === 'already-published' && r.identity === '@kb-labs/commit'));
+  assert.ok(outcome.results.some((r) => r.status === 'published' && r.identity === '@kb-labs/adapters-fs' && r.integrity === integrityA));
+
+  // 3) Empty batch succeeds with zeroPublish: true and zero network calls
+  const emptyOutcome = await publishMarketplaceBatch({
+    registryUrl: 'https://registry.example.test',
+    authToken: 'tok-batch',
+    channel: 'candidate',
+    packages: [],
+    fetchImpl: async () => { throw new Error('must not issue network calls for empty batch'); },
+  });
+  assert.deepEqual(emptyOutcome, { zeroPublish: true, publishedCount: 0, reusedCount: 0, results: [] });
+
+  // 4) preflightMarketplaceBatch rejects local SRI mismatch before any HTTP request
+  await assert.rejects(() => preflightMarketplaceBatch({
+    registryUrl: 'https://registry.example.test',
+    packages: [{
+      tarballBytes: bytesA,
+      integrity: integrityB,
+      meta: { name: 'adapters-fs', version: '2.123.0', identity: '@kb-labs/adapters-fs' },
+    }],
+    fetchImpl: async () => { throw new Error('must not issue HTTP request on SRI mismatch'); },
+  }), (err) => err.code === 'SRI_MISMATCH');
+});
+
+test('verifyPackedTarballIdentity rejects name or version mismatches against planned identity', () => {
+  const verified = verifyPackedTarballIdentity({
+    expectedName: '@kb-labs/commit',
+    expectedVersion: '2.10.0',
+    packedManifest: { name: '@kb-labs/commit', version: '2.10.0' },
+  });
+  assert.deepEqual(verified, { name: '@kb-labs/commit', version: '2.10.0' });
+
+  assert.throws(() => verifyPackedTarballIdentity({
+    expectedName: '@kb-labs/commit',
+    expectedVersion: '2.10.0',
+    packedManifest: { name: '@kb-labs/commit', version: '2.9.9' },
+  }), (err) => err.code === 'PACKED_IDENTITY_MISMATCH');
+
+  assert.throws(() => verifyPackedTarballIdentity({
+    expectedName: '@kb-labs/commit',
+    expectedVersion: '2.10.0',
+    packedManifest: { name: '@kb-labs/review', version: '2.10.0' },
+  }), (err) => err.code === 'PACKED_IDENTITY_MISMATCH');
 });
