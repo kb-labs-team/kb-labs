@@ -14,14 +14,35 @@ import { assertArchiveMatchesInstalledPackage, assertSealedPlatformOverrides, ve
 import { registryEndpointUrl } from './registry-url.js';
 import { readCachedArtifact, writeCachedArtifact } from './artifact-cache.js';
 
+function defaultRegistryPackageErrorHint(code: string, identity: string): string {
+  switch (code) {
+    case 'INTEGRITY_MISMATCH':
+      return `Do not use this version. Verify the Registry publication for "${identity}", then retry installation after correcting it.`;
+    case 'SIGNATURE_INVALID':
+      return `Verify the Registry signing key and publication signature for "${identity}", then retry installation.`;
+    case 'AUTH_FAILED':
+      return `Check your Marketplace Registry credentials for "${identity}", then retry the operation.`;
+    case 'TRANSPORT_FAILED':
+      return `Check network access to the configured Marketplace Registry for "${identity}", then retry the operation.`;
+    case 'IDENTITY_RESERVED':
+      return `Publish "${identity}" in the Marketplace Registry, then retry installation.`;
+    case 'PACKAGE_NOT_FOUND':
+      return `Check the package identity "${identity}" and publish it to the Marketplace Registry before retrying.`;
+    default:
+      return `Inspect the Marketplace Registry response for "${identity}", then retry the operation.`;
+  }
+}
+
 export class RegistryPackageError extends Error {
   readonly code: string;
   readonly identity: string;
-  constructor(code: string, message: string, identity: string) {
+  readonly hint: string;
+  constructor(code: string, message: string, identity: string, hint?: string) {
     super(message);
     this.name = 'RegistryPackageError';
     this.code = code;
     this.identity = identity;
+    this.hint = hint ?? defaultRegistryPackageErrorHint(code, identity);
   }
 }
 

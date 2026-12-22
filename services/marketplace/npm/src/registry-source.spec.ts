@@ -46,7 +46,10 @@ describe('RegistryPackageSource', () => {
 
     expect(source.sourceUrl).toBe('https://registry.test/path');
     await expect(source.verifyArtifact(pkg, sha256)).resolves.toBeUndefined();
-    await expect(source.verifyArtifact(pkg, 'f'.repeat(64))).rejects.toMatchObject({ code: 'INTEGRITY_MISMATCH' });
+    await expect(source.verifyArtifact(pkg, 'f'.repeat(64))).rejects.toMatchObject({
+      code: 'INTEGRITY_MISMATCH',
+      hint: expect.stringMatching(/\S/),
+    });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
