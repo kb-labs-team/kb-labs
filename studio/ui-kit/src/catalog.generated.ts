@@ -5026,7 +5026,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
       },
       {
         "name": "as",
-        "type": "\"div\" | \"span\" | \"code\" | \"label\" | \"p\" | \"pre\" | undefined",
+        "type": "\"div\" | \"span\" | \"code\" | \"h1\" | \"h2\" | \"h3\" | \"h4\" | \"label\" | \"p\" | \"pre\" | undefined",
         "required": false,
         "description": "HTML element to render",
         "kind": "enum",
@@ -5034,10 +5034,30 @@ export const uiKitCatalog: UIComponentManifest[] = [
           "div",
           "span",
           "code",
+          "h1",
+          "h2",
+          "h3",
+          "h4",
           "label",
           "p",
           "pre"
         ]
+      },
+      {
+        "name": "id",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Optional DOM id",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "title",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Optional native tooltip title",
+        "kind": "string",
+        "options": []
       },
       {
         "name": "className",

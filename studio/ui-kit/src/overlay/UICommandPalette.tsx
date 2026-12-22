@@ -33,11 +33,11 @@ function SearchIcon() {
 
 function relevance(item: UICommandPaletteItem, query: string): number {
   const label = item.label.toLowerCase();
-  if (label === query) return 0;
-  if (label.startsWith(query)) return 1;
-  if (label.includes(query)) return 2;
-  if ([item.context, item.section, ...(item.keywords ?? [])].some(value => value?.toLowerCase().includes(query))) return 3;
-  if (item.description?.toLowerCase().includes(query)) return 4;
+  if (label === query) { return 0; }
+  if (label.startsWith(query)) { return 1; }
+  if (label.includes(query)) { return 2; }
+  if ([item.context, item.section, ...(item.keywords ?? [])].some(value => value?.toLowerCase().includes(query))) { return 3; }
+  if (item.description?.toLowerCase().includes(query)) { return 4; }
   return -1;
 }
 
@@ -123,7 +123,7 @@ export function UICommandPalette({ open, onClose, items, placeholder = 'Search c
   return (
     <Modal open={open} onCancel={onClose} footer={null} closable={false} width={600}
       title={<span>Search Studio</span>} className={styles.modal}
-      afterOpenChange={shown => { if (shown) inputRef.current?.focus(); }}>
+      afterOpenChange={shown => { if (shown) { inputRef.current?.focus(); } }}>
       <div className={styles.search}>
         <SearchIcon />
         <input ref={inputRef} autoFocus role="combobox" aria-label="Search Studio"

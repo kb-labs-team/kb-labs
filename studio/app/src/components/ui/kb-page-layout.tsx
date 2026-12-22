@@ -53,7 +53,7 @@ export function KBPageLayout({
     : undefined;
   const activeBack = useActiveShellBack();
   const shellBack = React.useMemo(
-    () => resolveShellBack(activeBack, sidebarProps.currentPath, currentLeaf),
+    () => resolveShellBack(activeBack, sidebarProps.currentPath ?? '', currentLeaf),
     [activeBack, sidebarProps.currentPath, currentLeaf],
   );
 

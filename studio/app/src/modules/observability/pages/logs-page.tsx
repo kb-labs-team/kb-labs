@@ -570,7 +570,7 @@ export function LogsPage() {
             (timeRange !== (runIdFilter ? 'all' : '15m') ? 1 : 0) +
             (groupBy !== 'none' ? 1 : 0)
           }
-          onClear={() => {
+          onReset={() => {
             clearAllFilters();
             setGroupBy('none');
           }}
@@ -599,7 +599,7 @@ export function LogsPage() {
               />
             </>
           }
-          filters={
+          secondary={
             <>
               <UISelect
                 mode="multiple"
@@ -608,7 +608,7 @@ export function LogsPage() {
                 allowClear
                 maxTagCount="responsive"
                 value={selectedLevels}
-                onChange={(values: string[]) => updateParams({ level: values.length ? values.join(',') : null })}
+                onChange={(values) => updateParams({ level: Array.isArray(values) && values.length ? values.join(',') : null })}
                 options={LEVEL_OPTIONS}
               />
               <UISelect

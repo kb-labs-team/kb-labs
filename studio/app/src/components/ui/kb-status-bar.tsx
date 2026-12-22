@@ -1,6 +1,14 @@
 import * as React from 'react';
-import { UIBadge, UIIcon, UISpace, UITooltip } from '@kb-labs/studio-ui-kit';
+import { UIBadge, UIIcon, UISpace, UITooltip, type UIBadgeVariant } from '@kb-labs/studio-ui-kit';
 import styles from './kb-status-bar.module.css';
+
+const STATUS_TO_VARIANT: Record<NonNullable<StatusBarItemProps['status']>, UIBadgeVariant> = {
+  success: 'success',
+  error: 'error',
+  warning: 'warning',
+  processing: 'info',
+  default: 'default',
+};
 
 export interface StatusBarItemProps {
   icon?: React.ReactNode;
@@ -24,7 +32,7 @@ export function StatusBarItem({
       onClick={onClick}
       className={`${styles.item} ${clickable ? styles.clickable : ''}`}
     >
-      {status && <UIBadge status={status} />}
+      {status && <UIBadge variant={STATUS_TO_VARIANT[status]} />}
       {icon && <span className={styles.itemIcon}>{icon}</span>}
       <span>{label}</span>
     </div>

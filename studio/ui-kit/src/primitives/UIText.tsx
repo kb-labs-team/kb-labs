@@ -156,7 +156,11 @@ export interface UITextProps {
   /** Bottom spacing step from token scale (0=0, 1=4px, 2=8px, 3=12px, 4=16px, 5=20px, 6=24px) */
   mb?: UITextMargin;
   /** HTML element to render */
-  as?: 'span' | 'p' | 'div' | 'label' | 'pre' | 'code';
+  as?: 'span' | 'p' | 'div' | 'label' | 'pre' | 'code' | 'h1' | 'h2' | 'h3' | 'h4';
+  /** Optional DOM id */
+  id?: string;
+  /** Optional native tooltip title */
+  title?: string;
   /** Additional CSS class */
   className?: string;
   /** Additional styles (use sparingly) */
@@ -185,6 +189,8 @@ export function UIText({
   truncate,
   mb,
   as: Component = 'span',
+  id,
+  title,
   className,
   style: customStyle,
 }: UITextProps) {
@@ -239,10 +245,11 @@ export function UIText({
     ...truncateStyle,
   };
 
-  const style = { ...baseStyle, ...customStyle };
+  const isHeading = Component === 'h1' || Component === 'h2' || Component === 'h3' || Component === 'h4';
+  const style = { ...(isHeading ? { margin: 0 } : undefined), ...baseStyle, ...customStyle };
 
   return (
-    <Component style={style} className={className}>
+    <Component id={id} title={title} style={style} className={className}>
       {children}
     </Component>
   );

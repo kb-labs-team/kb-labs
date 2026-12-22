@@ -65,10 +65,11 @@ export function UIDropzone({ children, onFiles, label = 'Drop files here', disab
     middleware: overlayPosition,
     whileElementsMounted: autoUpdate,
   });
+  const { setReference } = refs;
   const setWrapper = React.useCallback((node: HTMLDivElement | null) => {
     wrapper.current = node;
-    refs.setReference(node);
-  }, [refs.setReference]);
+    setReference(node);
+  }, [setReference]);
 
   React.useEffect(() => {
     if (disabled) { setDragging(false); return; }

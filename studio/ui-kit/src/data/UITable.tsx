@@ -77,6 +77,8 @@ export interface UITableProps<T = any> {
   style?: React.CSSProperties;
   /** Scroll config */
   scroll?: { x?: number | string | true; y?: number | string };
+  /** Table layout algorithm */
+  tableLayout?: 'auto' | 'fixed';
   /** Optional card renderer used below mobileBreakpoint instead of a horizontal table */
   mobileCardRender?: (record: T, index: number) => React.ReactNode;
   /** Viewport width below which mobileCardRender activates (defaults to 768) */
@@ -130,6 +132,7 @@ export function UITable<T extends Record<string, any> = any>({
   className,
   style,
   scroll,
+  tableLayout,
   mobileCardRender,
   mobileBreakpoint = breakpoints.md,
 }: UITableProps<T>) {
@@ -198,6 +201,7 @@ export function UITable<T extends Record<string, any> = any>({
         className={[styles.table, !bordered && styles.unbordered, className].filter(Boolean).join(' ')}
         style={style}
         scroll={scroll ?? { x: 'max-content' }}
+        tableLayout={tableLayout}
       />
     </div>
   );

@@ -76,7 +76,7 @@ export default function WorkflowsDefinitions() {
       title: 'Status', dataIndex: 'status', key: 'status', width: 120,
       render: (status?: WorkflowInfo['status']) => status ? (
         <UIStatusMark
-          tone={status === 'active' ? 'success' : status === 'disabled' ? 'default' : 'warning'}
+          tone={status === 'active' ? 'success' : status === 'inactive' ? 'default' : 'warning'}
           label={capitalize(String(status))}
         />
       ) : null,

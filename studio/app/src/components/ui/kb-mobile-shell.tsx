@@ -62,7 +62,7 @@ interface ActionMenuEntryObject {
   }) => void;
 }
 
-function isActionMenuObject(entry: AntMenuItem): entry is ActionMenuEntryObject {
+function isActionMenuObject(entry: AntMenuItem): entry is NonNullable<AntMenuItem> & ActionMenuEntryObject {
   return Boolean(entry && typeof entry === 'object');
 }
 
@@ -149,7 +149,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
   const topbarTitle = currentLeaf?.label ?? panelTitle;
   const activeBack = useActiveShellBack();
   const shellBack = React.useMemo(
-    () => resolveShellBack(activeBack, currentPath, currentLeaf),
+    () => resolveShellBack(activeBack, currentPath ?? '', currentLeaf),
     [activeBack, currentPath, currentLeaf],
   );
 

@@ -201,7 +201,7 @@ export function KBSystemHealthIndicator({
         {showBadge ? (
           <UIBadge
             dot
-            status={config.badgeStatus}
+            variant={config.badgeStatus}
             offset={[-2, 2]}
           >
             {buttonElement}

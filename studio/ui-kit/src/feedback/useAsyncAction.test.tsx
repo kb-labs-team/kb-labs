@@ -1,4 +1,3 @@
-import * as React from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UIMessage } from './useUiMessage';

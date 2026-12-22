@@ -218,7 +218,7 @@ export default function WorkflowDefinitionDetail() {
       <div className={styles.definitionMeta}>
         {workflowDef.status && (
           <UIStatusMark
-            tone={workflowDef.status === 'active' ? 'success' : workflowDef.status === 'disabled' ? 'default' : 'warning'}
+            tone={workflowDef.status === 'active' ? 'success' : workflowDef.status === 'inactive' ? 'default' : 'warning'}
             label={formatStatusLabel(String(workflowDef.status))}
           />
         )}
