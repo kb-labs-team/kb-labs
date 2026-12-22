@@ -208,7 +208,12 @@ func executeDoctor(_ context.Context, input doctorCommandInput) (doctorOperation
 		}
 	}
 	if len(manifestFindings) > 0 {
-		response.Next = "kb-create doctor --fix"
+		for _, finding := range manifestFindings {
+			if finding.SafeFix {
+				response.Next = "kb-create doctor --fix"
+				break
+			}
+		}
 	}
 	if in.Fix {
 		if in.PlatformRoot == "" {

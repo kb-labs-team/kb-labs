@@ -177,6 +177,7 @@ func TestBuiltCLICompatibilityRefusalsMatchCasesWithoutMutatingRoots(t *testing.
 func TestBuiltCLIAllocatesAndRetainsSecondaryGatewayOffsets(t *testing.T) {
 	launcher, _ := binaries(t)
 	home := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", "")
 	rootDir := t.TempDir()
 	rootA := filepath.Join(rootDir, "root-a")
 	rootB := filepath.Join(rootDir, "root-b")
@@ -395,7 +396,14 @@ func hostSupervisorHelperBinary(t *testing.T) string {
 
 func TestMain(m *testing.M) {
 	checkLeakedTempEntries := tempdirguard.Own("kb-create-cli-")
+	isolatedData, err := os.MkdirTemp("", "kb-create-test-xdg-")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "create isolated test XDG_DATA_HOME: %v\n", err)
+		os.Exit(1)
+	}
+	_ = os.Setenv("XDG_DATA_HOME", isolatedData)
 	code := m.Run()
+	_ = os.RemoveAll(isolatedData)
 	if buildDir != "" {
 		binaries := []struct{ name, path string }{
 			{name: "kb-create launcher", path: filepath.Join(buildDir, "kb-create")},
@@ -472,6 +480,7 @@ func newInstallationWithRoot(t *testing.T, launcher, fakehost, root, kbHome stri
 	t.Setenv(host.KBHomeEnv, kbHome)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	t.Setenv(artifacts.BinarySourceEnv, "")
 	state, err := host.StateHome(root)
 	if err != nil {
@@ -495,6 +504,7 @@ func newEmptyInstallation(t *testing.T) installation {
 	home := t.TempDir()
 	t.Setenv(host.KBHomeEnv, kbHome)
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	t.Setenv(artifacts.BinarySourceEnv, "")
 	state, err := host.StateHome(root)
 	if err != nil {

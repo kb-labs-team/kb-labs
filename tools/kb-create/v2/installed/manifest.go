@@ -26,10 +26,11 @@ type Manifest struct {
 }
 
 type ProjectionIssue struct {
-	ArtifactID string
-	Package    string
-	Reason     string
-	Repairable bool
+	ArtifactID     string
+	Package        string
+	Reason         string
+	Repairable     bool
+	MissingPackage bool
 }
 
 // DoctorInput loads requirements only from the exact packages recorded in the
@@ -122,7 +123,7 @@ func InspectProjections(platformRoot string, artifacts []contracts.Artifact) ([]
 		packageJSON, err := os.ReadFile(filepath.Join(base, "package.json"))
 		if err != nil {
 			if os.IsNotExist(err) {
-				issues = append(issues, ProjectionIssue{ArtifactID: artifact.ID, Package: artifact.Package, Reason: "installed package identity is missing from the receipt-selected path"})
+				issues = append(issues, ProjectionIssue{ArtifactID: artifact.ID, Package: artifact.Package, Reason: "installed package identity is missing from the receipt-selected path", MissingPackage: true})
 				continue
 			}
 			return nil, fmt.Errorf("read installed package identity for %s: %w", artifact.Package, err)
@@ -159,9 +160,9 @@ func EnsureProjections(platformRoot string, artifacts []contracts.Artifact) erro
 		}
 	}
 	for _, issue := range issues {
-		artifact, ok := findArtifact(artifacts, issue.ArtifactID)
+		artifact, ok := findArtifact(artifacts, issue.ArtifactID, issue.Package)
 		if !ok {
-			return fmt.Errorf("active receipt artifact %s disappeared during doctor repair", issue.ArtifactID)
+			return fmt.Errorf("active receipt artifact %s (%s) disappeared during doctor repair", issue.ArtifactID, issue.Package)
 		}
 		if err := Write(platformRoot, artifact); err != nil {
 			return err
@@ -170,9 +171,38 @@ func EnsureProjections(platformRoot string, artifacts []contracts.Artifact) erro
 	return nil
 }
 
-func findArtifact(artifacts []contracts.Artifact, id string) (contracts.Artifact, bool) {
+// RepairRelinkedProjections restores missing or receipt-mismatched manifest
+// projections after a package-manager pass (such as Marketplace bootstrap) may
+// have relinked platform packages in pnpm's store. It fails closed on package
+// identity mismatches and skips artifacts whose package.json is absent.
+func RepairRelinkedProjections(platformRoot string, artifacts []contracts.Artifact) error {
+	issues, err := InspectProjections(platformRoot, artifacts)
+	if err != nil {
+		return err
+	}
+	for _, issue := range issues {
+		if !issue.Repairable && !issue.MissingPackage {
+			return fmt.Errorf("cannot repair installed metadata for %s: %s", issue.Package, issue.Reason)
+		}
+	}
+	for _, issue := range issues {
+		if !issue.Repairable {
+			continue
+		}
+		artifact, ok := findArtifact(artifacts, issue.ArtifactID, issue.Package)
+		if !ok {
+			return fmt.Errorf("active receipt artifact %s (%s) disappeared during projection repair", issue.ArtifactID, issue.Package)
+		}
+		if err := Write(platformRoot, artifact); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func findArtifact(artifacts []contracts.Artifact, id, pkg string) (contracts.Artifact, bool) {
 	for _, artifact := range artifacts {
-		if artifact.ID == id {
+		if artifact.ID == id && artifact.Package == pkg {
 			return artifact, true
 		}
 	}

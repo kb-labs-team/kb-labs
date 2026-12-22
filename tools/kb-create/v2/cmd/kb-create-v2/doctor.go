@@ -337,12 +337,17 @@ func automaticDoctorInput(platformRoot string) (doctor.Input, error) {
 func projectionFindings(issues []installed.ProjectionIssue) []doctor.Finding {
 	findings := make([]doctor.Finding, 0, len(issues))
 	for _, issue := range issues {
+		hint := issue.Reason + "."
+		if issue.Repairable {
+			hint = issue.Reason + ". Run `kb-create doctor --fix`."
+		}
 		findings = append(findings, doctor.Finding{
 			Code:      "KB_INSTALL_MANIFEST_PROJECTION_INVALID",
 			Severity:  doctor.SeverityError,
 			Component: issue.Package,
 			Path:      filepath.Join("node_modules", issue.Package, "kb-create.manifest.json"),
-			Hint:      issue.Reason + ". Run `kb-create doctor --fix`.",
+			Hint:      hint,
+			SafeFix:   issue.Repairable,
 		})
 	}
 	return findings

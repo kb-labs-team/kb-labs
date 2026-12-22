@@ -14,6 +14,7 @@ import (
 
 	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/create/v2/contracts"
+	"github.com/kb-labs/create/v2/installed"
 	"github.com/kb-labs/create/v2/marketplace"
 	receiptpkg "github.com/kb-labs/create/v2/receipt"
 )
@@ -91,6 +92,54 @@ func TestApplyBootstrapsPinnedMarketplaceDefaultsBeforeHostStart(t *testing.T) {
 		if artifact.Package == "@kb-labs/adapters-fs" {
 			t.Fatalf("Marketplace adapter root entered platform receipt artifacts: %#v", artifact)
 		}
+	}
+}
+
+// case: S-375.2
+func TestApplyRematerializesManifestProjectionsAfterMarketplaceBootstrap(t *testing.T) {
+	root := t.TempDir()
+	daemon := contracts.Artifact{ID: "workflow", Kind: "platform-member", Package: "@kb-labs/workflow-daemon", Version: "2.122.0"}
+	entry := contracts.Artifact{ID: "workflow", Kind: "platform-member", Package: "@kb-labs/workflow-entry", Version: "2.122.0"}
+	plan := planIn(root, "marketplace-relink")
+	plan.Artifacts = []contracts.Artifact{daemon, entry}
+	plan.MarketplaceDefaults = []contracts.MarketplacePackagePin{{
+		ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0", SHA256: "adapter-sha256", Integrity: "sha512-package",
+		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
+	}}
+	plan.Host = testHost()
+	events := []string{}
+	installer := orderedArtifactInstaller{events: &events}
+	bootstrap := marketplaceBootstrapFunc(func(_ context.Context, gotRoot string, _ []contracts.MarketplacePackagePin, _ []marketplace.PreservedEntry, _ []contracts.Artifact, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+		for _, artifact := range []contracts.Artifact{daemon, entry} {
+			dir := filepath.Join(gotRoot, "node_modules", filepath.FromSlash(artifact.Package))
+			if err := os.MkdirAll(dir, 0o750); err != nil {
+				return nil, err
+			}
+			pkgJSON := fmt.Sprintf(`{"name":%q,"version":%q}`, artifact.Package, artifact.Version)
+			if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(pkgJSON), 0o600); err != nil {
+				return nil, err
+			}
+		}
+		// Simulate pnpm relinking workflow-entry to a store entry without kb-create.manifest.json.
+		if err := installed.Write(gotRoot, daemon); err != nil {
+			return nil, err
+		}
+		return []contracts.MarketplaceInstallRecord{{
+			ID: "fs", Package: "@kb-labs/adapters-fs", Spec: "@kb-labs/adapters-fs@2.0.0", Version: "2.0.0",
+			PrimaryKind: "adapter", Source: "npm", SourceURL: "https://registry.npmjs.org", Integrity: "sha512-package", SHA256: "adapter-sha256", SignatureStatus: "unsigned",
+		}}, nil
+	})
+	if _, err := Apply(context.Background(), plan, Dependencies{
+		Artifacts: installer, Host: &fakeHostStart{}, MarketplaceBootstrap: bootstrap,
+		Clock: fixedClock{Time: time.Unix(1, 0)},
+	}); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if _, err := installed.Load(root, entry); err != nil {
+		t.Fatalf("expected workflow-entry manifest projection after Marketplace bootstrap relink: %v", err)
+	}
+	if _, err := installed.Load(root, daemon); err != nil {
+		t.Fatalf("expected workflow-daemon manifest projection to remain valid: %v", err)
 	}
 }
 
