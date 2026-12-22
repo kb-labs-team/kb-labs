@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kb-labs/kb-journey/internal/diag"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -246,5 +248,39 @@ func TestExecWithOptionsResolvesBareCommandFromIsolatedPATH(t *testing.T) {
 	}
 	if res.Record.Command != cmdName {
 		t.Errorf("expected Record.Command=%q, got %q", cmdName, res.Record.Command)
+	}
+}
+
+func TestSessionAssertHostLogClean(t *testing.T) {
+	installRoot := t.TempDir()
+	const envSecret = "session-secret-token-123456"
+	sess, err := NewSession(Config{
+		InstallRoot: installRoot,
+		Env:         map[string]string{"KB_API_TOKEN": envSecret},
+	})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	logPath := sess.HostLogJSONLPath()
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath, []byte(`{"level":30,"msg":"host ready"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.AssertHostLogClean(diag.HostLogCheckOptions{LocalMode: true}); err != nil {
+		t.Fatalf("expected clean host log to pass, got: %v", err)
+	}
+
+	dirty := `{"level":50,"code":"KB_SILENT_FAILURE","msg":"boom with ` + envSecret + `"}` + "\n"
+	if err := os.WriteFile(logPath, []byte(dirty), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = sess.AssertHostLogClean(diag.HostLogCheckOptions{LocalMode: true})
+	if err == nil {
+		t.Fatal("expected AssertHostLogClean to fail on level 50 entry")
+	}
+	if strings.Contains(err.Error(), envSecret) {
+		t.Fatalf("session secret leaked in error: %s", err.Error())
 	}
 }
