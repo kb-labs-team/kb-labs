@@ -159,6 +159,43 @@ describe('project MCP wire fixture producer', () => {
     expect(responses[2]?.body).toContain('output from the external command adapter');
   });
 
+  // case: S-045.1
+  it('returns HTTP 406 (not 500) when POST /api/v1/mcp omits required Accept header', async () => {
+    projectRoot = await mkdtemp(join(tmpdir(), 'kb-mcp-406-'));
+    catalog = await openCatalog({ platformRoot: projectRoot, projectRoot }, { resolvePlatformVersion: async () => 'test' });
+    daemon = new McpDaemonServer({
+      port: 0,
+      host: '127.0.0.1',
+      logger: new NoOpLogger(),
+      cache: new InMemoryCache(),
+      catalog,
+      platform: {
+        analytics: { track: async () => undefined },
+        documentDatabase: createInMemoryDocumentDatabase(),
+      } as unknown as PlatformContainer,
+      projectRoot,
+      policy: { schemaVersion: '1.0', default: 'allow', rules: [] } satisfies Policy,
+      authMode: 'local',
+    });
+    const address = await daemon.start();
+    const port = Number(new URL(address).port);
+
+    const response = await fetch(`http://127.0.0.1:${port}/api/v1/mcp`, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+    });
+    const body = await response.text();
+    expect(response.status, body).toBe(406);
+    expect(JSON.parse(body)).toMatchObject({
+      jsonrpc: '2.0',
+      error: { code: -32000 },
+    });
+  });
+
   // case: S-045.12
   it('exposes service route placeholders as required MCP inputs and dispatches cron enable/disable', async () => {
     projectRoot = await mkdtemp(join(tmpdir(), 'kb-mcp-service-route-'));

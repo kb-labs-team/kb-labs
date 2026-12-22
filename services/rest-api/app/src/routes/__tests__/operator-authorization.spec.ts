@@ -63,4 +63,38 @@ describe('REST operator authorization', () => {
       await app.close();
     }
   });
+
+  // case: S-381.2
+  it('allows local-mode operator routes without GATEWAY_INTERNAL_SECRET and fails closed when KB_SECURED_MODE=true', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', '');
+    vi.stubEnv('KB_SECURED_MODE', '');
+    const app = Fastify({ logger: false }) as unknown as FastifyInstance;
+    const registry = {
+      snapshot: vi.fn(() => ({ plugins: [], rev: 1, manifests: [] })),
+      refresh: vi.fn(async () => undefined),
+      listPlugins: vi.fn(async () => []),
+    } as unknown as IEntityRegistry;
+    const cronManager = { list: vi.fn(() => []) } as unknown as ICronManager;
+    registerEnvelopeMiddleware(app, config);
+    registerRouteCollector(app);
+    await registerDebugRoutes(app, config);
+    await registerCacheRoutes(app, config, registry);
+    await registerJobsRoutes(app, config, cronManager);
+    await app.ready();
+
+    try {
+      const localRoutes = await app.inject({ method: 'GET', url: '/api/v1/routes' });
+      expect(localRoutes.statusCode, localRoutes.body).toBe(200);
+
+      const localJobs = await app.inject({ method: 'GET', url: '/api/v1/jobs' });
+      expect(localJobs.statusCode, localJobs.body).toBe(200);
+
+      vi.stubEnv('KB_SECURED_MODE', 'true');
+      const securedNoSecret = await app.inject({ method: 'GET', url: '/api/v1/routes' });
+      expect(securedNoSecret.statusCode).toBe(401);
+      expect(securedNoSecret.json().error.code).toBe('KB_AUTH_REQUIRED');
+    } finally {
+      await app.close();
+    }
+  });
 });

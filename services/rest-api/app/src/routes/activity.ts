@@ -5,7 +5,8 @@ import {
 } from '@kb-labs/core-platform';
 import { createUxFailureResult, createUxSuccessResult } from '@kb-labs/core-platform/ux-result';
 import { createSurfaceActivityService } from '@kb-labs/shared-daemon';
-import { activityIdentity, readForwardedIdentity } from '@kb-labs/gateway-contracts';
+import { activityIdentity, localActivityIdentity, readForwardedIdentity } from '@kb-labs/gateway-contracts';
+import { isLocalActivityMode } from './activity-identity.js';
 
 /** Register the project-runtime Activity endpoint behind Gateway identity verification. */
 export async function registerProjectActivityRoutes(
@@ -14,11 +15,24 @@ export async function registerProjectActivityRoutes(
 ): Promise<void> {
   const service = await createSurfaceActivityService({ docs: options.documentDatabase, config: options.config,
     transport: options.transport, manifests: options.manifests });
+  const localActivityMode = isLocalActivityMode(await options.config?.getConfig('gateway'));
   app.post<{ Params: { operation: string } }>('/api/v1/activity/:operation', {
     config: { ux: 'raw' }, bodyLimit: 256 * 1024,
   }, async (request, reply) => {
-    const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
-    if (!options.projectId || request.headers['x-kb-project-id'] !== options.projectId || identity.kind !== 'identity') {
+    const secret = process.env.GATEWAY_INTERNAL_SECRET;
+    const secured = Boolean(secret) || process.env.KB_SECURED_MODE === 'true';
+    const localMode = !secured && (localActivityMode || process.env.KB_MCP_AUTH_MODE === 'local');
+    if (!options.projectId || request.headers['x-kb-project-id'] !== options.projectId) {
+      return reply.code(401).send(createUxFailureResult(createErrorEnvelope('KB_AUTH_REQUIRED', {
+        correlationId: String(request.id),
+        hint: 'Run `kb auth login --help` to configure Gateway authentication, then retry.',
+      })));
+    }
+    const forwarded = readForwardedIdentity(request.headers, secret);
+    const identity = forwarded.kind === 'identity'
+      ? activityIdentity(forwarded.auth, options.projectId)
+      : (localMode ? localActivityIdentity(options.projectId) : undefined);
+    if (!identity) {
       return reply.code(401).send(createUxFailureResult(createErrorEnvelope('KB_AUTH_REQUIRED', {
         correlationId: String(request.id),
         hint: 'Run `kb auth login --help` to configure Gateway authentication, then retry.',
@@ -31,7 +45,7 @@ export async function registerProjectActivityRoutes(
       })));
     }
     try {
-      const result = await service.execute(activityIdentity(identity.auth, options.projectId), operation, request.body);
+      const result = await service.execute(identity, operation, request.body);
       return reply.send(createUxSuccessResult(result));
     } catch (error) {
       if (!(error instanceof ActivityError)) { throw error; }

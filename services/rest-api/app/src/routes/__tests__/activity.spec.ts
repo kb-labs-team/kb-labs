@@ -211,4 +211,54 @@ describe('project Activity REST', () => {
       await app.close();
     }
   });
+
+  // case: S-354.1
+  it('allows project Activity reads in local mode without GATEWAY_INTERNAL_SECRET while keeping cross-project and secured mode fail-closed', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', '');
+    vi.stubEnv('KB_SECURED_MODE', '');
+    vi.stubEnv('KB_MCP_AUTH_MODE', '');
+    const docs = new InMemoryDocumentDatabase();
+    const localConfig = {
+      getConfig: async (section: string) => section === 'gateway' ? { access: { mode: 'local' } } : undefined,
+      getRawConfig: async () => undefined,
+    };
+    const app = Fastify();
+    await registerProjectActivityRoutes(app, { projectId: 'project-local', documentDatabase: docs, config: localConfig });
+    try {
+      const snapshot = await app.inject({
+        method: 'POST',
+        url: '/api/v1/activity/activity.snapshot',
+        headers: { 'x-kb-project-id': 'project-local' },
+        payload: { view: 'live' },
+      });
+      expect(snapshot.statusCode, snapshot.body).toBe(200);
+
+      const notifications = await app.inject({
+        method: 'POST',
+        url: '/api/v1/activity/activity.notifications',
+        headers: { 'x-kb-project-id': 'project-local' },
+        payload: {},
+      });
+      expect(notifications.statusCode, notifications.body).toBe(200);
+
+      const wrongProject = await app.inject({
+        method: 'POST',
+        url: '/api/v1/activity/activity.snapshot',
+        headers: { 'x-kb-project-id': 'other-project' },
+        payload: { view: 'live' },
+      });
+      expect(wrongProject.statusCode).toBe(401);
+
+      vi.stubEnv('KB_SECURED_MODE', 'true');
+      const securedNoSecret = await app.inject({
+        method: 'POST',
+        url: '/api/v1/activity/activity.snapshot',
+        headers: { 'x-kb-project-id': 'project-local' },
+        payload: { view: 'live' },
+      });
+      expect(securedNoSecret.statusCode).toBe(401);
+    } finally {
+      await app.close();
+    }
+  });
 });
