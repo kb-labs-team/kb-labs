@@ -1,19 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { CronManager } from '../core/cron-manager.js';
-import type { ILogger, CronContext } from '@kb-labs/core-platform';
-
-function makeLogger(): ILogger {
-  return {
-    info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn(),
-    child: vi.fn(() => makeLogger()),
-  } as unknown as ILogger;
-}
+import type { CronContext } from '@kb-labs/core-platform';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 
 describe('CronManager', () => {
   let cron: CronManager;
 
   beforeEach(() => {
-    cron = new CronManager(makeLogger());
+    cron = new CronManager(new NoOpLogger());
   });
 
   afterEach(() => {

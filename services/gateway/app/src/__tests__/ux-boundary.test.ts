@@ -1,6 +1,8 @@
 import Fastify from 'fastify';
 import { Readable } from 'node:stream';
-import { createErrorEnvelope, type ICache, type ILogger } from '@kb-labs/core-platform';
+import { createErrorEnvelope } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { mockLogger } from '@kb-labs/shared-testing';
 import { createUxFailureResult, isUxResult } from '@kb-labs/core-platform/ux-result';
 import successFixture from '@kb-labs/core-platform/contracts/ux-result/fixtures/valid/success.json';
 import failureFixture from '@kb-labs/core-platform/contracts/ux-result/fixtures/valid/failure.json';
@@ -23,7 +25,7 @@ describe('Gateway UX boundary', () => {
   it('leaves a route raw only when its route definition declares ux: raw', async () => {
     const app = Fastify({ logger: false });
     apps.push(app);
-    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() } as unknown as ILogger;
+    const logger = mockLogger();
     registerGatewayUxBoundary(app, logger);
     app.get('/raw-response', { config: { ux: 'raw' } }, async () => 'studio shell');
     await app.ready();
@@ -37,7 +39,7 @@ describe('Gateway UX boundary', () => {
   it('preserves the invalid field in the catalogued telemetry limit error', async () => {
     const app = Fastify({ logger: false });
     apps.push(app);
-    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() } as unknown as ILogger;
+    const logger = mockLogger();
     registerGatewayUxBoundary(app, logger);
     registerTelemetryRoutes(app, logger);
     await app.ready();
@@ -62,7 +64,7 @@ describe('Gateway UX boundary', () => {
   it('returns a resource-not-found envelope for an unknown Gateway route', async () => {
     const app = Fastify({ logger: false });
     apps.push(app);
-    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() } as unknown as ILogger;
+    const logger = mockLogger();
     registerGatewayUxBoundary(app, logger);
     await app.ready();
 
@@ -82,9 +84,9 @@ describe('Gateway UX boundary', () => {
   it('hides denied auth readiness with the exact unknown-route response contract', async () => {
     const app = Fastify({ logger: false, trustProxy: true });
     apps.push(app);
-    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() } as unknown as ILogger;
+    const logger = mockLogger();
     registerGatewayUxBoundary(app, logger);
-    const cache = { get: async () => null, set: async () => undefined, delete: async () => undefined, clear: async () => undefined } as unknown as ICache;
+    const cache = new InMemoryCache();
     app.addHook('onRequest', createAuthMiddleware(cache, { secret: 'test-secret' }, { authEnabled: true }));
     const getReadiness = vi.fn(async () => { throw new Error('readiness must not be computed'); });
     registerAuthHealthRoute(app, getReadiness);
@@ -112,7 +114,7 @@ describe('Gateway UX boundary', () => {
   it('normalizes a plain text HTTP failure without exposing its body', async () => {
     const app = Fastify({ logger: false });
     apps.push(app);
-    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() } as unknown as ILogger;
+    const logger = mockLogger();
     registerGatewayUxBoundary(app, logger);
     app.get('/plain-text-failure', async (_request, reply) => reply.code(502).type('text/plain').send('private upstream detail'));
     await app.ready();
@@ -128,7 +130,7 @@ describe('Gateway UX boundary', () => {
   it('canonicalizes failure-shaped success responses through the platform error validator', async () => {
     const app = Fastify({ logger: false });
     apps.push(app);
-    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() } as unknown as ILogger;
+    const logger = mockLogger();
     registerGatewayUxBoundary(app, logger);
     app.get('/forged-failure', async () => ({
       ok: false,
@@ -149,8 +151,8 @@ describe('Gateway UX boundary', () => {
   it('covers each route discovered from the live Fastify registry', async () => {
     const app = Fastify({ logger: false });
     apps.push(app);
-    const errorLog = vi.fn();
-    const logger = { info: vi.fn(), warn: vi.fn(), error: errorLog, debug: vi.fn(), child: vi.fn() } as unknown as ILogger;
+    const logger = mockLogger();
+    const errorLog = logger.error;
     const routes: Array<{ method: string | string[]; url: string; config?: { ux?: string } }> = [];
     app.addHook('onRoute', route => { routes.push({ method: route.method, url: route.url, config: route.config }); });
     registerGatewayUxBoundary(app, logger);
@@ -227,7 +229,7 @@ describe('Gateway UX boundary', () => {
   it('logs an aborted client request as a warning', async () => {
     const app = Fastify({ logger: false });
     apps.push(app);
-    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() } as unknown as ILogger;
+    const logger = mockLogger();
     registerGatewayUxBoundary(app, logger);
     app.get('/aborted-request', async () => { throw new DOMException('Request aborted', 'AbortError'); });
     await app.ready();

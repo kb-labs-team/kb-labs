@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JobScheduler } from '../core/job-scheduler.js';
-import type { IResourceManager, IEventBus, ILogger, ResourceSlot } from '@kb-labs/core-platform';
+import type { IResourceManager, IEventBus, ResourceSlot } from '@kb-labs/core-platform';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -22,12 +23,7 @@ function makeEvents(): IEventBus {
   return { publish: vi.fn(async () => {}), subscribe: vi.fn(), unsubscribe: vi.fn() } as unknown as IEventBus;
 }
 
-function makeLogger(): ILogger {
-  return {
-    info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn(),
-    child: vi.fn(() => makeLogger()),
-  } as unknown as ILogger;
-}
+const makeLogger = () => new NoOpLogger();
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 

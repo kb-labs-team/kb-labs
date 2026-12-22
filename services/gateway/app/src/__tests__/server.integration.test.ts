@@ -2,7 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyCors from '@fastify/cors';
-import type { ICache, ILogger } from '@kb-labs/core-platform';
+import type { ICache } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { HostRegistrationSchema } from '@kb-labs/gateway-contracts';
 import { createAuthMiddleware } from '../auth/middleware.js';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
@@ -12,24 +14,9 @@ import type { HostCallDispatcher } from '@kb-labs/gateway-core';
 
 // ── Minimal mocks ────────────────────────────────────────────────────────────
 
-function makeCache(): { cache: ICache; store: Map<string, unknown> } {
-  const store = new Map<string, unknown>();
-  const cache: ICache = {
-    get: vi.fn(async (key: string) => store.get(key) ?? null),
-    set: vi.fn(async (key: string, value: unknown) => { store.set(key, value); }),
-    delete: vi.fn(async (key: string) => { store.delete(key); }),
-    clear: vi.fn(async () => { store.clear(); }),
-  } as unknown as ICache;
-  return { cache, store };
-}
+const makeCache = () => ({ cache: new InMemoryCache() });
 
-const noopLogger: ILogger = {
-  info: vi.fn(),
-  warn: vi.fn(),
-  error: vi.fn(),
-  debug: vi.fn(),
-  child: vi.fn(() => noopLogger),
-} as unknown as ILogger;
+const noopLogger = new NoOpLogger();
 
 // Build a minimal Fastify app matching server.ts structure (without proxy)
 const stubJwtConfig: JwtConfig = { secret: 'test-secret' };

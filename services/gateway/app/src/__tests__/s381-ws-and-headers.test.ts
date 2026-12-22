@@ -3,37 +3,23 @@ import { EventEmitter } from 'node:events';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
-import type { ICache, ILogger, IServiceTransport } from '@kb-labs/core-platform';
+import type { IServiceTransport } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { mockServiceTransport } from '@kb-labs/shared-testing';
 import { AuthService, signUserAccessToken, type JwtConfig } from '@kb-labs/gateway-auth';
 import { GatewayConfigSchema, readForwardedIdentity } from '@kb-labs/gateway-contracts';
 import { attachGatewayWs, forwardWsHeaders } from '../ws/gateway-ws.js';
 import { createServer } from '../server.js';
 
-function makeCache(): ICache {
-  const store = new Map<string, unknown>();
-  return {
-    async get<T>(k: string) { return (store.get(k) as T) ?? null; },
-    async set(k: string, v: unknown) { store.set(k, v); },
-    async delete(k: string) { store.delete(k); },
-    async clear() { store.clear(); },
-  } as unknown as ICache;
-}
+const makeCache = () => new InMemoryCache();
 
-const noopLogger: ILogger = {
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  debug: () => {},
-  trace: () => {},
-  fatal: () => {},
-  child: () => noopLogger,
-} as unknown as ILogger;
+const noopLogger = new NoOpLogger();
 
-const stubTransport: IServiceTransport = {
-  connectionInfo: () => undefined,
+const stubTransport: IServiceTransport = mockServiceTransport({
   call: async () => ({ ok: true, statusCode: 200, payload: null }),
   stream: async () => { throw new Error('not used'); },
-} as unknown as IServiceTransport;
+});
 
 const jwtConfig: JwtConfig = { secret: 's381-test-secret-at-least-32-chars!' };
 const internalSecret = 's381-internal-secret-value';

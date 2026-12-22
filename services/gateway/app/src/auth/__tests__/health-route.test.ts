@@ -10,7 +10,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
-import type { ICache } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import type { AuthReadiness } from '@kb-labs/gateway-auth';
 import { createAuthMiddleware } from '../middleware.js';
 import { registerAuthHealthRoute, isLocalOperatorRequest } from '../health-route.js';
@@ -26,7 +26,7 @@ const READINESS: AuthReadiness = {
   issues: [{ code: 'no_active_admin', severity: 'error', message: 'no admin', hint: 'kb-create doctor --recover' }],
 };
 
-const fakeCache = { get: async () => null, set: async () => {}, delete: async () => {}, clear: async () => {} } as unknown as ICache;
+const fakeCache = new InMemoryCache();
 
 let app: FastifyInstance;
 let calls: number;

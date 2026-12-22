@@ -1,17 +1,8 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { ResourceBroker, InMemoryRateLimitBackend } from '@kb-labs/core-resource-broker';
-import type { ILogger } from '@kb-labs/core-platform';
+import { mockLogger } from '@kb-labs/shared-testing';
 import type { PressureConfig } from '@kb-labs/gateway-contracts';
 import { registerPressureLimits } from '../register-limits.js';
-
-function mockLogger(): ILogger {
-  return {
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-    debug: vi.fn(),
-  } as unknown as ILogger;
-}
 
 function makeBroker(): ResourceBroker {
   return new ResourceBroker(new InMemoryRateLimitBackend());

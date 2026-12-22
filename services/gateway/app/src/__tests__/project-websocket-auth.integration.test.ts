@@ -4,6 +4,7 @@ import fastifyCookie from '@fastify/cookie';
 import { WebSocket, WebSocketServer } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ICache, ILogger } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { createInMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
 import {
@@ -111,12 +112,7 @@ describe('secured project WebSocket authentication and Origin guard', () => {
       ttlSec: 900,
     }, JWT_CONFIG);
 
-    const cache: ICache = {
-      get: vi.fn(async () => null),
-      set: vi.fn(async () => undefined),
-      delete: vi.fn(async () => undefined),
-      clear: vi.fn(async () => undefined),
-    } as unknown as ICache;
+    const cache: ICache = new InMemoryCache();
     const logger: ILogger = new NoOpLogger();
 
     app = Fastify({ logger: false });

@@ -23,13 +23,17 @@ function createMockAdapter(): ILLM {
 
 // Mock logger
 function createMockLogger(): ILogger {
-  return {
+  const logger: ILogger = {
+    trace: vi.fn(),
     debug: vi.fn(),
     info: vi.fn(),
     warn: vi.fn(),
     error: vi.fn(),
-    child: vi.fn().mockReturnThis(),
-  } as unknown as ILogger;
+    fatal: vi.fn(),
+    flush: vi.fn(async () => {}),
+    child: vi.fn(() => logger),
+  };
+  return logger;
 }
 
 describe('LLMRouter', () => {

@@ -23,9 +23,9 @@ describe('defineSystemCommand', () => {
     success: ReturnType<typeof vi.fn>;
     warn: ReturnType<typeof vi.fn>;
   };
-  let mockLogger: {
-    info: ReturnType<typeof vi.fn>;
-    error: ReturnType<typeof vi.fn>;
+  let mockLogger: ILogger & {
+    info: ReturnType<typeof vi.fn<ILogger['info']>>;
+    error: ReturnType<typeof vi.fn<ILogger['error']>>;
   };
 
   beforeEach(() => {
@@ -39,8 +39,14 @@ describe('defineSystemCommand', () => {
     };
 
     mockLogger = {
-      info: vi.fn(),
-      error: vi.fn(),
+      trace: vi.fn<ILogger['trace']>(),
+      debug: vi.fn<ILogger['debug']>(),
+      info: vi.fn<ILogger['info']>(),
+      warn: vi.fn<ILogger['warn']>(),
+      error: vi.fn<ILogger['error']>(),
+      fatal: vi.fn<ILogger['fatal']>(),
+      flush: vi.fn<ILogger['flush']>(async () => {}),
+      child: vi.fn<ILogger['child']>(() => mockLogger),
     };
 
     // Pure PluginContextV3 (no EnhancedCliContext, no tracker, no output helpers)
@@ -755,7 +761,7 @@ describe('defineSystemCommand', () => {
     });
 
     it('should output error in JSON mode', async () => {
-      const logger = createContextLogger(mockLogger as unknown as ILogger, {
+      const logger = createContextLogger(mockLogger, {
         applicationId: 'kb',
         serviceId: 'kb',
         instanceId: 'test',

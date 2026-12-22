@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { ICache, ILogger } from '@kb-labs/core-platform';
+import type { ICache } from '@kb-labs/core-platform';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { ErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import type { IEntityRegistry, RegistrySnapshot } from '@kb-labs/plugin-contracts';
 import type { PlatformContainer } from '@kb-labs/core-runtime';
@@ -72,10 +73,23 @@ function makeCache(): ICache & { store: Map<string, unknown>; get: ReturnType<ty
   const del = vi.fn(async (key: string) => {
     store.delete(key);
   });
-  return { store, get, set, del } as unknown as ICache & {
-    store: Map<string, unknown>;
-    get: ReturnType<typeof vi.fn>;
-    set: ReturnType<typeof vi.fn>;
+  const clear = vi.fn(async () => {
+    store.clear();
+  });
+  return {
+    store,
+    get: get as ICache['get'] & ReturnType<typeof vi.fn>,
+    set: set as ICache['set'] & ReturnType<typeof vi.fn>,
+    delete: del,
+    clear,
+    zadd: vi.fn(async () => {}),
+    zrangebyscore: vi.fn(async () => []),
+    zrem: vi.fn(async () => {}),
+    setIfNotExists: vi.fn(async (key: string, value: unknown) => {
+      if (store.has(key)) { return false; }
+      store.set(key, value);
+      return true;
+    }),
   };
 }
 
@@ -107,7 +121,7 @@ const tool: McpTool = {
 
 const container = { logger: {} } as unknown as PlatformContainer;
 const resolvePlatform = () => container;
-const requestLogger = { error: vi.fn() } as unknown as ILogger;
+const requestLogger = new NoOpLogger();
 
 // ── toolsCacheKey ─────────────────────────────────────────────────────────
 

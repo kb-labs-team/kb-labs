@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { ILogger } from '@kb-labs/core-platform';
+import { mockLogger } from '@kb-labs/shared-testing';
 import type { ManifestV3 } from '@kb-labs/plugin-contracts';
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import { WebhookSecretStore } from '../webhook/secret-store.js';
@@ -40,13 +40,7 @@ function makeManifest(opts?: { onProvision?: string; multi?: boolean }): Manifes
   };
 }
 
-const noopLogger: ILogger = {
-  info: vi.fn(),
-  warn: vi.fn(),
-  error: vi.fn(),
-  debug: vi.fn(),
-  child: vi.fn(function () { return noopLogger; }),
-} as unknown as ILogger;
+const noopLogger = mockLogger();
 
 function makeManifestEntries(manifest: ManifestV3): WebhookManifestEntry[] {
   return [{ pluginId: PLUGIN_ID, manifest, pluginRoot: PLUGIN_ROOT }];

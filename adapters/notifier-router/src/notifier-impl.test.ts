@@ -33,7 +33,17 @@ function makeEventBus() {
 }
 
 function makeLogger(): ILogger {
-  return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn(() => makeLogger()) } as unknown as ILogger;
+  const logger: ILogger = {
+    trace: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    fatal: vi.fn(),
+    flush: vi.fn(async () => {}),
+    child: vi.fn(() => makeLogger()),
+  };
+  return logger;
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
