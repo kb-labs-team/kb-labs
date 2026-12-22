@@ -33,16 +33,24 @@ function parseArgs(argv) {
   return result;
 }
 
+function normalizeSha256Digest(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  if (/^sha256:[a-f0-9]{64}$/.test(trimmed)) return trimmed;
+  if (/^[a-f0-9]{64}$/.test(trimmed)) return `sha256:${trimmed}`;
+  return null;
+}
+
 export function verifyArtifactAPIRecords({ records, candidateId, runId,
                                            platformArtifactId, marketplaceArtifactId,
                                            platformDigest, marketplaceDigest }) {
   const expected = [
-    { name: `release-candidate-${candidateId}`, id: String(platformArtifactId), digest: platformDigest },
-    { name: `marketplace-candidate-${candidateId}`, id: String(marketplaceArtifactId), digest: marketplaceDigest },
+    { name: `release-candidate-${candidateId}`, id: String(platformArtifactId), digest: normalizeSha256Digest(platformDigest) },
+    { name: `marketplace-candidate-${candidateId}`, id: String(marketplaceArtifactId), digest: normalizeSha256Digest(marketplaceDigest) },
   ];
   const verified = {};
   for (const item of expected) {
-    if (!item.id || item.id === 'undefined' || !/^sha256:[a-f0-9]{64}$/i.test(item.digest ?? '')) {
+    if (!item.id || item.id === 'undefined' || !item.digest) {
       throw new Error(`upload metadata is incomplete for ${item.name}`);
     }
     const matches = records.filter(record => record?.name === item.name);
@@ -50,7 +58,7 @@ export function verifyArtifactAPIRecords({ records, candidateId, runId,
     const [record] = matches;
     if (String(record.id) !== item.id || record.expired !== false
         || String(record.workflow_run?.id ?? '') !== String(runId)
-        || String(record.digest ?? '').toLowerCase() !== item.digest.toLowerCase()) {
+        || String(record.digest ?? '').toLowerCase() !== item.digest) {
       throw new Error(`artifact API identity or digest differs from this run's upload for ${item.name}`);
     }
     verified[item.name] = {
