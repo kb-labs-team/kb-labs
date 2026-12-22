@@ -18,7 +18,9 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
-import type { ICache, ILogger, ILLM, IAnalytics } from '@kb-labs/core-platform';
+import type { ICache, ILLM, IAnalytics } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
 import { createAuthMiddleware } from '../auth/middleware.js';
 import { registerPlatformRoutes } from '../platform/routes.js';
@@ -62,23 +64,9 @@ vi.mock('@kb-labs/core-runtime', () => ({
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-function makeAuthCache(): ICache {
-  const store = new Map<string, unknown>();
-  return {
-    async get<T>(k: string) { return (store.get(k) as T) ?? null; },
-    async set(k: string, v: unknown) { store.set(k, v); },
-    async delete(k: string) { store.delete(k); },
-    async clear() { store.clear(); },
-  } as unknown as ICache;
-}
+const makeAuthCache = (): ICache => new InMemoryCache();
 
-const noopLogger: ILogger = {
-  info: vi.fn(),
-  warn: vi.fn(),
-  error: vi.fn(),
-  debug: vi.fn(),
-  child: vi.fn(() => noopLogger),
-} as unknown as ILogger;
+const noopLogger = new NoOpLogger();
 
 const stubJwtConfig: JwtConfig = { secret: 'test-secret' };
 const TEST_TOKEN = 'test-platform-token';

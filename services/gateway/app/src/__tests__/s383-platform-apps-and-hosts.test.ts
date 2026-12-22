@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { ICache, ILogger, IServiceTransport } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { mockServiceTransport } from '@kb-labs/shared-testing';
 import { PlatformAuditStore } from '@kb-labs/core-platform';
 import { createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import { GatewayConfigSchema, type HostRegistration } from '@kb-labs/gateway-contracts';
@@ -30,8 +32,9 @@ const { mockCacheStore, mockCacheAdapter, mockStorageAdapter, noopLogger, runtim
     debug: vi.fn(),
     trace: vi.fn(),
     fatal: vi.fn(),
+    flush: vi.fn(async () => {}),
     child: vi.fn(() => logger),
-  } as unknown as ILogger;
+  };
   return {
     mockCacheStore: store,
     mockCacheAdapter: {
@@ -72,21 +75,12 @@ vi.mock('@kb-labs/core-runtime', () => ({
 
 const jwtConfig: JwtConfig = { secret: 's383-test-jwt-secret-at-least-32-chars!' };
 
-const stubTransport: IServiceTransport = {
-  connectionInfo: () => undefined,
+const stubTransport: IServiceTransport = mockServiceTransport({
   call: async () => ({ ok: true, statusCode: 200, payload: null }),
   stream: async () => { throw new Error('not used'); },
-} as unknown as IServiceTransport;
+});
 
-function makeAuthCache(): ICache {
-  const store = new Map<string, unknown>();
-  return {
-    async get<T>(k: string) { return (store.get(k) as T) ?? null; },
-    async set(k: string, v: unknown) { store.set(k, v); },
-    async delete(k: string) { store.delete(k); },
-    async clear() { store.clear(); },
-  } as unknown as ICache;
-}
+const makeAuthCache = (): ICache => new InMemoryCache();
 
 interface TestHarness {
   app: FastifyInstance;

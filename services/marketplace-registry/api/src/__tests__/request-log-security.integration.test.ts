@@ -16,10 +16,10 @@ describe('S-252.2 — Registry request log credential redaction', () => {
   it('redacts share tokens in Registry logs and leaves the route query intact', async () => {
     const logged: unknown[] = [];
     const write = (...args: unknown[]) => { logged.push(args); };
-    const logger = {
+    const logger: ILogger = {
       trace: write, debug: write, info: write, warn: write, error: write, fatal: write,
-      flush: vi.fn().mockResolvedValue(undefined), child: vi.fn(),
-    } as unknown as ILogger;
+      flush: vi.fn(async () => undefined), child: vi.fn(() => logger),
+    };
     const fakeToken = 'share-token-registry-test-only';
     const resolveShareToken = vi.fn().mockResolvedValue({ packageKey: 'owner/plugin' });
     const resolveIdentity = vi.fn().mockResolvedValue({
@@ -74,10 +74,10 @@ describe('S-252.2 — Registry request log credential redaction', () => {
 
 describe('S-268.23 — Registry health access for Gateway probes', () => {
   it('accepts the Gateway service identity while refusing anonymous direct health requests', async () => {
-    const logger = {
+    const logger: ILogger = {
       trace: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), fatal: vi.fn(),
-      flush: vi.fn().mockResolvedValue(undefined), child: vi.fn(),
-    } as unknown as ILogger;
+      flush: vi.fn(async () => undefined), child: vi.fn(() => logger),
+    };
     const registry = {} as RegistryService;
     const app = await createRegistryServer({ logger, registry, internalSecret: 'registry-health-test-secret' });
     try {

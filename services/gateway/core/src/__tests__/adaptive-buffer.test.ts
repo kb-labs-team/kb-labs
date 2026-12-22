@@ -1,15 +1,15 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { AdaptiveBuffer, DEFAULT_BUFFER_POLICY, type BufferedCall } from '../buffer/adaptive.js';
 import type { ICache } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 
 function makeCache(): ICache {
-  const store = new Map<string, unknown>();
-  return {
-    get: vi.fn(async (key: string) => store.get(key) ?? null),
-    set: vi.fn(async (key: string, value: unknown) => { store.set(key, value); }),
-    delete: vi.fn(async (key: string) => { store.delete(key); }),
-    clear: vi.fn(async () => { store.clear(); }),
-  } as unknown as ICache;
+  const cache = new InMemoryCache();
+  vi.spyOn(cache, 'get');
+  vi.spyOn(cache, 'set');
+  vi.spyOn(cache, 'delete');
+  vi.spyOn(cache, 'clear');
+  return cache;
 }
 
 function makeCall(id: string): BufferedCall {

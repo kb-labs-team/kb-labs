@@ -52,9 +52,12 @@ describe('project-scoped Activity reference transport', () => {
     const generated = {
       connectionInfo: (id: string) => id === 'workflow' ? { baseUrl: 'http://127.0.0.1:1234' } : undefined,
     } as unknown as HttpServiceTransport;
-    const configured = {
+    const configured: IServiceTransport = {
+      connectionInfo: () => undefined,
       resolveProjectService: async () => ({ baseUrl: 'http://other-project' }),
-    } as unknown as IServiceTransport;
+      call: async () => ({ ok: true, statusCode: 200 }),
+      stream: async () => ({ ok: true, statusCode: 200, body: (async function* () {})() }),
+    };
     const transport = new RuntimeServiceTransport(generated, configured, 'project-a');
     expect(await transport.resolveProjectService('project-a', 'workflow')).toEqual({
       baseUrl: 'http://127.0.0.1:1234', socketPath: undefined,

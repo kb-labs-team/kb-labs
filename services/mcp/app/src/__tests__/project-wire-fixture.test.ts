@@ -211,7 +211,12 @@ describe('project MCP wire fixture producer', () => {
         payload: { ok: true, data: { enabled: cronState.get('journey-cron') } },
       };
     });
-    const serviceTransport = { call: serviceCall } as unknown as IServiceTransport;
+    const serviceTransport: IServiceTransport = {
+      connectionInfo: () => undefined,
+      resolveProjectService: async () => undefined,
+      call: serviceCall,
+      stream: async () => ({ ok: true, statusCode: 200, body: (async function* () {})() }),
+    };
     const workflowManifest: ServiceManifest = {
       schema: 'kb.service/1',
       id: 'workflow',

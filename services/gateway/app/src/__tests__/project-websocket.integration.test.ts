@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { WebSocket, WebSocketServer } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ICache, ILogger } from "@kb-labs/core-platform";
+import { InMemoryCache } from "@kb-labs/core-platform/inmemory";
 import { NoOpLogger } from "@kb-labs/core-platform/noop";
 import type { JwtConfig } from "@kb-labs/gateway-auth";
 import { attachGatewayWs } from "../ws/gateway-ws.js";
@@ -47,10 +48,7 @@ describe("project WebSocket Gateway relay", () => {
     });
     await new Promise<void>((resolve) => { backend!.listen(0, "127.0.0.1", resolve); });
     const backendPort = (backend.address() as { port: number }).port;
-    const cache: ICache = {
-      get: vi.fn(async () => null), set: vi.fn(async () => undefined),
-      delete: vi.fn(async () => undefined), clear: vi.fn(async () => undefined),
-    } as unknown as ICache;
+    const cache: ICache = new InMemoryCache();
     const logger = new NoOpLogger() as ILogger;
     app = Fastify({ logger: false });
     registerProjectWsRejectionCleanup(app);

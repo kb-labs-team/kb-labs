@@ -7,18 +7,12 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
-import type { ICache } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
 import { createAuthMiddleware, LOCAL_ADMIN_CONTEXT } from '../auth/middleware.js';
 
-function makeCache(): ICache {
-  const store = new Map<string, unknown>();
-  return {
-    async get<T>(k: string) { return (store.get(k) as T) ?? null; },
-    async set(k: string, v: unknown) { store.set(k, v); },
-    async delete(k: string) { store.delete(k); },
-    async clear() { store.clear(); },
-  } as unknown as ICache;
+function makeCache() {
+  return new InMemoryCache();
 }
 
 const jwtConfig: JwtConfig = { secret: 'test-secret' };

@@ -3,7 +3,10 @@ import { Writable } from 'node:stream';
 import { createHmac, randomBytes } from 'node:crypto';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { createErrorEnvelope, type ICache, type ILogger, type IServiceTransport } from '@kb-labs/core-platform';
+import { createErrorEnvelope } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { mockServiceTransport } from '@kb-labs/shared-testing';
 import type { ManifestV3, ProjectServiceDeclaration } from '@kb-labs/plugin-contracts';
 import { signAccessToken } from '@kb-labs/gateway-auth';
 import { AuthConfigSchema, GatewayConfigSchema, readForwardedIdentity, type GatewayConfig } from '@kb-labs/gateway-contracts';
@@ -12,14 +15,7 @@ import { createServer } from '../../server.js';
 import { HostRegistry } from '../../hosts/registry.js';
 import type { ProjectRouting } from '../../project-routing.js';
 
-function cache(): ICache {
-  return {
-    get: async () => null,
-    set: async () => undefined,
-    delete: async () => undefined,
-    clear: async () => undefined,
-  } as unknown as ICache;
-}
+const cache = () => new InMemoryCache();
 
 describe('Gateway global auth gate', () => {
   let app: FastifyInstance | undefined;
@@ -63,15 +59,12 @@ describe('Gateway global auth gate', () => {
     previousInternalSecret = process.env.GATEWAY_INTERNAL_SECRET;
     process.env.GATEWAY_INTERNAL_SECRET = 'gateway-internal-secret';
 
-    const logger = {
-      info: () => undefined, warn: () => undefined, error: () => undefined, debug: () => undefined,
-      fatal: () => undefined, trace: () => undefined, child: () => logger,
-    } as unknown as ILogger;
-    const serviceTransport = {
+    const logger = new NoOpLogger();
+    const serviceTransport = mockServiceTransport({
       connectionInfo: () => ({ baseUrl: `http://127.0.0.1:${upstreamPort}` }),
       call: async () => ({ ok: true, statusCode: 200, payload: null }),
       stream: async () => { throw new Error('unused'); },
-    } as unknown as IServiceTransport;
+    });
     app = await createServer(
       GatewayConfigSchema.parse({
         port: 0,
@@ -105,18 +98,14 @@ describe('Gateway global auth gate', () => {
 
   // case: S-142.2, S-142.3
   it('returns the registered host descriptors and preserves canonical failures', async () => {
-    const values = new Map<string, unknown>();
-    const hostCache = {
-      get: async (key: string) => values.get(key) ?? null,
-      set: async (key: string, value: unknown) => { values.set(key, value); },
-      delete: async (key: string) => { values.delete(key); },
-      clear: async () => { values.clear(); },
-    } as unknown as ICache;
+    const hostCache = new InMemoryCache();
     const registry = new HostRegistry(hostCache);
     const { descriptor } = await registry.register({ name: 'test-machine', namespaceId: 'tenant-1', capabilities: ['filesystem'], workspacePaths: [] });
     const config: GatewayConfig = { port: 0, upstreams: {}, staticTokens: {}, auth: AuthConfigSchema.parse({ enabled: true }) };
-    const logger = { info: () => undefined, warn: () => undefined, error: () => undefined, debug: () => undefined, fatal: () => undefined, trace: () => undefined, child: () => logger } as unknown as ILogger;
-    const transport = { connectionInfo: () => ({ baseUrl: 'http://127.0.0.1:1' }) } as unknown as IServiceTransport;
+    const logger = new NoOpLogger();
+    const transport = mockServiceTransport({
+      connectionInfo: () => ({ baseUrl: 'http://127.0.0.1:1' }),
+    });
     const jwt = { secret: randomBytes(32).toString('hex') };
     app = await createServer(config, hostCache, logger, jwt, registry, transport);
     const { token } = await signAccessToken({ hostId: 'member-1', namespaceId: 'tenant-1', tier: 'pro', type: 'machine_access', permissions: [] }, jwt);
@@ -191,15 +180,12 @@ describe('Gateway global auth gate', () => {
       staticTokens: {},
       auth: AuthConfigSchema.parse({ enabled: true }),
     };
-    const logger = {
-      info: () => undefined, warn: () => undefined, error: () => undefined, debug: () => undefined,
-      fatal: () => undefined, trace: () => undefined, child: () => logger,
-    } as unknown as ILogger;
-    const serviceTransport = {
+    const logger = new NoOpLogger();
+    const serviceTransport = mockServiceTransport({
       connectionInfo: () => ({ baseUrl: `http://127.0.0.1:${upstreamPort}` }),
       call: async () => ({ ok: true, statusCode: 200, payload: null }),
       stream: async () => { throw new Error('unused'); },
-    } as unknown as IServiceTransport;
+    });
     app = await createServer(
       config,
       cache(),
@@ -590,15 +576,12 @@ describe('Gateway global auth gate', () => {
     const upstreamPort = (upstream.address() as { port: number }).port;
     previousInternalSecret = process.env.GATEWAY_INTERNAL_SECRET;
     process.env.GATEWAY_INTERNAL_SECRET = 'gateway-internal-secret';
-    const logger = {
-      info: () => undefined, warn: () => undefined, error: () => undefined, debug: () => undefined,
-      fatal: () => undefined, trace: () => undefined, child: () => logger,
-    } as unknown as ILogger;
-    const serviceTransport = {
+    const logger = new NoOpLogger();
+    const serviceTransport = mockServiceTransport({
       connectionInfo: () => ({ baseUrl: `http://127.0.0.1:${upstreamPort}` }),
       call: async () => ({ ok: true, statusCode: 200, payload: null }),
       stream: async () => { throw new Error('unused'); },
-    } as unknown as IServiceTransport;
+    });
     const projectRouting: ProjectRouting = {
       status: () => ({ limit: 1, active: 0, runtimes: [] }),
       acquire: async () => ({ host: '127.0.0.1', port: upstreamPort, headers: {}, release: () => undefined }),

@@ -31,7 +31,8 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import { createInMemoryDocumentDatabase, createInMemoryKVStore } from '@kb-labs/sdk/testing';
-import type { ICache, ILogger } from '@kb-labs/core-platform';
+import type { ILogger } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
 import {
   UsersStore,
@@ -63,12 +64,7 @@ import bcryptjs from 'bcryptjs';
 
 // Minimal no-op ICache stub used to satisfy machine auth service constructor.
 // Machine auth endpoints are not exercised in this test suite.
-const fakeCache: ICache = {
-  get: async () => null,
-  set: async () => {},
-  delete: async () => {},
-  clear: async () => {},
-} as unknown as ICache;
+const fakeCache = new InMemoryCache();
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
