@@ -21,6 +21,7 @@ import (
 	sharedtoolchain "github.com/kb-labs/clikit/toolchain"
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
+	"github.com/kb-labs/create/v2/host"
 	"github.com/kb-labs/create/v2/preflight"
 	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/scenario"
@@ -188,6 +189,15 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		terminal := wizard.IO{In: inputReader, Out: out, PendingSecrets: pendingSecrets, SkipRequirements: skipRequirements,
 			PlatformChannel: channel, ServiceProfile: input.Direct.ServiceProfile, Components: componentSelection, Answers: answers}
 		if interactiveReview {
+			terminal.GatewayURL = input.Direct.GatewayURL
+			terminal.CheckGatewayPort = func(gatewayURL string) error {
+				return checkInteractiveGatewayPort(root, gatewayURL)
+			}
+			var secretFailure *diag.Diag
+			effectiveSecretEnv, secretFailure = resolveInteractiveSecretEnv(effectiveSecretEnv, pendingSecrets, terminal)
+			if secretFailure != nil {
+				return applyCommandResult{}, secretFailure
+			}
 			terminal.Resume = input.Resume
 			terminal.SaveState = func(def scenario.Scenario, state scenario.State) error {
 				if saveErr := scenario.SaveState(root, def, state); saveErr != nil {
@@ -204,9 +214,18 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 			if errors.As(err, &validation) {
 				return applyCommandResult{}, validation.Diagnostic()
 			}
+			var diagnostic *diag.Diag
+			if errors.As(err, &diagnostic) {
+				return applyCommandResult{}, diagnostic
+			}
 			return applyCommandResult{}, contracts.NewDiag("KB_INSTALL_SCENARIO_INVALID", "The install answers could not be compiled.", "Correct the answers and rerun `kb-create install`.", err)
 		}
-		request, err = mergeDirectRequest(request, input.Direct)
+		effectiveDirect := input.Direct
+		if interactiveReview {
+			effectiveDirect.GatewayURL = ""
+			effectiveDirect.Components = nil
+		}
+		request, err = mergeDirectRequest(request, effectiveDirect)
 		if err != nil {
 			var validation *contracts.RequestValidationError
 			if errors.As(err, &validation) {
@@ -654,6 +673,96 @@ func confirmInstallReview(in io.Reader, out io.Writer, prompt string) (bool, *di
 		}
 	}
 	return false, nil
+}
+
+func checkInteractiveGatewayPort(installRoot, gatewayURL string) error {
+	if err := wizard.CheckTCPPortAvailable(gatewayURL); err != nil {
+		if rootState, rootErr := host.StateForRoot(installRoot); rootErr == nil {
+			if active, ok := host.ActiveHost(rootState); ok && active.PID > 0 {
+				if identity, idErr := versionroot.InstallationIDForPath(installRoot); idErr == nil && active.InstallationID == identity {
+					if recorded, ok := activeRecordedGatewayURL(installRoot); ok && recorded == gatewayURL {
+						return nil
+					}
+				}
+			}
+		}
+		return err
+	}
+	return nil
+}
+
+func activeRecordedGatewayURL(installRoot string) (string, bool) {
+	activeRoot, err := activePlatformRoot(installRoot)
+	if err != nil {
+		return "", false
+	}
+	active, err := receipt.Read(activeRoot)
+	if err != nil {
+		return "", false
+	}
+	url := recordedGatewayURL(active)
+	return url, url != ""
+}
+
+func isBootstrapLifecycleSecretID(name string) bool {
+	switch name {
+	case "gateway.bootstrap.generated", "gateway.bootstrap.disclosed", "gateway.bootstrap.completed":
+		return true
+	default:
+		return false
+	}
+}
+
+func resolveInteractiveSecretEnv(mappings string, pending map[string]secrets.PendingSecret, terminal wizard.IO) (string, *diag.Diag) {
+	pairs := splitSecretMappings(mappings)
+	if len(pairs) == 0 {
+		return mappings, nil
+	}
+	remaining := make([]string, 0, len(pairs))
+	reader := bufio.NewReader(terminal.In)
+	for _, pair := range pairs {
+		name, envVar := pair[0], pair[1]
+		if envVar == "" {
+			return mappings, contracts.NewDiag(contracts.CodeSecretInputInvalid,
+				"secret mapping must use requirement=ENV_VAR",
+				"Use --secret-env requirement=ENV_VAR and set the environment variable.", nil)
+		}
+		if isBootstrapLifecycleSecretID(name) {
+			failure := contracts.NewDiag(contracts.CodeSecretInputInvalid,
+				fmt.Sprintf("secret requirement %q is managed by the installer", name),
+				"Remove the lifecycle secret mapping and rerun `kb-create install`.", nil)
+			failure.Meta = map[string]any{"requirement": name}
+			return mappings, failure
+		}
+		value, exists := os.LookupEnv(envVar)
+		if exists && value != "" {
+			remaining = append(remaining, name+"="+envVar)
+			continue
+		}
+		if _, err := fmt.Fprintf(terminal.Out,
+			"Error [%s]: secret requirement %q references an unset or empty environment variable. Enter a value below or press Ctrl-C to set it.\n",
+			contracts.CodeSecretInputInvalid, name); err != nil {
+			return mappings, progressWriteFailure(err, "install")
+		}
+		entered, err := wizard.PromptRequiredSecret(reader, terminal, name)
+		if err != nil {
+			var diagnostic *diag.Diag
+			if errors.As(err, &diagnostic) {
+				return mappings, diagnostic
+			}
+			failure := contracts.NewDiag(contracts.CodeSecretInputInvalid,
+				fmt.Sprintf("secret requirement %q could not be read", name),
+				"Set the referenced environment variable or provide a valid value interactively.", err)
+			failure.Meta = map[string]any{"requirement": name}
+			return mappings, failure
+		}
+		origin := secrets.BootstrapPasswordOrigin("")
+		if name == secrets.BootstrapPassword {
+			origin = secrets.BootstrapOriginSupplied
+		}
+		pending[name] = secrets.PendingSecret{Value: entered, Origin: origin}
+	}
+	return strings.Join(remaining, ","), nil
 }
 
 func cleanupUnconfirmedInstallState(root, scenarioID string, hadRoot, hadOwnership bool, hadSavedStates map[string]bool) {
