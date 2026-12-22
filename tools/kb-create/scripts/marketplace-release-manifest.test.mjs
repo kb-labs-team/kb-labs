@@ -370,7 +370,7 @@ test('projects exact platform artifacts for dependencies and required peers, ski
     ]);
     for (const dep of result.adapters[0].runtimeDependencies) {
       assert.match(dep.sha256, /^[a-f0-9]{64}$/);
-      assert.match(dep.integrity, /^sha256-/);
+      assert.match(dep.integrity, /^sha512-/);
     }
   } finally {
     rmSync(f.root, { recursive: true, force: true });
@@ -491,6 +491,44 @@ test('rejects different bytes for the same package version across candidate sets
       configuredAdapters: ['@kb-labs/adapters-fs'],
       marketplaceSources: [source],
     }), /conflicting exact artifacts for @kb-labs\/core-config/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('emits sha512 for platform runtime deps and sha256 for marketplace deps without false cross-set collision', () => {
+  const f = fixture({
+    dependencies: {
+      '@kb-labs/core-config': '^2.0.0',
+      '@kb-labs/shared-contracts': '^4.2.0',
+    },
+    additionalPackages: [
+      { name: '@kb-labs/core-config', version: '2.0.0' },
+      { name: '@kb-labs/shared-contracts', version: '4.2.0' },
+    ],
+    platformPackages: [
+      { name: '@kb-labs/core-config', version: '2.0.0' },
+    ],
+  });
+  try {
+    const result = readMarketplaceReleaseManifest({
+      path: f.manifestPath,
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      expectedCandidate: candidate,
+      expectedMarketplacePackages: config.marketplacePackages,
+      configuredAdapters: ['@kb-labs/adapters-fs'],
+      marketplaceSources: [source],
+    });
+    const byPackage = new Map(result.adapters[0].runtimeDependencies.map(dep => [dep.package, dep]));
+    const platformDep = byPackage.get('@kb-labs/core-config');
+    const marketplaceDep = byPackage.get('@kb-labs/shared-contracts');
+    assert.equal(platformDep.owner, 'platform');
+    assert.equal(marketplaceDep.owner, 'marketplace');
+    const platformBytes = readFileSync(join(f.platformArtifactsDir, 'core-config-2.0.0.tgz'));
+    const marketplaceBytes = readFileSync(join(f.artifactsDir, 'shared-contracts-4.2.0.tgz'));
+    assert.equal(platformDep.integrity, `sha512-${createHash('sha512').update(platformBytes).digest('base64')}`);
+    assert.equal(marketplaceDep.integrity, `sha256-${createHash('sha256').update(marketplaceBytes).digest('base64')}`);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
