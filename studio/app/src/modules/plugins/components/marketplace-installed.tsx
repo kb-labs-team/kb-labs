@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  usePlatformAdapters, useProjectPlugins, useSetProjectPluginEnabled,
+  usePlatformAdapters, usePlatformPlugins, useProjectPlugins, useSetProjectPluginEnabled,
+  type MarketplaceInstalledPackage,
 } from '@kb-labs/studio-data-client';
 import { UIMessage } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '@/providers/data-sources-provider';
@@ -24,8 +25,9 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
   const auth = useAuth();
   const queryClient = useQueryClient();
   const canWrite = auth.status === 'authenticated' && auth.permissions.has('plugins:write');
-  const { projectPlugins, plugins } = useDataSources();
-  const inventory = useProjectPlugins(projectPlugins, projectId);
+  const { projectPlugins, marketplaceInventory, plugins } = useDataSources();
+  const projectInventory = useProjectPlugins(projectPlugins, projectId);
+  const platformInventory = usePlatformPlugins(marketplaceInventory);
   const metadata = useQuery({
     queryKey: ['marketplace', 'gateway', 'catalog'],
     queryFn: () => plugins.getPlugins(),
@@ -37,8 +39,21 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
   const [pendingIds, setPendingIds] = useState(new Set<string>());
   const [removing, setRemoving] = useState<{ id: string; name: string } | null>(null);
   const catalog = new Map(gatewayCatalogItems(metadata.data?.manifests ?? []).map(item => [item.identity, item]));
-  const entries = (inventory.data ?? []).filter(item => getInventoryKind(item.primaryKind, 'plugin') === 'plugin'
-    && matches(query, item.id, catalog.get(item.id)?.name ?? packageDisplayName(item.id, 'plugin')));
+  const merged = new Map<string, MarketplaceInstalledPackage>();
+  for (const item of platformInventory.data ?? []) {
+    merged.set(item.id, item);
+  }
+  for (const item of projectInventory.data ?? []) {
+    merged.set(item.id, item);
+  }
+  const allEntries = Array.from(merged.values()).filter(item => getInventoryKind(item.primaryKind, 'plugin') === 'plugin');
+  const entries = allEntries.filter(item => matches(query, item.id, catalog.get(item.id)?.name ?? packageDisplayName(item.id, 'plugin')));
+  const isLoading = (Boolean(projectId) && projectInventory.isLoading) || platformInventory.isLoading;
+  const isError = (Boolean(projectId) && projectInventory.isError) || platformInventory.isError;
+  const retry = () => {
+    if (projectId && projectInventory.isError) { void projectInventory.refetch(); }
+    if (platformInventory.isError) { void platformInventory.refetch(); }
+  };
 
   async function toggle(id: string, enabled: boolean) {
     if (pendingRef.current.has(id)) return;
@@ -47,7 +62,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
     try {
       await runMarketplaceOperation(`enable:${projectId}:${id}:${enabled}`,
         () => enable.mutateAsync({ packageId: id, enabled }), () => {
-          void inventory.refetch();
+          void projectInventory.refetch();
           void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
         });
       UIMessage.success(`${enabled ? 'Enabled' : 'Disabled'} ${id}`);
@@ -63,10 +78,10 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
   return (
     <section className={styles.section}>
       <h2>Plugins</h2>
-      {!projectId ? <p>Select a project to view installed plugins.</p>
-        : inventory.isLoading ? <p role="status">Loading plugins…</p>
-        : inventory.isError ? <EmptyState kind="unavailable" title="Plugins unavailable" description="Installed plugins could not be loaded."
-            action={{ label: 'Retry', onClick: () => { void inventory.refetch(); } }} />
+      {allEntries.length === 0 && isLoading ? <p role="status">Loading plugins…</p>
+        : allEntries.length === 0 && isError ? <EmptyState kind="unavailable" title="Plugins unavailable" description="Installed plugins could not be loaded."
+            action={{ label: 'Retry', onClick: retry }} />
+        : !projectId && allEntries.length === 0 ? <p>Select a project to view installed plugins.</p>
         : entries.length === 0 ? <p>{query ? 'No plugins match your search.' : 'No plugins installed'}</p>
         : <div className={styles.rows}>{entries.map(item => {
             const name = catalog.get(item.id)?.name ?? packageDisplayName(item.id, 'plugin');

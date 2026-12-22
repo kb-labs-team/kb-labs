@@ -18,13 +18,22 @@ describe('Marketplace', () => {
     })));
   });
 
-  function renderMarketplace(path = '/marketplace', installed: ProjectPluginEntry[] = []) {
+  function renderMarketplace(
+    path = '/marketplace',
+    installed: ProjectPluginEntry[] = [],
+    options?: { platformPlugins?: ProjectPluginEntry[] },
+  ) {
     const sources = {
       projectPlugins: { listPlugins: vi.fn().mockResolvedValue(installed) },
-      marketplaceInventory: { listPlatformAdapters: vi.fn().mockResolvedValue([{
-        id: '@kb-labs/adapters-fs', version: '1.0.0', source: 'registry',
-        primaryKind: 'adapter', provides: ['adapter'], enabled: true, scope: 'platform',
-      }]) },
+      marketplaceInventory: {
+        listPlatformAdapters: vi.fn().mockResolvedValue([{
+          id: '@kb-labs/adapters-fs', version: '1.0.0', source: 'registry',
+          primaryKind: 'adapter', provides: ['adapter'], enabled: true, scope: 'platform',
+        }]),
+        ...(options?.platformPlugins !== undefined
+          ? { listPlatformPlugins: vi.fn().mockResolvedValue(options.platformPlugins) }
+          : {}),
+      },
       plugins: { getPlugins: vi.fn().mockResolvedValue({ manifests: [] }) },
       marketplaceRegistry: {
         listPackages: vi.fn().mockRejectedValue(new Error('Unavailable')),
@@ -114,6 +123,57 @@ describe('Marketplace', () => {
     expect(screen.getAllByText('Platform').length).toBeGreaterThan(0);
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
+  });
+
+  // case: S-182.16
+  it('shows platform-scoped plugins when the project plugin list is empty', async () => {
+    renderMarketplace('/marketplace?kind=plugin', [], {
+      platformPlugins: [{
+        id: '@kb-labs/commit', version: '1.2.3', source: 'registry',
+        primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'platform',
+      }],
+    });
+    const row = (await screen.findByTitle('@kb-labs/commit')).closest('article')!;
+    expect(within(row).getByText('Platform')).toBeDefined();
+    expect(within(row).queryByRole('switch')).toBeNull();
+    expect(within(row).queryByRole('button', { name: 'More actions for Commit' })).toBeNull();
+    expect(screen.queryByText('No plugins installed')).toBeNull();
+  });
+
+  // case: S-182.16
+  it('prefers the project entry when a plugin ID exists in both inventories', async () => {
+    renderMarketplace('/marketplace?kind=plugin', [{
+      id: '@kb-labs/commit', version: '2.0.0', source: 'marketplace',
+      primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'project',
+    }], {
+      platformPlugins: [{
+        id: '@kb-labs/commit', version: '1.2.3', source: 'registry',
+        primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'platform',
+      }],
+    });
+    const links = await screen.findAllByTitle('@kb-labs/commit');
+    expect(links).toHaveLength(1);
+    const row = links[0]!.closest('article')!;
+    expect(within(row).getByText('Project')).toBeDefined();
+    expect(within(row).queryByText('Platform')).toBeNull();
+    expect(within(row).getByRole('switch')).toBeDefined();
+    expect(within(row).getByRole('button', { name: 'More actions for Commit' })).toBeDefined();
+  });
+
+  // case: S-182.16
+  it('shows platform-scoped plugins even when no project is selected', async () => {
+    localStorage.removeItem('kb-studio-active-project');
+    renderMarketplace('/marketplace?kind=plugin', [], {
+      platformPlugins: [{
+        id: '@kb-labs/agents', version: '1.0.0', source: 'registry',
+        primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'platform',
+      }],
+    });
+    const row = (await screen.findByTitle('@kb-labs/agents')).closest('article')!;
+    expect(within(row).getByText('Platform')).toBeDefined();
+    expect(within(row).queryByRole('switch')).toBeNull();
+    expect(within(row).queryByRole('button', { name: 'More actions for Agents' })).toBeNull();
+    expect(screen.queryByText('Select a project to view installed plugins.')).toBeNull();
   });
 
   // case: S-182.11
