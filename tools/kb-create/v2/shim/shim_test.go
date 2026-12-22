@@ -627,3 +627,50 @@ func TestEnsureUpdatesMarkedTarget(t *testing.T) {
 		t.Fatalf("update managed target: %v", err)
 	}
 }
+
+// case: S-392.3
+func TestShimHandlesSpacesAndUnicodePaths(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "my проект")
+	launcherDir := filepath.Join(base, "local bin")
+	platformRoot := filepath.Join(base, "kb platform")
+	if err := os.MkdirAll(launcherDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	layout, err := versionroot.New(platformRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, err := layout.StageInitial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliEntry := filepath.Join(stage, "node_modules", "@kb-labs", "cli-bin", "dist", "bin.js")
+	if err := os.MkdirAll(filepath.Dir(cliEntry), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cliEntry, []byte("process.stdout.write(process.argv.slice(2).join('|'))\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := versionroot.InstallationIDForPath(stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := receipt.Write(stage, contracts.InstallReceipt{
+		Schema: contracts.ReceiptSchema, ID: "receipt", InstallationID: id,
+		Plan: contracts.ResolvedInstallPlan{ServiceGraph: contracts.ServiceGraph{PlatformVersion: "1.0.0"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := layout.ActivateInitial(stage, "1.0.0", "fixture-plan"); err != nil {
+		t.Fatal(err)
+	}
+	active := layout.PlatformRoot()
+	launcher := filepath.Join(launcherDir, "kb-create")
+	if _, err := Ensure(launcher, active); err != nil {
+		t.Fatalf("Ensure unicode/spaces: %v", err)
+	}
+	output, err := exec.Command(Path(launcher), "arg one", "тест").Output()
+	if err != nil || string(output) != "arg one|тест" {
+		t.Fatalf("shim output = %q, err = %v", output, err)
+	}
+}

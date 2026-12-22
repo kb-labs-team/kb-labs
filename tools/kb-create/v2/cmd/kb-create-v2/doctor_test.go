@@ -4,14 +4,20 @@ package v2cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/kb-labs/clikit/operationlock"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/doctor"
+	"github.com/kb-labs/create/v2/gateway"
+	"github.com/kb-labs/create/v2/host"
 	"github.com/kb-labs/create/v2/installed"
+	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/shim"
 	"github.com/kb-labs/create/v2/versionroot"
 )
@@ -246,5 +252,370 @@ func TestProjectionFindingsOnlySuggestDoctorFixWhenRepairable(t *testing.T) {
 	}
 	if findings[1].SafeFix || strings.Contains(findings[1].Hint, "kb-create doctor --fix") {
 		t.Fatalf("non-repairable projection finding must have SafeFix=false and omit doctor --fix hint: %#v", findings[1])
+	}
+}
+
+func deadHelperPID(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command("sh", "-c", "exit 0")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd.Process.Pid
+}
+
+// case: S-392.5
+func TestDoctorStaleHostPIDAndOperationLockSelfHeal(t *testing.T) {
+	inst := newInstallation(t)
+	state, err := host.StateForRoot(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(state.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dead := deadHelperPID(t)
+	pidPayload, err := json.Marshal(map[string]any{
+		"pid":             dead,
+		"installationId":  "stale-inst",
+		"processIdentity": "dead-token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state.HostPID(), pidPayload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state.OperationLock(), []byte(fmt.Sprintf("%d update\n", dead)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lockBefore, err := os.Stat(state.OperationLock())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, code, raw := inst.run("doctor", "--json")
+	if code != 0 {
+		t.Fatalf("read-only doctor failed: %d %s", code, raw)
+	}
+	if _, err := os.Stat(state.HostPID()); err != nil {
+		t.Fatalf("read-only doctor deleted stale host.pid before --fix: %v", err)
+	}
+	foundPIDCheck := false
+	if section, ok := result["installation"].(map[string]any); ok {
+		if checks, ok := section["checks"].([]any); ok {
+			for _, item := range checks {
+				chk, ok := item.(map[string]any)
+				if ok && chk["id"] == "host-pid" && chk["ok"] == false && chk["code"] == contracts.CodeHostProcessIdentityStale {
+					foundPIDCheck = true
+				}
+			}
+		}
+	}
+	if !foundPIDCheck {
+		t.Fatalf("doctor --json omitted stale host-pid check: %s", raw)
+	}
+	foundLockCheck := false
+	if section, ok := result["installation"].(map[string]any); ok {
+		if checks, ok := section["checks"].([]any); ok {
+			for _, item := range checks {
+				chk, ok := item.(map[string]any)
+				if ok && chk["id"] == "operation-lock" && chk["code"] == contracts.CodeOperationInProgress && chk["ok"] == true {
+					if hint, _ := chk["hint"].(string); strings.TrimSpace(hint) != "" {
+						foundLockCheck = true
+					}
+				}
+			}
+		}
+	}
+	if !foundLockCheck {
+		t.Fatalf("doctor --json omitted stale operation.lock check: %s", raw)
+	}
+
+	_, code, fixRaw := inst.run("doctor", "--fix", "--yes", "--json")
+	if code != 0 {
+		t.Fatalf("doctor --fix failed: %d %s", code, fixRaw)
+	}
+	if _, err := os.Stat(state.HostPID()); !os.IsNotExist(err) {
+		t.Fatalf("doctor --fix did not remove stale host.pid: %v", err)
+	}
+	lockAfter, err := os.Stat(state.OperationLock())
+	if err != nil || !os.SameFile(lockBefore, lockAfter) || lockAfter.Size() != 0 {
+		t.Fatalf("doctor --fix did not safely clear operation.lock metadata keeping inode: info=%v err=%v", lockAfter, err)
+	}
+}
+
+// case: S-392.5
+func TestDoctorPreservesLiveReusedPIDAndActiveLock(t *testing.T) {
+	t.Run("live reused PID", func(t *testing.T) {
+		inst := newInstallation(t)
+		state, err := host.StateForRoot(inst.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(state.Dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		helper := exec.Command("sleep", "60")
+		if err := helper.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if helper.Process != nil {
+				_ = helper.Process.Kill()
+				_, _ = helper.Process.Wait()
+			}
+		})
+		pidPayload, err := json.Marshal(map[string]any{
+			"pid":             helper.Process.Pid,
+			"installationId":  "other-inst",
+			"processIdentity": "unrelated-token",
+			"healthUrl":       "http://127.0.0.1:4000/health",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(state.HostPID(), pidPayload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, code, raw := inst.run("doctor", "--json")
+		if code != 0 || !strings.Contains(raw, contracts.CodeHostProcessIdentityStale) {
+			t.Fatalf("doctor reused PID: code=%d raw=%s", code, raw)
+		}
+		_, _, _ = inst.run("doctor", "--fix", "--yes", "--json")
+		if _, err := os.Stat(state.HostPID()); err != nil {
+			t.Fatalf("doctor --fix removed live reused host.pid: %v", err)
+		}
+		if !host.ProcessAlive(helper.Process.Pid) {
+			t.Fatalf("doctor --fix killed unrelated live PID %d", helper.Process.Pid)
+		}
+	})
+
+	t.Run("active operation lock", func(t *testing.T) {
+		inst := newInstallation(t)
+		state, err := host.StateForRoot(inst.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lease, err := operationlock.Acquire(state.OperationLock(), "update")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lease.Release()
+		dead := deadHelperPID(t)
+		pidPayload, _ := json.Marshal(map[string]any{"pid": dead, "installationId": "stale-inst"})
+		if err := os.WriteFile(state.HostPID(), pidPayload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		_, code, raw := inst.run("doctor", "--json")
+		if code != 0 || !strings.Contains(raw, contracts.CodeOperationInProgress) {
+			t.Fatalf("doctor active lock: code=%d raw=%s", code, raw)
+		}
+		_, fixCode, fixRaw := inst.run("doctor", "--fix", "--yes", "--json")
+		if fixCode == 0 || !strings.Contains(fixRaw, contracts.CodeOperationInProgress) {
+			t.Fatalf("doctor --fix should refuse while lock is held: code=%d raw=%s", fixCode, fixRaw)
+		}
+		if _, err := os.Stat(state.HostPID()); err != nil {
+			t.Fatalf("doctor --fix removed host.pid while lock was held: %v", err)
+		}
+	})
+}
+
+// case: S-392.5
+func TestDoctorCorruptGatewayRootsQuarantineAndRepair(t *testing.T) {
+	inst := newInstallation(t)
+	activeRoot := platformRootForTest(t, inst.root)
+	active, err := receipt.Read(activeRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active.Plan.Request.GatewayURL = fmt.Sprintf("http://127.0.0.1:%d", inst.port)
+	if err := receipt.Write(activeRoot, active); err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	registryPath := gateway.RegistryPath(home)
+	if err := os.MkdirAll(filepath.Dir(registryPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const corrupt = `{"schema":2,"roots":[`
+	if err := os.WriteFile(registryPath, []byte(corrupt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, code, raw := inst.run("doctor", "--json")
+	if code == 0 || !strings.Contains(raw, contracts.CodeGatewayIndexUnavailable) {
+		t.Fatalf("doctor corrupt gateway-roots: code=%d raw=%s", code, raw)
+	}
+	if afterReadOnly, err := os.ReadFile(registryPath); err != nil || string(afterReadOnly) != corrupt {
+		t.Fatalf("read-only doctor modified corrupt gateway-roots: %q, %v", afterReadOnly, err)
+	}
+	var errEnvelope struct {
+		Error struct {
+			Code string `json:"code"`
+			Hint string `json:"hint"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(raw), &errEnvelope); err != nil || errEnvelope.Error.Hint == "" {
+		t.Fatalf("corrupt gateway-roots missing non-empty hint: %s (err=%v)", raw, err)
+	}
+
+	_, fixCode, fixRaw := inst.run("doctor", "--fix", "--yes", "--json")
+	if fixCode != 0 {
+		t.Fatalf("doctor --fix corrupt gateway-roots failed: code=%d raw=%s", fixCode, fixRaw)
+	}
+	quarantined, err := filepath.Glob(registryPath + ".corrupt-*")
+	if err != nil || len(quarantined) != 1 {
+		t.Fatalf("expected one quarantined corrupt registry backup, got %v (err=%v)", quarantined, err)
+	}
+	if backup, err := os.ReadFile(quarantined[0]); err != nil || string(backup) != corrupt {
+		t.Fatalf("quarantined backup contents = %q, err=%v", backup, err)
+	}
+	roots, err := (gateway.Registry{Path: registryPath}).Read()
+	active, receiptErr := receipt.Read(platformRootForTest(t, inst.root))
+	if err != nil || receiptErr != nil || len(roots) != 1 || roots[0].InstallationID != active.InstallationID {
+		t.Fatalf("rebuilt gateway-roots = %#v, err=%v, receiptErr=%v", roots, err, receiptErr)
+	}
+}
+
+// case: S-392.2
+func TestDoctorFixNeverClobbersForeignShimBinaryOrSymlink(t *testing.T) {
+	t.Run("foreign regular binary", func(t *testing.T) {
+		inst := newInstallation(t)
+		link := shim.Path(inst.launcher)
+		const content = "#!/bin/sh\necho user-kb\n"
+		if err := os.WriteFile(link, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		res, code, raw := inst.run("doctor", "--json")
+		if code != 0 {
+			t.Fatalf("doctor failed: %d %s", code, raw)
+		}
+		if !hasNonEmptyFindingHint(res, "KB_INSTALL_SHIM_DANGLING") {
+			t.Fatalf("missing non-empty KB_INSTALL_SHIM_DANGLING hint: %s", raw)
+		}
+		_, fixCode, fixRaw := inst.run("doctor", "--fix", "--yes", "--json")
+		if fixCode == 0 {
+			t.Fatalf("doctor --fix should refuse to overwrite foreign binary: %s", fixRaw)
+		}
+		data, err := os.ReadFile(link)
+		if err != nil || string(data) != content {
+			t.Fatalf("foreign kb binary was modified: %q, %v", data, err)
+		}
+	})
+
+	t.Run("foreign symlink", func(t *testing.T) {
+		inst := newInstallation(t)
+		link := shim.Path(inst.launcher)
+		foreignTarget := filepath.Join(t.TempDir(), "user-owned-kb")
+		if err := os.Symlink(foreignTarget, link); err != nil {
+			t.Fatal(err)
+		}
+		_, fixCode, fixRaw := inst.run("doctor", "--fix", "--yes", "--json")
+		if fixCode == 0 {
+			t.Fatalf("doctor --fix should refuse to overwrite foreign symlink: %s", fixRaw)
+		}
+		got, err := os.Readlink(link)
+		if err != nil || got != foreignTarget {
+			t.Fatalf("foreign kb symlink was modified: %q, %v", got, err)
+		}
+	})
+}
+
+func hasNonEmptyFindingHint(result map[string]any, code string) bool {
+	findings, ok := result["findings"].([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range findings {
+		if finding, ok := item.(map[string]any); ok && finding["code"] == code {
+			hint, _ := finding["hint"].(string)
+			if strings.TrimSpace(hint) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// case: S-392.3
+func TestDoctorReadOnlyXDGDataHomeReturnsTypedDiagnostic(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root ignores chmod 0555")
+	}
+	inst := newInstallation(t)
+	activeRoot := platformRootForTest(t, inst.root)
+	active, err := receipt.Read(activeRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active.Plan.Request.GatewayURL = fmt.Sprintf("http://127.0.0.1:%d", inst.port)
+	if err := receipt.Write(activeRoot, active); err != nil {
+		t.Fatal(err)
+	}
+	roXDG := t.TempDir()
+	if err := os.Chmod(roXDG, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roXDG, 0o755) })
+	t.Setenv("XDG_DATA_HOME", roXDG)
+
+	_, code, raw := inst.run("doctor", "--fix", "--yes", "--json")
+	if code == 0 {
+		t.Fatalf("expected non-zero exit with read-only XDG_DATA_HOME: %s", raw)
+	}
+	var envelope struct {
+		Error struct {
+			Code string `json:"code"`
+			Hint string `json:"hint"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		t.Fatalf("doctor error was not valid JSON: %v; raw=%s", err, raw)
+	}
+	if envelope.Error.Code != contracts.CodeHostStateDirUnwritable || strings.TrimSpace(envelope.Error.Hint) == "" {
+		t.Fatalf("unexpected diagnostic for read-only XDG_DATA_HOME: %+v", envelope.Error)
+	}
+}
+
+// case: S-392.3
+func TestDoctorHandlesSpacesAndUnicodePaths(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "my проект home")
+	if err := os.MkdirAll(home, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	xdg := filepath.Join(home, "xdg data")
+	if err := os.MkdirAll(xdg, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", xdg)
+	t.Setenv(platformRootEnv, "")
+
+	root := filepath.Join(home, "kb platform")
+	port := freeAllocatedGatewayPortWithOffsets(t)
+	writeVersionedReceipt(t, root, contracts.InstallReceipt{
+		ID: "unicode-r1",
+		Plan: contracts.ResolvedInstallPlan{
+			Schema:       contracts.ResolvedPlanSchema,
+			ServiceGraph: contracts.ServiceGraph{PlatformVersion: "2.5.0", Services: []contracts.Service{{ID: "gateway", Command: "serve", Port: port, HealthCheck: "/health", Required: true}}},
+			Host:         &contracts.HostSpec{Command: "/bin/sh", HealthURL: fmt.Sprintf("http://127.0.0.1:%d/health", port)},
+			Request:      contracts.InstallRequest{GatewayURL: fmt.Sprintf("http://127.0.0.1:%d", port)},
+		},
+	})
+	value, failure, code, _ := executeForTest(t, operationTestSetup{Operation: "doctor", PlatformRoot: root, JSON: true})
+	if code != 0 || failure != nil {
+		t.Fatalf("doctor unicode/spaces failed: code=%d failure=%#v", code, failure)
+	}
+	if _, ok := value.(doctorCommandResult); !ok {
+		t.Fatalf("unexpected doctor result type: %T", value)
+	}
+	_, fixFailure, fixCode, _ := executeForTest(t, operationTestSetup{Operation: "doctor", PlatformRoot: root, Fix: true, JSON: true})
+	if fixCode != 0 || fixFailure != nil {
+		t.Fatalf("doctor --fix unicode/spaces failed: code=%d failure=%#v", fixCode, fixFailure)
 	}
 }
