@@ -139,6 +139,40 @@ function lockReferencesPackageVersion(
     && (id === packageId || ('package' in entry && entry.package === packageId)));
 }
 
+const DEFAULT_OFFICIAL_HANDLES = new Set(['kb-labs']);
+const DEFAULT_OFFICIAL_SCOPES = new Set(['@kb-labs']);
+
+function getScopedNamespace(value: string): string | undefined {
+  const separator = value.indexOf('/');
+  if (!value.startsWith('@') || separator <= 1 || separator === value.length - 1) { return undefined; }
+  return value.slice(0, separator).toLowerCase();
+}
+
+function getHandlePrefix(value: string): string | undefined {
+  const separator = value.indexOf('/');
+  if (value.startsWith('@') || separator <= 0 || separator === value.length - 1) { return undefined; }
+  return value.slice(0, separator).toLowerCase();
+}
+
+function isOfficialNamespaceValue(value: string | undefined): boolean {
+  if (!value) { return false; }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) { return false; }
+  if (DEFAULT_OFFICIAL_HANDLES.has(normalized)) { return true; }
+  const scope = getScopedNamespace(normalized);
+  if (scope && DEFAULT_OFFICIAL_SCOPES.has(scope)) { return true; }
+  const handle = getHandlePrefix(normalized);
+  return Boolean(handle && DEFAULT_OFFICIAL_HANDLES.has(handle));
+}
+
+function isReservedOfficialArtifact(
+  resolved: Awaited<ReturnType<PackageSource['resolve']>>,
+): boolean {
+  return isOfficialNamespaceValue(resolved.id)
+    || isOfficialNamespaceValue(resolved.canonicalIdentity)
+    || isOfficialNamespaceValue(resolved.signatureSubject);
+}
+
 function verifyResolvedArtifact(
   resolved: Awaited<ReturnType<PackageSource['resolve']>>,
   source: MarketplaceSource,
@@ -151,8 +185,19 @@ function verifyResolvedArtifact(
     }));
   }
   const signature = resolved.signature;
+  if (!signature) {
+    // Reserved official namespaces always require a valid Ed25519 signature.
+    // Third-party packages without a signature may install as unsigned/untrusted
+    // (integrity is still enforced above).
+    if (isReservedOfficialArtifact(resolved)) {
+      throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_SIGNATURE_INVALID', {
+        details: { package: resolved.id, scope },
+      }));
+    }
+    return { signatureStatus: 'unsigned' };
+  }
   const verificationKey = source.verificationKey;
-  if (!signature || signature.algorithm !== 'ed25519' || !resolved.signatureSubject || !verificationKey) {
+  if (signature.algorithm !== 'ed25519' || !resolved.signatureSubject || !verificationKey) {
     throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_SIGNATURE_INVALID', {
       details: { package: resolved.id, scope },
     }));

@@ -104,7 +104,7 @@ export async function installPluginFromRegistry(
     version,
     source: 'registry',
     scope: 'platform',
-    signatureStatus: 'verified',
+    signatureStatus: 'unsigned',
   })
 }
 

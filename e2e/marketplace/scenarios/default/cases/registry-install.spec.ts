@@ -102,7 +102,7 @@ test('MI-01: install a newly published public Registry package', async () => {
       version: TEST_VERSION,
       source: 'registry',
       scope: 'platform',
-      signatureStatus: 'verified',
+      signatureStatus: 'unsigned',
     })
 
     const after = await listPackages(consumerRequest)
@@ -198,7 +198,7 @@ test('MI-03: a different consumer installs a private package with its share toke
       version: TEST_VERSION,
       source: 'registry',
       scope: 'platform',
-      signatureStatus: 'verified',
+      signatureStatus: 'unsigned',
     })
 
     const after = await listPackages(consumerRequest)

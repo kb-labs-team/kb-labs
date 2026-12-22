@@ -2633,3 +2633,207 @@ describe('mergeScopedEntries — project wins', () => {
     expect(r2[0]).toMatchObject({ version: '2.0.0', scope: 'project' });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Registry signature policy
+// ---------------------------------------------------------------------------
+
+describe('MarketplaceService Registry signature policy', () => {
+  let tmpDir: string;
+  let projectRoot: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-sig-policy-'));
+    projectRoot = path.join(tmpDir, 'project');
+    await fs.mkdir(projectRoot, { recursive: true });
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  function makeRegistrySourceForResolved(resolved: ResolvedPackage): { source: MarketplaceSource; installSpy: ReturnType<typeof vi.fn> } {
+    const installSpy = vi.fn(async (pkg: ResolvedPackage): Promise<InstalledPackage> => ({
+      id: pkg.id,
+      version: pkg.version,
+      packageRoot: path.join(projectRoot, 'packages', pkg.id.replace(/[^a-z0-9._-]/gi, '_')),
+      integrity: pkg.integrity,
+      artifactSha256: 'a'.repeat(64),
+    }));
+    const source: MarketplaceSource = {
+      kind: 'registry',
+      registrySourceUrl: 'https://registry.example.test',
+      verificationKey: marketplaceServiceTestPublicKey,
+      resolveIdentity: async () => ({ status: 'found', package: resolved }),
+      resolve: async () => resolved,
+      install: installSpy,
+      remove: async () => undefined,
+      commitInstall: async () => undefined,
+      rollbackInstall: async () => undefined,
+    };
+    return { source, installSpy };
+  }
+
+  function signResolved(pkg: ResolvedPackage, signatureSubject: string): ResolvedPackage {
+    const payload = Buffer.from(JSON.stringify({ integrity: pkg.integrity, pkg: `${signatureSubject}@${pkg.version}` }));
+    const signature = crypto.sign(null, payload, marketplaceServiceTestKeys.privateKey).toString('base64');
+    return {
+      ...pkg,
+      signatureSubject,
+      signature: {
+        algorithm: 'ed25519',
+        value: signature,
+        signer: 'kb-labs-platform',
+        signedAt: new Date(0).toISOString(),
+        verifiedChecks: ['integrity'],
+      },
+    };
+  }
+
+  it('rejects unsigned reserved official namespace packages (@kb-labs/*)', async () => {
+    const packageId = '@kb-labs/unsigned-official';
+    const { dir, integrity } = await createPluginDir(projectRoot, packageId.replace(/[^a-z0-9._-]/gi, '_'), packageId, '1.0.0');
+    const resolved: ResolvedPackage = {
+      id: packageId,
+      canonicalIdentity: packageId,
+      version: '1.0.0',
+      integrity,
+      source: 'marketplace',
+      primaryKind: 'plugin',
+      signatureSubject: `kb-labs/${packageId}`,
+    };
+    const { source, installSpy } = makeRegistrySourceForResolved(resolved);
+    const service = makeMarketplaceService({ platformRoot: tmpDir, projectRoot, sources: [source] });
+
+    await expect(service.install({ scope: 'project', projectRoot }, [packageId]))
+      .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_SIGNATURE_INVALID' } });
+    expect(installSpy).not.toHaveBeenCalled();
+    expect(dir).toBeTruthy();
+  });
+
+  it('rejects unsigned packages whose canonicalIdentity targets an official namespace', async () => {
+    const packageId = '@vendor/spoofed-official';
+    const canonicalIdentity = '@kb-labs/spoofed-official';
+    const { integrity } = await createPluginDir(projectRoot, packageId.replace(/[^a-z0-9._-]/gi, '_'), canonicalIdentity, '1.0.0');
+    const resolved: ResolvedPackage = {
+      id: packageId,
+      canonicalIdentity,
+      version: '1.0.0',
+      integrity,
+      source: 'marketplace',
+      primaryKind: 'plugin',
+      signatureSubject: `vendor/${packageId}`,
+    };
+    const { source, installSpy } = makeRegistrySourceForResolved(resolved);
+    const service = makeMarketplaceService({ platformRoot: tmpDir, projectRoot, sources: [source] });
+
+    await expect(service.install({ scope: 'project', projectRoot }, [canonicalIdentity]))
+      .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_SIGNATURE_INVALID' } });
+    expect(installSpy).not.toHaveBeenCalled();
+  });
+
+  it('installs official namespace packages with a valid Ed25519 signature as verified and trusted', async () => {
+    const packageId = '@kb-labs/signed-official';
+    const { integrity } = await createPluginDir(projectRoot, packageId.replace(/[^a-z0-9._-]/gi, '_'), packageId, '1.0.0');
+    const resolved = signResolved({
+      id: packageId,
+      canonicalIdentity: packageId,
+      version: '1.0.0',
+      integrity,
+      source: 'marketplace',
+      primaryKind: 'plugin',
+    }, `kb-labs/${packageId}`);
+    const { source } = makeRegistrySourceForResolved(resolved);
+    const service = makeMarketplaceService({ platformRoot: tmpDir, projectRoot, sources: [source] });
+
+    const result = await service.install({ scope: 'project', projectRoot }, [packageId]);
+    expect(result.installed).toHaveLength(1);
+    expect(result.installed[0]).toMatchObject({
+      id: packageId,
+      source: 'registry',
+      signatureStatus: 'verified',
+    });
+    const lock = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
+    expect(lock?.plugins[packageId]).toMatchObject({
+      marketplaceSource: 'registry',
+      signatureStatus: 'verified',
+      trust: 'trusted',
+    });
+  });
+
+  it('allows unsigned third-party registry packages as unsigned and untrusted', async () => {
+    const packageId = '@e2e/unsigned-community-plugin';
+    const { integrity } = await createPluginDir(projectRoot, packageId.replace(/[^a-z0-9._-]/gi, '_'), packageId, '1.0.0');
+    const resolved: ResolvedPackage = {
+      id: packageId,
+      canonicalIdentity: packageId,
+      version: '1.0.0',
+      integrity,
+      source: 'marketplace',
+      primaryKind: 'plugin',
+      signatureSubject: `e2e-mi-author/${packageId}`,
+    };
+    const { source } = makeRegistrySourceForResolved(resolved);
+    const service = makeMarketplaceService({ platformRoot: tmpDir, projectRoot, sources: [source] });
+
+    const result = await service.install({ scope: 'project', projectRoot }, [packageId]);
+    expect(result.installed).toHaveLength(1);
+    expect(result.installed[0]).toMatchObject({
+      id: packageId,
+      source: 'registry',
+      signatureStatus: 'unsigned',
+    });
+    const lock = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
+    expect(lock?.plugins[packageId]).toMatchObject({
+      marketplaceSource: 'registry',
+      signatureStatus: 'unsigned',
+      trust: 'untrusted',
+    });
+  });
+
+  it('rejects unsigned third-party registry packages with missing integrity', async () => {
+    const packageId = '@e2e/no-integrity-plugin';
+    const resolved: ResolvedPackage = {
+      id: packageId,
+      canonicalIdentity: packageId,
+      version: '1.0.0',
+      integrity: '',
+      source: 'marketplace',
+      primaryKind: 'plugin',
+      signatureSubject: `e2e-mi-author/${packageId}`,
+    };
+    const { source, installSpy } = makeRegistrySourceForResolved(resolved);
+    const service = makeMarketplaceService({ platformRoot: tmpDir, projectRoot, sources: [source] });
+
+    await expect(service.install({ scope: 'project', projectRoot }, [packageId]))
+      .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_INTEGRITY_MISMATCH' } });
+    expect(installSpy).not.toHaveBeenCalled();
+  });
+
+  it('rejects third-party registry packages carrying a tampered signature', async () => {
+    const packageId = '@e2e/tampered-community-plugin';
+    const { integrity } = await createPluginDir(projectRoot, packageId.replace(/[^a-z0-9._-]/gi, '_'), packageId, '1.0.0');
+    const resolved: ResolvedPackage = {
+      id: packageId,
+      canonicalIdentity: packageId,
+      version: '1.0.0',
+      integrity,
+      source: 'marketplace',
+      primaryKind: 'plugin',
+      signatureSubject: `e2e-mi-author/${packageId}`,
+      signature: {
+        algorithm: 'ed25519',
+        value: Buffer.from('tampered-signature-bytes').toString('base64'),
+        signer: 'attacker',
+        signedAt: new Date(0).toISOString(),
+        verifiedChecks: ['integrity'],
+      },
+    };
+    const { source, installSpy } = makeRegistrySourceForResolved(resolved);
+    const service = makeMarketplaceService({ platformRoot: tmpDir, projectRoot, sources: [source] });
+
+    await expect(service.install({ scope: 'project', projectRoot }, [packageId]))
+      .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_SIGNATURE_INVALID' } });
+    expect(installSpy).not.toHaveBeenCalled();
+  });
+});

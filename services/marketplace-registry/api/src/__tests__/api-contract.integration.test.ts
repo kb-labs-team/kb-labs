@@ -1031,4 +1031,65 @@ describe('official signing and channel HTTP integration', () => {
       await app.close();
     }
   });
+
+  it('publishes an unsigned third-party package without meta.identity and returns 201', async () => {
+    const { privateKey } = generateKeyPairSync('ed25519');
+    const registry = new RegistryService({
+      storage: createMemoryStorage(),
+      cache: createMemoryCache(),
+      logger: noopLog,
+      baseUrl: 'https://registry.test',
+      signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+    });
+    const app = await createRegistryServer({
+      logger: noopLog,
+      registry,
+      internalSecret: REGISTRY_INTERNAL_SECRET,
+    });
+
+    try {
+      const legacyPayload = publishMultipartBody(Buffer.from('legacy-third-party-tarball'), {
+        meta: {
+          name: 'e2e-pub-12345',
+          version: '1.0.0',
+          description: 'E2E test package',
+          keywords: ['e2e'],
+        },
+        visibility: 'public',
+      });
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: legacyPayload.payload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'ns-community' }),
+          'x-author-handle': 'e2e-1234abcd',
+          'content-type': `multipart/form-data; boundary=${legacyPayload.boundary}`,
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      const body = res.json();
+      expect(body).toMatchObject({
+        handle: 'e2e-1234abcd',
+        name: 'e2e-pub-12345',
+        version: '1.0.0',
+        visibility: 'public',
+        trust: 'untrusted',
+        installCommand: 'kb marketplace install e2e-1234abcd/e2e-pub-12345',
+      });
+      expect(body.signature).toBeUndefined();
+
+      const listing = await app.inject({
+        method: 'GET',
+        url: '/api/v1/packages',
+        headers: gatewayHeaders(),
+      });
+      expect(listing.statusCode).toBe(200);
+      expect(listing.json()).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: 'e2e-pub-12345', trust: 'untrusted' })]),
+      );
+    } finally {
+      await app.close();
+    }
+  });
 });
