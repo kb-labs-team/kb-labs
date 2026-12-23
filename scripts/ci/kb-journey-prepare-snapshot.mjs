@@ -21,6 +21,7 @@ export const ALL_SHARDS = Object.freeze([
 
 export const MACOS_RELEASE1_SHARDS = Object.freeze([
   'foundation',
+  'platform',
   'foreign-repo-smoke',
   'studio-live',
 ]);
@@ -209,7 +210,7 @@ export function selectMatrix({ osFilter = 'all', shardFilter, allShards = ALL_SH
 /**
  * Selects the journey shards to run for the given OS.
  * - linux: all shards (8 by default)
- * - macos: Release 1 fast subset (foundation, foreign-repo-smoke, studio-live)
+ * - macos: Release 1 subset (foundation, platform, foreign-repo-smoke, studio-live)
  */
 export function selectShardsForOS(os, allShards = ALL_SHARDS) {
   if (!Array.isArray(allShards)) {

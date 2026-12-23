@@ -64,18 +64,18 @@ test('buildCrossCompileCommands emits linux/amd64 and darwin/arm64 static Go bui
   assert.throws(() => buildCrossCompileCommands(''), /non-empty/);
 });
 
-test('selectShardsForOS returns 8 shards for linux, 3 for macos, and throws for unknown OS', () => {
+test('selectShardsForOS returns 8 shards for linux, 4 for macos, and throws for unknown OS', () => {
   const linux = selectShardsForOS('linux', ALL_SHARDS);
   assert.equal(linux.length, 8);
   assert.deepEqual(linux, [...ALL_SHARDS]);
   assert.notEqual(linux, ALL_SHARDS, 'should return a copy');
 
   const macos = selectShardsForOS('macos', ALL_SHARDS);
-  assert.equal(macos.length, 3);
+  assert.equal(macos.length, 4);
   assert.deepEqual(macos, [...MACOS_RELEASE1_SHARDS]);
-  assert.deepEqual(macos, ['foundation', 'foreign-repo-smoke', 'studio-live']);
+  assert.deepEqual(macos, ['foundation', 'platform', 'foreign-repo-smoke', 'studio-live']);
 
-  assert.deepEqual(selectShardsForOS('MACOS'), ['foundation', 'foreign-repo-smoke', 'studio-live']);
+  assert.deepEqual(selectShardsForOS('MACOS'), ['foundation', 'platform', 'foreign-repo-smoke', 'studio-live']);
   assert.throws(() => selectShardsForOS('windows', ALL_SHARDS), /Unsupported OS/);
   assert.throws(() => selectShardsForOS('freebsd'), /Unsupported OS/);
   assert.throws(() => selectShardsForOS(''), /Unsupported OS/);
@@ -164,7 +164,7 @@ test('CLI matrix and summarize subcommands work end-to-end on tmp JSON files', (
   });
   const matrix = JSON.parse(matrixRaw);
   assert.equal(matrix.linux.length, 8);
-  assert.equal(matrix.macos.length, 3);
+  assert.equal(matrix.macos.length, 4);
 
   const ghOutput = execFileSync(process.execPath, [SCRIPT_PATH, 'matrix', '--github-output'], {
     encoding: 'utf8',
@@ -177,7 +177,7 @@ test('CLI matrix and summarize subcommands work end-to-end on tmp JSON files', (
       encoding: 'utf8',
     }),
   );
-  assert.deepEqual(macOnly, ['foundation', 'foreign-repo-smoke', 'studio-live']);
+  assert.deepEqual(macOnly, ['foundation', 'platform', 'foreign-repo-smoke', 'studio-live']);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-journey-timing-test-'));
   try {
