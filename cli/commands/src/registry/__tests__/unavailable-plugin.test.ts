@@ -23,7 +23,7 @@ describe('failed enabled plugins', () => {
   it('discovers the installed analytics-emitter fixture command from its enabled marketplace entry', async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-analytics-discovery-'));
     try {
-      const fixture = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../e2e/journey/fixtures/analytics-emitter');
+      const fixture = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../e2e/fixtures/journey/analytics-emitter');
       const pluginDir = path.join(tmpDir, 'analytics-emitter');
       await copyAnalyticsFixture(fixture, pluginDir);
       const lock = createEmptyLock();
@@ -48,7 +48,7 @@ describe('failed enabled plugins', () => {
   it('retains an actionable diagnostic when an enabled plugin command handler is missing', async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-missing-handler-'));
     try {
-      const fixture = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../e2e/journey/fixtures/analytics-emitter');
+      const fixture = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../e2e/fixtures/journey/analytics-emitter');
       const pluginDir = path.join(tmpDir, 'analytics-emitter');
       await copyAnalyticsFixture(fixture, pluginDir);
       await fs.rm(path.join(pluginDir, 'dist', 'commands', 'emit.js'));
@@ -80,7 +80,7 @@ describe('failed enabled plugins', () => {
   it('retains a typed diagnostic when an enabled plugin has an invalid command schema', async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-invalid-command-schema-'));
     try {
-      const fixture = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../e2e/journey/fixtures/analytics-emitter');
+      const fixture = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../e2e/fixtures/journey/analytics-emitter');
       const pluginDir = path.join(tmpDir, 'analytics-emitter');
       await copyAnalyticsFixture(fixture, pluginDir);
       const manifestModule = path.join(pluginDir, 'dist', 'manifest.js');

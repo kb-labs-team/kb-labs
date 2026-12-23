@@ -31,43 +31,31 @@ test('master smoke runs from nightly and on demand without replacing master CI',
   assert.deepEqual(ci.on.push.branches, ['master', 'rc/*', 'release/*']);
   assert.equal(ci.jobs.deps.if, undefined);
   assert.match(ci.jobs.checks.if, /workflow_dispatch/);
-  assert.ok(!Object.values(ci.jobs).some((job) => (job.steps ?? []).some((step) => /e2e\/journey\/smoke\.sh/.test(step.run ?? ''))));
+  assert.ok(!Object.values(ci.jobs).some((job) => (job.steps ?? []).some((step) => /e2e\/journey\//.test(step.run ?? ''))));
 });
 
 // case: S-261.12
-test('master smoke pins checkout provenance and fails when the selected local journey fails', () => {
+test('master smoke pins checkout provenance and runs Go kb-journey smoke checks', () => {
   const smoke = workflow('master-smoke.yml').jobs.smoke;
   const steps = smoke.steps;
   const sourceCheck = steps.find((step) => step.name === 'Verify exact source commit');
-  const local = steps.find((step) => step.name === 'Run local installed smoke');
+  const build = steps.find((step) => step.name === 'Build kb-journey');
+  const local = steps.find((step) => step.name === 'Run kb-journey smoke validation, audit, and suite checks');
   const finalize = steps.find((step) => step.name === 'Record source and smoke results');
-  const install = steps.find((step) => step.name === 'Install workspace dependencies');
-  const build = steps.find((step) => step.name === 'Build full workspace');
-  const candidate = steps.find((step) => step.name === 'Prepare installed candidate');
-  const goreleaser = steps.findIndex((step) => step.uses === './.github/actions/install-goreleaser');
 
   assert.equal(sourceCheck.env.SOURCE_SHA, '${{ inputs.checkout-ref || github.sha }}');
   assert.match(sourceCheck.run, /\^\[0-9a-fA-F\]\{40\}\$/);
   assert.match(sourceCheck.run, /git rev-parse HEAD/);
-  assert.equal(local.run, 'e2e/journey/smoke.sh local --no-build');
+  assert.ok(steps.indexOf(build) < steps.indexOf(local));
   assert.equal(local['continue-on-error'], true);
+  assert.match(local.run, /kb-journey" validate --spec \.\/steps --json/);
+  assert.match(local.run, /kb-journey" audit/);
+  assert.match(local.run, /--studio-e2e-dir \.\.\/\.\.\/e2e\/studio/);
+  assert.match(local.run, /go test -race \.\/suites\/installer \.\/suites\/workflows \.\/suites\/mcp \.\/suites\/activity/);
   assert.equal(finalize.if, 'always()');
   assert.equal(finalize.env.LOCAL_OUTCOME, '${{ steps.local.outcome }}');
   assert.match(finalize.run, /LOCAL_OUTCOME.*success/);
   assert.match(finalize.run, /SOURCE_SHA/);
-  assert.equal(install.run, 'e2e/journey/install-workspace-dependencies.sh');
-  assert.equal(build.run, './tools/kb-devkit/kb-devkit run build --no-cache');
-  assert.equal(candidate.run, 'e2e/journey/prepare-candidate.sh');
-  assert.ok(steps.findIndex((step) => step.name === 'Run journey static preflight') < steps.indexOf(install));
-  assert.ok(steps.indexOf(install) < steps.indexOf(build));
-  assert.ok(goreleaser > steps.indexOf(build));
-  assert.ok(goreleaser < steps.indexOf(candidate));
-  assert.ok(steps.indexOf(candidate) < steps.indexOf(local));
-  assert.equal(local.env.KB_JOURNEY_REPORT_ROOT, '${{ runner.temp }}/master-smoke-reports');
-  assert.match(steps.find((step) => step.name === 'Preserve local smoke evidence').run, /master-smoke-reports/);
   assert.ok(steps.some((step) => step.uses?.startsWith('actions/upload-artifact@') && step.if === 'always()'));
-
-  const smokeScript = readFileSync(join(root, 'e2e/journey/smoke.sh'), 'utf8');
-  assert.match(smokeScript, /KB_JOURNEY_CASES="PC-001\.2,PC-002\.3,PC-002\.8"/);
-  assert.match(smokeScript, /KB_JOURNEY_ONLY="service-local:explore"/);
+  assert.ok(!steps.some((step) => /e2e\/journey\//.test(step.run ?? '')));
 });

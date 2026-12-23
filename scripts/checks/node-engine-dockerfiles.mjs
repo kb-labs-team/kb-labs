@@ -69,8 +69,9 @@ export function parseDockerfileFromInstructions(source) {
 
 export function nodeImageIssues(repositoryRoot, requiredMajor, { includeJourneyRunnerContract = false } = {}) {
   const issues = [];
-  const toolchainContract = includeJourneyRunnerContract ? readToolchainContract() : undefined;
-  const nodePolicy = includeJourneyRunnerContract
+  const hasJourneyRunner = includeJourneyRunnerContract && existsSync(path.join(repositoryRoot, 'e2e/journey/Dockerfile.runner'));
+  const toolchainContract = hasJourneyRunner ? readToolchainContract() : undefined;
+  const nodePolicy = hasJourneyRunner
     ? JSON.parse(readFileSync(path.join(repositoryRoot, 'tools/clikit/toolchain/node_policy_gen.json'), 'utf8'))
     : undefined;
   for (const relativeFile of trackedDockerfiles(repositoryRoot)) {
@@ -200,7 +201,7 @@ function rcVerifierNodeImageIssue(
 }
 
 function readToolchainContract() {
-  const script = path.join(repositoryRoot, 'e2e/journey/journey_resources.py');
+  const script = path.join(repositoryRoot, 'e2e/platform/helpers/journey_resources.py');
   const result = spawnSync('python3', [script, '--toolchain-contract'], {
     cwd: repositoryRoot,
     encoding: 'utf8',

@@ -24,6 +24,9 @@ var (
 	claimStepIDParseRe = regexp.MustCompile(`^(S|PC)-(\d+)(?:\.(\d+))?$`)
 	pythonCasesBlockRe = regexp.MustCompile(`(?s)\bcases\s*=\s*(?:\[([^\]]*)\]|\(([^)]*)\))`)
 	pythonCaseStringRe = regexp.MustCompile(`['"]((?:S|PC)-\d+\.\d+)['"]`)
+	goClaimCallRe      = regexp.MustCompile(`(?s)suite\.(?:Flow|Step)\([^)]*\[\]string\{([^}]*)\}`)
+	goClaimStringRe    = regexp.MustCompile(`"((?:S|PC)-\d+(?:\.\d+)?)"`)
+	studioTagRe        = regexp.MustCompile(`@((?:S|PC)-\d+\.\d+)\b`)
 )
 
 // AuditOptions configures a bidirectional product-case <-> Journey coverage audit.
@@ -32,6 +35,7 @@ type AuditOptions struct {
 	StepsDir         string
 	ScenariosDir     string
 	LegacyJourneyDir string
+	StudioE2EDir     string
 }
 
 // AuditReport is the deterministic, sorted kb.journey-audit/v1 report.
@@ -47,6 +51,8 @@ type AuditSummary struct {
 	TotalScenarios        int `json:"totalScenarios"`
 	TotalReleaseSteps     int `json:"totalReleaseSteps"`
 	CoveredYamlSteps      int `json:"coveredYamlSteps"`
+	CoveredGoSteps        int `json:"coveredGoSteps"`
+	CoveredStudioSteps    int `json:"coveredStudioSteps,omitempty"`
 	UncoveredReleaseSteps int `json:"uncoveredReleaseSteps"`
 	StaleClaims           int `json:"staleClaims"`
 	UnusedSteps           int `json:"unusedSteps"`
@@ -172,6 +178,22 @@ func Audit(opts AuditOptions) (*AuditReport, error) {
 		}
 	}
 
+	var goClaimRefs map[string][]ClaimReference
+	if specInfo, statErr := os.Stat(opts.SpecPath); statErr == nil && specInfo.IsDir() {
+		goClaimRefs, err = scanGoSuiteClaims(opts.SpecPath)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	var studioClaims map[string][]string
+	if strings.TrimSpace(opts.StudioE2EDir) != "" {
+		studioClaims, err = scanStudioE2EClaims(opts.StudioE2EDir)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	report := &AuditReport{
 		Schema: JourneyAuditSchema,
 		Forward: AuditForward{
@@ -188,6 +210,8 @@ func Audit(opts AuditOptions) (*AuditReport, error) {
 	usedCompositeStems := make(map[string]bool)
 	yamlClaimRefs := make(map[string][]ClaimReference)
 	yamlClaimedSteps := make(map[string]bool)
+	goClaimedSteps := make(map[string]bool)
+	studioClaimedSteps := make(map[string]bool)
 	staleSeen := make(map[string]bool)
 
 	recordStale := func(claimID, reason, relFile, scenarioID string) {
@@ -274,6 +298,27 @@ func Audit(opts AuditOptions) (*AuditReport, error) {
 		}
 	}
 
+	for cid, refs := range goClaimRefs {
+		for _, ref := range refs {
+			valid := checkClaim(cid, ref.File, ref.ScenarioID)
+			if valid && strings.Contains(cid, ".") {
+				goClaimedSteps[cid] = true
+			}
+		}
+	}
+
+	for cid := range studioClaims {
+		parentID, hasStep := splitClaimID(cid)
+		if !hasStep {
+			continue
+		}
+		sc, ok := scenarios[parentID]
+		if !ok || isInactiveScenarioStatus(sc.Status) || !sc.StepSet[cid] {
+			continue
+		}
+		studioClaimedSteps[cid] = true
+	}
+
 	// Forward coverage across active/planned release scenarios.
 	caseIDs := make([]string, 0, len(scenarios))
 	for id := range scenarios {
@@ -289,7 +334,7 @@ func Audit(opts AuditOptions) (*AuditReport, error) {
 		}
 		for _, stepID := range sc.Steps {
 			totalReleaseSteps++
-			if !yamlClaimedSteps[stepID] && len(yamlClaimRefs[stepID]) == 0 {
+			if !yamlClaimedSteps[stepID] && len(yamlClaimRefs[stepID]) == 0 && !goClaimedSteps[stepID] && !studioClaimedSteps[stepID] {
 				modes := make([]string, len(sc.Modes))
 				copy(modes, sc.Modes)
 				report.Forward.UncoveredReleaseSteps = append(report.Forward.UncoveredReleaseSteps, UncoveredStep{
@@ -366,6 +411,8 @@ func Audit(opts AuditOptions) (*AuditReport, error) {
 		TotalScenarios:        len(scenarios),
 		TotalReleaseSteps:     totalReleaseSteps,
 		CoveredYamlSteps:      len(yamlClaimedSteps),
+		CoveredGoSteps:        len(goClaimedSteps),
+		CoveredStudioSteps:    len(studioClaimedSteps),
 		UncoveredReleaseSteps: len(report.Forward.UncoveredReleaseSteps),
 		StaleClaims:           len(report.Reverse.StaleClaims),
 		UnusedSteps:           len(report.Reverse.UnusedSteps),
@@ -622,6 +669,92 @@ func scanLegacyPythonClaims(dir string) (map[string][]string, error) {
 				}
 				claimFiles[cid][rel] = true
 			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	out := make(map[string][]string, len(claimFiles))
+	for cid, set := range claimFiles {
+		list := make([]string, 0, len(set))
+		for f := range set {
+			list = append(list, f)
+		}
+		sort.Strings(list)
+		out[cid] = list
+	}
+	return out, nil
+}
+
+func scanGoSuiteClaims(specRoot string) (map[string][]ClaimReference, error) {
+	refs := make(map[string][]ClaimReference)
+	err := filepath.WalkDir(specRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return fmt.Errorf("read Go suite file %s: %w", path, readErr)
+		}
+		rel := relativeSlashPath(specRoot, path)
+		for _, block := range goClaimCallRe.FindAllStringSubmatch(string(raw), -1) {
+			for _, m := range goClaimStringRe.FindAllStringSubmatch(block[1], -1) {
+				cid := m[1]
+				refs[cid] = append(refs[cid], ClaimReference{File: rel, ScenarioID: "go-suite"})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return refs, nil
+}
+
+func scanStudioE2EClaims(dir string) (map[string][]string, error) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("stat studio e2e dir %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("studio e2e path %s is not a directory", dir)
+	}
+
+	claimFiles := make(map[string]map[string]bool)
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if d.Name() == "node_modules" || d.Name() == "dist" || d.Name() == "test-results" || d.Name() == "playwright-report" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".ts") && !strings.HasSuffix(name, ".tsx") && !strings.HasSuffix(name, ".mjs") && !strings.HasSuffix(name, ".js") {
+			return nil
+		}
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return fmt.Errorf("read studio e2e file %s: %w", path, readErr)
+		}
+		rel := relativeSlashPath(dir, path)
+		for _, m := range studioTagRe.FindAllStringSubmatch(string(raw), -1) {
+			cid := m[1]
+			if claimFiles[cid] == nil {
+				claimFiles[cid] = make(map[string]bool)
+			}
+			claimFiles[cid][rel] = true
 		}
 		return nil
 	})

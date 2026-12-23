@@ -5,7 +5,7 @@ persona: team-member
 area: security
 priority: P0
 status: active
-release: false
+release: true
 modes: [local, secured]
 surfaces: [cli, studio, api]
 ---

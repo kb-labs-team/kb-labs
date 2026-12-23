@@ -9,7 +9,6 @@ on:
       - '.kb/workflows/scripts/rc-evidence-test-fixture.mjs'
       - 'plugins/release/src/shared/candidate-bundle.ts'
       - 'tools/kb-create/scripts/**'
-      - 'e2e/journey/verify_release_candidate_artifacts.mjs'
       - 'pnpm-lock.yaml'
 
 permissions:

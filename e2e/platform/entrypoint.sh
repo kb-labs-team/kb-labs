@@ -62,9 +62,9 @@ if [ -n "${KB_E2E_REGISTRY_UPSTREAM:-}" ]; then
   KB_E2E_REGISTRY_PUBLIC_KEY=$(node -e 'process.stdout.write(Buffer.from(process.env.KB_E2E_REGISTRY_PUBLIC_KEY_B64 || "", "base64").toString("utf8"))')
   [ -n "$KB_E2E_REGISTRY_PUBLIC_KEY" ] || { echo "ERROR: Registry signing public key is missing" >&2; exit 1; }
   export KB_E2E_REGISTRY_PUBLIC_KEY
-  python3 /opt/kb-journey/e2e/journey/platform_registry_plan.py /tmp/kb-e2e-registry-initial-plan.json "$@"
+  python3 /opt/kb-journey/e2e/platform/helpers/platform_registry_plan.py /tmp/kb-e2e-registry-initial-plan.json "$@"
   node /registry-install-config.mjs /tmp/kb-e2e-registry-initial-plan.json /tmp/kb-e2e-registry-config.json "$KB_E2E_REGISTRY_UPSTREAM"
-  python3 /opt/kb-journey/e2e/journey/platform_registry_plan.py /tmp/kb-e2e-registry-plan.json \
+  python3 /opt/kb-journey/e2e/platform/helpers/platform_registry_plan.py /tmp/kb-e2e-registry-plan.json \
     --index /release-index.json --registry http://verdaccio:4873 \
     --input /tmp/kb-e2e-registry-initial-plan.json --config /tmp/kb-e2e-registry-config.json
   kb-create apply --index /release-index.json --input /tmp/kb-e2e-registry-plan.json --config /tmp/kb-e2e-registry-config.json \

@@ -563,7 +563,7 @@ describe("registerProjectRoutes", () => {
   });
 
   it("forwards the MCP service wire fixture through the project route byte-for-byte", async () => {
-    const fixturePath = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../../e2e/journey/fixtures/project-mcp-responses.json");
+    const fixturePath = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../../e2e/fixtures/journey/project-mcp-responses.json");
     const wireReplies: Array<{ step: string; status: number; headers: Record<string, string>; body: string }> =
       JSON.parse(await readFile(fixturePath, "utf8"));
     const seen = await setup((port) => ({

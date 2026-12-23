@@ -43,6 +43,11 @@ on:
         type: string
         required: false
         default: ''
+      require_secured:
+        description: 'Require auth-secured shard to be included when filtering shards'
+        type: boolean
+        required: false
+        default: false
   workflow_call:
     inputs:
       mode:
@@ -80,6 +85,11 @@ on:
         type: string
         required: false
         default: ''
+      require_secured:
+        description: 'Require auth-secured shard to be included when filtering shards'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -128,7 +138,14 @@ jobs:
         env:
           SHARD_FILTER: ${{ inputs.shard_filter || 'all' }}
           OS_FILTER: ${{ inputs.os_filter || 'all' }}
+          REQUIRE_SECURED: ${{ inputs.require_secured || false }}
         run: |
+          if [[ "$REQUIRE_SECURED" == "true" && "$SHARD_FILTER" != "all" ]]; then
+            if ! [[ ",${SHARD_FILTER// /}," == *",auth-secured,"* ]]; then
+              echo "::error::require_secured=true requires auth-secured to be included in shard_filter (got '${SHARD_FILTER}')." >&2
+              exit 1
+            fi
+          fi
           node scripts/ci/kb-journey-prepare-snapshot.mjs matrix \
             --shard-filter "$SHARD_FILTER" \
             --os-filter "$OS_FILTER" \
@@ -418,6 +435,9 @@ jobs:
           REPORT_DIR: ${{ runner.temp }}/kb-journey-reports
           TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
+          KB_STUDIO_FIRST_TIER_JOURNEY: '1'
+          KB_STUDIO_FRESH_HOST_JOURNEY: '1'
+          KB_STUDIO_S393_JOURNEY: '1'
         run: |
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
@@ -636,6 +656,9 @@ jobs:
           REPORT_DIR: ${{ runner.temp }}/kb-journey-reports
           TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/journey-playwright-browsers
+          KB_STUDIO_FIRST_TIER_JOURNEY: '1'
+          KB_STUDIO_FRESH_HOST_JOURNEY: '1'
+          KB_STUDIO_S393_JOURNEY: '1'
         run: |
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
@@ -820,13 +843,12 @@ jobs:
           "$BIN_DIR/kb-journey" snapshot inspect --dir "$SNAP_WORK/root" --json
           t1=$(now_ms)
 
-          suites=(
-            workflows-cli
-            project-mcp
-            projects-identity-scope
-            plugins-review-findings
-            installer-explore-corepack
-          )
+          mapfile -t suites < <("$BIN_DIR/kb-journey" list-suites --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
+          if [[ "${#suites[@]}" -eq 0 ]]; then
+            echo "::error::kb-journey list-suites returned 0 suites." >&2
+            exit 1
+          fi
+          echo "Discovered ${#suites[@]} runnable Go suites: ${suites[*]}"
 
           status="success"
           failed_suites=()

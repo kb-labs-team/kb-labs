@@ -141,10 +141,10 @@ test('matches declared build-output globs against the packed paths', () => {
 });
 
 test('runs packed journey plugin manifests through product discovery and resolves every handler', async () => {
-  const fixture = new URL('../journey/fixtures/analytics-emitter/', import.meta.url);
+  const fixture = new URL('../fixtures/journey/analytics-emitter/', import.meta.url);
   const output = mkdtempSync(join(tmpdir(), 'kb-candidate-fixture-test-'));
   try {
-    execFileSync(process.execPath, [new URL('../journey/fixtures/analytics-emitter/build.mjs', import.meta.url).pathname], { cwd: fixture });
+    execFileSync(process.execPath, [new URL('../fixtures/journey/analytics-emitter/build.mjs', import.meta.url).pathname], { cwd: fixture });
     execFileSync('pnpm', ['pack', '--pack-destination', output, '--silent'], { cwd: fixture, stdio: 'ignore' });
     const [archive] = readdirSync(output).filter((filename) => filename.endsWith('.tgz'));
     assert.ok(archive, 'pnpm pack produced the journey fixture tarball');
@@ -159,10 +159,10 @@ test('runs packed journey plugin manifests through product discovery and resolve
 });
 
 test('rejects the packed pre-fix plugin layout through product handler resolution', async () => {
-  const fixture = new URL('../journey/fixtures/analytics-emitter/', import.meta.url);
+  const fixture = new URL('../fixtures/journey/analytics-emitter/', import.meta.url);
   const output = mkdtempSync(join(tmpdir(), 'kb-candidate-broken-layout-'));
   try {
-    execFileSync(process.execPath, [new URL('../journey/fixtures/analytics-emitter/build.mjs', import.meta.url).pathname], { cwd: fixture });
+    execFileSync(process.execPath, [new URL('../fixtures/journey/analytics-emitter/build.mjs', import.meta.url).pathname], { cwd: fixture });
     const source = join(output, 'source');
     cpSync(fixture, source, { recursive: true });
     cpSync(join(source, 'dist/commands'), join(source, 'commands'), { recursive: true });

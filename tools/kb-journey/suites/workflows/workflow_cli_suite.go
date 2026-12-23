@@ -29,6 +29,7 @@ const (
 type Config struct {
 	CLIBin           string
 	ProjectDir       string
+	ProjectBDir      string
 	Env              map[string]string
 	HelloRunID       string
 	SuccessfulRunID  string
@@ -48,7 +49,8 @@ type cliResult struct {
 }
 
 // NewWorkflowCLISuite returns a Go Journey suite claiming S-002.4, S-002.5,
-// S-009.2, S-009.3, S-009.4, S-029.2, S-029.3, S-029.4, and S-029.5.
+// S-009.2, S-009.3, S-009.4, S-029.2, S-029.3, S-029.4, S-029.5, S-198.9,
+// S-270.6, S-351.2, and S-351.3.
 func NewWorkflowCLISuite(cfg Config) *cases.Suite {
 	resolved := normalizeConfig(cfg)
 	suite := cases.NewSuite("workflows-cli")
@@ -218,7 +220,113 @@ func NewWorkflowCLISuite(cfg Config) *cases.Suite {
 		return assertSignalTerminatedDetail(detail)
 	})
 
+	suite.Step("view local workflow run with inputs", []string{"S-351.2"}, func(ctx *cases.Context) error {
+		runID, err := ensureRunIDWithInput(ctx, resolved, "inputHelloRunID", "journey-hello", `{"message":"hello"}`)
+		if err != nil {
+			return err
+		}
+		detail, err := pollTerminalRun(ctx, resolved, runID, resolved.TerminalTimeout)
+		if err != nil {
+			return err
+		}
+		if status, _ := detail["status"].(string); status != "success" {
+			return fmt.Errorf("input workflow run %q ended with status %q, want %q", runID, status, "success")
+		}
+		ctx.Provide("inputHelloRunID", runID)
+		return nil
+	})
+
+	suite.Step("inspect local workflow run logs with inputs", []string{"S-351.3"}, func(ctx *cases.Context) error {
+		runID, err := ensureRunIDWithInput(ctx, resolved, "inputHelloRunID", "journey-hello", `{"message":"hello"}`)
+		if err != nil {
+			return err
+		}
+		res, err := runCLI(ctx, resolved, "workflow", "runs", "logs", runID, "--json")
+		if err != nil {
+			return err
+		}
+		if res.exitCode != 0 {
+			return fmt.Errorf("kb workflow runs logs %s exited %d: %s", runID, res.exitCode, truncateOutput(res.stdout))
+		}
+		if !strings.Contains(strings.ToLower(res.stdout), "hello") {
+			return fmt.Errorf("input workflow run %q logs did not contain expected hello payload", runID)
+		}
+		return nil
+	})
+
+	suite.Step("query failing plugin workflow step logs", []string{"S-270.6"}, func(ctx *cases.Context) error {
+		runID, err := ensureRunID(ctx, resolved, "commandFailureRunID", "", "journey-command-fails")
+		if err != nil {
+			return err
+		}
+		if _, err := pollTerminalRun(ctx, resolved, runID, resolved.TerminalTimeout); err != nil {
+			return err
+		}
+		res, err := runCLI(ctx, resolved, "logs", "query",
+			"--plugin-id", resolved.CommandPluginID,
+			"--run-id", runID,
+			"--level", "error",
+			"--json",
+		)
+		if err != nil {
+			return err
+		}
+		if res.exitCode != 0 {
+			return fmt.Errorf("workflow run log query exited %d: %s", res.exitCode, truncateOutput(res.stdout))
+		}
+		envelope, err := decodeEnvelope(res.stdout, "kb logs query --json")
+		if err != nil {
+			return err
+		}
+		return assertWorkflowFailureLogRecords(envelope, resolved.CommandPluginID, runID)
+	})
+
+	suite.Step("verify platform storage adapter config persistence", []string{"S-198.9"}, func(ctx *cases.Context) error {
+		adapterRes, err := runCLI(ctx, resolved, "config", "get", "--scope", "platform", "platform.adapters.storage", "--json")
+		if err != nil {
+			return err
+		}
+		if _, err := requireSuccessData(adapterRes, "kb config get --scope platform platform.adapters.storage --json"); err != nil {
+			return err
+		}
+		optsRes, err := runCLI(ctx, resolved, "config", "get", "--scope", "platform", "platform.adapterOptions.storage", "--json")
+		if err != nil {
+			return err
+		}
+		if _, err := requireSuccessData(optsRes, "kb config get --scope platform platform.adapterOptions.storage --json"); err != nil {
+			return err
+		}
+		runsRes, err := runCLI(ctx, resolved, "workflow", "runs", "list", "--limit=100", "--json")
+		if err != nil {
+			return err
+		}
+		if _, err := requireSuccessData(runsRes, "kb workflow runs list --limit=100 --json"); err != nil {
+			return err
+		}
+		return nil
+	})
+
 	return suite
+}
+
+func ensureRunIDWithInput(ctx *cases.Context, cfg Config, key, workflowID, inputJSON string) (string, error) {
+	if existing, err := ctx.MustRequireString(key); err == nil && strings.TrimSpace(existing) != "" {
+		return strings.TrimSpace(existing), nil
+	}
+	res, err := runCLI(ctx, cfg, "workflow", "run", "--workflow-id="+workflowID, "--input="+inputJSON, "--json")
+	if err != nil {
+		return "", err
+	}
+	data, err := requireSuccessData(res, "kb workflow run --workflow-id="+workflowID+" --input=... --json")
+	if err != nil {
+		return "", err
+	}
+	runID, err := extractRunID(data)
+	if err != nil {
+		return "", err
+	}
+	ctx.Provide(key, runID)
+	return runID, nil
 }
 
 func lookupEnv(env map[string]string, key string) string {

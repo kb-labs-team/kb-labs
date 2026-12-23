@@ -62,8 +62,15 @@ describe('qa:coverage-show evidence mode', () => {
     writeFileSync(join(root, 'docs', 'qa', 'scenarios', 'S-261-example.md'), catalog
       .replaceAll('S-010', 'S-261').replace('S-261.1', 'S-261.2'));
     writeFileSync(join(root, 'e2e', 'journey', 'claims.py'), 'step("native", cases=["S-298.1", "S-261.2"])\n');
-    const writerUrl = new URL('../../../../../e2e/journey/native-macos-install.mjs', import.meta.url);
-    const { nativeCaseReport } = await import(writerUrl.href);
+    const supplementalReport = {
+      case_run: {
+        schema: 'kb.qa-case-run/v2',
+        runId: 'native-macos-smoke',
+        mode: 'supplemental',
+        profile: { os: 'darwin' },
+        claims: [{ claimId: 'S-298.1', kind: 'journey', status: 'PASS' }],
+      },
+    };
     const run = join(root, 'runs', 'native.json');
     const ui = { warn: vi.fn(), success: vi.fn() };
     for (const [status, passed] of [['PASS', true], ['FAIL', false]] as const) {
@@ -77,7 +84,7 @@ describe('qa:coverage-show evidence mode', () => {
       } } as never);
       expect(result).toMatchObject({ schema: 'kb.qa-case-coverage/v1', releasePassed: passed });
     }
-    writeFileSync(run, JSON.stringify(nativeCaseReport('PASS')));
+    writeFileSync(run, JSON.stringify(supplementalReport));
     const supplemental = await executeCoverageCommand({ ui, cwd: root } as never, { flags: {
       run, level: 'all', mode: 'local', json: true,
     } } as never);

@@ -102,37 +102,11 @@ test('an undeclared trigger and an empty encoded selection are refused', () => {
 });
 
 // case: S-262.8
-test('consumer jobs take the selection only from the producer-owned output', () => {
-  for (const job of ['local', 'secured']) {
-    const run = workflow.jobs[job].steps.map((step) => step.run ?? '').join('\n');
-    assert.match(run, /journey-batch-selection\.mjs run "\$BATCH_SELECTION" --/);
-    assert.doesNotMatch(run, /--cases|base64/);
-  }
-  assert.match(JSON.stringify(workflow.jobs.producer.steps), /journey-batch-selection\.mjs resolve/);
-  const prepare = workflow.jobs.producer.steps.find((step) => step.name === 'Produce shared build and candidate');
-  assert.equal(prepare.env?.BATCH_SELECTION, '${{ steps.selection.outputs.selection }}');
-});
-
-// case: S-262.17
-test('summary job decodes the producer-owned selection for missing mode artifacts', () => {
-  const summary = workflow.jobs.summary;
-  assert.equal(summary.env.BATCH_SELECTION, '${{ needs.producer.outputs.selection }}');
-  const run = summary.steps.map((step) => step.run ?? '').join('\n');
-  assert.match(run, /journey-batch-selection\.mjs ids "\$BATCH_SELECTION"/);
-  assert.match(run, /batch\.sh summarize .*--selection "\$selection_ids"/);
-});
-
-test('batch producer runs the dist-free journey preflight before producing build artifacts', () => {
-  const steps = workflow.jobs.producer.steps;
-  const dependencies = steps.findIndex((step) => step.name === 'Install workspace dependencies');
-  const preflight = steps.findIndex((step) => step.name === 'Run journey static preflight');
-  const producerBuild = steps.findIndex((step) => step.name === 'Produce shared build and candidate');
-
-  assert.ok(dependencies >= 0, 'the batch producer installs workspace dependencies');
-  assert.ok(preflight >= 0, 'the batch producer runs the journey preflight');
-  assert.ok(dependencies < preflight, 'the preflight can use the installed workspace toolchain');
-  assert.ok(preflight < producerBuild, 'the preflight runs before the producer build stage');
-  assert.equal(steps[preflight].run, 'bash e2e/journey/static-preflight.sh');
+test('journey batch delegates to Go kb-journey gate and live gate with zero legacy Python references', () => {
+  assert.equal(workflow.jobs['kb-journey-gate'].uses, './.github/workflows/kb-journey-gate.yml');
+  assert.equal(workflow.jobs['kb-journey-live'].uses, './.github/workflows/kb-journey-live-gate.yml');
+  assert.equal(workflow.jobs['kb-journey-live'].needs, 'kb-journey-gate');
+  assert.doesNotMatch(readFileSync(resolve(root, '.github/workflows/journey-batch.yml'), 'utf8'), /e2e\/journey\//);
 });
 
 test('journey case preflight uses the QA scanner to reject dynamic cases declarations', () => {
@@ -178,11 +152,4 @@ test('journey case preflight uses the QA scanner to reject dynamic cases declara
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }
-});
-
-test('journey case preflight accepts PR delta claim comparisons without mistaking them for declarations', () => {
-  const result = validateJourneyCaseDeclarations(root);
-  assert.equal(result.diagnostics.some((diagnostic) =>
-    resolve(diagnostic.file) === resolve(root, 'e2e/journey/pr_delta.py')),
-  false);
 });

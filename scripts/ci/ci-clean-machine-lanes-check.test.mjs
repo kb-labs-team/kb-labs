@@ -41,11 +41,10 @@ test('clean-machine check preserves suite failures when its isolated HOME contai
   const go = path.join(bin, 'go');
   writeFileSync(go, [
     '#!/bin/sh',
-    'printf \'%s\\n%s\\n\' "$GOMODCACHE_FIXTURE" "$GOCACHE_FIXTURE"',
-  ].join('\n') + '\n', { mode: 0o755 });
-  const python = path.join(bin, 'python3');
-  writeFileSync(python, [
-    '#!/bin/sh',
+    'if [ "$1" = "env" ]; then',
+    '  printf \'%s\\n%s\\n\' "$GOMODCACHE_FIXTURE" "$GOCACHE_FIXTURE"',
+    '  exit 0',
+    'fi',
     'printf \'%s\\n%s\\n%s\\n\' "$HOME" "$GOMODCACHE" "$GOCACHE" > "$CI_CLEAN_HOME_FILE"',
     'mkdir -p "$HOME/go/pkg/mod/fixture"',
     'printf data > "$HOME/go/pkg/mod/fixture/readonly"',

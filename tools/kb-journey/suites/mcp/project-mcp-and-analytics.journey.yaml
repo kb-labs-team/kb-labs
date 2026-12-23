@@ -3,6 +3,7 @@ name: project-mcp-and-analytics
 description: Linear declarative journeys covering project-scoped analytics, workflow runs, and log isolation (S-201), project MCP endpoint verification, independent project plugin settings precedence (S-204), and MCP Streamable HTTP protocol conformance with clean host logs (S-391.5).
 cases:
   - S-045.6
+  - S-199.6
   - S-201.1
   - S-201.2
   - S-201.3
@@ -676,3 +677,49 @@ scenarios:
           action: assert-absent
           path: "${{ vars.hostLogPath }}"
           text: INTEGRITY_MISMATCH
+
+  - id: project-mcp-config-codex
+    name: Render distinct project-scoped MCP client config for Project A and Project B without secrets
+    cases:
+      - S-199.6
+    steps:
+      - id: mcp-config-project-a
+        name: Render Codex MCP config inside Project A
+        cases:
+          - S-199.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mcp
+            - config
+            - codex
+            - --json
+          cwd: "${{ vars.projectADir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.projectAId }}"
+            - "/api/v1/projects/${{ vars.projectAId }}/mcp"
+          notContains:
+            - "/api/v1/projects/${{ vars.projectBId }}/mcp"
+          noSecret: true
+      - id: mcp-config-project-b
+        name: Render Codex MCP config inside Project B
+        cases:
+          - S-199.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mcp
+            - config
+            - codex
+            - --json
+          cwd: "${{ vars.projectBDir }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.projectBId }}"
+            - "/api/v1/projects/${{ vars.projectBId }}/mcp"
+          notContains:
+            - "/api/v1/projects/${{ vars.projectAId }}/mcp"
+          noSecret: true

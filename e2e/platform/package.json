@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "test": "node ../scripts/build-pack-extras.mjs ../.. && node --test *.test.mjs ../journey/capture-offline-dependencies.test.mjs ../journey/native-macos-install.test.mjs ../journey/offline-candidate-dependencies.test.mjs ../journey/prepare-rc-smoke.test.mjs ../journey/prepare-versioned-binaries.test.mjs ../journey/rc-registry-routes.test.mjs ../journey/run-isolated-rc.test.mjs ../journey/test_verify_release_candidate_artifacts.mjs",
+    "test": "node ../scripts/build-pack-extras.mjs ../.. && node --test *.test.mjs ../../tools/release/capture-offline-dependencies.test.mjs ../../tools/release/offline-candidate-dependencies.test.mjs ../../tools/release/prepare-rc-smoke.test.mjs ../../tools/release/rc-registry-routes.test.mjs ../../tools/release/run-isolated-rc.test.mjs ../../tools/release/test_verify_release_candidate_artifacts.mjs",
     "e2e": "kb-labs-e2e-runner"
   },
   "devDependencies": {

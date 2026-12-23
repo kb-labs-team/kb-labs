@@ -213,8 +213,8 @@ esac
 		CronPoll:   10 * time.Millisecond,
 	})
 	suite := NewProjectMCPSuite(cfg)
-	if got := len(suite.Steps()); got != 3 {
-		t.Fatalf("expected 3 MCP steps, got %d", got)
+	if got := len(suite.Steps()); got != 9 {
+		t.Fatalf("expected 9 MCP steps, got %d", got)
 	}
 	if err := runWorkflowCronParity(&cases.Context{Ctx: context.Background()}, cfg); err == nil || !strings.Contains(err.Error(), "502") {
 		t.Fatalf("expected raw non-JSON 502 from netproxy to trigger MCP protocol failure assertion, got %v", err)

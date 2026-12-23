@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { verifyCandidateBundle } from '../../../plugins/release/dist/shared/candidate-bundle.js';
 import { verifyMarketplaceBundleBinding } from '../../../tools/kb-create/scripts/deliver-marketplace-candidate.mjs';
 import { readPlatformReleaseConfig } from '../../../tools/kb-create/scripts/platform-release-config.mjs';
-import { validateMarketplaceArtifact } from '../../../e2e/journey/verify_release_candidate_artifacts.mjs';
+import { validateMarketplaceArtifact } from '../../../tools/release/verify_release_candidate_artifacts.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';

@@ -491,21 +491,13 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
     assert.ok(nightly.jobs.report.needs.includes(id), `nightly report must fail closed on ${id}`);
   }
   const reportSteps = nightly.jobs.report.steps;
-  const collect = reportSteps.find((step) => step.name === 'Collect reusable workflow results');
-  assert.equal(collect.env.MASTER_CI_RESULT, '${{ needs.master-ci.result }}');
-  assert.match(collect.run, /master-ci-result\.json/);
-  assert.match(collect.run, /source-sha\.txt/);
+  const scorecard = reportSteps.find((step) => step.name === 'Generate kb-journey audit and Release Readiness Scorecard');
+  assert.equal(scorecard.env.MASTER_CI_RESULT, '${{ needs.master-ci.result }}');
+  assert.match(scorecard.run, /sourceSha/);
+  assert.match(scorecard.run, /if \(!report\.passed\)/);
   const reportArtifact = reportSteps.find((step) => step.uses?.startsWith('actions/upload-artifact@')
     && step.with?.name === 'nightly-user-journey-${{ github.run_id }}');
   assert.equal(reportArtifact.with['include-hidden-files'], true, 'the .journey report and evidence files must be archived');
-  assert.equal(reportSteps.find((step) => step.uses?.startsWith('actions/download-artifact@')
-    && step.with?.name === 'master-smoke-${{ github.run_id }}').with.path,
-  '.journey/nightly-results/master-smoke-evidence');
-  const smokeEvidence = reportSteps.find((step) => step.id === 'master-smoke-evidence');
-  assert.equal(smokeEvidence['continue-on-error'], true, 'missing smoke evidence must be recorded without skipping the report');
-  assert.match(collect.run, /smoke job passed but its evidence artifact is unavailable/);
-  assert.equal(reportSteps.find((step) => step.name === 'Fail when required capability checks failed').env.MASTER_CI_RESULT,
-    '${{ needs.master-ci.result }}');
   assert.equal(nightly.on.push, undefined);
   const smoke = workflow('master-smoke.yml');
   assert.equal(smoke.on.push, undefined, 'the full local smoke is scheduled from nightly after its coverage is transferred');
@@ -516,15 +508,11 @@ test('master push defers only checks that nightly runs on the same recorded SHA'
 test('verification-branch nightly creates evidence without writing GitHub issues', () => {
   const nightly = workflow('nightly-user-journey.yml');
   const reportSteps = nightly.jobs.report.steps;
-  const aggregate = reportSteps.find((step) => step.name === 'Aggregate nightly report');
-  const sync = reportSteps.find((step) => step.name === 'Sync nightly issues on production master');
+  const scorecard = reportSteps.find((step) => step.name === 'Generate kb-journey audit and Release Readiness Scorecard');
 
-  assert.ok(aggregate, 'report generation still runs for a verification branch');
-  assert.doesNotMatch(aggregate.run, /sync_issues|GITHUB_TOKEN/);
-  assert.equal(sync.if, "github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')");
-  assert.match(sync.run, /sync_issues/);
-  assert.ok(sync.env.GITHUB_TOKEN);
-  assert.equal(nightly.jobs.report.permissions.issues, 'write');
+  assert.ok(scorecard, 'report generation still runs for a verification branch');
+  assert.doesNotMatch(scorecard.run, /sync_issues|GITHUB_TOKEN/);
+  assert.deepEqual(nightly.permissions, { contents: 'read' });
 });
 
 // case: S-262.25
@@ -816,8 +804,6 @@ test('ordinary PRs validate QA cases directly and full CI keeps CLI validation',
   const cliValidator = steps.find((step) => step.name === 'Build CLI and validate QA cases');
   const caseValidator = ciPr.jobs['qa-case-validation'].steps.find((step) => step.name === 'Validate QA cases and test claims');
   const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  const installerSteps = runs(installerJourney.jobs.prepare);
-  const installerValidator = installerSteps.find((step) => step.name === 'Validate QA cases and test claims');
 
   assert.match(cliValidator.run, /pnpm kb qa cases validate/);
   assert.equal(packageJson.scripts.kb, 'node ./cli/bin/dist/bin.js',
@@ -827,8 +813,8 @@ test('ordinary PRs validate QA cases directly and full CI keeps CLI validation',
   assert.ok(cliValidator.run.includes('pnpm kb workflow lint --path .kb/workflows --strict'));
   assert.match(caseValidator.run, /node scripts\/ci\/qa-case-validation\.mjs/);
   assert.doesNotMatch(caseValidator.run, /pnpm|kb qa|build:cli/);
-  assert.equal(installerValidator.run, 'pnpm kb qa cases validate',
-    'release candidate preparation keeps its existing validation step');
+  assert.equal(installerJourney.jobs['kb-journey-gate'].uses, './.github/workflows/kb-journey-gate.yml',
+    'installer journey delegates QA validation and audit to kb-journey-gate.yml');
 });
 
 test('every devkit test job uploads its task logs when it fails', () => {

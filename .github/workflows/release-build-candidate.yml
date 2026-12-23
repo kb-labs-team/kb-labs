@@ -267,7 +267,7 @@ jobs:
           PLATFORM_ARTIFACT_DIR: ${{ runner.temp }}/s375-1-candidate/platform
           MARKETPLACE_ARTIFACT_DIR: ${{ runner.temp }}/s375-1-candidate/marketplace
         run: >-
-          node e2e/journey/verify_release_candidate_artifacts.mjs
+          node tools/release/verify_release_candidate_artifacts.mjs
           --candidate-id "$CANDIDATE_ID"
           --commit-sha "$COMMIT_SHA"
           --run-id "$RUN_ID"
@@ -351,7 +351,7 @@ jobs:
           RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Builds a local Linux toolchain for network-isolated candidate installation.
         run: |
           set -euo pipefail
-          docker build --iidfile "$RUNNER_TEMP/rc-smoke-image-id" -f e2e/journey/rc-smoke-image/Dockerfile .
+          docker build --iidfile "$RUNNER_TEMP/rc-smoke-image-id" -f tools/release/rc-smoke-image/Dockerfile .
           image="$(cat "$RUNNER_TEMP/rc-smoke-image-id")"
           [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
           echo "image=$image" >> "$GITHUB_OUTPUT"
@@ -367,7 +367,7 @@ jobs:
           set -euo pipefail
           git show "$SOURCE:pnpm-lock.yaml" > "$RUNNER_TEMP/rc-source-lock"
           cmp pnpm-lock.yaml "$RUNNER_TEMP/rc-source-lock"
-          node e2e/journey/capture-offline-dependencies.mjs pnpm-lock.yaml "$RUNNER_TEMP/rc-offline" > "$RUNNER_TEMP/rc-capture.json"
+          node tools/release/capture-offline-dependencies.mjs pnpm-lock.yaml "$RUNNER_TEMP/rc-offline" > "$RUNNER_TEMP/rc-capture.json"
           echo "manifest=$(jq -er .manifestSha256 "$RUNNER_TEMP/rc-capture.json")" >> "$GITHUB_OUTPUT"
           echo "lock=$(sha256sum "$RUNNER_TEMP/rc-source-lock" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
@@ -388,7 +388,7 @@ jobs:
           RC_MANIFEST_SHA256: ${{ steps.capture-rc-dependencies.outputs.manifest }}
         run: |
           set -euo pipefail
-          node e2e/journey/execute-rc-smoke.mjs "$RUNNER_TEMP/s375-1-candidate/platform" "$RUNNER_TEMP/s375-1-candidate/marketplace" \
+          node tools/release/execute-rc-smoke.mjs "$RUNNER_TEMP/s375-1-candidate/platform" "$RUNNER_TEMP/s375-1-candidate/marketplace" \
             pnpm-lock.yaml "$RUNNER_TEMP/rc-smoke-receipt.json" "$(cat "$RUNNER_TEMP/rc-smoke-image-id")"
 
       - name: Upload successful RC smoke receipt

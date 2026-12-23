@@ -19,7 +19,7 @@ test('selects all launcher contract shards for launcher sources and direct share
     'services/gateway/app/kb-create.requirements.json',
     'core/config/dist/index.js',
     'e2e/kb-create/ci.zone.json',
-    'e2e/journey/testdata/gateway-roots-schema2.json',
+    'scripts/ci/testdata/gateway-roots-schema2.json',
     '.goreleaser.yaml',
     'e2e/install-flow/README.md',
     '.github/actions/kb-create-install/action.yml',

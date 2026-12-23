@@ -11,7 +11,7 @@
     "ci-script-suite": { "runner": "node-test-directory", "directory": "scripts/ci" },
     "kb-devkit-check": { "runner": "executable", "command": "./tools/kb-devkit/kb-devkit", "args": ["check", "--exclude", "ci-clean-machine-lanes,go-module-suite"] },
     "go-module-suite": { "runner": "executable", "command": "./tools/kb-devkit/kb-devkit", "args": ["check", "--only", "go-module-suite"] },
-    "journey-unit-suite": { "runner": "process", "command": "python3", "args": ["-m", "unittest", "discover", "-s", "e2e/journey", "-p", "test_*.py"] }
+    "journey-unit-suite": { "runner": "process", "command": "bash", "args": ["-c", "cd tools/kb-journey && go test -race ./..."] }
   },
   "independentTestStages": {
     "stream": ["ci-script-suite"],

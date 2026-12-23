@@ -11,8 +11,8 @@ type Fixture = { directory: string; marker: string; id: string; nameA: string }
 function fixture(command: string, ...args: string[]): unknown {
   const workspace = process.env.KB_JOURNEY_WORKSPACE_ROOT
   const script = process.env.KB_JOURNEY_RESOURCE_LAYOUT === 'runner-image'
-    ? '/opt/kb-journey/e2e/journey/activity_plugin_fixture.py'
-    : workspace ? join(workspace, 'e2e/journey/activity_plugin_fixture.py') : undefined
+    ? '/opt/kb-journey/e2e/studio/helpers/activity_plugin_fixture.py'
+    : workspace ? join(workspace, 'e2e/studio/helpers/activity_plugin_fixture.py') : undefined
   if (!script) throw new Error('The Activity plugin fixture path is unavailable')
   const output = runProcessSync('python3', [script, command, ...args], {
     encoding: 'utf8', env: { ...process.env, KB_JOURNEY_CLI_PATH: process.env.KB_STUDIO_KB_BIN },

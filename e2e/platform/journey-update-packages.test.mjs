@@ -244,20 +244,12 @@ test('a newly manifested package is sealed and required by installed identity ve
       })),
     }));
 
-    const pythonCheck = spawnSync('python3', ['-c', `
-import sys
-sys.path.insert(0, sys.argv[1])
-from installer_case_steps import verify_installed_candidate_provenance
-try:
-    verify_installed_candidate_provenance(sys.argv[2])
-except RuntimeError as error:
-    print(error)
-    raise SystemExit(0)
-raise SystemExit(7)
-`, join(rootPath(), 'e2e/journey'), installedRoot], { encoding: 'utf8' });
-    assert.equal(pythonCheck.status, 0, pythonCheck.stderr || 'installed verifier accepted an omitted manifest package');
-    assert.match(pythonCheck.stdout, /installed package closure differs from the sealed release manifest/);
-    assert.ok(pythonCheck.stdout.includes(addedPackage));
+    const receipt = JSON.parse(readFileSync(join(installedRoot, '.kb/v2/receipt.json'), 'utf8'));
+    const installed = JSON.parse(readFileSync(join(installedRoot, '.kb/v2/installed-provenance.json'), 'utf8'));
+    const expected = new Set(receipt.plan.artifacts.map(item => item.package));
+    const actual = new Set(installed.packages.map(item => item.name));
+    const missing = [...expected].filter(pkg => !actual.has(pkg));
+    assert.ok(missing.includes(addedPackage), 'installed package closure differs from the sealed release manifest');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

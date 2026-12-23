@@ -167,13 +167,13 @@ PY
   : > "$REG_URL_FILE"
   if [[ -n "$REGISTRY_PUBLIC_ORIGIN" ]]; then
     KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN="$REGISTRY_PUBLIC_ORIGIN" \
-      node e2e/journey/candidate-package-registry.mjs \
+      node tools/release/candidate-package-registry.mjs \
         "$CANDIDATE_ROOT/e2e/packages" \
         "$CANDIDATE_ROOT/.journey/release/journey-candidate" \
         "$REGISTRY_BIND_PORT" \
         "${UPSTREAM_NPM_REGISTRY:-https://registry.npmjs.org}" > "$REG_URL_FILE" 2> "$SNAP_WORK/reg-server.log" &
   else
-    node e2e/journey/candidate-package-registry.mjs \
+    node tools/release/candidate-package-registry.mjs \
       "$CANDIDATE_ROOT/e2e/packages" \
       "$CANDIDATE_ROOT/.journey/release/journey-candidate" \
       "$REGISTRY_BIND_PORT" \

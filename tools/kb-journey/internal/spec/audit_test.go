@@ -358,6 +358,86 @@ scenarios:
 	}
 }
 
+func TestAuditGoSuiteAndStudioE2EClaims(t *testing.T) {
+	root := t.TempDir()
+	scenariosDir := filepath.Join(root, "scenarios")
+	specDir := filepath.Join(root, "suites")
+	studioDir := filepath.Join(root, "studio")
+
+	writeAuditFile(t, filepath.Join(scenariosDir, "S-002-workflow.md"), `---
+id: S-002
+title: Workflow
+status: active
+release: true
+modes: [local]
+---
+
+## Steps
+
+| # | Action | Expected |
+|---|---|---|
+| S-002.1 | create | created |
+| S-002.2 | inspect | inspected |
+| S-002.3 | studio | rendered |
+`)
+
+	writeAuditFile(t, filepath.Join(specDir, "workflows", "wf.journey.yaml"), `schema: kb.journey-spec/v1
+name: wf
+cases: [S-002.1]
+scenarios:
+  - id: wf-create
+    name: Create workflow
+    cases: [S-002.1]
+    steps:
+      - name: create
+        cli:
+          command: kb
+          args: [workflow, create]
+`)
+
+	// Go suite covers S-002.2 and contains one stale claim S-999.1.
+	writeAuditFile(t, filepath.Join(specDir, "workflows", "wf_suite.go"), `package workflows
+func build(suite any) {
+	suite.Step("inspect", []string{"S-002.2"}, nil)
+	suite.Flow("stale", []string{"S-999.1"})
+}
+`)
+	// Test files must be ignored by Go suite claim scanner.
+	writeAuditFile(t, filepath.Join(specDir, "workflows", "wf_suite_test.go"), `package workflows
+func TestIgnore() {
+	suite.Step("ignored", []string{"S-002.99"}, nil)
+}
+`)
+
+	writeAuditFile(t, filepath.Join(studioDir, "wf.spec.ts"), `
+test('studio view @S-002.3', async () => {});
+`)
+
+	report, err := Audit(AuditOptions{
+		SpecPath:     specDir,
+		ScenariosDir: scenariosDir,
+		StudioE2EDir: studioDir,
+	})
+	if err != nil {
+		t.Fatalf("Audit failed: %v", err)
+	}
+	if report.Summary.CoveredYamlSteps != 1 {
+		t.Fatalf("CoveredYamlSteps = %d, want 1", report.Summary.CoveredYamlSteps)
+	}
+	if report.Summary.CoveredGoSteps != 1 {
+		t.Fatalf("CoveredGoSteps = %d, want 1", report.Summary.CoveredGoSteps)
+	}
+	if report.Summary.CoveredStudioSteps != 1 {
+		t.Fatalf("CoveredStudioSteps = %d, want 1", report.Summary.CoveredStudioSteps)
+	}
+	if report.Summary.UncoveredReleaseSteps != 0 {
+		t.Fatalf("UncoveredReleaseSteps = %d, want 0 (%+v)", report.Summary.UncoveredReleaseSteps, report.Forward.UncoveredReleaseSteps)
+	}
+	if report.Summary.StaleClaims != 1 || report.Reverse.StaleClaims[0].ClaimID != "S-999.1" {
+		t.Fatalf("StaleClaims = %+v, want [S-999.1]", report.Reverse.StaleClaims)
+	}
+}
+
 func containsSubstring(s, sub string) bool {
 	return len(sub) == 0 || (len(s) >= len(sub) && indexString(s, sub) >= 0)
 }

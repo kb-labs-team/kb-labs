@@ -7,13 +7,14 @@ export function validateJourneyCaseDeclarations(root = process.cwd()) {
   const catalogPath = resolve(root, 'docs/qa/scenarios');
   const catalog = parseQACatalog(catalogPath);
   const scan = scanQACaseClaims(root, catalog.cases);
+  const isJourneySource = (p) => p.startsWith('tools/kb-journey/suites/') || p.startsWith('e2e/journey/');
   const journeyDiagnostics = scan.diagnostics.filter((diagnostic) => {
     const sourcePath = relative(root, resolve(process.cwd(), diagnostic.file));
-    return sourcePath.startsWith('e2e/journey/');
+    return isJourneySource(sourcePath);
   });
   return {
     caseCount: catalog.cases.length,
-    journeyClaimCount: scan.claims.filter((claim) => claim.source.startsWith('e2e/journey/')).length,
+    journeyClaimCount: scan.claims.filter((claim) => isJourneySource(claim.source)).length,
     diagnostics: [...catalog.diagnostics, ...journeyDiagnostics],
   };
 }

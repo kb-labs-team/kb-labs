@@ -83,6 +83,7 @@ jobs:
             --spec ./suites \
             --steps-dir ./steps \
             --scenarios-dir ../../docs/qa/scenarios \
+            --studio-e2e-dir ../../e2e/studio \
             --fail-on-stale \
             --fail-on-unused-steps \
             --json

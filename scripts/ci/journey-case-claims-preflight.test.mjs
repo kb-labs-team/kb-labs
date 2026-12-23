@@ -7,19 +7,12 @@ import { parseQACatalog } from '../../plugins/qa/src/core/cases/catalog.ts';
 import { scanQACaseClaims } from '../../plugins/qa/src/core/cases/claims.ts';
 import { validateJourneyCaseDeclarations } from './journey-case-claims-preflight.mjs';
 
-test('journey evidence helper references do not create a second case claim', () => {
+test('journey case preflight validates Go kb-journey suite claims with zero diagnostics', () => {
   const result = validateJourneyCaseDeclarations();
 
   assert.deepEqual(result.diagnostics, []);
   assert.ok(result.caseCount > 0);
   assert.ok(result.journeyClaimCount > 0);
-
-  const catalog = parseQACatalog(resolve(process.cwd(), 'docs/qa/scenarios'));
-  const scan = scanQACaseClaims(process.cwd(), catalog.cases);
-  const studioClaims = scan.claims.filter((claim) => (
-    claim.id === 'S-120.1' && claim.source === 'e2e/journey/runner.py'
-  ));
-  assert.equal(studioClaims.length, 1, 'the Playwright evidence helper is not a second journey step claim');
 });
 
 test('only registered journey declarations create claims from cases arguments', () => {
