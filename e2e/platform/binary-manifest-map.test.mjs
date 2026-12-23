@@ -32,7 +32,7 @@ test('candidate index argument builder is safe with Bash nounset and no manifest
   try {
     const target = join(root, 'target');
     const capture = join(root, 'args.txt');
-    const helper = fileURLToPath(new URL('../journey/prepare-candidate-indexes.sh', import.meta.url));
+    const helper = fileURLToPath(new URL('./helpers/prepare-candidate-indexes.sh', import.meta.url));
     const invoke = () => spawnSync('bash', ['-uc',
       'source "$1"; node(){ printf "%s\\n" "$@" > "$CAPTURE"; }; journey_prepare_candidate_indexes "$2" "$3" "$4" "$5" 2.120.1 fixture',
       'candidate-index-test', helper, root, join(root, 'packages'), join(root, 'out'), target,

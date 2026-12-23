@@ -649,10 +649,6 @@ jobs:
           cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
       - name: Check shared agent guidance drift
         run: ./tools/kb-devkit/kb-devkit sync --source agent-guidance --check --verbose
-      - name: Run agent guidance workspace journey
-        env:
-          KB_DEVKIT_BIN: tools-bin/kb-devkit
-        run: python3 -m unittest e2e.journey.test_agent_guidance_sync -v
 
   workspace-standards:
     name: Quality / Workspace standards

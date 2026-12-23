@@ -21,9 +21,6 @@
     "directory": "e2e/fixtures/journey/update-adapter"
   },
   {
-    "directory": "e2e/fixtures/journey/legacy-zod3-settings"
-  },
-  {
     "directory": "e2e/fixtures/journey/cron-fixture"
   }
 ]
