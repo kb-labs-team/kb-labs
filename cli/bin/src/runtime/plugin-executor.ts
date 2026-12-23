@@ -29,6 +29,7 @@ import {
 import type { RegisteredCommand } from "@kb-labs/cli-commands";
 import { resolveCliHandlerPath } from "@kb-labs/core-platform";
 import type { PluginContextV3 } from "@kb-labs/plugin-contracts";
+import { materializeCallerContext } from "@kb-labs/plugin-runtime";
 import { cliBinaryName } from './cli-binary.js';
 import { createCLIUIFacade } from "./ui-facade";
 import { missingCliResultWriter, type CliResultWriter } from './result-serializer.js';
@@ -332,5 +333,10 @@ export function createSystemCommandContext(
       traceId,
       spanId,
     },
+    caller: materializeCallerContext({
+      pluginId: "@kb-labs/system",
+      mode: "local",
+      executionScope: { tenantId: "local", projectId, userId: "local-admin" },
+    }),
   };
 }

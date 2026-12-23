@@ -2,9 +2,6 @@
  * Request handler logic for the MCP endpoint, extracted from the Fastify/MCP-SDK
  * shell so every authorization and caching branch is unit-testable without
  * spinning up an HTTP server or a transport.
- *
- * server.ts wires these pure(ish) functions to the MCP SDK request handlers;
- * the SDK/transport plumbing itself is exercised by the e2e suite.
  */
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -12,12 +9,16 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { createCatalogErrorEnvelope, type CatalogErrorRequest, type ICache, type IAnalytics, type ILogger } from '@kb-labs/core-platform';
 import type { ErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import { createUxFailureResult, createUxSuccessResult } from '@kb-labs/core-platform/ux-result';
-import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
-import { canUseAnalyticsTool, filterTools, type McpTool } from './tool-builder.js';
+import type { IEntityRegistry, PluginCallerDescriptor, UIOutput } from '@kb-labs/plugin-contracts';
+import {
+  canUseAnalyticsTool,
+  checkToolPluginPermissions,
+  filterTools,
+  type McpTool,
+} from './tool-builder.js';
 import { callTool, type PlatformResolver } from './tool-router.js';
 import { actionForOperation, type Permits } from './authz.js';
 import type { McpObservabilityCollector } from '../observability/collector.js';
-import type { UIOutput } from '@kb-labs/plugin-contracts';
 
 /** How long a per-identity tool listing stays cached. */
 export const TOOLS_CACHE_TTL_MS = 60_000;
@@ -139,9 +140,37 @@ export function invalidMcpToolArguments(error: { path: string; expected: string 
 }
 
 /**
+ * Credential-discriminated cache identity descriptor (`S-401.8`, ADR-0063 §4.3).
+ * Isolates PATs of the same user (`tokenId`), projects, and `policyRevision` updates.
+ */
+export interface McpIdentityCacheDescriptor {
+  readonly tenantId: string;
+  readonly principalType: string;
+  readonly source?: string;
+  readonly userId?: string;
+  readonly tokenId?: string;
+  readonly projectId?: string;
+  readonly policyRevision?: number;
+  readonly permissions: readonly string[];
+}
+
+export function buildMcpIdentityCacheKey(identity: McpIdentityCacheDescriptor): string {
+  return JSON.stringify({
+    tenantId: identity.tenantId,
+    principalType: identity.principalType,
+    source: identity.source ?? '',
+    userId: identity.userId ?? '',
+    tokenId: identity.tokenId ?? '',
+    projectId: identity.projectId ?? '',
+    policyRevision: identity.policyRevision ?? null,
+    permissions: [...identity.permissions].sort(),
+  });
+}
+
+/**
  * Cache key for an identity's visible tool list. Authenticated identities are
- * keyed by project scope and a hash of their Authorization header; anonymous
- * callers share a bucket only within the same project scope.
+ * keyed by project scope and a hash of their identity descriptor or Authorization header;
+ * anonymous callers share a bucket only within the same project scope.
  */
 export function toolsCacheKey(
   authHeader: string | null | undefined,
@@ -154,12 +183,28 @@ export function toolsCacheKey(
   return `mcp:tools:${scope}:${createHash('sha256').update(authHeader).digest('hex').slice(0, 16)}`;
 }
 
+interface BoundedCachedToolsEntry {
+  readonly tools: McpTool[];
+  readonly authorityValidUntil: number;
+}
+
+function isBoundedCachedToolsEntry(value: unknown): value is BoundedCachedToolsEntry {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'tools' in value &&
+    Array.isArray((value as BoundedCachedToolsEntry).tools) &&
+    typeof (value as BoundedCachedToolsEntry).authorityValidUntil === 'number'
+  );
+}
+
 export interface ResolveVisibleToolsArgs {
   /** Identity-bound authorization predicate, or null for anonymous callers. */
   permits: Permits | null;
-  /** Raw Authorization header — only used to derive the per-token cache key. */
+  /** Raw Authorization header — only used when `identityCacheKey` is not supplied. */
   authHeader: string | null | undefined;
-  /** Optional explicit cache key for authenticated identities without an Authorization header. */
+  /** Explicit credential-discriminated cache key for authenticated identities. */
   identityCacheKey?: string;
   /** Unique project scope for cache isolation across project runtimes. */
   cacheScope?: string;
@@ -171,20 +216,29 @@ export interface ResolveVisibleToolsArgs {
   collector?: McpObservabilityCollector;
   /** Authenticated caller grants, checked again when a tool is invoked. */
   callerPermissions?: readonly string[];
+  /** Enforce Tier-1 `plugin:<id>:access` + Tier-2 `requiredPermissions` filtering (`S-402.5`, `S-403.2`). */
+  enforcePluginRbac?: boolean;
+  /** Earliest credential or IdP group claim expiry timestamp in ms (`now < authorityValidUntil`, `S-399.14`). */
+  authorityValidUntil?: number;
+  /** Optional clock override for deterministic expiry unit testing. */
+  now?: number;
   /** Tenant ID for analytics context. */
   tenantId?: string;
 }
 
 /**
- * Resolve the tools an identity may see. Cached per identity for 60s; the cache
- * is a LISTING optimization only — it is never the authority for execution
- * (executeToolCall re-checks the live policy). Anonymous callers (permits=null)
- * always get an empty list and never touch the registry.
+ * Resolve the tools an identity may see. Cached per credential/policyRevision for up to 60s
+ * (bounded by `authorityValidUntil`); executeToolCall always re-evaluates live RBAC.
  */
 export async function resolveVisibleTools(args: ResolveVisibleToolsArgs): Promise<McpTool[]> {
   const { permits, authHeader, registry, cache, analytics, collector, tenantId = 'anonymous' } =
     args;
+  const now = args.now ?? Date.now();
   const t0 = Date.now();
+
+  if (permits && args.authorityValidUntil !== undefined && now >= args.authorityValidUntil) {
+    return [];
+  }
 
   // Anonymous identities share one bucket regardless of any (invalid) header.
   const effectiveIdentityKey = permits
@@ -192,21 +246,49 @@ export async function resolveVisibleTools(args: ResolveVisibleToolsArgs): Promis
     : null;
   const cacheKey = toolsCacheKey(effectiveIdentityKey, args.cacheScope ?? 'default');
 
-  const cached = await cache.get<McpTool[]>(cacheKey).catch(() => null);
-  if (cached) {
+  const filterForCaller = (list: McpTool[]): McpTool[] =>
+    list.filter(
+      (tool) =>
+        canUseAnalyticsTool(tool, args.callerPermissions) &&
+        (!args.enforcePluginRbac ||
+          checkToolPluginPermissions(tool, args.callerPermissions ?? [], true).allowed),
+    );
+
+  const cachedRaw = await cache.get<McpTool[] | BoundedCachedToolsEntry>(cacheKey).catch(() => null);
+  let cachedTools: McpTool[] | null = null;
+  if (Array.isArray(cachedRaw)) {
+    cachedTools = cachedRaw;
+  } else if (isBoundedCachedToolsEntry(cachedRaw) && now < cachedRaw.authorityValidUntil) {
+    cachedTools = cachedRaw.tools;
+  }
+
+  if (cachedTools) {
     const durationMs = Date.now() - t0;
     collector?.recordOp('mcp.tools.list', durationMs, true);
     analytics?.track('mcp.tools.list', {
       tenantId,
-      toolCount: cached.length,
+      toolCount: cachedTools.length,
       cached: true,
       durationMs,
     }).catch(() => {});
-    return cached.filter(tool => canUseAnalyticsTool(tool, args.callerPermissions));
+    return filterForCaller(cachedTools);
   }
 
-  const tools = permits ? filterTools(registry.snapshot(), permits) : [];
-  await cache.set(cacheKey, tools, TOOLS_CACHE_TTL_MS).catch(() => {});
+  const tools = permits
+    ? filterTools(registry.snapshot(), permits, {
+        callerPermissions: args.callerPermissions,
+        enforcePluginRbac: args.enforcePluginRbac,
+      })
+    : [];
+
+  if (permits && args.authorityValidUntil !== undefined) {
+    const ttlMs = Math.max(1, Math.min(TOOLS_CACHE_TTL_MS, args.authorityValidUntil - now));
+    await cache
+      .set(cacheKey, { tools, authorityValidUntil: args.authorityValidUntil }, ttlMs)
+      .catch(() => {});
+  } else {
+    await cache.set(cacheKey, tools, TOOLS_CACHE_TTL_MS).catch(() => {});
+  }
 
   const durationMs = Date.now() - t0;
   collector?.recordOp('mcp.tools.list', durationMs, true);
@@ -217,21 +299,31 @@ export async function resolveVisibleTools(args: ResolveVisibleToolsArgs): Promis
     durationMs,
   }).catch(() => {});
 
-  return tools.filter(tool => canUseAnalyticsTool(tool, args.callerPermissions));
+  return filterForCaller(tools);
 }
 
 export interface ExecuteToolCallArgs {
   name: string;
   args: Record<string, unknown>;
   visibleTools: McpTool[];
+  /** Complete unfiltered catalog tools so direct calls to RBAC-hidden tools return `KB_AUTH_FORBIDDEN` (`S-402.5`, `S-403.2`). */
+  allTools?: readonly McpTool[];
   /** Identity-bound predicate, or null for anonymous. */
   permits: Permits | null;
   tenantId: string;
   resolvePlatform: PlatformResolver;
   callerPermissions?: readonly string[];
+  /** Enforce Tier-1 `plugin:<id>:access` + Tier-2 `requiredPermissions` before command execution. */
+  enforcePluginRbac?: boolean;
+  /** Earliest credential or IdP claim expiry timestamp in ms (`now < authorityValidUntil`). */
+  authorityValidUntil?: number;
+  /** Optional clock override for deterministic expiry tests. */
+  now?: number;
   projectId?: string;
   mode?: 'local' | 'secured';
   userId?: string;
+  /** IPC-serializable caller descriptor propagated into `executeCommandV3` (`S-403.3`, `S-403.6`). */
+  caller?: PluginCallerDescriptor;
   /** Request logger receives unexpected stacks with their correlation ID. */
   logger: ILogger;
   /** Platform analytics — emits mcp.tool.call events. Optional for tests. */
@@ -242,32 +334,53 @@ export interface ExecuteToolCallArgs {
 }
 
 /**
- * Execute a tool call. Two independent gates protect execution:
- *   1. the tool must be in the caller's visible set, and
- *   2. the LIVE policy must still permit it (re-checked here, not trusted from
- *      the possibly-stale cached listing).
- * Only then is the command run via executeCommandV3.
+ * Execute a tool call. Live RBAC (`authorityValidUntil`, `tool.requiredPermissions`,
+ * analytics grant, and `permits`) is enforced BEFORE `tool-router.ts` runs `executeCommandV3`.
  */
 export async function executeToolCall(args: ExecuteToolCallArgs): Promise<CallToolResult> {
   const { name, visibleTools, permits, tenantId, resolvePlatform, analytics, collector, logger, gatewayUrl } = args;
+  const now = args.now ?? Date.now();
   const t0 = Date.now();
 
   if (!permits) {
-  return mcpToolError({ code: 'KB_AUTH_REQUIRED', details: { gatewayUrl: gatewayUrl ?? '<url>' } });
+    return mcpToolError({ code: 'KB_AUTH_REQUIRED', details: { gatewayUrl: gatewayUrl ?? '<url>' } });
   }
 
-  const tool = visibleTools.find((t) => t.name === name);
+  if (args.authorityValidUntil !== undefined && now >= args.authorityValidUntil) {
+    return mcpToolError({ code: 'KB_AUTH_FORBIDDEN', details: { permission: 'authorityValidUntil' } });
+  }
+
+  let tool = visibleTools.find((t) => t.name === name);
+  let foundInHiddenCatalog = false;
+  if (!tool && args.allTools) {
+    tool = args.allTools.find((t) => t.name === name);
+    foundInHiddenCatalog = Boolean(tool);
+  }
   if (!tool) {
     return mcpToolError({ code: 'KB_RUNTIME_MCP_UNKNOWN_TOOL', details: { tool: name } });
   }
 
-  // Authoritative gate — independent of the cached visibility list. When the
-  // platform supplies a real policy, a tool that became forbidden after it was
-  // cached is rejected here with no server code change.
+  const shouldCheckPluginRbac =
+    Boolean(args.enforcePluginRbac) ||
+    Boolean(tool.requiredPermissions && tool.requiredPermissions.length > 1 && args.callerPermissions !== undefined);
+  if (shouldCheckPluginRbac) {
+    const rbacDecision = checkToolPluginPermissions(
+      tool,
+      args.callerPermissions ?? [],
+      Boolean(args.enforcePluginRbac),
+    );
+    if (!rbacDecision.allowed) {
+      return mcpToolError({
+        code: 'KB_AUTH_FORBIDDEN',
+        details: { permission: rbacDecision.missingPermission },
+      });
+    }
+  }
+
   if (!canUseAnalyticsTool(tool, args.callerPermissions)) {
     return mcpToolError({ code: 'KB_AUTH_FORBIDDEN', details: { permission: 'analytics:read' } });
   }
-  if (!permits(tool.operationType, tool.pluginId)) {
+  if (!permits(tool.operationType, tool.pluginId) || foundInHiddenCatalog) {
     return mcpToolError({ code: 'KB_AUTH_FORBIDDEN', details: { permission: actionForOperation(tool.operationType) } });
   }
 
@@ -293,6 +406,7 @@ export async function executeToolCall(args: ExecuteToolCallArgs): Promise<CallTo
       args.projectId,
       args.mode,
       args.userId,
+      args.caller,
     );
   } catch (error) {
     const durationMs = Date.now() - t0;

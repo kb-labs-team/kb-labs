@@ -41,7 +41,8 @@ import type {
   HostContext,
 } from '@kb-labs/plugin-execution'
 import type { PermissionSpec } from '@kb-labs/plugin-contracts'
-import { getHandlerPermissions } from '@kb-labs/plugin-contracts'
+import { getHandlerPermissions, getSurfaceRequiredPermissions } from '@kb-labs/plugin-contracts'
+import { resolvePluginPermissionId } from '@kb-labs/core-contracts'
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts'
 import type {
   Runner,
@@ -97,6 +98,11 @@ export interface SandboxRunnerOptions {
    */
   analytics?: IAnalytics
 }
+
+export type StepRbacTarget =
+  | { readonly kind: 'plugin'; readonly pluginId: string; readonly requiredPermissions: readonly string[] }
+  | { readonly kind: 'builtin'; readonly builtinId: string }
+  | { readonly kind: 'unresolved' }
 
 interface PluginCommandResolution {
   pluginId: string
@@ -307,6 +313,8 @@ export class SandboxRunner implements Runner {
       ...(context.projectId ? { projectId: context.projectId } : {}),
       ...(context.tenantId ? { tenantId: context.tenantId } : {}),
       ...(context.mode ? { mode: context.mode } : {}),
+      ...(context.caller ? { caller: context.caller } : {}),
+      ...(context.caller?.userId ? { userId: context.caller.userId } : {}),
       pluginId: resolution.pluginId,
       pluginVersion: resolution.pluginVersion,
       requestId,
@@ -474,6 +482,108 @@ export class SandboxRunner implements Runner {
         phase: 'response',
       }),
     }
+  }
+
+  /**
+   * Inspect a step's manifest target and required RBAC permissions BEFORE execution (`S-402.7`, `S-403.7`).
+   */
+  inspectStepRbacTarget(spec: StepSpec): StepRbacTarget {
+    const uses = spec.uses
+    if (!uses) {
+      return { kind: 'unresolved' }
+    }
+    if (uses.startsWith('builtin:')) {
+      return { kind: 'builtin', builtinId: uses }
+    }
+
+    const snapshot = this.cliApi.snapshot()
+    const manifests = snapshot.manifests ?? []
+
+    if (uses.startsWith('plugin:')) {
+      const pluginRef = uses.slice('plugin:'.length)
+      const parts = pluginRef.split('/')
+      let pluginId: string
+      let handlerParts: string[]
+      if (parts[0]?.startsWith('@') && parts.length >= 3) {
+        pluginId = `${parts[0]}/${parts[1]}`
+        handlerParts = parts.slice(2)
+      } else {
+        pluginId = parts[0] ?? ''
+        handlerParts = parts.slice(1)
+      }
+      const handlerName = handlerParts.join('/')
+      const entry = manifests.find(
+        (m) => m.pluginId === pluginId || m.pluginId.endsWith(`/${pluginId}`),
+      )
+      if (!entry) {
+        return { kind: 'plugin', pluginId: pluginId || uses, requiredPermissions: [] }
+      }
+      const handler = (entry.manifest.workflows?.handlers ?? []).find(
+        (h: { id: string }) => h.id === handlerName,
+      )
+      const requiredPermissions = handler
+        ? getSurfaceRequiredPermissions(handler).map((p) =>
+            resolvePluginPermissionId(entry.pluginId, p),
+          )
+        : []
+      return {
+        kind: 'plugin',
+        pluginId: entry.pluginId,
+        requiredPermissions,
+      }
+    }
+
+    if (uses.startsWith('command:')) {
+      const commandName = uses.slice('command:'.length)
+      for (const entry of manifests) {
+        const command = (entry.manifest.cli?.commands ?? []).find((c) => c.path === commandName)
+        if (command) {
+          const requiredPermissions = getSurfaceRequiredPermissions(command).map((p) =>
+            resolvePluginPermissionId(entry.pluginId, p),
+          )
+          return {
+            kind: 'plugin',
+            pluginId: entry.pluginId,
+            requiredPermissions,
+          }
+        }
+      }
+      return { kind: 'unresolved' }
+    }
+
+    const explicitJobPrefix = uses.startsWith('job:')
+    if (!explicitJobPrefix && uses.startsWith('workflow:')) {
+      return { kind: 'unresolved' }
+    }
+    const ref = explicitJobPrefix ? uses.slice('job:'.length) : uses
+    const sep = ref.lastIndexOf(':')
+    if (sep > 0 && sep < ref.length - 1) {
+      const pluginId = ref.slice(0, sep)
+      const jobId = ref.slice(sep + 1)
+      const entry = manifests.find(
+        (m) => m.pluginId === pluginId || m.pluginId.endsWith(`/${pluginId}`),
+      )
+      if (entry) {
+        const handler = (entry.manifest.jobs?.handlers ?? []).find((h) => h.id === jobId)
+        const cronSchedule = (entry.manifest.cron?.schedules ?? []).find(
+          (s) => s.id === jobId || s.job?.type === jobId,
+        )
+        const rawPerms = [
+          ...(handler ? getSurfaceRequiredPermissions(handler) : []),
+          ...(cronSchedule ? getSurfaceRequiredPermissions(cronSchedule) : []),
+        ]
+        const requiredPermissions = [
+          ...new Set(rawPerms.map((p) => resolvePluginPermissionId(entry.pluginId, p))),
+        ]
+        return {
+          kind: 'plugin',
+          pluginId: entry.pluginId,
+          requiredPermissions,
+        }
+      }
+    }
+
+    return { kind: 'unresolved' }
   }
 
   /**

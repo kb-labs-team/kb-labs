@@ -30,16 +30,18 @@ export const isUsableAdmin = (
     && user.tenantId === options.tenantId
     && (options.allowedStatuses ?? ['active']).includes(user.status)
     && (!options.requireBootstrapOwnership || user.bootstrapManaged === true)
-    && memberships.some((membership) =>
+    && (user.isOwner === true || memberships.some((membership) =>
       membership.userId === user.userId
       && membership.tenantId === options.tenantId
-      && membership.groupId === 'tenant-admin');
+      && membership.groupId === 'tenant-admin'));
   if (!accountIsAdmin || user === null) {
     return { usable: false, unavailableProviders: [] };
   }
   const operationalProviders = options.providers.filter((provider) => provider.operational.state === 'operational');
   const usable = operationalProviders.some((provider) =>
     provider.kind === 'redirect'
+    || provider.kind === 'credentials'
+    || provider.kind === 'request'
     || (provider.kind === 'password'
       && credentials.some((credential) =>
         credential.userId === user.userId && credential.providerId === provider.id)));

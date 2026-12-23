@@ -46,6 +46,10 @@ export const AgentConfigSchema = z.object({
   namespaceId: z.string().default('default'),
   /** Host type: local (developer laptop) or cloud (provisioned container) */
   hostType: z.enum(['local', 'cloud']).default('local'),
+  /** Optional single project binding advertised on connect. */
+  projectId: z.string().optional(),
+  /** Optional multi-project bindings advertised on connect. */
+  projectIds: z.array(z.string()).optional(),
   /**
    * Explicit list of workspace paths the agent is allowed to access.
    * Principle of least privilege: no access outside these paths.

@@ -482,6 +482,7 @@ const ADAPTER_SLOT_CONTRACTS: Record<string, string> = {
   vectorStore: 'IVectorStore',
   logs: 'ILogReader',
   snapshotManager: 'ISnapshotManager',
+  authProvider: 'IAuthAdapter',
 };
 
 /** Whether a manifest declares the platform slot through its identity fields. */
@@ -490,6 +491,9 @@ export function adapterManifestProvidesSlot(manifest: AdapterManifest, slot: str
   const contract = ADAPTER_SLOT_CONTRACTS[slot];
   if (!contract) {return false;}
   const roles = Array.isArray(manifest.implements) ? manifest.implements : [manifest.implements];
+  if (slot === 'authProvider') {
+    return roles.includes('IAuthAdapter') || roles.includes('IIdentityProvider');
+  }
   return roles.includes(contract);
 }
 

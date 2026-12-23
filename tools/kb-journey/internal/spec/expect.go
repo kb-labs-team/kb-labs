@@ -98,19 +98,51 @@ func EvaluateExpect(exp *ExpectSpec, out map[string]any, env map[string]string, 
 	}
 
 	if exp.NoSecret != nil && *exp.NoSecret {
-		rawText := getRendered()
 		secrets := diag.CollectSecrets(env, extraSecrets)
+		rawText := getRendered()
 		for _, sec := range secrets {
 			if strings.Contains(rawText, sec) {
 				return fmt.Errorf("expect.noSecret failed: step output leaked a secret value")
 			}
 		}
-		if diag.RedactText(rawText, env, extraSecrets...) != rawText {
+		if hasUnredactedSecretPattern(out, env, extraSecrets...) {
 			return fmt.Errorf("expect.noSecret failed: step output contains an unredacted secret pattern")
 		}
 	}
 
 	return nil
+}
+
+func hasUnredactedSecretPattern(v any, env map[string]string, extraSecrets ...string) bool {
+	switch typed := v.(type) {
+	case string:
+		return typed != "" && diag.RedactText(typed, env, extraSecrets...) != typed
+	case map[string]any:
+		for _, val := range typed {
+			if hasUnredactedSecretPattern(val, env, extraSecrets...) {
+				return true
+			}
+		}
+	case map[string]string:
+		for _, val := range typed {
+			if hasUnredactedSecretPattern(val, env, extraSecrets...) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range typed {
+			if hasUnredactedSecretPattern(item, env, extraSecrets...) {
+				return true
+			}
+		}
+	case []string:
+		for _, item := range typed {
+			if hasUnredactedSecretPattern(item, env, extraSecrets...) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func renderOutputText(out map[string]any) string {

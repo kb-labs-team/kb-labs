@@ -4,7 +4,7 @@
  */
 
 import type { FastifyReply } from 'fastify';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
+import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import { readForwardedIdentity, type ForwardedIdentityHeaders } from '@kb-labs/gateway-contracts';
 import type { MarketplaceScope } from '@kb-labs/marketplace-contracts';
@@ -35,7 +35,7 @@ export function requirePlatformSettingsWrite(
   if (
     identity.kind === 'identity' &&
     !isDisallowedSource(identity.auth.source) &&
-    identity.auth.permissions.includes(permission)
+    permissionSetAllows(identity.auth.permissions, permission)
   ) { return true; }
   const hint = identity.kind === 'identity'
     ? undefined
@@ -102,7 +102,7 @@ export function requireMutatingScopeIdentity(
     });
     return false;
   }
-  if (isDisallowedSource(identity.auth.source) || !identity.auth.permissions.includes(PERMISSIONS.PLUGINS_WRITE)) {
+  if (isDisallowedSource(identity.auth.source) || !permissionSetAllows(identity.auth.permissions, PERMISSIONS.PLUGINS_WRITE)) {
     reply.code(403).send({
       ok: false,
       error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
@@ -115,4 +115,35 @@ export function requireMutatingScopeIdentity(
     return false;
   }
   return true;
+}
+
+export function isOwnerReauthenticatedHeaders(headers: ForwardedIdentityHeaders): boolean {
+  const secret = process.env.GATEWAY_INTERNAL_SECRET;
+  if (!secret && process.env.KB_SECURED_MODE !== 'true') {
+    return true;
+  }
+  const identity = readForwardedIdentity(headers, secret);
+  return (
+    identity.kind === 'identity' &&
+    !isDisallowedSource(identity.auth.source) &&
+    identity.auth.assurance === 'owner-reauthenticated'
+  );
+}
+
+export function requireOwnerReauthenticatedForAuthProvider(
+  headers: ForwardedIdentityHeaders,
+  reply: FastifyReply,
+): boolean {
+  if (rejectCrossOrigin(headers, reply)) { return false; }
+  if (isOwnerReauthenticatedHeaders(headers)) {
+    return true;
+  }
+  reply.code(403).send({
+    ok: false,
+    error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+      details: { permission: 'owner-reauthenticated' },
+      message: 'Installing, replacing, or mutating an authProvider adapter package requires an owner-reauthenticated session.',
+    }),
+  });
+  return false;
 }

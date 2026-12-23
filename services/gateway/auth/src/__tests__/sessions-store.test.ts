@@ -15,9 +15,10 @@
 
 import { describe, expect, it, beforeEach } from 'vitest';
 import { createInMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
-import type { IDocumentDatabase } from '@kb-labs/core-platform/adapters';
+import type { BaseDocument, IDocumentDatabase } from '@kb-labs/core-platform/adapters';
 import {
   SessionsStore,
+  isSessionFamilyActive,
   RefreshReuseDetectedError,
   RefreshNotFoundError,
   RefreshExpiredError,
@@ -197,5 +198,136 @@ describe('listFamiliesByUser', () => {
 
   it('returns [] for unknown user', async () => {
     expect(await sessions.listFamiliesByUser('nope')).toEqual([]);
+  });
+
+  // case: S-400.4
+  it('persists immutable surface and separate ownerStepUpUntil across markOwnerStepUp and refresh rotation (H1, M4)', async () => {
+    const created = await sessions.createSession({
+      userId: 'u-owner',
+      tenantId: 't1',
+      deviceCtx: { userAgent: 'cli' },
+      surface: 'recovery',
+    });
+
+    const initial = await sessions.getFamily(created.familyId);
+    expect(initial?.surface).toBe('recovery');
+    expect(initial?.ownerStepUpUntil).toBeUndefined();
+
+    const stepUpUntil = nowMs + 10 * 60_000;
+    expect(await sessions.markOwnerStepUp(created.familyId, stepUpUntil)).toBe(true);
+    expect(await sessions.markOwnerStepUp('missing-family', stepUpUntil)).toBe(false);
+
+    nowMs += 1_000;
+    const rotated = await sessions.rotateRefresh(created.refreshJti);
+    expect(rotated.familyId).toBe(created.familyId);
+
+    const after = await sessions.getFamily(created.familyId);
+    expect(after?.surface).toBe('recovery');
+    expect(after?.ownerStepUpUntil).toBe(stepUpUntil);
+    expect((await sessions.listFamiliesByUser('u-owner'))[0]).toMatchObject({
+      familyId: created.familyId,
+      surface: 'recovery',
+      ownerStepUpUntil: stepUpUntil,
+    });
+  });
+
+  it('R2-H3: enforces hard absoluteExpiresAt on createSession and rotateRefresh (including grace window and missing family)', async () => {
+    const absExpiry = nowMs + 90_000;
+    await expect(
+      sessions.createSession({
+        userId: 'u-abs',
+        tenantId: 't1',
+        deviceCtx: {},
+        absoluteExpiresAt: nowMs,
+      }),
+    ).rejects.toThrow(/absoluteExpiresAt/);
+
+    const created = await sessions.createSession({
+      userId: 'u-abs',
+      tenantId: 't1',
+      deviceCtx: {},
+      surface: 'recovery',
+      absoluteExpiresAt: absExpiry,
+    });
+    expect(created.refreshExpiresAt).toBe(absExpiry);
+
+    // Rotation before absoluteExpiresAt succeeds and caps newRefreshExpiresAt to absExpiry
+    nowMs += 30_000;
+    const rotated = await sessions.rotateRefresh(created.refreshJti);
+    expect(rotated.newRefreshExpiresAt).toBe(absExpiry);
+
+    // After absoluteExpiresAt (even inside 5s grace of first rotation? Advance past absExpiry):
+    nowMs = absExpiry;
+    await expect(sessions.rotateRefresh(rotated.newJti)).rejects.toBeInstanceOf(
+      RefreshExpiredError,
+    );
+    await expect(sessions.rotateRefresh(created.refreshJti)).rejects.toBeInstanceOf(
+      RefreshExpiredError,
+    );
+
+    // Orphaned refresh token whose family row is missing returns RefreshNotFoundError
+    const orphan = await sessions.createSession({
+      userId: 'u-orphan',
+      tenantId: 't1',
+      deviceCtx: {},
+    });
+    await docs.deleteMany<BaseDocument & { familyId: string }>('session_families', {
+      familyId: { $eq: orphan.familyId },
+    });
+    await expect(sessions.rotateRefresh(orphan.refreshJti)).rejects.toBeInstanceOf(
+      RefreshNotFoundError,
+    );
+  });
+
+  it('R3-H3: hasActiveFamily and isSessionFamilyActive enforce absoluteExpiresAt', async () => {
+    const absExpiry = nowMs + 60_000;
+    const created = await sessions.createSession({
+      userId: 'u-live',
+      tenantId: 't1',
+      deviceCtx: {},
+      absoluteExpiresAt: absExpiry,
+    });
+
+    expect(await sessions.hasActiveFamily(created.familyId, 'u-live')).toBe(true);
+    expect(await sessions.hasActiveFamily(created.familyId, 'u-other')).toBe(false);
+
+    nowMs = absExpiry - 1;
+    expect(await sessions.hasActiveFamily(created.familyId, 'u-live')).toBe(true);
+
+    nowMs = absExpiry;
+    expect(await sessions.hasActiveFamily(created.familyId, 'u-live')).toBe(false);
+
+    nowMs = absExpiry + 10_000;
+    expect(await sessions.hasActiveFamily(created.familyId, 'u-live')).toBe(false);
+
+    expect(isSessionFamilyActive(null, 'u-live', nowMs)).toBe(false);
+    expect(
+      isSessionFamilyActive(
+        {
+          familyId: 'f1',
+          userId: 'u-live',
+          tenantId: 't1',
+          createdAt: nowMs - 10_000,
+          lastUsedAt: nowMs - 10_000,
+          absoluteExpiresAt: absExpiry,
+        },
+        'u-live',
+        absExpiry - 1,
+      ),
+    ).toBe(true);
+    expect(
+      isSessionFamilyActive(
+        {
+          familyId: 'f1',
+          userId: 'u-live',
+          tenantId: 't1',
+          createdAt: nowMs - 10_000,
+          lastUsedAt: nowMs - 10_000,
+          absoluteExpiresAt: absExpiry,
+        },
+        'u-live',
+        absExpiry,
+      ),
+    ).toBe(false);
   });
 });

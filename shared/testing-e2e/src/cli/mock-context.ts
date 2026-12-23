@@ -14,8 +14,8 @@
  */
 
 import { vi } from 'vitest';
-import { noopUI } from '@kb-labs/plugin-contracts';
-import type { PluginContextV3, UIFacade } from '@kb-labs/plugin-contracts';
+import { noopUI, permissionSetAllows, resolvePluginPermissionId } from '@kb-labs/plugin-contracts';
+import type { PluginCallerContext, PluginContextV3, UIFacade } from '@kb-labs/plugin-contracts';
 
 export interface MockContextOptions {
   /** Override specific UIFacade methods (merged with noopUI). */
@@ -26,6 +26,8 @@ export interface MockContextOptions {
   pluginId?: string;
   /** Raw platform configuration returned by platform.config.getRawConfig(). */
   platformConfig?: unknown;
+  /** Optional caller RBAC permissions override (defaults to `['*']`). */
+  callerPermissions?: Iterable<string>;
 }
 
 /**
@@ -105,10 +107,32 @@ export function createMockContext(opts: MockContextOptions = {}): PluginContextV
     events: { emit: vi.fn(async () => {}) },
   } as unknown as PluginContextV3['api'];
 
+  const resolvedPluginId = opts.pluginId ?? 'test-plugin';
+  const callerPerms = new Set<string>(opts.callerPermissions ?? ['*']);
+  const caller: PluginCallerContext = Object.freeze({
+    authenticated: true,
+    principalId: 'local-admin',
+    principalType: 'local',
+    tenantId: 'local',
+    userId: 'local-admin',
+    permissions: callerPerms,
+    hasPermission: (id: string) => permissionSetAllows(callerPerms, id, resolvedPluginId),
+    requirePermission: (id: string) => {
+      if (!permissionSetAllows(callerPerms, id, resolvedPluginId)) {
+        const resolved = resolvePluginPermissionId(resolvedPluginId, id);
+        throw Object.assign(new Error(`Permission denied: ${resolved}`), {
+          code: 'KB_AUTH_FORBIDDEN',
+          httpStatus: 403,
+          statusCode: 403,
+        });
+      }
+    },
+  });
+
   return {
     host: 'cli',
     requestId: 'test-request-id',
-    pluginId: opts.pluginId ?? 'test-plugin',
+    pluginId: resolvedPluginId,
     pluginVersion: '0.0.0',
     cwd: opts.cwd ?? process.cwd(),
     trace: {
@@ -120,6 +144,7 @@ export function createMockContext(opts: MockContextOptions = {}): PluginContextV
       recordError: () => {},
     },
     hostContext: { host: 'cli', binaryName: 'kb', argv: [] } as unknown as PluginContextV3['hostContext'],
+    caller,
     ui,
     platform,
     runtime,

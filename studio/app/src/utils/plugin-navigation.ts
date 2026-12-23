@@ -1,7 +1,7 @@
 import { normalizeStudioNavigationSection, type StudioNavigationSection } from '@kb-labs/plugin-contracts/studio-navigation';
 import type { PluginI18nManifestOverlay } from '@kb-labs/plugin-contracts/i18n';
 import type { StudioRegistryV2 } from '@kb-labs/studio-federation';
-import { canAccessPluginMenu } from './plugin-access';
+import { canAccessPluginMenu, type PluginAccessOptions } from './plugin-access';
 
 type PluginNavRoute = {
   key: string;
@@ -26,13 +26,15 @@ export type ManifestI18nMap = Readonly<Record<string, {
   manifest: PluginI18nManifestOverlay;
 }>>;
 
+export type PluginNavOptions = PluginAccessOptions & {
+  manifestI18n?: ManifestI18nMap;
+  locale?: string;
+};
+
 export function buildPluginNavModel(
   registry: StudioRegistryV2,
   permissions: ReadonlySet<string>,
-  options?: {
-    manifestI18n?: ManifestI18nMap;
-    locale?: string;
-  },
+  options?: PluginNavOptions,
 ): PluginNavModel[] {
   const groups = new Map<string, PluginNavModel>();
   const manifestI18n = options?.manifestI18n;
@@ -41,7 +43,9 @@ export function buildPluginNavModel(
   for (const plugin of registry.plugins) {
     if (!plugin.menus || plugin.menus.length === 0) { continue; }
 
-    const menus = plugin.menus.filter((menu) => canAccessPluginMenu(plugin, menu, permissions));
+    const menus = plugin.menus.filter((menu) =>
+      canAccessPluginMenu(plugin, menu, permissions, options),
+    );
     if (!menus.length) { continue; }
     const parentMenu = menus.find((m) => !m.parentId);
     const overlay = manifestI18n?.[plugin.pluginId]?.manifest;

@@ -3,7 +3,11 @@
  */
 
 import type { ManifestV3 } from "./manifest.js";
-import { STUDIO_NAVIGATION_SECTIONS, isManifestV3 } from "./manifest.js";
+import {
+  STUDIO_NAVIGATION_SECTIONS,
+  isManifestV3,
+  validateManifestRbacDeclarations,
+} from "./manifest.js";
 
 /**
  * Parse and validate JSON manifest
@@ -143,6 +147,12 @@ export function validateManifest(manifest: ManifestV3): {
         `Invalid studio.navigation.section "${section}" (expected one of: ${STUDIO_NAVIGATION_SECTIONS.map((s) => s.id).join(", ")})`,
       );
     }
+  }
+
+  // Validate opt-in caller RBAC declarations
+  if (manifest.rbac !== undefined && manifest.id) {
+    const rbacValidation = validateManifestRbacDeclarations(manifest);
+    errors.push(...rbacValidation.errors);
   }
 
   return {

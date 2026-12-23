@@ -31,6 +31,12 @@ outputs:
   cookie:
     value: "${{ steps.login.out.cookie }}"
     description: Acquired session cookie header (redacted from evidence artifacts).
+  cookieHeader:
+    value: "${{ steps.login.out.cookieHeader }}"
+    description: Full serialized Cookie header for browser-mode sessions (redacted from evidence artifacts).
+  csrfToken:
+    value: "${{ steps.login.out.csrfToken }}"
+    description: CSRF token paired with browser-mode session cookies (redacted from evidence artifacts).
   storageStatePath:
     value: "${{ steps.login.out.storageStatePath }}"
     description: Path to persisted browser storage state file.

@@ -22,7 +22,7 @@ var (
 	usesRefRe  = regexp.MustCompile(`^steps/[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 	varRefRe   = regexp.MustCompile(`^vars\.[A-Za-z_][A-Za-z0-9_]*$`)
 	inputRefRe = regexp.MustCompile(`^inputs\.[A-Za-z_][A-Za-z0-9_]*$`)
-	stepOutRe  = regexp.MustCompile(`^steps\.([a-zA-Z][a-zA-Z0-9_-]*)\.out\.([A-Za-z_][A-Za-z0-9_]*)$`)
+	stepOutRe  = regexp.MustCompile(`^steps\.([a-zA-Z][a-zA-Z0-9_-]*)\.out\.([A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)$`)
 	authRefRe  = regexp.MustCompile(`^auth\.([A-Za-z_][A-Za-z0-9_]*)$`)
 	envRefRe   = regexp.MustCompile(`^env\.[A-Za-z_][A-Za-z0-9_]*$`)
 )
@@ -773,6 +773,17 @@ func validateStep(filePath, field string, st *StepSpec, sNode *yaml.Node, inComp
 		} else if st.action == "pty" {
 			if err := validatePTYAction(filePath, field+".pty", actionInput, false); err != nil {
 				return err
+			}
+		} else if st.action == "http" {
+			if rawFR, ok := actionInput["followRedirects"]; ok {
+				if _, isBool := rawFR.(bool); !isBool {
+					return &ValidationError{
+						File:    filePath,
+						Line:    st.line,
+						Field:   field + ".http.followRedirects",
+						Message: "http.followRedirects must be a boolean",
+					}
+				}
 			}
 		}
 		if err := validateValueInterpolations(filePath, field+"."+st.action, actionInput, inCompositeStep, earlierIDs, true); err != nil {

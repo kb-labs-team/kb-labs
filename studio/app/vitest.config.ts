@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const workspaceRoot = path.resolve(__dirname, '../../..');
+const workspaceRoot = path.resolve(__dirname, '../..');
 // Real jsdom component tests have measured at 8.3s under four-way CPU load.
 const STUDIO_TEST_TIMEOUT_MS = 15_000;
 

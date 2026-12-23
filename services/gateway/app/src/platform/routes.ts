@@ -16,7 +16,7 @@ import { PermissionError, type PermissionSpec, type PlatformServices } from '@kb
 import { applyPluginGovernance, normalizeExecutionScope } from '@kb-labs/plugin-runtime';
 import type { PlatformAppsStore } from '@kb-labs/gateway-auth';
 import { sendAuthError } from '../auth/error-response.js';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
+import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import { createErrorEnvelope, toErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import { createUxFailureResult, createUxSuccessResult } from '@kb-labs/core-platform/ux-result';
 import {
@@ -319,16 +319,16 @@ export function registerPlatformRoutes(
         const requiredPermission = isMutatingAdmin
           ? PERMISSIONS.PLATFORM_SETTINGS_WRITE
           : PERMISSIONS.PLATFORM_SETTINGS_READ;
-        if (!auth.permissions.includes(requiredPermission)) {
+        if (!permissionSetAllows(auth.permissions, requiredPermission)) {
           return sendAuthError(reply, 403, requiredPermission, undefined, undefined, { durationMs: 0 });
         }
       }
 
-      if (auth.source === 'api-token' && ADMIN_ONLY_ADAPTERS.has(adapterName) && !auth.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+      if (auth.source === 'api-token' && ADMIN_ONLY_ADAPTERS.has(adapterName) && !permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
         return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE, undefined, undefined, { durationMs: 0 });
       }
 
-      if (auth.type === 'user' && ADMIN_ONLY_ADAPTERS.has(adapterName) && !auth.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_READ)) {
+      if (auth.type === 'user' && ADMIN_ONLY_ADAPTERS.has(adapterName) && !permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_READ)) {
         return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_READ, undefined, undefined, { durationMs: 0 });
       }
 

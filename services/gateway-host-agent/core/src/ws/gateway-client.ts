@@ -47,6 +47,10 @@ export interface GatewayClientOptions {
   onTokenExpired?: () => Promise<void>;
   /** Capabilities this host provides — sent in hello message so Gateway can route by capability */
   capabilities?: string[];
+  /** Optional single project binding advertised on connect (`R3-H4`). */
+  projectId?: string;
+  /** Optional multi-project bindings advertised on connect (`R3-H4`). */
+  projectIds?: readonly string[];
   /** Host type for workspace agent routing */
   hostType?: 'local' | 'cloud';
   /** Workspace info advertised on connect */
@@ -304,6 +308,20 @@ export class GatewayClient {
   }
 
   private onOpen(): void {
+    const projectId =
+      typeof this.opts.projectId === 'string' && this.opts.projectId.trim() !== ''
+        ? this.opts.projectId.trim()
+        : undefined;
+    const projectIds = Array.isArray(this.opts.projectIds)
+      ? [
+          ...new Set(
+            this.opts.projectIds
+              .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+              .map((id) => id.trim()),
+          ),
+        ]
+      : undefined;
+
     this.send({
       type: 'hello',
       protocolVersion: '1.0',
@@ -311,6 +329,8 @@ export class GatewayClient {
       hostId: this.hostId ?? undefined,
       capabilities: this.opts.capabilities ?? [],
       hostType: this.opts.hostType,
+      ...(projectId !== undefined ? { projectId } : {}),
+      ...(projectIds !== undefined && projectIds.length > 0 ? { projectIds } : {}),
       workspaces: this.opts.workspaces,
       plugins: this.opts.plugins,
     });

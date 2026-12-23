@@ -31,6 +31,7 @@ import { importLegacyWorkflowHistory } from "./legacy-history-importer.js";
 import { inspectLegacyProjectStorageOrigin } from "./legacy-storage-origin.js";
 import { shutdownWorkflowComponents } from "./shutdown-components.js";
 import { WorkflowAdmission } from "./workflow-admission.js";
+import { createWorkflowDaemonRbacDeps, syncWorkflowRbacPluginCatalog } from "./rbac-deps.js";
 
 /**
  * Bootstrap workflow daemon.
@@ -311,6 +312,21 @@ export async function setup({
   });
 
   bootstrapLogger.info("Creating HTTP server");
+  const isSecuredMode =
+    Boolean(process.env.GATEWAY_INTERNAL_SECRET) || process.env.KB_SECURED_MODE === "true";
+  const rbacDeps = isSecuredMode && platform.documentDatabase
+    ? createWorkflowDaemonRbacDeps(platform.documentDatabase, platform.eventBus, {
+        localMode: false,
+      })
+    : undefined;
+  if (rbacDeps) {
+    await syncWorkflowRbacPluginCatalog(rbacDeps, cliApi).catch((err: unknown) => {
+      bootstrapLogger.warn("Failed to sync RBAC plugin catalog on workflow startup", {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    });
+  }
+
   const admission = new WorkflowAdmission();
   const server = await createServer({
     projectId,
@@ -321,6 +337,7 @@ export async function setup({
     cronDiscovery,
     logger: createWorkflowLogger("api", "workflow.api"),
     admission,
+    ...(rbacDeps ? { rbac: rbacDeps } : {}),
   });
 
   await server.listen(getListenOptions(port, host));
@@ -342,6 +359,7 @@ export async function setup({
     projectId,
     concurrency: parseInt(process.env.WORKFLOW_CONCURRENCY ?? "5", 10),
     debugMode,
+    ...(rbacDeps ? { rbac: rbacDeps } : {}),
   });
 
   bootstrapLogger.info("Starting WorkflowWorker");

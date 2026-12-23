@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
+import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import { createErrorEnvelope } from '@kb-labs/core-platform';
 import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
 
@@ -17,7 +17,7 @@ export async function requireRestOperator(request: FastifyRequest, reply: Fastif
     identity.kind === 'identity' &&
     identity.auth.source !== 'host-runner' &&
     identity.auth.source !== 'platform-app' &&
-    identity.auth.permissions.includes(PERMISSIONS.USERS_READ)
+    permissionSetAllows(identity.auth.permissions, PERMISSIONS.USERS_READ)
   ) {
     return;
   }

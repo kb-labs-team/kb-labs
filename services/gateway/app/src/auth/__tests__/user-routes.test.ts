@@ -33,7 +33,6 @@ import fastifyCookie from '@fastify/cookie';
 import { createInMemoryDocumentDatabase, createInMemoryKVStore } from '@kb-labs/sdk/testing';
 import type { ILogger } from '@kb-labs/core-platform';
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
 import {
   UsersStore,
   CredentialsStore,
@@ -769,7 +768,7 @@ describe('GET /auth/providers', () => {
 
     expect(r.statusCode).toBe(200);
     const body = r.json() as { providers: { id: string; kind: string }[] };
-    expect(body.providers).toContainEqual({ id: 'email-password', kind: 'password' });
+    expect(body.providers).toContainEqual(expect.objectContaining({ id: 'email-password', kind: 'password' }));
   });
 });
 
@@ -1348,64 +1347,23 @@ describe('GET /auth/users (admin only)', () => {
     } });
   });
 
-  it('changes a tenant user role and updates permissions on their next request', async () => {
-    await ctx.users.create({ userId: 'role-target', tenantId: TENANT_ID, email: 'member@test.com', status: 'active' });
-    await ctx.memberships.addMembership({ userId: 'role-target', tenantId: TENANT_ID, groupId: 'tenant-member' });
-    await ctx.credentials.setCredential({ userId: 'role-target', providerId: 'email-password', hash: await bcryptjs.hash('MemberPass123!', 4) });
+  it('removes legacy POST /auth/users/:id/role endpoint (C2)', async () => {
     const admin = await loginAndGetCookies(ctx.app, { email: 'admin@test.com', password: 'Password123!' });
-    const changed = await ctx.app.inject({
-      method: 'POST', url: '/auth/users/role-target/role',
+    const legacy = await ctx.app.inject({
+      method: 'POST', url: '/auth/users/admin-1/role',
       headers: { host: HOST, cookie: admin.cookieHeader, 'x-csrf-token': admin.csrfToken },
-      payload: { role: 'admin' },
+      payload: { role: 'member' },
     });
-    expect(changed.statusCode).toBe(200);
-    const listed = await ctx.app.inject({ method: 'GET', url: '/auth/users', headers: { host: HOST, cookie: admin.cookieHeader } });
-    expect(listed.json().users.find((user: { userId: string }) => user.userId === 'role-target').role).toBe('admin');
-    const member = await loginAndGetCookies(ctx.app, { email: 'member@test.com', password: 'MemberPass123!' });
-    const permissions = await ctx.app.inject({ method: 'GET', url: '/auth/permissions', headers: { host: HOST, cookie: member.cookieHeader } });
-    expect(permissions.json().permissions).toContain('users:read');
+    expect(legacy.statusCode).toBe(404);
   });
 
-  it('prevents disabling or demoting the final active administrator', async () => {
+  it('prevents disabling the final active administrator', async () => {
     const admin = await loginAndGetCookies(ctx.app, { email: 'admin@test.com', password: 'Password123!' });
     const disable = await ctx.app.inject({ method: 'POST', url: '/auth/users/admin-1/disable',
       headers: { host: HOST, cookie: admin.cookieHeader, 'x-csrf-token': admin.csrfToken } });
     expect(disable.statusCode).toBe(409);
     expect(disable.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_LAST_ADMIN', hint: expect.any(String) } });
-    const demote = await ctx.app.inject({ method: 'POST', url: '/auth/users/admin-1/role',
-      headers: { host: HOST, cookie: admin.cookieHeader, 'x-csrf-token': admin.csrfToken }, payload: { role: 'member' } });
-    expect(demote.statusCode).toBe(409);
-    expect(demote.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_LAST_ADMIN', hint: expect.any(String) } });
     expect((await ctx.users.getById('admin-1'))?.status).toBe('active');
-  });
-
-  it('serializes concurrent demotions of the last two admins so exactly one remains active', async () => {
-    await seedAdmin(ctx, { userId: 'admin-2', email: 'admin2@test.com', password: 'Password123!' });
-    const admin = await loginAndGetCookies(ctx.app, { email: 'admin@test.com', password: 'Password123!' });
-    let permissionChecks = 0;
-    let releaseChecks!: () => void;
-    const bothChecksStarted = new Promise<void>((resolve) => { releaseChecks = resolve; });
-    const checkPermission = ctx.pdp.check.bind(ctx.pdp);
-    ctx.pdp.check = async (principal, permission) => {
-      if (permission === PERMISSIONS.USERS_WRITE) {
-        permissionChecks += 1;
-        if (permissionChecks === 2) {releaseChecks();}
-        if (permissionChecks <= 2) {await bothChecksStarted;}
-      }
-      return checkPermission(principal, permission);
-    };
-    const [firstResult, secondResult] = await Promise.all([
-      ctx.app.inject({ method: 'POST', url: '/auth/users/admin-1/role',
-        headers: { host: HOST, cookie: admin.cookieHeader, 'x-csrf-token': admin.csrfToken }, payload: { role: 'member' } }),
-      ctx.app.inject({ method: 'POST', url: '/auth/users/admin-2/role',
-        headers: { host: HOST, cookie: admin.cookieHeader, 'x-csrf-token': admin.csrfToken }, payload: { role: 'member' } }),
-    ]);
-
-    expect([firstResult.statusCode, secondResult.statusCode].sort()).toEqual([200, 409]);
-    const memberships = await ctx.memberships.listByTenant(TENANT_ID);
-    const adminMemberships = memberships.filter((membership) => membership.groupId === 'tenant-admin');
-    const activeAdmins = await Promise.all(adminMemberships.map(async ({ userId }) => ctx.users.getById(userId)));
-    expect(activeAdmins.filter((user) => user?.status === 'active')).toHaveLength(1);
   });
 });
 

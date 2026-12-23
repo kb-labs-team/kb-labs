@@ -4,11 +4,12 @@
  */
 
 import type { FastifyInstance } from 'fastify';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
 import type { ILogger } from '@kb-labs/core-platform';
 import type { DashboardStatsResponse } from '@kb-labs/workflow-contracts';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
 import type { CronScheduler } from '../cron-scheduler.js';
-import { requireWorkflowIdentity } from './auth-guard.js';
+import { requireWorkflowPermission } from './auth-guard.js';
 import { ok } from './response.js';
 
 export interface StatsAPIOptions {
@@ -16,13 +17,14 @@ export interface StatsAPIOptions {
   hostService: WorkflowHostService;
   cronScheduler?: CronScheduler;
   logger: ILogger;
+  projectId?: string;
 }
 
 export function registerStatsAPI(options: StatsAPIOptions): void {
-  const { server, hostService, cronScheduler } = options;
+  const { server, hostService, cronScheduler, projectId } = options;
 
   server.get('/api/v1/stats', { schema: { tags: ['Stats'], summary: 'Get dashboard statistics' } }, async (request, reply) => {
-    const identity = requireWorkflowIdentity(request.headers, reply);
+    const identity = requireWorkflowPermission(request.headers, reply, PERMISSIONS.WORKFLOWS_READ, { projectId });
     if (!identity) { return; }
     const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
 

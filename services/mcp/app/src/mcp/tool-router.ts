@@ -1,27 +1,24 @@
 /**
  * Tool router — executes a resolved McpTool by routing through the same V3
  * command pipeline the CLI uses (executeCommandV3). Plugin output is captured
- * via the platform's uiProvider mechanism:
- *
- *   bootstrap.ts wires an AsyncLocalStorage-backed uiProvider to the execution
- *   backend. callTool() activates the per-call context via callOutput.run();
- *   the backend calls uiProvider() → createBufferedUI(push) where push appends
- *   to the call-local buffer. Concurrent calls are fully isolated.
- *
- * Multi-tenancy seam: callTool never touches a global platform directly. It
- * resolves the PlatformContainer through `resolvePlatform(tenantId)`. Today that
- * returns the single global container; when the platform gains per-tenant
- * isolation, only the resolver changes — this module stays untouched.
+ * via the platform's uiProvider mechanism.
  */
 
 import path from 'node:path';
 import { executeCommandV3 } from '@kb-labs/cli-runtime';
-import { noopUI, restrictActivityPermissions, restrictAnalyticsReadPermissions } from '@kb-labs/plugin-contracts';
+
+type ExecuteCommandV3Options = Parameters<typeof executeCommandV3>[0];
+import {
+  noopUI,
+  restrictActivityPermissions,
+  restrictAnalyticsReadPermissions,
+  type PlatformServices,
+  type PluginCallerDescriptor,
+  type UIOutput,
+} from '@kb-labs/plugin-contracts';
 import type { PlatformContainer } from '@kb-labs/core-runtime';
-import type { PlatformServices } from '@kb-labs/plugin-contracts';
 import type { ErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import { callOutput } from './output-capture.js';
-import type { UIOutput } from '@kb-labs/plugin-contracts';
 import type { McpTool } from './tool-builder.js';
 
 export type ToolCallResult = {
@@ -70,21 +67,53 @@ function createPlatformServices(container: PlatformContainer): PlatformServices 
   };
 }
 
-/**
- * Execute an MCP tool. tenantId is propagated end-to-end (no loss); the platform
- * container is resolved through the seam so isolation is the platform's concern.
- *
- * Output capture: activates the AsyncLocalStorage context for presentation text
- * and captures the normalized command result directly from executeCommandV3.
- * Ordinary calls preserve readable UI output; JSON calls and data-only commands
- * use the normalized machine result.
- */
 function serializeMachineResult(result: { ok: true; data: unknown; meta?: unknown }): string {
   try {
     return JSON.stringify(result) ?? 'null';
   } catch {
     return 'The command succeeded, but its result could not be represented as JSON.';
   }
+}
+
+function bindCallerToContainer(
+  container: PlatformContainer,
+  caller: PluginCallerDescriptor | undefined,
+): PlatformContainer {
+  if (!caller || ('hasExecutionBackend' in container && !container.hasExecutionBackend)) {
+    return container;
+  }
+  const backend = container.executionBackend;
+  if (!backend || typeof backend.execute !== 'function') {
+    return container;
+  }
+  const wrappedBackend = new Proxy(backend, {
+    get(target, prop, receiver) {
+      if (prop === 'execute') {
+        return (
+          request: Parameters<typeof backend.execute>[0],
+          options?: Parameters<typeof backend.execute>[1],
+        ) =>
+          target.execute(
+            request.descriptor && request.descriptor.caller === undefined
+              ? { ...request, descriptor: { ...request.descriptor, caller } }
+              : request,
+            options,
+          );
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+
+  return new Proxy(container, {
+    get(target, prop, receiver) {
+      if (prop === 'executionBackend') {
+        return wrappedBackend;
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
 }
 
 export async function callTool(
@@ -96,46 +125,45 @@ export async function callTool(
   projectId?: string,
   mode?: 'local' | 'secured',
   userId?: string,
+  caller?: PluginCallerDescriptor,
 ): Promise<ToolCallResult> {
   const output = { text: [] as string[], structured: [] as UIOutput[] };
   const effectiveMode = mode ?? 'secured';
   const effectiveTenantId = effectiveMode === 'local' && (!tenantId || tenantId === 'anonymous') ? 'local' : tenantId;
   const container = resolvePlatform(effectiveTenantId);
+  const effectiveContainer = bindCallerToContainer(container, caller);
   let error: ErrorEnvelope | undefined;
   let normalizedResult: { ok: true; data: unknown; meta?: unknown } | undefined;
 
-  const exitCode = await callOutput.run(output, () =>
-    executeCommandV3({
-      binaryName: 'kb',
-      pluginId: tool.pluginId,
-      pluginVersion: tool.version,
-      commandPath: tool.commandPath,
-      onError: (envelope) => { error = envelope; },
-      onResult: (result) => { normalizedResult = result; },
-      pluginRoot: tool.pluginRoot,
-      handlerPath: resolveHandlerPath(tool.pluginRoot, tool.handlerPath),
-      argv: [],
-      flags: args,
-      tenantId: effectiveTenantId,
-      userId,
-      projectId,
-      mode: effectiveMode,
-      // The normalized result is captured through onResult; avoid writing the
-      // executor's JSON renderer to the process terminal.
-      ui: noopUI,
-      platform: createPlatformServices(container),
-      platformContainer: container,
-      permissions: restrictAnalyticsReadPermissions(
-        restrictActivityPermissions(tool.permissions, callerPermissions),
-        callerPermissions,
-      ),
-      quotas: tool.permissions?.quotas,
-    }),
-  );
+  const execOptions: ExecuteCommandV3Options & { caller?: PluginCallerDescriptor } = {
+    binaryName: 'kb',
+    pluginId: tool.pluginId,
+    pluginVersion: tool.version,
+    commandPath: tool.commandPath,
+    onError: (envelope) => { error = envelope; },
+    onResult: (result) => { normalizedResult = result; },
+    pluginRoot: tool.pluginRoot,
+    handlerPath: resolveHandlerPath(tool.pluginRoot, tool.handlerPath),
+    argv: [],
+    flags: args,
+    tenantId: effectiveTenantId,
+    userId,
+    ...(caller !== undefined ? { caller } : {}),
+    projectId,
+    mode: effectiveMode,
+    ui: noopUI,
+    platform: createPlatformServices(container),
+    platformContainer: effectiveContainer,
+    permissions: restrictAnalyticsReadPermissions(
+      restrictActivityPermissions(tool.permissions, callerPermissions),
+      callerPermissions,
+    ),
+    quotas: tool.permissions?.quotas,
+  };
+
+  const exitCode = await callOutput.run(output, () => executeCommandV3(execOptions));
 
   const presentationText = output.text.join('\n');
-  // JSON is opt-in for tools with presentation output; data-only commands still
-  // need a non-empty success result when no UI text was emitted.
   const shouldReturnMachineResult = args.json === true || presentationText.length === 0;
   const text = shouldReturnMachineResult && normalizedResult
     ? serializeMachineResult(normalizedResult)

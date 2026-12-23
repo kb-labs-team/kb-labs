@@ -363,6 +363,8 @@ func (a *primitivesAdapter) execAuth(ctx context.Context, params map[string]any)
 		out["status"] = 200
 		out["token"] = ""
 		out["cookie"] = ""
+		out["cookieHeader"] = ""
+		out["csrfToken"] = ""
 		out["tenantId"] = ""
 		out["storageStatePath"] = ""
 		if sess := a.state.ActiveAuth; sess != nil {
@@ -376,12 +378,38 @@ func (a *primitivesAdapter) execAuth(ctx context.Context, params map[string]any)
 				}
 				out["cookie"] = cookieName + "=" + sess.CookieValue
 			}
+			if sess.Mode == auth.ModeCookie {
+				if len(sess.Cookies) > 0 {
+					parts := make([]string, 0, len(sess.Cookies))
+					for _, c := range sess.Cookies {
+						if c.Name != "" && c.Value != "" {
+							parts = append(parts, c.Name+"="+c.Value)
+						}
+					}
+					if len(parts) > 0 {
+						out["cookieHeader"] = strings.Join(parts, "; ")
+					}
+				} else if cookieStr, ok := out["cookie"].(string); ok && cookieStr != "" {
+					out["cookieHeader"] = cookieStr
+				}
+			}
 			if sess.Metadata != nil {
+				if csrf := sess.Metadata["csrfToken"]; csrf != "" {
+					out["csrfToken"] = csrf
+				}
 				if tenantID := sess.Metadata["tenantId"]; tenantID != "" {
 					out["tenantId"] = tenantID
 				}
 				if storagePath := sess.Metadata["storageStatePath"]; storagePath != "" {
 					out["storageStatePath"] = storagePath
+				}
+			}
+			if csrfStr, _ := out["csrfToken"].(string); csrfStr == "" {
+				for _, c := range sess.Cookies {
+					if c.Name == auth.GatewayCookieCSRF && c.Value != "" {
+						out["csrfToken"] = c.Value
+						break
+					}
 				}
 			}
 		}
@@ -600,6 +628,20 @@ func exportExtractedSecrets(out map[string]any, res any) {
 	case *primitives.HTTPResult:
 		if r != nil {
 			extracted = r.ExtractedSecrets
+			if r.NoFollowRedirects {
+				out["location"] = r.ExtractedLocation
+				cookies := make(map[string]any, len(r.ExtractedCookies))
+				for k, v := range r.ExtractedCookies {
+					cookies[k] = v
+				}
+				out["cookies"] = cookies
+				out["cookieHeader"] = r.ExtractedCookieHeader
+				rq := make(map[string]any, len(r.ExtractedRedirectQuery))
+				for k, v := range r.ExtractedRedirectQuery {
+					rq[k] = v
+				}
+				out["redirectQuery"] = rq
+			}
 		}
 	case *primitives.MCPResult:
 		if r != nil {

@@ -84,6 +84,15 @@ function commandContext(captured: CliOutput, cwd: string): PluginContextV3 {
     platform: {} as unknown as PluginContextV3['platform'],
     runtime: {} as unknown as PluginContextV3['runtime'],
     api: {} as PluginContextV3['api'],
+    caller: {
+      authenticated: false,
+      principalId: 'local-admin',
+      principalType: 'local',
+      tenantId: 'default',
+      permissions: new Set(['*']),
+      hasPermission: () => true,
+      requirePermission: () => {},
+    },
     hostContext: { host: 'cli', binaryName: 'kb', argv: [], flags: {} },
     trace: noopTraceContext,
   };

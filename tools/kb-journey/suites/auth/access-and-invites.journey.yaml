@@ -351,7 +351,7 @@ scenarios:
           email: "${{ vars.adminEmail }}"
           passwordEnv: "${{ vars.adminPasswordEnv }}"
           role: admin
-          mode: secured
+          mode: cookie
       - id: list-users
         name: List tenant users on /auth/users
         cases:
@@ -360,7 +360,7 @@ scenarios:
           method: GET
           url: "${{ vars.baseUrl }}/auth/users"
           headers:
-            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
         expect:
           status: 200
           contains:
@@ -376,7 +376,10 @@ scenarios:
           method: POST
           url: "${{ vars.baseUrl }}/auth/invites"
           headers:
-            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
           json:
             email: "${{ vars.inviteEmail }}"
             role: member
@@ -394,7 +397,7 @@ scenarios:
           method: GET
           url: "${{ vars.baseUrl }}/auth/invites"
           headers:
-            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
         expect:
           status: 200
           contains:
@@ -408,7 +411,10 @@ scenarios:
           method: POST
           url: "${{ vars.baseUrl }}/auth/invites/${{ vars.inviteId }}/revoke"
           headers:
-            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
           contains:
@@ -437,7 +443,10 @@ scenarios:
           method: POST
           url: "${{ vars.baseUrl }}/auth/users/${{ vars.memberUserId }}/password-reset-link"
           headers:
-            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
           contains:
@@ -460,7 +469,10 @@ scenarios:
           method: POST
           url: "${{ vars.baseUrl }}/auth/users/${{ vars.memberUserId }}/disable"
           headers:
-            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
           contains:
@@ -486,27 +498,36 @@ scenarios:
           method: POST
           url: "${{ vars.baseUrl }}/auth/users/${{ vars.memberUserId }}/enable"
           headers:
-            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
           contains:
             - active
           noSecret: true
       - id: promote-member-to-admin
-        name: Change active member role to admin
+        name: Change active member role to org-admin via canonical PUT /auth/users/:id/roles
         cases:
           - S-106.6
         http:
-          method: POST
-          url: "${{ vars.baseUrl }}/auth/users/${{ vars.memberUserId }}/role"
+          method: PUT
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.memberUserId }}/roles"
           headers:
-            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
           json:
-            role: admin
+            roleIds:
+              - org-admin
         expect:
           status: 200
           contains:
-            - admin
+            - org-admin
+          jsonPath:
+            ok: true
           noSecret: true
       - id: permissions-as-admin
         name: Verify /auth/permissions reflects admin role permissions
@@ -523,20 +544,26 @@ scenarios:
             - "users:write"
           noSecret: true
       - id: demote-member-back
-        name: Restore member role back to member
+        name: Restore member role back to org-member via canonical PUT /auth/users/:id/roles
         cases:
           - S-106.6
         http:
-          method: POST
-          url: "${{ vars.baseUrl }}/auth/users/${{ vars.memberUserId }}/role"
+          method: PUT
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.memberUserId }}/roles"
           headers:
-            Authorization: "Bearer ${{ steps.admin-login.out.token }}"
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
           json:
-            role: member
+            roleIds:
+              - org-member
         expect:
           status: 200
           contains:
-            - member
+            - org-member
+          jsonPath:
+            ok: true
           noSecret: true
       - id: permissions-as-member
         name: Verify /auth/permissions no longer grants users:write after demotion

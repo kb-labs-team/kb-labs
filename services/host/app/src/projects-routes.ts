@@ -19,15 +19,19 @@
  * handle it unchanged; `error` is the unified envelope (ADR-0049).
  */
 
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { constants as fsConstants } from "node:fs";
 import { access, mkdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import type {
-  ProjectEntry,
-  ProjectRuntimeInfo,
-  ProjectRuntimeState,
-  ProjectSummary,
+import {
+  PERMISSIONS,
+  permissionSetAllows,
+  pluginAccessPermissionId,
+  type AuthenticatedPrincipal,
+  type ProjectEntry,
+  type ProjectRuntimeInfo,
+  type ProjectRuntimeState,
+  type ProjectSummary,
 } from "@kb-labs/core-contracts";
 import {
   addProject,
@@ -36,19 +40,212 @@ import {
   projectErrorEnvelope,
   showProject,
 } from "@kb-labs/core-project-registry";
-import { createErrorEnvelope } from "@kb-labs/core-platform";
+import { createErrorEnvelope, type IDocumentDatabase } from "@kb-labs/core-platform";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import type { HostRoutes } from "@kb-labs/gateway-app";
+import {
+  GatewayAuthError,
+  assertIamImpactAllowed,
+  assertOwnerMutationAllowed,
+  type AutomationGrantsStore,
+  type AutomationTriggerKind,
+  type DirectRoleImpactDescriptor,
+  type PolicyRevisionsStore,
+  type ProjectMembershipsStore,
+  type ProjectVisibility,
+  type RbacPluginCatalogStore,
+  type RoleBindingsStore,
+  type RoleRecord,
+  type RolesStore,
+  type SecurityAuditStore,
+  type UnifiedPolicyDecisionPoint,
+  type User,
+  type UsersStore,
+} from "@kb-labs/gateway-auth";
+import type { AuthContext } from "@kb-labs/gateway-contracts";
+
+const COOKIE_ACCESS = "kb_access";
+const COOKIE_CSRF = "kb_csrf";
 import { invalidBody, sendData, sendEnvelope } from "./envelope.js";
 import { pickNativeFolder } from "./native-folder-picker.js";
 import type { ProjectRuntimeManager } from "./project-runtime/manager.js";
 import { ProjectRuntimeError } from "./project-runtime/errors.js";
+
+export interface HostRbacDeps {
+  readonly pdp: UnifiedPolicyDecisionPoint;
+  readonly docs?: IDocumentDatabase;
+  readonly users: UsersStore;
+  readonly roles: RolesStore;
+  readonly roleBindings: RoleBindingsStore;
+  readonly projectMemberships: ProjectMembershipsStore;
+  readonly automationGrants?: AutomationGrantsStore;
+  readonly rbacPluginCatalog?: RbacPluginCatalogStore;
+  readonly policyRevisions?: PolicyRevisionsStore;
+  readonly securityAudit?: SecurityAuditStore;
+  readonly bootstrapTenantId: string;
+}
 
 export interface ProjectsRoutesOptions {
   registry: IProjectRegistry;
   manager: ProjectRuntimeManager;
   /** Injectable for tests; production opens a native chooser on the Host machine. */
   pickFolder?: () => Promise<string | null>;
+  authEnabled?: boolean;
+  getRbac?: () => HostRbacDeps | undefined;
+}
+
+export function buildHostPrincipalFromRequest(
+  request: FastifyRequest,
+  fallbackTenantId = "default",
+): AuthenticatedPrincipal {
+  const reqWithAuth = request as FastifyRequest & {
+    principal?: AuthenticatedPrincipal;
+    authContext?: AuthContext;
+  };
+  if (reqWithAuth.principal) {
+    return reqWithAuth.principal;
+  }
+  const auth = reqWithAuth.authContext;
+  if (!auth || auth.userId === "local-admin") {
+    return {
+      kind: "local",
+      principalId: "local-admin",
+      userId: "local-admin",
+      tenantId: auth?.namespaceId ?? fallbackTenantId,
+      assurance: "owner-reauthenticated",
+    };
+  }
+  if (auth.source === "api-token") {
+    return {
+      kind: "pat",
+      tokenId: auth.tokenId ?? auth.userId,
+      ownerUserId: auth.userId,
+      tenantId: auth.namespaceId,
+      allowedProjectIds: auth.patAllowedProjectIds ?? null,
+      allowedPermissions: auth.patAllowedPermissions ?? null,
+      assurance: "none",
+    };
+  }
+  if (auth.source === "proxy-session") {
+    return {
+      kind: "proxy-session",
+      userId: auth.userId,
+      providerNamespaceId: `${auth.namespaceId}:proxy`,
+      tenantId: auth.namespaceId,
+      assurance: "none",
+    };
+  }
+  if (auth.type === "machine") {
+    return {
+      kind: "machine",
+      machineId: auth.userId,
+      tenantId: auth.namespaceId,
+      ...(auth.tokenId ? { tokenId: auth.tokenId } : {}),
+      ...(auth.projectId ? { projectId: auth.projectId } : {}),
+      allowedPermissions: auth.permissions,
+    };
+  }
+  return {
+    kind: "human",
+    userId: auth.userId,
+    ...(auth.tokenId ? { tokenId: auth.tokenId } : {}),
+    tenantId: auth.namespaceId,
+    source:
+      auth.source === "browser-session"
+        ? "browser-session"
+        : auth.source === "recovery-session"
+          ? "recovery-session"
+          : "cli-session",
+    assurance:
+      auth.assurance ??
+      (auth.source === "browser-session" ? "browser-operator" : "human-session"),
+  };
+}
+
+function parseCookieHeaderValue(cookieHeader: string | undefined, name: string): string | undefined {
+  if (!cookieHeader) {
+    return undefined;
+  }
+  for (const part of cookieHeader.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) {
+      continue;
+    }
+    if (part.slice(0, eq).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  return undefined;
+}
+
+function checkCookieCsrfIfPresent(request: FastifyRequest, reply: FastifyReply): boolean {
+  const cookieHeader = typeof request.headers.cookie === "string" ? request.headers.cookie : undefined;
+  const hasAccessCookie = Boolean(parseCookieHeaderValue(cookieHeader, COOKIE_ACCESS));
+  if (!hasAccessCookie) {
+    return true;
+  }
+  const csrfCookie = parseCookieHeaderValue(cookieHeader, COOKIE_CSRF);
+  const csrfHeader = request.headers["x-csrf-token"];
+  const csrfValue = Array.isArray(csrfHeader) ? csrfHeader[0] : csrfHeader;
+  if (!csrfCookie || !csrfValue || csrfCookie !== csrfValue) {
+    sendEnvelope(
+      reply,
+      createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+        details: { permission: "csrf" },
+        message: "CSRF token missing or mismatched.",
+      }),
+    );
+    return false;
+  }
+  return true;
+}
+
+function sendHostGatewayAuthError(reply: FastifyReply, error: GatewayAuthError): FastifyReply {
+  switch (error.code) {
+    case "KB_AUTH_FORBIDDEN": {
+      const permission =
+        typeof error.details?.permission === "string"
+          ? error.details.permission
+          : typeof error.details?.minimumAssurance === "string"
+            ? error.details.minimumAssurance
+            : "rbac";
+      return reply.code(error.httpStatus).send({
+        ok: false,
+        error: createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+          details: { permission },
+          message: error.message,
+          ...(error.hint ? { hint: error.hint } : {}),
+        }),
+      });
+    }
+    case "KB_AUTH_OWNER_PROTECTED":
+    case "KB_AUTH_PRIVILEGE_ESCALATION":
+    case "KB_AUTH_PROJECT_SCOPE_REQUIRED":
+    case "KB_AUTH_RECOVERY_INVALID":
+    case "KB_AUTH_IDENTITY_CONFLICT":
+      return reply.code(error.httpStatus).send({
+        ok: false,
+        error: createErrorEnvelope(error.code, {
+          message: error.message,
+          ...(error.hint ? { hint: error.hint } : {}),
+        }),
+      });
+    default: {
+      const field = typeof error.details?.field === "string" ? error.details.field : undefined;
+      return reply.code(error.httpStatus).send({
+        ok: false,
+        error: createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+          ...(field ? { details: { field } } : {}),
+          message: error.message,
+          ...(error.hint ? { hint: error.hint } : {}),
+        }),
+      });
+    }
+  }
 }
 
 /** `stopped` for a registered project the manager has no entry for. */
@@ -146,9 +343,454 @@ export function createProjectsRoutes(
 ): HostRoutes {
   const { registry, manager } = options;
   const pickFolder = options.pickFolder ?? pickNativeFolder;
+  const authEnabled = options.authEnabled === true;
+
+  const requestAuth = (request: FastifyRequest): AuthContext | undefined =>
+    (request as FastifyRequest & { authContext?: AuthContext }).authContext;
+
+  async function canReadProject(request: FastifyRequest, projectId: string): Promise<boolean> {
+    const rbac = options.getRbac?.();
+    const rawAuth = requestAuth(request);
+    if (!authEnabled && !rbac) {
+      return true;
+    }
+    const tenantId = rawAuth?.namespaceId ?? rbac?.bootstrapTenantId ?? "default";
+    const principal = buildHostPrincipalFromRequest(request, tenantId);
+    if (rbac) {
+      const decision = await rbac.pdp.authorize({
+        principal,
+        action: PERMISSIONS.PROJECTS_READ,
+        resource: { type: "project", projectId, scope: "project" },
+      });
+      return decision.allow;
+    }
+    return rawAuth ? permissionSetAllows(rawAuth.permissions, PERMISSIONS.PROJECTS_READ) : false;
+  }
+
+  async function requireProjectPermission(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    permission: string,
+    projectId?: string,
+  ): Promise<boolean> {
+    const rbac = options.getRbac?.();
+    const rawAuth = requestAuth(request);
+    if (!authEnabled && !rbac) {
+      return true;
+    }
+    const tenantId = rawAuth?.namespaceId ?? rbac?.bootstrapTenantId ?? "default";
+    const principal = buildHostPrincipalFromRequest(request, tenantId);
+    if (rbac) {
+      const decision = await rbac.pdp.authorize({
+        principal,
+        action: permission,
+        resource: projectId
+          ? { type: "project", projectId, scope: "project" }
+          : { type: "project", scope: "organization" },
+      });
+      if (!decision.allow) {
+        sendEnvelope(
+          reply,
+          createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+            details: { permission },
+            message: projectId
+              ? `Caller lacks "${permission}" on project "${projectId}".`
+              : `Caller lacks "${permission}".`,
+          }),
+        );
+        return false;
+      }
+      return true;
+    }
+    if (!rawAuth || !permissionSetAllows(rawAuth.permissions, permission)) {
+      sendEnvelope(
+        reply,
+        createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+          details: { permission },
+        }),
+      );
+      return false;
+    }
+    return true;
+  }
+
+  async function resolveTenantUser(
+    rbac: HostRbacDeps,
+    tenantId: string,
+    identifier: string,
+  ): Promise<User | null> {
+    const trimmed = identifier.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const byId = await rbac.users.getById(trimmed);
+    if (byId && byId.tenantId === tenantId) {
+      return byId;
+    }
+    const lower = trimmed.toLowerCase();
+    const tenantUsers = await rbac.users.listByTenant(tenantId);
+    return (
+      tenantUsers.find(
+        (u) =>
+          u.userId === trimmed ||
+          u.email?.toLowerCase() === lower ||
+          u.username?.toLowerCase() === lower,
+      ) ?? null
+    );
+  }
+
+  async function resolveProjectRoleRecord(
+    rbac: HostRbacDeps,
+    tenantId: string,
+    roleIdOrSlug: string,
+  ): Promise<RoleRecord> {
+    const trimmed = roleIdOrSlug.trim();
+    const direct = await rbac.roles.getRole(tenantId, trimmed);
+    const role =
+      direct ??
+      (await rbac.roles.listRoles(tenantId)).find(
+        (r) => r.roleId === trimmed || r.slug === trimmed,
+      ) ??
+      null;
+    if (!role) {
+      throw new GatewayAuthError(
+        "KB_RUNTIME_INPUT_INVALID",
+        `Unknown project role "${roleIdOrSlug}".`,
+        { details: { field: "roleIds" } },
+      );
+    }
+    if (role.scope !== "project") {
+      throw new GatewayAuthError(
+        "KB_RUNTIME_INPUT_INVALID",
+        `Role "${role.roleId}" is organization-scoped and cannot be bound at project scope.`,
+        { details: { field: "roleIds" } },
+      );
+    }
+    return role;
+  }
+
+  async function buildProjectAccessSnapshot(
+    rbac: HostRbacDeps,
+    tenantId: string,
+    projectId: string,
+  ) {
+    await rbac.roles.ensureBuiltInRoles(tenantId);
+    const [projectAccess, tenantSettings, policyRevision, allRoles, memberships, allBindings, tenantUsers] =
+      await Promise.all([
+        rbac.projectMemberships.getProjectAccess(tenantId, projectId),
+        rbac.projectMemberships.getTenantSettings(tenantId),
+        rbac.policyRevisions ? rbac.policyRevisions.getRevision(tenantId) : Promise.resolve(0),
+        rbac.roles.listRoles(tenantId),
+        rbac.projectMemberships.listProjectMemberships(tenantId, projectId),
+        rbac.roleBindings.listBindingsByTenant(tenantId),
+        rbac.users.listByTenant(tenantId),
+      ]);
+
+    const projectRoles = allRoles.filter((r) => r.scope === "project");
+    const roleById = new Map(projectRoles.map((r) => [r.roleId, r]));
+    const userById = new Map(tenantUsers.map((u) => [u.userId, u]));
+    const membershipByUser = new Map(memberships.map((m) => [m.userId, m]));
+
+    const manualRolesByUser = new Map<string, string[]>();
+    const idpRolesByUser = new Map<string, string[]>();
+    for (const b of allBindings) {
+      if (b.scopeType !== "project" || b.projectId !== projectId) {
+        continue;
+      }
+      const slugOrId = roleById.get(b.roleId)?.slug ?? b.roleId;
+      if (b.originType === "idp-sync") {
+        const list = idpRolesByUser.get(b.userId) ?? [];
+        if (!list.includes(slugOrId)) {
+          list.push(slugOrId);
+        }
+        idpRolesByUser.set(b.userId, list);
+      } else {
+        const list = manualRolesByUser.get(b.userId) ?? [];
+        if (!list.includes(slugOrId)) {
+          list.push(slugOrId);
+        }
+        manualRolesByUser.set(b.userId, list);
+      }
+    }
+
+    const memberUserIds = new Set<string>([
+      ...membershipByUser.keys(),
+      ...manualRolesByUser.keys(),
+      ...idpRolesByUser.keys(),
+    ]);
+
+    const members = [...memberUserIds].map((uid) => {
+      const u = userById.get(uid);
+      const m = membershipByUser.get(uid);
+      const manualRoles = manualRolesByUser.get(uid) ?? [];
+      const idpRoles = idpRolesByUser.get(uid) ?? [];
+      return {
+        userId: uid,
+        ...(u?.email ? { email: u.email } : {}),
+        ...(u?.username ? { username: u.username } : {}),
+        ...(u?.displayName ? { displayName: u.displayName } : {}),
+        ...(u?.isOwner ? { isOwner: true } : {}),
+        mode: m?.mode ?? ("inherit" as const),
+        blockIdpSync: Boolean(m?.blockIdpSync),
+        roleIds: manualRoles,
+        ...(idpRoles.length > 0 ? { idpRoleIds: idpRoles } : {}),
+      };
+    });
+
+    return {
+      projectId,
+      visibility: (projectAccess?.visibility ?? "organization") as ProjectVisibility,
+      defaultProjectRoleId: tenantSettings.defaultProjectRoleId,
+      policyRevision,
+      roles: projectRoles,
+      members,
+    };
+  }
+
+  interface MemberMutationPatch {
+    readonly rawUserId: string;
+    readonly mode: "inherit" | "explicit";
+    readonly roleIds: readonly string[];
+    readonly blockIdpSync: boolean;
+  }
+
+  async function applyProjectAccessMutation(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    projectId: string,
+    payload: {
+      readonly visibility?: ProjectVisibility;
+      readonly patches: readonly MemberMutationPatch[];
+      readonly expectedPolicyRevision?: number;
+    },
+  ) {
+    if (!checkCookieCsrfIfPresent(request, reply)) {
+      return reply;
+    }
+    const rbac = options.getRbac?.();
+    if (!rbac) {
+      return sendEnvelope(
+        reply,
+        createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+          message: "Project RBAC stores are not initialized on this host.",
+        }),
+      );
+    }
+
+    try {
+      await showProject(registry, projectId);
+    } catch (error) {
+      return sendEnvelope(reply, projectErrorEnvelope(error));
+    }
+
+    const rawAuth = requestAuth(request);
+    const tenantId = rawAuth?.namespaceId ?? rbac.bootstrapTenantId;
+    const callerPrincipal = buildHostPrincipalFromRequest(request, tenantId);
+    const actorId = callerPrincipal.kind === "human" ? callerPrincipal.userId : "admin";
+
+    try {
+      await rbac.roles.ensureBuiltInRoles(tenantId);
+      const currentProjectAccess = await rbac.projectMemberships.getProjectAccess(tenantId, projectId);
+      const currentVisibility: ProjectVisibility = currentProjectAccess?.visibility ?? "organization";
+      const visibilityChanging =
+        payload.visibility !== undefined && payload.visibility !== currentVisibility;
+
+      const resolvedPatches: Array<{
+        user: User;
+        mode: "inherit" | "explicit";
+        roles: RoleRecord[];
+        blockIdpSync: boolean;
+      }> = [];
+
+      for (const patch of payload.patches) {
+        const user = await resolveTenantUser(rbac, tenantId, patch.rawUserId);
+        if (!user) {
+          return reply.code(404).send({
+            ok: false,
+            error: createErrorEnvelope("KB_RUNTIME_RESOURCE_NOT_FOUND", {
+              message: `User "${patch.rawUserId}" was not found in this organization.`,
+            }),
+          });
+        }
+        if (user.isOwner) {
+          await assertOwnerMutationAllowed(callerPrincipal, user, "iam-mutation", {
+            audit: rbac.securityAudit,
+            users: rbac.users,
+          });
+        }
+        const resolvedRoles: RoleRecord[] = [];
+        const seenRoleIds = new Set<string>();
+        for (const r of patch.roleIds) {
+          const role = await resolveProjectRoleRecord(rbac, tenantId, r);
+          if (!seenRoleIds.has(role.roleId)) {
+            seenRoleIds.add(role.roleId);
+            resolvedRoles.push(role);
+          }
+        }
+        resolvedPatches.push({
+          user,
+          mode: patch.mode,
+          roles: resolvedRoles,
+          blockIdpSync: patch.blockIdpSync,
+        });
+      }
+
+      const directRoles: DirectRoleImpactDescriptor[] = [];
+      const affectedUserIdSet = new Set<string>();
+
+      const allTenantBindings = await rbac.roleBindings.listBindingsByTenant(tenantId);
+      for (const rp of resolvedPatches) {
+        affectedUserIdSet.add(rp.user.userId);
+        const existingManualRoleIds = [
+          ...new Set(
+            allTenantBindings
+              .filter(
+                (b) =>
+                  b.userId === rp.user.userId &&
+                  b.scopeType === "project" &&
+                  b.projectId === projectId &&
+                  (b.originType === "manual" || b.originType === "system"),
+              )
+              .map((b) => b.roleId),
+          ),
+        ];
+        const nextRoleIds = new Set(rp.roles.map((r) => r.roleId));
+        for (const r of rp.roles) {
+          if (!existingManualRoleIds.includes(r.roleId)) {
+            directRoles.push({
+              roleId: r.roleId,
+              scope: "project",
+              projectIds: [projectId],
+              newPermissions: r.permissions,
+            });
+          }
+        }
+        for (const oldRoleId of existingManualRoleIds) {
+          if (!nextRoleIds.has(oldRoleId)) {
+            const oldRole = await rbac.roles.getRole(tenantId, oldRoleId);
+            if (oldRole) {
+              directRoles.push({
+                roleId: oldRole.roleId,
+                scope: "project",
+                projectIds: [projectId],
+                oldPermissions: oldRole.permissions,
+              });
+            }
+          }
+        }
+      }
+
+      if (visibilityChanging) {
+        const tenantSettings = await rbac.projectMemberships.getTenantSettings(tenantId);
+        const allRoles = await rbac.roles.listRoles(tenantId);
+        const defaultRole =
+          (await rbac.roles.getRole(tenantId, tenantSettings.defaultProjectRoleId)) ??
+          allRoles.find(
+            (r) =>
+              r.roleId === tenantSettings.defaultProjectRoleId ||
+              r.slug === tenantSettings.defaultProjectRoleId,
+          );
+        if (defaultRole) {
+          directRoles.push({
+            roleId: defaultRole.roleId,
+            scope: "project",
+            projectIds: [projectId],
+            ...(payload.visibility === "organization"
+              ? { newPermissions: defaultRole.permissions }
+              : { oldPermissions: defaultRole.permissions }),
+          });
+        }
+        const tenantUsers = await rbac.users.listByTenant(tenantId);
+        for (const u of tenantUsers) {
+          if (u.status === "active" && !u.isOwner) {
+            affectedUserIdSet.add(u.userId);
+          }
+        }
+      }
+
+      const runWrites = async (
+        tx?: Parameters<NonNullable<Parameters<typeof assertIamImpactAllowed>[0]["mutate"]>>[0],
+      ) => {
+        if (payload.visibility !== undefined && visibilityChanging) {
+          await rbac.projectMemberships.setProjectVisibility(
+            tenantId,
+            projectId,
+            payload.visibility,
+            { ...(tx ? { tx } : {}), bumpRevision: false },
+          );
+        }
+        for (const rp of resolvedPatches) {
+          await rbac.projectMemberships.setMembership(
+            {
+              tenantId,
+              projectId,
+              userId: rp.user.userId,
+              mode: rp.mode,
+              blockIdpSync: rp.blockIdpSync,
+              updatedBy: actorId,
+            },
+            { ...(tx ? { tx } : {}), bumpRevision: false },
+          );
+          await rbac.roleBindings.setManualRolesForScope(
+            {
+              tenantId,
+              scopeType: "project",
+              projectId,
+              userId: rp.user.userId,
+              roleIds: rp.roles.map((r) => r.roleId),
+              grantedBy: actorId,
+            },
+            { ...(tx ? { tx } : {}), bumpRevision: false },
+          );
+        }
+        if (rbac.policyRevisions && (visibilityChanging || resolvedPatches.length > 0)) {
+          await rbac.policyRevisions.bumpRevision(tenantId, {
+            ...(tx ? { tx } : {}),
+            deferPublish: Boolean(tx),
+          });
+        }
+      };
+
+      await assertIamImpactAllowed({
+        callerPrincipal,
+        requiredAdminPermission: PERMISSIONS.PROJECT_MEMBERS_MANAGE,
+        authoritativeScope: { projectId },
+        pdp: rbac.pdp,
+        docs: rbac.docs,
+        users: rbac.users,
+        roles: rbac.roles,
+        roleBindings: rbac.roleBindings,
+        projectMemberships: rbac.projectMemberships,
+        policyRevisions: rbac.policyRevisions,
+        pluginCatalog: rbac.rbacPluginCatalog,
+        audit: rbac.securityAudit,
+        affectedUserIds: [...affectedUserIdSet],
+        affectedScopes: [{ projectId }],
+        directRoles,
+        expectedPolicyRevision: payload.expectedPolicyRevision,
+        mutate: rbac.docs ? async (tx) => runWrites(tx) : undefined,
+      });
+
+      if (!rbac.docs) {
+        await runWrites();
+      }
+
+      rbac.pdp.clearCaches();
+      const snapshot = await buildProjectAccessSnapshot(rbac, tenantId, projectId);
+      return sendData(reply, snapshot);
+    } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        return sendHostGatewayAuthError(reply, error);
+      }
+      throw error;
+    }
+  }
 
   return async function projectsRoutes(app: FastifyInstance) {
-    app.post("/api/v1/projects/pick-folder", async (_request, reply) => {
+    app.post("/api/v1/projects/pick-folder", async (request, reply) => {
+      if (!(await requireProjectPermission(request, reply, PERMISSIONS.PROJECTS_WRITE))) {
+        return reply;
+      }
       try {
         return sendData(reply, { path: await pickFolder() });
       } catch {
@@ -156,9 +798,15 @@ export function createProjectsRoutes(
       }
     });
 
-    app.get("/api/v1/projects", async (_request, reply) => {
+    app.get("/api/v1/projects", async (request, reply) => {
       const { projects } = await listProjects(registry);
-      return sendData(reply, projects.map((summary) => toEntry(manager, summary)));
+      const visible: ProjectSummary[] = [];
+      for (const summary of projects) {
+        if (await canReadProject(request, summary.id)) {
+          visible.push(summary);
+        }
+      }
+      return sendData(reply, visible.map((summary) => toEntry(manager, summary)));
     });
 
     app.get<{ Params: { id: string } }>(
@@ -166,6 +814,9 @@ export function createProjectsRoutes(
       async (request, reply) => {
         try {
           const summary = await showProject(registry, request.params.id);
+          if (!(await requireProjectPermission(request, reply, PERMISSIONS.PROJECTS_READ, summary.id))) {
+            return reply;
+          }
           return sendData(reply, toEntry(manager, summary));
         } catch (error) {
           return sendEnvelope(reply, projectErrorEnvelope(error));
@@ -173,9 +824,538 @@ export function createProjectsRoutes(
       },
     );
 
+    // ── Project Access & Membership Policy (`S-401.2`, `S-401.3`, `S-401.5`, `S-401.7`) ──
+    app.get<{ Params: { projectId: string } }>(
+      "/api/v1/projects/:projectId/access",
+      async (request, reply) => {
+        const { projectId } = request.params;
+        try {
+          await showProject(registry, projectId);
+        } catch (error) {
+          return sendEnvelope(reply, projectErrorEnvelope(error));
+        }
+        const rbac = options.getRbac?.();
+        if (!rbac) {
+          return sendData(reply, {
+            projectId,
+            visibility: "organization",
+            members: [],
+          });
+        }
+        const rawAuth = requestAuth(request);
+        const tenantId = rawAuth?.namespaceId ?? rbac.bootstrapTenantId;
+        const principal = buildHostPrincipalFromRequest(request, tenantId);
+        const [canRead, canManage] = await Promise.all([
+          rbac.pdp.authorize({
+            principal,
+            action: PERMISSIONS.PROJECTS_READ,
+            resource: { type: "project", projectId, scope: "project" },
+          }),
+          rbac.pdp.authorize({
+            principal,
+            action: PERMISSIONS.PROJECT_MEMBERS_MANAGE,
+            resource: { type: "project", projectId, scope: "project" },
+          }),
+        ]);
+        if (!canRead.allow && !canManage.allow) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: PERMISSIONS.PROJECTS_READ },
+              message: `Caller lacks access to project "${projectId}".`,
+            }),
+          );
+        }
+        const snapshot = await buildProjectAccessSnapshot(rbac, tenantId, projectId);
+        return sendData(reply, snapshot);
+      },
+    );
+
+    interface PutProjectAccessBody {
+      visibility?: unknown;
+      userId?: unknown;
+      email?: unknown;
+      mode?: unknown;
+      roleIds?: unknown;
+      blockIdpSync?: unknown;
+      members?: unknown;
+      expectedPolicyRevision?: unknown;
+    }
+
+    const handlePutProjectAccess = async (
+      request: FastifyRequest<{ Params: { projectId: string }; Body: PutProjectAccessBody }>,
+      reply: FastifyReply,
+    ) => {
+      const body = request.body ?? {};
+      let visibility: ProjectVisibility | undefined;
+      if (body.visibility !== undefined) {
+        if (body.visibility !== "organization" && body.visibility !== "private") {
+          return sendEnvelope(reply, invalidBody("visibility", 'must be "organization" or "private"'));
+        }
+        visibility = body.visibility;
+      }
+
+      const patches: MemberMutationPatch[] = [];
+      const singleTarget =
+        typeof body.userId === "string" && body.userId.trim() !== ""
+          ? body.userId.trim()
+          : typeof body.email === "string" && body.email.trim() !== ""
+            ? body.email.trim()
+            : undefined;
+
+      if (singleTarget !== undefined) {
+        const mode =
+          body.mode === "inherit" || body.mode === "explicit"
+            ? body.mode
+            : "explicit";
+        const roleIds = Array.isArray(body.roleIds)
+          ? body.roleIds.map((r) => String(r))
+          : [];
+        const blockIdpSync =
+          typeof body.blockIdpSync === "boolean"
+            ? body.blockIdpSync
+            : mode === "explicit" && roleIds.length === 0;
+        patches.push({
+          rawUserId: singleTarget,
+          mode,
+          roleIds,
+          blockIdpSync,
+        });
+      } else if (Array.isArray(body.members)) {
+        for (const item of body.members) {
+          if (!item || typeof item !== "object") {
+            continue;
+          }
+          const rec = item as Record<string, unknown>;
+          const uid = typeof rec.userId === "string" ? rec.userId.trim() : "";
+          if (!uid) {
+            continue;
+          }
+          const mode = rec.mode === "inherit" ? "inherit" : "explicit";
+          const roleIds = Array.isArray(rec.roleIds)
+            ? rec.roleIds.map((r) => String(r))
+            : [];
+          const blockIdpSync =
+            typeof rec.blockIdpSync === "boolean"
+              ? rec.blockIdpSync
+              : mode === "explicit" && roleIds.length === 0;
+          patches.push({
+            rawUserId: uid,
+            mode,
+            roleIds,
+            blockIdpSync,
+          });
+        }
+      }
+
+      const expectedPolicyRevision =
+        typeof body.expectedPolicyRevision === "number" ? body.expectedPolicyRevision : undefined;
+
+      return applyProjectAccessMutation(request, reply, request.params.projectId, {
+        visibility,
+        patches,
+        expectedPolicyRevision,
+      });
+    };
+
+    app.put<{ Params: { projectId: string }; Body: PutProjectAccessBody }>(
+      "/api/v1/projects/:projectId/access",
+      handlePutProjectAccess,
+    );
+
+    app.put<{ Params: { projectId: string }; Body: PutProjectAccessBody }>(
+      "/api/v1/projects/:projectId/access/members",
+      handlePutProjectAccess,
+    );
+
+    app.post<{
+      Params: { projectId: string; userId: string };
+      Body: { expectedPolicyRevision?: number };
+    }>("/api/v1/projects/:projectId/access/members/:userId/exclude", async (request, reply) => {
+      return applyProjectAccessMutation(request, reply, request.params.projectId, {
+        patches: [
+          {
+            rawUserId: request.params.userId,
+            mode: "explicit",
+            roleIds: [],
+            blockIdpSync: true,
+          },
+        ],
+        expectedPolicyRevision: request.body?.expectedPolicyRevision,
+      });
+    });
+
+    app.post<{
+      Params: { projectId: string };
+      Body: { userId?: string; expectedPolicyRevision?: number };
+    }>("/api/v1/projects/:projectId/access/exclude", async (request, reply) => {
+      const targetUserId = request.body?.userId?.trim();
+      if (!targetUserId) {
+        return sendEnvelope(reply, invalidBody("userId", "must be a non-empty string"));
+      }
+      return applyProjectAccessMutation(request, reply, request.params.projectId, {
+        patches: [
+          {
+            rawUserId: targetUserId,
+            mode: "explicit",
+            roleIds: [],
+            blockIdpSync: true,
+          },
+        ],
+        expectedPolicyRevision: request.body?.expectedPolicyRevision,
+      });
+    });
+
+    app.post<{
+      Params: { projectId: string; userId: string };
+      Body: { expectedPolicyRevision?: number };
+    }>(
+      "/api/v1/projects/:projectId/access/members/:userId/restore-inheritance",
+      async (request, reply) => {
+        return applyProjectAccessMutation(request, reply, request.params.projectId, {
+          patches: [
+            {
+              rawUserId: request.params.userId,
+              mode: "inherit",
+              roleIds: [],
+              blockIdpSync: false,
+            },
+          ],
+          expectedPolicyRevision: request.body?.expectedPolicyRevision,
+        });
+      },
+    );
+
+    app.post<{
+      Params: { projectId: string };
+      Body: { userId?: string; expectedPolicyRevision?: number };
+    }>(
+      "/api/v1/projects/:projectId/access/restore-inheritance",
+      async (request, reply) => {
+        const targetUserId = request.body?.userId?.trim();
+        if (!targetUserId) {
+          return sendEnvelope(reply, invalidBody("userId", "must be a non-empty string"));
+        }
+        return applyProjectAccessMutation(request, reply, request.params.projectId, {
+          patches: [
+            {
+              rawUserId: targetUserId,
+              mode: "inherit",
+              roleIds: [],
+              blockIdpSync: false,
+            },
+          ],
+          expectedPolicyRevision: request.body?.expectedPolicyRevision,
+        });
+      },
+    );
+
+    // ── Project Automation Grants (`S-400.11`, `S-402.7`, `S-403.7`) ──
+    app.get<{ Params: { projectId: string } }>(
+      "/api/v1/projects/:projectId/automations/grants",
+      async (request, reply) => {
+        const { projectId } = request.params;
+        try {
+          await showProject(registry, projectId);
+        } catch (error) {
+          return sendEnvelope(reply, projectErrorEnvelope(error));
+        }
+        const rbac = options.getRbac?.();
+        if (!rbac?.automationGrants) {
+          return sendData(reply, { projectId, grants: [] });
+        }
+        const rawAuth = requestAuth(request);
+        const tenantId = rawAuth?.namespaceId ?? rbac.bootstrapTenantId;
+        const principal = buildHostPrincipalFromRequest(request, tenantId);
+        const [canReadWf, canManageAuto] = await Promise.all([
+          rbac.pdp.authorize({
+            principal,
+            action: PERMISSIONS.WORKFLOWS_READ,
+            resource: { type: "project", projectId, scope: "project" },
+          }),
+          rbac.pdp.authorize({
+            principal,
+            action: PERMISSIONS.PROJECT_AUTOMATIONS_MANAGE,
+            resource: { type: "project", projectId, scope: "project" },
+          }),
+        ]);
+        if (!canReadWf.allow && !canManageAuto.allow) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: PERMISSIONS.PROJECT_AUTOMATIONS_MANAGE },
+            }),
+          );
+        }
+        const grants = await rbac.automationGrants.listByProject(tenantId, projectId);
+        return sendData(reply, { projectId, grants });
+      },
+    );
+
+    app.put<{
+      Params: { projectId: string };
+      Body: {
+        grantId?: string;
+        automationId?: string;
+        trigger?: AutomationTriggerKind;
+        allowedPluginIds?: string[];
+        allowedPermissions?: string[];
+        expectedPolicyRevision?: number;
+      };
+    }>("/api/v1/projects/:projectId/automations/grants", async (request, reply) => {
+      if (!checkCookieCsrfIfPresent(request, reply)) {
+        return reply;
+      }
+      const { projectId } = request.params;
+      try {
+        await showProject(registry, projectId);
+      } catch (error) {
+        return sendEnvelope(reply, projectErrorEnvelope(error));
+      }
+      const rbac = options.getRbac?.();
+      if (!rbac?.automationGrants) {
+        return sendEnvelope(
+          reply,
+          createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+            message: "Automation grants store is not initialized.",
+          }),
+        );
+      }
+      const body = request.body ?? {};
+      const automationId = typeof body.automationId === "string" ? body.automationId.trim() : "";
+      const trigger = body.trigger;
+      if (!automationId || (trigger !== "cron" && trigger !== "webhook")) {
+        return sendEnvelope(
+          reply,
+          invalidBody("automationId", 'automationId and trigger ("cron" | "webhook") are required'),
+        );
+      }
+      const allowedPluginIds = Array.isArray(body.allowedPluginIds)
+        ? body.allowedPluginIds.map((id) => String(id))
+        : [];
+      const allowedPermissions = Array.isArray(body.allowedPermissions)
+        ? body.allowedPermissions.map((p) => String(p))
+        : [];
+
+      const rawAuth = requestAuth(request);
+      const tenantId = rawAuth?.namespaceId ?? rbac.bootstrapTenantId;
+      const callerPrincipal = buildHostPrincipalFromRequest(request, tenantId);
+      const configuredByUserId = callerPrincipal.kind === "human" ? callerPrincipal.userId : "admin";
+
+      try {
+        const impliedPluginPerms = allowedPluginIds.map((id) => pluginAccessPermissionId(id));
+        const existingGrant = await rbac.automationGrants.findByAutomation(
+          tenantId,
+          projectId,
+          automationId,
+          trigger,
+        );
+        if (body.grantId) {
+          const byId = await rbac.automationGrants.getGrant(tenantId, body.grantId);
+          if (
+            (byId &&
+              (byId.projectId !== projectId ||
+                byId.automationId !== automationId ||
+                byId.trigger !== trigger)) ||
+            (existingGrant && existingGrant.grantId !== body.grantId)
+          ) {
+            throw new GatewayAuthError(
+              "KB_AUTH_FORBIDDEN",
+              "grantId does not match the automation trigger record.",
+              { httpStatus: 409 },
+            );
+          }
+        }
+        const existingSet = existingGrant
+          ? {
+              projectId,
+              permissions: [
+                ...existingGrant.allowedPermissions,
+                ...existingGrant.allowedPluginIds.map((id) => pluginAccessPermissionId(id)),
+              ],
+              allowedPluginIds: existingGrant.allowedPluginIds,
+            }
+          : null;
+        const saved = await assertIamImpactAllowed({
+          callerPrincipal,
+          requiredAdminPermission: PERMISSIONS.PROJECT_AUTOMATIONS_MANAGE,
+          authoritativeScope: { projectId },
+          pdp: rbac.pdp,
+          docs: rbac.docs,
+          users: rbac.users,
+          roles: rbac.roles,
+          roleBindings: rbac.roleBindings,
+          projectMemberships: rbac.projectMemberships,
+          policyRevisions: rbac.policyRevisions,
+          pluginCatalog: rbac.rbacPluginCatalog,
+          audit: rbac.securityAudit,
+          existingAutomationGrant: existingSet,
+          ...(existingSet ? { removedScopedPermissionSets: [existingSet] } : {}),
+          proposedScopedPermissionSets: [
+            {
+              projectId,
+              permissions: [...allowedPermissions, ...impliedPluginPerms],
+              allowedPluginIds,
+            },
+          ],
+          expectedPolicyRevision: body.expectedPolicyRevision,
+          mutate: rbac.docs
+            ? async (tx) => {
+                const txExisting = await rbac.automationGrants!.findByAutomation(
+                  tenantId,
+                  projectId,
+                  automationId,
+                  trigger,
+                  tx,
+                );
+                if (body.grantId) {
+                  const txById = await rbac.automationGrants!.getGrant(tenantId, body.grantId, tx);
+                  if (
+                    (txById &&
+                      (txById.projectId !== projectId ||
+                        txById.automationId !== automationId ||
+                        txById.trigger !== trigger)) ||
+                    (txExisting && txExisting.grantId !== body.grantId)
+                  ) {
+                    throw new GatewayAuthError(
+                      "KB_AUTH_FORBIDDEN",
+                      "grantId does not match the automation trigger record.",
+                      { httpStatus: 409 },
+                    );
+                  }
+                }
+                const sameGrant =
+                  (!existingGrant && !txExisting) ||
+                  (Boolean(existingGrant && txExisting) &&
+                    existingGrant!.grantId === txExisting!.grantId &&
+                    existingGrant!.revision === txExisting!.revision);
+                if (!sameGrant) {
+                  throw new GatewayAuthError(
+                    "KB_AUTH_FORBIDDEN",
+                    "Automation grant changed concurrently; retry with the latest policy revision.",
+                    { httpStatus: 409 },
+                  );
+                }
+                return rbac.automationGrants!.upsertGrant(
+                  {
+                    ...(body.grantId ? { grantId: body.grantId } : {}),
+                    tenantId,
+                    projectId,
+                    automationId,
+                    trigger,
+                    allowedPluginIds,
+                    allowedPermissions,
+                    configuredByUserId,
+                  },
+                  { tx },
+                );
+              }
+            : undefined,
+        });
+
+        const grant =
+          saved ??
+          (await rbac.automationGrants.upsertGrant({
+            ...(body.grantId ? { grantId: body.grantId } : {}),
+            tenantId,
+            projectId,
+            automationId,
+            trigger,
+            allowedPluginIds,
+            allowedPermissions,
+            configuredByUserId,
+          }));
+        rbac.pdp.clearCaches();
+        return sendData(reply, { grant });
+      } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          return sendHostGatewayAuthError(reply, error);
+        }
+        throw error;
+      }
+    });
+
+    app.delete<{ Params: { projectId: string; grantId: string } }>(
+      "/api/v1/projects/:projectId/automations/grants/:grantId",
+      async (request, reply) => {
+        if (!checkCookieCsrfIfPresent(request, reply)) {
+          return reply;
+        }
+        const { projectId, grantId } = request.params;
+        try {
+          await showProject(registry, projectId);
+        } catch (error) {
+          return sendEnvelope(reply, projectErrorEnvelope(error));
+        }
+        const rbac = options.getRbac?.();
+        if (!rbac?.automationGrants) {
+          return reply.code(404).send({
+            ok: false,
+            error: createErrorEnvelope("KB_RUNTIME_RESOURCE_NOT_FOUND", {
+              message: "Automation grant not found.",
+            }),
+          });
+        }
+        const rawAuth = requestAuth(request);
+        const tenantId = rawAuth?.namespaceId ?? rbac.bootstrapTenantId;
+        const callerPrincipal = buildHostPrincipalFromRequest(request, tenantId);
+        try {
+          const existing = await rbac.automationGrants.getGrant(tenantId, grantId);
+          if (!existing || existing.projectId !== projectId) {
+            return reply.code(404).send({
+              ok: false,
+              error: createErrorEnvelope("KB_RUNTIME_RESOURCE_NOT_FOUND", {
+                message: "Automation grant not found.",
+              }),
+            });
+          }
+          const existingSet = {
+            projectId,
+            permissions: [
+              ...existing.allowedPermissions,
+              ...existing.allowedPluginIds.map((id) => pluginAccessPermissionId(id)),
+            ],
+            allowedPluginIds: existing.allowedPluginIds,
+          };
+          await assertIamImpactAllowed({
+            callerPrincipal,
+            requiredAdminPermission: PERMISSIONS.PROJECT_AUTOMATIONS_MANAGE,
+            authoritativeScope: { projectId },
+            pdp: rbac.pdp,
+            docs: rbac.docs,
+            users: rbac.users,
+            roles: rbac.roles,
+            roleBindings: rbac.roleBindings,
+            projectMemberships: rbac.projectMemberships,
+            policyRevisions: rbac.policyRevisions,
+            pluginCatalog: rbac.rbacPluginCatalog,
+            audit: rbac.securityAudit,
+            existingAutomationGrant: existingSet,
+            removedScopedPermissionSets: [existingSet],
+            mutate: rbac.docs
+              ? async (tx) => rbac.automationGrants!.deleteGrant(tenantId, grantId, { tx })
+              : undefined,
+          });
+          if (!rbac.docs) {
+            await rbac.automationGrants.deleteGrant(tenantId, grantId);
+          }
+          rbac.pdp.clearCaches();
+          return sendData(reply, { deleted: true, grantId });
+        } catch (error) {
+          if (error instanceof GatewayAuthError) {
+            return sendHostGatewayAuthError(reply, error);
+          }
+          throw error;
+        }
+      },
+    );
+
     app.post<{ Body: AddProjectBody }>(
       "/api/v1/projects",
       async (request, reply) => {
+        if (!(await requireProjectPermission(request, reply, PERMISSIONS.PROJECTS_WRITE))) {
+          return reply;
+        }
         const { path, name } = request.body ?? {};
         if (typeof path !== "string" || path.trim() === "") {
           return sendEnvelope(reply, invalidBody("path", "must be a non-empty string"));
@@ -202,7 +1382,10 @@ export function createProjectsRoutes(
           return sendEnvelope(reply, invalidBody("name", "must be a string"));
         }
         try {
-          await registry.getById(request.params.id);
+          const { project } = await registry.getById(request.params.id);
+          if (!(await requireProjectPermission(request, reply, PERMISSIONS.PROJECTS_WRITE, project.id))) {
+            return reply;
+          }
           await registry.rename(request.params.id, name);
           const summary = await showProject(registry, request.params.id);
           return sendData(reply, toEntry(manager, summary));
@@ -221,6 +1404,9 @@ export function createProjectsRoutes(
         async (request, reply) => {
           try {
             const { project } = await registry.getById(request.params.id);
+            if (!(await requireProjectPermission(request, reply, PERMISSIONS.PROJECTS_WRITE, project.id))) {
+              return reply;
+            }
             const runtimeProject = {
               id: project.id, root: project.path,
               ...(project.registrationId !== undefined ? { registrationId: project.registrationId } : {}),
@@ -248,6 +1434,9 @@ export function createProjectsRoutes(
     app.post<{ Body: CreateProjectBody }>(
       "/api/v1/projects/create",
       async (request, reply) => {
+        if (!(await requireProjectPermission(request, reply, PERMISSIONS.PROJECTS_WRITE))) {
+          return reply;
+        }
         const { parentPath, folderName, name } = request.body ?? {};
         if (typeof parentPath !== "string" || parentPath.trim() === "" || !isAbsolute(parentPath)) {
           return sendEnvelope(reply, invalidCreateInput("parentPath", "The parent path must be an absolute path."));
@@ -341,7 +1530,18 @@ export function createProjectsRoutes(
       "/api/v1/projects/:id",
       async (request, reply) => {
         try {
+          const { project } = await registry.getById(request.params.id);
+          if (!(await requireProjectPermission(request, reply, PERMISSIONS.PROJECTS_WRITE, project.id))) {
+            return reply;
+          }
           const removed = await registry.remove(request.params.id);
+          const rbac = options.getRbac?.();
+          if (rbac) {
+            const rawAuth = requestAuth(request);
+            const tenantId = rawAuth?.namespaceId ?? rbac.bootstrapTenantId;
+            await rbac.projectMemberships.markProjectDeleted(tenantId, removed.id);
+            rbac.pdp.clearCaches();
+          }
           return sendData(reply, { id: removed.id });
         } catch (error) {
           if (isProjectRegistryError(error)) {

@@ -190,4 +190,22 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
       abort.abort();
     }
   });
+
+  // regression: wildcard Owner permission satisfies requireRestOperator
+  it('allows a forwarded Owner identity carrying wildcard permissions on /api/v1/platform/config', async () => {
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', internalSecret);
+    const ownerHeaders = forwardedIdentityHeaders({
+      type: 'user',
+      userId: 'owner-1',
+      namespaceId: 'tenant-a',
+      tier: 'enterprise',
+      permissions: ['*'],
+    }, internalSecret);
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/platform/config',
+      headers: ownerHeaders,
+    });
+    expect(res.statusCode).toBe(200);
+  });
 });

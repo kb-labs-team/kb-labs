@@ -6,8 +6,8 @@
 import { createElement, type ReactNode } from 'react';
 import {
   Activity, Boxes, CircleGauge, ClipboardList, FileJson, FileText, FlaskConical,
-  Folder, Keyboard, ListTree, Mail, PanelsTopLeft, Palette, Radio, RefreshCw, Shield,
-  Trash2, Users, ChartNoAxesCombined, Copy, Moon, Store, Sun,
+  Folder, KeyRound, Keyboard, ListTree, Mail, PanelsTopLeft, Palette, Radio, RefreshCw, Shield,
+  ShieldCheck, Trash2, Users, ChartNoAxesCombined, Copy, Moon, Store, Sun,
 } from 'lucide-react';
 import { formatShortcut } from './hotkeys';
 import type { StudioRegistryV2 } from '@kb-labs/studio-federation';
@@ -16,7 +16,7 @@ import { OBSERVABILITY_PATHS } from '@/modules/observability/paths';
 import { PLATFORM_ADMIN_PATHS } from '@/modules/admin/platform-paths';
 import { AVAILABLE_ICONS } from '@/components/ui/icons';
 import type { SearchableItem } from '@/components/ui';
-import { canOpenPluginPage } from './plugin-access';
+import { canOpenPluginPage, type PluginAccessOptions } from './plugin-access';
 
 export type CommandCategory = 'navigation' | 'action' | 'setting';
 
@@ -41,6 +41,7 @@ export interface CommandsConfig {
   refreshRegistry: () => Promise<void>;
   invalidateCache: () => Promise<void>;
   canInvalidateCache?: boolean;
+  canManageProjectAccess?: boolean;
   copyRegistryUrl?: () => Promise<void> | void;
   onOpenShortcuts?: () => void;
 }
@@ -57,6 +58,8 @@ export function getCommands(config: CommandsConfig): Command[] {
       icon: icon(Activity), shortcut: formatShortcut('goActivity'), tags: ['tasks', 'events', 'notifications'], priority: 95 },
     { id: 'nav-projects', title: 'Projects', category: 'navigation', path: '/projects',
       icon: icon(Folder), shortcut: formatShortcut('goProjects'), priority: 90 },
+    { id: 'nav-project-access', title: 'Project access', description: 'Manage project visibility, members, and exclusions',
+      category: 'navigation', path: '/settings/access', icon: icon(KeyRound), tags: ['rbac', 'members', 'permissions'], priority: 72 },
     { id: 'nav-marketplace', title: 'Marketplace', category: 'navigation', path: '/marketplace',
       icon: icon(Store), shortcut: formatShortcut('goMarketplace'), tags: ['plugins', 'install', 'discover'], priority: 85 },
     { id: 'nav-administration', title: 'Administration', category: 'navigation', path: '/admin',
@@ -71,6 +74,8 @@ export function getCommands(config: CommandsConfig): Command[] {
       path: PLATFORM_ADMIN_PATHS.API_ROUTES, icon: icon(ListTree), priority: 70 },
     { id: 'nav-users', title: 'Users', category: 'navigation', path: '/admin/users',
       icon: icon(Users), priority: 70 },
+    { id: 'nav-roles', title: 'Roles & permissions', category: 'navigation', path: '/admin/roles',
+      icon: icon(ShieldCheck), tags: ['rbac', 'permissions', 'capabilities'], priority: 70 },
     { id: 'nav-invites', title: 'Invites', category: 'navigation', path: '/admin/invites',
       icon: icon(Mail), priority: 70 },
     { id: 'nav-state-broker', title: 'State Broker', category: 'navigation',
@@ -113,7 +118,9 @@ export function getCommands(config: CommandsConfig): Command[] {
     switch (command.id) {
       case 'nav-administration': return access.canAdminister;
       case 'nav-users': return access.canViewUsers;
+      case 'nav-roles': return Boolean(access.canViewRoles);
       case 'nav-invites': return access.canViewInvites;
+      case 'nav-project-access': return Boolean(config.canManageProjectAccess);
       case 'action-invalidate-cache': return Boolean(config.canInvalidateCache);
       case 'action-copy-registry-url': return Boolean(config.copyRegistryUrl);
       case 'action-shortcuts-help': return Boolean(config.onOpenShortcuts);
@@ -129,11 +136,15 @@ export function getCommands(config: CommandsConfig): Command[] {
 }
 
 /** Only destinations accessible to the current identity appear in search. */
-export function getPluginPaletteItems(registry: StudioRegistryV2, permissions: ReadonlySet<string>): SearchableItem[] {
+export function getPluginPaletteItems(
+  registry: StudioRegistryV2,
+  permissions: ReadonlySet<string>,
+  options?: PluginAccessOptions,
+): SearchableItem[] {
   const seenPaths = new Set<string>();
   return registry.plugins.flatMap(plugin => plugin.pages.flatMap(page => {
     if (/:[^/]+/.test(page.route) || seenPaths.has(page.route)
-      || !canOpenPluginPage(plugin, page.id, permissions)) { return []; }
+      || !canOpenPluginPage(plugin, page.id, permissions, options)) { return []; }
     seenPaths.add(page.route);
     const Icon = (page.icon && AVAILABLE_ICONS[page.icon]) || FileText;
     return [{

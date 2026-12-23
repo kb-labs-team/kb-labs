@@ -2,6 +2,8 @@
   "$schema": "./errors.catalog.schema.json",
   "version": 1,
   "environmentVariables": [
+    "KB_API_TOKEN",
+    "KB_AUTH_NO_BROWSER",
     "KB_CREATE_BIN",
     "KB_CREATE_DOWNLOAD_BASE_URL",
     "KB_CREATE_INTERNAL_STARTUP_DEADLINE_UNIX_NANO",
@@ -25,9 +27,11 @@
     "KB_ENV_OFFSET",
     "KB_ENV_SHELL",
     "KB_GATEWAY_URL",
+    "KB_HEADLESS",
     "KB_HOME",
     "KB_HOST_CONTROL_TOKEN",
     "KB_INSTALLATION_ID",
+    "KB_INSTALL_HOME",
     "KB_JOURNEY_ADMIN_EMAIL",
     "KB_JOURNEY_ADMIN_PASSWORD",
     "KB_JOURNEY_ADMIN_TOKEN",
@@ -234,6 +238,7 @@
       "message": "Permission denied: {permission}",
       "hint": "Ask your administrator for the permission needed to perform this operation.",
       "structuredDetailFields": [
+        "deviceStatus",
         "requestStage",
         "httpStatus",
         "remoteCorrelationId"
@@ -261,6 +266,7 @@
       "message": "The credentials are invalid.",
       "hint": "Retry, or reset your credentials.",
       "structuredDetailFields": [
+        "deviceStatus",
         "httpStatus",
         "remoteCorrelationId",
         "requestStage"
@@ -397,6 +403,7 @@
       "message": "Your session token has expired and could not be refreshed.",
       "hint": "Run \"kb auth login --gateway-url {gatewayUrl} --email <email>\" and enter your password at the prompt, or provide it with --password-stdin.",
       "structuredDetailFields": [
+        "deviceStatus",
         "reason"
       ]
     },
@@ -413,6 +420,61 @@
       "structuredDetailFields": [
         "reason"
       ]
+    },
+    {
+      "code": "KB_AUTH_IDENTITY_CONFLICT",
+      "httpStatus": 403,
+      "area": "auth",
+      "stage": "login",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The external identity conflicts with an existing account or linking policy.",
+      "hint": "Sign in with the account's existing provider or ask an administrator to link this identity."
+    },
+    {
+      "code": "KB_AUTH_OWNER_PROTECTED",
+      "httpStatus": 409,
+      "area": "auth",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The installation Owner account is protected against this modification.",
+      "hint": "Sign in as the reauthenticated Owner or use kb-create doctor --recover on the host machine."
+    },
+    {
+      "code": "KB_AUTH_PRIVILEGE_ESCALATION",
+      "httpStatus": 403,
+      "area": "auth",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Operation exceeds the caller's authorization ceiling.",
+      "hint": "Ask an administrator holding all affected permissions in this scope to perform the change."
+    },
+    {
+      "code": "KB_AUTH_RECOVERY_INVALID",
+      "httpStatus": 401,
+      "area": "auth",
+      "stage": "login",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The recovery code is invalid, expired, or already used.",
+      "hint": "Run kb-create doctor --recover on the stopped host to generate a fresh recovery code."
+    },
+    {
+      "code": "KB_AUTH_PROJECT_SCOPE_REQUIRED",
+      "httpStatus": 400,
+      "area": "auth",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "An explicit project scope is required for this operation.",
+      "hint": "Supply a valid projectId or run the command from a registered project directory."
     },
     {
       "code": "KB_RUNTIME_EXECUTABLE_PATH_UNAVAILABLE",
@@ -3110,7 +3172,7 @@
       "processExitClass": "operation-failure",
       "message": "The request limit was reached; retry after {retryAfter}.",
       "hint": "Wait and retry, or reduce the request rate.",
-      "httpStatus": 500
+      "httpStatus": 429
     },
     {
       "code": "KB_RUNTIME_RESOURCE_NOT_FOUND",

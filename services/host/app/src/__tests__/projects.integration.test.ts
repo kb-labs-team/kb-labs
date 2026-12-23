@@ -1016,7 +1016,12 @@ describe("kb-host project routing", () => {
       const adminCookie = cookieHeader(adminBrowserLogin);
       const invite = await running.fetchGateway("/auth/invites", {
         method: "POST",
-        headers: { cookie: adminCookie, "x-csrf-token": csrfCookie(adminBrowserLogin), "content-type": "application/json" },
+        headers: {
+          origin: `http://127.0.0.1:${running.gatewayPort}`,
+          cookie: adminCookie,
+          "x-csrf-token": csrfCookie(adminBrowserLogin),
+          "content-type": "application/json",
+        },
         body: JSON.stringify({ email: "member@example.test", role: "member" }),
       });
       expect(invite.status).toBe(201);
@@ -1040,7 +1045,11 @@ describe("kb-host project routing", () => {
       expect(await memberMcp.text()).toContain("kb-labs__mcp_diagnostics");
       const disabled = await running.fetchGateway(`/auth/users/${memberId}/disable`, {
         method: "POST",
-        headers: { cookie: adminCookie, "x-csrf-token": csrfCookie(adminBrowserLogin) },
+        headers: {
+          origin: `http://127.0.0.1:${running.gatewayPort}`,
+          cookie: adminCookie,
+          "x-csrf-token": csrfCookie(adminBrowserLogin),
+        },
       });
       expect(disabled.status).toBe(200);
       const disabledMcp = await running.fetchGateway(`/api/v1/projects/${project.id}/mcp`, {
@@ -1063,7 +1072,12 @@ describe("kb-host project routing", () => {
         .sessions.find((session) => session.isCurrent);
       if (!sessionFamily) { throw new Error("Authenticated session family was not listed"); }
       const revoke = await running.fetchGateway(`/auth/sessions/${sessionFamily.familyId}/revoke`, {
-        method: "POST", headers: { cookie: revokeCookie, "x-csrf-token": csrfCookie(revokeLogin) },
+        method: "POST",
+        headers: {
+          origin: `http://127.0.0.1:${running.gatewayPort}`,
+          cookie: revokeCookie,
+          "x-csrf-token": csrfCookie(revokeLogin),
+        },
       });
       expect(revoke.status).toBe(200);
       const revokedMcp = await running.fetchGateway(`/api/v1/projects/${project.id}/mcp`, {

@@ -52,6 +52,7 @@ var flagCatalog = map[string]flagDefinition{
 	"recover":                             {Name: "recover", Usage: "recover the administrator account", Kind: boolFlag},
 	"email":                               {Name: "email", Usage: "administrator email for recovery"},
 	"tenant":                              {Name: "tenant", Usage: "tenant ID for recovery"},
+	"select-owner":                        {Name: "select-owner", Usage: "explicit user ID to appoint as root Owner during recovery"},
 	"password-stdin":                      {Name: "password-stdin", Usage: "read recovery password from stdin", Kind: boolFlag},
 	"generate":                            {Name: "generate", Usage: "generate and print a recovery password once", Kind: boolFlag},
 	"yes":                                 {Name: "yes", Usage: "confirm doctor --fix, recovery, uninstall, or rollback", Kind: boolFlag},

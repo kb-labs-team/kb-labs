@@ -307,7 +307,7 @@ func (e *Executor) runCompositeStep(
 		if !ok {
 			return nil, fmt.Errorf("output %q references step %q which produced no output", outName, ref.StepID)
 		}
-		val, exists := stepMap[ref.Key]
+		val, exists := lookupStepOutputPath(stepMap, ref.Key)
 		if !exists {
 			return nil, fmt.Errorf("output %q: step %q output has no key %q", outName, ref.StepID, ref.Key)
 		}
@@ -407,6 +407,20 @@ func (e *Executor) runPrimitiveStep(
 				appendUniqueSecret(dynamicSecrets, s)
 			}
 		}
+		if cookiesMap, ok := out["cookies"].(map[string]any); ok {
+			for _, cv := range cookiesMap {
+				if s, isStr := cv.(string); isStr && s != "" && s != diag.Redacted {
+					appendUniqueSecret(dynamicSecrets, s)
+				}
+			}
+		}
+		if cookiesMap, ok := out["cookies"].(map[string]string); ok {
+			for _, s := range cookiesMap {
+				if s != "" && s != diag.Redacted {
+					appendUniqueSecret(dynamicSecrets, s)
+				}
+			}
+		}
 	}
 	var dyn []string
 	if dynamicSecrets != nil {
@@ -414,9 +428,12 @@ func (e *Executor) runPrimitiveStep(
 	}
 	recSecrets := collectExtraSecrets(e.RunConfig.ExtraSecrets, authState, dyn...)
 	if primitive == "auth" && out != nil {
-		for _, k := range []string{"token", "cookie"} {
+		for _, k := range []string{"token", "cookie", "cookieHeader", "csrfToken"} {
 			if s, isStr := out[k].(string); isStr && s != "" {
 				recSecrets = append(recSecrets, s)
+				if dynamicSecrets != nil {
+					appendUniqueSecret(dynamicSecrets, s)
+				}
 			}
 		}
 	}
@@ -598,7 +615,7 @@ func lookupInterpolation(expr string, ic *interpContext, allowInputs bool) (any,
 		if !ok {
 			return nil, fmt.Errorf("step %q has no recorded outputs", m[1])
 		}
-		val, exists := stepMap[m[2]]
+		val, exists := lookupStepOutputPath(stepMap, m[2])
 		if !exists {
 			return nil, fmt.Errorf("step %q output has no key %q", m[1], m[2])
 		}
@@ -705,6 +722,41 @@ var extractedHTTPSecretKeys = map[string]bool{
 	"activationUrl": true,
 	"token":         true,
 	"secret":        true,
+	"cookieHeader":  true,
+	"csrfToken":     true,
+}
+
+func lookupStepOutputPath(stepMap map[string]any, keyPath string) (any, bool) {
+	if stepMap == nil || keyPath == "" {
+		return nil, false
+	}
+	if val, exists := stepMap[keyPath]; exists {
+		return val, true
+	}
+	if !strings.Contains(keyPath, ".") {
+		return nil, false
+	}
+	parts := strings.Split(keyPath, ".")
+	var cur any = stepMap
+	for _, part := range parts {
+		switch m := cur.(type) {
+		case map[string]any:
+			next, ok := m[part]
+			if !ok {
+				return nil, false
+			}
+			cur = next
+		case map[string]string:
+			next, ok := m[part]
+			if !ok {
+				return nil, false
+			}
+			cur = next
+		default:
+			return nil, false
+		}
+	}
+	return cur, true
 }
 
 func appendUniqueSecret(dst *[]string, val string) {
@@ -733,7 +785,7 @@ func evaluateStepExpect(action string, exp *ExpectSpec, out map[string]any, envM
 	// remain strictly checked by expect.noSecret.
 	filtered := make(map[string]any, len(out))
 	for k, v := range out {
-		if extractedHTTPSecretKeys[k] {
+		if extractedHTTPSecretKeys[k] || k == "cookies" {
 			continue
 		}
 		filtered[k] = v

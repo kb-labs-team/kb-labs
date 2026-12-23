@@ -53,6 +53,12 @@ import {
 import { createErrorEnvelope, isErrorEnvelope, normalizeHttpFailure, statusForHttpFailure } from "@kb-labs/core-platform";
 import type { ExecutionBackend } from "../types.js";
 import { createExecutionId, normalizeHeaders } from "../utils.js";
+import {
+  evaluatePluginSurfaceAccess,
+  resolvePluginExecutionCaller,
+  stripInternalAuthHeaders,
+  type PluginMounterIdentity,
+} from "../caller-authz.js";
 
 /**
  * Mount routes options.
@@ -62,18 +68,21 @@ export interface MountRoutesOptions {
   backend: ExecutionBackend;
 
   /** Resolve identity from the host authentication boundary. */
-  resolveIdentity?: (request: FastifyRequest) => {
-    projectId: string;
-    tenantId: string;
-    permissions: readonly string[];
-    canApprove?: boolean;
-    userId?: string;
-    mode?: 'local' | 'secured';
-    securedMode?: boolean;
-  } | undefined;
+  resolveIdentity?: (
+    request: FastifyRequest,
+  ) => PluginMounterIdentity | undefined | Promise<PluginMounterIdentity | undefined>;
 
   /** Enforce fail-closed authentication when enabled. */
   securedMode?: boolean;
+
+  /** Internal Gateway secret for verifying `x-kb-auth-*` headers directly when `resolveIdentity` is omitted. */
+  internalSecret?: string;
+
+  /** Explicitly control Tier-1 `plugin:<pluginId>:access` enforcement in secured mode. */
+  enforcePluginAccess?: boolean;
+
+  /** Simulated restricted permissions in `local` mode (`policy.localSimulatePermissions`). */
+  localSimulatePermissions?: readonly string[];
 
   /** Plugin root directory */
   pluginRoot: string;
@@ -150,29 +159,50 @@ export async function mountRoutes(
           (req.headers["x-request-id"] as string) || createExecutionId();
         const traceId =
           (req.headers["x-trace-id"] as string) || createExecutionId();
-        const identity = options.resolveIdentity?.(req);
-        const isSecuredMode =
-          identity?.securedMode ??
-          (identity?.mode === 'secured' ? true : undefined) ??
-          options.securedMode ??
-          (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET));
-        if (isSecuredMode && !identity) {
-          return reply.code(401).send(
-            createUxFailureResult(
-              createErrorEnvelope("KB_AUTH_REQUIRED", {
-                message: "Authentication required",
-                hint: "Provide a valid authenticated identity.",
-                correlationId: requestId,
-              }),
-            ),
-          );
+        const resolvedIdentity = await options.resolveIdentity?.(req);
+        const callerResolution = resolvePluginExecutionCaller(
+          {
+            pluginId: manifest.id,
+            requestHeaders: req.headers,
+            resolvedIdentity,
+            hasIdentityResolver: Boolean(options.resolveIdentity),
+            securedMode: options.securedMode,
+            internalSecret: options.internalSecret,
+            localSimulatePermissions: options.localSimulatePermissions,
+            enforcePluginAccess: options.enforcePluginAccess,
+          },
+          requestId,
+        );
+        if (!callerResolution.ok) {
+          return reply
+            .code(callerResolution.statusCode)
+            .send(createUxFailureResult(callerResolution.envelope));
         }
+
+        const surfaceAccess = evaluatePluginSurfaceAccess({
+          pluginId: manifest.id,
+          surface: route,
+          effectivePermissions: callerResolution.effectivePermissions,
+          enforceTier1Access: callerResolution.enforceTier1Access,
+          enforceTier2Capabilities: callerResolution.enforceTier2Capabilities,
+          correlationId: requestId,
+        });
+        if (!surfaceAccess.allowed) {
+          return reply
+            .code(surfaceAccess.statusCode)
+            .send(createUxFailureResult(surfaceAccess.envelope));
+        }
+
+        const { identity, caller, isSecuredMode, mode, effectivePermissions } = callerResolution;
         const tenantId = identity?.tenantId;
-        const headers = normalizeHeaders(req.headers);
-        delete headers["x-internal-secret"];
+        const headers = stripInternalAuthHeaders(normalizeHeaders(req.headers));
         const handlerPermissions = getHandlerPermissions(manifest, 'rest', `${route.method} ${route.path}`);
         const declared = manifest.permissions ? handlerPermissions : { ...DEFAULT_PERMISSIONS, ...handlerPermissions };
-        const permissions = restrictAnalyticsReadPermissions(restrictActivityPermissions(declared, identity?.permissions), identity?.permissions);
+        const governanceGrants = identity ? effectivePermissions : undefined;
+        const permissions = restrictAnalyticsReadPermissions(
+          restrictActivityPermissions(declared, governanceGrants),
+          governanceGrants,
+        );
         const executionId = createExecutionId();
 
         try {
@@ -199,8 +229,9 @@ export async function mountRoutes(
             pluginVersion: manifest.version,
             requestId,
             ...(identity ? { projectId: identity.projectId, tenantId: identity.tenantId } : {}),
-            ...(identity?.userId ? { userId: identity.userId } : {}),
-            mode: identity?.mode ?? (isSecuredMode ? "secured" : "local"),
+            ...(caller.userId ? { userId: caller.userId } : {}),
+            caller,
+            mode,
             permissions,
             hostContext,
             configSection: manifest.configSection,

@@ -3,9 +3,11 @@ package v2cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"syscall"
 
@@ -24,13 +26,106 @@ type doctorRecoveryResult struct {
 
 func (doctorRecoveryResult) doctorOperationResult() {}
 
+func (r doctorRecoveryResult) human() string {
+	return "Administrator recovery completed."
+}
+
+var (
+	recoveryKeyValueSecretPattern = regexp.MustCompile(`(?i)\b(generated[_-]?password|recovery[_-]?code|raw[_-]?code|password|passcode|secret|api[_-]?token|access[_-]?token|refresh[_-]?token|token|code)\s*([:=])\s*\S+`)
+	recoveryLabeledLinePattern    = regexp.MustCompile(`(?i)^\s*(generated\s+password|recovery\s+code|one-time\s+code|password|secret|token|code)\s*:\s*.+$`)
+	recoveryBearerPattern         = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`)
+	recoveryPatPattern            = regexp.MustCompile(`\bkbl_(?:pat|app|host)_[A-Za-z0-9._~+/=-]+`)
+)
+
+func isSecretRecoveryJSONKey(key string) bool {
+	normalized := strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(strings.TrimSpace(key)))
+	switch normalized {
+	case "password", "generatedpassword", "recoverycode", "rawcode", "oneTimecode", "onetimecode",
+		"code", "secret", "token", "apitoken", "accesstoken", "refreshtoken", "clientsecret", "pat":
+		return true
+	default:
+		return false
+	}
+}
+
+func scrubRecoveryJSONValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		cleaned := make(map[string]any, len(typed))
+		for k, v := range typed {
+			if isSecretRecoveryJSONKey(k) {
+				continue
+			}
+			cleaned[k] = scrubRecoveryJSONValue(v)
+		}
+		return cleaned
+	case []any:
+		cleaned := make([]any, len(typed))
+		for idx, elem := range typed {
+			cleaned[idx] = scrubRecoveryJSONValue(elem)
+		}
+		return cleaned
+	case string:
+		return sanitizeRecoveryTextLine(typed)
+	default:
+		return value
+	}
+}
+
+func sanitizeRecoveryTextLine(line string) string {
+	if recoveryLabeledLinePattern.MatchString(line) {
+		prefix := strings.SplitN(line, ":", 2)[0]
+		return prefix + ": [REDACTED]"
+	}
+	redacted := recoveryBearerPattern.ReplaceAllString(line, "Bearer [REDACTED]")
+	redacted = recoveryPatPattern.ReplaceAllString(redacted, "[REDACTED]")
+	redacted = recoveryKeyValueSecretPattern.ReplaceAllString(redacted, "$1$2[REDACTED]")
+	return diag.RedactText(redacted)
+}
+
+// sanitizeRecoveryToolOutput strips any secret material from recovery tool
+// stdout/stderr so zero secret bytes can ever leak into JSON or terminal output (INV-08, S-400.15).
+func sanitizeRecoveryToolOutput(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var parsed any
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
+		switch parsed.(type) {
+		case map[string]any, []any:
+			cleaned := scrubRecoveryJSONValue(parsed)
+			if encoded, marshalErr := json.Marshal(cleaned); marshalErr == nil {
+				return string(encoded)
+			}
+		}
+	}
+	rawLines := strings.Split(trimmed, "\n")
+	outLines := make([]string, 0, len(rawLines))
+	for _, line := range rawLines {
+		trimmedLine := strings.TrimSpace(line)
+		if trimmedLine == "" {
+			continue
+		}
+		var lineJSON any
+		if strings.HasPrefix(trimmedLine, "{") && json.Unmarshal([]byte(trimmedLine), &lineJSON) == nil {
+			if encoded, marshalErr := json.Marshal(scrubRecoveryJSONValue(lineJSON)); marshalErr == nil {
+				outLines = append(outLines, string(encoded))
+				continue
+			}
+		}
+		outLines = append(outLines, sanitizeRecoveryTextLine(line))
+	}
+	return strings.Join(outLines, "\n")
+}
+
 func executeRecover(inv doctorCommandInput) (doctorRecoveryResult, *diag.Diag) {
 	root, resolveDiag := resolvePlatformRoot(inv.PlatformRoot, inv.Executable)
 	if resolveDiag != nil {
 		return doctorRecoveryResult{}, resolveDiag
 	}
 	inv.PlatformRoot = root
-	if strings.TrimSpace(inv.Recover.Email) == "" {
+	if strings.TrimSpace(inv.Recover.Email) == "" && strings.TrimSpace(inv.Recover.SelectOwner) == "" {
 		if email := resolveBootstrapAdminEmail(inv.PlatformRoot); email != "" {
 			inv.Recover.Email = email
 		}
@@ -42,7 +137,15 @@ func executeRecover(inv doctorCommandInput) (doctorRecoveryResult, *diag.Diag) {
 	}
 	interaction := clikitcommand.FromCommand(inv.Command)
 	if !inv.Recover.Yes {
-		_, confirmFailure := interaction.Confirm(fmt.Sprintf("This will run the platform's administrator recovery tool for %s. Continue? [y/N] ", inv.PlatformRoot), "rerun `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", inv.PlatformRoot, "--recover", "--yes")+"`")
+		confirmArgs := []string{"kb-create", "doctor", "--platform-root", inv.PlatformRoot, "--recover"}
+		if tenant := strings.TrimSpace(inv.Recover.Tenant); tenant != "" {
+			confirmArgs = append(confirmArgs, "--tenant", tenant)
+		}
+		if selectOwner := strings.TrimSpace(inv.Recover.SelectOwner); selectOwner != "" {
+			confirmArgs = append(confirmArgs, "--select-owner", selectOwner)
+		}
+		confirmArgs = append(confirmArgs, "--yes")
+		_, confirmFailure := interaction.Confirm(fmt.Sprintf("This will run the platform's administrator recovery tool for %s. Continue? [y/N] ", inv.PlatformRoot), "rerun `"+contracts.ShellCommand(confirmArgs...)+"`")
 		if confirmFailure != nil {
 			return doctorRecoveryResult{}, confirmFailure
 		}
@@ -65,7 +168,11 @@ func executeRecover(inv doctorCommandInput) (doctorRecoveryResult, *diag.Diag) {
 		return doctorRecoveryResult{}, contracts.NewDiag(contracts.CodeRecoveryHostRunning, "Recovery needs the host to be stopped, but it is running.", "Run \"kb-create stop\", recover, then \"kb-create start\".", nil)
 	}
 	var toolOutput bytes.Buffer
-	code, err := runner.RunTool(ctx, *runner.Spec.Recover, inv.Recover.args(), interaction.Input(), &toolOutput, interaction.ErrorWriter())
+	var toolStderr bytes.Buffer
+	code, err := runner.RunTool(ctx, *runner.Spec.Recover, inv.Recover.args(), interaction.Input(), &toolOutput, &toolStderr)
+	if sanitizedErr := sanitizeRecoveryToolOutput(toolStderr.String()); sanitizedErr != "" && interaction.ErrorWriter() != nil {
+		_, _ = fmt.Fprintln(interaction.ErrorWriter(), sanitizedErr)
+	}
 	if err != nil {
 		return doctorRecoveryResult{}, contracts.NewDiag(contracts.CodeRecoveryFailed, "The platform's recovery tool could not be run.", "Inspect the platform installation with \"kb-create doctor\".", err)
 	}
@@ -73,5 +180,10 @@ func executeRecover(inv doctorCommandInput) (doctorRecoveryResult, *diag.Diag) {
 		failure := contracts.NewDiag(contracts.CodeRecoveryFailed, "The platform recovery tool reported failure.", "Inspect the platform installation with `kb-create doctor`.", nil)
 		return doctorRecoveryResult{}, failure
 	}
-	return doctorRecoveryResult{OK: true, Operation: "recover", Recovered: true, Output: strings.TrimSpace(toolOutput.String())}, nil
+	return doctorRecoveryResult{
+		OK:        true,
+		Operation: "recover",
+		Recovered: true,
+		Output:    sanitizeRecoveryToolOutput(toolOutput.String()),
+	}, nil
 }

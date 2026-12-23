@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -60,20 +61,26 @@ type HTTPParams struct {
 	Role            auth.Role         `json:"role,omitempty"`
 	Mode            auth.Mode         `json:"mode,omitempty"`
 	AllowErrorHTTP  bool              `json:"allowErrorHttp,omitempty"`
+	FollowRedirects *bool             `json:"followRedirects,omitempty"`
 	MaxResponseSize int64             `json:"maxResponseSize,omitempty"`
 }
 
 // HTTPResult holds the redacted outcome of an `http` primitive call.
 type HTTPResult struct {
-	Method           string            `json:"method"`
-	URL              string            `json:"url"`
-	StatusCode       int               `json:"statusCode"`
-	Headers          map[string]string `json:"headers"`
-	Body             string            `json:"body"`
-	JSON             any               `json:"json,omitempty"`
-	ErrorEnvelope    *ErrorEnvelope    `json:"errorEnvelope,omitempty"`
-	DurationMs       int64             `json:"durationMs"`
-	ExtractedSecrets map[string]string `json:"-"`
+	Method                 string            `json:"method"`
+	URL                    string            `json:"url"`
+	StatusCode             int               `json:"statusCode"`
+	Headers                map[string]string `json:"headers"`
+	Body                   string            `json:"body"`
+	JSON                   any               `json:"json,omitempty"`
+	ErrorEnvelope          *ErrorEnvelope    `json:"errorEnvelope,omitempty"`
+	DurationMs             int64             `json:"durationMs"`
+	ExtractedSecrets       map[string]string `json:"-"`
+	ExtractedLocation      string            `json:"-"`
+	ExtractedCookies       map[string]string `json:"-"`
+	ExtractedCookieHeader  string            `json:"-"`
+	ExtractedRedirectQuery map[string]string `json:"-"`
+	NoFollowRedirects      bool              `json:"-"`
 }
 
 var httpSecretScalarKeys = []string{
@@ -82,8 +89,33 @@ var httpSecretScalarKeys = []string{
 	"refreshToken",
 	"machineToken",
 	"activationUrl",
+	"activationToken",
 	"token",
 	"secret",
+}
+
+func extractActivationTokenFromURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	const prefix = "/activate/"
+	if idx := strings.Index(u.Path, prefix); idx >= 0 {
+		seg := u.Path[idx+len(prefix):]
+		if slash := strings.IndexByte(seg, '/'); slash >= 0 {
+			seg = seg[:slash]
+		}
+		if seg != "" {
+			if dec, decErr := url.PathUnescape(seg); decErr == nil && dec != "" {
+				return dec
+			}
+			return seg
+		}
+	}
+	if tok := u.Query().Get("inviteToken"); tok != "" {
+		return tok
+	}
+	return u.Query().Get("token")
 }
 
 func extractSecretScalars(raw []byte) map[string]string {
@@ -116,6 +148,11 @@ func extractSecretScalars(raw []byte) map[string]string {
 		collect(result)
 		if data, ok := result["data"].(map[string]any); ok {
 			collect(data)
+		}
+	}
+	if out != nil && out["activationToken"] == "" && out["activationUrl"] != "" {
+		if tok := extractActivationTokenFromURL(out["activationUrl"]); tok != "" {
+			out["activationToken"] = tok
 		}
 	}
 	return out
@@ -210,7 +247,7 @@ func DoHTTP(ctx context.Context, p HTTPParams, state *State) (*HTTPResult, error
 		if sess != nil {
 			explicitAuth := hasHeaderFold(p.Headers, "authorization")
 			explicitCookie := hasHeaderFold(p.Headers, "cookie")
-			skipApply := (sess.Mode == auth.ModeCookie && explicitCookie) || (sess.Mode != auth.ModeCookie && explicitAuth)
+			skipApply := explicitAuth || explicitCookie
 			if !skipApply {
 				savedAuth := req.Header.Values("Authorization")
 				savedCookie := req.Header.Values("Cookie")
@@ -233,6 +270,14 @@ func DoHTTP(ctx context.Context, p HTTPParams, state *State) (*HTTPResult, error
 	}
 
 	client := state.httpClient()
+	noFollow := p.FollowRedirects != nil && !*p.FollowRedirects
+	if noFollow {
+		cloned := *client
+		cloned.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+		client = &cloned
+	}
 	started := time.Now()
 	resp, err := client.Do(req)
 	dur := time.Since(started)
@@ -257,6 +302,52 @@ func DoHTTP(ctx context.Context, p HTTPParams, state *State) (*HTTPResult, error
 		secrets = registerExtractedSecrets(state, secrets, extracted)
 	}
 
+	var (
+		extractedLocation      string
+		extractedCookies       map[string]string
+		extractedCookieHeader  string
+		extractedRedirectQuery map[string]string
+	)
+	if noFollow {
+		extractedLocation = resp.Header.Get("Location")
+		if extractedLocation != "" {
+			if parsedLoc, lErr := url.Parse(extractedLocation); lErr == nil {
+				q := parsedLoc.Query()
+				if len(q) > 0 {
+					extractedRedirectQuery = make(map[string]string, len(q))
+					for k, vals := range q {
+						if len(vals) > 0 {
+							extractedRedirectQuery[k] = vals[0]
+						}
+					}
+				}
+			}
+		}
+		if rawCookies := resp.Cookies(); len(rawCookies) > 0 {
+			extractedCookies = make(map[string]string, len(rawCookies))
+			for _, c := range rawCookies {
+				if c.Name != "" && c.Value != "" {
+					extractedCookies[c.Name] = c.Value
+					// Register auth/session cookie values for log redaction.
+					secrets = append(secrets, c.Value)
+				}
+			}
+			if len(extractedCookies) > 0 {
+				names := make([]string, 0, len(extractedCookies))
+				for n := range extractedCookies {
+					names = append(names, n)
+				}
+				sort.Strings(names)
+				parts := make([]string, 0, len(names))
+				for _, n := range names {
+					parts = append(parts, n+"="+extractedCookies[n])
+				}
+				extractedCookieHeader = strings.Join(parts, "; ")
+				secrets = append(secrets, extractedCookieHeader)
+			}
+		}
+	}
+
 	headers := make(map[string]string, len(resp.Header))
 	for k, vals := range resp.Header {
 		if len(vals) == 0 {
@@ -272,13 +363,18 @@ func DoHTTP(ctx context.Context, p HTTPParams, state *State) (*HTTPResult, error
 
 	redactedBody := diag.RedactText(string(rawBody), state.env(), secrets...)
 	res := &HTTPResult{
-		Method:           method,
-		URL:              diag.RedactText(targetURL, state.env(), secrets...),
-		StatusCode:       resp.StatusCode,
-		Headers:          headers,
-		Body:             redactedBody,
-		DurationMs:       dur.Milliseconds(),
-		ExtractedSecrets: extracted,
+		Method:                 method,
+		URL:                    diag.RedactText(targetURL, state.env(), secrets...),
+		StatusCode:             resp.StatusCode,
+		Headers:                headers,
+		Body:                   redactedBody,
+		DurationMs:             dur.Milliseconds(),
+		ExtractedSecrets:       extracted,
+		ExtractedLocation:      extractedLocation,
+		ExtractedCookies:       extractedCookies,
+		ExtractedCookieHeader:  extractedCookieHeader,
+		ExtractedRedirectQuery: extractedRedirectQuery,
+		NoFollowRedirects:      noFollow,
 	}
 
 	if isValidJSON {

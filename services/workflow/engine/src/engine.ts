@@ -2655,6 +2655,7 @@ export class WorkflowEngine {
       controlReceiptId?: string
       stepOutputs?: Record<string, Record<string, unknown>>
       env?: Record<string, string>
+      metadataOverrides?: Record<string, unknown>
     } = {},
   ): Promise<WorkflowRun | null> {
     if (options.controlReceiptId) {
@@ -2844,6 +2845,13 @@ export class WorkflowEngine {
     }
 
     for (const job of newRun.jobs) { job.retryIntent = undefined }
+
+    if (options.metadataOverrides) {
+      newRun.metadata = {
+        ...(newRun.metadata ?? {}),
+        ...options.metadataOverrides,
+      }
+    }
 
     // Save the new run (original run at its own ID is untouched)
     const admission = this.options.projectAdmission

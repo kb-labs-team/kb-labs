@@ -236,3 +236,80 @@ describe('consume atomicity (TOCTOU guard)', () => {
     expect(results.filter(Boolean)).toHaveLength(1);
   });
 });
+
+describe('R2-C2 / R2-M1: authMode validation, normalizeInviteRoles, and snapshot completeness', () => {
+  it('exports INVITE_AUTH_MODES, validates authMode at runtime, and rejects unknown authMode in createInvite', async () => {
+    const mod = await import('../invites-store.js');
+    expect(mod.INVITE_AUTH_MODES).toEqual(['any', 'sso-only', 'password']);
+    expect(mod.isValidInviteAuthMode('any')).toBe(true);
+    expect(mod.isValidInviteAuthMode('sso-only')).toBe(true);
+    expect(mod.isValidInviteAuthMode('password')).toBe(true);
+    expect(mod.isValidInviteAuthMode('magic-link')).toBe(false);
+    expect(mod.isValidInviteAuthMode('')).toBe(false);
+    expect(mod.isValidInviteAuthMode(123)).toBe(false);
+
+    await expect(
+      invites.createInvite({
+        email: 'badmode@example.com',
+        tenantId: t1,
+        authMode: 'magic-link' as unknown as 'any',
+        createdBy: 'admin-1',
+        ttlMs: HOUR,
+      }),
+    ).rejects.toMatchObject({ code: 'KB_RUNTIME_INPUT_INVALID', httpStatus: 400 });
+  });
+
+  it('normalizes implicit org roles, deduplicates roleIds, merges duplicate projectIds, and preserves empty exclusions', async () => {
+    const { normalizeInviteRoles, assertInviteSnapshotValid } = await import('../invites-store.js');
+
+    expect(
+      normalizeInviteRoles({
+        projectPolicies: [
+          { projectId: ' p1 ', roleIds: ['developer', ' developer ', 'viewer'] },
+          { projectId: 'p1', roleIds: ['viewer', 'project-admin'] },
+          { projectId: 'p2', roleIds: [] },
+        ],
+      }),
+    ).toEqual({
+      orgRoleIds: ['org-member'],
+      projectPolicies: [
+        { projectId: 'p1', roleIds: ['developer', 'viewer', 'project-admin'] },
+        { projectId: 'p2', roleIds: [] },
+      ],
+    });
+
+    expect(
+      normalizeInviteRoles({
+        groupId: 'tenant-admin',
+        orgRoleIds: [],
+        projectPolicies: [{ projectId: 'p1', roleIds: ['viewer'] }],
+      }),
+    ).toEqual({
+      orgRoleIds: ['org-admin'],
+      projectPolicies: [{ projectId: 'p1', roleIds: ['viewer'] }],
+    });
+
+    // Project-only invite missing implicit `org:org-member` snapshot fails closed
+    expect(() =>
+      assertInviteSnapshotValid({
+        groupId: 'tenant-member',
+        projectPolicies: [{ projectId: 'p1', roleIds: ['developer'] }],
+        approvedPermissionsSnapshot: {
+          'project:p1:developer': ['projects:read'],
+        },
+      }),
+    ).toThrow(/org:org-member/);
+
+    // Complete snapshot including implicit `org:org-member` passes
+    expect(() =>
+      assertInviteSnapshotValid({
+        groupId: 'tenant-member',
+        projectPolicies: [{ projectId: 'p1', roleIds: ['developer'] }],
+        approvedPermissionsSnapshot: {
+          'org:org-member': ['projects:read'],
+          'project:p1:developer': ['projects:read'],
+        },
+      }),
+    ).not.toThrow();
+  });
+});

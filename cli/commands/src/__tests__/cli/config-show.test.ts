@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { noopUI, noopTraceContext } from '@kb-labs/plugin-contracts';
 import type { PluginContextV3 } from '@kb-labs/plugin-contracts';
+import { createTestContext } from '@kb-labs/sdk';
 import { openCatalog as openCatalogWithVersion } from '@kb-labs/core-registry';
 import { setResolvedCatalog } from '../../registry/discovery-state.js';
 
@@ -61,6 +62,7 @@ function makeCtx(overrides: Partial<PluginContextV3['ui']> = {}): PluginContextV
     api: {} as never,
     hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
     trace: noopTraceContext,
+    caller: createTestContext({ pluginId: '@kb-labs/system', host: 'cli' }).caller,
   };
 }
 

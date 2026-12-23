@@ -56,6 +56,8 @@ export class AuthService {
       secret,
       handle: req.handle,
       email: req.email,
+      ...(req.projectId !== undefined ? { projectId: req.projectId } : {}),
+      ...(req.projectIds !== undefined ? { projectIds: req.projectIds } : {}),
     });
 
     await saveClient(this.cache, record);

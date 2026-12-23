@@ -48,6 +48,12 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
   }>('/api/v1/runs/:runId/approvals', { schema: { tags: ['Approvals'], summary: 'List pending approvals for a run' } }, async (request, reply) => {
     const identity = requireWorkflowIdentity(request.headers, reply);
     if (!identity) { return; }
+    if (identity.kind === 'identity' && identity.auth.source === 'recovery-session') {
+      return fail(reply, {
+        code: 'KB_AUTH_FORBIDDEN',
+        message: 'Break-glass recovery sessions cannot resolve operational workflow approvals.',
+      });
+    }
     const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
       const { runId: rawId } = request.params;
@@ -107,6 +113,12 @@ export function registerApprovalsAPI(options: ApprovalsAPIOptions): void {
   }>('/api/v1/runs/:runId/approvals/resolve', { schema: { tags: ['Approvals'], summary: 'Approve or reject a pending step' } }, async (request, reply) => {
     const identity = requireWorkflowIdentity(request.headers, reply);
     if (!identity) { return; }
+    if (identity.kind === 'identity' && identity.auth.source === 'recovery-session') {
+      return fail(reply, {
+        code: 'KB_AUTH_FORBIDDEN',
+        message: 'Break-glass recovery sessions cannot resolve operational workflow approvals.',
+      });
+    }
     const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
       const { runId: rawId } = request.params;

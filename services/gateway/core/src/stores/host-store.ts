@@ -32,6 +32,8 @@ interface HostDoc extends BaseDocument {
   name: string;
   capabilities: HostDescriptor['capabilities'];
   hostType?: HostDescriptor['hostType'];
+  projectId?: string;
+  projectIds?: string[];
   workspaces?: HostDescriptor['workspaces'];
   plugins?: HostDescriptor['plugins'];
 }
@@ -53,6 +55,8 @@ const docToDescriptor = (doc: HostDoc): HostDescriptor => ({
   lastSeen: doc.updatedAt,
   connections: [],
   hostType: doc.hostType,
+  ...(doc.projectId !== undefined ? { projectId: doc.projectId } : {}),
+  ...(doc.projectIds !== undefined ? { projectIds: doc.projectIds } : {}),
   workspaces: doc.workspaces,
   plugins: doc.plugins,
   createdAt: doc.createdAt,
@@ -98,6 +102,8 @@ export class HostStore implements IHostStore {
           name: descriptor.name,
           capabilities: descriptor.capabilities,
           hostType: descriptor.hostType,
+          projectId: descriptor.projectId,
+          projectIds: descriptor.projectIds,
           workspaces: descriptor.workspaces,
           plugins: descriptor.plugins,
           // updatedAt is bumped by the driver; createdAt seed only matters on insert.

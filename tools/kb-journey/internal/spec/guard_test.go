@@ -162,6 +162,8 @@ scenarios:
 					"status":           200,
 					"token":            secretToken,
 					"cookie":           "kb_session=cookie_secret_987654",
+					"cookieHeader":     "kb_session=cookie_secret_987654",
+					"csrfToken":        "",
 					"storageStatePath": "/tmp/state.json",
 					"tenantId":         "tenant-acme",
 				}, nil

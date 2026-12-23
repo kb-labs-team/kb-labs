@@ -1,0 +1,302 @@
+/**
+ * @module @kb-labs/gateway-auth/automation-grants-store
+ *
+ * Durable project-bound cron and webhook service delegation (`automation_grants`,
+ * ADR-0063 §4.5, `S-400.11`, `S-402.7`, `S-403.7`).
+ */
+
+import { randomUUID } from 'node:crypto';
+import { WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
+import type {
+  BaseDocument,
+  DocumentFilter,
+  IDocumentDatabase,
+  IDocumentTransaction,
+} from '@kb-labs/core-platform/adapters';
+import type { PolicyRevisionsStore } from './policy-revisions-store.js';
+import { GatewayAuthError } from './rbac-errors.js';
+import { isValidCustomRolePermissionId } from './roles-store.js';
+import type { DocumentWriteTarget } from './tx-runner.js';
+
+const COLLECTION = 'automation_grants';
+
+export type AutomationTriggerKind = 'cron' | 'webhook';
+
+export interface AutomationGrantRecord {
+  grantId: string;
+  tenantId: string;
+  projectId: string;
+  automationId: string;
+  trigger: AutomationTriggerKind;
+  allowedPluginIds: string[];
+  allowedPermissions: string[];
+  configuredByUserId: string;
+  revision: number;
+  updatedAt: number;
+}
+
+interface AutomationGrantDoc extends BaseDocument {
+  grantId: string;
+  tenantId: string;
+  projectId: string;
+  automationId: string;
+  trigger: AutomationTriggerKind;
+  allowedPluginIds: string[];
+  allowedPermissions: string[];
+  configuredByUserId: string;
+  revision: number;
+  recordedUpdatedAt: number;
+}
+
+export interface UpsertAutomationGrantInput {
+  readonly grantId?: string;
+  readonly tenantId: string;
+  readonly projectId: string;
+  readonly automationId: string;
+  readonly trigger: AutomationTriggerKind;
+  readonly allowedPluginIds: readonly string[];
+  readonly allowedPermissions: readonly string[];
+  readonly configuredByUserId: string;
+}
+
+export interface AutomationGrantMutationOptions {
+  readonly tx?: IDocumentTransaction;
+  readonly bumpRevision?: boolean;
+}
+
+export interface AutomationGrantsStoreOptions {
+  readonly policyRevisions?: PolicyRevisionsStore;
+  readonly now?: () => number;
+}
+
+function validateGrantPermissions(permissions: readonly string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const perm of permissions) {
+    if (perm === WILDCARD_PERMISSION || !isValidCustomRolePermissionId(perm)) {
+      throw new GatewayAuthError(
+        'KB_RUNTIME_INPUT_INVALID',
+        `Invalid permission "${String(perm)}" in AutomationGrant.`,
+        { details: { field: 'allowedPermissions' } },
+      );
+    }
+    if (!seen.has(perm)) {
+      seen.add(perm);
+      out.push(perm);
+    }
+  }
+  return out;
+}
+
+function validatePluginIds(pluginIds: readonly string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of pluginIds) {
+    const trimmed = id.trim();
+    if (!trimmed || trimmed !== id || trimmed.includes(':')) {
+      throw new GatewayAuthError(
+        'KB_RUNTIME_INPUT_INVALID',
+        `Invalid pluginId "${String(id)}" in AutomationGrant.`,
+        { details: { field: 'allowedPluginIds' } },
+      );
+    }
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+const docToGrant = (doc: AutomationGrantDoc): AutomationGrantRecord => ({
+  grantId: doc.grantId,
+  tenantId: doc.tenantId,
+  projectId: doc.projectId,
+  automationId: doc.automationId,
+  trigger: doc.trigger,
+  allowedPluginIds: [...doc.allowedPluginIds],
+  allowedPermissions: [...doc.allowedPermissions],
+  configuredByUserId: doc.configuredByUserId,
+  revision: doc.revision,
+  updatedAt: doc.recordedUpdatedAt,
+});
+
+export class AutomationGrantsStore {
+  private initialised: Promise<void> | null = null;
+  private readonly policyRevisions?: PolicyRevisionsStore;
+  private readonly now: () => number;
+
+  constructor(
+    private readonly docs: IDocumentDatabase,
+    options: AutomationGrantsStoreOptions = {},
+  ) {
+    this.policyRevisions = options.policyRevisions;
+    this.now = options.now ?? Date.now;
+  }
+
+  async ensureSchema(): Promise<void> {
+    if (!this.initialised) {
+      this.initialised = this.docs.ensureCollection(COLLECTION, {
+        indexes: [
+          { path: ['tenantId', 'grantId'], unique: true },
+          { path: ['tenantId', 'projectId', 'automationId', 'trigger'], unique: true },
+          { path: ['tenantId', 'projectId'] },
+        ],
+      });
+    }
+    await this.initialised;
+  }
+
+  private target(tx?: IDocumentTransaction): DocumentWriteTarget {
+    return tx ?? this.docs;
+  }
+
+  async upsertGrant(
+    input: UpsertAutomationGrantInput,
+    options: AutomationGrantMutationOptions = {},
+  ): Promise<AutomationGrantRecord> {
+    if (!options.tx) {
+      await this.ensureSchema();
+    }
+    if (!input.projectId.trim() || !input.automationId.trim()) {
+      throw new GatewayAuthError(
+        'KB_RUNTIME_INPUT_INVALID',
+        'projectId and automationId are required for AutomationGrant.',
+      );
+    }
+
+    const allowedPluginIds = validatePluginIds(input.allowedPluginIds);
+    const allowedPermissions = validateGrantPermissions(input.allowedPermissions);
+    const ts = this.now();
+    const store = this.target(options.tx);
+
+    const existing = await this.findByAutomation(
+      input.tenantId,
+      input.projectId,
+      input.automationId,
+      input.trigger,
+      options.tx,
+    );
+
+    let saved: AutomationGrantDoc | null;
+    if (existing) {
+      saved = await store.updateOne<AutomationGrantDoc>(
+        COLLECTION,
+        { $and: [{ tenantId: { $eq: input.tenantId } }, { grantId: { $eq: existing.grantId } }] },
+        {
+          $set: {
+            allowedPluginIds,
+            allowedPermissions,
+            configuredByUserId: input.configuredByUserId,
+            recordedUpdatedAt: ts,
+          },
+          $inc: { revision: 1 },
+        },
+      );
+    } else {
+      saved = await store.insertOne<AutomationGrantDoc>(COLLECTION, {
+        grantId: input.grantId ?? randomUUID(),
+        tenantId: input.tenantId,
+        projectId: input.projectId.trim(),
+        automationId: input.automationId.trim(),
+        trigger: input.trigger,
+        allowedPluginIds,
+        allowedPermissions,
+        configuredByUserId: input.configuredByUserId,
+        revision: 1,
+        recordedUpdatedAt: ts,
+      });
+    }
+
+    if (!saved) {
+      throw new Error('automation-grants-store: failed to persist AutomationGrant');
+    }
+    if (options.bumpRevision !== false && this.policyRevisions) {
+      await this.policyRevisions.bumpRevision(input.tenantId, {
+        tx: options.tx,
+        deferPublish: Boolean(options.tx),
+      });
+    }
+    return docToGrant(saved);
+  }
+
+  async getGrant(
+    tenantId: string,
+    grantId: string,
+    tx?: IDocumentTransaction,
+  ): Promise<AutomationGrantRecord | null> {
+    if (!tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(tx);
+    const [doc] = await store.find<AutomationGrantDoc>(
+      COLLECTION,
+      { $and: [{ tenantId: { $eq: tenantId } }, { grantId: { $eq: grantId } }] },
+      { limit: 1 },
+    );
+    return doc ? docToGrant(doc) : null;
+  }
+
+  async findByAutomation(
+    tenantId: string,
+    projectId: string,
+    automationId: string,
+    trigger?: AutomationTriggerKind,
+    tx?: IDocumentTransaction,
+  ): Promise<AutomationGrantRecord | null> {
+    if (!tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(tx);
+    const clauses: DocumentFilter<AutomationGrantDoc>[] = [
+      { tenantId: { $eq: tenantId } },
+      { projectId: { $eq: projectId } },
+      { automationId: { $eq: automationId } },
+    ];
+    if (trigger !== undefined) {
+      clauses.push({ trigger: { $eq: trigger } });
+    }
+    const [doc] = await store.find<AutomationGrantDoc>(
+      COLLECTION,
+      { $and: clauses },
+      { limit: 1 },
+    );
+    return doc ? docToGrant(doc) : null;
+  }
+
+  async listByProject(
+    tenantId: string,
+    projectId: string,
+    tx?: IDocumentTransaction,
+  ): Promise<AutomationGrantRecord[]> {
+    if (!tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(tx);
+    const docs = await store.find<AutomationGrantDoc>(COLLECTION, {
+      $and: [{ tenantId: { $eq: tenantId } }, { projectId: { $eq: projectId } }],
+    });
+    return docs.map(docToGrant);
+  }
+
+  async deleteGrant(
+    tenantId: string,
+    grantId: string,
+    options: AutomationGrantMutationOptions = {},
+  ): Promise<boolean> {
+    if (!options.tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(options.tx);
+    const deleted = await store.deleteMany<AutomationGrantDoc>(COLLECTION, {
+      $and: [{ tenantId: { $eq: tenantId } }, { grantId: { $eq: grantId } }],
+    });
+    if (deleted > 0 && options.bumpRevision !== false && this.policyRevisions) {
+      await this.policyRevisions.bumpRevision(tenantId, {
+        tx: options.tx,
+        deferPublish: Boolean(options.tx),
+      });
+    }
+    return deleted > 0;
+  }
+}

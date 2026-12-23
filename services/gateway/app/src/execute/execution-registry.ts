@@ -1,15 +1,8 @@
 /**
  * @module gateway-app/execute/execution-registry
  *
- * Tracks active executions with AbortController for cancellation.
- *
- * Lifecycle:
- *   1. POST /execute → registry.register(executionId, ...) → AbortSignal
- *   2. POST /execute/:id/cancel → registry.cancel(executionId, reason) → abort()
- *   3. Execution completes or aborted → registry.remove(executionId)
- *
- * Also supports host disconnect: cancelByHost() aborts all executions
- * dispatched to a host that went offline.
+ * Tracks active executions with AbortController for cancellation and
+ * project/plugin/principal authorization ownership (ADR-0063 §5.3, `S-402.6`, `S-402.8`).
  */
 
 import type { CancellationReason } from '@kb-labs/core-contracts';
@@ -18,9 +11,12 @@ export interface ActiveExecution {
   executionId: string;
   requestId: string;
   namespaceId: string;
+  projectId?: string;
   hostId: string;
   pluginId: string;
   handlerRef: string;
+  initiatorUserId?: string;
+  initiatorTokenId?: string;
   controller: AbortController;
   startedAt: number;
   cancelledReason?: CancellationReason;
@@ -59,6 +55,11 @@ export class ExecutionRegistry {
   /** Get an active execution. */
   get(executionId: string): ActiveExecution | undefined {
     return this.executions.get(executionId);
+  }
+
+  /** List all active executions. */
+  list(): ActiveExecution[] {
+    return [...this.executions.values()];
   }
 
   /** Cancel all executions dispatched to a host (on host disconnect). */
