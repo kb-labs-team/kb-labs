@@ -1,5 +1,13 @@
 /* ── Login page ───────────────────────────────────────────────────────── */
 
+.providerSelector {
+  margin-bottom: 18px;
+}
+
+.notice {
+  margin-bottom: 16px;
+}
+
 .fieldWrap {
   margin-bottom: 18px;
 }
@@ -64,7 +72,6 @@
   font-size: 13px;
   text-align: center;
   text-decoration: none;
-  text-transform: capitalize;
   box-sizing: border-box;
   transition: border-color var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
 }
@@ -77,41 +84,6 @@
 .providerLink:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 2px;
-}
-
-.providerLinkDisabled {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  height: 36px;
-  padding: 0 12px;
-  margin: 0;
-  border-radius: 6px;
-  border: 1px dashed var(--border-primary);
-  background: transparent;
-  color: var(--text-tertiary);
-  font-weight: 500;
-  font-size: 13px;
-  text-align: center;
-  box-sizing: border-box;
-  cursor: not-allowed;
-}
-
-.soonBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-left: 2px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--bg-tertiary);
-  color: var(--text-tertiary);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
 }
 
 @media (prefers-reduced-motion: reduce) {

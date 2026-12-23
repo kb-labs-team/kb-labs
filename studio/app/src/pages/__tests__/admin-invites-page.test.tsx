@@ -155,4 +155,57 @@ describe('AdminInvitesPage', () => {
     );
     expect(revokeCalls).toHaveLength(1);
   });
+
+  // case: S-399.1
+  it('submits authMode: "sso-only" when creating a passwordless SSO invite', async () => {
+    const mockF = vi.fn((url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/auth/invites') && init?.method === 'POST') {
+        return Promise.resolve({
+          ok: true,
+          status: 201,
+          json: () => Promise.resolve({ ok: true, data: { inviteId: 'inv-sso-1' } }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ ok: true, data: { invites: [] } }),
+      });
+    });
+    vi.stubGlobal('fetch', mockF);
+
+    renderPage();
+    await waitFor(() => expect(screen.getByLabelText(/invite email/i)).toBeDefined());
+
+    fireEvent.change(screen.getByLabelText(/invite email/i), {
+      target: { value: 'new@corp.test' },
+    });
+
+    const modeSelect = screen.getByRole('combobox', { name: 'Invite auth mode' });
+    await act(async () => {
+      fireEvent.mouseDown(modeSelect);
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByText('SSO only (passwordless)', {
+          selector: '.ant-select-item-option-content',
+        }),
+      );
+    });
+
+    await act(async () => {
+      fireEvent.submit(screen.getByRole('form', { name: /create invite form/i }));
+    });
+
+    const postCall = mockF.mock.calls.find(
+      ([url, init]) => String(url).includes('/api/auth/invites') && init?.method === 'POST',
+    );
+    expect(postCall).toBeDefined();
+    expect(JSON.parse(String((postCall?.[1] as RequestInit).body))).toEqual({
+      email: 'new@corp.test',
+      role: 'member',
+      authMode: 'sso-only',
+    });
+    expect(await screen.findByText(/Passwordless SSO invite created/i)).toBeDefined();
+  });
 });

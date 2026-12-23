@@ -18,6 +18,7 @@
 import type {
   BaseDocument,
   IDocumentDatabase,
+  IDocumentTransaction,
 } from '@kb-labs/core-platform/adapters';
 
 const COLLECTION = 'credentials';
@@ -59,7 +60,7 @@ export class CredentialsStore {
 
   constructor(private readonly docs: IDocumentDatabase) {}
 
-  private async ensureSchema(): Promise<void> {
+  async ensureSchema(): Promise<void> {
     if (!this.initialised) {
       this.initialised = (async () => {
         await this.docs.ensureCollection(COLLECTION, {
@@ -75,9 +76,15 @@ export class CredentialsStore {
     await this.initialised;
   }
 
-  async setCredential(input: SetCredentialInput): Promise<void> {
-    await this.ensureSchema();
-    await this.docs.updateOne<CredentialDoc>(
+  async setCredential(
+    input: SetCredentialInput,
+    options: { tx?: IDocumentTransaction } = {},
+  ): Promise<void> {
+    if (!options.tx) {
+      await this.ensureSchema();
+    }
+    const store = options.tx ?? this.docs;
+    await store.updateOne<CredentialDoc>(
       COLLECTION,
       {
         $and: [

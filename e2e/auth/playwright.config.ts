@@ -18,6 +18,7 @@ import { defineConfig, devices } from '@playwright/test'
 export default defineConfig({
   testDir: './specs',
   testMatch: '**/*.spec.ts',
+  testIgnore: ['**/11-adr0062-auth-adapters-and-rbac.spec.ts'],
   timeout: 60_000,
   expect: { timeout: 10_000 },
   retries: process.env.CI ? 1 : 0,

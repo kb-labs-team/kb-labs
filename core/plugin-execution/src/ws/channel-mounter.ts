@@ -5,7 +5,13 @@
  * Follows the same pattern as route-mounter but for WebSocket channels.
  */
 
-import type { FastifyInstance, FastifyPluginCallback, FastifyRequest, RouteShorthandOptions } from 'fastify';
+import type {
+  FastifyInstance,
+  FastifyPluginCallback,
+  FastifyReply,
+  FastifyRequest,
+  RouteShorthandOptions,
+} from 'fastify';
 import fastifyWebsocket, { type WebsocketHandler, type WebsocketPluginOptions } from '@fastify/websocket';
 import type {
   ManifestV3,
@@ -14,31 +20,36 @@ import type {
   WSInputReference,
 } from '@kb-labs/plugin-contracts';
 import { DEFAULT_PERMISSIONS, restrictActivityPermissions, restrictAnalyticsReadPermissions } from '@kb-labs/plugin-contracts';
-import { ErrorEnvelopeError } from '@kb-labs/core-platform';
+import { createErrorEnvelope, ErrorEnvelopeError, type IPlatformAdapters } from '@kb-labs/core-platform';
+import { createUxFailureResult } from '@kb-labs/core-platform/ux-result';
 import type { ExecutionBackend } from '../types.js';
 import { connectionRegistry } from './connection-registry.js';
-import type { IPlatformAdapters } from '@kb-labs/core-platform';
+import { createExecutionId, normalizeHeaders } from '../utils.js';
+import {
+  createStreamRevocationWatcher,
+  evaluatePluginSurfaceAccess,
+  resolvePluginExecutionCaller,
+  stripInternalAuthHeaders,
+  type PluginCallerResolution,
+  type PluginMounterIdentity,
+  type StreamAuthorizer,
+  type StreamEventBusLike,
+  type StreamRevocationEvent,
+  type SurfaceAuthorizationDecision,
+} from '../caller-authz.js';
 
-// Import utility functions (assuming they exist in utils.ts)
-// If these don't exist, we'll need to create them or use alternatives
-let createExecutionId: () => string;
-let normalizeHeaders: (headers: Record<string, any>) => Record<string, string>;
-
-try {
-  const utils = await import('../utils.js');
-  createExecutionId = utils.createExecutionId;
-  normalizeHeaders = utils.normalizeHeaders;
-} catch {
-  // Fallback implementations if utils don't exist
-  createExecutionId = () => `exec_${Date.now()}_${Math.random().toString(36).substring(7)}`;
-  normalizeHeaders = (headers) => {
-    const normalized: Record<string, string> = {};
-    for (const [key, value] of Object.entries(headers)) {
-      normalized[key.toLowerCase()] = String(value);
-    }
-    return normalized;
-  };
+interface PreVerifiedWsAuth {
+  readonly callerResolution: Extract<PluginCallerResolution, { ok: true }>;
+  readonly surfaceAccess: Extract<SurfaceAuthorizationDecision, { allowed: true }>;
+  readonly requestId: string;
+  readonly traceId: string;
 }
+
+const PRE_VERIFIED_WS_AUTH = Symbol('kb.ws.preVerifiedAuth');
+
+type WsUpgradeRequest = FastifyRequest & {
+  [PRE_VERIFIED_WS_AUTH]?: PreVerifiedWsAuth;
+};
 
 export interface MountWebSocketChannelsOptions {
   /** Execution backend */
@@ -54,17 +65,36 @@ export interface MountWebSocketChannelsOptions {
   workspaceRoot: string;
 
   /** Resolve identity at the same trusted boundary as REST routes. */
-  resolveIdentity?: (request: FastifyRequest) => {
-    projectId: string;
-    tenantId: string;
-    permissions: readonly string[];
-    userId?: string;
-    mode?: 'local' | 'secured';
-    securedMode?: boolean;
-  } | undefined;
+  resolveIdentity?: (
+    request: FastifyRequest,
+  ) => PluginMounterIdentity | undefined | Promise<PluginMounterIdentity | undefined>;
 
   /** Enforce fail-closed authentication when enabled. */
   securedMode?: boolean;
+
+  /** Internal Gateway secret for verifying `x-kb-auth-*` headers directly when `resolveIdentity` is omitted. */
+  internalSecret?: string;
+
+  /** Explicitly control Tier-1 `plugin:<pluginId>:access` enforcement in secured mode. */
+  enforcePluginAccess?: boolean;
+
+  /** Simulated restricted permissions in `local` mode (`policy.localSimulatePermissions`). */
+  localSimulatePermissions?: readonly string[];
+
+  /** Live stream authorizer re-evaluated on `rbac.updated` / sweep / inbound frames (`S-399.6`, `S-402.3`, `S-403.6`). */
+  streamAuthorizer?: StreamAuthorizer;
+
+  /** Optional direct revocation listener subscription. */
+  onRevocationSubscribe?: (listener: (event?: StreamRevocationEvent) => void) => () => void;
+
+  /** Optional event bus (`rbac.updated`, `auth.revoked`) triggering immediate stream re-evaluation. */
+  eventBus?: StreamEventBusLike;
+
+  /** Bounded periodic revocation sweep interval in ms (default: 500, capped <= 1000). */
+  revocationSweepIntervalMs?: number;
+
+  /** WebSocket close code sent on live capability revocation (default: 4403). */
+  revocationCloseCode?: number;
 
   /** Base path prefix (optional, defaults to /v1/ws/plugins/{manifest.id}) */
   basePath?: string;
@@ -78,11 +108,6 @@ export interface MountWebSocketChannelsOptions {
 
 /**
  * Mount plugin WebSocket channels to Fastify server.
- *
- * @param server - Fastify server instance
- * @param manifest - Plugin manifest
- * @param options - Mounting options
- * @returns Result with mounted count and errors
  */
 export async function mountWebSocketChannels(
   server: FastifyInstance,
@@ -110,33 +135,113 @@ export async function mountWebSocketChannels(
     }
   }
 
-  const basePath = options.basePath || `/v1/ws/plugins/${manifest.id}`;
+  const basePath = options.basePath ?? `/v1/ws/plugins/${manifest.id}`;
+  const revocationCloseCode = options.revocationCloseCode ?? 4403;
 
   for (const channel of channels) {
     try {
       const fullPath = `${basePath}${channel.path}`;
 
-      // Register WebSocket route
+      // Verify authentication and Tier-1 + Tier-2 Plugin RBAC BEFORE HTTP 101 upgrade (`S-402.3`, `S-403.6`).
+      const preHandler = async (request: FastifyRequest, reply: FastifyReply) => {
+        const requestId =
+          (typeof request.headers['x-request-id'] === 'string' ? request.headers['x-request-id'] : undefined) ||
+          createExecutionId();
+        const traceId =
+          (typeof request.headers['x-trace-id'] === 'string' ? request.headers['x-trace-id'] : undefined) ||
+          createExecutionId();
+
+        const resolvedIdentity = await options.resolveIdentity?.(request);
+        const callerResolution = resolvePluginExecutionCaller(
+          {
+            pluginId: manifest.id,
+            requestHeaders: request.headers,
+            resolvedIdentity,
+            hasIdentityResolver: Boolean(options.resolveIdentity),
+            securedMode: options.securedMode,
+            internalSecret: options.internalSecret,
+            localSimulatePermissions: options.localSimulatePermissions,
+            enforcePluginAccess: options.enforcePluginAccess,
+          },
+          requestId,
+        );
+        if (!callerResolution.ok) {
+          return reply
+            .code(callerResolution.statusCode)
+            .send(createUxFailureResult(callerResolution.envelope));
+        }
+
+        const surfaceAccess = evaluatePluginSurfaceAccess({
+          pluginId: manifest.id,
+          surface: channel,
+          effectivePermissions: callerResolution.effectivePermissions,
+          enforceTier1Access: callerResolution.enforceTier1Access,
+          enforceTier2Capabilities: callerResolution.enforceTier2Capabilities,
+          correlationId: requestId,
+        });
+        if (!surfaceAccess.allowed) {
+          return reply
+            .code(surfaceAccess.statusCode)
+            .send(createUxFailureResult(surfaceAccess.envelope));
+        }
+
+        (request as WsUpgradeRequest)[PRE_VERIFIED_WS_AUTH] = {
+          callerResolution,
+          surfaceAccess,
+          requestId,
+          traceId,
+        };
+      };
+
       const handler: WebsocketHandler = async (socket, request) => {
         const ws = socket;
         const connectionId = createExecutionId();
 
-        // Extract IDs for tracing
-        const requestId = (typeof request.headers['x-request-id'] === 'string' ? request.headers['x-request-id'] : undefined) || createExecutionId();
-        const traceId = (typeof request.headers['x-trace-id'] === 'string' ? request.headers['x-trace-id'] : undefined) || createExecutionId();
-        const identity = options.resolveIdentity?.(request);
-        const isSecuredMode =
-          identity?.securedMode ??
-          (identity?.mode === 'secured' ? true : undefined) ??
-          options.securedMode ??
-          (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET));
-        if (isSecuredMode && !identity) {
-          ws.close(1008, 'Authentication required');
-          return;
+        let verified = (request as WsUpgradeRequest)[PRE_VERIFIED_WS_AUTH];
+        if (!verified) {
+          const requestId =
+            (typeof request.headers['x-request-id'] === 'string' ? request.headers['x-request-id'] : undefined) ||
+            createExecutionId();
+          const traceId =
+            (typeof request.headers['x-trace-id'] === 'string' ? request.headers['x-trace-id'] : undefined) ||
+            createExecutionId();
+          const resolvedIdentity = await options.resolveIdentity?.(request);
+          const callerResolution = resolvePluginExecutionCaller(
+            {
+              pluginId: manifest.id,
+              requestHeaders: request.headers,
+              resolvedIdentity,
+              hasIdentityResolver: Boolean(options.resolveIdentity),
+              securedMode: options.securedMode,
+              internalSecret: options.internalSecret,
+              localSimulatePermissions: options.localSimulatePermissions,
+              enforcePluginAccess: options.enforcePluginAccess,
+            },
+            requestId,
+          );
+          if (!callerResolution.ok) {
+            ws.close(1008, 'Authentication required');
+            return;
+          }
+          const surfaceAccess = evaluatePluginSurfaceAccess({
+            pluginId: manifest.id,
+            surface: channel,
+            effectivePermissions: callerResolution.effectivePermissions,
+            enforceTier1Access: callerResolution.enforceTier1Access,
+            enforceTier2Capabilities: callerResolution.enforceTier2Capabilities,
+            correlationId: requestId,
+          });
+          if (!surfaceAccess.allowed) {
+            ws.close(revocationCloseCode, 'KB_AUTH_FORBIDDEN');
+            return;
+          }
+          verified = { callerResolution, surfaceAccess, requestId, traceId };
         }
+
+        const { callerResolution, surfaceAccess, requestId, traceId } = verified;
+        const { identity, caller, isSecuredMode, mode, effectivePermissions } = callerResolution;
         const tenantId = identity?.tenantId;
-        const headers = normalizeHeaders(request.headers);
-        delete headers['x-internal-secret'];
+        const headers = stripInternalAuthHeaders(normalizeHeaders(request.headers));
         const connectionLogger = server.log.child({
           pluginId: manifest.id,
           requestId,
@@ -181,6 +286,51 @@ export async function mountWebSocketChannels(
           telemetry: { logger: connectionLogger, stats: transportStats },
         });
 
+        const watcher = createStreamRevocationWatcher({
+          context: {
+            pluginId: manifest.id,
+            surface: 'ws',
+            path: channel.path,
+            tenantId: caller.tenantId,
+            projectId: caller.projectId,
+            caller,
+            tokenId: callerResolution.tokenId,
+            initialAuthorityValidUntil: callerResolution.authorityValidUntil,
+            requiredPermissions: surfaceAccess.requiredPermissions,
+            headers: request.headers,
+          },
+          streamAuthorizer: options.streamAuthorizer,
+          onRevocationSubscribe: options.onRevocationSubscribe,
+          eventBus: options.eventBus ?? options.hostPlatform.eventBus,
+          revocationSweepIntervalMs: options.revocationSweepIntervalMs,
+          onRevoked: (_reason, missingPermission) => {
+            const envelope = createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              correlationId: requestId,
+              details: {
+                permission:
+                  missingPermission ??
+                  surfaceAccess.requiredPermissions[0] ??
+                  `plugin:${manifest.id}:access`,
+              },
+            });
+            void Promise.resolve(
+              connectionRegistry.hostOperations.send(connectionId, {
+                type: 'error',
+                payload: envelope,
+                timestamp: Date.now(),
+              }),
+            )
+              .catch(() => {})
+              .finally(() => {
+                try {
+                  ws.close(revocationCloseCode, 'KB_AUTH_FORBIDDEN');
+                } catch {
+                  // Socket already closing/closed
+                }
+              });
+          },
+        });
+
         const connection = { connectionId };
 
         // Build WebSocketHostContext
@@ -199,19 +349,22 @@ export async function mountWebSocketChannels(
           ...(isSecuredMode ? { securedMode: true } : {}),
         };
 
+        const governanceGrants = identity ? effectivePermissions : undefined;
         const descriptor: PluginContextDescriptor = {
           hostType: 'ws',
           pluginId: manifest.id,
           pluginVersion: manifest.version,
           requestId,
           ...(identity ? { projectId: identity.projectId, tenantId: identity.tenantId } : {}),
-          ...(identity?.userId ? { userId: identity.userId } : {}),
-          mode: identity?.mode ?? (isSecuredMode ? 'secured' : 'local'),
+          ...(caller.userId ? { userId: caller.userId } : {}),
+          caller,
+          mode,
           permissions: restrictAnalyticsReadPermissions(
-            restrictActivityPermissions(channel.permissions || manifest.permissions || DEFAULT_PERMISSIONS, identity?.permissions),
-            identity?.permissions,
+            restrictActivityPermissions(channel.permissions || manifest.permissions || DEFAULT_PERMISSIONS, governanceGrants),
+            governanceGrants,
           ),
           hostContext,
+          configSection: manifest.configSection,
         };
         Object.assign(descriptor as unknown as Record<string, unknown>, { traceId });
 
@@ -239,15 +392,16 @@ export async function mountWebSocketChannels(
           }
         };
 
-        // Buffer messages that arrive while onConnect is still executing.
-        // Client-side WS goes 'open' as soon as the upgrade handshake completes
-        // — but onConnect can take tens of ms (esp. via IPC backend). Without
-        // this guard, the first message a fast client sends is dropped, which
-        // is the root cause of the e2e-workflows ws subscribe-timeout flakes.
         let connectReady = false;
         const pendingMessages: Buffer[] = [];
 
         const processMessage = async (data: Buffer): Promise<void> => {
+          if (watcher.isRevoked()) {
+            return;
+          }
+          if (!(await watcher.recheck())) {
+            return;
+          }
           try {
             if (maxMessageSize && data.byteLength > maxMessageSize) {
               connectionLogger.warn({
@@ -316,10 +470,6 @@ export async function mountWebSocketChannels(
           }
         };
 
-        // Attach the 'message' listener BEFORE awaiting onConnect so messages
-        // sent by an eager client are not dropped. Anything received before
-        // connectReady=true is buffered and dispatched in order after onConnect
-        // resolves.
         ws.on('message', (data: Buffer) => {
           if (!connectReady) {
             pendingMessages.push(data);
@@ -339,6 +489,7 @@ export async function mountWebSocketChannels(
             connectDurationMs: Date.now() - connectedHandlerAt,
           }, '[ws] connection opened');
         } catch (error) {
+          watcher.dispose();
           if (error instanceof ErrorEnvelopeError) {
             await connectionRegistry.hostOperations.send(connectionId, { type: 'error', payload: error.envelope, timestamp: Date.now() });
           } else {
@@ -349,8 +500,6 @@ export async function mountWebSocketChannels(
           return;
         }
 
-        // Drain any messages buffered during onConnect, then mark ready so
-        // subsequent messages go straight to processMessage.
         connectReady = true;
         for (const buffered of pendingMessages) {
           void processMessage(buffered);
@@ -359,6 +508,7 @@ export async function mountWebSocketChannels(
 
         // Handle disconnect
         ws.on('close', async (code: number, reason: Buffer) => {
+          watcher.dispose();
           if (idleTimer) { clearTimeout(idleTimer); }
           connectionRegistry.unregister(connectionId);
 
@@ -404,12 +554,9 @@ export async function mountWebSocketChannels(
         });
       };
 
-      // @fastify/websocket extends RouteShorthandOptions with { websocket?: boolean } via module
-      // augmentation. tsup DTS generation does not see that augmentation, so we cast to the
-      // concrete options type here instead of relying on the merged declaration.
       server.get(
         fullPath,
-        { websocket: true } as RouteShorthandOptions & { websocket: true },
+        { websocket: true, preHandler } as RouteShorthandOptions & { websocket: true },
         handler as WebsocketHandler,
       );
 

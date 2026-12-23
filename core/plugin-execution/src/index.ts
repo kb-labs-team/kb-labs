@@ -102,7 +102,7 @@ export {
   createTimeoutPromise,
 } from "./utils.js";
 
-// WebSocket mounting
+// WebSocket & SSE mounting + caller RBAC helpers
 export {
   mountWebSocketChannels,
   type MountWebSocketChannelsOptions,
@@ -114,3 +114,22 @@ export {
   mountEventStreams,
   type MountEventStreamsOptions,
 } from "./sse/index.js";
+export {
+  createStreamRevocationWatcher,
+  decodeVerifiedForwardedHeaders,
+  derivePrincipalId,
+  derivePrincipalType,
+  evaluatePluginSurfaceAccess,
+  resolvePluginExecutionCaller,
+  stripInternalAuthHeaders,
+  type PluginCallerResolution,
+  type PluginMounterIdentity,
+  type ResolvePluginCallerOptions,
+  type StreamAuthorizationCheckContext,
+  type StreamAuthorizationResult,
+  type StreamAuthorizer,
+  type StreamEventBusLike,
+  type StreamRevocationEvent,
+  type StreamRevocationWatcher,
+  type SurfaceAuthorizationDecision,
+} from "./caller-authz.js";

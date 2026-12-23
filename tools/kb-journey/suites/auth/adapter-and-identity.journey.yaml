@@ -1,0 +1,1029 @@
+schema: kb.journey-spec/v1
+name: auth-adapter-and-identity
+description: Linear declarative journeys covering custom auth adapter discovery, INV-15 activation guards, and login schema/redaction (S-398), plus transactional external identity resolution, passwordless SSO invites, email collision handling, IdP group sync, and claim freshness enforcement (S-399).
+cases:
+  - S-398.1
+  - S-398.10
+  - S-398.16
+  - S-399.1
+  - S-399.2
+  - S-399.7
+  - S-399.8
+  - S-399.9
+  - S-399.12
+  - S-399.13
+vars:
+  baseUrl: "http://127.0.0.1:5050"
+  controlUrl: "${{ env.KB_JOURNEY_CONTROL_URL }}"
+  ownerEmail: "owner@kb-labs.local"
+  ownerPasswordEnv: KB_JOURNEY_OWNER_PASSWORD
+  orgAdminEmail: "org-admin@kb-labs.local"
+  orgAdminPasswordEnv: KB_JOURNEY_ORG_ADMIN_PASSWORD
+  projectAdminEmail: "project-admin@kb-labs.local"
+  projectAdminPasswordEnv: KB_JOURNEY_PROJECT_ADMIN_PASSWORD
+  memberEmail: "member@kb-labs.local"
+  memberPasswordEnv: KB_JOURNEY_MEMBER_PASSWORD
+  providerNamespaceCorp: "${{ env.KB_JOURNEY_PROVIDER_NAMESPACE_CORP }}"
+  providerNamespacePartner: "${{ env.KB_JOURNEY_PROVIDER_NAMESPACE_PARTNER }}"
+  verifiedAdapterPackage: "${{ env.KB_JOURNEY_VERIFIED_ADAPTER_PKG }}"
+  invalidAdapterPackage: "${{ env.KB_JOURNEY_INVALID_ADAPTER_PKG }}"
+  corpIssuerUrl: "${{ env.KB_JOURNEY_CORP_ISSUER_URL }}"
+  retargetedIssuerUrl: "${{ env.KB_JOURNEY_RETARGETED_ISSUER_URL }}"
+  corpTokenUrl: "${{ env.KB_JOURNEY_CORP_TOKEN_URL }}"
+  corpAuthorizeUrl: "${{ env.KB_JOURNEY_CORP_AUTHORIZE_URL }}"
+  corpUserinfoUrl: "${{ env.KB_JOURNEY_CORP_USERINFO_URL }}"
+  corpRedirectUrl: "${{ env.KB_JOURNEY_CORP_REDIRECT_URL }}"
+  ownerPassword: "${{ env.KB_JOURNEY_OWNER_PASSWORD }}"
+  ssoInvitedEmail: "new@corp.test"
+  ssoRenamedEmail: "renamed@corp.test"
+  ssoTakenEmail: "taken@corp.test"
+  ssoLeadEmail: "lead@corp.test"
+  ssoExternalId: "ext-100"
+  ssoRecycledExternalId: "ext-201"
+  ssoUninvitedCode: "${{ env.KB_JOURNEY_SSO_UNINVITED_CODE }}"
+  ssoUnverifiedCode: "${{ env.KB_JOURNEY_SSO_UNVERIFIED_CODE }}"
+  ssoVerifiedCode: "${{ env.KB_JOURNEY_SSO_VERIFIED_CODE }}"
+  ssoWrongProviderCode: "${{ env.KB_JOURNEY_SSO_WRONG_PROVIDER_CODE }}"
+  ssoEmailChangedCode: "${{ env.KB_JOURNEY_SSO_EMAIL_CHANGED_CODE }}"
+  ssoCollisionCode: "${{ env.KB_JOURNEY_SSO_COLLISION_CODE }}"
+  ssoStaleIssuerCode: "${{ env.KB_JOURNEY_SSO_STALE_ISSUER_CODE }}"
+  ssoGroupsBothCode: "${{ env.KB_JOURNEY_SSO_GROUPS_BOTH_CODE }}"
+  ssoGroupsBOnlyCode: "${{ env.KB_JOURNEY_SSO_GROUPS_B_ONLY_CODE }}"
+  ssoGroupsEmptyCode: "${{ env.KB_JOURNEY_SSO_GROUPS_EMPTY_CODE }}"
+  ssoGroupMappingIdA: "${{ env.KB_JOURNEY_IDP_MAPPING_A_ID }}"
+  ssoGroupMappingIdB: "${{ env.KB_JOURNEY_IDP_MAPPING_B_ID }}"
+  projectAlphaId: project-alpha
+  deletedProjectId: project-deleted
+  logsFilePath: "${{ env.KB_JOURNEY_GATEWAY_LOG_PATH }}"
+  badPasswordSentinel: "wrong-otp-password-sentinel"
+  badOtpSentinel: "999888"
+  oversizedFieldValue: "${{ env.KB_JOURNEY_OVERSIZED_FIELD }}"
+scenarios:
+  - id: auth-adapter-activation-and-login-contract
+    name: Discover public auth provider descriptors, enforce INV-15 and Owner activation guards, and validate login schema and secret redaction
+    cases:
+      - S-398.1
+      - S-398.10
+      - S-398.16
+    auth:
+      role: admin
+      mode: cookie
+    steps:
+      - id: verify-health
+        name: Confirm secured gateway health before adapter checks
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: owner-login
+        name: Authenticate root Owner session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.ownerEmail }}"
+          passwordEnv: "${{ vars.ownerPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: owner-reauth
+        name: Step-up reauthenticate root Owner browser session before provider activation
+        cases:
+          - S-398.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/reauthenticate"
+          headers:
+            Cookie: "${{ steps.owner-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login.out.csrfToken }}"
+          json:
+            password: "${{ vars.ownerPassword }}"
+        expect:
+          status: 200
+          noSecret: true
+      - id: configure-providers-as-owner
+        name: Apply external auth provider configuration as reauthenticated Owner
+        cases:
+          - S-398.1
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/admin/auth/providers"
+          headers:
+            Cookie: "${{ steps.owner-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login.out.csrfToken }}"
+          json:
+            providers:
+              'email-password':
+                type: email-password
+                enabled: true
+              corp-ldap:
+                type: "${{ vars.verifiedAdapterPackage }}"
+                mode: ldap
+                id: corp-ldap
+                label: "Corporate LDAP"
+                issuer: "ldaps://ldap.corp.test"
+              corp-sso:
+                type: "${{ vars.verifiedAdapterPackage }}"
+                mode: sso
+                id: corp-sso
+                label: "Corporate SSO"
+                issuer: "${{ vars.corpIssuerUrl }}"
+                authorizeUrl: "${{ vars.corpAuthorizeUrl }}"
+                tokenUrl: "${{ vars.corpTokenUrl }}"
+                userinfoUrl: "${{ vars.corpUserinfoUrl }}"
+                redirectUrl: "${{ vars.corpRedirectUrl }}"
+              corp-proxy:
+                type: "${{ vars.verifiedAdapterPackage }}"
+                mode: proxy
+                id: corp-proxy
+                label: "Corporate Proxy"
+                issuer: "https://proxy.corp.test"
+              partner-oidc:
+                type: "${{ vars.verifiedAdapterPackage }}"
+                mode: sso
+                id: partner-oidc
+                label: "Partner OIDC"
+                issuer: "https://partner-idp.example.test"
+                authorizeUrl: "${{ vars.corpAuthorizeUrl }}"
+                tokenUrl: "${{ vars.corpTokenUrl }}"
+                userinfoUrl: "${{ vars.corpUserinfoUrl }}"
+                redirectUrl: "${{ vars.baseUrl }}/auth/oauth/partner-oidc/callback"
+        expect:
+          status: 200
+          contains:
+            - corp-ldap
+            - corp-sso
+            - corp-proxy
+          notContains:
+            - clientSecret
+            - bindPassword
+            - sharedSecret
+          noSecret: true
+      - id: list-public-providers
+        name: Request GET /auth/providers and verify zero-secret public descriptors
+        cases:
+          - S-398.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/providers"
+          useAuth: false
+        expect:
+          status: 200
+          contains:
+            - corp-ldap
+            - corp-sso
+            - corp-proxy
+            - label
+            - fields
+          notContains:
+            - clientSecret
+            - bindPassword
+            - sharedSecret
+          noSecret: true
+      - id: project-admin-login
+        name: Authenticate non-Owner project-admin session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.projectAdminEmail }}"
+          passwordEnv: "${{ vars.projectAdminPasswordEnv }}"
+          role: member
+          mode: secured
+      - id: reject-provider-install-as-project-admin
+        name: Reject authProvider installation by non-Owner project-admin
+        cases:
+          - S-398.10
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/plugins/install"
+          headers:
+            Authorization: "Bearer ${{ steps.project-admin-login.out.token }}"
+          json:
+            projectId: "${{ vars.projectAlphaId }}"
+            spec: "${{ vars.invalidAdapterPackage }}"
+            kind: authProvider
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: org-admin-login
+        name: Authenticate secondary org-admin session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.orgAdminEmail }}"
+          passwordEnv: "${{ vars.orgAdminPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: reject-provider-activation-as-org-admin
+        name: Reject PUT /api/v1/admin/auth/providers by secondary org-admin
+        cases:
+          - S-398.10
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/admin/auth/providers"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+          json:
+            providers:
+              corp-ldap:
+                type: "${{ vars.verifiedAdapterPackage }}"
+                mode: ldap
+                id: corp-ldap
+                label: "Corporate LDAP"
+                issuer: "ldaps://ldap.corp.test"
+              corp-sso:
+                type: "${{ vars.verifiedAdapterPackage }}"
+                mode: sso
+                id: corp-sso
+                label: "Corporate SSO"
+                issuer: "${{ vars.corpIssuerUrl }}"
+                authorizeUrl: "${{ vars.corpAuthorizeUrl }}"
+                tokenUrl: "${{ vars.corpTokenUrl }}"
+                userinfoUrl: "${{ vars.corpUserinfoUrl }}"
+                redirectUrl: "${{ vars.corpRedirectUrl }}"
+        expect:
+          status: 409
+          contains:
+            - KB_AUTH_OWNER_PROTECTED
+          noSecret: true
+      - id: reject-unverified-adapter-package
+        name: Reject authProvider package violating INV-15 or INV-02 before execution
+        cases:
+          - S-398.10
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/admin/auth/providers"
+          headers:
+            Cookie: "${{ steps.owner-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login.out.csrfToken }}"
+          json:
+            providers:
+              corp-bad:
+                type: "${{ vars.invalidAdapterPackage }}"
+        expect:
+          status: 400
+          contains:
+            - KB_RUNTIME_INPUT_INVALID
+          noSecret: true
+      - id: providers-remain-operational
+        name: Confirm previous valid provider configuration stays active after rejected activation
+        cases:
+          - S-398.10
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/providers"
+          useAuth: false
+        expect:
+          status: 200
+          contains:
+            - corp-ldap
+            - corp-sso
+          notContains:
+            - corp-bad
+          noSecret: true
+      - id: reject-unknown-login-field
+        name: Reject unknown field name on POST /auth/login with KB_RUNTIME_INPUT_INVALID
+        cases:
+          - S-398.16
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/login"
+          useAuth: false
+          json:
+            providerId: corp-ldap
+            credentials:
+              username: "ivanov.i"
+              password: "${{ vars.badPasswordSentinel }}"
+              otp: "${{ vars.badOtpSentinel }}"
+            unexpectedField: true
+        expect:
+          status: 400
+          contains:
+            - KB_RUNTIME_INPUT_INVALID
+          notContains:
+            - "${{ vars.badPasswordSentinel }}"
+            - "${{ vars.badOtpSentinel }}"
+          noSecret: true
+      - id: reject-oversized-login-field
+        name: Reject oversized credential field payload on POST /auth/login
+        cases:
+          - S-398.16
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/login"
+          useAuth: false
+          json:
+            providerId: corp-ldap
+            credentials:
+              username: "${{ vars.oversizedFieldValue }}"
+              password: "${{ vars.badPasswordSentinel }}"
+              otp: "${{ vars.badOtpSentinel }}"
+        expect:
+          status: 400
+          contains:
+            - KB_RUNTIME_INPUT_INVALID
+          notContains:
+            - "${{ vars.badPasswordSentinel }}"
+            - "${{ vars.badOtpSentinel }}"
+          noSecret: true
+      - id: legacy-email-password-login
+        name: Confirm legacy email and password login remains compatible when email-password provider is enabled
+        cases:
+          - S-398.16
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/login"
+          useAuth: false
+          json:
+            email: "${{ vars.memberEmail }}"
+            password: "${{ vars.badPasswordSentinel }}"
+        expect:
+          status: 401
+          contains:
+            - KB_AUTH_INVALID_CREDENTIALS
+          notContains:
+            - "${{ vars.badPasswordSentinel }}"
+          noSecret: true
+      - id: verify-no-secrets-in-logs
+        name: Confirm failed password and otp sentinels never appear in gateway logs
+        cases:
+          - S-398.16
+        logs:
+          action: read
+          path: "${{ vars.logsFilePath }}"
+        expect:
+          notContains:
+            - "${{ vars.badPasswordSentinel }}"
+            - "${{ vars.badOtpSentinel }}"
+          noSecret: true
+
+  - id: external-identity-invites-and-collisions
+    name: Enforce invite-only SSO provisioning, immutable externalId updates, invite validation guards, issuer pinning, and email collision isolation
+    cases:
+      - S-399.1
+      - S-399.2
+      - S-399.7
+      - S-399.8
+      - S-399.9
+    auth:
+      role: admin
+      mode: cookie
+    steps:
+      - id: owner-login-identity
+        name: Authenticate Owner session for identity lifecycle setup
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.ownerEmail }}"
+          passwordEnv: "${{ vars.ownerPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: owner-reauth-identity
+        name: Step-up reauthenticate Owner browser session for issuer-change guard
+        cases:
+          - S-399.8
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/reauthenticate"
+          headers:
+            Cookie: "${{ steps.owner-login-identity.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-identity.out.csrfToken }}"
+          json:
+            password: "${{ vars.ownerPassword }}"
+        expect:
+          status: 200
+          noSecret: true
+      - id: start-uninvited-sso-login
+        name: Start OAuth transaction for uninvited SSO login under invite-only mode
+        cases:
+          - S-399.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start"
+          useAuth: false
+          followRedirects: false
+        expect:
+          status: 302
+          noSecret: true
+      - id: reject-uninvited-sso-login
+        name: Reject uninvited SSO callback carrying kb_auth_tx and state with zero records created
+        cases:
+          - S-399.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/callback?state=${{ steps.start-uninvited-sso-login.out.redirectQuery.state }}&code=${{ vars.ssoUninvitedCode }}"
+          useAuth: false
+          followRedirects: false
+          headers:
+            Cookie: "kb_auth_tx=${{ steps.start-uninvited-sso-login.out.cookies.kb_auth_tx }}"
+        expect:
+          status: 302
+          contains:
+            - "/login?error=oauth"
+          noSecret: true
+      - id: create-passwordless-sso-invite
+        name: Create passwordless SSO invite bound to corp-sso with org-member and project developer role
+        cases:
+          - S-399.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Cookie: "${{ steps.owner-login-identity.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-identity.out.csrfToken }}"
+          json:
+            email: "${{ vars.ssoInvitedEmail }}"
+            authMode: sso-only
+            orgRoleIds:
+              - org-member
+            projectPolicies:
+              - projectId: "${{ vars.projectAlphaId }}"
+                roleIds:
+                  - developer
+            allowedProviderNamespaces:
+              - "${{ vars.providerNamespaceCorp }}"
+        expect:
+          status: 201
+          contains:
+            - inviteId
+            - activationUrl
+          noSecret: true
+      - id: start-invited-sso-login
+        name: Start OAuth transaction for passwordless SSO invite activation
+        cases:
+          - S-399.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start?inviteToken=${{ steps.create-passwordless-sso-invite.out.activationToken }}"
+          useAuth: false
+          followRedirects: false
+        expect:
+          status: 302
+          noSecret: true
+      - id: activate-invited-sso-user
+        name: Complete corp-sso callback with kb_auth_tx, state, and code to bind immutable providerNamespaceId and externalId
+        cases:
+          - S-399.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/callback?state=${{ steps.start-invited-sso-login.out.redirectQuery.state }}&code=${{ vars.ssoVerifiedCode }}"
+          useAuth: false
+          followRedirects: false
+          headers:
+            Cookie: "kb_auth_tx=${{ steps.start-invited-sso-login.out.cookies.kb_auth_tx }}"
+        expect:
+          status: 302
+          notContains:
+            - "/login?error=oauth"
+          noSecret: true
+      - id: verify-invited-sso-invite-consumed
+        name: Verify exact created invite transitioned active -> used exactly once
+        cases:
+          - S-399.1
+        http:
+          method: GET
+          url: "${{ vars.controlUrl }}/verify/invite-state?inviteId=${{ steps.create-passwordless-sso-invite.out.inviteId }}"
+          useAuth: false
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            status: used
+            consumedCount: 1
+          noSecret: true
+      - id: verify-invited-sso-user-permissions
+        name: Verify activated SSO user session holds developer grant on project-alpha
+        cases:
+          - S-399.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/permissions?projectId=${{ vars.projectAlphaId }}"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.activate-invited-sso-user.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - "workflows:write"
+          noSecret: true
+      - id: start-sso-email-change
+        name: Start OAuth transaction for same externalId with changed upstream email
+        cases:
+          - S-399.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start"
+          useAuth: false
+          followRedirects: false
+        expect:
+          status: 302
+          noSecret: true
+      - id: sso-email-change-preserves-user
+        name: Complete callback with changed upstream email for the same immutable externalId without creating duplicate user
+        cases:
+          - S-399.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/callback?state=${{ steps.start-sso-email-change.out.redirectQuery.state }}&code=${{ vars.ssoEmailChangedCode }}"
+          useAuth: false
+          followRedirects: false
+          headers:
+            Cookie: "kb_auth_tx=${{ steps.start-sso-email-change.out.cookies.kb_auth_tx }}"
+        expect:
+          status: 302
+          notContains:
+            - "/login?error=oauth"
+          noSecret: true
+      - id: verify-sso-email-change-account
+        name: Confirm /auth/me reflects renamed email on the existing user record
+        cases:
+          - S-399.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/me"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.sso-email-change-preserves-user.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - "${{ vars.ssoRenamedEmail }}"
+          noSecret: true
+      - id: reject-owner-invite-creation
+        name: Reject invite creation attempting to grant system:owner
+        cases:
+          - S-399.7
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Cookie: "${{ steps.owner-login-identity.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-identity.out.csrfToken }}"
+          json:
+            email: "${{ vars.ssoLeadEmail }}"
+            authMode: sso-only
+            orgRoleIds:
+              - "system:owner"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_PRIVILEGE_ESCALATION
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_PRIVILEGE_ESCALATION
+          noSecret: true
+      - id: create-unverified-sso-invite
+        name: Create fresh pending SSO invite for unverified-email negative case
+        cases:
+          - S-399.7
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Cookie: "${{ steps.owner-login-identity.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-identity.out.csrfToken }}"
+          json:
+            email: "unverified@corp.test"
+            authMode: sso-only
+            orgRoleIds:
+              - org-member
+            projectPolicies:
+              - projectId: "${{ vars.projectAlphaId }}"
+                roleIds:
+                  - developer
+            allowedProviderNamespaces:
+              - "${{ vars.providerNamespaceCorp }}"
+        expect:
+          status: 201
+          contains:
+            - inviteId
+            - activationUrl
+          noSecret: true
+      - id: start-unverified-sso-invite
+        name: Start OAuth transaction for unverified email SSO invite activation
+        cases:
+          - S-399.7
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start?inviteToken=${{ steps.create-unverified-sso-invite.out.activationToken }}"
+          useAuth: false
+          followRedirects: false
+        expect:
+          status: 302
+          noSecret: true
+      - id: reject-unverified-sso-invite-activation
+        name: Reject privileged SSO invite callback carrying unverified email claim
+        cases:
+          - S-399.7
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/callback?state=${{ steps.start-unverified-sso-invite.out.redirectQuery.state }}&code=${{ vars.ssoUnverifiedCode }}"
+          useAuth: false
+          followRedirects: false
+          headers:
+            Cookie: "kb_auth_tx=${{ steps.start-unverified-sso-invite.out.cookies.kb_auth_tx }}"
+        expect:
+          status: 302
+          contains:
+            - "/login?error=oauth"
+          noSecret: true
+      - id: verify-unverified-invite-remains-active
+        name: Verify unverified-email invite remains active with zero identity/binding mutations and denial audit recorded
+        cases:
+          - S-399.7
+        http:
+          method: GET
+          url: "${{ vars.controlUrl }}/verify/invite-state?inviteId=${{ steps.create-unverified-sso-invite.out.inviteId }}&email=unverified@corp.test&expectDenied=true"
+          useAuth: false
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            status: active
+            consumedCount: 0
+            identitiesForEmail: 0
+            bindingsForEmail: 0
+            denialAuditRecorded: true
+          noSecret: true
+      - id: create-wrong-provider-sso-invite
+        name: Create fresh pending SSO invite for wrong-provider negative case
+        cases:
+          - S-399.7
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Cookie: "${{ steps.owner-login-identity.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-identity.out.csrfToken }}"
+          json:
+            email: "wrong-provider@corp.test"
+            authMode: sso-only
+            orgRoleIds:
+              - org-member
+            projectPolicies:
+              - projectId: "${{ vars.projectAlphaId }}"
+                roleIds:
+                  - developer
+            allowedProviderNamespaces:
+              - "${{ vars.providerNamespaceCorp }}"
+        expect:
+          status: 201
+          contains:
+            - inviteId
+            - activationUrl
+          noSecret: true
+      - id: start-wrong-provider-sso-invite
+        name: Start OAuth transaction on disallowed provider partner-oidc
+        cases:
+          - S-399.7
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/partner-oidc/start?inviteToken=${{ steps.create-wrong-provider-sso-invite.out.activationToken }}"
+          useAuth: false
+          followRedirects: false
+        expect:
+          status: 302
+          noSecret: true
+      - id: reject-wrong-provider-sso-invite-activation
+        name: Reject privileged SSO invite callback from disallowed provider partner-oidc
+        cases:
+          - S-399.7
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/partner-oidc/callback?state=${{ steps.start-wrong-provider-sso-invite.out.redirectQuery.state }}&code=${{ vars.ssoWrongProviderCode }}"
+          useAuth: false
+          followRedirects: false
+          headers:
+            Cookie: "kb_auth_tx=${{ steps.start-wrong-provider-sso-invite.out.cookies.kb_auth_tx }}"
+        expect:
+          status: 302
+          contains:
+            - "/login?error=oauth"
+          noSecret: true
+      - id: verify-wrong-provider-invite-remains-active
+        name: Verify wrong-provider invite remains active with zero identity/binding mutations and denial audit recorded
+        cases:
+          - S-399.7
+        http:
+          method: GET
+          url: "${{ vars.controlUrl }}/verify/invite-state?inviteId=${{ steps.create-wrong-provider-sso-invite.out.inviteId }}&email=wrong-provider@corp.test&expectDenied=true"
+          useAuth: false
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            status: active
+            consumedCount: 0
+            identitiesForEmail: 0
+            bindingsForEmail: 0
+            denialAuditRecorded: true
+          noSecret: true
+      - id: start-email-collision-sso
+        name: Start OAuth transaction for upstream email colliding with another active user
+        cases:
+          - S-399.9
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start"
+          useAuth: false
+          followRedirects: false
+        expect:
+          status: 302
+          noSecret: true
+      - id: reject-email-collision-merge
+        name: Complete callback for colliding upstream email and preserve separate account ownership
+        cases:
+          - S-399.9
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/callback?state=${{ steps.start-email-collision-sso.out.redirectQuery.state }}&code=${{ vars.ssoCollisionCode }}"
+          useAuth: false
+          followRedirects: false
+          headers:
+            Cookie: "kb_auth_tx=${{ steps.start-email-collision-sso.out.cookies.kb_auth_tx }}"
+        expect:
+          status: 302
+          contains:
+            - "/login?error=oauth"
+          notContains:
+            - merged
+          noSecret: true
+      - id: reject-retargeted-issuer-takeover
+        name: Reject recycled externalId login after corp-sso issuer URL changes without explicit Owner migration
+        cases:
+          - S-399.8
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/admin/auth/providers"
+          headers:
+            Cookie: "${{ steps.owner-login-identity.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-identity.out.csrfToken }}"
+          json:
+            providers:
+              corp-sso:
+                type: "${{ vars.verifiedAdapterPackage }}"
+                mode: sso
+                id: corp-sso
+                label: "Corporate SSO"
+                issuer: "${{ vars.retargetedIssuerUrl }}"
+                authorizeUrl: "${{ vars.corpAuthorizeUrl }}"
+                tokenUrl: "${{ vars.corpTokenUrl }}"
+                userinfoUrl: "${{ vars.corpUserinfoUrl }}"
+                redirectUrl: "${{ vars.corpRedirectUrl }}"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_IDENTITY_CONFLICT
+          noSecret: true
+      - id: start-stale-issuer-sso
+        name: Start OAuth transaction against mismatched issuer fixture
+        cases:
+          - S-399.8
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start"
+          useAuth: false
+          followRedirects: false
+        expect:
+          status: 302
+          noSecret: true
+      - id: verify-stale-issuer-login-blocked
+        name: Confirm recycled externalId callback against mismatched issuer cannot inherit existing namespace bindings
+        cases:
+          - S-399.8
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/callback?state=${{ steps.start-stale-issuer-sso.out.redirectQuery.state }}&code=${{ vars.ssoStaleIssuerCode }}"
+          useAuth: false
+          followRedirects: false
+          headers:
+            Cookie: "kb_auth_tx=${{ steps.start-stale-issuer-sso.out.cookies.kb_auth_tx }}"
+        expect:
+          status: 302
+          contains:
+            - "/login?error=oauth"
+          noSecret: true
+
+  - id: idp-group-sync-lifecycle-and-freshness
+    name: Reconcile multi-mapping IdP group grants and enforce ceiling and deletion rules
+    cases:
+      - S-399.12
+      - S-399.13
+    auth:
+      role: admin
+      mode: cookie
+    steps:
+      - id: owner-login-groups
+        name: Authenticate Owner session for IdP group mapping lifecycle checks
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.ownerEmail }}"
+          passwordEnv: "${{ vars.ownerPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: reject-system-owner-idp-mapping
+        name: Reject creation of IdP group mapping targeting system:owner
+        cases:
+          - S-399.13
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/idp-mappings"
+          headers:
+            Cookie: "${{ steps.owner-login-groups.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-groups.out.csrfToken }}"
+          json:
+            providerNamespaceId: "${{ vars.providerNamespaceCorp }}"
+            externalGroupId: rogue-admins
+            scopeType: organization
+            roleId: "system:owner"
+        expect:
+          status: 409
+          contains:
+            - KB_AUTH_OWNER_PROTECTED
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_OWNER_PROTECTED
+          noSecret: true
+      - id: start-login-with-both-groups
+        name: Start OAuth transaction for user asserting both group-a and group-b
+        cases:
+          - S-399.12
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start"
+          useAuth: false
+          followRedirects: false
+        expect:
+          status: 302
+          noSecret: true
+      - id: login-with-both-groups
+        name: Complete callback with both group-a and group-b asserting release-duty via M1 and M2
+        cases:
+          - S-399.12
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/callback?state=${{ steps.start-login-with-both-groups.out.redirectQuery.state }}&code=${{ vars.ssoGroupsBothCode }}"
+          useAuth: false
+          followRedirects: false
+          headers:
+            Cookie: "kb_auth_tx=${{ steps.start-login-with-both-groups.out.cookies.kb_auth_tx }}"
+        expect:
+          status: 302
+          notContains:
+            - "/login?error=oauth"
+          noSecret: true
+      - id: verify-both-groups-permissions
+        name: Confirm /auth/permissions grants release-duty permissions with both group-a and group-b
+        cases:
+          - S-399.12
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/permissions?projectId=${{ vars.projectAlphaId }}"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.login-with-both-groups.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - "workflows:write"
+          noSecret: true
+      - id: start-login-with-group-b-only
+        name: Start OAuth transaction for user asserting group-b only
+        cases:
+          - S-399.12
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start"
+          useAuth: false
+          followRedirects: false
+        expect:
+          status: 302
+          noSecret: true
+      - id: login-with-group-b-only
+        name: Complete callback with group-b only and preserve release-duty via M2 and manual grant
+        cases:
+          - S-399.12
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/callback?state=${{ steps.start-login-with-group-b-only.out.redirectQuery.state }}&code=${{ vars.ssoGroupsBOnlyCode }}"
+          useAuth: false
+          followRedirects: false
+          headers:
+            Cookie: "kb_auth_tx=${{ steps.start-login-with-group-b-only.out.cookies.kb_auth_tx }}"
+        expect:
+          status: 302
+          notContains:
+            - "/login?error=oauth"
+          noSecret: true
+      - id: verify-group-b-only-permissions
+        name: Confirm /auth/permissions retains release-duty permissions with group-b only
+        cases:
+          - S-399.12
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/permissions?projectId=${{ vars.projectAlphaId }}"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.login-with-group-b-only.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - "workflows:write"
+          noSecret: true
+      - id: start-login-with-empty-groups
+        name: Start OAuth transaction for user asserting authoritative empty groups array
+        cases:
+          - S-399.12
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start"
+          useAuth: false
+          followRedirects: false
+        expect:
+          status: 302
+          noSecret: true
+      - id: login-with-empty-groups
+        name: Complete callback with authoritative empty groups array leaving manual grant intact
+        cases:
+          - S-399.12
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/callback?state=${{ steps.start-login-with-empty-groups.out.redirectQuery.state }}&code=${{ vars.ssoGroupsEmptyCode }}"
+          useAuth: false
+          followRedirects: false
+          headers:
+            Cookie: "kb_auth_tx=${{ steps.start-login-with-empty-groups.out.cookies.kb_auth_tx }}"
+        expect:
+          status: 302
+          notContains:
+            - "/login?error=oauth"
+          noSecret: true
+      - id: verify-empty-groups-preserves-manual-grant
+        name: Confirm manual release-duty grant stays intact after authoritative empty groups login
+        cases:
+          - S-399.12
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/permissions?projectId=${{ vars.projectAlphaId }}"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.login-with-empty-groups.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - "workflows:write"
+          noSecret: true
+      - id: delete-idp-mapping-a
+        name: Delete active IdP group mapping M1 and immediately invalidate synced grants
+        cases:
+          - S-399.13
+        http:
+          method: DELETE
+          url: "${{ vars.baseUrl }}/auth/idp-mappings/${{ vars.ssoGroupMappingIdA }}"
+          headers:
+            Cookie: "${{ steps.owner-login-groups.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-groups.out.csrfToken }}"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: reject-deleted-project-mapping-authority
+        name: Confirm mapping targeting deleted project confers zero authority on permissions check
+        cases:
+          - S-399.13
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/permissions?projectId=${{ vars.deletedProjectId }}"
+          headers:
+            Cookie: "${{ steps.owner-login-groups.out.cookieHeader }}"
+        expect:
+          status: 200
+          notContains:
+            - "${{ vars.ssoGroupMappingIdB }}"
+          noSecret: true

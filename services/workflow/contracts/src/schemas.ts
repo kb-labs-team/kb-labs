@@ -346,6 +346,31 @@ export const RunTriggerSchema = z.object({
   invokedByWorkflowId: z.string().optional(),
 })
 
+export const InitiatingPrincipalRefSchema = z.object({
+  tenantId: z.string().min(1),
+  projectId: z.string().min(1),
+  principalKind: z.enum([
+    'human',
+    'pat',
+    'proxy-session',
+    'platform-app',
+    'host-runner',
+    'automation',
+    'machine',
+    'local',
+  ]),
+  principalId: z.string().min(1),
+  credentialId: z.string().min(1),
+  initiatorUserId: z.string().min(1).optional(),
+  credentialConstraints: z
+    .object({
+      allowedProjectIds: z.array(z.string()).readonly().nullable(),
+      allowedPermissions: z.array(z.string()).readonly().nullable(),
+    })
+    .optional(),
+  submittedExecutionCeiling: z.array(z.string()).readonly().optional(),
+})
+
 export const RunMetadataSchema = z.object({
   workflowRegistrationId: z.string().uuid().optional(),
   idempotencyKey: IdempotencyKeySchema.optional(),
@@ -354,6 +379,11 @@ export const RunMetadataSchema = z.object({
   isolation: IsolationProfileSchema.optional(),
   workflowId: z.string().optional(),
   cronId: z.string().optional(),
+  cronJobId: z.string().optional(),
+  automationId: z.string().optional(),
+  scheduledBy: z.string().optional(),
+  scheduledAt: z.string().optional(),
+  tenantId: z.string().optional(),
   workflowDepth: z.number().int().nonnegative().optional(),
   parentRunId: z.string().optional(),
   parentJobId: z.string().optional(),
@@ -371,6 +401,10 @@ export const RunMetadataSchema = z.object({
     sourceRefCommit: z.string().regex(/^[a-f0-9]{40,64}$/).optional(),
   }).optional(),
   workspaceOwnerRunId: z.string().optional(),
+  /** Sanitized initiating credential reference for async step authority continuity (ADR-0063 §4.5). */
+  initiatingPrincipal: InitiatingPrincipalRefSchema.optional(),
+  /** Narrowed authority ceiling inherited from parent workflow run (ADR-0063 §4.5). */
+  parentExecutionAuthority: z.array(z.string()).optional(),
 })
 
 export const ResultErrorSchema = z.object({

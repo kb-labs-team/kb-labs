@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { noopUI, noopTraceContext } from '@kb-labs/plugin-contracts';
 import type { PluginContextV3 } from '@kb-labs/plugin-contracts';
+import { createTestContext } from '@kb-labs/sdk';
 
 const mockCredLoad = vi.fn();
 const mockCredIsExpired = vi.fn();
@@ -44,6 +45,7 @@ function makeCtx(captured: { errors: string[]; output: string[]; json: unknown[]
     api: {} as any,
     hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
     trace: noopTraceContext,
+    caller: createTestContext({ pluginId: '@kb-labs/system', host: 'cli' }).caller,
   };
 }
 

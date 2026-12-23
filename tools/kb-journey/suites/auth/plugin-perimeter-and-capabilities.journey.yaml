@@ -1,0 +1,607 @@
+schema: kb.journey-spec/v1
+name: auth-plugin-perimeter-and-capabilities
+description: Linear declarative journeys covering platform-synthesized plugin visibility perimeter across catalog, CLI, MCP, /api/v1/execute, and registry/widget assets (S-402), plus granular ManifestV3 plugin RBAC capabilities across catalog, CLI, MCP, ingress header stripping, cross-plugin namespace validation, and upgrade defaultGrant preservation (S-403).
+cases:
+  - S-402.1
+  - S-402.4
+  - S-402.5
+  - S-402.9
+  - S-403.1
+  - S-403.2
+  - S-403.3
+  - S-403.8
+vars:
+  kbBin: kb
+  baseUrl: "http://127.0.0.1:5050"
+  controlUrl: "${{ env.KB_JOURNEY_CONTROL_URL }}"
+  ownerEmail: "owner@kb-labs.local"
+  ownerPasswordEnv: KB_JOURNEY_OWNER_PASSWORD
+  devAliceEmail: "alice@kb-labs.local"
+  devAlicePasswordEnv: KB_JOURNEY_DEV_ALICE_PASSWORD
+  leadDanaEmail: "dana@kb-labs.local"
+  leadDanaPasswordEnv: KB_JOURNEY_LEAD_DANA_PASSWORD
+  projectAlphaId: project-alpha
+  projectAlphaCliId: "${{ env.KB_JOURNEY_PROJECT_ALPHA_CLI_ID }}"
+  projectBetaId: project-beta
+  projectAlphaDir: "${{ env.KB_JOURNEY_PROJECT_ALPHA_DIR }}"
+  projectBetaDir: "${{ env.KB_JOURNEY_PROJECT_BETA_DIR }}"
+  cliHome: "${{ env.KB_JOURNEY_CLI_HOME }}"
+  cliKbHome: "${{ env.KB_HOME }}"
+  cliPlatformRoot: "${{ env.KB_PLATFORM_ROOT }}"
+  danaCliHome: "${{ env.KB_JOURNEY_DANA_CLI_HOME }}"
+  danaCliKbHome: "${{ env.KB_JOURNEY_DANA_KB_HOME }}"
+  danaCliPlatformRoot: "${{ env.KB_JOURNEY_DANA_PLATFORM_ROOT }}"
+  gatewayHost: "${{ env.GATEWAY_HOST }}"
+  gatewayPort: "${{ env.GATEWAY_PORT }}"
+  demoPlainPluginId: "@kb-labs/demo-plain"
+  releaseProPluginId: "@acme/release-pro"
+  auditHelperPluginId: "@acme/audit-helper"
+  releaseProUpgradeSpec: "${{ env.KB_JOURNEY_RELEASE_PRO_V2_SPEC }}"
+scenarios:
+  - id: plugin-visibility-perimeter-and-execute-guards
+    name: Enforce synthesized plugin:<id>:access across RBAC catalog, CLI, MCP, and unauthenticated registry and widget endpoints
+    cases:
+      - S-402.1
+      - S-402.4
+      - S-402.5
+      - S-402.9
+    auth:
+      role: member
+      mode: secured
+    steps:
+      - id: verify-health
+        name: Confirm secured gateway health before plugin perimeter checks
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: owner-login
+        name: Authenticate Owner session to inspect RBAC catalog
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.ownerEmail }}"
+          passwordEnv: "${{ vars.ownerPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: catalog-includes-demo-plain
+        name: Confirm GET /api/v1/admin/rbac/catalog synthesizes access toggle for RBAC-unaware plugin
+        cases:
+          - S-402.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/admin/rbac/catalog"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.owner-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - "plugin:@kb-labs/demo-plain:access"
+          noSecret: true
+      - id: alice-login
+        name: Authenticate dev-alice session with demo-plain enabled on project-alpha only
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.devAliceEmail }}"
+          passwordEnv: "${{ vars.devAlicePasswordEnv }}"
+          role: member
+          mode: secured
+      - id: cli-allow-alpha
+        name: Confirm kb demo-plain hello succeeds on project-alpha
+        cases:
+          - S-402.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - demo-plain
+            - hello
+            - --json
+          cwd: "${{ vars.projectAlphaDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+            GATEWAY_HOST: "${{ vars.gatewayHost }}"
+            GATEWAY_PORT: "${{ vars.gatewayPort }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: cli-deny-beta
+        name: Confirm kb demo-plain hello fails with KB_AUTH_FORBIDDEN on project-beta
+        cases:
+          - S-402.4
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - demo-plain
+            - hello
+            - --json
+          cwd: "${{ vars.projectBetaDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+            GATEWAY_HOST: "${{ vars.gatewayHost }}"
+            GATEWAY_PORT: "${{ vars.gatewayPort }}"
+        expect:
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: mcp-list-alpha
+        name: Confirm project-alpha MCP tools/list exposes kb-labs-demo-plain__demo-plain_hello
+        cases:
+          - S-402.5
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/mcp"
+          method: tools/list
+          params: {}
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - kb-labs-demo-plain__demo-plain_hello
+          noSecret: true
+      - id: mcp-call-alpha
+        name: Confirm project-alpha MCP tools/call runs real kb-labs-demo-plain__demo-plain_hello handler
+        cases:
+          - S-402.5
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/mcp"
+          method: tools/call
+          params:
+            name: kb-labs-demo-plain__demo-plain_hello
+            arguments: {}
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - "@kb-labs/demo-plain"
+            - "dist/hello.js"
+          noSecret: true
+      - id: mcp-list-beta-hides-plugin
+        name: Confirm project-beta MCP tools/list omits kb-labs-demo-plain__demo-plain_hello
+        cases:
+          - S-402.5
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectBetaId }}/mcp"
+          method: tools/list
+          params: {}
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          status: 200
+          notContains:
+            - kb-labs-demo-plain__demo-plain_hello
+          noSecret: true
+      - id: mcp-call-beta-denied
+        name: Confirm direct MCP tools/call on project-beta rejects with KB_AUTH_FORBIDDEN
+        cases:
+          - S-402.5
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectBetaId }}/mcp"
+          method: tools/call
+          allowError: true
+          params:
+            name: kb-labs-demo-plain__demo-plain_hello
+            arguments: {}
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-unauth-studio-registry
+        name: Reject unauthenticated GET /api/v1/studio/registry
+        cases:
+          - S-402.9
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/studio/registry"
+          useAuth: false
+        expect:
+          status: 401
+          noSecret: true
+      - id: deny-unauth-widget-head
+        name: Reject unauthenticated HEAD request for plugin widget asset
+        cases:
+          - S-402.9
+        http:
+          method: HEAD
+          url: "${{ vars.baseUrl }}/plugins/@kb-labs/demo-plain/widgets/remoteEntry.js"
+          useAuth: false
+        expect:
+          status: 401
+          noSecret: true
+      - id: deny-projectless-widget-fetch
+        name: Reject authenticated project-less plugin widget URL in secured mode
+        cases:
+          - S-402.9
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/plugins/@kb-labs/demo-plain/widgets/remoteEntry.js"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+
+  - id: granular-plugin-capabilities-and-upgrade
+    name: Enforce namespaced plugin RBAC capabilities across catalog, CLI, MCP, spoofed ingress headers, and plugin upgrades
+    cases:
+      - S-403.1
+      - S-403.2
+      - S-403.3
+      - S-403.8
+    auth:
+      role: admin
+      mode: cookie
+    steps:
+      - id: owner-login-cap
+        name: Authenticate Owner session for capability catalog and upgrade checks
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.ownerEmail }}"
+          passwordEnv: "${{ vars.ownerPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: catalog-namespaces-capabilities
+        name: Confirm RBAC catalog namespaces approve-prod separately for release-pro and audit-helper
+        cases:
+          - S-403.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/admin/rbac/catalog"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.owner-login-cap.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - "plugin:@acme/release-pro:access"
+            - "plugin:@acme/release-pro:approve-prod"
+            - "plugin:@acme/release-pro:force-push"
+            - "plugin:@acme/audit-helper:approve-prod"
+          noSecret: true
+      - id: alice-login-cap
+        name: Authenticate dev-alice holding base release-pro access only
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.devAliceEmail }}"
+          passwordEnv: "${{ vars.devAlicePasswordEnv }}"
+          role: member
+          mode: secured
+      - id: alice-plan-allowed
+        name: Allow dev-alice running kb release-pro plan --json
+        cases:
+          - S-403.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - release-pro
+            - plan
+            - --json
+          cwd: "${{ vars.projectAlphaDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+            GATEWAY_HOST: "${{ vars.gatewayHost }}"
+            GATEWAY_PORT: "${{ vars.gatewayPort }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: alice-approve-denied
+        name: Deny dev-alice running kb release-pro approve --json lacking approve-prod
+        cases:
+          - S-403.2
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - release-pro
+            - approve
+            - --json
+          cwd: "${{ vars.projectAlphaDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+            GATEWAY_HOST: "${{ vars.gatewayHost }}"
+            GATEWAY_PORT: "${{ vars.gatewayPort }}"
+        expect:
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: alice-mcp-list-hides-approve
+        name: Confirm dev-alice MCP tools/list exposes plan and omits approve
+        cases:
+          - S-403.2
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/mcp"
+          method: tools/list
+          params: {}
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login-cap.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - acme-release-pro__release-pro_plan
+          notContains:
+            - acme-release-pro__release-pro_approve
+          noSecret: true
+      - id: alice-cli-publish-non-force-allowed
+        name: Allow dev-alice non-force release-pro publish via CLI with sanitized hostContext headers
+        cases:
+          - S-403.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - release-pro
+            - publish
+            - --json
+          cwd: "${{ vars.projectAlphaDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+            GATEWAY_HOST: "${{ vars.gatewayHost }}"
+            GATEWAY_PORT: "${{ vars.gatewayPort }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "published"
+            - "\"spoofedHeaderPresent\":false"
+          noSecret: true
+      - id: alice-cli-publish-force-denied
+        name: Deny dev-alice force release-pro publish via CLI through SDK ctx.caller.requirePermission
+        cases:
+          - S-403.3
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - release-pro
+            - publish
+            - --force
+            - --json
+          cwd: "${{ vars.projectAlphaDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+            GATEWAY_HOST: "${{ vars.gatewayHost }}"
+            GATEWAY_PORT: "${{ vars.gatewayPort }}"
+        expect:
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: alice-cli-publish-cross-plugin-denied
+        name: Reject cross-plugin permission check in release-pro CLI handler with KB_RUNTIME_INPUT_INVALID
+        cases:
+          - S-403.3
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - release-pro
+            - publish
+            - --probe-cross-plugin
+            - --json
+          cwd: "${{ vars.projectAlphaDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+            GATEWAY_HOST: "${{ vars.gatewayHost }}"
+            GATEWAY_PORT: "${{ vars.gatewayPort }}"
+        expect:
+          contains:
+            - KB_RUNTIME_INPUT_INVALID
+          noSecret: true
+      - id: alice-publish-non-force-allowed
+        name: Allow dev-alice non-force release-pro publish via REST with spoofed ingress header stripped
+        cases:
+          - S-403.3
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/rest/release-pro/publish"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login-cap.out.token }}"
+            x-kb-auth-permissions: "[\"*\"]"
+          json:
+            force: false
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            "data.published": true
+            "data.force": false
+            "data.spoofedHeaderPresent": false
+          noSecret: true
+      - id: alice-publish-force-spoofed-header-denied
+        name: Deny dev-alice force publish via REST even with spoofed x-kb-auth-permissions wildcard header
+        cases:
+          - S-403.3
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/rest/release-pro/publish"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login-cap.out.token }}"
+            x-kb-auth-permissions: "[\"*\"]"
+          json:
+            force: true
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: alice-publish-cross-plugin-denied
+        name: Reject cross-plugin permission check in release-pro REST handler with KB_RUNTIME_INPUT_INVALID
+        cases:
+          - S-403.3
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/rest/release-pro/publish"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login-cap.out.token }}"
+          json:
+            probeCrossPlugin: true
+        expect:
+          status: 400
+          contains:
+            - KB_RUNTIME_INPUT_INVALID
+          noSecret: true
+      - id: dana-login-cap
+        name: Authenticate lead-dana holding approve-prod and force-push on project-alpha
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.leadDanaEmail }}"
+          passwordEnv: "${{ vars.leadDanaPasswordEnv }}"
+          role: member
+          mode: secured
+      - id: dana-mcp-list-shows-both
+        name: Confirm lead-dana MCP tools/list includes both plan and approve
+        cases:
+          - S-403.2
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/mcp"
+          method: tools/list
+          params: {}
+          headers:
+            Authorization: "Bearer ${{ steps.dana-login-cap.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - acme-release-pro__release-pro_plan
+            - acme-release-pro__release-pro_approve
+          noSecret: true
+      - id: dana-cli-publish-force-allowed
+        name: Allow lead-dana force release-pro publish via CLI on project-alpha
+        cases:
+          - S-403.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - release-pro
+            - publish
+            - --force
+            - --json
+          cwd: "${{ vars.projectAlphaDir }}"
+          env:
+            HOME: "${{ vars.danaCliHome }}"
+            KB_HOME: "${{ vars.danaCliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.danaCliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+            GATEWAY_HOST: "${{ vars.gatewayHost }}"
+            GATEWAY_PORT: "${{ vars.gatewayPort }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "published"
+            - "\"force\":true"
+            - "\"spoofedHeaderPresent\":false"
+          noSecret: true
+      - id: dana-publish-force-allowed
+        name: Allow lead-dana force publish via REST on project-alpha
+        cases:
+          - S-403.3
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/rest/release-pro/publish"
+          headers:
+            Authorization: "Bearer ${{ steps.dana-login-cap.out.token }}"
+          json:
+            force: true
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            "data.published": true
+            "data.force": true
+            "data.spoofedHeaderPresent": false
+          noSecret: true
+      - id: revoke-approve-prod-from-project-admin
+        name: Revoke approve-prod capability from built-in project-admin before plugin upgrade
+        cases:
+          - S-403.8
+        http:
+          method: POST
+          url: "${{ vars.controlUrl }}/setup/revoke-approve-prod-built-in"
+          useAuth: false
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: revoke-approve-prod-from-tech-lead
+        name: Revoke approve-prod capability from tech-lead before plugin upgrade
+        cases:
+          - S-403.8
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/auth/roles/tech-lead"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.owner-login-cap.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-cap.out.csrfToken }}"
+          json:
+            permissions:
+              - "plugin:@acme/release-pro:access"
+              - "plugin:@acme/release-pro:force-push"
+        expect:
+          status: 200
+          noSecret: true
+      - id: upgrade-release-pro
+        name: Upgrade @acme/release-pro to version declaring rollback-prod capability
+        cases:
+          - S-403.8
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/plugins/install"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.owner-login-cap.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-cap.out.csrfToken }}"
+          json:
+            projectId: "${{ vars.projectAlphaCliId }}"
+            spec: "${{ vars.releaseProUpgradeSpec }}"
+        expect:
+          status: 201
+          noSecret: true
+      - id: verify-revocation-preserved-after-upgrade
+        name: Confirm real syncInstalledPlugins preserves approve-prod revocation and grants rollback-prod only to built-in admin roles
+        cases:
+          - S-403.8
+        http:
+          method: GET
+          url: "${{ vars.controlUrl }}/verify/upgrade-default-grants"
+          useAuth: false
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            projectAdminHasRollback: true
+            projectAdminHasApprove: false
+            techLeadHasApprove: false
+            collisionRejected: true
+          noSecret: true

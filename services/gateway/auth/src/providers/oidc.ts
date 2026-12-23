@@ -44,13 +44,15 @@ import {
 } from 'jose';
 import { randomBytes, createHash } from 'node:crypto';
 import type {
-  IRedirectIdentityProvider,
-  IdentityResult,
   IdentityProviderDeps,
   IdentityProviderOperationalState,
-  RedirectStartContext,
   RedirectStartResult,
 } from '@kb-labs/core-contracts';
+import type {
+  GatewayIdentityResult,
+  GatewayRedirectIdentityProvider,
+  RedirectStartContext,
+} from '../provider-registry.js';
 import { canonicalizeEmail } from '../users-store.js';
 
 // ── Config schema ───────────────────────────────────────────────────────────
@@ -127,7 +129,14 @@ function resolveSecret(config: OidcProviderConfig): string {
 interface CallbackBundle {
   code?: string;
   error?: string;
-  session?: { nonce?: string; codeVerifier?: string };
+  session?: {
+    nonce?: string;
+    codeVerifier?: string;
+    purpose?: string;
+    forceReauth?: boolean;
+    maxAuthAgeSec?: number;
+    startedAt?: number;
+  };
   redirectUri?: string;
 }
 
@@ -140,7 +149,7 @@ function asBundle(input: unknown): CallbackBundle {
 export function createOidcProvider(
   rawConfig: unknown,
   deps: IdentityProviderDeps,
-): IRedirectIdentityProvider {
+): GatewayRedirectIdentityProvider {
   const config = OidcConfigSchema.parse(rawConfig);
   const secret = resolveSecret(config);
   const scopes = config.scopes && config.scopes.length > 0 ? config.scopes : ['openid', 'email'];
@@ -244,9 +253,10 @@ export function createOidcProvider(
     }
   }
 
-  const provider: IRedirectIdentityProvider = {
+  const provider: GatewayRedirectIdentityProvider = {
     id: config.id,
     kind: 'redirect',
+    supportsFreshReauth: true,
 
     getOperationalState,
 
@@ -262,6 +272,23 @@ export function createOidcProvider(
       url.searchParams.set('nonce', nonce);
 
       const session: Record<string, unknown> = { nonce };
+      if (ctx.purpose !== undefined) {
+        session.purpose = ctx.purpose;
+      }
+      if (ctx.forceReauth === true) {
+        url.searchParams.set('prompt', 'login');
+        session.forceReauth = true;
+        session.startedAt = Date.now();
+      }
+      if (
+        ctx.maxAuthAgeSec !== undefined &&
+        Number.isFinite(ctx.maxAuthAgeSec) &&
+        ctx.maxAuthAgeSec >= 0
+      ) {
+        const maxAuthAgeSec = Math.floor(ctx.maxAuthAgeSec);
+        url.searchParams.set('max_age', String(maxAuthAgeSec));
+        session.maxAuthAgeSec = maxAuthAgeSec;
+      }
 
       if (config.pkce) {
         const codeVerifier = base64url(randomBytes(32));
@@ -274,7 +301,7 @@ export function createOidcProvider(
       return { redirectUrl: url.toString(), session };
     },
 
-    async authenticate(input: unknown): Promise<IdentityResult> {
+    async authenticate(input: unknown): Promise<GatewayIdentityResult> {
       const bundle = asBundle(input);
 
       // The IdP redirected back with an explicit error (consent denied, etc.).
@@ -343,10 +370,53 @@ export function createOidcProvider(
         return { ok: false, reason: 'invalid' };
       }
 
+      const sub = typeof payload.sub === 'string' ? payload.sub.trim() : '';
+      if (!sub) {
+        return { ok: false, reason: 'invalid' };
+      }
+
+      let authenticatedAt: number | undefined;
+      let reauthenticated: boolean | undefined;
+      if (typeof payload.auth_time === 'number' && Number.isFinite(payload.auth_time)) {
+        authenticatedAt = payload.auth_time * 1000;
+        const nowMs = Date.now();
+        const notTooFarInFuture = authenticatedAt <= nowMs + 5_000;
+        const maxAuthAgeSec =
+          typeof bundle.session?.maxAuthAgeSec === 'number' &&
+          Number.isFinite(bundle.session.maxAuthAgeSec) &&
+          bundle.session.maxAuthAgeSec >= 0
+            ? bundle.session.maxAuthAgeSec
+            : undefined;
+        const startedAt =
+          typeof bundle.session?.startedAt === 'number' &&
+          Number.isFinite(bundle.session.startedAt)
+            ? bundle.session.startedAt
+            : undefined;
+
+        if (maxAuthAgeSec !== undefined && maxAuthAgeSec > 0) {
+          reauthenticated =
+            notTooFarInFuture && nowMs - authenticatedAt <= maxAuthAgeSec * 1000;
+        } else if (maxAuthAgeSec === 0) {
+          reauthenticated =
+            notTooFarInFuture &&
+            (startedAt !== undefined
+              ? authenticatedAt >= startedAt - 60_000
+              : nowMs - authenticatedAt <= 60_000);
+        } else if (startedAt !== undefined) {
+          reauthenticated =
+            notTooFarInFuture && authenticatedAt >= startedAt - 60_000;
+        } else {
+          reauthenticated = notTooFarInFuture && nowMs - authenticatedAt <= 300_000;
+        }
+      }
+
       return {
         ok: true,
         email: canonicalizeEmail(email),
-        externalId: typeof payload.sub === 'string' ? payload.sub : undefined,
+        emailVerified,
+        externalId: sub,
+        ...(authenticatedAt !== undefined ? { authenticatedAt } : {}),
+        ...(reauthenticated !== undefined ? { reauthenticated } : {}),
       };
     },
   };

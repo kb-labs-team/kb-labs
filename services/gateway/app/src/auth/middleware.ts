@@ -6,48 +6,82 @@ import {
   stripForwardedIdentityHeaders,
   type AuthContext,
 } from '@kb-labs/gateway-contracts';
-import type { JwtConfig } from '@kb-labs/gateway-auth';
+import {
+  inspectProxyIdentityHeaders,
+  isTrustedProxyRemoteAddress,
+  stripUntrustedProxyHeaders,
+  type JwtConfig,
+} from '@kb-labs/gateway-auth';
 import type { ManifestV3 } from '@kb-labs/plugin-contracts';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
+import { PERMISSIONS, WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
 import { authRejectionEnvelope, gatewayRequestUrl, resolveToken, extractBearerToken } from './tokens.js';
 import { createUserAuthMiddleware, type UserAuthMiddlewareDeps } from './user-auth-middleware.js';
 import { isGatewayPath } from '../routes/path-classification.js';
 import { isLocalOperatorRequest } from './health-route.js';
 
 export const LOCAL_ADMIN_CONTEXT: AuthContext = {
-  type: 'machine', userId: 'local-admin', namespaceId: 'local', tier: 'enterprise',
-  permissions: Object.values(PERMISSIONS),
+  type: 'machine',
+  userId: 'local-admin',
+  namespaceId: 'local',
+  tier: 'enterprise',
+  permissions: [WILDCARD_PERMISSION, ...Object.values(PERMISSIONS)],
 };
 
 const PUBLIC_ROUTES = new Map<string, ReadonlySet<string>>([
-  ['/health', new Set(['GET', 'HEAD'])], ['/health/adapters', new Set(['GET', 'HEAD'])],
+  ['/health', new Set(['GET', 'HEAD'])],
+  ['/health/adapters', new Set(['GET', 'HEAD'])],
   ['/health/identity', new Set(['GET', 'HEAD'])],
   // The route has its own loopback-peer, loopback-Host, and no-forwarding-header guard.
   ['/health/auth', new Set(['GET', 'HEAD'])],
   ['/ready', new Set(['GET', 'HEAD'])],
-  ['/', new Set(['GET', 'HEAD'])], ['/login', new Set(['GET', 'HEAD'])],
-  ['/favicon.ico', new Set(['GET', 'HEAD'])], ['/mf-manifest.json', new Set(['GET', 'HEAD'])],
+  ['/', new Set(['GET', 'HEAD'])],
+  ['/login', new Set(['GET', 'HEAD'])],
+  ['/recover', new Set(['GET', 'HEAD'])],
+  ['/device', new Set(['GET', 'HEAD'])],
+  ['/favicon.ico', new Set(['GET', 'HEAD'])],
+  ['/mf-manifest.json', new Set(['GET', 'HEAD'])],
   ['/studio', new Set(['GET', 'HEAD'])],
-  ['/auth/token', new Set(['POST'])], ['/auth/refresh', new Set(['POST'])],
-  ['/auth/login', new Set(['POST'])], ['/auth/login/cli', new Set(['POST'])],
-  ['/auth/refresh/cli', new Set(['POST'])], ['/auth/logout/cli', new Set(['POST'])],
-  ['/auth/activate', new Set(['POST'])], ['/auth/password/reset', new Set(['POST'])],
+  ['/auth/token', new Set(['POST'])],
+  ['/auth/refresh', new Set(['POST'])],
+  ['/auth/login', new Set(['POST'])],
+  ['/auth/login/cli', new Set(['POST'])],
+  ['/auth/refresh/cli', new Set(['POST'])],
+  ['/auth/logout/cli', new Set(['POST'])],
+  ['/auth/activate', new Set(['POST'])],
+  ['/auth/password/reset', new Set(['POST'])],
+  ['/auth/recover', new Set(['POST'])],
   ['/auth/providers', new Set(['GET'])],
+  ['/auth/cli/sso/start', new Set(['POST'])],
+  ['/auth/cli/sso/exchange', new Set(['POST'])],
+  ['/auth/device/start', new Set(['POST'])],
+  ['/auth/device/poll', new Set(['POST'])],
   ['/.well-known/security.txt', new Set(['GET', 'HEAD'])],
 ]);
 
 type WebhookManifest = { pluginId: string; manifest: ManifestV3 };
 
-export function isPlatformPublicRoute(method: string, routePath: string): boolean {
+export function isPlatformPublicRoute(
+  method: string,
+  routePath: string,
+  options: { readonly authEnabled?: boolean } = {},
+): boolean {
+  const authEnabled = options.authEnabled ?? true;
   if (PUBLIC_ROUTES.get(routePath)?.has(method)) { return true; }
   if (method === 'GET' && isRegistryPublicReadRoute(routePath)) { return true; }
   const oauthSegments = routePath.split('/').filter(Boolean);
-  if (method === 'GET' && oauthSegments[0] === 'auth' && oauthSegments[1] === 'oauth') {
-    return oauthSegments.length === 4 && ['start', 'callback'].includes(oauthSegments[3] ?? '');
+  if (oauthSegments[0] === 'auth' && oauthSegments[1] === 'oauth' && oauthSegments.length === 4) {
+    const action = oauthSegments[3] ?? '';
+    if (action === 'start' && method === 'GET') { return true; }
+    if (action === 'callback' && (method === 'GET' || method === 'POST')) { return true; }
   }
   if (['GET', 'HEAD'].includes(method)) {
-    if (/^\/(?:assets|static|studio\/assets)\/[^/]+(?:\/[^/]+)*\.[a-z0-9]{1,8}$/i.test(routePath)) { return true; }
-    if (routePath.startsWith('/plugins/') && /\/widgets\/[^/]+\.[a-z0-9]{1,8}$/i.test(routePath)) { return true; }
+    if (/^\/(?:assets|static|studio\/assets)\/[^/]+(?:\/[^/]+)*\.[a-z0-9]{1,8}$/i.test(routePath)) {
+      return true;
+    }
+    // S-402.9: plugin widget bundles are NEVER unauthenticated in secured mode!
+    if (!authEnabled && routePath.startsWith('/plugins/') && /\/widgets\/[^/]+\.[a-z0-9]{1,8}$/i.test(routePath)) {
+      return true;
+    }
   }
   return false;
 }
@@ -149,7 +183,16 @@ function isLocalStudioRequest(request: FastifyRequest): boolean {
 export function createAuthMiddleware(
   cache: ICache,
   jwtConfig: JwtConfig,
-  options: { authEnabled?: boolean; internalSecret?: string; userAuth?: UserAuthMiddlewareDeps; webhookManifests?: WebhookManifest[]; studioEnabled?: boolean; studioPublicAsset?: (method: string, path: string) => Promise<boolean> } = {},
+  options: {
+    authEnabled?: boolean;
+    internalSecret?: string;
+    userAuth?: UserAuthMiddlewareDeps;
+    webhookManifests?: WebhookManifest[];
+    studioEnabled?: boolean;
+    studioPublicAsset?: (method: string, path: string) => Promise<boolean>;
+    localSimulatePermissions?: readonly string[];
+    getLocalSimulatePermissions?: () => Promise<readonly string[] | undefined> | readonly string[] | undefined;
+  } = {},
 ) {
   const authEnabled = options.authEnabled !== false;
   const userAuth = options.userAuth ? createUserAuthMiddleware(options.userAuth) : undefined;
@@ -165,16 +208,53 @@ export function createAuthMiddleware(
     const rawPath = new URL(request.url, 'http://localhost').pathname;
     const routePath = rawPath.replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
     if (!routePath.startsWith('/internal/')) { stripForwardedIdentityHeaders(request.headers); }
+
     if (!authEnabled) {
       // Local mode also replaces identity headers on internal paths.
       stripForwardedIdentityHeaders(request.headers);
+      const simulated =
+        (await options.getLocalSimulatePermissions?.()) ?? options.localSimulatePermissions;
+      const effectivePermissions =
+        simulated !== undefined ? [...simulated] : LOCAL_ADMIN_CONTEXT.permissions;
+      const baseCtx: AuthContext = {
+        ...LOCAL_ADMIN_CONTEXT,
+        permissions: effectivePermissions,
+      };
+      request.principal = {
+        kind: 'local',
+        principalId: LOCAL_ADMIN_CONTEXT.userId,
+        userId: LOCAL_ADMIN_CONTEXT.userId,
+        tenantId: LOCAL_ADMIN_CONTEXT.namespaceId,
+        ...(simulated !== undefined ? { simulatedPermissions: [...simulated] } : {}),
+        assurance: 'owner-reauthenticated',
+      };
       request.authContext = isLocalStudioRequest(request)
-        ? { ...LOCAL_ADMIN_CONTEXT, source: 'local-studio' } : LOCAL_ADMIN_CONTEXT;
+        ? { ...baseCtx, source: 'local-studio' }
+        : baseCtx;
       Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
       return;
     }
+
+    // Strip untrusted reverse-proxy claimed headers on public routes too so downstream never sees spoofed headers.
+    const activeProviders = options.userAuth?.getProviders?.() ?? options.userAuth?.providers;
+    const claimedProxyHeaders = activeProviders?.claimedIdentityHeaderNames() ?? [];
+    const trustedCidrs = options.userAuth?.trustedProxyCidrs ?? [];
+    const peerTrustedProxy =
+      claimedProxyHeaders.length > 0 &&
+      isTrustedProxyRemoteAddress(request.raw.socket?.remoteAddress, trustedCidrs);
+
     const registryPublicRead = request.method === 'GET' && isRegistryPublicReadRoute(routePath);
-    if (isPlatformPublicRoute(request.method, routePath) && !registryPublicRead) { return; }
+    const query = request.query as Record<string, string | undefined>;
+    const isAuthenticatedOauthStart =
+      request.method === 'GET' &&
+      /^\/auth\/oauth\/[^/]+\/start$/.test(routePath) &&
+      (query['stepUp'] === '1' || query['link'] === '1');
+    if (!isAuthenticatedOauthStart && isPlatformPublicRoute(request.method, routePath, { authEnabled }) && !registryPublicRead) {
+      if (claimedProxyHeaders.length > 0 && !peerTrustedProxy) {
+        stripUntrustedProxyHeaders(request.headers as Record<string, unknown>, claimedProxyHeaders);
+      }
+      return;
+    }
     const isHostRegister = request.method === 'POST' && routePath === '/hosts/register';
     const headerBearer = extractBearerToken(request.headers.authorization);
     if (isHostRegister) {
@@ -197,7 +277,13 @@ export function createAuthMiddleware(
     if (options.studioPublicAsset && await options.studioPublicAsset(request.method, routePath)) { return; }
     if (!registryPublicRead && options.studioEnabled && ['GET', 'HEAD'].includes(request.method) && isStudioFallbackRoute(routePath)) { return; }
     const optionalRegistryToken = (request.query as Record<string, string | undefined>)['access_token'];
-    if (registryPublicRead && !headerBearer && !optionalRegistryToken && !request.headers.cookie) {
+    const hasClaimedProxyHeaders =
+      claimedProxyHeaders.length > 0 &&
+      (() => {
+        const insp = inspectProxyIdentityHeaders(request.headers, claimedProxyHeaders);
+        return !insp.ok || insp.present;
+      })();
+    if (registryPublicRead && !headerBearer && !optionalRegistryToken && !request.headers.cookie && !hasClaimedProxyHeaders) {
       stripForwardedIdentityHeaders(request.headers);
       Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
       return;
@@ -213,6 +299,10 @@ export function createAuthMiddleware(
     if (userAuth) {
       await userAuth(request, reply);
       if (reply.sent) { return; }
+      // Strip claimed proxy headers after userAuth verification so downstream only receives forwardedIdentityHeaders
+      if (claimedProxyHeaders.length > 0) {
+        stripUntrustedProxyHeaders(request.headers as Record<string, unknown>, claimedProxyHeaders);
+      }
       if (request.authContext?.source === 'platform-app') {
         if (!isPlatformAppAllowedRoute(routePath)) {
           return sendForbidden(reply, 'platform app route', `Platform app credentials cannot access "${routePath}".`);
@@ -221,7 +311,12 @@ export function createAuthMiddleware(
         Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
         return;
       }
-      if (request.userAuthContext?.source === 'cookie' || request.userAuthContext?.source === 'bearer' || request.userAuthContext?.source === 'api-token') {
+      if (
+        request.userAuthContext?.source === 'cookie' ||
+        request.userAuthContext?.source === 'bearer' ||
+        request.userAuthContext?.source === 'api-token' ||
+        request.userAuthContext?.source === 'proxy'
+      ) {
         stripForwardedIdentityHeaders(request.headers);
         Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
         return;
@@ -231,7 +326,13 @@ export function createAuthMiddleware(
     const queryToken = (request.query as Record<string, string | undefined>)['access_token'];
     const token = headerBearer ?? queryToken ?? null;
     if (!token && request.userAuthContext) { return; }
-    if (request.userAuthContext?.source === 'bearer' || request.userAuthContext?.source === 'api-token') { return; }
+    if (
+      request.userAuthContext?.source === 'bearer' ||
+      request.userAuthContext?.source === 'api-token' ||
+      request.userAuthContext?.source === 'proxy'
+    ) {
+      return;
+    }
     if (!token) {
       if (registryPublicRead) {
         stripForwardedIdentityHeaders(request.headers);
@@ -250,6 +351,14 @@ export function createAuthMiddleware(
       return reply.code(401).send({ ok: false, error: authRejectionEnvelope(verification.reason, gatewayRequestUrl(request), String(request.id)) });
     }
     request.authContext = verification.payload;
+    request.principal = {
+      kind: 'machine',
+      machineId: verification.payload.userId,
+      tenantId: verification.payload.namespaceId,
+      ...(verification.payload.tokenId ? { tokenId: verification.payload.tokenId } : {}),
+      ...(verification.payload.projectId ? { projectId: verification.payload.projectId } : {}),
+      allowedPermissions: verification.payload.permissions,
+    };
     if (request.authContext.source === 'host-runner' && !isHostRunnerAllowedRoute(request.method, routePath, request.authContext.userId)) {
       return sendForbidden(reply, 'host runner route', `Host runner credentials cannot access "${routePath}".`);
     }

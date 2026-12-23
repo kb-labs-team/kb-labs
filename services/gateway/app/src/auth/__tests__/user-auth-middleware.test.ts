@@ -71,20 +71,27 @@ beforeEach(async () => {
 });
 
 const seedUserAndToken = async (
-  opts: { userId: string; tenantId: string; status: 'active' | 'pending' | 'disabled' } = {
+  opts: {
+    userId: string;
+    tenantId: string;
+    status: 'active' | 'pending' | 'disabled';
+    surface?: 'browser' | 'cli' | 'recovery';
+    email?: string;
+  } = {
     userId: 'u1', tenantId: 'kblabs-cloud', status: 'active',
   },
 ) => {
   await users.create({
     userId: opts.userId,
     tenantId: opts.tenantId,
-    email: 'a@x.com',
+    email: opts.email ?? 'a@x.com',
     status: opts.status,
   });
   await memberships.addMembership({ userId: opts.userId, tenantId: opts.tenantId, groupId: 'tenant-member' });
   const sess = await sessions.createSession({
     userId: opts.userId,
     tenantId: opts.tenantId,
+    ...(opts.surface ? { surface: opts.surface } : {}),
     deviceCtx: {},
   });
   const { token, jti } = await signUserAccessToken({
@@ -92,6 +99,7 @@ const seedUserAndToken = async (
     tenantId: opts.tenantId,
     familyId: sess.familyId,
     ttlSec: 900,
+    ...(opts.surface ? { surface: opts.surface } : {}),
   }, jwtConfig);
   return { token, familyId: sess.familyId, jti };
 };
@@ -317,19 +325,20 @@ void memberships;
 
 // case: S-369.10
 it('marks a verified cookie session and leaves bearer sessions shared', async () => {
-  const { token } = await seedUserAndToken();
-  const cookie = await app.inject({ method: 'GET', url: '/echo', headers: { cookie: `${COOKIE_ACCESS}=${token}` } });
-  const bearer = await app.inject({ method: 'GET', url: '/echo', headers: { authorization: `Bearer ${token}` } });
+  const browser = await seedUserAndToken({ userId: 'u1', tenantId: 'kblabs-cloud', status: 'active', surface: 'browser', email: 'browser@x.com' });
+  const cli = await seedUserAndToken({ userId: 'u2', tenantId: 'kblabs-cloud', status: 'active', surface: 'cli', email: 'cli@x.com' });
+  const cookie = await app.inject({ method: 'GET', url: '/echo', headers: { cookie: `${COOKIE_ACCESS}=${browser.token}` } });
+  const bearer = await app.inject({ method: 'GET', url: '/echo', headers: { authorization: `Bearer ${cli.token}` } });
   expect(cookie.json().source).toBe('browser-session');
-  expect(bearer.json().source).toBeUndefined();
+  expect(bearer.json().source).toBe('cli-session');
 });
 
 // case: S-369.10
 it('requires double-submit CSRF before marking browser mutations as human', async () => {
-  const { token } = await seedUserAndToken();
+  const { token } = await seedUserAndToken({ userId: 'u1', tenantId: 'kblabs-cloud', status: 'active', surface: 'browser' });
   const cookie = `${COOKIE_ACCESS}=${token}; ${COOKIE_CSRF}=csrf-token`;
-  const missing = await app.inject({ method: 'POST', url: '/echo', headers: { cookie } });
-  const valid = await app.inject({ method: 'POST', url: '/echo', headers: { cookie, 'x-csrf-token': 'csrf-token' } });
+  const missing = await app.inject({ method: 'POST', url: '/echo', headers: { cookie, 'sec-fetch-site': 'same-origin' } });
+  const valid = await app.inject({ method: 'POST', url: '/echo', headers: { cookie, 'sec-fetch-site': 'same-origin', 'x-csrf-token': 'csrf-token' } });
   expect(missing.json().source).toBeUndefined();
   expect(valid.json().source).toBe('browser-session');
 });

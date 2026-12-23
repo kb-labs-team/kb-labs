@@ -1,26 +1,30 @@
 /**
  * Tool builder — turns plugin manifests into MCP tool descriptors with ZERO
  * hardcoding. Every CLI command declared in a plugin manifest becomes a callable
- * MCP tool, gated by the authorization predicate (Permits) routed through the PDP.
- *
- * Two responsibilities, two functions:
- *   - createToolRegistry(): called ONCE at daemon startup; builds the entity
- *     registry whose snapshot is the source of available commands.
- *   - filterTools(): pure, cheap, per-request; projects a snapshot down to the
- *     tools the calling identity is permitted to use.
+ * MCP tool, gated by the authorization predicate (Permits) and canonical
+ * Tier-1 + Tier-2 Plugin RBAC (`plugin:<id>:access` + `requiredPermissions`).
  */
 
 import { generateCommandSchema } from '@kb-labs/cli-commands';
-import { getHandlerPermissions } from '@kb-labs/plugin-contracts';
+import {
+  permissionSetAllows,
+  pluginAccessPermissionId,
+  resolvePluginPermissionId,
+} from '@kb-labs/core-contracts';
+import {
+  getHandlerPermissions,
+  getSurfaceRequiredPermissions,
+} from '@kb-labs/plugin-contracts';
 import type {
   RegistrySnapshot,
   RegistrySnapshotManifestEntry,
+  CliCommandDecl,
+  PermissionSpec,
+  ServiceManifest,
+  ServiceCommandRouteDeclaration,
+  ServiceCommandInvocationDeclaration,
+  RegisteredServiceCommandOperation,
 } from '@kb-labs/plugin-contracts';
-import type { CliCommandDecl, PermissionSpec } from '@kb-labs/plugin-contracts';
-import type { ServiceManifest } from '@kb-labs/plugin-contracts';
-import type { ServiceCommandRouteDeclaration } from '@kb-labs/plugin-contracts';
-import type { ServiceCommandInvocationDeclaration } from '@kb-labs/plugin-contracts';
-import type { RegisteredServiceCommandOperation } from '@kb-labs/plugin-contracts';
 import type { CommandManifest } from '@kb-labs/cli-commands';
 import type { Permits } from './authz.js';
 
@@ -37,8 +41,10 @@ export interface McpTool {
   commandPath: string;
   version: string;
   operationType: string | undefined;
-  /** Handler permissions, propagated to executeCommandV3 for governance. */
+  /** Handler governance permissions (Axis A), propagated to executeCommandV3. */
   permissions: PermissionSpec;
+  /** Canonical caller RBAC permissions (Axis B): `[plugin:<id>:access, ...requiredPermissions]`. */
+  requiredPermissions?: readonly string[];
 }
 
 /** A command that failed to become an MCP tool — malformed manifest, never a fatal error. */
@@ -47,6 +53,29 @@ export interface ToolBuildDiagnostic {
   /** decl.id when present, else the raw (possibly missing) path — whatever identifies the command in the manifest. */
   commandId: string;
   error: string;
+}
+
+export interface McpToolOrigin {
+  readonly ownerId: string;
+  readonly commandPath: string;
+}
+
+/** Thrown deterministically when two distinct declarations normalize to the same MCP tool name (`S-403.8`). */
+export class McpToolCollisionError extends Error {
+  readonly code = 'KB_PLUGIN_CONTRACT_VIOLATION' as const;
+  readonly toolName: string;
+  readonly first: McpToolOrigin;
+  readonly second: McpToolOrigin;
+
+  constructor(toolName: string, first: McpToolOrigin, second: McpToolOrigin) {
+    super(
+      `MCP tool name collision on "${toolName}": (${first.ownerId}, "${first.commandPath}") conflicts with (${second.ownerId}, "${second.commandPath}").`,
+    );
+    this.name = 'McpToolCollisionError';
+    this.toolName = toolName;
+    this.first = first;
+    this.second = second;
+  }
 }
 
 /**
@@ -99,6 +128,17 @@ function toCommandManifest(
   };
 }
 
+function buildCanonicalRequiredPermissions(pluginId: string, decl: CliCommandDecl): readonly string[] {
+  const required: string[] = [pluginAccessPermissionId(pluginId)];
+  for (const rawPerm of getSurfaceRequiredPermissions(decl)) {
+    const canonical = resolvePluginPermissionId(pluginId, rawPerm);
+    if (!required.includes(canonical)) {
+      required.push(canonical);
+    }
+  }
+  return Object.freeze(required);
+}
+
 /**
  * Build one MCP tool from a command declaration. Throws if the declaration
  * doesn't conform to CliCommandDecl (e.g. missing `path` — seen from manifests
@@ -122,6 +162,7 @@ function buildTool(entry: RegistrySnapshotManifestEntry, decl: CliCommandDecl): 
     version: entry.manifest.version ?? '0.0.0',
     operationType: decl.operationType,
     permissions: getHandlerPermissions(entry.manifest, 'cli', decl.path),
+    requiredPermissions: buildCanonicalRequiredPermissions(entry.pluginId, decl),
   };
 }
 
@@ -141,10 +182,76 @@ export interface McpServiceTool {
   invocation?: ServiceCommandInvocationDeclaration;
 }
 
+/**
+ * Reject duplicate or colliding normalized MCP tool names across all declared plugin
+ * (and optional service) commands (`S-403.8`).
+ */
+export function assertNoMcpToolCollisions(
+  snapshot: Pick<RegistrySnapshot, 'manifests'>,
+  serviceTools: readonly Pick<McpServiceTool, 'name' | 'serviceId'>[] = [],
+): void {
+  const seen = new Map<string, McpToolOrigin>();
+
+  for (const serviceTool of serviceTools) {
+    const origin: McpToolOrigin = {
+      ownerId: `service:${serviceTool.serviceId}`,
+      commandPath: serviceTool.name,
+    };
+    const existing = seen.get(serviceTool.name);
+    if (existing) {
+      throw new McpToolCollisionError(serviceTool.name, existing, origin);
+    }
+    seen.set(serviceTool.name, origin);
+  }
+
+  for (const entry of snapshot.manifests) {
+    for (const decl of entry.manifest.cli?.commands ?? []) {
+      if (typeof decl.path !== 'string' || decl.path.trim().length === 0) {
+        continue;
+      }
+      const toolName = mcpToolName(entry.pluginId, decl.path);
+      const origin: McpToolOrigin = {
+        ownerId: entry.pluginId,
+        commandPath: decl.path,
+      };
+      const existing = seen.get(toolName);
+      if (existing) {
+        throw new McpToolCollisionError(toolName, existing, origin);
+      }
+      seen.set(toolName, origin);
+    }
+  }
+}
+
+/** Build all valid plugin MCP tools without caller filtering (still rejecting name collisions). */
+export function buildAllTools(snapshot: Pick<RegistrySnapshot, 'manifests'>): McpTool[] {
+  assertNoMcpToolCollisions(snapshot);
+  const tools: McpTool[] = [];
+  for (const entry of snapshot.manifests) {
+    for (const decl of entry.manifest.cli?.commands ?? []) {
+      try {
+        tools.push(buildTool(entry, decl));
+      } catch {
+        // Malformed commands are reported by validateManifests().
+      }
+    }
+  }
+  return tools;
+}
+
 /** Derive project service tools from the enabled service manifests. */
 export function buildServiceTools(manifests: readonly ServiceManifest[]): McpServiceTool[] {
+  const seen = new Map<string, McpToolOrigin>();
   return manifests.flatMap((manifest) => (manifest.commands ?? []).flatMap((command) => {
     if (command.kind === 'local') {return [];}
+    const toolName = mcpToolName(manifest.id, command.name);
+    const origin: McpToolOrigin = { ownerId: `service:${manifest.id}`, commandPath: command.name };
+    const existing = seen.get(toolName);
+    if (existing) {
+      throw new McpToolCollisionError(toolName, existing, origin);
+    }
+    seen.set(toolName, origin);
+
     const properties = Object.fromEntries(
       Object.entries(command.flags).map(([key, flag]) => [key, { type: flag.type }]),
     ) as Record<string, { type: 'string' | 'boolean' | 'number' | 'array' }>;
@@ -152,8 +259,6 @@ export function buildServiceTools(manifests: readonly ServiceManifest[]): McpSer
       Object.entries(command.flags).filter(([, flag]) => flag.required).map(([key]) => key),
     );
     for (const match of command.route.path.matchAll(/\{([^}]+)\}/g)) {
-      // Route placeholders are part of the command's input contract even when
-      // they are positional CLI arguments rather than declared flags.
       const name = match[1];
       if (!name) {continue;}
       properties[name] = properties[name] ?? { type: 'string' };
@@ -169,7 +274,7 @@ export function buildServiceTools(manifests: readonly ServiceManifest[]): McpSer
       ? command.invocation.inputs.filter((input) => input.required).map((input) => input.name)
       : [...required];
     return [{
-      name: mcpToolName(manifest.id, command.name),
+      name: toolName,
       description: command.description,
       inputSchema: {
         type: 'object',
@@ -217,29 +322,76 @@ export function canUseAnalyticsTool(tool: Pick<McpTool, 'permissions'>, grants: 
 }
 
 /**
+ * Evaluate Tier-1 (`plugin:<id>:access`) + Tier-2 (`tool.requiredPermissions`) against `callerPermissions`.
+ */
+export function checkToolPluginPermissions(
+  tool: Pick<McpTool, 'pluginId' | 'requiredPermissions'>,
+  callerPermissions: readonly string[] = [],
+  enforcePluginRbac = false,
+): { allowed: true } | { allowed: false; missingPermission: string } {
+  const tier1Access = pluginAccessPermissionId(tool.pluginId);
+  const declaredList =
+    tool.requiredPermissions && tool.requiredPermissions.length > 0
+      ? tool.requiredPermissions
+      : enforcePluginRbac
+        ? [tier1Access]
+        : [];
+
+  for (const requiredPerm of declaredList) {
+    if (!enforcePluginRbac && requiredPerm === tier1Access) {
+      continue;
+    }
+    if (!permissionSetAllows(callerPermissions, requiredPerm, tool.pluginId)) {
+      const canonical = resolvePluginPermissionId(tool.pluginId, requiredPerm);
+      return { allowed: false, missingPermission: canonical };
+    }
+  }
+  return { allowed: true };
+}
+
+export interface FilterToolsRbacOptions {
+  readonly callerPermissions?: readonly string[];
+  readonly enforcePluginRbac?: boolean;
+}
+
+/**
  * Project a registry snapshot down to the MCP tools the identity may use.
- * Pure and cheap — safe to call per request. Authorization is delegated entirely
- * to the supplied Permits predicate (PDP seam).
- *
- * A malformed command declaration must never fail the whole tools/list call —
- * it's skipped here. validateManifests() is the place that surfaces it as a
- * diagnostic (logged + queryable), so this stays silent on purpose.
+ * Rejects normalized MCP tool name collisions deterministically (`S-403.8`).
  */
 export function filterTools(
   snapshot: Pick<RegistrySnapshot, 'manifests'>,
   permits: Permits,
+  rbac?: FilterToolsRbacOptions,
 ): McpTool[] {
+  assertNoMcpToolCollisions(snapshot);
+
   const tools: McpTool[] = [];
+  const shouldCheckRbac =
+    Boolean(rbac?.enforcePluginRbac) || rbac?.callerPermissions !== undefined;
+
   for (const entry of snapshot.manifests) {
     for (const decl of entry.manifest.cli?.commands ?? []) {
       if (!permits(decl.operationType, entry.pluginId)) {
         continue;
       }
+      let built: McpTool;
       try {
-        tools.push(buildTool(entry, decl));
+        built = buildTool(entry, decl);
       } catch {
         // Recorded by validateManifests() at startup — skip silently here.
+        continue;
       }
+      if (shouldCheckRbac) {
+        const rbacCheck = checkToolPluginPermissions(
+          built,
+          rbac?.callerPermissions ?? [],
+          Boolean(rbac?.enforcePluginRbac),
+        );
+        if (!rbacCheck.allowed) {
+          continue;
+        }
+      }
+      tools.push(built);
     }
   }
   return tools;
@@ -247,10 +399,7 @@ export function filterTools(
 
 /**
  * Structural validation of every declared command in the snapshot, independent
- * of any identity's permissions. Run ONCE at startup so broken manifests show
- * up in logs and via /observability/diagnostics before any caller ever hits
- * them — permit-gated filterTools() would otherwise hide them until someone
- * with access to that plugin makes a request.
+ * of any identity's permissions.
  */
 export function validateManifests(
   snapshot: Pick<RegistrySnapshot, 'manifests'>,

@@ -154,6 +154,8 @@
         "nav-platform-configuration": { "title": "Конфигурация платформы" },
         "nav-api-routes": { "title": "Маршруты API" },
         "nav-users": { "title": "Пользователи" },
+        "nav-roles": { "title": "Роли и права" },
+        "nav-project-access": { "title": "Доступ к проекту", "description": "Управление видимостью проекта, участниками и исключениями" },
         "nav-invites": { "title": "Приглашения" },
         "nav-state-broker": { "title": "State Broker" },
         "nav-system-events": { "title": "Системные события" },
@@ -240,7 +242,8 @@
       "appearance": "Оформление",
       "navigation": "Навигация",
       "privacy": "Данные и приватность",
-      "experimental": "Экспериментальное"
+      "experimental": "Экспериментальное",
+      "projectAccess": "Доступ к проекту"
     },
     "workflowTabs": {
       "runs": "Запуски",

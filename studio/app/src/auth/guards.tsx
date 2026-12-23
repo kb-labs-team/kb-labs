@@ -13,9 +13,9 @@
 
 import { type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
+import { WILDCARD_PERMISSION, type Permission } from '@kb-labs/core-contracts';
 import { useLocale } from '@kb-labs/studio-hooks';
-import type { Permission } from '@kb-labs/core-contracts';
-import { useAuth } from './auth-provider.js';
+import { useAuth, type GrantedPermission } from './auth-provider.js';
 
 // Re-export so tests can inject mock auth state via <AuthContext.Provider>
 // without importing from two different modules.
@@ -63,7 +63,11 @@ export function RequireAuth({ children, loginPath = '/login' }: RequireAuthProps
   }
 
   if (auth.status === 'anonymous') {
-    return <Navigate to={loginPath} replace state={{ from: location }} />;
+    const target =
+      loginPath === '/login' && auth.proxyLogoutNotice
+        ? '/login?logout=proxy-managed'
+        : loginPath;
+    return <Navigate to={target} replace state={{ from: location }} />;
   }
 
   return <>{children}</>;
@@ -73,8 +77,8 @@ export function RequireAuth({ children, loginPath = '/login' }: RequireAuthProps
 // ── RequirePermission ─────────────────────────────────────────────────────────
 
 export interface RequirePermissionProps {
-  /** The permission string the current user must have. */
-  permission: Permission;
+  /** The permission string the current user must have (wildcard `'*'` also satisfies). */
+  permission: GrantedPermission;
   children: ReactNode;
   /** Custom element to render when permission is denied. Defaults to <ForbiddenPage>. */
   fallback?: ReactNode;
@@ -105,12 +109,13 @@ function PermissionCheck({
   children,
   fallback,
 }: {
-  permission: Permission;
+  permission: GrantedPermission;
   children: ReactNode;
   fallback?: ReactNode;
 }) {
   const auth = useAuth();
-  const allowed = auth.permissions.has(permission as Permission);
+  const allowed =
+    auth.permissions.has(WILDCARD_PERMISSION) || auth.permissions.has(permission as Permission);
 
   if (!allowed) {
     return <>{fallback ?? <ForbiddenPage />}</>;

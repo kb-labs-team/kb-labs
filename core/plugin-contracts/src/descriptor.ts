@@ -11,6 +11,36 @@ import type { HostType, HostContext } from './host-context.js';
 import type { PermissionSpec } from './permissions.js';
 
 /**
+ * IPC-serializable caller authorization descriptor (ADR-0063 §5.2).
+ *
+ * Materialized into a frozen `PluginCallerContext` (`ctx.caller`) inside `context-factory.ts`
+ * across `in-process`, `worker-pool`, and `container` execution backends.
+ */
+export interface PluginCallerDescriptor {
+  readonly authenticated: boolean;
+  readonly principalId: string;
+  readonly principalType:
+    | 'user'
+    | 'pat'
+    | 'proxy-session'
+    | 'platform-app'
+    | 'automation'
+    | 'machine'
+    | 'local';
+  readonly source?: string;
+  readonly assurance?:
+    | 'none'
+    | 'human-session'
+    | 'browser-operator'
+    | 'owner-reauthenticated';
+  readonly tenantId: string;
+  readonly projectId?: string;
+  readonly userId?: string;
+  readonly permissions: readonly string[];
+  readonly policyRevision?: number;
+}
+
+/**
  * Plugin context descriptor.
  */
 export interface PluginContextDescriptor {
@@ -30,6 +60,8 @@ export interface PluginContextDescriptor {
   readonly mode?: 'local' | 'secured';
   /** Authenticated user identity resolved by the host. */
   readonly userId?: string;
+  /** JSON-serializable caller RBAC identity and granted permissions (ADR-0063 §5.2). */
+  readonly caller?: PluginCallerDescriptor;
   /** Host-issued Activity capability for this execution. */
   activityScope?: string;
   /** Host-issued analytics aggregate read capability. */

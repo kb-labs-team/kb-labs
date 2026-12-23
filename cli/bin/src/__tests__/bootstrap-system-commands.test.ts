@@ -13,6 +13,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Command } from '@kb-labs/shared-command-kit';
 import type { PluginContextV3 } from '@kb-labs/plugin-contracts';
 import { noopUI, noopTraceContext } from '@kb-labs/plugin-contracts';
+import { createTestContext } from '@kb-labs/sdk';
+
+const testCaller = createTestContext({ pluginId: '@kb-labs/system', host: 'cli' }).caller;
 
 // Mock the entire bootstrap module
 const { mockExecuteCli, mockCommandRegistry, mockPlatform } = vi.hoisted(() => {
@@ -130,6 +133,7 @@ describe('Bootstrap System Commands', () => {
             api: {} as any,
             hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
             trace: noopTraceContext,
+            caller: testCaller,
           };
 
           const exitCode = await result.cmd.run(mockContext, [], { verbose: true });
@@ -172,6 +176,7 @@ describe('Bootstrap System Commands', () => {
             api: {} as any,
             hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
             trace: noopTraceContext,
+            caller: testCaller,
           };
 
           await result.cmd.run(mockContext, [], {});
@@ -219,6 +224,7 @@ describe('Bootstrap System Commands', () => {
             api: {} as any,
             hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
             trace: noopTraceContext,
+            caller: testCaller,
           };
 
           const argv = ['arg1', 'arg2'];
@@ -275,6 +281,7 @@ describe('Bootstrap System Commands', () => {
             api: {} as any,
             hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
             trace: noopTraceContext,
+            caller: testCaller,
           };
 
           const exitCode = await result.cmd.run(mockContext, [], {});
@@ -331,6 +338,7 @@ describe('Bootstrap System Commands', () => {
             api: {} as any,
             hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
             trace: noopTraceContext,
+            caller: testCaller,
           };
 
           try {
@@ -381,6 +389,7 @@ describe('Bootstrap System Commands', () => {
             api: {} as any,
             hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
             trace: noopTraceContext,
+            caller: testCaller,
           };
 
           return result.cmd.run(mockContext, [], {});
@@ -448,6 +457,7 @@ describe('Bootstrap System Commands', () => {
             api: {} as any,
             hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
             trace: noopTraceContext,
+            caller: testCaller,
             // Removed: tracker is no longer part of PluginContextV3
           };
 
@@ -535,6 +545,7 @@ describe('Bootstrap System Commands', () => {
             api: {} as any,
             hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
             trace: noopTraceContext,
+            caller: testCaller,
           };
 
           return result.cmd.run(mockContext, [], {});

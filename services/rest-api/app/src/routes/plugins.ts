@@ -8,7 +8,7 @@ import { noBodySchema, withUxErrorResponses } from './route-schema.js';
 
 import type { FastifyInstance } from "fastify";
 import { expandActivityReferenceHref, verifyActivityReferenceRequest } from "@kb-labs/shared-daemon";
-import { isLocalActivityMode, resolveActivityIdentity } from "./activity-identity.js";
+import { resolveRestPluginCallerFromPlatform } from "./activity-identity.js";
 import { requireRestIdentityWhenSecured, requireRestOperatorWhenSecured } from "./operator-authorization.js";
 import type { RestApiConfig } from "@kb-labs/rest-api-core";
 import type { IEntityRegistry, RegistrySnapshot } from '@kb-labs/plugin-contracts';
@@ -19,14 +19,20 @@ import { mountRoutes } from "@kb-labs/plugin-execution/http";
 import {
   mountEventStreams,
   mountWebSocketChannels,
+  type StreamAuthorizer,
 } from "@kb-labs/plugin-execution";
 import { platform } from "@kb-labs/core-runtime";
-import { registerPluginRegistryRoutes } from "@kb-labs/shared-http";
+import { registerPluginRegistryRoutes, type PluginRegistryCallerContext } from "@kb-labs/shared-http";
 import {
+  createErrorEnvelope,
   logDiagnosticEvent,
   type DiagnosticLogLevel,
 } from "@kb-labs/core-platform";
-import type { DiagnosticReasonCode } from "@kb-labs/core-contracts";
+import {
+  permissionSetAllows,
+  pluginAccessPermissionId,
+  type DiagnosticReasonCode,
+} from "@kb-labs/core-contracts";
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
 import type { ReadinessState } from "./readiness";
@@ -67,7 +73,82 @@ export async function registerPluginRoutes(
   projectId?: string,
 ): Promise<void> {
   const gatewayTimeoutMs = config.timeouts?.requestTimeout ?? 30_000;
-  const localActivityMode = isLocalActivityMode(await platform.config.getConfig("gateway"));
+  const resolveLiveCallerIdentity = async (
+    headers: Readonly<Record<string, string | string[] | undefined>>,
+  ) => {
+    const { callerIdentity } = await resolveRestPluginCallerFromPlatform(platform, headers, projectId);
+    return callerIdentity;
+  };
+
+  const liveStreamAuthorizer: StreamAuthorizer | undefined = (() => {
+    const gatewayUrl = process.env.KB_GATEWAY_URL ?? process.env.GATEWAY_PUBLIC_URL;
+    const isSecured =
+      process.env.KB_SECURED_MODE === "true" || Boolean(process.env.GATEWAY_INTERNAL_SECRET);
+    if (!gatewayUrl) {
+      if (!isSecured) {
+        return undefined;
+      }
+      // H7: fail closed in secured mode when Gateway URL is missing for live reauthorization.
+      return async () => ({ allowed: false, reason: "gateway_url_missing" });
+    }
+    const trimmedBase = gatewayUrl.replace(/\/+$/, "");
+    return async (ctx) => {
+      const authHeader =
+        typeof ctx.headers.authorization === "string" ? ctx.headers.authorization : undefined;
+      const cookieHeader =
+        typeof ctx.headers.cookie === "string" ? ctx.headers.cookie : undefined;
+      if (!authHeader && !cookieHeader) {
+        if (!isSecured) {
+          return true;
+        }
+        // H7: fail closed in secured mode when live reauthorization credentials are absent.
+        return { allowed: false, reason: "missing_live_reauth_credentials" };
+      }
+      const url = ctx.projectId
+        ? `${trimmedBase}/auth/permissions?projectId=${encodeURIComponent(ctx.projectId)}`
+        : `${trimmedBase}/auth/permissions`;
+      try {
+        const res = await fetch(url, {
+          method: "GET",
+          headers: {
+            ...(authHeader ? { authorization: authHeader } : {}),
+            ...(cookieHeader ? { cookie: cookieHeader } : {}),
+          },
+        });
+        if (res.status === 401 || res.status === 403) {
+          return { allowed: false, reason: "session_or_permission_revoked" };
+        }
+        if (!res.ok) {
+          return { allowed: false, reason: `gateway_permissions_http_${res.status}` };
+        }
+        const payload = (await res.json()) as {
+          permissions?: unknown;
+          policyRevision?: unknown;
+          authorityValidUntil?: unknown;
+          data?: {
+            permissions?: unknown;
+            policyRevision?: unknown;
+            authorityValidUntil?: unknown;
+          };
+        };
+        const source = payload?.data ?? payload;
+        const permissions = Array.isArray(source?.permissions)
+          ? source.permissions.filter((item): item is string => typeof item === "string")
+          : undefined;
+        return {
+          ...(permissions ? { permissions } : {}),
+          ...(typeof source?.policyRevision === "number"
+            ? { policyRevision: source.policyRevision }
+            : {}),
+          ...(typeof source?.authorityValidUntil === "number"
+            ? { authorityValidUntil: source.authorityValidUntil }
+            : {}),
+        };
+      } catch {
+        return { allowed: false, reason: "gateway_unreachable" };
+      }
+    };
+  })();
   // Stats aggregated from sequential mount results
   const stats = {
     mountedRoutes: 0,
@@ -483,7 +564,7 @@ export async function registerPluginRoutes(
                 }
               } catch { /* Invalid internal reference context. */ }
             }
-            return resolveActivityIdentity(request.headers, projectId, localActivityMode, process.env.GATEWAY_INTERNAL_SECRET);
+            return resolveLiveCallerIdentity(request.headers);
           },
         });
 
@@ -496,11 +577,13 @@ export async function registerPluginRoutes(
             pluginRoot: pluginDistRoot,
             workspaceRoot,
             basePath: sseBasePath,
-            resolveIdentity: request => resolveActivityIdentity(request.headers, projectId, localActivityMode, process.env.GATEWAY_INTERNAL_SECRET),
+            resolveIdentity: request => resolveLiveCallerIdentity(request.headers),
+            eventBus: platform.eventBus,
+            ...(liveStreamAuthorizer ? { streamAuthorizer: liveStreamAuthorizer } : {}),
             defaultTimeoutMs:
               manifest.sse.defaults?.timeoutMs ?? gatewayTimeoutMs,
             defaultKeepAliveMs: manifest.sse.defaults?.keepAliveMs,
-          } as Parameters<typeof mountEventStreams>[2]);
+          });
           streamsCount = streamsResult.mounted;
           if (streamsResult.errors.length > 0) {
             platform.logger.warn("SSE stream mounting had errors", {
@@ -562,7 +645,9 @@ export async function registerPluginRoutes(
             const wsResult = await mountWebSocketChannels(server, manifest, {
               backend: wsBackend,
               hostPlatform: platform,
-              resolveIdentity: request => resolveActivityIdentity(request.headers, projectId, localActivityMode, process.env.GATEWAY_INTERNAL_SECRET),
+              resolveIdentity: request => resolveLiveCallerIdentity(request.headers),
+              eventBus: platform.eventBus,
+              ...(liveStreamAuthorizer ? { streamAuthorizer: liveStreamAuthorizer } : {}),
               pluginRoot: pluginDistRoot,
               workspaceRoot,
               basePath: wsBasePath,
@@ -730,13 +815,57 @@ export async function registerPluginSnapshotRoutes(
 ): Promise<void> {
   const basePath = config.basePath;
 
+  const resolveSnapshotCaller = async (
+    headers: Readonly<Record<string, string | string[] | undefined>>,
+  ): Promise<PluginRegistryCallerContext> => {
+    const { callerIdentity, isExplicitSecured, simulatedPermissions } =
+      await resolveRestPluginCallerFromPlatform(platform, headers, projectId);
+
+    if (isExplicitSecured) {
+      if (!callerIdentity) {
+        return {
+          authenticated: false,
+          mode: "secured",
+          securedMode: true,
+          permissions: [],
+        };
+      }
+      return {
+        authenticated: true,
+        mode: callerIdentity.mode,
+        securedMode: callerIdentity.securedMode,
+        permissions: callerIdentity.permissions,
+      };
+    }
+
+    if (simulatedPermissions !== undefined) {
+      return {
+        authenticated: true,
+        mode: "local",
+        securedMode: false,
+        permissions: simulatedPermissions,
+        localSimulatePermissions: simulatedPermissions,
+      };
+    }
+
+    return {
+      authenticated: true,
+      mode: "local",
+      securedMode: false,
+      permissions: ["*"],
+    };
+  };
+
   await registerPluginRegistryRoutes(server, {
     apiBasePath: basePath,
     ...(projectId ? {
       widgetsBasePath: `${basePath.replace(/\/$/, '')}/plugins`,
       widgetsPublicBasePath: projectServicePath(projectId, 'rest', 'plugins'),
-    } : {}),
+    } : {
+      denyWidgetsInSecuredMode: true,
+    }),
     includePluginDocs: false,
+    resolveCaller: (request) => resolveSnapshotCaller(request.headers),
     getSnapshot: () => restDomainOperationMetrics.observeOperation(
       "plugin.registry.snapshot",
       async () => registry.snapshot(),
@@ -809,6 +938,34 @@ export async function registerPluginSnapshotRoutes(
       }
 
       const pluginId = `@${scope}/${name}`;
+      const caller = await resolveSnapshotCaller(request.headers);
+      const rbacActive = Boolean(caller.securedMode || caller.localSimulatePermissions !== undefined);
+      if (rbacActive) {
+        reply.header("Cache-Control", "private, no-store");
+      }
+      if (caller.securedMode && !caller.authenticated) {
+        return reply.code(401).send({
+          ok: false,
+          error: createErrorEnvelope("KB_AUTH_REQUIRED", {
+            correlationId: String(request.id),
+            details: {
+              gatewayUrl: process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL ?? "<url>",
+            },
+          }),
+        });
+      }
+      if (rbacActive) {
+        const accessPerm = pluginAccessPermissionId(pluginId);
+        if (!permissionSetAllows(caller.permissions, accessPerm)) {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              correlationId: String(request.id),
+              details: { permission: accessPerm },
+            }),
+          });
+        }
+      }
       const snapshot = registry.snapshot();
       const manifests = extractSnapshotManifests(snapshot);
       const entry = manifests.find((e) => e.pluginId === pluginId);
@@ -855,6 +1012,34 @@ export async function registerPluginSnapshotRoutes(
       }
 
       const pluginId = `@${scope}/${name}`;
+      const caller = await resolveSnapshotCaller(request.headers);
+      const rbacActive = Boolean(caller.securedMode || caller.localSimulatePermissions !== undefined);
+      if (rbacActive) {
+        reply.header("Cache-Control", "private, no-store");
+      }
+      if (caller.securedMode && !caller.authenticated) {
+        return reply.code(401).send({
+          ok: false,
+          error: createErrorEnvelope("KB_AUTH_REQUIRED", {
+            correlationId: String(request.id),
+            details: {
+              gatewayUrl: process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL ?? "<url>",
+            },
+          }),
+        });
+      }
+      if (rbacActive) {
+        const accessPerm = pluginAccessPermissionId(pluginId);
+        if (!permissionSetAllows(caller.permissions, accessPerm)) {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              correlationId: String(request.id),
+              details: { permission: accessPerm },
+            }),
+          });
+        }
+      }
       const snapshot = registry.snapshot();
       const manifests = extractSnapshotManifests(snapshot);
       const entry = manifests.find((e) => e.pluginId === pluginId);

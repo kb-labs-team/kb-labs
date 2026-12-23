@@ -97,18 +97,23 @@ describe('AdminUsersPage', () => {
   });
 
   // case: S-106.6
-  it('saves a role change through the role endpoint', async () => {
+  it('saves a role change through the canonical PUT /auth/users/:id/roles endpoint', async () => {
     const mockF = mockFetch({
       '/api/auth/users': { status: 200, body: { users: USERS } },
       '/api/auth/invites': { status: 200, body: { invites: [] } },
-      '/api/auth/users/u1/role': { status: 200, body: { ok: true } },
+      '/api/auth/users/u1/roles': { status: 200, body: { ok: true, roleIds: ['org-admin'] } },
     });
     vi.stubGlobal('fetch', mockF);
     renderPage();
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Role for alice@test.com' })).toBeDefined());
     await act(async () => { fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Role for alice@test.com' })); });
     await act(async () => { fireEvent.click(screen.getByText('Admin', { selector: '.ant-select-item-option-content' })); });
-    expect(mockF.mock.calls.some(([url]) => String(url).includes('/api/auth/users/u1/role'))).toBe(true);
+    const roleCall = (mockF.mock.calls as unknown as Array<[unknown, RequestInit | undefined]>).find(([url]) =>
+      String(url).includes('/api/auth/users/u1/roles'),
+    );
+    expect(roleCall).toBeDefined();
+    expect(roleCall?.[1]?.method).toBe('PUT');
+    expect(JSON.parse(String(roleCall?.[1]?.body))).toEqual({ roleIds: ['org-admin'] });
   });
 
   it('calls POST /api/auth/users/:id/disable for active user', async () => {
@@ -166,5 +171,133 @@ describe('AdminUsersPage', () => {
     await waitFor(() => expect(screen.getByRole('cell', { name: 'alice@test.com' })).toBeDefined());
     await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /copy reset link/i })[0]!); });
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://gateway.test/reset-password/secret'));
+  });
+
+  // case: S-400.1
+  // case: S-399.9
+  it('renders non-removable Owner lock badge (disabling Disable/role/reset for non-Owners) and email_collision warning', async () => {
+    const richUsers = [
+      {
+        userId: 'u-owner',
+        email: 'owner@acme.test',
+        tenantId: 'acme',
+        status: 'active',
+        role: 'admin',
+        isOwner: true,
+        roles: ['system:owner'],
+      },
+      {
+        userId: 'u-sso',
+        email: 'renamed@corp.test',
+        tenantId: 'acme',
+        status: 'active',
+        role: 'member',
+        roles: [{ roleId: 'org-member', title: 'Org Member', originType: 'idp-sync' }],
+        identities: [
+          {
+            providerId: 'corp-sso',
+            externalId: 'ext-100',
+            conflictStatus: 'email_collision',
+          },
+        ],
+      },
+    ];
+    const fetch = vi.fn(async (path: string) => {
+      if (path === '/auth/users') return { users: richUsers };
+      if (path === '/auth/invites') return { invites: [] };
+      return { roles: [] };
+    });
+    _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
+
+    // Secondary org-admin (NOT Owner — no '*' permission)
+    renderPage(makeAuth(['users:read', 'users:write', 'invites:read']));
+
+    const ownerBadge = await screen.findByTestId('owner-badge-u-owner');
+    expect(ownerBadge.textContent).toContain('Owner');
+
+    const ownerCell = screen.getByRole('cell', { name: 'owner@acme.test' });
+    const ownerRow = ownerCell.closest('tr')!;
+    expect(
+      within(ownerRow).getByRole('button', { name: 'Disable' }).hasAttribute('disabled'),
+    ).toBe(true);
+    expect(
+      within(ownerRow).getByRole('button', { name: 'Copy reset link' }).hasAttribute('disabled'),
+    ).toBe(true);
+
+    // Email collision warning & external identity provider badge rendered on u-sso
+    expect(screen.getByTestId('email-collision-u-sso').textContent).toContain('Email collision');
+    expect(screen.getByText('corp-sso')).toBeDefined();
+    expect(screen.getByText('Org Member (IdP)')).toBeDefined();
+  });
+
+  // R2-L1 & R3-H6: exact production GET /auth/users shape
+  it('preserves ONLY manual custom org roles while excluding idp-sync entries using production GET /auth/users shape', async () => {
+    const usersWithProductionShape = [
+      {
+        userId: 'u-custom',
+        email: 'custom@acme.test',
+        tenantId: 'acme',
+        status: 'active',
+        role: 'member',
+        roles: ['org-member', 'role-auditor', 'role-synced'],
+        roleBindings: [
+          { roleId: 'org-member', originType: 'manual' },
+          { roleId: 'role-auditor', originType: 'manual' },
+          { roleId: 'role-synced', originType: 'idp-sync', originRef: 'grp-ops' },
+        ],
+        manualRoleIds: ['org-member', 'role-auditor'],
+      },
+      {
+        userId: 'u-legacy-str',
+        email: 'legacy@acme.test',
+        tenantId: 'acme',
+        status: 'active',
+        role: 'member',
+        roles: ['org-member', 'role-unknown-origin'],
+      },
+    ];
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/auth/users') return { users: usersWithProductionShape };
+      if (path === '/auth/invites') return { invites: [] };
+      if (path.endsWith('/roles') && init?.method === 'PUT') {
+        return { ok: true };
+      }
+      return { roles: [] };
+    });
+    _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
+
+    renderPage(makeAuth(['users:read', 'users:write', 'invites:read']));
+    expect(await screen.findByText('role-synced (IdP)')).toBeDefined();
+
+    // 1. Production shape preserves only manual custom role `role-auditor`, excluding `role-synced`
+    const combo = await screen.findByRole('combobox', { name: 'Role for custom@acme.test' });
+    await act(async () => { fireEvent.mouseDown(combo); });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Admin', { selector: '.ant-select-item-option-content' }));
+    });
+
+    const putCall = fetch.mock.calls.find(
+      ([path, init]) => path === '/auth/users/u-custom/roles' && init?.method === 'PUT',
+    );
+    expect(putCall).toBeDefined();
+    expect(JSON.parse(String(putCall?.[1]?.body))).toEqual({
+      roleIds: ['org-admin', 'role-auditor'],
+    });
+
+    // 2. String-only user.roles without manualRoleIds/roleBindings NEVER promotes unknown entries to manual grants
+    const legacyCombo = await screen.findByRole('combobox', { name: 'Role for legacy@acme.test' });
+    await act(async () => { fireEvent.mouseDown(legacyCombo); });
+    const adminOptions = screen.getAllByText('Admin', { selector: '.ant-select-item-option-content' });
+    await act(async () => {
+      fireEvent.click(adminOptions[adminOptions.length - 1]!);
+    });
+
+    const legacyPutCall = fetch.mock.calls.find(
+      ([path, init]) => path === '/auth/users/u-legacy-str/roles' && init?.method === 'PUT',
+    );
+    expect(legacyPutCall).toBeDefined();
+    expect(JSON.parse(String(legacyPutCall?.[1]?.body))).toEqual({
+      roleIds: ['org-admin'],
+    });
   });
 });

@@ -86,6 +86,7 @@ async function main(): Promise<number> {
     return await runRecover(args, {
       gateway,
       documentDatabase: platform.isReal("documentDatabase") ? platform.documentDatabase : undefined,
+      platformRoot: loaded.platformRoot,
       env: process.env,
       readStdin,
       isPortListening,

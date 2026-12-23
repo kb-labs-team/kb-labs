@@ -1,5 +1,6 @@
 import Fastify, { type FastifyRequest, type RouteOptions } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { createRegistryAuthMiddleware } from '../auth-middleware.js';
 import { registerPackageRoutes } from '../routes/packages.js';
 import type { RegistryService } from '@kb-labs/marketplace-registry-core';
@@ -115,7 +116,8 @@ describe('registry gateway identity', () => {
     expect(routes.every((route) => ['public', 'service', 'user', 'admin'].includes(String(route.access)))).toBe(true);
   });
 
-  it('requires an authenticated identity for user routes and admin permission for admin routes', async () => {
+  // case: S-401.10
+  it('requires an authenticated identity for user routes and canonical registry admin permission for admin routes', async () => {
     app = Fastify();
     app.addHook('onRequest', createRegistryAuthMiddleware('registry-internal-secret'));
     app.get('/user', { config: { registryAccess: 'user' } }, async (request: FastifyRequest) => ({ auth: request.authContext }));
@@ -132,7 +134,35 @@ describe('registry gateway identity', () => {
 
     const nonAdmin = await app.inject({ method: 'GET', url: '/admin', headers: userHeaders });
     expect(nonAdmin.statusCode).toBe(403);
-    expect(nonAdmin.json()).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN', details: { permission: 'admin' } } });
+    expect(nonAdmin.json()).toMatchObject({
+      ok: false,
+      error: { code: 'KB_AUTH_FORBIDDEN', details: { permission: PERMISSIONS.REGISTRY_ADMIN } },
+    });
+
+    // Legacy magic "admin" string is rejected; canonical PERMISSIONS.REGISTRY_ADMIN, PERMISSIONS.PLATFORM_SETTINGS_WRITE, and "*" are allowed
+    const legacyMagicAdmin = await app.inject({
+      method: 'GET',
+      url: '/admin',
+      headers: { ...userHeaders, 'x-kb-auth-permissions': '["admin"]' },
+    });
+    expect(legacyMagicAdmin.statusCode).toBe(403);
+
+    for (const perm of [PERMISSIONS.REGISTRY_ADMIN, PERMISSIONS.PLATFORM_SETTINGS_WRITE, '*']) {
+      const allowedAdmin = await app.inject({
+        method: 'GET',
+        url: '/admin',
+        headers: { ...userHeaders, 'x-kb-auth-permissions': JSON.stringify([perm]) },
+      });
+      expect(allowedAdmin.statusCode, `perm=${perm}`).toBe(200);
+    }
+
+    // Expired authorityValidUntil fails closed (401)
+    const expiredIdentity = await app.inject({
+      method: 'GET',
+      url: '/user',
+      headers: { ...userHeaders, 'x-kb-auth-valid-until': String(Date.now() - 1000) },
+    });
+    expect(expiredIdentity.statusCode).toBe(401);
   });
 
   it('allows only service identity on service routes', async () => {

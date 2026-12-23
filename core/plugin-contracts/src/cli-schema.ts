@@ -96,6 +96,7 @@ export interface CliCommandDecl {
   handler: string;
   category?: string;
   aliases?: string[];
+  requiredPermissions?: readonly string[];
   operationType?: 'read' | 'mutate' | 'execute' | 'analyze';
   [field: string]: unknown;
 }
@@ -116,7 +117,7 @@ export const CliCommandDeclSchema = {
         issues.push({ path: [field], message: `${field} must be a string` });
       }
     }
-    for (const field of ['examples', 'aliases'] as const) {
+    for (const field of ['examples', 'aliases', 'requiredPermissions'] as const) {
       if (value[field] !== undefined && (!Array.isArray(value[field]) || value[field].some(item => typeof item !== 'string'))) {
         issues.push({ path: [field], message: `${field} must be an array of strings` });
       }

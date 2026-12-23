@@ -264,6 +264,10 @@ export const ExecuteRequestSchema = z.object({
   pluginId: z.string(),
   handlerRef: z.string(),
   exportName: z.string().optional(),
+  projectId: z.string().min(1).optional(),
+  commandPath: z.string().min(1).optional(),
+  surfaceKind: z.enum(['cli', 'workflow', 'job', 'rest', 'webhook']).optional(),
+  surfaceId: z.string().min(1).optional(),
   input: z.unknown(),
   timeoutMs: z.number().int().positive().optional(),
 });

@@ -818,6 +818,7 @@ async function dispatchPlugin(p: DispatchPluginParams): Promise<number> {
       return executeViaGateway(gatewayClient, {
         commandId,
         projectId: p.projectId,
+        useProjectRuntime: true,
         cwd: p.cliContext.cwd,
         argv: p.actualRest,
         flags: typedCommandFlags,
@@ -831,6 +832,9 @@ async function dispatchPlugin(p: DispatchPluginParams): Promise<number> {
       if (gatewayClient) {
         return executeViaGateway(gatewayClient, {
           commandId,
+          ...(p.projectId ? { projectId: p.projectId } : {}),
+          useProjectRuntime: false,
+          cwd: p.cliContext.cwd,
           argv: p.actualRest,
           flags: typedCommandFlags,
           manifestCmd: p.manifestCmd,

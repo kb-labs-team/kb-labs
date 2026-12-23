@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { noopUI, noopTraceContext } from '@kb-labs/plugin-contracts';
 import type { PluginContextV3 } from '@kb-labs/plugin-contracts';
+import { createTestContext } from '@kb-labs/sdk';
 import { createErrorEnvelope, ErrorEnvelopeError } from '@kb-labs/core-platform';
 
 // ── mocks ─────────────────────────────────────────────────────────────────────
@@ -88,6 +89,7 @@ function makeCtx(captured: Captured): PluginContextV3 {
     api: {} as any,
     hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
     trace: noopTraceContext,
+    caller: createTestContext({ pluginId: '@kb-labs/system', host: 'cli' }).caller,
   };
 }
 

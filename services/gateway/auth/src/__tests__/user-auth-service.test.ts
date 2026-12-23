@@ -20,7 +20,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import bcrypt from 'bcryptjs';
 import { createInMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
-import type { IDocumentDatabase } from '@kb-labs/core-platform/adapters';
+import type { BaseDocument, IDocumentDatabase } from '@kb-labs/core-platform/adapters';
 import { UsersStore } from '../users-store.js';
 import { CredentialsStore } from '../credentials-store.js';
 import { MembershipsStore } from '../memberships-store.js';
@@ -538,5 +538,371 @@ describe('AuthError', () => {
     expect(e).toBeInstanceOf(Error);
     expect(e.name).toBe('AuthError');
     expect(e.code).toBe('invalid_credentials');
+  });
+});
+
+// ─── R2-C2, R2-M2, R2-M3: transactional RBAC activate + surface ────────
+
+describe('activate (RBAC transactional) & session surface (R2-C2, R2-M2, R2-M3)', () => {
+  it('login explicitly records surface browser (and supports explicit cli override)', async () => {
+    const userId = await seedActiveUser();
+    const browserSess = await svc.login(
+      { providerId: 'email-password', input: { email: 'alice@x.com', password: 'correct-pw-12' } },
+      tenant,
+      {},
+    );
+    expect((await sessions.getFamily(browserSess.familyId))?.surface).toBe('browser');
+
+    const cliSess = await svc.login(
+      {
+        providerId: 'email-password',
+        input: { email: 'alice@x.com', password: 'correct-pw-12' },
+        surface: 'cli',
+      },
+      tenant,
+      {},
+    );
+    expect((await sessions.getFamily(cliSess.familyId))?.surface).toBe('cli');
+    expect(await sessions.listFamiliesByUser(userId)).toHaveLength(2);
+  });
+
+  it('rejects sso-only and unexpected authMode values via strict allowlist without consuming invite', async () => {
+    const ssoInv = await invites.createInvite({
+      email: 'sso@x.com',
+      tenantId: tenant,
+      authMode: 'sso-only',
+      createdBy: 'admin',
+      ttlMs: HOUR,
+    });
+    await expect(
+      svc.activate({
+        activationToken: ssoInv.activationToken,
+        password: 'strong-password-123',
+        deviceCtx: {},
+      }),
+    ).rejects.toMatchObject({ code: 'KB_AUTH_INVALID_INVITE' });
+    expect((await invites.findById(ssoInv.inviteId))?.status).toBe('active');
+
+    // Simulate tampered/unexpected authMode directly in DB
+    const tamperedInv = await invites.createInvite({
+      email: 'tampered@x.com',
+      tenantId: tenant,
+      authMode: 'password',
+      createdBy: 'admin',
+      ttlMs: HOUR,
+    });
+    await docs.updateOne<BaseDocument & { inviteId: string; authMode?: string }>(
+      'invites',
+      { inviteId: { $eq: tamperedInv.inviteId } },
+      { $set: { authMode: 'bogus-mode' } },
+    );
+    await expect(
+      svc.activate({
+        activationToken: tamperedInv.activationToken,
+        password: 'strong-password-123',
+        deviceCtx: {},
+      }),
+    ).rejects.toMatchObject({ code: 'KB_AUTH_INVALID_INVITE' });
+    expect((await invites.findById(tamperedInv.inviteId))?.status).toBe('active');
+  });
+
+  it('enforces issuer ceiling, snapshot validation, atomic rollback, canonical RBAC bindings, and surface inside one transaction', async () => {
+    const { RolesStore } = await import('../roles-store.js');
+    const { RoleBindingsStore } = await import('../role-bindings-store.js');
+    const { ProjectMembershipsStore } = await import('../project-memberships-store.js');
+    const { PolicyRevisionsStore } = await import('../policy-revisions-store.js');
+    const { SecurityAuditStore } = await import('../security-audit-store.js');
+    const { createPolicyPDP } = await import('../policy-pdp.js');
+    const { buildInvitePermissionSnapshot } = await import('../invites-store.js');
+
+    const policyRevisions = new PolicyRevisionsStore(docs);
+    const roles = new RolesStore(docs, { policyRevisions });
+    const roleBindings = new RoleBindingsStore(docs, { policyRevisions, now: () => nowMs });
+    const projectMemberships = new ProjectMembershipsStore(docs, {
+      policyRevisions,
+      now: () => nowMs,
+    });
+    const securityAudit = new SecurityAuditStore(docs, () => nowMs);
+    const pdp = createPolicyPDP({
+      users,
+      roles,
+      roleBindings,
+      projectMemberships,
+      policyRevisions,
+      now: () => nowMs,
+    });
+
+    await roles.ensureBuiltInRoles(tenant);
+    await policyRevisions.ensureRevision(tenant);
+    await users.create({
+      userId: 'u-issuer',
+      tenantId: tenant,
+      email: 'issuer@x.com',
+      status: 'active',
+    });
+    await roleBindings.addBinding({
+      tenantId: tenant,
+      scopeType: 'organization',
+      userId: 'u-issuer',
+      roleId: 'org-admin',
+      originType: 'manual',
+      grantedBy: 'system',
+    });
+
+    const registry = new ProviderRegistry();
+    registry.register(
+      createEmailPasswordProvider({ users, credentials, tenantId: tenant, bcryptCost: 4 }),
+    );
+    const rbacSvc = createUserAuthService({
+      users,
+      credentials,
+      memberships,
+      invites,
+      passwordResets,
+      sessions,
+      providers: registry,
+      passwordPolicy: createPasswordPolicy({ minLength: 8, maxLength: 256, hibpEnabled: false }),
+      jwtConfig,
+      accessTtlSec: 900,
+      refreshTtlSec: 3600,
+      bcryptCost: 4,
+      docs,
+      pdp,
+      roles,
+      roleBindings,
+      projectMemberships,
+      policyRevisions,
+      securityAudit,
+      projectExists: async (_tenantId, projectId) => projectId === 'project-alpha',
+      now: () => nowMs,
+    });
+
+    const orgMemberRole = (await roles.getRole(tenant, 'org-member'))!;
+    const devRole = (await roles.getRole(tenant, 'developer'))!;
+    const revBefore = await policyRevisions.getRevision(tenant);
+
+    // 1. Missing snapshot fails closed without burning invite or creating user
+    const missingSnap = await invites.createInvite({
+      email: 'nosnap@x.com',
+      tenantId: tenant,
+      authMode: 'password',
+      orgRoleIds: ['org-member'],
+      createdBy: 'u-issuer',
+      ttlMs: HOUR,
+    });
+    await expect(
+      rbacSvc.activate({
+        activationToken: missingSnap.activationToken,
+        password: 'strong-password-123',
+        deviceCtx: {},
+      }),
+    ).rejects.toMatchObject({ code: 'KB_AUTH_PRIVILEGE_ESCALATION', httpStatus: 403 });
+    expect((await invites.findById(missingSnap.inviteId))?.status).toBe('active');
+    expect(await users.findByEmailTenant('nosnap@x.com', tenant)).toBeNull();
+
+    // 2. Demoted issuer fails closed without burning invite
+    const invDemoted = await invites.createInvite({
+      email: 'demoted-issuer@x.com',
+      tenantId: tenant,
+      authMode: 'password',
+      projectPolicies: [{ projectId: 'project-alpha', roleIds: ['developer'] }],
+      approvedPermissionsSnapshot: buildInvitePermissionSnapshot({
+        orgRoles: [{ roleId: 'org-member', permissions: orgMemberRole.permissions }],
+        projectRoles: [
+          {
+            projectId: 'project-alpha',
+            roleId: 'developer',
+            permissions: devRole.permissions,
+          },
+        ],
+      }),
+      durableInviteDelegation: false,
+      createdBy: 'u-issuer',
+      ttlMs: HOUR,
+    });
+    await roleBindings.setManualRolesForScope({
+      tenantId: tenant,
+      scopeType: 'organization',
+      userId: 'u-issuer',
+      roleIds: ['guest'],
+      grantedBy: 'system',
+    });
+    await expect(
+      rbacSvc.activate({
+        activationToken: invDemoted.activationToken,
+        password: 'strong-password-123',
+        deviceCtx: {},
+      }),
+    ).rejects.toMatchObject({ code: 'KB_AUTH_PRIVILEGE_ESCALATION', httpStatus: 403 });
+    expect((await invites.findById(invDemoted.inviteId))?.status).toBe('active');
+    expect(await users.findByEmailTenant('demoted-issuer@x.com', tenant)).toBeNull();
+
+    // 3. Re-promote issuer -> succeeds, writes canonical RBAC bindings (NOT legacy memberships), bumps revision, sets surface='browser'
+    await roleBindings.setManualRolesForScope({
+      tenantId: tenant,
+      scopeType: 'organization',
+      userId: 'u-issuer',
+      roleIds: ['org-admin'],
+      grantedBy: 'system',
+    });
+    const revPreSuccess = await policyRevisions.getRevision(tenant);
+    const activated = await rbacSvc.activate({
+      activationToken: invDemoted.activationToken,
+      password: 'strong-password-123',
+      deviceCtx: { userAgent: 'Browser' },
+    });
+    expect(await policyRevisions.getRevision(tenant)).toBeGreaterThan(revPreSuccess);
+    expect(await policyRevisions.getRevision(tenant)).toBeGreaterThan(revBefore);
+    expect((await sessions.getFamily(activated.familyId))?.surface).toBe('browser');
+    expect((await invites.findById(invDemoted.inviteId))?.status).toBe('used');
+    // No legacy memberships row written when canonical RBAC stores are active
+    expect(await memberships.listByUser(activated.user.userId)).toHaveLength(0);
+    const bindings = await roleBindings.listBindingsForUser(tenant, activated.user.userId);
+    expect(
+      bindings.some(
+        (b) =>
+          b.scopeType === 'organization' &&
+          b.roleId === 'org-member' &&
+          b.originType === 'manual',
+      ),
+    ).toBe(true);
+    expect(
+      bindings.some(
+        (b) =>
+          b.scopeType === 'project' &&
+          b.projectId === 'project-alpha' &&
+          b.roleId === 'developer' &&
+          b.originType === 'manual',
+      ),
+    ).toBe(true);
+  });
+
+  it('R4-H2: password invite activation fails closed when projectExists is missing or returns false without tombstone', async () => {
+    const { createInMemoryDocumentDatabase } = await import('@kb-labs/core-platform/inmemory');
+    const { PolicyRevisionsStore } = await import('../policy-revisions-store.js');
+    const { RolesStore } = await import('../roles-store.js');
+    const { RoleBindingsStore } = await import('../role-bindings-store.js');
+    const { ProjectMembershipsStore } = await import('../project-memberships-store.js');
+    const { SecurityAuditStore } = await import('../security-audit-store.js');
+    const { createPolicyPDP } = await import('../policy-pdp.js');
+    const { buildInvitePermissionSnapshot } = await import('../invites-store.js');
+
+    const tenant = 'tenant-r4h2';
+    const docs = createInMemoryDocumentDatabase();
+    const users = new UsersStore(docs);
+    const credentials = new CredentialsStore(docs);
+    const memberships = new MembershipsStore(docs);
+    const sessions = new SessionsStore(docs, { refreshTtlMs: HOUR, graceWindowMs: 5_000 });
+    const invites = new InvitesStore(docs, () => nowMs);
+    const passwordResets = new PasswordResetStore(docs);
+    const policyRevisions = new PolicyRevisionsStore(docs);
+    const roles = new RolesStore(docs, { policyRevisions });
+    const roleBindings = new RoleBindingsStore(docs, { policyRevisions, now: () => nowMs });
+    const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions, now: () => nowMs });
+    const securityAudit = new SecurityAuditStore(docs);
+    const pdp = createPolicyPDP({
+      users,
+      roles,
+      roleBindings,
+      projectMemberships,
+      policyRevisions,
+      now: () => nowMs,
+    });
+
+    await roles.ensureBuiltInRoles(tenant);
+    await users.create({
+      userId: 'u-issuer-r4h2',
+      tenantId: tenant,
+      email: 'issuer-r4h2@x.com',
+      status: 'active',
+    });
+    await roleBindings.addBinding({
+      tenantId: tenant,
+      scopeType: 'organization',
+      userId: 'u-issuer-r4h2',
+      roleId: 'org-admin',
+      originType: 'manual',
+      grantedBy: 'system',
+    });
+
+    const registry = new ProviderRegistry();
+    registry.register(
+      createEmailPasswordProvider({ users, credentials, tenantId: tenant, bcryptCost: 4 }),
+    );
+    const existingProjects = new Set<string>(['project-alpha']);
+    const commonOpts = {
+      users,
+      credentials,
+      memberships,
+      invites,
+      passwordResets,
+      sessions,
+      providers: registry,
+      passwordPolicy: createPasswordPolicy({ minLength: 8, maxLength: 256, hibpEnabled: false }),
+      jwtConfig,
+      accessTtlSec: 900,
+      refreshTtlSec: 3600,
+      bcryptCost: 4,
+      docs,
+      pdp,
+      roles,
+      roleBindings,
+      projectMemberships,
+      policyRevisions,
+      securityAudit,
+      now: () => nowMs,
+    };
+
+    const svcWithoutProjectExists = createUserAuthService(commonOpts);
+    const svcWithMutableProjects = createUserAuthService({
+      ...commonOpts,
+      projectExists: async (_tenantId, projectId) => existingProjects.has(projectId),
+    });
+
+    const orgMemberRole = (await roles.getRole(tenant, 'org-member'))!;
+    const devRole = (await roles.getRole(tenant, 'developer'))!;
+    const inv = await invites.createInvite({
+      email: 'vanished-pw@x.com',
+      tenantId: tenant,
+      authMode: 'password',
+      projectPolicies: [{ projectId: 'project-alpha', roleIds: ['developer'] }],
+      approvedPermissionsSnapshot: buildInvitePermissionSnapshot({
+        orgRoles: [{ roleId: 'org-member', permissions: orgMemberRole.permissions }],
+        projectRoles: [
+          {
+            projectId: 'project-alpha',
+            roleId: 'developer',
+            permissions: devRole.permissions,
+          },
+        ],
+      }),
+      createdBy: 'u-issuer-r4h2',
+      ttlMs: HOUR,
+    });
+
+    // Missing projectExists fails closed
+    await expect(
+      svcWithoutProjectExists.activate({
+        activationToken: inv.activationToken,
+        password: 'strong-password-123',
+        deviceCtx: {},
+      }),
+    ).rejects.toMatchObject({ code: 'KB_RUNTIME_RESOURCE_NOT_FOUND', httpStatus: 404 });
+    expect((await invites.findById(inv.inviteId))?.status).toBe('active');
+    expect(await users.findByEmailTenant('vanished-pw@x.com', tenant)).toBeNull();
+    expect(await roleBindings.listBindingsByTenant(tenant, { originRef: `invite:${inv.inviteId}` })).toHaveLength(0);
+
+    // Project removed without tombstone fails closed
+    existingProjects.delete('project-alpha');
+    await expect(
+      svcWithMutableProjects.activate({
+        activationToken: inv.activationToken,
+        password: 'strong-password-123',
+        deviceCtx: {},
+      }),
+    ).rejects.toMatchObject({ code: 'KB_RUNTIME_RESOURCE_NOT_FOUND', httpStatus: 404 });
+    expect((await invites.findById(inv.inviteId))?.status).toBe('active');
+    expect(await users.findByEmailTenant('vanished-pw@x.com', tenant)).toBeNull();
+    expect(await roleBindings.listBindingsByTenant(tenant, { originRef: `invite:${inv.inviteId}` })).toHaveLength(0);
   });
 });

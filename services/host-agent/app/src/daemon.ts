@@ -104,6 +104,8 @@ export async function startDaemon(): Promise<void> {
     agentVersion: AGENT_VERSION,
     capabilities: ['filesystem', 'git', 'execution'],
     hostType: config.hostType,
+    ...(config.projectId ? { projectId: config.projectId } : {}),
+    ...(config.projectIds ? { projectIds: config.projectIds } : {}),
     getAccessToken: () => tokenManager.accessToken,
     onConnected: (hostId, sessionId) => {
       connected = true;

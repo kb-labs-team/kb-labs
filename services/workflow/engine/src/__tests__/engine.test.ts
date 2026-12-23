@@ -868,6 +868,35 @@ describe('WorkflowEngine', () => {
       expect(replayed!.finishedAt).toBeUndefined();
     });
 
+    it('REPLAY-R2-H5: merges metadataOverrides before saveRun and scheduleRun', async () => {
+      const original = await createFinishedRun();
+      const saveSpy = vi.spyOn((engine as any).stateStore, 'saveRun');
+      const scheduleSpy = vi.spyOn((engine as any).scheduler, 'scheduleRun');
+
+      const overriddenPrincipal = {
+        tenantId: 'tenant-1',
+        projectId: 'proj-a',
+        principalKind: 'human',
+        principalId: 'usr-narrow',
+        credentialId: 'fam-narrow',
+        initiatorUserId: 'usr-narrow',
+        submittedExecutionCeiling: ['workflows:read'],
+      };
+
+      const replayed = await engine.replayRun(original.id, {
+        metadataOverrides: { initiatingPrincipal: overriddenPrincipal },
+      });
+
+      expect(replayed).not.toBeNull();
+      expect(replayed!.metadata?.['initiatingPrincipal']).toEqual(overriddenPrincipal);
+      const savedRun = saveSpy.mock.calls.at(-1)?.[0] as WorkflowRun;
+      const scheduledRun = scheduleSpy.mock.calls.at(-1)?.[0] as WorkflowRun;
+      expect(savedRun.metadata?.['initiatingPrincipal']).toEqual(overriddenPrincipal);
+      expect(scheduledRun.metadata?.['initiatingPrincipal']).toEqual(overriddenPrincipal);
+      saveSpy.mockRestore();
+      scheduleSpy.mockRestore();
+    });
+
     it('REPLAY-03: fromStepId resets target step and later steps to queued', async () => {
       const original = await createFinishedRun();
       const stepBId = original.jobs[0]!.steps[1]!.id;

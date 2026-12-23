@@ -3,6 +3,7 @@
 exports[`SDK Exports Snapshot > Test Context Structure > should create context with all required properties 1`] = `
 [
   "api",
+  "caller",
   "config",
   "cwd",
   "host",
@@ -11,6 +12,7 @@ exports[`SDK Exports Snapshot > Test Context Structure > should create context w
   "platform",
   "pluginId",
   "pluginVersion",
+  "projectId",
   "requestId",
   "runtime",
   "signal",

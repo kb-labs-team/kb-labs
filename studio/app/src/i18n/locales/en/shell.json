@@ -154,6 +154,8 @@
         "nav-platform-configuration": { "title": "Platform configuration" },
         "nav-api-routes": { "title": "API routes" },
         "nav-users": { "title": "Users" },
+        "nav-roles": { "title": "Roles & permissions" },
+        "nav-project-access": { "title": "Project access", "description": "Manage project visibility, members, and exclusions" },
         "nav-invites": { "title": "Invites" },
         "nav-state-broker": { "title": "State Broker" },
         "nav-system-events": { "title": "System Events" },
@@ -240,7 +242,8 @@
       "appearance": "Appearance",
       "navigation": "Navigation",
       "privacy": "Data & Privacy",
-      "experimental": "Experimental"
+      "experimental": "Experimental",
+      "projectAccess": "Project access"
     },
     "workflowTabs": {
       "runs": "Runs",

@@ -41,4 +41,22 @@ describe('ExecutionHandler — descriptor defaults', () => {
     // Should fail at plugin resolution or later, NOT at 'descriptor.permissions is required'
     await expect(result).rejects.not.toThrow(/descriptor\.permissions is required/i);
   });
+
+  it('rejects execute when PluginContextDescriptor is missing (H9)', async () => {
+    const handler = makeHandler();
+    const result = handler.handle({
+      type: 'call',
+      requestId: 'req-missing-desc',
+      adapter: 'execution',
+      method: 'execute',
+      args: [{
+        executionId: 'exec-missing-desc',
+        pluginId: '@test/nonexistent',
+        handlerRef: 'dist/handler.js',
+        input: {},
+        descriptor: undefined,
+      }],
+    });
+    await expect(result).rejects.toThrow(/Missing PluginContextDescriptor/i);
+  });
 });

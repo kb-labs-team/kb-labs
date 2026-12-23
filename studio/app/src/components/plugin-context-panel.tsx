@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { matchPath, useLocation, useNavigate } from 'react-router-dom';
-import { resolveLocalizedText, useLocale } from '@kb-labs/studio-hooks';
+import { PageContextProvider, resolveLocalizedText, useLocale, type PageContext } from '@kb-labs/studio-hooks';
 import { UIButton } from '@kb-labs/studio-ui-kit';
 import styles from './ui/kb-sidebar.module.css';
 import {
@@ -12,19 +12,44 @@ import type {
   StudioAttentionModule,
   StudioPluginEntryV2,
 } from '@kb-labs/plugin-contracts';
+import { AuthContext } from '../auth/auth-provider';
+import { canMountPluginPanel } from '../utils/plugin-access';
 import type { PluginNavModel } from '../utils/plugin-navigation';
 import { buildPanelDestinationUrl } from '../utils/plugin-panel-navigation';
 import { subscribePluginAttention } from '../utils/plugin-attention';
 
-export function PluginContextPanel({ plugin, model, projectId, onAfterNavigate }: {
+export function PluginContextPanel({
+  plugin,
+  model,
+  projectId,
+  permissions,
+  onAfterNavigate,
+}: {
   plugin: StudioPluginEntryV2;
   model: PluginNavModel;
   projectId: string | null;
+  /** Optional explicit permissions override; defaults to live `AuthContext` permissions. */
+  permissions?: ReadonlySet<string>;
   onAfterNavigate?: () => void;
 }) {
   const { t } = useLocale();
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
+  const auth = React.useContext(AuthContext);
+  const effectivePermissionSet = React.useMemo<ReadonlySet<string>>(
+    () => permissions ?? auth?.permissions ?? new Set<string>(),
+    [permissions, auth?.permissions],
+  );
+  const isTransitioning = Boolean(auth?.isProjectPermissionsLoading);
+  const canMount = React.useMemo(
+    () =>
+      !isTransitioning &&
+      canMountPluginPanel(plugin, effectivePermissionSet, {
+        enforcePluginAccess: auth?.enforcePluginAccess,
+      }),
+    [isTransitioning, plugin, effectivePermissionSet, auth?.enforcePluginAccess],
+  );
+
   const [attempt, retry] = React.useReducer((n: number) => n + 1, 0);
 
   const destinations = model.routes.map((route) => ({
@@ -60,6 +85,20 @@ export function PluginContextPanel({ plugin, model, projectId, onAfterNavigate }
     </div>
   );
 
+  const pageContextValue = React.useMemo<PageContext>(
+    () => ({
+      pageId: `${plugin.pluginId}.panel`,
+      pluginId: plugin.pluginId,
+      config: {},
+      permissions: Array.from(effectivePermissionSet),
+    }),
+    [plugin.pluginId, effectivePermissionSet],
+  );
+
+  if (!canMount) {
+    return fallback;
+  }
+
   const errorFallback = (
     <>
       {fallback}
@@ -70,17 +109,19 @@ export function PluginContextPanel({ plugin, model, projectId, onAfterNavigate }
   );
 
   return (
-    <PluginPanelContainer
-      plugin={plugin}
-      projectId={projectId}
-      pathname={pathname}
-      search={search}
-      destinations={destinations}
-      navigate={go}
-      attempt={attempt}
-      fallback={fallback}
-      errorFallback={errorFallback}
-    />
+    <PageContextProvider value={pageContextValue}>
+      <PluginPanelContainer
+        plugin={plugin}
+        projectId={projectId}
+        pathname={pathname}
+        search={search}
+        destinations={destinations}
+        navigate={go}
+        attempt={attempt}
+        fallback={fallback}
+        errorFallback={errorFallback}
+      />
+    </PageContextProvider>
   );
 }
 

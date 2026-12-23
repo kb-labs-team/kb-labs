@@ -36,6 +36,8 @@ import type {
 const FAMILIES = 'session_families';
 const REFRESHES = 'refresh_tokens';
 
+export type SessionSurface = 'browser' | 'cli' | 'recovery';
+
 export interface SessionFamily {
   familyId: string;
   userId: string;
@@ -44,6 +46,12 @@ export interface SessionFamily {
   lastUsedAt: number;
   userAgent?: string;
   ipFirst?: string;
+  /** Immutable issuance surface (`H1`, `M4`). Never inferred from credential transport. */
+  surface?: SessionSurface;
+  /** Separate elevation expiry (ms since epoch); never overwrites `surface` (`M4`). */
+  ownerStepUpUntil?: number;
+  /** Optional hard absolute expiry ceiling (ms since epoch) enforced across refresh rotations (`R2-H3`). */
+  absoluteExpiresAt?: number;
 }
 
 interface FamilyDoc extends BaseDocument {
@@ -54,6 +62,9 @@ interface FamilyDoc extends BaseDocument {
   lastUsedAt: number;
   userAgent?: string;
   ipFirst?: string;
+  surface?: SessionSurface;
+  ownerStepUpUntil?: number;
+  absoluteExpiresAt?: number;
 }
 
 interface RefreshDoc extends BaseDocument {
@@ -91,6 +102,12 @@ export interface CreateSessionInput {
   userId: string;
   tenantId: string;
   deviceCtx: { userAgent?: string; ip?: string };
+  /** Immutable issuance surface persisted with the session family (`H1`, `M4`). */
+  surface?: SessionSurface;
+  /** Optional initial Owner step-up expiry (ms since epoch). */
+  ownerStepUpUntil?: number;
+  /** Optional hard absolute expiry ceiling (ms since epoch) enforced across refresh rotations (`R2-H3`). */
+  absoluteExpiresAt?: number;
 }
 
 export interface CreateSessionResult {
@@ -103,6 +120,18 @@ export interface RotateRefreshResult {
   newJti: string;
   familyId: string;
   newRefreshExpiresAt: number;
+}
+
+export function isSessionFamilyActive(
+  family: SessionFamily | null | undefined,
+  userId: string,
+  now = Date.now(),
+): boolean {
+  return Boolean(
+    family &&
+      family.userId === userId &&
+      (family.absoluteExpiresAt === undefined || family.absoluteExpiresAt > now),
+  );
 }
 
 const newId = (bytes = 16): string => randomBytes(bytes).toString('base64url');
@@ -122,7 +151,7 @@ export class SessionsStore {
     this.graceWindowMs = opts.graceWindowMs;
   }
 
-  private async ensureSchema(): Promise<void> {
+  async ensureSchema(): Promise<void> {
     if (!this.initialised) {
       this.initialised = (async () => {
         await this.docs.ensureCollection(FAMILIES, {
@@ -145,12 +174,33 @@ export class SessionsStore {
     await this.initialised;
   }
 
+  private toSessionFamily(d: FamilyDoc): SessionFamily {
+    return {
+      familyId: d.familyId,
+      userId: d.userId,
+      tenantId: d.tenantId,
+      createdAt: d.createdAt,
+      lastUsedAt: d.lastUsedAt,
+      userAgent: d.userAgent,
+      ipFirst: d.ipFirst,
+      ...(d.surface !== undefined ? { surface: d.surface } : {}),
+      ...(d.ownerStepUpUntil !== undefined ? { ownerStepUpUntil: d.ownerStepUpUntil } : {}),
+      ...(d.absoluteExpiresAt !== undefined ? { absoluteExpiresAt: d.absoluteExpiresAt } : {}),
+    };
+  }
+
   async createSession(input: CreateSessionInput): Promise<CreateSessionResult> {
     await this.ensureSchema();
     const familyId = newId();
     const refreshJti = newId();
     const now = this.now();
-    const refreshExpiresAt = now + this.refreshTtlMs;
+    if (input.absoluteExpiresAt !== undefined && input.absoluteExpiresAt <= now) {
+      throw new Error('sessions-store: absoluteExpiresAt must be in the future');
+    }
+    const refreshExpiresAt =
+      input.absoluteExpiresAt !== undefined
+        ? Math.min(now + this.refreshTtlMs, input.absoluteExpiresAt)
+        : now + this.refreshTtlMs;
 
     await this.docs.transaction(async (tx: IDocumentTransaction) => {
       await tx.insertOne<FamilyDoc>(FAMILIES, {
@@ -160,6 +210,13 @@ export class SessionsStore {
         lastUsedAt: now,
         userAgent: input.deviceCtx.userAgent,
         ipFirst: input.deviceCtx.ip,
+        ...(input.surface !== undefined ? { surface: input.surface } : {}),
+        ...(input.ownerStepUpUntil !== undefined
+          ? { ownerStepUpUntil: input.ownerStepUpUntil }
+          : {}),
+        ...(input.absoluteExpiresAt !== undefined
+          ? { absoluteExpiresAt: input.absoluteExpiresAt }
+          : {}),
       });
       await tx.insertOne<RefreshDoc>(REFRESHES, {
         jti: refreshJti,
@@ -210,6 +267,18 @@ export class SessionsStore {
       );
       if (!current) {return { tag: 'not-found' };}
 
+      const [family] = await tx.find<FamilyDoc>(
+        FAMILIES,
+        { familyId: { $eq: current.familyId } },
+        { limit: 1 },
+      );
+      if (!family) {
+        return { tag: 'not-found' };
+      }
+      if (family.absoluteExpiresAt !== undefined && family.absoluteExpiresAt <= now) {
+        return { tag: 'expired' };
+      }
+
       // Reuse / grace branch.
       if (current.consumedAt !== undefined) {
         const elapsed = now - current.consumedAt;
@@ -246,6 +315,11 @@ export class SessionsStore {
         return { tag: 'expired' };
       }
 
+      const cappedExpiresAt =
+        family.absoluteExpiresAt !== undefined
+          ? Math.min(newExpiresAt, family.absoluteExpiresAt)
+          : newExpiresAt;
+
       // Happy path — consume old, insert new, bump family lastUsedAt.
       await tx.updateMany<RefreshDoc>(
         REFRESHES,
@@ -256,7 +330,7 @@ export class SessionsStore {
         jti: newJti,
         familyId: current.familyId,
         userId: current.userId,
-        expiresAt: newExpiresAt,
+        expiresAt: cappedExpiresAt,
       });
       await tx.updateMany<FamilyDoc>(
         FAMILIES,
@@ -266,7 +340,7 @@ export class SessionsStore {
 
       return {
         tag: 'ok',
-        result: { newJti, familyId: current.familyId, newRefreshExpiresAt: newExpiresAt },
+        result: { newJti, familyId: current.familyId, newRefreshExpiresAt: cappedExpiresAt },
       };
     });
 
@@ -292,19 +366,53 @@ export class SessionsStore {
     });
   }
 
+  async getFamily(familyId: string, tx?: IDocumentTransaction): Promise<SessionFamily | null> {
+    if (!tx) {
+      await this.ensureSchema();
+    }
+    const store = tx ?? this.docs;
+    const [family] = await store.find<FamilyDoc>(
+      FAMILIES,
+      { familyId: { $eq: familyId } },
+      { limit: 1 },
+    );
+    return family ? this.toSessionFamily(family) : null;
+  }
+
+  /**
+   * Persist Owner step-up expiry without mutating the family's immutable `surface` (`M4`).
+   */
+  async markOwnerStepUp(familyId: string, untilMs: number): Promise<boolean> {
+    await this.ensureSchema();
+    const updated = await this.docs.updateOne<FamilyDoc>(
+      FAMILIES,
+      { familyId: { $eq: familyId } },
+      { $set: { ownerStepUpUntil: untilMs } },
+    );
+    return updated !== null;
+  }
+
   async hasActiveFamily(familyId: string, userId: string): Promise<boolean> {
     await this.ensureSchema();
     const [family] = await this.docs.find<FamilyDoc>(FAMILIES, {
       $and: [{ familyId: { $eq: familyId } }, { userId: { $eq: userId } }],
     }, { limit: 1 });
-    return family !== undefined;
+    return isSessionFamilyActive(
+      family ? this.toSessionFamily(family) : null,
+      userId,
+      this.now(),
+    );
+  }
+
+  async revokeAllUserSessionsInTx(userId: string, tx: IDocumentTransaction): Promise<void> {
+    await tx.deleteMany<RefreshDoc>(REFRESHES, { userId: { $eq: userId } });
+    await tx.deleteMany<FamilyDoc>(FAMILIES, { userId: { $eq: userId } });
   }
 
   async revokeAllUserSessions(userId: string): Promise<void> {
     await this.ensureSchema();
     await this.docs.transaction(async (tx) => {
-      await tx.deleteMany<RefreshDoc>(REFRESHES, { userId: { $eq: userId } });
-      await tx.deleteMany<FamilyDoc>(FAMILIES, { userId: { $eq: userId } });
+      await this.revokeAllUserSessionsInTx(userId, tx);
     });
   }
 
@@ -332,14 +440,6 @@ export class SessionsStore {
       { userId: { $eq: userId } },
       { sort: { lastUsedAt: -1 } },
     );
-    return docs.map(d => ({
-      familyId: d.familyId,
-      userId: d.userId,
-      tenantId: d.tenantId,
-      createdAt: d.createdAt,
-      lastUsedAt: d.lastUsedAt,
-      userAgent: d.userAgent,
-      ipFirst: d.ipFirst,
-    }));
+    return docs.map((d) => this.toSessionFamily(d));
   }
 }

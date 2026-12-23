@@ -36,6 +36,34 @@ function authenticatedUrl(input: string, gatewayUrl: string): URL {
   return target;
 }
 
+function shouldRefreshRejectedRequest(
+  response: Response,
+  auth: Awaited<ReturnType<AuthSessionOwner['load']>>,
+  hasExplicitAuth: boolean,
+): auth is NonNullable<Awaited<ReturnType<AuthSessionOwner['load']>>> {
+  return response.status === 401 && auth !== null && auth.refreshable !== false && !hasExplicitAuth;
+}
+
+async function loadImplicitRequestAuth(
+  owner: AuthSessionOwner,
+  credentialKind: GatewayCredentialKind,
+  effectiveTarget: GatewayRequestTarget | undefined,
+  requestGatewayUrl: string,
+  hasExplicitAuth: boolean,
+): Promise<Awaited<ReturnType<AuthSessionOwner['load']>>> {
+  if (hasExplicitAuth) {
+    return null;
+  }
+  try {
+    return await owner.load(credentialKind, effectiveTarget);
+  } catch (error) {
+    if (error instanceof ErrorEnvelopeError && error.envelope.code === 'KB_AUTH_REQUIRED') { throw error; }
+    throw new GatewayApiError(error instanceof SavedAuthFileError
+      ? savedAuthFileErrorEnvelope(error)
+      : requiredAuthEnvelope(requestGatewayUrl));
+  }
+}
+
 /** Shared REST path for platform APIs: attach credentials, refresh once, and map auth status codes. */
 export async function gatewayApiFetch(
   input: string | URL,
@@ -51,18 +79,7 @@ export async function gatewayApiFetch(
   const callerHeaders = new Headers(init.headers);
   const hasExplicitAuth = callerHeaders.has('Authorization');
   const owner = new AuthSessionOwner();
-
-  let auth: Awaited<ReturnType<AuthSessionOwner['load']>> = null;
-  if (!hasExplicitAuth) {
-    try {
-      auth = await owner.load(credentialKind, effectiveTarget);
-    } catch (error) {
-      if (error instanceof ErrorEnvelopeError && error.envelope.code === 'KB_AUTH_REQUIRED') { throw error; }
-      throw new GatewayApiError(error instanceof SavedAuthFileError
-        ? savedAuthFileErrorEnvelope(error)
-        : requiredAuthEnvelope(requestGatewayUrl));
-    }
-  }
+  let auth = await loadImplicitRequestAuth(owner, credentialKind, effectiveTarget, requestGatewayUrl, hasExplicitAuth);
 
   const send = (current: typeof auth): Promise<Response> => {
     // Only retarget when the caller explicitly passed `target`; never rewrite
@@ -87,7 +104,7 @@ export async function gatewayApiFetch(
   };
 
   let response = await send(auth);
-  if (response.status === 401 && auth && !hasExplicitAuth) {
+  if (shouldRefreshRejectedRequest(response, auth, hasExplicitAuth)) {
     try {
       auth = await auth.refresh();
       response = await send(auth);

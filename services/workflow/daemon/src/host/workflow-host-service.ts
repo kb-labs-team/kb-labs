@@ -1,4 +1,6 @@
+import { permissionSetAllows, type InitiatingPrincipalRef } from '@kb-labs/core-contracts';
 import type { ILogger } from '@kb-labs/core-platform';
+import { GatewayAuthError } from '@kb-labs/gateway-auth';
 import type { WorkflowEngine, WorkflowService, WorkflowRuntime } from '@kb-labs/workflow-engine';
 import { requireWorkflowId } from '@kb-labs/workflow-contracts';
 import type {
@@ -29,6 +31,43 @@ import { CronMutationRefusedError } from '../cron-discovery.js';
 const TENANT_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 const CRON_SCHEDULER_NOT_AVAILABLE = 'Cron scheduler not available';
 
+/**
+ * Preserve the original immutable `InitiatingPrincipalRef` on replay (`H10`, `ADR-0063` §4.3, `S-403.7`).
+ * Never replaces the source run's initiating identity with the replaying caller; instead,
+ * intersects `submittedExecutionCeiling` so replay cannot gain authority beyond either party.
+ */
+function preserveAndIntersectInitiatingPrincipal(
+  source: InitiatingPrincipalRef | undefined,
+  replayer: InitiatingPrincipalRef | undefined,
+): InitiatingPrincipalRef | undefined {
+  if (!source) {
+    if (replayer) {
+      throw new GatewayAuthError(
+        'KB_AUTH_FORBIDDEN',
+        'Cannot replay workflow run without original initiatingPrincipal provenance.',
+      );
+    }
+    return undefined;
+  }
+  if (!replayer) {
+    return source;
+  }
+  const sourceCeiling = source.submittedExecutionCeiling ?? [];
+  const replayerCeiling = replayer.submittedExecutionCeiling ?? [];
+  let effectiveCeiling: string[];
+  if (replayerCeiling.includes('*')) {
+    effectiveCeiling = [...sourceCeiling];
+  } else if (sourceCeiling.includes('*')) {
+    effectiveCeiling = [...replayerCeiling];
+  } else {
+    effectiveCeiling = sourceCeiling.filter((perm) => permissionSetAllows(replayerCeiling, perm));
+  }
+  return {
+    ...source,
+    submittedExecutionCeiling: [...new Set(effectiveCeiling)],
+  };
+}
+
 type JobStatus = JobStatusInfo['status'];
 
 export interface WorkflowHostServiceOptions {
@@ -57,6 +96,7 @@ export class WorkflowHostService {
   async submitJob(
     tenantId: string,
     request: JobSubmissionRequest,
+    initiatingPrincipal?: InitiatingPrincipalRef,
   ): Promise<JobSubmissionResponse> {
     this.assertTenantId(tenantId);
     if (!request.type) {
@@ -75,6 +115,7 @@ export class WorkflowHostService {
       priority: mapPriority(request.priority ?? 5),
       tenantId,
       activityTenantId: tenantId,
+      ...(initiatingPrincipal ? { metadata: { initiatingPrincipal } } : {}),
     });
 
     this.options.logger.info('Job submitted', {
@@ -281,6 +322,7 @@ export class WorkflowHostService {
     id: string,
     request: WorkflowRunRequest,
     activityTenantId?: string,
+    initiatingPrincipal?: InitiatingPrincipalRef,
   ): Promise<{ runId: string; status: string }> {
     const workflowService = this.requireWorkflowService();
     const workflow = await workflowService.get(id);
@@ -348,6 +390,7 @@ export class WorkflowHostService {
       metadata: {
         workflowId: id,
         workflowAncestors: [id],
+        ...(initiatingPrincipal ? { initiatingPrincipal } : {}),
       },
     });
 
@@ -361,6 +404,7 @@ export class WorkflowHostService {
     runId: string,
     request: WorkflowRerunRequest,
     tenantId?: string,
+    initiatingPrincipal?: InitiatingPrincipalRef,
   ): Promise<{ runId: string; status: string }> {
     const resolved = await this.resolveRunId(runId, tenantId);
     const sourceRun = resolved ? await this.getRun(resolved, tenantId) : null;
@@ -371,7 +415,7 @@ export class WorkflowHostService {
     const workflowId = requireWorkflowId(sourceRun);
 
     if (request.failedOnly) {
-      return this.rerunFailedOnly(sourceRun.id, sourceRun);
+      return this.rerunFailedOnly(sourceRun.id, sourceRun, initiatingPrincipal);
     }
 
     const workflowService = this.requireWorkflowService();
@@ -386,6 +430,13 @@ export class WorkflowHostService {
     } as unknown as import('@kb-labs/workflow-contracts').WorkflowSpec;
 
     const resolvedInputs = (sourceRun.inputs ?? {}) as Record<string, unknown>;
+    const sourceInitiating = (
+      sourceRun.metadata as { initiatingPrincipal?: InitiatingPrincipalRef } | undefined
+    )?.initiatingPrincipal;
+    const preservedInitiating = preserveAndIntersectInitiatingPrincipal(
+      sourceInitiating,
+      initiatingPrincipal,
+    );
 
     const run = await this.options.engine.runFromSpec(spec, {
       ...(sourceRun.activityTenantId ? { activityTenantId: sourceRun.activityTenantId } : {}),
@@ -398,6 +449,7 @@ export class WorkflowHostService {
       metadata: {
         workflowId,
         workflowAncestors: [workflowId],
+        ...(preservedInitiating ? { initiatingPrincipal: preservedInitiating } : {}),
       },
     });
 
@@ -417,6 +469,7 @@ export class WorkflowHostService {
   private async rerunFailedOnly(
     resolvedRunId: string,
     sourceRun: WorkflowRun,
+    initiatingPrincipal?: InitiatingPrincipalRef,
   ): Promise<{ runId: string; status: string }> {
     const failedJobNames = new Set(
       (sourceRun.jobs ?? [])
@@ -453,7 +506,20 @@ export class WorkflowHostService {
       throw new Error(`Cannot determine resume point: no failed step found in run ${sourceRun.id}`);
     }
 
-    const run = await this.options.engine.replayRun(resolvedRunId, { fromStepId });
+    const sourceInitiating = (
+      sourceRun.metadata as { initiatingPrincipal?: InitiatingPrincipalRef } | undefined
+    )?.initiatingPrincipal;
+    const preservedInitiating = preserveAndIntersectInitiatingPrincipal(
+      sourceInitiating,
+      initiatingPrincipal,
+    );
+
+    const run = await this.options.engine.replayRun(resolvedRunId, {
+      fromStepId,
+      ...(preservedInitiating
+        ? { metadataOverrides: { initiatingPrincipal: preservedInitiating } }
+        : {}),
+    });
     if (!run) {
       throw new Error(
         `No replay snapshot for run ${resolvedRunId} — cannot rerun failed steps only. `
@@ -472,6 +538,7 @@ export class WorkflowHostService {
     runId: string,
     request: WorkflowRestartRequest,
     tenantId?: string,
+    initiatingPrincipal?: InitiatingPrincipalRef,
   ): Promise<WorkflowRestartResponse> {
     const resolved = await this.resolveRunId(runId, tenantId);
     if (!resolved) {
@@ -491,9 +558,20 @@ export class WorkflowHostService {
       );
     }
 
+    const sourceInitiating = (
+      currentRun.metadata as { initiatingPrincipal?: InitiatingPrincipalRef } | undefined
+    )?.initiatingPrincipal;
+    const preservedInitiating = preserveAndIntersectInitiatingPrincipal(
+      sourceInitiating,
+      initiatingPrincipal,
+    );
+
     const run = await this.options.engine.replayRun(resolved, {
       fromStepId: request.fromStepId,
       env: request.env,
+      ...(preservedInitiating
+        ? { metadataOverrides: { initiatingPrincipal: preservedInitiating } }
+        : {}),
     });
 
     if (!run) {

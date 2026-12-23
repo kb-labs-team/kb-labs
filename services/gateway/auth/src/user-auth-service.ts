@@ -20,14 +20,25 @@
 
 import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
+import type { IDocumentDatabase, IDocumentTransaction } from '@kb-labs/core-platform/adapters';
+import { validateInviteAuthorizationInTx } from './account-resolver.js';
 import type { UsersStore, User } from './users-store.js';
 import { canonicalizeEmail } from './users-store.js';
 import type { CredentialsStore } from './credentials-store.js';
 import type { MembershipsStore } from './memberships-store.js';
 import type { InvitesStore } from './invites-store.js';
 import type { PasswordResetStore } from './password-reset-store.js';
+import type { UnifiedPolicyDecisionPoint } from './policy-pdp.js';
+import type { PolicyRevisionsStore } from './policy-revisions-store.js';
+import type { ProjectMembershipsStore } from './project-memberships-store.js';
+import type { RoleBindingsStore } from './role-bindings-store.js';
+import type { RolesStore } from './roles-store.js';
+import type { SecurityAuditStore } from './security-audit-store.js';
+import { runInDocumentTransaction } from './tx-runner.js';
 import type {
-  SessionsStore} from './sessions-store.js';
+  SessionSurface,
+  SessionsStore,
+} from './sessions-store.js';
 import {
   RefreshExpiredError,
   RefreshNotFoundError,
@@ -75,6 +86,19 @@ export interface UserAuthServiceOptions {
   accessTtlSec: number;
   refreshTtlSec: number;
   bcryptCost: number;
+  /** Optional RBAC/transaction dependencies for atomic ADR-0063 invite activation (`R2-C2`, `R2-M2`). */
+  docs?: IDocumentDatabase;
+  pdp?: UnifiedPolicyDecisionPoint;
+  roles?: RolesStore;
+  roleBindings?: RoleBindingsStore;
+  projectMemberships?: ProjectMembershipsStore;
+  policyRevisions?: PolicyRevisionsStore;
+  securityAudit?: SecurityAuditStore;
+  projectExists?: (
+    tenantId: string,
+    projectId: string,
+    tx?: IDocumentTransaction,
+  ) => Promise<boolean>;
   /** Override for tests. Defaults to Date.now. */
   now?: () => number;
 }
@@ -101,6 +125,8 @@ export interface SessionResult {
 export interface LoginInput {
   providerId: string;
   input: unknown;
+  /** Explicit session surface persisted on the new family (`R2-M3`). Defaults to `'browser'`. */
+  surface?: SessionSurface;
 }
 
 export interface DeviceCtx {
@@ -119,6 +145,8 @@ export interface ActivateInput {
   activationToken: string;
   password: string;
   deviceCtx: DeviceCtx;
+  /** Explicit session surface persisted on the new family (`R2-M3`). Defaults to `'browser'`. */
+  surface?: SessionSurface;
 }
 
 export interface CompletePasswordResetInput { token: string; newPassword: string; }
@@ -169,12 +197,13 @@ export const createUserAuthService = (opts: UserAuthServiceOptions) => {
     tenantId: string,
     deviceCtx: DeviceCtx,
   ): Promise<SessionResult> => {
-    const provider = opts.providers.get(input.providerId);
+    const providerId = input.providerId || 'email-password';
+    const provider = opts.providers.get(providerId);
     if (!provider) {
       throw new AuthError('unknown_provider');
     }
 
-    const result = await provider.authenticate(input.input);
+    const result = await provider.authenticate(input.input, { tenantId });
     if (!result.ok) {
       throw new AuthError('invalid_credentials');
     }
@@ -182,8 +211,12 @@ export const createUserAuthService = (opts: UserAuthServiceOptions) => {
     // Provider says ok — pin to a User in OUR tenant. Provider has
     // already checked status=active for the local provider; remote
     // IdPs in the future will not, so we re-check here.
-    const user = await opts.users.findByEmailTenant(canonicalizeEmail(result.email), tenantId);
-    if (!user || user.status !== 'active') {
+    const user = result.email
+      ? await opts.users.findByEmailTenant(canonicalizeEmail(result.email), tenantId)
+      : result.externalId
+        ? await opts.users.getById(result.externalId)
+        : null;
+    if (!user || user.tenantId !== tenantId || user.status !== 'active') {
       throw new AuthError('invalid_credentials');
     }
 
@@ -191,6 +224,7 @@ export const createUserAuthService = (opts: UserAuthServiceOptions) => {
       userId: user.userId,
       tenantId,
       deviceCtx,
+      surface: input.surface ?? 'browser',
     });
 
     const tokens = await issueSessionTokens(user.userId, tenantId, sess.familyId, sess.refreshJti);
@@ -271,62 +305,251 @@ export const createUserAuthService = (opts: UserAuthServiceOptions) => {
   };
 
   // ── activate ──────────────────────────────────────────────────────
-  const activate = async (input: ActivateInput): Promise<SessionResult> => {
-    const tokenResult = await opts.invites.findByToken(input.activationToken);
-    if (tokenResult.kind === 'not_found') {throw new AuthError('unknown_invite');}
-    if (tokenResult.kind === 'invalid') {throw new AuthError('KB_AUTH_INVALID_INVITE');}
-    const invite = tokenResult.invite;
+  const isPasswordInviteAuthModeAllowed = (authMode: unknown): boolean =>
+    authMode === undefined || authMode === 'any' || authMode === 'password';
 
+  const activate = async (input: ActivateInput): Promise<SessionResult> => {
+    const precheck = await opts.invites.findByToken(input.activationToken);
+    if (precheck.kind === 'not_found') {throw new AuthError('unknown_invite');}
+    if (precheck.kind === 'invalid') {throw new AuthError('KB_AUTH_INVALID_INVITE');}
+    if (!isPasswordInviteAuthModeAllowed(precheck.invite.authMode)) {
+      throw new AuthError('KB_AUTH_INVALID_INVITE');
+    }
+
+    // Validate password policy BEFORE opening any transaction or consuming the invite
+    // so weak passwords never burn a valid activation token.
     const policyResult = await opts.passwordPolicy.validate(input.password);
     const polErr = mapPolicyResultToError(policyResult);
     if (polErr) {throw polErr;}
 
-    // Consume the invite ATOMICALLY before creating any account records.
-    // findByToken → create is a TOCTOU window: two parallel activations of
-    // the same valid token both pass findByToken, and without an atomic gate
-    // both would call users.create() — one succeeds, the other throws on the
-    // unique (tenantId, email) index, leaving an orphaned credential/session.
-    // consume() flips status active→used in a single compare-and-set; only the
-    // winner gets `true`, the loser gets `false` and bails out cleanly. Done
-    // AFTER the password-policy check so a weak password never burns the invite.
-    const consumed = await opts.invites.consume(invite.inviteId);
-    if (!consumed) {
-      // Lost the race (or invite was used/revoked between findByToken and now).
-      throw new AuthError('KB_AUTH_INVALID_INVITE');
-    }
-
-    // Create the user, credential, and membership. The invite is already
-    // consumed, so this path runs exactly once per token.
-    const userId = randomUUID();
-    await opts.users.create({
-      userId,
-      tenantId: invite.tenantId,
-      email: invite.email,
-      status: 'active',
-    });
     const hash = await bcrypt.hash(input.password, opts.bcryptCost);
-    await opts.credentials.setCredential({
-      userId,
-      providerId: 'email-password',
-      hash,
-    });
-    await opts.memberships.addMembership({
-      userId,
-      tenantId: invite.tenantId,
-      groupId: invite.groupId,
-    });
-    // Note: the invite was already consumed atomically above, before account
-    // creation — do not consume again here.
+    const hasCanonicalRbac = Boolean(
+      opts.pdp && opts.roles && opts.roleBindings && opts.projectMemberships,
+    );
+
+    const recordDenials = async (
+      tenantId: string,
+      denials: ReadonlyArray<{
+        action: string;
+        code: string;
+        targetId?: string;
+        details?: Record<string, unknown>;
+      }>,
+    ): Promise<void> => {
+      if (!opts.securityAudit || denials.length === 0) {
+        return;
+      }
+      for (const denial of denials) {
+        await opts.securityAudit.append({
+          tenantId,
+          action: denial.action,
+          outcome: 'deny',
+          code: denial.code,
+          ...(denial.targetId !== undefined ? { targetId: denial.targetId } : {}),
+          ...(denial.details !== undefined ? { details: denial.details } : {}),
+        });
+      }
+    };
+
+    const userId = randomUUID();
+    let activatedEmail = precheck.invite.email;
+    let activatedTenantId = precheck.invite.tenantId;
+    let bumpedRevision: number | undefined;
+
+    if (opts.docs) {
+      const denials: Array<{
+        action: string;
+        code: string;
+        targetId?: string;
+        details?: Record<string, unknown>;
+      }> = [];
+      const ensureSchemas: Array<() => Promise<void>> = [
+        () => opts.invites.ensureSchema(),
+        () => opts.users.ensureSchema(),
+        () => opts.credentials.ensureSchema(),
+      ];
+      if (hasCanonicalRbac) {
+        ensureSchemas.push(
+          () => opts.roles!.ensureSchema(),
+          () => opts.roleBindings!.ensureSchema(),
+          () => opts.projectMemberships!.ensureSchema(),
+        );
+        if (opts.policyRevisions) {
+          ensureSchemas.push(() => opts.policyRevisions!.ensureSchema());
+        }
+      } else {
+        ensureSchemas.push(() => opts.memberships.ensureSchema());
+      }
+      if (opts.securityAudit) {
+        ensureSchemas.push(() => opts.securityAudit!.ensureSchema());
+      }
+
+      try {
+        await runInDocumentTransaction(opts.docs, ensureSchemas, async (tx) => {
+          const tokenResult = await opts.invites.findByToken(input.activationToken, tx);
+          if (tokenResult.kind === 'not_found') {throw new AuthError('unknown_invite');}
+          if (tokenResult.kind === 'invalid') {throw new AuthError('KB_AUTH_INVALID_INVITE');}
+          const invite = tokenResult.invite;
+          if (!isPasswordInviteAuthModeAllowed(invite.authMode)) {
+            throw new AuthError('KB_AUTH_INVALID_INVITE');
+          }
+
+          let normalizedOrgRoleIds: string[] = [];
+          let normalizedProjectPolicies: Array<{ projectId: string; roleIds: string[] }> = [];
+
+          if (hasCanonicalRbac) {
+            const validated = await validateInviteAuthorizationInTx(
+              {
+                invite,
+                tenantId: invite.tenantId,
+                users: opts.users,
+                roles: opts.roles!,
+                roleBindings: opts.roleBindings!,
+                projectMemberships: opts.projectMemberships!,
+                pdp: opts.pdp!,
+                ...(opts.projectExists !== undefined
+                  ? { projectExists: opts.projectExists }
+                  : {}),
+                onDenial: (d) => denials.push(d),
+              },
+              tx,
+            );
+            normalizedOrgRoleIds = validated.orgRoleIds;
+            normalizedProjectPolicies = validated.projectPolicies;
+          }
+
+          // Consume the invite atomically ONLY AFTER all authorization, authMode,
+          // and snapshot checks succeed (`R2-C2`, `R2-M2`).
+          const consumed = await opts.invites.consume(invite.inviteId, { tx, now: now() });
+          if (!consumed) {
+            throw new AuthError('KB_AUTH_INVALID_INVITE');
+          }
+
+          await opts.users.create(
+            {
+              userId,
+              tenantId: invite.tenantId,
+              ...(invite.email !== '' ? { email: invite.email } : {}),
+              ...(invite.username !== undefined ? { username: invite.username } : {}),
+              status: 'active',
+            },
+            { tx },
+          );
+          await opts.credentials.setCredential(
+            {
+              userId,
+              providerId: 'email-password',
+              hash,
+            },
+            { tx },
+          );
+
+          if (hasCanonicalRbac) {
+            for (const orgRoleId of normalizedOrgRoleIds) {
+              await opts.roleBindings!.addBinding(
+                {
+                  tenantId: invite.tenantId,
+                  scopeType: 'organization',
+                  userId,
+                  roleId: orgRoleId,
+                  originType: 'manual',
+                  originRef: `invite:${invite.inviteId}`,
+                  grantedBy: invite.createdBy,
+                },
+                { tx, bumpRevision: false },
+              );
+            }
+            for (const policy of normalizedProjectPolicies) {
+              await opts.projectMemberships!.setMembership(
+                {
+                  tenantId: invite.tenantId,
+                  projectId: policy.projectId,
+                  userId,
+                  mode: 'explicit',
+                  blockIdpSync: policy.roleIds.length === 0,
+                  updatedBy: invite.createdBy,
+                },
+                { tx, bumpRevision: false },
+              );
+              for (const projRoleId of policy.roleIds) {
+                await opts.roleBindings!.addBinding(
+                  {
+                    tenantId: invite.tenantId,
+                    scopeType: 'project',
+                    projectId: policy.projectId,
+                    userId,
+                    roleId: projRoleId,
+                    originType: 'manual',
+                    originRef: `invite:${invite.inviteId}`,
+                    grantedBy: invite.createdBy,
+                  },
+                  { tx, bumpRevision: false },
+                );
+              }
+            }
+            if (opts.policyRevisions) {
+              bumpedRevision = await opts.policyRevisions.bumpRevision(invite.tenantId, {
+                tx,
+                deferPublish: true,
+              });
+            }
+          } else {
+            await opts.memberships.addMembership(
+              {
+                userId,
+                tenantId: invite.tenantId,
+                groupId: invite.groupId,
+              },
+              { tx },
+            );
+          }
+
+          activatedEmail = invite.email;
+          activatedTenantId = invite.tenantId;
+        });
+      } catch (err) {
+        await recordDenials(precheck.invite.tenantId, denials);
+        throw err;
+      }
+
+      if (bumpedRevision !== undefined && opts.policyRevisions) {
+        await opts.policyRevisions.publishRevisionUpdate(activatedTenantId, bumpedRevision);
+      }
+    } else {
+      // Legacy non-transactional compatibility path (when `docs` is not supplied).
+      const consumed = await opts.invites.consume(precheck.invite.inviteId, { now: now() });
+      if (!consumed) {
+        throw new AuthError('KB_AUTH_INVALID_INVITE');
+      }
+      await opts.users.create({
+        userId,
+        tenantId: precheck.invite.tenantId,
+        ...(precheck.invite.email !== '' ? { email: precheck.invite.email } : {}),
+        ...(precheck.invite.username !== undefined ? { username: precheck.invite.username } : {}),
+        status: 'active',
+      });
+      await opts.credentials.setCredential({
+        userId,
+        providerId: 'email-password',
+        hash,
+      });
+      await opts.memberships.addMembership({
+        userId,
+        tenantId: precheck.invite.tenantId,
+        groupId: precheck.invite.groupId,
+      });
+    }
 
     const sess = await opts.sessions.createSession({
       userId,
-      tenantId: invite.tenantId,
+      tenantId: activatedTenantId,
       deviceCtx: input.deviceCtx,
+      surface: input.surface ?? 'browser',
     });
 
-    const tokens = await issueSessionTokens(userId, invite.tenantId, sess.familyId, sess.refreshJti);
+    const tokens = await issueSessionTokens(userId, activatedTenantId, sess.familyId, sess.refreshJti);
     return {
-      user: { userId, email: invite.email, tenantId: invite.tenantId },
+      user: { userId, email: activatedEmail, tenantId: activatedTenantId },
       ...tokens,
       familyId: sess.familyId,
     };

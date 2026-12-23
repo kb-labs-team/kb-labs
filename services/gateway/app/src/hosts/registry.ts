@@ -40,6 +40,21 @@ function sha256Hex(value: string): string {
  */
 const DEFAULT_RECONNECT_GRACE_MS = 10_000;
 
+function normalizeProjectIds(projectId?: string, projectIds?: readonly string[]): string[] {
+  const out = new Set<string>();
+  if (typeof projectId === 'string' && projectId.trim() !== '') {
+    out.add(projectId.trim());
+  }
+  if (Array.isArray(projectIds)) {
+    for (const entry of projectIds) {
+      if (typeof entry === 'string' && entry.trim() !== '') {
+        out.add(entry.trim());
+      }
+    }
+  }
+  return [...out];
+}
+
 export class HostRegistry {
   private readonly graceTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly enrollmentLocks = new Set<string>();
@@ -101,6 +116,11 @@ export class HostRegistry {
     const hostId = `host_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
     const machineToken = `${HOST_TOKEN_PREFIX}${randomBytes(24).toString('base64url')}`;
     const now = Date.now();
+    const trimmedProjectId =
+      typeof reg.projectId === 'string' && reg.projectId.trim() !== ''
+        ? reg.projectId.trim()
+        : undefined;
+    const normalizedProjectIds = normalizeProjectIds(reg.projectId, reg.projectIds);
 
     const descriptor: HostDescriptor = {
       hostId,
@@ -111,6 +131,8 @@ export class HostRegistry {
       lastSeen: now,
       connections: [],
       hostType: reg.hostType,
+      ...(trimmedProjectId ? { projectId: trimmedProjectId } : {}),
+      ...(normalizedProjectIds.length > 0 ? { projectIds: normalizedProjectIds } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -323,11 +345,20 @@ export class HostRegistry {
     namespaceId: string,
     name: string,
     capabilities: HostDescriptor['capabilities'] = [],
+    projectIds?: string[],
   ): Promise<void> {
+    const normalizedProjectIds = normalizeProjectIds(undefined, projectIds);
     const existing = await this.get(hostId, namespaceId);
     if (existing) {
-      if (capabilities.length > 0 && JSON.stringify(existing.capabilities) !== JSON.stringify(capabilities)) {
-        const updated = { ...existing, capabilities, updatedAt: Date.now() };
+      const capabilitiesChanged =
+        capabilities.length > 0 &&
+        JSON.stringify(existing.capabilities) !== JSON.stringify(capabilities);
+      if (capabilitiesChanged) {
+        const updated: HostDescriptor = {
+          ...existing,
+          capabilities,
+          updatedAt: Date.now(),
+        };
         if (this.store) {await this.store.save(updated);}
         await this.cache.set(this.hostKey(namespaceId, hostId), updated);
       }
@@ -343,6 +374,7 @@ export class HostRegistry {
       status: 'offline',
       lastSeen: now,
       connections: [],
+      ...(normalizedProjectIds.length > 0 ? { projectIds: normalizedProjectIds } : {}),
       createdAt: now,
       updatedAt: now,
     };
