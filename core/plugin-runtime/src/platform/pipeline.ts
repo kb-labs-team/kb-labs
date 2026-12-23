@@ -163,6 +163,7 @@ export function applyPluginGovernance(
   lifecycle: AdapterLifecycle = NOOP_LIFECYCLE,
   diagLogger?: DiagLogger,
   scope?: ExecutionScope,
+  alreadyGoverned = false,
 ): PluginServices {
   const ctx = { permissions, pluginId, lifecycle, ...(scope ? { scope } : {}) };
   // Only keys in ADAPTER_REGISTRY are included — platform-only fields (not in the registry)
@@ -191,8 +192,13 @@ export function applyPluginGovernance(
       adapter = mw.fn(adapter, ctx);
     }
 
-    // Apply system governance last (always in 'governance' slot)
-    if (def.governance.strategy === 'wrap') {
+    // Apply system governance last (always in 'governance' slot).
+    // When the host already applied governance over IPC (`alreadyGoverned`), skip
+    // re-wrapping `documentDatabase` / `kvStore` so collection and key names are
+    // not double-prefixed before reaching the host's ACL check.
+    const skipHostGovernedDb =
+      alreadyGoverned && (key === 'documentDatabase' || key === 'kvStore');
+    if (def.governance.strategy === 'wrap' && !skipHostGovernedDb) {
       adapter = (def.governance.fn as AdapterMiddlewareFn<unknown>)(adapter, ctx);
     }
     // 'pass-through' → adapter unchanged

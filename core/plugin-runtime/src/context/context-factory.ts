@@ -238,6 +238,7 @@ export function createPluginContextV3<TConfig = unknown>(
     undefined,
     undefined,
     options.alreadyGoverned ? undefined : executionScope,
+    options.alreadyGoverned === true,
   );
 
   // 5.1. Enrich logger with host context (observability fields)

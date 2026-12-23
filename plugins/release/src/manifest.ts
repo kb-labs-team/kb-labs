@@ -23,6 +23,7 @@ import {
   RELEASE_BASE_PATH,
   RELEASE_ROUTES,
   RELEASE_CACHE_PREFIX,
+  RELEASE_COLLECTIONS,
 } from './contracts/index.js';
 import { CHECKS_CONCURRENCY } from './core/index.js';
 
@@ -62,10 +63,22 @@ const pluginPermissions = combinePermissions()
     // blow their timeout; a higher value defeats the plugin's own batching.
     maxConcurrent: CHECKS_CONCURRENCY,
   })
+  .withNetwork({
+    fetch: ['*'], // npm registry metadata sync for published versions
+  })
   .withPlatform({
     cache: [RELEASE_CACHE_PREFIX], // Cache namespace prefix for plan/changelog caching
     llm: true,                       // LLM for changelog generation
     analytics: true,                 // Track release events
+    database: {
+      document: {
+        collections: [
+          RELEASE_COLLECTIONS.publishedVersions,
+          RELEASE_COLLECTIONS.channelPointers,
+          RELEASE_COLLECTIONS.ciRuns,
+        ],
+      },
+    },
   })
   .withQuotas({
     // 30 min default for complex releases (167 packages); overridable via
@@ -93,7 +106,7 @@ export const manifest = {
   // Platform requirements
   platform: {
     requires: ['storage', 'cache'], // cache required for plan/changelog caching
-    optional: ['llm', 'analytics', 'logger'],
+    optional: ['llm', 'analytics', 'logger', 'documentDatabase'],
   },
 
   // Setup handler - V3 pattern

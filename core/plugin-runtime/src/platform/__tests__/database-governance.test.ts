@@ -15,6 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { applyPluginGovernance } from '../pipeline.js';
 import type {
   InMemoryDocumentDatabase,
   InMemoryKVStore} from '@kb-labs/core-platform/inmemory';
@@ -602,5 +603,45 @@ describe('validateDatabaseGrants', () => {
     const result = validateDatabaseGrants(broken, [auth]);
     expect(result.valid).toBe(false);
     expect(result.errors).toHaveLength(2);
+  });
+});
+
+describe('applyPluginGovernance with alreadyGoverned=true', () => {
+  it('does not double-wrap documentDatabase or kvStore when the host already governed them', async () => {
+    const rawDoc = createInMemoryDocumentDatabase();
+    const rawKv = createInMemoryKVStore();
+    const perms: PermissionSpec = {
+      platform: {
+        database: {
+          document: {
+            owns: ['release_published_versions'],
+            ddl: { ownCollections: true },
+          },
+          kvStore: {},
+        },
+      },
+    };
+    const hostDoc = wrapDocumentDatabase(rawDoc, 'release', perms);
+    const hostKv = wrapKVStore(rawKv, 'release', perms);
+    const governed = applyPluginGovernance(
+      { documentDatabase: hostDoc, kvStore: hostKv } as never,
+      perms,
+      'release',
+      [],
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+
+    await governed.documentDatabase!.ensureCollection('release_published_versions');
+    await governed.documentDatabase!.insertOne('release_published_versions', { version: '2.122.0' } as never);
+    const rows = await governed.documentDatabase!.find('release_published_versions', {});
+    expect(rows).toHaveLength(1);
+    expect(await rawDoc.find('release__release_published_versions', {})).toHaveLength(1);
+
+    await governed.kvStore!.set('rel:latest', '2.122.0');
+    expect(await governed.kvStore!.get('rel:latest')).toBe('2.122.0');
+    expect(await rawKv.get('release:rel:latest')).toBe('2.122.0');
   });
 });
