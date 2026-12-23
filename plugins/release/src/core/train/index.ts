@@ -11,3 +11,4 @@ export * from './planner.js';
 export * from './changelog.js';
 export * from './orchestrator.js';
 export * from './status.js';
+export * from './github-executor.js';

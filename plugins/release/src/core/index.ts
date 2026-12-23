@@ -25,3 +25,7 @@ export { resolveScopePath } from './scope';
 
 // Unified Release Train core
 export * from './train/index.js';
+
+// Control Plane: published versions registry & GitHub Actions sync
+export * from './versions-db.js';
+export * from './versions-sync.js';
