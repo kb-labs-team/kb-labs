@@ -33,20 +33,24 @@ export function deriveAdvisoryScope({ source, selectionEnvelope, testPlan, chang
   return { typeCheckPackages, testShards: canonicalPlan.shards, testPlan: canonicalPlan };
 }
 
+const ADVISORY_LANES = ['a', 'b', 'c'];
+
 export function partitionAdvisoryShards(shards) {
   if (!Array.isArray(shards) || shards.length < 1 || shards.length > 4) throw new Error('advisory test plan must contain one to four exact shards');
   const numbers = shards.map(shard => shard?.shard);
   if (numbers.some((number, index) => number !== index + 1)) throw new Error('advisory test shard numbers must be contiguous and canonical');
-  return {
-    a: shards.filter(shard => shard.shard % 2 === 1),
-    b: shards.filter(shard => shard.shard % 2 === 0),
-  };
+  const laneCount = Math.min(shards.length, ADVISORY_LANES.length);
+  const partitioned = { a: [], b: [], c: [] };
+  for (const shard of shards) {
+    partitioned[ADVISORY_LANES[(shard.shard - 1) % laneCount]].push(shard);
+  }
+  return partitioned;
 }
 
 export function partitionAdvisoryWork(typeCheckPackages, shards) {
   const packages = uniqueStrings(typeCheckPackages, 'affected type-check packages');
   const testLanes = partitionAdvisoryShards(shards);
-  const laneNames = shards.length > 1 ? ['a', 'b'] : ['a'];
+  const laneNames = ADVISORY_LANES.slice(0, Math.min(shards.length, ADVISORY_LANES.length));
   const lanes = Object.fromEntries(laneNames.map(lane => [lane, {
     typeCheckPackages: [],
     testShards: testLanes[lane],
@@ -109,7 +113,7 @@ function main() {
   const failures = [];
   const lanes = partitionAdvisoryWork(scope.typeCheckPackages, scope.testShards);
   const lane = process.env.ADVISORY_LANE;
-  if (!['a', 'b'].includes(lane) || !lanes[lane]) throw new Error('ADVISORY_LANE is absent from the exact affected lane plan');
+  if (!ADVISORY_LANES.includes(lane) || !lanes[lane]) throw new Error('ADVISORY_LANE is absent from the exact affected lane plan');
   const lanePlan = lanes[lane];
   if (lanePlan.typeCheckPackages.length) {
     const failure = run('./tools/kb-devkit/kb-devkit', ['run', 'type-check', '--packages', lanePlan.typeCheckPackages.join(',')]);

@@ -63,15 +63,20 @@ test('a valid plan with no selected tasks remains an explicit empty test shard',
   assert.deepEqual(result.testShards, [{ shard: 1, packages: [] }]);
 });
 
-test('two advisory runners partition every one-to-four exact shard once', () => {
+test('up to three advisory runners partition every one-to-four exact shard once', () => {
   for (let count = 1; count <= 4; count += 1) {
     const shards = Array.from({ length: count }, (_, index) => ({ shard: index + 1, packages: [`pkg-${index + 1}`] }));
     const lanes = partitionAdvisoryShards(shards);
-    const union = [...lanes.a, ...lanes.b];
+    const union = [...lanes.a, ...lanes.b, ...lanes.c];
     assert.deepEqual(union.map(({ shard }) => shard).sort((a, b) => a - b), shards.map(({ shard }) => shard));
     assert.equal(new Set(union.map(({ shard }) => shard)).size, shards.length);
     if (count > 1) assert.throws(() => partitionAdvisoryShards([shards[1]]), /contiguous and canonical/);
   }
+  assert.deepEqual(partitionAdvisoryShards([{ shard: 1, packages: ['p1'] }, { shard: 2, packages: ['p2'] }, { shard: 3, packages: ['p3'] }, { shard: 4, packages: ['p4'] }]), {
+    a: [{ shard: 1, packages: ['p1'] }, { shard: 4, packages: ['p4'] }],
+    b: [{ shard: 2, packages: ['p2'] }],
+    c: [{ shard: 3, packages: ['p3'] }],
+  });
 });
 
 test('advisory lanes partition every type-check package and test shard exactly once', () => {
@@ -80,7 +85,7 @@ test('advisory lanes partition every type-check package and test shard exactly o
       const shards = Array.from({ length: shardCount }, (_, index) => ({ shard: index + 1, packages: [`test-${index + 1}`] }));
       const typeCheckPackages = Array.from({ length: typeCheckCount }, (_, index) => `type-${index + 1}`);
       const lanes = partitionAdvisoryWork(typeCheckPackages, shards);
-      const laneNames = shardCount > 1 ? ['a', 'b'] : ['a'];
+      const laneNames = ['a', 'b', 'c'].slice(0, Math.min(shardCount, 3));
       const laneTypeChecks = laneNames.flatMap(lane => lanes[lane].typeCheckPackages);
       const laneShards = laneNames.flatMap(lane => lanes[lane].testShards);
       assert.deepEqual([...laneTypeChecks].sort(), [...typeCheckPackages].sort());
@@ -114,7 +119,7 @@ test('plan-lanes CLI emits only consumers with exact shard scopes and verified s
       encoding: 'utf8', env: { ...process.env, GITHUB_SHA: sha, EXPECTED_BASE_SHA: baseSha, GITHUB_OUTPUT: outputPath },
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(readFileSync(outputPath, 'utf8').trim().split('=')[1]).include, [{ lane: 'a' }, { lane: 'b' }]);
+    assert.deepEqual(JSON.parse(readFileSync(outputPath, 'utf8').trim().split('=')[1]).include, [{ lane: 'a' }, { lane: 'b' }, { lane: 'c' }]);
 
     const stale = spawnSync(process.execPath, [fileURLToPath(new URL('./run-affected-advisory.mjs', import.meta.url)), 'plan-lanes', selectionPath, planPath], {
       encoding: 'utf8', env: { ...process.env, GITHUB_SHA: 'c'.repeat(40), EXPECTED_BASE_SHA: baseSha, GITHUB_OUTPUT: outputPath },

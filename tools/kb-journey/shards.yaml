@@ -95,3 +95,9 @@ shards:
     description: Ops plugin CLI discovery and status/diagnose contract journey
     specs:
       - suites/plugins/plugin-ops.journey.yaml
+  - name: plugin-finops
+    tier: plugin
+    plugin: "@kb-labs/finops"
+    description: FinOps plugin CLI discovery and renewals/CI cost contract journey
+    specs:
+      - suites/plugins/plugin-finops.journey.yaml
