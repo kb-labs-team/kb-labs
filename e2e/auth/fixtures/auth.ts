@@ -167,7 +167,7 @@ export async function inviteUser(
   const res = await request.post(`${GATEWAY}/api/auth/invites`, {
     data,
     headers: {
-      Origin: new URL(GATEWAY).origin,
+      'Sec-Fetch-Site': 'same-origin',
       Cookie: adminCookieHeader,
       'X-CSRF-Token': csrfToken ?? '',
       'Content-Type': 'application/json',
@@ -298,7 +298,7 @@ export async function apiPost(
   const res = await request.post(`${GATEWAY}${path}`, {
     data,
     headers: {
-      Origin: new URL(GATEWAY).origin,
+      'Sec-Fetch-Site': 'same-origin',
       Cookie: cookieHeader,
       ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
       // Only set Content-Type when there is a body — sending it with an empty body
