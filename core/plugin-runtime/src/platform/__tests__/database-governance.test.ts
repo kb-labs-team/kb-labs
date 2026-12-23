@@ -617,9 +617,7 @@ describe('applyPluginGovernance with alreadyGoverned=true', () => {
             owns: ['release_published_versions'],
             ddl: { ownCollections: true },
           },
-          kvStore: {
-            prefixes: ['rel:'],
-          },
+          kvStore: {},
         },
       },
     };
