@@ -23,12 +23,11 @@ jobs:
     name: Integration smoke
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master' || inputs.checkout-ref != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 45
     permissions:
       contents: read
     env:
       SOURCE_SHA: ${{ inputs.checkout-ref || github.sha }}
-      COMPOSE_PROJECT_NAME: kb-master-smoke-${{ github.run_id }}
     steps:
       - name: Checkout exact master revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -55,55 +54,39 @@ jobs:
           mkdir -p "$RUNNER_TEMP/master-smoke-evidence"
           printf '%s\n' "$SOURCE_SHA" > "$RUNNER_TEMP/master-smoke-evidence/source-sha.txt"
 
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        with:
-          run_install: false
-
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24
-          cache: pnpm
-
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
-          cache-dependency-path: tools/kb-devkit/go.sum
+          cache-dependency-path: tools/kb-journey/go.sum
 
-      - name: Build kb-devkit
-        run: make build -C tools/kb-devkit
-
-      - name: Add kb-devkit to PATH
-        run: echo "$GITHUB_WORKSPACE/tools/kb-devkit" >> "$GITHUB_PATH"
-
-      - name: Run journey static preflight
-        run: bash e2e/journey/static-preflight.sh
-
-      - name: Install workspace dependencies
-        run: e2e/journey/install-workspace-dependencies.sh
-
-      - name: Build full workspace
-        run: ./tools/kb-devkit/kb-devkit run build --no-cache
-
-      - uses: ./.github/actions/install-goreleaser
-
-      - name: Prepare installed candidate
-        run: e2e/journey/prepare-candidate.sh
-
-      - name: Run local installed smoke
-        id: local
-        continue-on-error: true
-        env:
-          KB_JOURNEY_REPORT_ROOT: ${{ runner.temp }}/master-smoke-reports
-        run: e2e/journey/smoke.sh local --no-build
-
-      - name: Preserve local smoke evidence
-        if: always()
+      - name: Build kb-journey
+        working-directory: tools/kb-journey
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/master-smoke-evidence/local"
-          if [[ -d "$RUNNER_TEMP/master-smoke-reports" ]]; then
-            cp -R "$RUNNER_TEMP/master-smoke-reports"/. "$RUNNER_TEMP/master-smoke-evidence/local/"
-          fi
+          mkdir -p "$RUNNER_TEMP/kb-journey-bin"
+          go build -o "$RUNNER_TEMP/kb-journey-bin/kb-journey" ./cmd/kb-journey
+
+      - name: Run kb-journey smoke validation, audit, and suite checks
+        id: local
+        continue-on-error: true
+        working-directory: tools/kb-journey
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/kb-journey-bin/kb-journey" validate --spec ./steps --json
+          "$RUNNER_TEMP/kb-journey-bin/kb-journey" validate \
+            --shards-file ./shards.yaml \
+            --spec ./suites \
+            --steps-dir ./steps \
+            --json
+          "$RUNNER_TEMP/kb-journey-bin/kb-journey" audit \
+            --spec ./suites \
+            --steps-dir ./steps \
+            --scenarios-dir ../../docs/qa/scenarios \
+            --studio-e2e-dir ../../e2e/studio \
+            --fail-on-stale \
+            --fail-on-unused-steps \
+            --json > "$RUNNER_TEMP/master-smoke-evidence/audit.json"
+          go test -race ./suites/installer ./suites/workflows ./suites/mcp ./suites/activity
 
       - name: Record source and smoke results
         id: result
@@ -118,7 +101,7 @@ jobs:
           printf '{"schemaVersion":1,"sourceSha":"%s","localSmoke":"%s"}\n' \
             "$source_sha" "$LOCAL_OUTCOME" \
             > "$RUNNER_TEMP/master-smoke-evidence/result.json"
-          printf '\n- Source SHA: %s\n- Local installed smoke: %s\n' \
+          printf '\n- Source SHA: %s\n- kb-journey smoke: %s\n' \
             "${source_sha:-unavailable}" "$LOCAL_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$LOCAL_OUTCOME" != success || "$source_sha" != "$SOURCE_SHA" ]]; then
             echo '::error::Master integration smoke did not pass for the exact source SHA.'

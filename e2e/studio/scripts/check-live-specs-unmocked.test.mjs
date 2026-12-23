@@ -211,3 +211,73 @@ test('all live-*.spec.ts under e2e/studio/scenarios are unmocked and never skip 
       .join('\n')}`,
   )
 })
+
+// Specs currently referenced by tools/kb-journey/suites/studio/*.journey.yaml that
+// still intercept routes with page.route/context.route/routeWebSocket. Shrink this
+// allowlist as each spec is unmocked in Phase 2 — never add new mocked specs here.
+const KNOWN_PHASE2_MOCKED_STUDIO_SPECS = new Set([
+  'scenarios/default/cases/activity.spec.ts',
+  'scenarios/default/cases/agent-chats.spec.ts',
+  'scenarios/default/cases/agent-composer-commands.spec.ts',
+  'scenarios/default/cases/agent-controls.spec.ts',
+  'scenarios/default/cases/agent-conversation-evidence.spec.ts',
+  'scenarios/default/cases/agent-follow.spec.ts',
+  'scenarios/default/cases/agent-parallel-tools.spec.ts',
+  'scenarios/default/cases/agent-streaming.spec.ts',
+  'scenarios/default/cases/marketplace.spec.ts',
+  'scenarios/default/cases/navigation-scope.spec.ts',
+  'scenarios/default/cases/workflow-collections.spec.ts',
+])
+
+function collectStudioJourneySpecRefs() {
+  const studioSuitesDir = resolve(scriptDir, '..', '..', '..', 'tools', 'kb-journey', 'suites', 'studio')
+  const refs = new Set()
+  const refRe = /scenarios\/default\/cases\/[A-Za-z0-9_.-]+\.spec\.ts/g
+  for (const entry of readdirSync(studioSuitesDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.journey.yaml')) continue
+    const content = readFileSync(join(studioSuitesDir, entry.name), 'utf8')
+    let match
+    while ((match = refRe.exec(content)) !== null) {
+      refs.add(match[0])
+    }
+  }
+  return [...refs].sort()
+}
+
+test('studio-live journey specs prohibit new route mocks outside the shrinking Phase 2 allowlist', () => {
+  const refs = collectStudioJourneySpecRefs()
+  assert.ok(refs.length > 0, 'Expected at least one Studio spec referenced by tools/kb-journey/suites/studio/')
+
+  const unexpectedViolations = []
+  const staleAllowlistEntries = []
+
+  for (const ref of refs) {
+    const absPath = resolve(scriptDir, '..', ref)
+    const violations = findLiveSpecViolations(readFileSync(absPath, 'utf8'), ref)
+    const hasRouteMock = violations.some(v => v.rule.startsWith('no-page-route') || v.rule.startsWith('no-context-route'))
+    if (KNOWN_PHASE2_MOCKED_STUDIO_SPECS.has(ref)) {
+      if (!hasRouteMock) staleAllowlistEntries.push(ref)
+    } else if (violations.length > 0) {
+      unexpectedViolations.push(...violations)
+    }
+  }
+
+  for (const allowlisted of KNOWN_PHASE2_MOCKED_STUDIO_SPECS) {
+    if (!refs.includes(allowlisted)) {
+      staleAllowlistEntries.push(`${allowlisted} (no longer referenced in suites/studio)`)
+    }
+  }
+
+  assert.deepEqual(
+    unexpectedViolations,
+    [],
+    `Found forbidden mock/skip patterns in non-allowlisted studio-live specs:\n${unexpectedViolations
+      .map(v => `  ${v.filePath}:${v.line} [${v.rule}] ${v.message}`)
+      .join('\n')}`,
+  )
+  assert.deepEqual(
+    staleAllowlistEntries,
+    [],
+    `Remove unmocked or unused specs from KNOWN_PHASE2_MOCKED_STUDIO_SPECS:\n  ${staleAllowlistEntries.join('\n  ')}`,
+  )
+})

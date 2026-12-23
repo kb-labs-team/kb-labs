@@ -150,13 +150,13 @@ PY
   : > "$URL_FILE"
   if [[ -n "$public_origin" ]]; then
     KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN="$public_origin" \
-      nohup node e2e/journey/candidate-package-registry.mjs \
+      nohup node tools/release/candidate-package-registry.mjs \
         "$REG_WORK/e2e/packages" \
         "$REG_WORK/.journey/release/journey-candidate" \
         "$bind_port" \
         "${UPSTREAM_NPM_REGISTRY:-https://registry.npmjs.org}" </dev/null > "$URL_FILE" 2> "$LOG_FILE" &
   else
-    nohup node e2e/journey/candidate-package-registry.mjs \
+    nohup node tools/release/candidate-package-registry.mjs \
       "$REG_WORK/e2e/packages" \
       "$REG_WORK/.journey/release/journey-candidate" \
       "$bind_port" \

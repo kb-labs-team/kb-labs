@@ -23,6 +23,24 @@ case "$*" in
   "workflow run --workflow-id=journey-hello --json")
     echo '{"ok":true,"data":{"runId":"run-success-1","status":"queued"}}'
     ;;
+  "workflow run --workflow-id=journey-hello --input={\"message\":\"hello\"} --json")
+    echo '{"ok":true,"data":{"runId":"run-input-1","status":"queued"}}'
+    ;;
+  "workflow runs view run-input-1 --json=all")
+    echo '{"ok":true,"data":{"id":"run-input-1","name":"journey-hello","status":"success","inputs":{"message":"hello"},"jobs":[{"steps":[{"status":"success","output":"hello"}]}]}}'
+    ;;
+  "workflow runs logs run-input-1 --json")
+    echo '{"ok":true,"data":{"logs":[{"level":"info","message":"hello","timestamp":"2026-01-01T00:00:00Z"}]}}'
+    ;;
+  "config get --scope platform platform.adapters.storage --json")
+    echo '{"ok":true,"data":{"value":"@kb-labs/adapters-fs"}}'
+    ;;
+  "config get --scope platform platform.adapterOptions.storage --json")
+    echo '{"ok":true,"data":{"value":{}}}'
+    ;;
+  "workflow runs list --limit=100 --json")
+    echo '{"ok":true,"data":[{"id":"run-hello-1","status":"success"}]}'
+    ;;
   "workflow run --workflow-id=journey-fails --json")
     echo '{"ok":true,"data":{"runId":"run-fail-1","status":"queued"}}'
     ;;
@@ -76,8 +94,8 @@ esac
 		HelloTimeout:    2 * time.Second,
 		TerminalTimeout: 2 * time.Second,
 	})
-	if got := len(suite.Steps()); got != 9 {
-		t.Fatalf("expected 9 workflow steps, got %d", got)
+	if got := len(suite.Steps()); got != 13 {
+		t.Fatalf("expected 13 workflow steps, got %d", got)
 	}
 	res, err := suite.Run(context.Background(), cases.RunConfig{Mode: "local"})
 	if err != nil {

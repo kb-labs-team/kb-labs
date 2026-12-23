@@ -6,7 +6,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { load } from 'js-yaml';
-import { nativeInstallCommands } from '../../e2e/journey/native-macos-install.mjs';
 import { discoverModules } from './go-module-suite.mjs';
 import { resolveCorepackHome } from './resolve-corepack-home.mjs';
 import { runExternalCheck } from '../checks/lib/run-external-check.mjs';
@@ -309,169 +308,31 @@ test('local Go suite workspace check derives modules from the devkit go-binary r
 });
 
 // case: S-261.12
-test('nightly report writes GitHub issues only for production master runs', () => {
-  const workflow = load(readFileSync(path.join(root, '.github/workflows/nightly-user-journey.yml'), 'utf8'));
-  assert.equal(workflow.permissions.issues, 'write');
+test('nightly report generates the Release Readiness Scorecard artifact with zero legacy Python references', () => {
+  const raw = readFileSync(path.join(root, '.github/workflows/nightly-user-journey.yml'), 'utf8');
+  assert.doesNotMatch(raw, /e2e\/journey\//);
+  const workflow = load(raw);
   const report = workflow.jobs.report;
-  assert.equal(report.permissions.issues, 'write');
-  const aggregate = report.steps.find((step) => step.name === 'Aggregate nightly report');
-  assert.ok(aggregate, 'verification branches still generate reports');
-  assert.doesNotMatch(aggregate.run, /sync_issues|GITHUB_TOKEN/);
-  const syncStep = report.steps.find((step) => step.name === 'Sync nightly issues on production master');
-  assert.equal(syncStep.if, "github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')");
-  assert.match(syncStep.run, /sync_issues/);
-  assert.ok(syncStep.env.GITHUB_TOKEN);
-  assert.equal(syncStep.env.NIGHTLY_STATUS_ISSUE, '0');
-  assert.ok(report.steps.some((step) => step.name === 'Add detailed report to job summary'));
+  assert.equal(report.name, 'Release Readiness Scorecard');
+  const scorecard = report.steps.find((step) => step.name === 'Generate kb-journey audit and Release Readiness Scorecard');
+  assert.ok(scorecard, 'nightly workflow generates the Release Readiness Scorecard');
+  assert.match(scorecard.run, /kb-journey audit/);
+  assert.match(scorecard.run, /--studio-e2e-dir \.\.\/\.\.\/e2e\/studio/);
   assert.ok(report.steps.some((step) => step.uses?.startsWith('actions/upload-artifact@')
     && step.with?.name === 'nightly-user-journey-${{ github.run_id }}'));
 });
 
 // case: S-284.22
-test('reusable installer journey checks out the exact candidate SHA in every job', () => {
+test('reusable installer journey delegates to Go kb-journey gates with zero legacy Python references', () => {
   const reusable = load(readFileSync(path.join(root, '.github/workflows/reusable-installer-journey.yml'), 'utf8'));
-  const expectedRef = '${{ inputs.ref || github.sha }}';
-  const checkoutFor = (jobName) => reusable.jobs[jobName].steps
-    .find((step) => step.uses?.startsWith('actions/checkout@'));
-  for (const jobName of ['prepare', 'journey', 'native_macos', 'coverage']) {
-    assert.ok(checkoutFor(jobName), `${jobName} checks out source`);
-    assert.equal(checkoutFor(jobName).with?.ref, expectedRef,
-      `${jobName} uses the candidate ref when supplied and the caller workflow SHA otherwise`);
-  }
+  assert.equal(reusable.jobs['kb-journey-gate'].uses, './.github/workflows/kb-journey-gate.yml');
+  assert.equal(reusable.jobs['kb-journey-live'].uses, './.github/workflows/kb-journey-live-gate.yml');
+  assert.doesNotMatch(readFileSync(path.join(root, '.github/workflows/reusable-installer-journey.yml'), 'utf8'), /e2e\/journey\//);
 
   const releaseCaller = load(readFileSync(path.join(root, '.github/workflows/release-build-candidate.yml'), 'utf8'));
   assert.equal(releaseCaller.jobs['journey-gate'].with.ref, '${{ inputs.commit_sha }}');
-  const ordinaryCallers = [
-    '.github/workflows/installer-journey.yml',
-  ].map((file) => load(readFileSync(path.join(root, file), 'utf8')));
-  for (const caller of ordinaryCallers) {
-    const job = Object.values(caller.jobs).find((candidate) => candidate.uses === './.github/workflows/reusable-installer-journey.yml');
-    assert.ok(job, 'ordinary caller invokes the reusable installer journey');
-    assert.equal(job.with?.ref, undefined, 'ordinary callers retain the workflow run SHA default');
-  }
   const nightly = load(readFileSync(path.join(root, '.github/workflows/nightly-user-journey.yml'), 'utf8'));
   const nightlyJob = Object.values(nightly.jobs).find((candidate) => candidate.uses === './.github/workflows/reusable-installer-journey.yml');
   assert.ok(nightlyJob, 'nightly caller invokes the reusable installer journey');
   assert.equal(nightlyJob.with?.ref, '${{ github.sha }}', 'nightly caller pins installer verification to its triggering SHA');
-});
-
-// case: S-261.2
-test('reusable installer workflow runs a native macOS install from the candidate artifact', () => {
-  const workflow = load(readFileSync(path.join(root, '.github/workflows/reusable-installer-journey.yml'), 'utf8'));
-  assert.deepEqual(workflow.jobs.journey.strategy.matrix.os, ['ubuntu-latest']);
-  const native = workflow.jobs.native_macos;
-  assert.equal(native['runs-on'], 'macos-latest');
-  const nodeSetup = native.steps.find((step) => step.uses?.startsWith('actions/setup-node@'));
-  assert.equal(nodeSetup.with['node-version-file'], 'package.json');
-  const coverage = workflow.jobs.coverage;
-  const coverageNodeSetup = coverage.steps.find((step) => step.uses?.startsWith('actions/setup-node@'));
-  assert.equal(coverageNodeSetup.with['node-version-file'], 'package.json');
-  const downloads = native.steps.find((step) => step.uses?.startsWith('actions/download-artifact@'));
-  assert.equal(downloads.with.name, 'installer-journey-candidate');
-  const setup = native.steps.find((step) => step.name === 'Run the registered release Journey natively');
-  assert.equal(setup.run, 'e2e/journey/native-run.sh');
-  assert.doesNotThrow(() => accessSync(path.join(root, setup.run), constants.X_OK));
-  assert.equal(setup.env.KB_JOURNEY_RELEASE_CANDIDATE_REQUIRED, 'true');
-  assert.ok(native.steps.findIndex(step => step.name === 'Verify the builder candidate artifact identity')
-    < native.steps.indexOf(setup));
-  const upload = native.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
-  assert.equal(upload.with?.name, 'service-journey-results-local-macos-native');
-  assert.ok(upload.with?.path.includes('.journey/reports/*-native-macos-*.json'));
-  assert.match(upload.with?.path, /\.journey\/reports\/invocations\/native-macos\/\*\*/);
-  assert.ok(coverage.needs.includes('native_macos'), 'release coverage includes the native Marketplace run');
-  assert.ok(!native.steps.some((step) => step.uses?.startsWith('docker/')));
-  assert.equal(native['timeout-minutes'] > 0, true);
-});
-
-test('installer journey artifacts use safe names and preserve redacted command logs', () => {
-  const workflow = load(readFileSync(path.join(root, '.github/workflows/reusable-installer-journey.yml'), 'utf8'));
-  const upload = workflow.jobs.journey.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
-  const sanitizer = workflow.jobs.journey.steps.find((step) => step.id === 'artifact-name');
-  assert.equal(sanitizer.if, 'always()');
-  assert.equal(sanitizer.env.MATRIX_OS, '${{ matrix.os }}');
-  assert.equal(sanitizer.env.MATRIX_CASE, '${{ matrix.case.selector }}');
-  assert.equal(sanitizer.env.MATRIX_MODE, '${{ matrix.case.mode }}');
-  assert.equal(upload.with.name, '${{ steps.artifact-name.outputs.name }}');
-  assert.match(upload.with.path, /\.journey\/reports\/invocations\/\*\*/);
-  assert.doesNotMatch(upload.with.path, /container-outcomes\.json|containers\/\*\*/);
-});
-
-test('reusable installer workflow runs the dist-free journey preflight before producer builds', () => {
-  const workflow = load(readFileSync(path.join(root, '.github/workflows/reusable-installer-journey.yml'), 'utf8'));
-  const steps = workflow.jobs.prepare.steps;
-  const preflight = steps.findIndex((step) => step.name === 'Run journey static preflight');
-  const producerBuild = steps.findIndex((step) => step.name === 'Build kb-devkit');
-  const fullCaseValidation = steps.findIndex((step) => step.name === 'Validate QA cases and test claims');
-
-  assert.ok(preflight >= 0, 'the journey preflight is present');
-  assert.ok(preflight < producerBuild, 'static failures are found before producer builds');
-  assert.ok(fullCaseValidation > producerBuild, 'the full built-CLI QA validation remains after the build');
-  assert.equal(steps[preflight].run, 'bash e2e/journey/static-preflight.sh');
-});
-
-// case: S-261.2
-test('native macOS smoke entry installs the candidate and runs the installed CLI', () => {
-  const commands = nativeInstallCommands({ workspace: '/workspace', tempRoot: '/tmp/native', platformRoot: '/tmp/platform', registryUrl: 'http://127.0.0.1:49183', binarySource: 'http://127.0.0.1:49184' });
-  const smokeScript = readFileSync(path.join(root, 'e2e/journey/native-macos-smoke.sh'), 'utf8');
-  assert.match(smokeScript, /node_major=.*process\.versions\.node/);
-  assert.match(smokeScript, /command -v corepack/);
-  assert.match(smokeScript, /command -v pnpm/);
-  assert.deepEqual(commands.map(({ command, args, cwd }) => [command, args, cwd]), [
-    ['make', ['build', 'BINARY=/tmp/native/kb-create'], '/workspace/tools/kb-create'],
-    ['/tmp/native/kb-create', [
-      'install', '--json', '--index', '/workspace/.journey/release/journey-candidate/release-index.json',
-      '--platform-root', '/tmp/platform', '--project-root', '/workspace', '--scenario', 'explore',
-      '--scenario-answers', '{"access.mode":"local"}', '--registry', 'http://127.0.0.1:49183',
-      '--binary-source', 'http://127.0.0.1:49184',
-    ], '/workspace'],
-    ['/tmp/native/kb', ['--version'], '/tmp/native'],
-    ['/tmp/native/kb', ['commit', '--help'], '/tmp/native'],
-    ['/tmp/native/kb', ['project', 'add', '/workspace', '--json'], '/tmp/native'],
-    ['/tmp/native/kb', ['marketplace', 'plugins', 'doctor', '--scope', 'platform', '--json'], '/tmp/native'],
-  ]);
-  const install = commands[1];
-  assert.equal(install.args[install.args.indexOf('--platform-root') + 1], '/tmp/platform');
-});
-
-// case: S-261.2
-test('shared candidate services start, publish, and clean up the native origin and registry', () => {
-  const fixture = temporaryDirectory('journey-candidate-services-');
-  const workspace = path.join(fixture, 'workspace');
-  mkdirSync(path.join(workspace, 'e2e/journey'), { recursive: true });
-  mkdirSync(path.join(workspace, 'e2e/verdaccio'), { recursive: true });
-  mkdirSync(path.join(workspace, '.journey/release/journey-candidate'), { recursive: true });
-  for (const file of ['e2e/compose-owner.sh', 'e2e/journey/candidate-services.sh', 'e2e/verdaccio/clear-candidates.sh']) {
-    writeFileSync(path.join(workspace, file), readFileSync(path.join(root, file)));
-  }
-  writeFileSync(path.join(workspace, '.journey/release/journey-candidate/release-index.json'), '{}');
-  const bin = path.join(fixture, 'bin');
-  mkdirSync(bin);
-  const pids = path.join(fixture, 'service-pids');
-  const publish = path.join(fixture, 'publish-call');
-  for (const command of ['python3']) {
-    writeFileSync(path.join(bin, command), '#!/bin/sh\nprintf "%s\\n" "$$" >> "$SERVICE_PIDS"\n'
-      + 'printf "49184\\n" > "$5"\nexec sleep 3600\n', { mode: 0o755 });
-  }
-  writeFileSync(path.join(bin, 'curl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  writeFileSync(path.join(bin, 'sudo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  writeFileSync(path.join(bin, 'docker'), '#!/bin/sh\n'
-    + 'case "$*" in\n'
-    + "  *'compose version') exit 0 ;;\n"
-    + "  *' run --rm --no-deps --entrypoint sh verdaccio -s -- /verdaccio/storage') cat >/dev/null; exit 0 ;;\n"
-    + "  *' up -d --wait verdaccio') exit 0 ;;\n"
-    + "  *' port verdaccio 4873') printf '127.0.0.1:49183\\n'; exit 0 ;;\n"
-    + "  *' stop verdaccio') exit 0 ;;\n"
-    + 'esac\nexit 97\n', { mode: 0o755 });
-  writeFileSync(path.join(bin, 'sh'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$PUBLISH_CALL"\nexit 0\n', { mode: 0o755 });
-  const result = spawnSync('/bin/bash', ['-e', '-c', 'source "$1"; source "$2"; journey_compose_init "$PWD"; trap "journey_stop_host_services" EXIT; journey_start_host_services; journey_stop_host_services; trap - EXIT', 'candidate-services-test', path.join(workspace, 'e2e/compose-owner.sh'), path.join(workspace, 'e2e/journey/candidate-services.sh')], {
-    cwd: workspace,
-    encoding: 'utf8',
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: fixture, SERVICE_PIDS: pids, PUBLISH_CALL: publish },
-  });
-  assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.match(readFileSync(publish, 'utf8'), /e2e\/publisher\/publish\.sh/);
-  assert.equal(readdirSync(fixture).some((entry) => entry.startsWith('kb-journey-host-services.')), false);
-  for (const pid of readFileSync(pids, 'utf8').trim().split('\n')) {
-    assert.notEqual(spawnSync('kill', ['-0', pid]).status, 0, `service process ${pid} must be stopped`);
-  }
 });

@@ -48,14 +48,14 @@ test('nightly master CI builds once and runs all uncached workspace tasks', () =
 // case: S-261.12
 test('nightly report includes full master CI and both journey outcomes', () => {
   const nightly = workflow('nightly-user-journey.yml');
+  const scoreStep = nightly.jobs.report.steps.find((step) => step.name === 'Generate kb-journey audit and Release Readiness Scorecard');
+  assert.ok(scoreStep, 'nightly report must generate the Release Readiness Scorecard');
   for (const [id, envName] of [['installer', 'INSTALLER_RESULT'], ['platform-e2e', 'PLATFORM_RESULT'], ['master-ci', 'MASTER_CI_RESULT'], ['master-smoke', 'MASTER_SMOKE_RESULT']]) {
     assert.ok(nightly.jobs.report.needs.includes(id));
-    assert.ok(nightly.jobs.report.steps.some((step) => (step.env?.[envName] ?? '').includes(`needs.${id}.result`)));
+    assert.equal(scoreStep.env?.[envName], `\${{ needs.${id}.result }}`);
   }
-  const verdict = nightly.jobs.report.steps.find((step) => step.name === 'Fail when required capability checks failed');
-  assert.match(verdict.run, /MASTER_CI_RESULT/);
-  assert.match(verdict.run, /PLATFORM_RESULT/);
-  const previous = nightly.jobs.report.steps.find((step) => step.name === 'Download previous nightly JSON artifact');
-  assert.match(previous.run, /--branch master/,
-    'verification-branch runs must compare only with the production master baseline');
+  assert.match(scoreStep.run, /kb\.release-scorecard\/v1/);
+  assert.match(scoreStep.run, /kb-journey audit/);
+  assert.match(scoreStep.run, /--studio-e2e-dir \.\.\/\.\.\/e2e\/studio/);
+  assert.match(scoreStep.run, /if \(!report\.passed\)/);
 });

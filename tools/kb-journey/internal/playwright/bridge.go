@@ -118,6 +118,7 @@ func ParseReport(data []byte, opts ParseOptions) (*ParsedReport, error) {
 	claims := make([]cases.Claim, 0)
 	var failures []FailureArtifacts
 	now := time.Now().UTC()
+	var totalSpecs, executedSpecs, skippedSpecs int
 
 	var walk func(s Suite, parentTitles []string)
 	walk = func(s Suite, parentTitles []string) {
@@ -126,12 +127,19 @@ func ParseReport(data []byte, opts ParseOptions) (*ParsedReport, error) {
 			titles = append(append([]string(nil), parentTitles...), s.Title)
 		}
 		for _, spec := range s.Specs {
+			if len(spec.Tests) > 0 {
+				totalSpecs++
+			}
 			fullTitle := strings.Join(append(append([]string(nil), titles...), spec.Title), " > ")
 			claimIDs := extractClaimIDs(fullTitle, spec.Tags)
 			status, failedMsg, failedAttachments, shouldEmit := resolveSpecStatus(spec, opts.AllowFlaky)
 			if !shouldEmit {
+				if len(spec.Tests) > 0 {
+					skippedSpecs++
+				}
 				continue
 			}
+			executedSpecs++
 
 			var logArt cases.EvidenceArtifact
 			if opts.ReportDir != "" {
@@ -191,6 +199,12 @@ func ParseReport(data []byte, opts ParseOptions) (*ParsedReport, error) {
 
 	for _, s := range rep.Suites {
 		walk(s, nil)
+	}
+	if totalSpecs == 0 {
+		return nil, errors.New("playwright report contained 0 specs — refusing silent pass")
+	}
+	if executedSpecs == 0 {
+		return nil, fmt.Errorf("playwright executed 0 of %d specs (%d skipped) — refusing silent-skip pass", totalSpecs, skippedSpecs)
 	}
 
 	caseRun := &cases.CaseRun{

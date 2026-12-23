@@ -4,7 +4,7 @@ title: Journey publisher — Detect stale registry tarballs
 persona: developer
 area: developer-tooling
 priority: P1
-status: planned
+status: historical
 release: false
 modes: [local]
 surfaces: [cli]

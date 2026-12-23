@@ -49,22 +49,7 @@ class LocalGateExecutionTests(unittest.TestCase):
         cli_bin = self.root / "cli/bin/dist"
         cli_bin.mkdir(parents=True)
         (cli_bin / "bin.js").write_text("// built workspace CLI fixture\n")
-        journey = self.root / "e2e/journey"
-        journey.mkdir(parents=True)
-        (journey / "prepare-candidate.sh").write_text(
-            '#!/usr/bin/env bash\necho "candidate $*" >> "$GATE_LOG"\nexit "${FAIL_CANDIDATE:-0}"\n'
-        )
-        (journey / "run.sh").write_text(
-            '#!/usr/bin/env bash\necho "journey $*" >> "$GATE_LOG"\nexit 0\n'
-        )
-        (journey / "prepare-candidate.sh").chmod(0o755)
-        (journey / "run.sh").chmod(0o755)
-        (journey / "nightly_report.py").write_text(
-            "import json, pathlib, sys\n"
-            "args=sys.argv\n"
-            "path=pathlib.Path(args[args.index('--json')+1]); path.write_text(json.dumps({'capabilities': []}))\n"
-            "path=pathlib.Path(args[args.index('--summary')+1]); path.write_text('ok\\n')\n"
-        )
+        (self.root / "tools/kb-journey").mkdir(parents=True)
         for name in ("pnpm", "kb-devkit", "go", "gitleaks", "colima", "docker"):
             stub = self.bin / name
             failure_check = (
@@ -85,6 +70,8 @@ class LocalGateExecutionTests(unittest.TestCase):
             stub.chmod(0o755)
         (self.bin / "go").write_text(
             '#!/usr/bin/env bash\n'
+            'if [[ "$1" == run && "${FAIL_CANDIDATE:-}" == "1" ]]; then exit 1; fi\n'
+            'if [[ "$1" == run ]]; then echo \'{"data":{"summary":{"totalReleaseSteps":0,"staleClaims":0}}}\'; exit 0; fi\n'
             'if [[ "$1" == build ]]; then\n'
             '  while (($#)); do\n'
             '    if [[ "$1" == -o ]]; then output="$2"; shift 2; else shift; fi\n'

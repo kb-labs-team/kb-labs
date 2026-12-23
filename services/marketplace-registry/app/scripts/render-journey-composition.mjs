@@ -68,7 +68,7 @@ const tamperService = platformSuite ? '' : `  marketplace-tamper:
     environment:
       MARKETPLACE_TAMPER_UPSTREAM: http://marketplace-registry:5071
     volumes:
-      - ${JSON.stringify(`${path.join(root, 'e2e/journey/marketplace_tamper_proxy.py')}:/fixture/marketplace_tamper_proxy.py:ro`)}
+      - ${JSON.stringify(`${path.join(root, 'services/marketplace-registry/app/scripts/marketplace_tamper_proxy.py')}:/fixture/marketplace_tamper_proxy.py:ro`)}
     depends_on:
       marketplace-registry:
         condition: service_started

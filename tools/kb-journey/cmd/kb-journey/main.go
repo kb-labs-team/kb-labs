@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/kb-labs/kb-journey/internal/registry"
 	"github.com/kb-labs/kb-journey/internal/shards"
 	"github.com/kb-labs/kb-journey/internal/spec"
+	"github.com/kb-labs/kb-journey/suites/activity"
 	"github.com/kb-labs/kb-journey/suites/installer"
 	"github.com/kb-labs/kb-journey/suites/mcp"
 	"github.com/kb-labs/kb-journey/suites/plugins"
@@ -58,6 +60,7 @@ func newRootCommand() *cobra.Command {
 		newSnapshotCommand(),
 		newListCommand(),
 		newListShardsCommand(),
+		newListSuitesCommand(),
 		newValidateCommand(),
 		newAuditCommand(),
 		newVerifyEvidenceCommand(),
@@ -165,14 +168,41 @@ func builtinSuites(cfg builtinSuiteConfig) map[string]*cases.Suite {
 		RepoRoot:     cfg.WorkspaceRoot,
 		Env:          cfg.Env,
 	})
+	p0CoreSuite := installer.NewP0CoreSuite(installer.P0CoreConfig{
+		CLIBin:       cfg.CLIBin,
+		PlatformRoot: installRoot,
+		ProjectDir:   cfg.ProjectDir,
+		BaseURL:      cfg.BaseURL,
+		Env:          cfg.Env,
+	})
+	workflowsActivitySuite := workflows.NewWorkflowActivitySuite(workflows.Config{
+		CLIBin:     cfg.CLIBin,
+		ProjectDir: cfg.ProjectDir,
+		Env:        cfg.Env,
+	})
+	workflowsResilienceSuite := workflows.NewWorkflowResilienceSuite(workflows.Config{
+		CLIBin:     cfg.CLIBin,
+		ProjectDir: cfg.ProjectDir,
+		Env:        cfg.Env,
+	})
+	activitySuite := activity.NewActivitySuite(activity.Config{
+		CLIBin:     cfg.CLIBin,
+		BaseURL:    cfg.BaseURL,
+		ProjectDir: cfg.ProjectDir,
+		Env:        cfg.Env,
+	})
 
 	return map[string]*cases.Suite{
-		smoke.Name:                  smoke,
-		workflowsSuite.Name:         workflowsSuite,
+		smoke.Name:                    smoke,
+		workflowsSuite.Name:           workflowsSuite,
+		workflowsActivitySuite.Name:   workflowsActivitySuite,
+		workflowsResilienceSuite.Name: workflowsResilienceSuite,
+		activitySuite.Name:            activitySuite,
 		mcpSuite.Name:               mcpSuite,
 		projectsSuite.Name:          projectsSuite,
 		pluginsSuite.Name:           pluginsSuite,
 		installerCorepackSuite.Name: installerCorepackSuite,
+		p0CoreSuite.Name:            p0CoreSuite,
 	}
 }
 
@@ -954,6 +984,28 @@ func newListShardsCommand() *cobra.Command {
 	return cmd
 }
 
+func newListSuitesCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "list-suites",
+		Short: "List runnable registered Go builtinSuites (excluding smoke)",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			suites := builtinSuites(builtinSuiteConfig{})
+			names := make([]string, 0, len(suites))
+			for name := range suites {
+				if name == "smoke" {
+					continue
+				}
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			return result.Return(map[string]any{
+				"count": len(names),
+				"names": names,
+			})
+		},
+	}
+}
+
 func newListCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
@@ -1144,6 +1196,7 @@ func newAuditCommand() *cobra.Command {
 		stepsDir         string
 		scenariosDir     string
 		legacyJourneyDir string
+		studioE2EDir     string
 		failOnStale      bool
 		failOnUnused     bool
 	)
@@ -1164,6 +1217,7 @@ func newAuditCommand() *cobra.Command {
 				StepsDir:         stepsDir,
 				ScenariosDir:     scenariosDir,
 				LegacyJourneyDir: legacyJourneyDir,
+				StudioE2EDir:     studioE2EDir,
 			})
 			if err != nil {
 				return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Journey audit failed.")
@@ -1205,6 +1259,7 @@ func newAuditCommand() *cobra.Command {
 	cmd.Flags().StringVar(&stepsDir, "steps-dir", "", "Directory containing reusable composite *.step.yaml files")
 	cmd.Flags().StringVar(&scenariosDir, "scenarios-dir", "", "Directory containing product-case markdown files (e.g. docs/qa/scenarios)")
 	cmd.Flags().StringVar(&legacyJourneyDir, "legacy-journey-dir", "", "Optional legacy Python journey directory to track Python -> YAML migration")
+	cmd.Flags().StringVar(&studioE2EDir, "studio-e2e-dir", "", "Optional Studio E2E directory to count @S-###.n Playwright claims")
 	cmd.Flags().BoolVar(&failOnStale, "fail-on-stale", false, "Exit non-zero if any YAML claim references an unknown, deprecated, or retired case/step")
 	cmd.Flags().BoolVar(&failOnUnused, "fail-on-unused-steps", false, "Exit non-zero if any composite *.step.yaml file is not referenced by any `uses:`")
 	return cmd

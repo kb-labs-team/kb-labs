@@ -30,7 +30,7 @@ interface WireResponse {
 }
 
 const fixturePath = resolve(
-  fileURLToPath(new URL('../../../../../e2e/journey/fixtures/project-mcp-responses.json', import.meta.url)),
+  fileURLToPath(new URL('../../../../../e2e/fixtures/journey/project-mcp-responses.json', import.meta.url)),
 );
 
 async function postMcp(port: number, id: number, method: string, params: unknown,

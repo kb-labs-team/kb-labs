@@ -169,23 +169,12 @@ test('candidate PR label runs full verification for the exact head without secre
   ]);
 });
 
-test('journey batch and candidate route builds through the same runner entry', () => {
+test('journey batch delegates to Go kb-journey and candidate routes builds through run-remote-stage', () => {
   const batch = readYaml('.github/workflows/journey-batch.yml');
   const candidate = readYaml('.github/workflows/remote-verify.yml');
-  const batchBuild = batch.jobs.producer.steps.find((step) => step.name === 'Produce shared build and candidate');
-  const batchSteps = batch.jobs.producer.steps;
-  const batchCas = batchSteps.find((step) => step.id === 'devkit-cas');
   const candidateBuild = candidate.jobs.build.steps.find((step) => step.name === 'Build selected workspace packages once');
-  assert.equal(batch.jobs.producer.env.KB_DEVKIT_BASE_REF, "${{ format('origin/{0}', github.event.repository.default_branch) }}");
-  assert.equal(batchBuild.run, 'node scripts/ci/run-remote-stage.mjs --journey-batch-prepare "$BATCH_PRODUCER_OUTPUT" "$BATCH_BASELINE"');
-  assert.ok(batchSteps.indexOf(batchCas) < batchSteps.indexOf(batchBuild), 'restore the shared DevKit CAS before the batch build');
-  assert.equal(batchCas.uses, './.github/actions/devkit-cas');
-  assert.equal(batchCas.with.namespace, 'journey');
-  assert.ok(batchCas.with.mode.includes("'off'"), 'manual master batch runs must not write into the trusted namespace');
-  assert.ok(batchCas.with.mode.includes("'read-write'"));
-  assert.equal(batchBuild.env.DEVKIT_CACHE_HIT, '${{ steps.devkit-cas.outputs.cache-hit }}');
-  assert.equal(batchBuild.env.DEVKIT_CACHE_MODE, '${{ steps.devkit-cas.outputs.cache-mode }}');
-  assert.equal(batchBuild.env.DEVKIT_CACHE_STORE_PATH, '${{ steps.devkit-cas.outputs.store-path }}');
+  assert.equal(batch.jobs['kb-journey-gate'].uses, './.github/workflows/kb-journey-gate.yml');
+  assert.equal(batch.jobs['kb-journey-live'].uses, './.github/workflows/kb-journey-live-gate.yml');
   assert.equal(candidateBuild.run, 'node scripts/ci/run-remote-stage.mjs');
 });
 
@@ -311,7 +300,6 @@ test('CAS roles isolate the sole master writer from concurrent fast-lane jobs', 
     ...remote.jobs['internal-tool-test-shards'].steps,
   ].filter((step) => step.uses === './.github/actions/devkit-cas');
   const seed = readYaml('.github/workflows/devkit-cas-seed.yml').jobs.seed.steps.find((step) => step.id === 'devkit-cas');
-  const batch = readYaml('.github/workflows/journey-batch.yml').jobs.producer.steps.find((step) => step.id === 'devkit-cas');
   const action = readYaml('.github/actions/devkit-cas/action.yml');
   const guard = action.runs.steps.find((step) => step.name === 'Validate cache mode and namespace trust');
 
@@ -320,7 +308,6 @@ test('CAS roles isolate the sole master writer from concurrent fast-lane jobs', 
   assert.equal(readers.length, 3);
   assert.ok(readers.every((step) => step.with.namespace === 'verify' && step.with.mode.includes("'read-only'")));
   assert.equal(seed.with.namespace, 'trusted-master-build-only-v1');
-  assert.equal(batch.with.namespace, 'journey');
   assert.equal(action.inputs.namespace.required, true);
   assert.equal(action.inputs['restore-trusted-master'].default, 'true');
   assert.equal(action.runs.steps.find((step) => step.id === 'restore-only').uses, 'actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
@@ -406,7 +393,6 @@ test('remote CAS readers are single-producer, Tier-2 behind GitHub Actions CAS, 
   assert.deepEqual(rwLocations, ['.github/workflows/devkit-cas-seed.yml#seed/Build default master tasks into the CAS']);
   assert.deepEqual(readerLocations.sort(), [
     '.github/workflows/ci-pr.yml#build/Build (affected dependency closure)',
-    '.github/workflows/journey-batch.yml#producer/Produce shared build and candidate',
     '.github/workflows/remote-verify.yml#build/Build selected workspace packages once',
     '.github/workflows/reusable-e2e-platform-build.yml#build/Build all packages (topological order)',
   ]);

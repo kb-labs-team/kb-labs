@@ -141,10 +141,14 @@ func TestBuiltinSuitesWiringAndEnvPrecedence(t *testing.T) {
 	wantSuites := []string{
 		"smoke",
 		"workflows-cli",
+		"workflows-activity",
+		"workflows-resilience",
+		"activity",
 		"project-mcp",
 		"projects-identity-scope",
 		"plugins-review-findings",
 		"installer-explore-corepack",
+		"installer-p0-core",
 	}
 	for _, name := range wantSuites {
 		if suites[name] == nil {

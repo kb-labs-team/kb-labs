@@ -263,7 +263,7 @@ stage "${STAGE_NAMES[$SECRET_STAGE]}" gitleaks detect --source . --config .gitle
 if [[ "${INSTALL_FAILED:-0}" == 1 ]]; then
   JOURNEY_CANDIDATE_READY=0
 else
-  stage "${STAGE_NAMES[$CANDIDATE_STAGE]}" e2e/journey/prepare-candidate.sh || exit 1
+  stage "${STAGE_NAMES[$CANDIDATE_STAGE]}" bash -c 'cd tools/kb-journey && go run ./cmd/kb-journey validate --shards-file ./shards.yaml --spec ./suites --steps-dir ./steps --json' || exit 1
   if [[ "$LAST_STAGE_EXIT" == 0 ]]; then JOURNEY_CANDIDATE_READY=1; else JOURNEY_CANDIDATE_READY=0; ((KEEP_GOING)) || exit 1; fi
 fi
 if ((JOURNEY_CANDIDATE_READY)); then
@@ -281,19 +281,15 @@ mkdir -p .journey/reports
 rm -f .journey/reports/service-local.json .journey/reports/service-secured.json .journey/reports/service-auth-local.json .journey/reports/service-auth-secured.json
 if ((JOURNEY_CANDIDATE_READY)); then
 if ((FULL)); then
-stage "${STAGE_NAMES[$JOURNEY_STAGE]}" e2e/journey/run.sh --no-build || true
+stage "${STAGE_NAMES[$JOURNEY_STAGE]}" bash -c 'cd tools/kb-journey && go test -race ./...' || true
 FULL_JOURNEY_EXIT="$LAST_STAGE_EXIT"
-stage "${STAGE_NAMES[$AGGREGATION_STAGE]}" python3 e2e/journey/nightly_report.py --results .journey/reports --profile local --profile secured \
-  --journey-exit "local=$FULL_JOURNEY_EXIT" --journey-exit "secured=$FULL_JOURNEY_EXIT" \
-  --json "$OUT/capabilities.json" --summary "$OUT/capabilities.md" || true
+stage "${STAGE_NAMES[$AGGREGATION_STAGE]}" bash -c 'cd tools/kb-journey && go run ./cmd/kb-journey audit --spec ./suites --steps-dir ./steps --scenarios-dir ../../docs/qa/scenarios --studio-e2e-dir ../../e2e/studio --fail-on-stale --fail-on-unused-steps --json > "$1"' _ "$OUT/capabilities.json" || true
 else
-stage "${STAGE_NAMES[$LOCAL_JOURNEY_STAGE]}" env KB_JOURNEY_ONLY=service-local:explore e2e/journey/run.sh --no-build || true
+stage "${STAGE_NAMES[$LOCAL_JOURNEY_STAGE]}" bash -c 'cd tools/kb-journey && go run ./cmd/kb-journey validate --spec ./steps --json && go test -race ./suites/installer ./suites/workflows ./suites/mcp ./suites/activity' || true
 LOCAL_JOURNEY_EXIT="$LAST_STAGE_EXIT"
-stage "${STAGE_NAMES[$SECURED_JOURNEY_STAGE]}" env KB_JOURNEY_ONLY=service-secured:explore e2e/journey/run.sh --no-build || true
+stage "${STAGE_NAMES[$SECURED_JOURNEY_STAGE]}" bash -c 'cd tools/kb-journey && go run ./cmd/kb-journey validate --shards-file ./shards.yaml --spec ./suites --steps-dir ./steps --json' || true
 SECURED_JOURNEY_EXIT="$LAST_STAGE_EXIT"
-stage "${STAGE_NAMES[$AGGREGATION_STAGE]}" python3 e2e/journey/nightly_report.py --results .journey/reports --profile local --profile secured \
-  --journey-exit "local=$LOCAL_JOURNEY_EXIT" --journey-exit "secured=$SECURED_JOURNEY_EXIT" \
-  --json "$OUT/capabilities.json" --summary "$OUT/capabilities.md" || true
+stage "${STAGE_NAMES[$AGGREGATION_STAGE]}" bash -c 'cd tools/kb-journey && go run ./cmd/kb-journey audit --spec ./suites --steps-dir ./steps --scenarios-dir ../../docs/qa/scenarios --studio-e2e-dir ../../e2e/studio --fail-on-stale --fail-on-unused-steps --json > "$1"' _ "$OUT/capabilities.json" || true
 fi
 else
   if [[ "${INSTALL_FAILED:-0}" != 1 ]]; then

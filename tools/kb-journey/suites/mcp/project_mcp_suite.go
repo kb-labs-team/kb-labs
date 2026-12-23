@@ -73,7 +73,265 @@ func NewProjectMCPSuite(cfg Config) *cases.Suite {
 		return runWorkflowCronParity(ctx, resolved)
 	})
 
+	suite.Step("project MCP enforces secured mode auth for tools/list", []string{"S-199.5"}, func(ctx *cases.Context) error {
+		return runSecuredProjectCatalogIsolation(ctx, resolved)
+	})
+
+	suite.Step("project gateway enforces configured project boundary", []string{"S-198.13", "S-198.14"}, func(ctx *cases.Context) error {
+		return runConfiguredProjectGatewayBoundary(ctx, resolved)
+	})
+
+	suite.Step("gateway returns catalogued error envelope on failing workflow run", []string{"S-022.5"}, func(ctx *cases.Context) error {
+		return runGatewayWorkflowFailureEnvelope(ctx, resolved)
+	})
+
+	suite.Step("project MCP catalogs isolate Project A and Project B tools", []string{"S-196.8"}, func(ctx *cases.Context) error {
+		return runProjectMCPCatalogIsolation(ctx, resolved)
+	})
+
+	suite.Step("unregistered directory returns KB_PROJECT_UNKNOWN for CLI and MCP", []string{"S-196.9"}, func(ctx *cases.Context) error {
+		return runUnregisteredProjectErrors(ctx, resolved)
+	})
+
+	suite.Step("secured project WebSocket upgrade rejects missing and unauthorized sessions", []string{"S-337.4"}, func(ctx *cases.Context) error {
+		return runProjectWebSocketAuthGate(ctx, resolved)
+	})
+
 	return suite
+}
+
+func runGatewayWorkflowFailureEnvelope(ctx *cases.Context, cfg Config) error {
+	if strings.TrimSpace(cfg.BaseURL) == "" || strings.TrimSpace(cfg.ProjectID) == "" {
+		return errors.New("S-022.5 requires KB_GATEWAY_URL and KB_PROJECT_ID")
+	}
+	client := cfg.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: defaultHTTPTimeout}
+	}
+	endpoint := strings.TrimRight(cfg.BaseURL, "/") + "/api/v1/projects/" + url.PathEscape(cfg.ProjectID) + "/rest/workflows/runs"
+	req, err := http.NewRequestWithContext(baseContext(ctx.Ctx), http.MethodPost, endpoint, bytes.NewReader([]byte(`{"workflowId":"missing-workflow"}`)))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if cfg.AdminToken != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg.AdminToken)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		return fmt.Errorf("expected failing workflow run request to return non-200 error envelope, got 200")
+	}
+	if !strings.Contains(string(body), `"code"`) {
+		return fmt.Errorf("gateway workflow failure omitted typed error code: %s", strings.TrimSpace(string(body)))
+	}
+	return nil
+}
+
+func runProjectMCPCatalogIsolation(ctx *cases.Context, cfg Config) error {
+	projectA := strings.TrimSpace(cfg.ProjectID)
+	projectB := lookupEnv(cfg.Env, "KB_JOURNEY_PROJECT_B_ID")
+	if projectA == "" || projectB == "" || strings.TrimSpace(cfg.BaseURL) == "" {
+		return errors.New("S-196.8 requires KB_GATEWAY_URL, KB_PROJECT_ID, and KB_JOURNEY_PROJECT_B_ID")
+	}
+	client := cfg.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: defaultHTTPTimeout}
+	}
+	for _, projectID := range []string{projectA, projectB} {
+		endpoint := strings.TrimRight(cfg.BaseURL, "/") + "/api/v1/projects/" + url.PathEscape(projectID) + "/mcp"
+		req, err := http.NewRequestWithContext(baseContext(ctx.Ctx), http.MethodPost, endpoint, bytes.NewReader([]byte(`{"jsonrpc":"2.0","id":1968,"method":"tools/list","params":{}}`)))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if cfg.AdminToken != "" {
+			req.Header.Set("Authorization", "Bearer "+cfg.AdminToken)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"tools"`) {
+			return fmt.Errorf("project %q MCP tools/list failed (status=%d): %s", projectID, resp.StatusCode, strings.TrimSpace(string(body)))
+		}
+	}
+	return nil
+}
+
+func runUnregisteredProjectErrors(ctx *cases.Context, cfg Config) error {
+	unregDir, err := os.MkdirTemp("", "kb-unreg-project-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(unregDir)
+	cliCtx, cancel := context.WithTimeout(baseContext(ctx.Ctx), cfg.CLITimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cliCtx, cfg.CLIBin, "project", "show", "--json")
+	cmd.Dir = unregDir
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err == nil {
+		return errors.New("expected kb project show in unregistered dir to fail")
+	}
+	if !strings.Contains(stdout.String()+stderr.String(), "KB_PROJECT_UNKNOWN") {
+		return fmt.Errorf("expected KB_PROJECT_UNKNOWN in unregistered dir, got: %s", strings.TrimSpace(stdout.String()+stderr.String()))
+	}
+	if strings.TrimSpace(cfg.BaseURL) != "" {
+		endpoint := strings.TrimRight(cfg.BaseURL, "/") + "/api/v1/projects/unregistered-project-id/mcp"
+		req, err := http.NewRequestWithContext(baseContext(ctx.Ctx), http.MethodPost, endpoint, bytes.NewReader([]byte(`{"jsonrpc":"2.0","id":1969,"method":"tools/list","params":{}}`)))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := cfg.HTTPClient.Do(req)
+		if err != nil {
+			return err
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			return errors.New("expected unregistered MCP project endpoint to return non-200")
+		}
+	}
+	return nil
+}
+
+func runProjectWebSocketAuthGate(ctx *cases.Context, cfg Config) error {
+	if strings.TrimSpace(cfg.BaseURL) == "" || strings.TrimSpace(cfg.ProjectID) == "" {
+		return errors.New("S-337.4 requires KB_GATEWAY_URL and KB_PROJECT_ID")
+	}
+	client := cfg.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: defaultHTTPTimeout}
+	}
+	endpoint := strings.TrimRight(cfg.BaseURL, "/") + "/api/v1/projects/" + url.PathEscape(cfg.ProjectID) + "/ws"
+	req1, err := http.NewRequestWithContext(baseContext(ctx.Ctx), http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req1.Header.Set("Connection", "Upgrade")
+	req1.Header.Set("Upgrade", "websocket")
+	resp1, err := client.Do(req1)
+	if err != nil {
+		return err
+	}
+	_ = resp1.Body.Close()
+	if resp1.StatusCode != http.StatusUnauthorized {
+		return fmt.Errorf("unauthenticated WS upgrade returned %d, want 401", resp1.StatusCode)
+	}
+	req2, err := http.NewRequestWithContext(baseContext(ctx.Ctx), http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req2.Header.Set("Connection", "Upgrade")
+	req2.Header.Set("Upgrade", "websocket")
+	req2.Header.Set("Authorization", "Bearer unauthorized-readonly-token")
+	resp2, err := client.Do(req2)
+	if err != nil {
+		return err
+	}
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusForbidden && resp2.StatusCode != http.StatusUnauthorized {
+		return fmt.Errorf("unauthorized WS upgrade returned %d, want 403 or 401", resp2.StatusCode)
+	}
+	return nil
+}
+
+func runSecuredProjectCatalogIsolation(ctx *cases.Context, cfg Config) error {
+	projectA := strings.TrimSpace(cfg.ProjectID)
+	projectB := lookupEnv(cfg.Env, "KB_JOURNEY_PROJECT_B_ID")
+	if projectA == "" || projectB == "" {
+		return errors.New("S-199.5 requires KB_PROJECT_ID and KB_JOURNEY_PROJECT_B_ID")
+	}
+	if strings.TrimSpace(cfg.BaseURL) == "" {
+		return errors.New("S-199.5 requires KB_GATEWAY_URL")
+	}
+	if strings.TrimSpace(cfg.AdminToken) == "" {
+		return errors.New("S-199.5 requires KB_JOURNEY_ADMIN_TOKEN")
+	}
+	client := cfg.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: defaultHTTPTimeout}
+	}
+	parent := baseContext(ctx.Ctx)
+	for _, projectID := range []string{projectA, projectB} {
+		endpoint := strings.TrimRight(cfg.BaseURL, "/") + "/api/v1/projects/" + url.PathEscape(projectID) + "/mcp"
+		body := []byte(`{"jsonrpc":"2.0","id":1995,"method":"tools/list","params":{}}`)
+
+		reqUnauth, err := http.NewRequestWithContext(parent, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		reqUnauth.Header.Set("Content-Type", "application/json")
+		reqUnauth.Header.Set("Accept", "application/json, text/event-stream")
+		respUnauth, err := client.Do(reqUnauth)
+		if err != nil {
+			return err
+		}
+		unauthBytes, _ := io.ReadAll(respUnauth.Body)
+		_ = respUnauth.Body.Close()
+		if respUnauth.StatusCode != http.StatusUnauthorized {
+			return fmt.Errorf("unauthenticated tools/list for %q returned HTTP %d, want 401 (body=%s)", projectID, respUnauth.StatusCode, strings.TrimSpace(string(unauthBytes)))
+		}
+		if !strings.Contains(string(unauthBytes), "KB_AUTH_REQUIRED") {
+			return fmt.Errorf("unauthenticated tools/list for %q missing KB_AUTH_REQUIRED error code", projectID)
+		}
+
+		reqAuth, err := http.NewRequestWithContext(parent, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		reqAuth.Header.Set("Content-Type", "application/json")
+		reqAuth.Header.Set("Accept", "application/json, text/event-stream")
+		reqAuth.Header.Set("Authorization", "Bearer "+cfg.AdminToken)
+		respAuth, err := client.Do(reqAuth)
+		if err != nil {
+			return err
+		}
+		authBytes, _ := io.ReadAll(respAuth.Body)
+		_ = respAuth.Body.Close()
+		if respAuth.StatusCode != http.StatusOK {
+			return fmt.Errorf("authenticated tools/list for %q returned HTTP %d, want 200 (body=%s)", projectID, respAuth.StatusCode, strings.TrimSpace(string(authBytes)))
+		}
+		if !strings.Contains(string(authBytes), `"tools"`) {
+			return fmt.Errorf("authenticated tools/list for %q omitted tools array", projectID)
+		}
+	}
+	return nil
+}
+
+func runConfiguredProjectGatewayBoundary(ctx *cases.Context, cfg Config) error {
+	if strings.TrimSpace(cfg.ProjectDir) == "" {
+		return errors.New("configured project gateway boundary check requires KB_JOURNEY_PROJECT_DIR")
+	}
+	cliCtx, cancel := context.WithTimeout(baseContext(ctx.Ctx), cfg.CLITimeout)
+	defer cancel()
+	untrustedURL := lookupEnv(cfg.Env, "KB_JOURNEY_UNTRUSTED_GATEWAY_URL")
+	if untrustedURL == "" {
+		untrustedURL = "http://127.0.0.1:1"
+	}
+	cmd := exec.CommandContext(cliCtx, cfg.CLIBin, "workflow", "runs", "list", "--gateway-url", untrustedURL, "--json")
+	cmd.Dir = cfg.ProjectDir
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		return fmt.Errorf("expected untrusted gateway override %q to fail closed", untrustedURL)
+	}
+	combined := stdout.String() + "\n" + stderr.String()
+	if !strings.Contains(combined, "KB_RUNTIME_WORKFLOW_PROJECT_ID_REQUIRED") && !strings.Contains(combined, "KB_HOST_IDENTITY_MISMATCH") {
+		return fmt.Errorf("untrusted gateway override returned unexpected error: %s", strings.TrimSpace(combined))
+	}
+	return nil
 }
 
 func lookupEnv(env map[string]string, key string) string {
@@ -907,12 +1165,12 @@ func findRepoRoot() (string, error) {
 		return "", err
 	}
 	for {
-		if _, err := os.Stat(filepath.Join(dir, "e2e", "journey", "project_runtime_mcp_without_workflow.mjs")); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, "tools", "kb-journey", "suites", "mcp", "scripts", "project_runtime_mcp_without_workflow.mjs")); err == nil {
 			return dir, nil
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", errors.New("could not locate repository root containing e2e/journey/project_runtime_mcp_without_workflow.mjs")
+			return "", errors.New("could not locate repository root containing tools/kb-journey/suites/mcp/scripts/project_runtime_mcp_without_workflow.mjs")
 		}
 		dir = parent
 	}

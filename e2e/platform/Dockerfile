@@ -79,7 +79,7 @@ COPY --from=release-index-builder /out/release-index.json /release-index.json
 COPY e2e/platform/registry-manifest.json /e2e-registry-manifest.json
 COPY e2e/platform/registry-install-config.mjs /registry-install-config.mjs
 
-COPY e2e/journey/invocations.py e2e/journey/journey_values.py e2e/journey/redaction.py e2e/journey/jsonl.py e2e/journey/journey_resources.py e2e/journey/platform_registry_plan.py /opt/kb-journey/e2e/journey/
+COPY e2e/platform/helpers/invocations.py e2e/platform/helpers/journey_values.py e2e/platform/helpers/redaction.py e2e/platform/helpers/jsonl.py e2e/platform/helpers/journey_resources.py e2e/platform/helpers/platform_registry_plan.py /opt/kb-journey/e2e/platform/helpers/
 COPY core/platform/src/error-envelope/errors.catalog.json /opt/kb-journey/core/platform/src/error-envelope/errors.catalog.json
 COPY tools/clikit/diag/gen/main.go /opt/kb-journey/tools/clikit/diag/gen/main.go
 COPY tools/kb-create/main.go /opt/kb-journey/tools/kb-create/main.go

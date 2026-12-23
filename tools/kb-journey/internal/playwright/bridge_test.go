@@ -101,3 +101,49 @@ func TestParsePlaywrightReportAndCopyFailureArtifacts(t *testing.T) {
 		t.Errorf("summary.json leaked secret: %s", sumGot)
 	}
 }
+
+func TestParsePlaywrightReportFailsOnAllSkipped(t *testing.T) {
+	jsonReport := `{
+	  "suites": [
+	    {
+	      "title": "internationalization.spec.ts",
+	      "specs": [
+	        {
+	          "title": "@S-397.1 switches locale to Russian",
+	          "ok": true,
+	          "tests": [{ "status": "skipped", "results": [{ "status": "skipped", "duration": 0 }] }]
+	        },
+	        {
+	          "title": "@S-397.2 persists locale across reload",
+	          "ok": true,
+	          "tests": [{ "status": "skipped", "results": [{ "status": "skipped", "duration": 0 }] }]
+	        }
+	      ]
+	    }
+	  ]
+	}`
+
+	_, err := ParseReport([]byte(jsonReport), ParseOptions{
+		RunID: "pw-all-skipped",
+		Mode:  "local",
+	})
+	if err == nil {
+		t.Fatal("expected error when all specs are skipped, got nil")
+	}
+	if !strings.Contains(err.Error(), "skipped") || !strings.Contains(err.Error(), "0 of 2") {
+		t.Errorf("unexpected error message: %v", err)
+	}
+}
+
+func TestParsePlaywrightReportFailsOnEmptyReport(t *testing.T) {
+	_, err := ParseReport([]byte(`{"suites":[]}`), ParseOptions{
+		RunID: "pw-empty",
+		Mode:  "local",
+	})
+	if err == nil {
+		t.Fatal("expected error when report contains 0 specs, got nil")
+	}
+	if !strings.Contains(err.Error(), "0 specs") {
+		t.Errorf("unexpected error message: %v", err)
+	}
+}

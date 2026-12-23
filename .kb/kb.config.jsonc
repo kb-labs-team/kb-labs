@@ -232,7 +232,7 @@
                   "plugins/*",
                   "plugins/fixtures/*",
                   "templates/*",
-                  "e2e/journey/fixtures/*",
+                  "e2e/fixtures/journey/*",
                   "{{.Name}}",
                   "@product-name/*",
                   "tmp/notifier-test",

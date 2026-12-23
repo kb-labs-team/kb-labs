@@ -3,27 +3,27 @@
     "directory": "e2e/fixtures/adapters/llm-deterministic"
   },
   {
-    "directory": "e2e/journey/fixtures/analytics-emitter"
+    "directory": "e2e/fixtures/journey/analytics-emitter"
   },
   {
-    "directory": "e2e/journey/fixtures/activity-publisher"
+    "directory": "e2e/fixtures/journey/activity-publisher"
   },
   {
-    "directory": "e2e/journey/fixtures/plugin-error"
+    "directory": "e2e/fixtures/journey/plugin-error"
   },
   {
-    "directory": "e2e/journey/fixtures/npm-only"
+    "directory": "e2e/fixtures/journey/npm-only"
   },
   {
-    "directory": "e2e/journey/fixtures/update-plugin"
+    "directory": "e2e/fixtures/journey/update-plugin"
   },
   {
-    "directory": "e2e/journey/fixtures/update-adapter"
+    "directory": "e2e/fixtures/journey/update-adapter"
   },
   {
-    "directory": "e2e/journey/fixtures/legacy-zod3-settings"
+    "directory": "e2e/fixtures/journey/legacy-zod3-settings"
   },
   {
-    "directory": "e2e/journey/fixtures/cron-fixture"
+    "directory": "e2e/fixtures/journey/cron-fixture"
   }
 ]

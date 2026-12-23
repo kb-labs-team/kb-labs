@@ -7,7 +7,7 @@ import path from 'node:path';
 
 const checks = [
   ['Go suite and workflow contract tests', [process.execPath, '--test', 'scripts/ci/go-module-suite.test.mjs']],
-  ['Journey unit tests', ['python3', '-m', 'unittest', 'discover', '-s', 'e2e/journey', '-p', 'test_*.py']],
+  ['Journey unit tests', ['bash', '-c', 'cd tools/kb-journey && go test ./...']],
 ];
 const checkName = process.env.KB_DEVKIT_CHECK_NAME;
 const workspaceRoot = process.env.KB_DEVKIT_WORKSPACE_ROOT ?? process.cwd();

@@ -5,10 +5,10 @@ import { runStage } from './remote-verify-stage.mjs';
 import { mirrorStreamsToFile } from './remote-stage-output.mjs';
 
 if (process.argv[2] === '--journey-batch-prepare') {
-  const [output, baseline] = process.argv.slice(3);
+  const [output] = process.argv.slice(3);
   if (!output) throw new Error('Usage: node scripts/ci/run-remote-stage.mjs --journey-batch-prepare <output-dir> [baseline]');
-  const result = spawnSync('bash', ['e2e/journey/batch.sh', 'prepare', output, ...(baseline ? [baseline] : [])], {
-    cwd: process.cwd(), env: process.env, stdio: 'inherit',
+  const result = spawnSync('go', ['run', './cmd/kb-journey', 'validate', '--shards-file', './shards.yaml', '--spec', './suites', '--steps-dir', './steps', '--json'], {
+    cwd: `${process.cwd()}/tools/kb-journey`, env: process.env, stdio: 'inherit',
   });
   if (result.error) throw result.error;
   process.exit(result.status ?? 1);

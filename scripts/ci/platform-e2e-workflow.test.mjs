@@ -63,6 +63,7 @@ test('nightly pins installer and platform E2E to its triggering commit', () => {
   assert.ok(nightly.jobs.report.needs.includes('platform-e2e'), 'the scheduled run remains fail-closed on platform E2E');
   assert.ok(nightly.jobs.report.needs.includes('platform-e2e'));
   const installer = workflow('reusable-installer-journey.yml');
-  assert.match(installer.jobs.prepare.steps.find((step) => step.name === 'Verify source revision').run, /git rev-parse HEAD/);
-  assert.match(installer.jobs.prepare.steps.find((step) => step.name === 'Verify source revision').run, /test "\$actual" = "\$EXPECTED_SHA"/);
+  assert.equal(installer.jobs['kb-journey-gate'].uses, './.github/workflows/kb-journey-gate.yml');
+  assert.equal(installer.jobs['kb-journey-live'].uses, './.github/workflows/kb-journey-live-gate.yml');
+  assert.equal(installer.jobs['kb-journey-live'].with.require_secured, '${{ inputs.require_secured }}');
 });

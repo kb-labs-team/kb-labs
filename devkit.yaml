@@ -39,7 +39,7 @@ workspace:
 
     fixture:
       match:
-        - "e2e/journey/fixtures/*"
+        - "e2e/fixtures/journey/*"
       language: javascript
       preset: candidate-fixture
 
