@@ -794,7 +794,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
     if (this.inTransaction) {
       return fn();
     }
-    this.db.exec('BEGIN');
+    this.db.exec('BEGIN IMMEDIATE');
     try {
       const r = fn();
       this.db.exec('COMMIT');

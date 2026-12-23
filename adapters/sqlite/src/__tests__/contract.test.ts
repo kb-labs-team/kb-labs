@@ -12,8 +12,10 @@
  */
 
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { expect, it } from 'vitest';
 import type { BaseDocument } from '@kb-labs/sdk';
 
@@ -115,3 +117,94 @@ it.each([true, false])('commits conditional writes independently of a rolled-bac
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it.each(['updateById', 'updateOne'] as const)(
+  'waits on busy_timeout and avoids SQLITE_BUSY during concurrent %s against a separate WAL handle',
+  async (method) => {
+    interface TestDocument extends BaseDocument {
+      status: string;
+      note: string;
+    }
+
+    const root = await mkdtemp(join(tmpdir(), 'kb-doc-busy-'));
+    const filename = join(root, 'concurrent.sqlite');
+    const db = createSqliteDocumentDatabase({ filename, ttlSweepIntervalMs: 0 });
+    const collection = 'concurrent_updates';
+    const betterSqlite3Path = createRequire(import.meta.url).resolve('better-sqlite3');
+    let worker: Worker | undefined;
+    try {
+      await db.ensureCollection(collection);
+      const record = await db.insertOne<TestDocument>(collection, {
+        status: 'pending',
+        note: 'initial',
+      });
+
+      const workerCode = `
+        const { parentPort, workerData } = require('node:worker_threads');
+        const Database = require(workerData.betterSqlite3Path);
+        const db = new Database(workerData.filename);
+        try {
+          db.pragma('journal_mode = WAL');
+          db.pragma('busy_timeout = 5000');
+          db.exec('BEGIN IMMEDIATE');
+          parentPort.postMessage('locked');
+          const row = db.prepare(\`SELECT data FROM doc_\${workerData.collection} WHERE id = ?\`).get(workerData.id);
+          const data = JSON.parse(row.data);
+          data.note = 'from-worker';
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+          db.prepare(\`UPDATE doc_\${workerData.collection} SET data = ?, updated_at = ? WHERE id = ?\`)
+            .run(JSON.stringify(data), Date.now(), workerData.id);
+          db.exec('COMMIT');
+          parentPort.postMessage('committed');
+        } catch (err) {
+          try { db.exec('ROLLBACK'); } catch {}
+          throw err;
+        } finally {
+          db.close();
+        }
+      `;
+
+      let onLocked!: () => void;
+      const locked = new Promise<void>((resolve) => { onLocked = resolve; });
+      const workerDone = new Promise<void>((resolve, reject) => {
+        worker = new Worker(workerCode, {
+          eval: true,
+          workerData: { betterSqlite3Path, filename, collection, id: record.id },
+        });
+        worker.on('message', (msg) => {
+          if (msg === 'locked') { onLocked(); }
+          if (msg === 'committed') { resolve(); }
+        });
+        worker.on('error', reject);
+        worker.on('exit', (code) => {
+          if (code !== 0) {
+            reject(new Error(`Worker exited with code ${code}`));
+          }
+        });
+      });
+
+      await locked;
+
+      const updated = method === 'updateById'
+        ? await db.updateById<TestDocument>(collection, record.id, { $set: { status: 'from-main' } })
+        : await db.updateOne<TestDocument>(collection, { id: record.id }, { $set: { status: 'from-main' } });
+
+      await workerDone;
+
+      expect(updated).toMatchObject({
+        id: record.id,
+        status: 'from-main',
+        note: 'from-worker',
+      });
+      await expect(db.findById<TestDocument>(collection, record.id)).resolves.toMatchObject({
+        id: record.id,
+        status: 'from-main',
+        note: 'from-worker',
+      });
+    } finally {
+      if (worker) { await worker.terminate(); }
+      await db.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
