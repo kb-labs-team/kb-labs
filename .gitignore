@@ -125,6 +125,9 @@ deploy/docker/
 .kb/logs/
 # installer-managed; workspace development uses .kb/devservices.stand.yaml
 .kb/devservices.yaml
+# Machine-local platform config layer (secrets, private plugins, local overrides)
+.kb/kb.config.local.jsonc
+.kb/kb.config.local.json
 # Local launcher secret state and atomic replacement files.
 .kb/v2/secret-state.json
 .kb/v2/.secret-state-*

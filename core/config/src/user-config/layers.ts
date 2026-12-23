@@ -8,8 +8,10 @@
  *   1. `manifest`   plugin settings defaults from the plugin manifest
  *   2. `generated`  `<platformRoot>/.kb/generated/*.json|jsonc`
  *   3. `platform`   `<platformRoot>/.kb/kb.config.*`
- *   4. `project`    `$KB_HOME/state/<projectId>/config.jsonc`
- *   5. `overlay`    `$KB_HOME/state/<projectId>/overlays/*.jsonc`
+ *   4. `local`      `<platformRoot>/.kb/kb.config.local.*` (machine-local, gitignored)
+ *   5. `container`  `<platformRoot>/.kb/kb.config.override.json` (Helm/container topology)
+ *   6. `project`    `$KB_HOME/state/<projectId>/config.jsonc`
+ *   7. `overlay`    `$KB_HOME/state/<projectId>/overlays/*.jsonc`
  *
  * The user config files are written ONLY by `setUserConfigValue` and
  * `unsetUserConfigValue`. One writer per file.
@@ -22,10 +24,10 @@ import { readJsonWithDiagnostics } from '../runtime/runtime.js';
 import { mergeOverlay } from '../overlay/merge.js';
 import type { Diagnostic } from '../types/index.js';
 
-export type ConfigLayerName = 'manifest' | 'generated' | 'platform' | 'container' | 'project' | 'overlay';
+export type ConfigLayerName = 'manifest' | 'generated' | 'platform' | 'local' | 'container' | 'project' | 'overlay';
 
 /** Layer names ordered from the lowest to the highest precedence. */
-export const CONFIG_LAYER_ORDER: readonly ConfigLayerName[] = ['manifest', 'generated', 'platform', 'container', 'project', 'overlay'];
+export const CONFIG_LAYER_ORDER: readonly ConfigLayerName[] = ['manifest', 'generated', 'platform', 'local', 'container', 'project', 'overlay'];
 
 /** Directory (relative to a root) that holds installer-written config. */
 export const GENERATED_CONFIG_DIR = path.join('.kb', 'generated');
@@ -47,6 +49,14 @@ export const PLATFORM_USER_CONFIG_CANDIDATES = [
   'kb.config.jsonc',
   path.join('.kb', 'kb.config.json'),
   path.join('.kb', 'kb.config.jsonc'),
+] as const;
+
+/** Machine-local platform override candidates (gitignored), low-to-high. */
+export const PLATFORM_LOCAL_CONFIG_CANDIDATES = [
+  'kb.config.local.json',
+  'kb.config.local.jsonc',
+  path.join('.kb', 'kb.config.local.json'),
+  path.join('.kb', 'kb.config.local.jsonc'),
 ] as const;
 
 /** Absolute path of the user config file `config set` writes for a root. */
@@ -91,6 +101,11 @@ export async function loadPlatformUserLayerFiles(root: string): Promise<ConfigFi
   return loadConfigFilesAtRoot(root, PLATFORM_USER_CONFIG_CANDIDATES, 'platform');
 }
 
+/** Read the optional machine-local platform config layer (`.kb/kb.config.local.*`). */
+export async function loadPlatformLocalLayer(root: string): Promise<ConfigFilesLayerResult> {
+  return loadConfigFilesAtRoot(root, PLATFORM_LOCAL_CONFIG_CANDIDATES, 'local');
+}
+
 /** Read the optional Helm/container-owned platform override layer. */
 export async function loadPlatformContainerLayer(root: string): Promise<ConfigFilesLayerResult> {
   return loadConfigFilesAtRoot(root, [path.join('.kb', 'kb.config.override.json')], 'container');
@@ -99,7 +114,7 @@ export async function loadPlatformContainerLayer(root: string): Promise<ConfigFi
 async function loadConfigFilesAtRoot(
   root: string,
   candidates: readonly string[],
-  layer: 'platform' | 'container',
+  layer: 'platform' | 'local' | 'container',
 ): Promise<ConfigFilesLayerResult> {
   const files: ConfigLayerFile[] = [];
   const paths: string[] = [];
@@ -303,5 +318,79 @@ export function buildProvenance(
       result[segments.join('.')] = entry;
     }
   }
+  return result;
+}
+
+export type ConfigTraceAction = 'set' | 'replace' | 'append';
+
+export interface ConfigTraceStep {
+  layer: ConfigLayerName;
+  source: string;
+  action: ConfigTraceAction;
+  value: unknown;
+}
+
+export interface ValueTrace {
+  /** Winning layer that supplied the effective value. */
+  layer: ConfigLayerName;
+  /** File that supplied the winning value. */
+  source: string;
+  /** Effective merged value. */
+  value: unknown;
+  /** True when more than one layer contributed or replaced this key. */
+  overridden: boolean;
+  /** Ordered low-to-high history of every layer touching this key. */
+  history: ConfigTraceStep[];
+}
+
+/**
+ * Build a full low-to-high override trace for every leaf in `merged`.
+ * `layers` must be ordered lowest to highest precedence, matching the merge.
+ */
+export function buildConfigTrace(
+  layers: readonly ConfigLayerFile[],
+  merged: Record<string, unknown>,
+): Record<string, ValueTrace> {
+  const result: Record<string, ValueTrace> = {};
+  const leaves: string[][] = [];
+  collectLeaves(merged, [], leaves);
+
+  for (const segments of leaves) {
+    const history: ConfigTraceStep[] = [];
+    const leafValue = valueAt(merged, segments).value;
+
+    for (const file of layers) {
+      const hit = valueAt(file.data, segments);
+      if (!hit.found) {
+        continue;
+      }
+      let action: ConfigTraceAction;
+      if (history.length === 0) {
+        action = 'set';
+      } else if (Array.isArray(hit.value) && appendsArrayAt(file.data, segments)) {
+        action = 'append';
+      } else {
+        action = 'replace';
+      }
+      history.push({
+        layer: file.layer,
+        source: file.path,
+        action,
+        value: hit.value,
+      });
+    }
+
+    if (history.length > 0) {
+      const winner = history.at(-1)!;
+      result[segments.join('.')] = {
+        layer: winner.layer,
+        source: winner.source,
+        value: leafValue,
+        overridden: history.length > 1,
+        history,
+      };
+    }
+  }
+
   return result;
 }

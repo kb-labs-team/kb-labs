@@ -10,6 +10,7 @@ shards:
     description: Projects, adapter bindings, and CLI diagnostics/developer flows
     specs:
       - suites/adapters/adapter-binding.journey.yaml
+      - suites/cli/config-local-and-tracing.journey.yaml
       - suites/cli/diagnostics-and-observability.journey.yaml
       - suites/cli/help-and-developer-flows.journey.yaml
       - suites/projects/multi-project-isolation.journey.yaml
