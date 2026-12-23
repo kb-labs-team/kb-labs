@@ -959,10 +959,187 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  go_suites_macos:
+    name: Go suites (macOS) / Execute registered builtinSuites
+    needs: [prepare, base_snapshot_macos]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.mode == 'live' && needs.base_snapshot_macos.result == 'success' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kb-journey-bins-darwin
+          path: ${{ runner.temp }}/kb-journey-bins
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kb-journey-base-snapshot-macos
+          path: ${{ runner.temp }}/kb-journey-base-snapshot-archive
+      - name: Download compact macOS candidate registry
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kb-journey-candidate-registry-macos
+          path: ${{ runner.temp }}/kb-journey-candidate-registry-archive
+
+      - name: Start macOS Go suites candidate registry
+        env:
+          REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-archive/kb-journey-candidate-registry-macos.tar
+          REG_WORK: ${{ runner.temp }}/kb-journey-candidate-registry
+        run: bash scripts/ci/kb-journey-candidate-registry-ctl.sh start
+
+      - name: Run registered Go suites on macOS and emit timing report
+        env:
+          BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-archive/kb-journey-base-snapshot-macos.tar
+          SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
+          REPORT_DIR: ${{ runner.temp }}/kb-journey-go-suites-reports
+          TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
+        run: |
+          set -euo pipefail
+          mkdir -p "$TIMING_DIR" "$REPORT_DIR"
+          chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
+          export PATH="$BIN_DIR:$PATH"
+
+          now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+
+          t0=$(now_ms)
+          "$BIN_DIR/kb-journey" --version
+          "$BIN_DIR/kb-create" --version
+          rm -rf "$SNAP_WORK"
+          mkdir -p "$SNAP_WORK"
+          tar -C "$SNAP_WORK" -xf "$SNAP_TAR"
+          "$BIN_DIR/kb-journey" snapshot inspect --dir "$SNAP_WORK/root" --json
+          t1=$(now_ms)
+
+          suites=()
+          while IFS= read -r suite_name; do
+            if [[ -n "$suite_name" ]]; then
+              suites+=("$suite_name")
+            fi
+          done < <("$BIN_DIR/kb-journey" list-suites --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
+          if [[ "${#suites[@]}" -eq 0 ]]; then
+            echo "::error::kb-journey list-suites returned 0 suites." >&2
+            exit 1
+          fi
+          echo "Discovered ${#suites[@]} runnable Go suites on macOS: ${suites[*]}"
+
+          status="success"
+          failed_suites=()
+          t2=$(now_ms)
+          for suite in "${suites[@]}"; do
+            suite_report="$REPORT_DIR/$suite"
+            suite_phase="$TIMING_DIR/phase-macos-go-suite-${suite}.json"
+            mkdir -p "$suite_report"
+            echo "::group::Go suite (macOS): ${suite}"
+            if ! "$BIN_DIR/kb-journey" run \
+              --suite "$suite" \
+              --provision-from "$SNAP_WORK/root" \
+              --workspace-root "$GITHUB_WORKSPACE" \
+              --report-dir "$suite_report" \
+              --timing-out "$suite_phase" \
+              --json; then
+              status="failure"
+              failed_suites+=("$suite")
+            fi
+            if ! "$BIN_DIR/kb-journey" verify-evidence --report-dir "$suite_report"; then
+              status="failure"
+              failed_suites+=("${suite}:evidence")
+            fi
+            echo "::endgroup::"
+          done
+          t3=$(now_ms)
+          t4=$(now_ms)
+
+          python3 - "$TIMING_DIR/timing-macos-go-suites.json" "$TIMING_DIR" "$status" "$t0" "$t1" "$t2" "$t3" "$t4" <<'PY'
+          import glob, json, os, sys
+          out, timing_dir, status, t0, t1, t2, t3, t4 = sys.argv[1:]
+          t0, t1, t2, t3, t4 = map(int, (t0, t1, t2, t3, t4))
+          provision_ms = t1 - t0
+          boot_ms = t2 - t1
+          execute_ms = t3 - t2
+          teardown_ms = t4 - t3
+          phase_files = sorted(glob.glob(os.path.join(timing_dir, "phase-macos-go-suite-*.json")))
+          if phase_files:
+              p_prov = p_boot = p_exec = p_tear = 0
+              for path in phase_files:
+                  with open(path, "r", encoding="utf-8") as fh:
+                      phase = json.load(fh)
+                  p_prov += int(phase.get("provisionMs", 0) or 0)
+                  p_boot += int(phase.get("bootMs", 0) or 0)
+                  p_exec += int(phase.get("executeMs", 0) or 0)
+                  p_tear += int(phase.get("teardownMs", 0) or 0)
+              provision_ms = p_prov
+              boot_ms = p_boot
+              execute_ms = p_exec
+              teardown_ms = p_tear
+          payload = {
+              "os": "macos",
+              "shard": "go-suites",
+              "status": status,
+              "mode": "live-snapshot",
+              "provisionMs": provision_ms,
+              "bootMs": boot_ms,
+              "executeMs": execute_ms,
+              "teardownMs": teardown_ms,
+              "totalMs": t4 - t0,
+          }
+          with open(out, "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, indent=2)
+          print(json.dumps(payload))
+          PY
+
+          if [[ "$status" != "success" ]]; then
+            echo "::error::Failed macOS Go suite(s): ${failed_suites[*]}" >&2
+            exit 1
+          fi
+
+      - name: Stop macOS Go suites candidate registry
+        if: always()
+        env:
+          REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-archive/kb-journey-candidate-registry-macos.tar
+          REG_WORK: ${{ runner.temp }}/kb-journey-candidate-registry
+        run: bash scripts/ci/kb-journey-candidate-registry-ctl.sh stop
+
+      - name: Summarize macOS Go suite failures
+        if: always()
+        env:
+          BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          REPORT_DIR: ${{ runner.temp }}/kb-journey-go-suites-reports
+        run: |
+          if [[ -x "$BIN_DIR/kb-journey" && -d "$REPORT_DIR" ]]; then
+            for suite_dir in "$REPORT_DIR"/*; do
+              if [[ -d "$suite_dir" ]]; then
+                "$BIN_DIR/kb-journey" summarize-failures --report-dir "$suite_dir" --markdown-out "$GITHUB_STEP_SUMMARY" || true
+              fi
+            done
+          fi
+
+      - name: Upload macOS Go suite diagnostics (failure only)
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: journey-diag-macos-go-suites
+          path: ${{ runner.temp }}/kb-journey-go-suites-reports
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload macOS Go suite timing report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: timing-macos-go-suites
+          path: ${{ runner.temp }}/kb-journey-timing/timing-macos-go-suites.json
+          if-no-files-found: warn
+          retention-days: 7
+
   summary:
     name: Summary / Critical path and speedup
     if: always()
-    needs: [prepare, base_snapshot, base_snapshot_macos, linux_shards, macos_shards, go_suites]
+    needs: [prepare, base_snapshot, base_snapshot_macos, linux_shards, macos_shards, go_suites, go_suites_macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
