@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh KB Ops metrics
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=90s
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

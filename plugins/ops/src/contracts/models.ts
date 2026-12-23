@@ -138,6 +138,7 @@ export interface HostSnapshot {
   label?: string;
   collectedAt: string;
   sourceStatus: SourceStatus;
+  collectionPartial?: boolean;
   hostname?: string;
   uptimeSec?: number;
   cpu: CpuMetrics;

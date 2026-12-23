@@ -21,10 +21,18 @@ import base64, datetime, json, os, pathlib, pwd, re, shutil, socket, subprocess,
 
 OPTS = json.loads(base64.b64decode(sys.argv[1]).decode('utf-8'))
 
+ERRORS = set()
+SNAPSHOT = OPTS.get('fixedSnapshot', False)
+
 def run(args, timeout=20):
     try:
-        return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=timeout)
+        result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=timeout)
+        if SNAPSHOT and result.returncode:
+            ERRORS.add('docker' if 'docker' in args else args[0])
+        return result
     except Exception:
+        if SNAPSHOT:
+            ERRORS.add('docker' if 'docker' in args else args[0])
         return None
 
 def parse_size(raw):
@@ -138,20 +146,20 @@ def collect_docker(prefix, runtime, owner_user, discover, expected):
     results = []
     existing = []
     if names:
-        pi = run(prefix + ['inspect', *names], 25)
-        if pi and pi.returncode == 0:
-            try:
-                existing = json.loads(pi.stdout)
-            except Exception:
-                existing = []
-        else:
-            for name in names:
-                q = run(prefix + ['inspect', name], 10)
-                if q and q.returncode == 0:
-                    try:
-                        existing.extend(json.loads(q.stdout))
-                    except Exception:
-                        pass
+        # Request only the fields used below. Never transfer container environment values.
+        fmt = ('{"Name":{{json .Name}},"State":{{json .State}},'
+               '"RestartCount":{{json .RestartCount}},"Image":{{json .Image}},'
+               '"Config":{"Image":{{json .Config.Image}}}}')
+        inspect = prefix + ['inspect', '--type', 'container', '--format', fmt, '--']
+        pi = run(inspect + names, 25)
+        if pi:
+            for line in pi.stdout.splitlines():
+                try:
+                    existing.append(json.loads(line))
+                except ValueError:
+                    ERRORS.add('docker.inspect')
+        if SNAPSHOT and len(existing) != len(names):
+            ERRORS.add('docker.inspect')
     for item in existing:
         name = item.get('Name', '').lstrip('/')
         state_obj = item.get('State') or {}
@@ -163,7 +171,7 @@ def collect_docker(prefix, runtime, owner_user, discover, expected):
         for entry in (health_obj.get('Log') or [])[-5:]:
             h_logs.append({
                 'exitCode': int(entry.get('ExitCode', 0)),
-                'output': str(entry.get('Output', ''))[:400],
+                'output': '' if SNAPSHOT else str(entry.get('Output', ''))[:400],
                 'start': entry.get('Start'),
                 'end': entry.get('End'),
             })
@@ -294,7 +302,7 @@ def collect_backup(cfg, include_restic):
             if '=' in line:
                 k, v = line.split('=', 1)
                 data[k] = v
-    jp = run(['journalctl', '-u', svc, '-n', str(int(cfg.get('journalLines', 40))), '--no-pager', '-o', 'short-iso'], 15)
+    jp = None if SNAPSHOT else run(['journalctl', '-u', svc, '-n', str(int(cfg.get('journalLines', 40))), '--no-pager', '-o', 'short-iso'], 15)
     tail = jp.stdout.splitlines()[-40:] if jp and jp.returncode == 0 else []
     snaps = []
     env_file = cfg.get('resticEnvFile')
@@ -330,13 +338,24 @@ def collect_backup(cfg, include_restic):
 
 def collect_certs():
     base = pathlib.Path('/etc/letsencrypt/live')
-    if not base.is_dir():
+    try:
+        entries = sorted(base.iterdir())
+    except FileNotFoundError:
+        return []
+    except OSError:
+        ERRORS.add('certs')
         return []
     out = []
     now = datetime.datetime.now(datetime.timezone.utc)
-    for d in sorted(base.iterdir()):
+    for d in entries:
         pem = d / 'fullchain.pem'
-        if not pem.is_file():
+        try:
+            if not pem.is_file():
+                if d.is_dir():
+                    ERRORS.add('certs')
+                continue
+        except OSError:
+            ERRORS.add('certs')
             continue
         p = run(['openssl', 'x509', '-enddate', '-noout', '-in', str(pem)], 10)
         if p and p.returncode == 0 and '=' in p.stdout:
@@ -346,7 +365,9 @@ def collect_certs():
                 days = int((dt - now).total_seconds() // 86400)
                 out.append({'name': d.name, 'notAfter': dt.isoformat(), 'daysRemaining': days})
             except Exception:
-                pass
+                ERRORS.add('certs')
+        else:
+            ERRORS.add('certs')
     return out
 
 uptime_sec = 0
@@ -366,7 +387,7 @@ for rl in OPTS.get('rootless', []):
         prefix = ['runuser', '-u', user, '--', 'env', 'XDG_RUNTIME_DIR=/run/user/' + str(uid), 'docker']
         containers.extend(collect_docker(prefix, 'rootless', user, OPTS.get('discover', True), rl.get('expected', [])))
     except Exception:
-        pass
+        ERRORS.add('docker.rootless')
 
 payload = {
     'hostname': socket.gethostname(),
@@ -383,6 +404,7 @@ payload = {
     'backup': collect_backup(OPTS.get('backup'), OPTS.get('includeRestic', False)),
     'certs': collect_certs(),
 }
+payload['collectionErrors'] = sorted(ERRORS)
 print(json.dumps(payload))
 `.trim();
 
