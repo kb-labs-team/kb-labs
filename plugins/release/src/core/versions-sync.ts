@@ -243,7 +243,7 @@ export async function syncPublishedVersions(
       }
       const existing = versionMap.get(ver);
       const channel: PublishedVersionChannel =
-        existing?.channel ?? (rel.isPrerelease ? inferChannelFromVersion(ver) : 'stable');
+        existing?.channel ?? inferChannelFromVersion(ver);
       const releaseUrl = `https://github.com/${repo}/releases/tag/${encodeURIComponent(rel.tagName)}`;
       versionMap.set(ver, {
         ...(existing ?? {

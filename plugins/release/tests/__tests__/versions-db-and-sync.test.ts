@@ -13,6 +13,8 @@ import {
   upsertPublishedVersions,
 } from '../../src/core/versions-db.js';
 import { syncPublishedVersions } from '../../src/core/versions-sync.js';
+import { manifest } from '../../src/manifest.js';
+import { RELEASE_COLLECTIONS } from '../../src/contracts/index.js';
 
 const tempDirs: string[] = [];
 
@@ -254,5 +256,23 @@ describe('versions-db & versions-sync (S-407.1)', () => {
     expect(stable?.artifacts).toMatchObject({ npm: true, binaries: true });
     expect(stable?.githubReleaseTag).toBe('v2.120.1-binaries');
     expect(result.warnings).toEqual([]);
+  });
+
+  // case: S-407.1
+  it('declares documentDatabase collection permissions and network fetch in manifest', () => {
+    const docPerm = (
+      manifest.permissions as {
+        platform?: { database?: { document?: { owns?: string[] } } };
+        network?: { fetch?: string[] };
+      }
+    ).platform?.database?.document?.owns;
+    expect(docPerm).toEqual(
+      expect.arrayContaining([
+        RELEASE_COLLECTIONS.publishedVersions,
+        RELEASE_COLLECTIONS.channelPointers,
+        RELEASE_COLLECTIONS.ciRuns,
+      ]),
+    );
+    expect(manifest.platform.optional).toContain('documentDatabase');
   });
 });
