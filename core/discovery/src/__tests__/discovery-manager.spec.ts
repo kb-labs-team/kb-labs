@@ -315,4 +315,179 @@ describe('DiscoveryManager', () => {
     expect(result.plugins).toHaveLength(0);
     expect(result.diagnostics.filter(d => d.code === 'PLUGIN_ID_MISMATCH')).toHaveLength(2);
   });
+
+  // case: S-023.23
+  it('discovers preserved marketplace plugin with sha512 tarball SRI and valid artifactSha256 without false INTEGRITY_MISMATCH', async () => {
+    const pluginDir = path.join(tmpDir, 'node_modules', '@kb-labs', 'agents');
+    await fs.mkdir(pluginDir, { recursive: true });
+    await fs.writeFile(path.join(pluginDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/agents', version: '2.122.0',
+    }), 'utf-8');
+    await fs.writeFile(path.join(pluginDir, 'kb.plugin.json'), JSON.stringify({
+      schema: 'kb.plugin/3', id: '@kb-labs/agents', version: '2.122.0',
+    }), 'utf-8');
+
+    const lock = createEmptyLock();
+    lock.plugins['@kb-labs/agents'] = createMarketplaceEntry({
+      version: '2.122.0',
+      integrity: 'sha512-abc123def456==',
+      artifactSha256: 'a'.repeat(64),
+      package: '@kb-labs/agents',
+      resolvedPath: './node_modules/@kb-labs/agents',
+      source: 'marketplace',
+      marketplaceSource: 'npm',
+      signatureStatus: 'unsigned',
+      primaryKind: 'plugin',
+      provides: ['plugin'],
+    });
+    await writeMarketplaceLock(tmpDir, lock);
+
+    const dm = new DiscoveryManager({ root: tmpDir, verifyIntegrity: true });
+    const result = await dm.discover();
+
+    expect(result.plugins).toHaveLength(1);
+    expect(result.plugins[0]!.id).toBe('@kb-labs/agents');
+    expect(result.diagnostics.filter(d => d.code === 'INTEGRITY_MISMATCH')).toHaveLength(0);
+  });
+
+  // case: S-023.23
+  it('fails closed with INTEGRITY_MISMATCH for tampered marketplace plugin carrying sha256 integrity', async () => {
+    const pluginDir = path.join(tmpDir, 'node_modules', '@kb-labs', 'agents');
+    await fs.mkdir(pluginDir, { recursive: true });
+    await fs.writeFile(path.join(pluginDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/agents', version: '2.122.0',
+    }), 'utf-8');
+    await fs.writeFile(path.join(pluginDir, 'kb.plugin.json'), JSON.stringify({
+      schema: 'kb.plugin/3', id: '@kb-labs/agents', version: '2.122.0',
+    }), 'utf-8');
+
+    const lock = createEmptyLock();
+    lock.plugins['@kb-labs/agents'] = createMarketplaceEntry({
+      version: '2.122.0',
+      integrity: 'sha256-WRONGHASH',
+      artifactSha256: 'a'.repeat(64),
+      package: '@kb-labs/agents',
+      resolvedPath: './node_modules/@kb-labs/agents',
+      source: 'marketplace',
+      marketplaceSource: 'npm',
+      signatureStatus: 'unsigned',
+      primaryKind: 'plugin',
+      provides: ['plugin'],
+    });
+    await writeMarketplaceLock(tmpDir, lock);
+
+    const dm = new DiscoveryManager({ root: tmpDir, verifyIntegrity: true });
+    const result = await dm.discover();
+
+    expect(result.plugins).toEqual([]);
+    const mismatch = result.diagnostics.find(d => d.code === 'INTEGRITY_MISMATCH');
+    expect(mismatch).toBeDefined();
+    expect(mismatch!.severity).toBe('error');
+  });
+
+  // case: S-023.23
+  it('fails closed with INTEGRITY_MISMATCH for tampered marketplace plugin carrying treeIntegrity alongside sha512 SRI', async () => {
+    const pluginDir = path.join(tmpDir, 'node_modules', '@kb-labs', 'agents');
+    await fs.mkdir(pluginDir, { recursive: true });
+    await fs.writeFile(path.join(pluginDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/agents', version: '2.122.0',
+    }), 'utf-8');
+    await fs.writeFile(path.join(pluginDir, 'kb.plugin.json'), JSON.stringify({
+      schema: 'kb.plugin/3', id: '@kb-labs/agents', version: '2.122.0',
+    }), 'utf-8');
+
+    const lock = createEmptyLock();
+    const entry = createMarketplaceEntry({
+      version: '2.122.0',
+      integrity: 'sha512-abc123def456==',
+      artifactSha256: 'a'.repeat(64),
+      package: '@kb-labs/agents',
+      resolvedPath: './node_modules/@kb-labs/agents',
+      source: 'marketplace',
+      marketplaceSource: 'npm',
+      signatureStatus: 'unsigned',
+      primaryKind: 'plugin',
+      provides: ['plugin'],
+    });
+    entry.treeIntegrity = 'sha256-WRONGHASH';
+    lock.plugins['@kb-labs/agents'] = entry;
+
+    const dm = new DiscoveryManager({ root: tmpDir, verifyIntegrity: true });
+    const internal = dm as unknown as {
+      processCandidate: (candidate: {
+        id: string;
+        scope: 'platform';
+        origin: 'node_modules';
+        packageRoot: string;
+        root: string;
+        entry: typeof entry;
+      }) => Promise<{ events: Array<{ code: string; severity: string }>; loaded?: unknown }>;
+    };
+    const outcome = await internal.processCandidate({
+      id: '@kb-labs/agents',
+      scope: 'platform',
+      origin: 'node_modules',
+      packageRoot: pluginDir,
+      root: tmpDir,
+      entry,
+    });
+
+    expect(outcome.loaded).toBeUndefined();
+    const mismatch = outcome.events.find(d => d.code === 'INTEGRITY_MISMATCH');
+    expect(mismatch).toBeDefined();
+    expect(mismatch!.severity).toBe('error');
+  });
+
+  // case: S-023.23
+  it('preserves existing INTEGRITY_MISMATCH behavior for marketplace plugin with sha512 SRI and no artifactSha256', async () => {
+    const pluginDir = path.join(tmpDir, 'node_modules', '@kb-labs', 'agents');
+    await fs.mkdir(pluginDir, { recursive: true });
+    await fs.writeFile(path.join(pluginDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/agents', version: '2.122.0',
+    }), 'utf-8');
+    await fs.writeFile(path.join(pluginDir, 'kb.plugin.json'), JSON.stringify({
+      schema: 'kb.plugin/3', id: '@kb-labs/agents', version: '2.122.0',
+    }), 'utf-8');
+
+    const lock = createEmptyLock();
+    const entry = createMarketplaceEntry({
+      version: '2.122.0',
+      integrity: 'sha512-abc123def456==',
+      artifactSha256: 'a'.repeat(64),
+      package: '@kb-labs/agents',
+      resolvedPath: './node_modules/@kb-labs/agents',
+      source: 'marketplace',
+      marketplaceSource: 'npm',
+      signatureStatus: 'unsigned',
+      primaryKind: 'plugin',
+      provides: ['plugin'],
+    });
+    delete (entry as { artifactSha256?: string }).artifactSha256;
+    lock.plugins['@kb-labs/agents'] = entry;
+
+    const dm = new DiscoveryManager({ root: tmpDir, verifyIntegrity: true });
+    const internal = dm as unknown as {
+      processCandidate: (candidate: {
+        id: string;
+        scope: 'platform';
+        origin: 'node_modules';
+        packageRoot: string;
+        root: string;
+        entry: typeof entry;
+      }) => Promise<{ events: Array<{ code: string; severity: string }>; loaded?: unknown }>;
+    };
+    const outcome = await internal.processCandidate({
+      id: '@kb-labs/agents',
+      scope: 'platform',
+      origin: 'node_modules',
+      packageRoot: pluginDir,
+      root: tmpDir,
+      entry,
+    });
+
+    expect(outcome.loaded).toBeUndefined();
+    const mismatch = outcome.events.find(d => d.code === 'INTEGRITY_MISMATCH');
+    expect(mismatch).toBeDefined();
+    expect(mismatch!.severity).toBe('error');
+  });
 });
