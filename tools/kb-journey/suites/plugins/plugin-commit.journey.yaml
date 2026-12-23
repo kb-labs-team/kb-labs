@@ -1,0 +1,152 @@
+schema: kb.journey-spec/v1
+name: plugin-commit
+description: Isolated @kb-labs/commit official plugin journey verifying project-scoped REST route lifecycle, error envelopes, uninstall, and reinstall without service restart (S-192.1..7).
+cases:
+  - S-192.1
+  - S-192.2
+  - S-192.3
+  - S-192.4
+  - S-192.5
+  - S-192.6
+  - S-192.7
+vars:
+  kbBin: kb
+  baseUrl: "http://127.0.0.1:4000"
+  repoPath: plugin-commit-repo
+  pluginPkg: "@kb-labs/commit"
+scenarios:
+  - id: commit-rest-route-lifecycle
+    name: Verify Commit project REST routes before install, after install, after uninstall, and after reinstall
+    cases:
+      - S-192.1
+      - S-192.2
+      - S-192.3
+      - S-192.4
+      - S-192.5
+      - S-192.6
+      - S-192.7
+    steps:
+      - id: init-repo
+        name: Initialize clean foreign repository for Commit plugin journey
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# Commit Plugin Journey Repository\n"
+          commitMessage: "chore: initialize commit plugin fixture repo"
+      - id: register
+        name: Register foreign repository as an isolated project
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
+      - id: unknown-service-404
+        name: Confirm unknown project service returns KB_PROJECT_SERVICE_NOT_FOUND
+        cases:
+          - S-192.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/unknown-service/health"
+          allowErrorHttp: true
+        expect:
+          status: 404
+          contains:
+            - KB_PROJECT_SERVICE_NOT_FOUND
+          noSecret: true
+      - id: status-before-install
+        name: Confirm Commit REST route returns KB_PLUGIN_NOT_INSTALLED before project install
+        cases:
+          - S-192.7
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/commit/status"
+          allowErrorHttp: true
+        expect:
+          status: 404
+          contains:
+            - KB_PLUGIN_NOT_INSTALLED
+          noSecret: true
+      - id: install-commit
+        name: Install @kb-labs/commit in project scope
+        cases:
+          - S-192.2
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "${{ vars.pluginPkg }}"
+          expectedPluginId: "${{ vars.pluginPkg }}"
+          cwd: "${{ vars.repoPath }}"
+      - id: status-after-install
+        name: Call Commit status REST route immediately after install without restart
+        cases:
+          - S-192.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/commit/status"
+        expect:
+          status: 200
+          contains:
+            - '"scope":"root"'
+          noSecret: true
+      - id: internal-prefix-rejected
+        name: Confirm internal /api/v1 prefix is not publicly exposed on project REST gateway
+        cases:
+          - S-192.6
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/api/v1/plugins/commit/status"
+          allowErrorHttp: true
+        expect:
+          status: 404
+          contains:
+            - KB_RUNTIME_RESOURCE_NOT_FOUND
+          noSecret: true
+      - id: uninstall-commit
+        name: Uninstall @kb-labs/commit from the project
+        cases:
+          - S-192.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - uninstall
+            - "${{ vars.pluginPkg }}"
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: status-after-uninstall
+        name: Confirm Commit REST route returns KB_PLUGIN_NOT_INSTALLED after uninstall
+        cases:
+          - S-192.4
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/commit/status"
+          allowErrorHttp: true
+        expect:
+          status: 404
+          contains:
+            - KB_PLUGIN_NOT_INSTALLED
+            - "kb marketplace install @kb-labs/commit"
+          noSecret: true
+      - id: reinstall-commit
+        name: Reinstall @kb-labs/commit in the project
+        cases:
+          - S-192.5
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "${{ vars.pluginPkg }}"
+          expectedPluginId: "${{ vars.pluginPkg }}"
+          cwd: "${{ vars.repoPath }}"
+      - id: status-after-reinstall
+        name: Confirm Commit status REST route answers again without restarting services
+        cases:
+          - S-192.5
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/commit/status"
+        expect:
+          status: 200
+          noSecret: true

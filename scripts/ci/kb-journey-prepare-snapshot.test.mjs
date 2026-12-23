@@ -66,9 +66,9 @@ test('buildCrossCompileCommands emits linux/amd64 and darwin/arm64 static Go bui
   assert.throws(() => buildCrossCompileCommands(''), /non-empty/);
 });
 
-test('selectShardsForOS returns 9 shards for linux, 4 for macos, and throws for unknown OS', () => {
+test('selectShardsForOS returns 15 shards for linux, 4 for macos, and throws for unknown OS', () => {
   const linux = selectShardsForOS('linux', ALL_SHARDS);
-  assert.equal(linux.length, 9);
+  assert.equal(linux.length, 15);
   assert.deepEqual(linux, [...ALL_SHARDS]);
   assert.notEqual(linux, ALL_SHARDS, 'should return a copy');
 
@@ -165,7 +165,7 @@ test('CLI matrix and summarize subcommands work end-to-end on tmp JSON files', (
     encoding: 'utf8',
   });
   const matrix = JSON.parse(matrixRaw);
-  assert.equal(matrix.linux.length, 9);
+  assert.equal(matrix.linux.length, 15);
   assert.equal(matrix.macos.length, 4);
 
   const ghOutput = execFileSync(process.execPath, [SCRIPT_PATH, 'matrix', '--github-output'], {
@@ -412,7 +412,18 @@ test('CLI matrix enforces --os-filter and --shard-filter end-to-end', () => {
   assert.deepEqual(coreOnly.macos, [...MACOS_RELEASE1_SHARDS]);
 
   const pluginOnly = JSON.parse(runMatrix(['--tier-filter', 'plugin']));
-  assert.deepEqual(pluginOnly, { linux: ['plugin-mind'], macos: [] });
+  assert.deepEqual(pluginOnly, {
+    linux: [
+      'plugin-mind',
+      'plugin-commit',
+      'plugin-agents',
+      'plugin-review',
+      'plugin-release',
+      'plugin-analytics',
+      'plugin-ops',
+    ],
+    macos: [],
+  });
 });
 
 test('resolveCandidateInstallConfig extracts sealed npm pin and gates /etc/hosts alias safely', () => {

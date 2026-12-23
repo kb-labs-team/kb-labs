@@ -58,3 +58,39 @@ shards:
     description: Mind RAG plugin lifecycle and retrieval journey
     specs:
       - suites/mind/rag.journey.yaml
+  - name: plugin-commit
+    tier: plugin
+    plugin: "@kb-labs/commit"
+    description: Commit plugin project REST route lifecycle, uninstall, and reinstall journey
+    specs:
+      - suites/plugins/plugin-commit.journey.yaml
+  - name: plugin-agents
+    tier: plugin
+    plugin: "@kb-labs/agents"
+    description: Agents plugin session REST lifecycle and error envelope journey
+    specs:
+      - suites/plugins/plugin-agents.journey.yaml
+  - name: plugin-review
+    tier: plugin
+    plugin: "@kb-labs/review"
+    description: Review plugin heuristic findings inspection journey
+    specs:
+      - suites/plugins/plugin-review.journey.yaml
+  - name: plugin-release
+    tier: plugin
+    plugin: "@kb-labs/release"
+    description: Release plugin unified release train CLI contract journey
+    specs:
+      - suites/plugins/plugin-release.journey.yaml
+  - name: plugin-analytics
+    tier: plugin
+    plugin: "@kb-labs/analytics"
+    description: Analytics plugin CLI discovery and REST events query journey
+    specs:
+      - suites/plugins/plugin-analytics.journey.yaml
+  - name: plugin-ops
+    tier: plugin
+    plugin: "@kb-labs/ops"
+    description: Ops plugin CLI discovery and status/diagnose contract journey
+    specs:
+      - suites/plugins/plugin-ops.journey.yaml

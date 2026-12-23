@@ -1,0 +1,165 @@
+schema: kb.journey-spec/v1
+name: plugin-agents
+description: Isolated @kb-labs/agents official plugin journey verifying project-scoped session creation, listing, detail inspection, typed 404 envelopes, and clean uninstall (S-141.1..6).
+cases:
+  - S-141.1
+  - S-141.2
+  - S-141.3
+  - S-141.4
+  - S-141.5
+  - S-141.6
+vars:
+  kbBin: kb
+  baseUrl: "http://127.0.0.1:4000"
+  repoPath: plugin-agents-repo
+  pluginPkg: "@kb-labs/agents"
+scenarios:
+  - id: agents-session-rest-lifecycle
+    name: Install @kb-labs/agents, create and inspect a session, verify typed error envelopes, and uninstall cleanly
+    cases:
+      - S-141.1
+      - S-141.2
+      - S-141.3
+      - S-141.4
+      - S-141.5
+      - S-141.6
+    steps:
+      - id: init-repo
+        name: Initialize clean foreign repository for Agents plugin journey
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# Agents Plugin Journey Repository\n"
+          commitMessage: "chore: initialize agents plugin fixture repo"
+      - id: register
+        name: Register foreign repository as an isolated project
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
+      - id: install-agents
+        name: Install @kb-labs/agents in project scope
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "${{ vars.pluginPkg }}"
+          expectedPluginId: "${{ vars.pluginPkg }}"
+          cwd: "${{ vars.repoPath }}"
+      - id: create-session
+        name: Create an Agents session for the registered project
+        cases:
+          - S-141.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/sessions"
+          json:
+            agentId: orchestrator
+            task: Summarize the project
+        expect:
+          status: 200
+          contains:
+            - orchestrator
+          noSecret: true
+      - id: list-sessions
+        name: List project Agents sessions and confirm the new session appears
+        cases:
+          - S-141.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/sessions"
+        expect:
+          status: 200
+          contains:
+            - "${{ steps.create-session.out.id }}"
+          noSecret: true
+      - id: get-session-detail
+        name: Fetch created Agents session detail
+        cases:
+          - S-141.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/sessions/${{ steps.create-session.out.id }}"
+        expect:
+          status: 200
+          contains:
+            - "${{ steps.create-session.out.id }}"
+          noSecret: true
+      - id: get-session-turns
+        name: Fetch created Agents session turns collection
+        cases:
+          - S-141.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/sessions/${{ steps.create-session.out.id }}/turns"
+        expect:
+          status: 200
+          noSecret: true
+      - id: get-session-plan
+        name: Fetch created Agents session plan
+        cases:
+          - S-141.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/sessions/${{ steps.create-session.out.id }}/plan"
+        expect:
+          status: 200
+          noSecret: true
+      - id: missing-session-404
+        name: Verify unknown session returns KB_RUNTIME_RESOURCE_NOT_FOUND
+        cases:
+          - S-141.4
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/sessions/session-does-not-exist"
+          allowErrorHttp: true
+        expect:
+          status: 404
+          contains:
+            - KB_RUNTIME_RESOURCE_NOT_FOUND
+            - session-does-not-exist
+          noSecret: true
+      - id: unknown-agent-404
+        name: Verify unknown agentId returns KB_AGENT_NOT_FOUND
+        cases:
+          - S-141.5
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/sessions"
+          allowErrorHttp: true
+          json:
+            agentId: agent-does-not-exist
+            task: Summarize the project
+        expect:
+          status: 404
+          contains:
+            - KB_AGENT_NOT_FOUND
+            - agent-does-not-exist
+          noSecret: true
+      - id: unknown-route-404
+        name: Verify unknown Agents REST route returns typed 404 with doctor hint
+        cases:
+          - S-141.6
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/unknown-route"
+          allowErrorHttp: true
+        expect:
+          status: 404
+          contains:
+            - KB_RUNTIME_RESOURCE_NOT_FOUND
+            - "kb marketplace plugins doctor --scope project"
+          noSecret: true
+      - id: uninstall-agents
+        name: Uninstall @kb-labs/agents cleanly from the project
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - uninstall
+            - "${{ vars.pluginPkg }}"
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true

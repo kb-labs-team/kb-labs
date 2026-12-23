@@ -1,0 +1,68 @@
+schema: kb.journey-spec/v1
+name: plugin-release
+description: Isolated @kb-labs/release official plugin journey verifying install, release train CLI contract surface (S-396.5), and clean uninstall.
+cases:
+  - S-396.5
+vars:
+  kbBin: kb
+  repoPath: plugin-release-repo
+  pluginPkg: "@kb-labs/release"
+scenarios:
+  - id: release-train-cli-contract
+    name: Install @kb-labs/release, verify release train CLI verbs are registered, and uninstall cleanly
+    cases:
+      - S-396.5
+    steps:
+      - id: init-repo
+        name: Initialize clean foreign repository for Release plugin journey
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# Release Plugin Journey Repository\n"
+          commitMessage: "chore: initialize release plugin fixture repo"
+      - id: register
+        name: Register foreign repository as an isolated project
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
+      - id: install-release
+        name: Install @kb-labs/release in project scope
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "${{ vars.pluginPkg }}"
+          expectedPluginId: "${{ vars.pluginPkg }}"
+          cwd: "${{ vars.repoPath }}"
+      - id: release-train-help
+        name: Verify unified release train CLI commands are registered
+        cases:
+          - S-396.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - release
+            - train
+            - --help
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - plan
+            - status
+            - rollback
+          noSecret: true
+      - id: uninstall-release
+        name: Uninstall @kb-labs/release cleanly from the project
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - uninstall
+            - "${{ vars.pluginPkg }}"
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true

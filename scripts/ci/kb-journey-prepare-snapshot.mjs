@@ -18,6 +18,12 @@ export const ALL_SHARDS = Object.freeze([
   'studio-live',
   'foreign-repo-smoke',
   'plugin-mind',
+  'plugin-commit',
+  'plugin-agents',
+  'plugin-review',
+  'plugin-release',
+  'plugin-analytics',
+  'plugin-ops',
 ]);
 
 export const SHARD_TIERS = Object.freeze({
@@ -30,6 +36,12 @@ export const SHARD_TIERS = Object.freeze({
   'studio-live': 'core',
   'foreign-repo-smoke': 'core',
   'plugin-mind': 'plugin',
+  'plugin-commit': 'plugin',
+  'plugin-agents': 'plugin',
+  'plugin-review': 'plugin',
+  'plugin-release': 'plugin',
+  'plugin-analytics': 'plugin',
+  'plugin-ops': 'plugin',
 });
 
 export const MACOS_RELEASE1_SHARDS = Object.freeze([
