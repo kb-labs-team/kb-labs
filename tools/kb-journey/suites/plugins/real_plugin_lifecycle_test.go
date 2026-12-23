@@ -18,7 +18,8 @@ import (
 	"github.com/kb-labs/kb-journey/internal/fixtures"
 )
 
-// case: S-012.1, S-012.2, S-012.4, S-268.15
+// Plugin version bump/rollback, non-LLM adapter binding lifecycle, and
+// official plugin structure smoke tests (aligned with scenarios S-012, S-268).
 
 type pluginVersionSnapshot struct {
 	Version        string
@@ -123,7 +124,7 @@ func TestRealPluginVersionBumpAndRollback(t *testing.T) {
 		t.Fatalf("expected stale v1.0.0 tarball to fail v2.0.0 integrity check")
 	}
 
-	// Updating an unknown package must leave the active v2.0.0 pin untouched (S-012.4).
+	// Updating an unknown package must leave the active v2.0.0 pin untouched (S-012).
 	unknownCheck := func(target string) error {
 		lock := readLockFile(t, lockPath)
 		if _, exists := lock.Plugins[target]; !exists {
@@ -394,7 +395,7 @@ func TestOfficialPluginsStructureSmoke(t *testing.T) {
 					t.Fatalf("package.json missing export %q", expKey)
 				}
 			}
-			// S-268.15: plugins must not declare @kb-labs/* runtime dependencies.
+			// Scenario S-268: plugins must not declare @kb-labs/* runtime dependencies.
 			for dep := range pkg.Dependencies {
 				if strings.HasPrefix(dep, "@kb-labs/") {
 					t.Fatalf("plugin %s declares forbidden @kb-labs/* runtime dependency %q", spec.pkgName, dep)

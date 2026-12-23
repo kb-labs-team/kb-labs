@@ -32,7 +32,8 @@ import (
 	"github.com/kb-labs/kb-journey/internal/fixtures"
 )
 
-// case: S-268.1, S-268.2, S-268.3, S-268.4, S-268.5, S-268.7
+// Marketplace ordered-source Ed25519 signature, integrity, and multi-source
+// fail-closed contract tests (aligned with scenario S-268).
 
 type entitySignature struct {
 	Algorithm      string   `json:"algorithm"`

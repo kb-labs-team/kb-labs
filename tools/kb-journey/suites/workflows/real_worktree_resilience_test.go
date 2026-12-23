@@ -11,7 +11,8 @@ import (
 	"testing"
 )
 
-// case: S-198.8
+// Dirty linked git worktree preservation and recovery contract test
+// (aligned with scenario S-198).
 
 type persistedWorkspaceRecord struct {
 	WorkspaceID string `json:"workspaceId"`
