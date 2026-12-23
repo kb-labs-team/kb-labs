@@ -36,15 +36,21 @@ test('candidate workflow makes delivery opt-in after immutable upload', async ()
   const yaml = (await import('js-yaml')).default;
   const workflow = yaml.load(readFileSync(new URL('../.github/workflows/release-build-candidate.yml', import.meta.url), 'utf8'));
   assert.equal(workflow.on.workflow_dispatch.inputs.deliver_canary.default, false);
-  const steps = workflow.jobs.build.steps;
-  const upload = steps.findIndex(step => step.id === 'upload-candidate');
-  const delivery = steps.findIndex(step => step.name === 'Deliver canary');
-  assert.ok(delivery > upload);
-  assert.equal(steps[delivery].if, 'inputs.deliver_canary');
-  assert.equal(steps[delivery].env.NPM_TOKEN, '${{ secrets.CANARY_NPM_TOKEN }}');
-  assert.equal(steps[delivery].env.CANARY_RELEASES_SSH_KEY, '${{ secrets.CANARY_RELEASES_SSH_KEY }}');
-  assert.equal(steps[delivery].env.CANARY_RELEASES_KNOWN_HOSTS, '${{ secrets.CANARY_RELEASES_KNOWN_HOSTS }}');
-  assert.equal(steps[delivery].run, 'bash scripts/deliver-canary-ci.sh');
+  assert.ok(workflow.jobs.build.steps.some(step => step.id === 'upload-candidate'));
+  const deliverJob = workflow.jobs['deliver-canary'];
+  assert.ok(deliverJob, 'deliver-canary job must exist');
+  assert.ok(deliverJob.needs.includes('build'));
+  assert.ok(deliverJob.needs.includes('live-journey-gate'));
+  assert.match(deliverJob.if, /inputs\.deliver_canary/);
+  assert.match(deliverJob.if, /needs\.build\.result == 'success'/);
+  assert.match(deliverJob.if, /needs\.live-journey-gate\.result == 'success'/);
+  const delivery = deliverJob.steps.find(step => step.name === 'Deliver canary');
+  assert.ok(delivery, 'Deliver canary step must exist inside deliver-canary job');
+  assert.equal(delivery.env.MARKETPLACE_ARTIFACTS_DIR, '.kb/release/marketplace-artifacts');
+  assert.equal(delivery.env.NPM_TOKEN, '${{ secrets.CANARY_NPM_TOKEN }}');
+  assert.equal(delivery.env.CANARY_RELEASES_SSH_KEY, '${{ secrets.CANARY_RELEASES_SSH_KEY }}');
+  assert.equal(delivery.env.CANARY_RELEASES_KNOWN_HOSTS, '${{ secrets.CANARY_RELEASES_KNOWN_HOSTS }}');
+  assert.equal(delivery.run, 'bash scripts/deliver-canary-ci.sh');
 });
 
 // case: S-375.10

@@ -16,8 +16,14 @@ test('reusable installer journey delegates validate/audit and live gate to Go kb
   assert.equal(workflow.jobs['kb-journey-live'].with.require_secured, '${{ inputs.require_secured }}');
   assert.equal(workflow.jobs['kb-journey-live'].with.candidate_artifact, '${{ inputs.candidate_artifact }}');
   assert.equal(workflow.jobs['kb-journey-live'].with.candidate_run_id, '${{ inputs.candidate_run_id }}');
-  assert.equal(workflow.jobs['kb-journey-live'].with.shard_filter, 'all');
-  assert.equal(workflow.jobs['kb-journey-live'].with.os_filter, 'all');
+  assert.equal(workflow.jobs['kb-journey-live'].with.marketplace_artifact, '${{ inputs.marketplace_artifact }}');
+  assert.equal(workflow.jobs['kb-journey-live'].with.tier_filter, '${{ inputs.tier_filter }}');
+  assert.equal(workflow.jobs['kb-journey-live'].with.shard_filter, '${{ inputs.shard_filter }}');
+  assert.equal(workflow.jobs['kb-journey-live'].with.os_filter, '${{ inputs.os_filter }}');
+  assert.equal(workflow.jobs['kb-journey-live'].with.require_release_green, '${{ inputs.require_release_green }}');
+  assert.equal(workflow.on.workflow_call.inputs.shard_filter.default, 'all');
+  assert.equal(workflow.on.workflow_call.inputs.os_filter.default, 'all');
+  assert.equal(workflow.on.workflow_call.inputs.tier_filter.default, 'all');
 });
 
 test('kb-journey live gate enforces require_secured and dynamically discovers all runnable Go suites', () => {

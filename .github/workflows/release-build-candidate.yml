@@ -462,15 +462,32 @@ jobs:
         with:
           ref: ${{ inputs.commit_sha }}
           fetch-depth: 1
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install workspace dependencies for canary delivery
+        run: pnpm install --frozen-lockfile
+      - name: Build CLI and release packages for canary delivery
+        run: pnpm --filter @kb-labs/cli-bin... --filter @kb-labs/release... build
       - name: Download immutable candidate bundle
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: release-candidate-${{ inputs.candidate_id }}
           path: .kb/release/bundle
+      - name: Download same-run Marketplace candidate artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: marketplace-candidate-${{ inputs.candidate_id }}
+          path: .kb/release/marketplace-artifacts
       - name: Deliver canary
         env:
           RELEASE_PREFLIGHT_COVERAGE: hosted-only
           RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Publishes to protected canary endpoints using hosted secrets after post-build live verification passes.
+          MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
           NPM_TOKEN: ${{ secrets.CANARY_NPM_TOKEN }}
           NODE_AUTH_TOKEN: ${{ secrets.CANARY_NPM_TOKEN }}
           CANARY_RELEASES_SSH_KEY: ${{ secrets.CANARY_RELEASES_SSH_KEY }}
