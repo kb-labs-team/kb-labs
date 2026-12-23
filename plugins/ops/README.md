@@ -127,3 +127,7 @@ pnpm --filter @kb-labs/ops run build
 - `documentDatabase` platform adapter (`snapshots`, `bucket_samples`, `incidents` collections).
 - Shell allow-list: `ssh`, `openssl` (uses OpenSSH directly; does not require raw TCP socket proxy).
 - Network `fetch` for HTTPS endpoint probes and AWS SigV4 S3 requests.
+
+### Restricted SSH monitoring
+
+See [the systemd snapshot guide](deploy/README.md) for a dedicated read-only account, metrics coverage, verification and recovery. With this profile, fresh requests read the latest snapshot. Arbitrary container logs are unavailable.
