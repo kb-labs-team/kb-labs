@@ -267,6 +267,17 @@ export interface RolesStoreOptions {
   readonly policyRevisions?: PolicyRevisionsStore;
 }
 
+function extractRoleReadTx(
+  txOrOptions?: IDocumentTransaction | { readonly tx?: IDocumentTransaction },
+): IDocumentTransaction | undefined {
+  if (!txOrOptions) {
+    return undefined;
+  }
+  return typeof (txOrOptions as IDocumentTransaction).find === 'function'
+    ? (txOrOptions as IDocumentTransaction)
+    : (txOrOptions as { readonly tx?: IDocumentTransaction }).tx;
+}
+
 export class RolesStore {
   private initialised: Promise<void> | null = null;
   private readonly policyRevisions?: PolicyRevisionsStore;
@@ -336,8 +347,9 @@ export class RolesStore {
   async getRole(
     tenantId: string,
     roleIdOrSlug: string,
-    tx?: IDocumentTransaction,
+    txOrOptions?: IDocumentTransaction | { readonly tx?: IDocumentTransaction },
   ): Promise<RoleRecord | null> {
+    const tx = extractRoleReadTx(txOrOptions);
     await this.ensureBuiltInRoles(tenantId, tx);
     const store = this.target(tx);
     const [byId] = await store.find<RoleDoc>(
@@ -461,10 +473,6 @@ export class RolesStore {
       );
     }
 
-    const nextPermissions =
-      patch.permissions !== undefined
-        ? normalizePermissions(patch.permissions)
-        : existing.permissions;
     const nextTitle = patch.title !== undefined ? patch.title.trim() : existing.title;
     if (!nextTitle) {
       throw new GatewayAuthError(
@@ -474,16 +482,20 @@ export class RolesStore {
       );
     }
 
+    const setFields: Partial<RoleDoc> = {
+      title: nextTitle,
+      ...(patch.description !== undefined ? { description: patch.description } : {}),
+      ...(patch.permissions !== undefined
+        ? { permissions: normalizePermissions(patch.permissions) }
+        : {}),
+    };
+
     const store = this.target(options.tx);
     const updated = await store.updateOne<RoleDoc>(
       COLLECTION,
       { $and: [{ tenantId: { $eq: tenantId } }, { roleId: { $eq: existing.roleId } }] },
       {
-        $set: {
-          title: nextTitle,
-          ...(patch.description !== undefined ? { description: patch.description } : {}),
-          permissions: nextPermissions,
-        },
+        $set: setFields,
         $inc: { revision: 1 },
       },
     );

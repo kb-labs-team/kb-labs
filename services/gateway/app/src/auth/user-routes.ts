@@ -1160,6 +1160,9 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         }
         return reply.code(400).send({ error: 'Bad Request', message: err.message });
       }
+      if (err instanceof GatewayAuthError) {
+        return sendGatewayAuthError(request, reply, err);
+      }
       throw err;
     }
   });

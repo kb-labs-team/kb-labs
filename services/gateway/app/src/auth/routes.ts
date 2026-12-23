@@ -52,7 +52,7 @@ export function registerAuthRoutes(
   //   - Cookie-auth user without permission → 403 (PDP check below)
   //   - Cookie-auth admin with MACHINE_REGISTER → 200
   //   - Bearer-auth machine with machine:register in JWT permissions → 200
-  app.post('/auth/register', { schema: { tags: ['Auth'], summary: 'Register new agent and get credentials', querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { name: { type: 'string', minLength: 1, maxLength: 64 }, capabilities: { type: 'array', items: string }, publicKey: string, handle: { type: 'string', pattern: '^[a-z0-9-]{2,32}$' }, email: { type: 'string', format: 'email' } }, required: ['name'], additionalProperties: false }, response: { 200: { type: 'object', properties: { clientId: string, clientSecret: string, hostId: string, namespaceId: string, handle: string }, required: ['clientId', 'clientSecret', 'hostId', 'namespaceId'] }, ...uxErrorResponses([400, 401, 403, 409]) } } }, async (request, reply) => {
+  app.post('/auth/register', { schema: { tags: ['Auth'], summary: 'Register new agent and get credentials', querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { name: { type: 'string', minLength: 1, maxLength: 64 }, capabilities: { type: 'array', items: string }, publicKey: string, handle: { type: 'string', pattern: '^[a-z0-9-]{2,32}$' }, email: { type: 'string', format: 'email' }, projectId: string, projectIds: { type: 'array', items: string } }, required: ['name'], additionalProperties: false }, response: { 200: { type: 'object', properties: { clientId: string, clientSecret: string, hostId: string, namespaceId: string, handle: string }, required: ['clientId', 'clientSecret', 'hostId', 'namespaceId'] }, ...uxErrorResponses([400, 401, 403, 409]) } } }, async (request, reply) => {
     // Gate behind MACHINE_REGISTER permission.
     // Two auth paths: cookie-authenticated user (userAuthContext) or Bearer machine (authContext).
     const userCtx = request.userAuthContext;
@@ -88,9 +88,29 @@ export function registerAuthRoutes(
       return reply.code(400).send({ error: 'Bad Request', issues: parsed.error.issues });
     }
 
-    const { name, capabilities, publicKey, handle, email } = parsed.data;
+    const { name, capabilities, publicKey, handle, email, projectId, projectIds } = parsed.data;
+    const normalizedProjectIds = [
+      ...new Set([
+        ...(typeof projectId === 'string' && projectId.trim() !== '' ? [projectId.trim()] : []),
+        ...(Array.isArray(projectIds)
+          ? projectIds
+              .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+              .map((id) => id.trim())
+          : []),
+      ]),
+    ];
     try {
-      const result = await authService.register({ name, capabilities, publicKey, handle, email });
+      const result = await authService.register({
+        name,
+        capabilities,
+        publicKey,
+        handle,
+        email,
+        ...(typeof projectId === 'string' && projectId.trim() !== ''
+          ? { projectId: projectId.trim() }
+          : {}),
+        ...(normalizedProjectIds.length > 0 ? { projectIds: normalizedProjectIds } : {}),
+      });
       return reply.code(200).send(result);
     } catch (err) {
       if (err instanceof Error && (err as NodeJS.ErrnoException).code === 'HANDLE_TAKEN') {

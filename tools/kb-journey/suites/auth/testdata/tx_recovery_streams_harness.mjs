@@ -41,6 +41,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../../../..');
 const reqFromGw = createRequire(path.join(repoRoot, 'services/gateway/app/package.json'));
 const WebSocket = reqFromGw('ws');
+const reqFromSqlite = createRequire(path.join(repoRoot, 'adapters/sqlite/package.json'));
+const BetterSqlite3 = reqFromSqlite('better-sqlite3');
 
 const { startGateway } = await import(path.join(repoRoot, 'services/gateway/app/dist/index.js'));
 const { createProjectsRoutes } = await import(path.join(repoRoot, 'services/host/app/dist/index.js'));
@@ -1633,6 +1635,38 @@ async function runFreshClaimsClockBoundaryTest() {
   }
 }
 
+function snapshotRecoveryDb(dbPath) {
+  const rawDb = new BetterSqlite3(dbPath, { readonly: true });
+  try {
+    const readTable = (table) => {
+      const exists = rawDb.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = ?").get(table);
+      if (!exists) return [];
+      return rawDb
+        .prepare(`SELECT id, data, created_at, updated_at, expires_at FROM ${table} ORDER BY id ASC`)
+        .all()
+        .map((r) => ({ id: r.id, data: r.data, createdAt: r.created_at, updatedAt: r.updated_at, expiresAt: r.expires_at }));
+    };
+    const users = readTable('doc_users');
+    const sessions = readTable('doc_session_families');
+    const refreshTokens = readTable('doc_refresh_tokens');
+    const recoveryTokens = readTable('doc_recovery_tokens');
+    return {
+      counts: {
+        users: users.length,
+        sessions: sessions.length,
+        refreshTokens: refreshTokens.length,
+        recoveryTokens: recoveryTokens.length,
+      },
+      users,
+      sessions,
+      refreshTokens,
+      recoveryTokens,
+    };
+  } finally {
+    rawDb.close();
+  }
+}
+
 async function runRecoverySymlinkAndRollbackTest() {
   const dir = mkdtempSync(path.join(tmpdir(), 'kb-rec-symlink-'));
   const docs = createSqliteDocumentDatabase({ filename: path.join(dir, 'rec.sqlite') });
@@ -1651,8 +1685,15 @@ async function runRecoverySymlinkAndRollbackTest() {
       originType: 'system',
       grantedBy: 'bootstrap',
     });
+    // Seed an active Owner session so we can prove rollback preserves existing Owner sessions!
+    const preSession = await s.sessions.createSession({
+      userId: owner.userId,
+      tenantId: TENANT_ID,
+      deviceCtx: { userAgent: 'rollback-check' },
+    });
+    const revBeforeFailures = await s.policyRevisions.getRevision(TENANT_ID);
 
-    // 1. Symlink target at .kb/recovery/owner-recovery.code MUST fail closed AND roll back DB digest!
+    // 1. Pre-existing symlink target at .kb/recovery/owner-recovery.code MUST fail closed!
     const rootSym = path.join(dir, 'root-symlink');
     const recDirSym = path.join(rootSym, '.kb', 'recovery');
     const outsideTarget = path.join(dir, 'outside.txt');
@@ -1661,6 +1702,7 @@ async function runRecoverySymlinkAndRollbackTest() {
     symlinkSync(outsideTarget, path.join(recDirSym, 'owner-recovery.code'));
 
     let symlinkRejected = false;
+    let symlinkCode = '';
     try {
       await recoverOwner({
         platformRoot: rootSym,
@@ -1675,8 +1717,9 @@ async function runRecoverySymlinkAndRollbackTest() {
         policyRevisions: s.policyRevisions,
         audit: s.securityAudit,
       });
-    } catch {
+    } catch (err) {
       symlinkRejected = true;
+      symlinkCode = err?.code || '';
     }
     const activeAfterSymlink = (await s.recoveryTokens.listByTenant(TENANT_ID)).filter((t) => !t.consumedAt);
     const outsideStillIntact = readFileSync(outsideTarget, 'utf8') === 'original';
@@ -1687,6 +1730,7 @@ async function runRecoverySymlinkAndRollbackTest() {
     mkdirSync(recDirBad, { recursive: true });
     chmodSync(recDirBad, 0o777);
     let badModeRejected = false;
+    let badModeCode = '';
     try {
       await recoverOwner({
         platformRoot: rootMode,
@@ -1701,11 +1745,133 @@ async function runRecoverySymlinkAndRollbackTest() {
         policyRevisions: s.policyRevisions,
         audit: s.securityAudit,
       });
-    } catch {
+    } catch (err) {
       badModeRejected = true;
+      badModeCode = err?.code || '';
     }
 
-    // 3. Valid run verifies 0700 dir and 0600 file!
+    // 3. Pre-existing read-only recovery directory (0500) MUST fail closed!
+    const rootRoPre = path.join(dir, 'root-ro-pre');
+    const recDirRoPre = path.join(rootRoPre, '.kb', 'recovery');
+    mkdirSync(recDirRoPre, { recursive: true, mode: 0o700 });
+    chmodSync(recDirRoPre, 0o500);
+    let roPreRejected = false;
+    let roPreCode = '';
+    try {
+      await recoverOwner({
+        platformRoot: rootRoPre,
+        tenantId: TENANT_ID,
+        docs,
+        users: s.users,
+        roles: s.roles,
+        roleBindings: s.roleBindings,
+        sessions: s.sessions,
+        apiTokens: s.apiTokens,
+        recoveryTokens: s.recoveryTokens,
+        policyRevisions: s.policyRevisions,
+        audit: s.securityAudit,
+      });
+    } catch (err) {
+      roPreRejected = true;
+      roPreCode = err?.code || '';
+    } finally {
+      chmodSync(recDirRoPre, 0o700);
+    }
+
+    // 4a. Deterministic POST-generation symlink swap injected via opts.audit.append
+    //     (runs strictly AFTER randomBytes/insertDigest inside the live SQLite tx and BEFORE writeExclusive0600RecoveryFile!)
+    const rootPostSym = path.join(dir, 'root-post-symlink');
+    const recDirPostSym = path.join(rootPostSym, '.kb', 'recovery');
+    const outsidePostTarget = path.join(dir, 'outside-post.txt');
+    mkdirSync(recDirPostSym, { recursive: true, mode: 0o700 });
+    writeFileSync(outsidePostTarget, 'post-original', 'utf8');
+    let postSymAuditReached = false;
+    let postSymRejected = false;
+    let postSymCode = '';
+    let postSymMsg = '';
+    const postSymAudit = {
+      ensureSchema: () => s.securityAudit.ensureSchema(),
+      append: async (entry, opts) => {
+        const res = await s.securityAudit.append(entry, opts);
+        if (entry.action === 'owner.recovery.issued') {
+          postSymAuditReached = true;
+          symlinkSync(outsidePostTarget, path.join(recDirPostSym, 'owner-recovery.code'));
+        }
+        return res;
+      },
+    };
+    try {
+      await recoverOwner({
+        platformRoot: rootPostSym,
+        tenantId: TENANT_ID,
+        docs,
+        users: s.users,
+        roles: s.roles,
+        roleBindings: s.roleBindings,
+        sessions: s.sessions,
+        apiTokens: s.apiTokens,
+        recoveryTokens: s.recoveryTokens,
+        policyRevisions: s.policyRevisions,
+        audit: postSymAudit,
+      });
+    } catch (err) {
+      postSymRejected = true;
+      postSymCode = err?.code || '';
+      postSymMsg = String(err?.message || err);
+    }
+    const tokensAfterPostSym = await s.recoveryTokens.listByTenant(TENANT_ID);
+    const revAfterPostSym = await s.policyRevisions.getRevision(TENANT_ID);
+    const sessionAfterPostSym = await s.sessions.getFamily(preSession.familyId);
+    const outsidePostIntact = readFileSync(outsidePostTarget, 'utf8') === 'post-original';
+    const postSymLockCleaned = !existsSync(path.join(recDirPostSym, '.owner-recovery.lock'));
+
+    // 4b. Deterministic POST-generation read-only directory (chmod 0500) injected via opts.audit.append
+    //     (triggers OS-level EACCES inside writeExclusive0600RecoveryFile AFTER token generation & insertDigest!)
+    const rootPostRo = path.join(dir, 'root-post-ro');
+    const recDirPostRo = path.join(rootPostRo, '.kb', 'recovery');
+    mkdirSync(recDirPostRo, { recursive: true, mode: 0o700 });
+    let postRoAuditReached = false;
+    let postRoRejected = false;
+    let postRoCode = '';
+    let postRoMsg = '';
+    const postRoAudit = {
+      ensureSchema: () => s.securityAudit.ensureSchema(),
+      append: async (entry, opts) => {
+        const res = await s.securityAudit.append(entry, opts);
+        if (entry.action === 'owner.recovery.issued') {
+          postRoAuditReached = true;
+          chmodSync(recDirPostRo, 0o500);
+        }
+        return res;
+      },
+    };
+    try {
+      await recoverOwner({
+        platformRoot: rootPostRo,
+        tenantId: TENANT_ID,
+        docs,
+        users: s.users,
+        roles: s.roles,
+        roleBindings: s.roleBindings,
+        sessions: s.sessions,
+        apiTokens: s.apiTokens,
+        recoveryTokens: s.recoveryTokens,
+        policyRevisions: s.policyRevisions,
+        audit: postRoAudit,
+      });
+    } catch (err) {
+      postRoRejected = true;
+      postRoCode = err?.code || '';
+      postRoMsg = String(err?.message || err);
+    } finally {
+      chmodSync(recDirPostRo, 0o700);
+    }
+    const tokensAfterPostRo = await s.recoveryTokens.listByTenant(TENANT_ID);
+    const revAfterPostRo = await s.policyRevisions.getRevision(TENANT_ID);
+    const sessionAfterPostRo = await s.sessions.getFamily(preSession.familyId);
+    const postRoLockCleaned = !existsSync(path.join(recDirPostRo, '.owner-recovery.lock'));
+
+    // 5. Valid run verifies 0700 dir, 0600 file, Owner session revoked, and 1 hashed recovery token (no raw code in DB)!
     const rootOk = path.join(dir, 'root-ok');
     mkdirSync(rootOk, { recursive: true });
     const recovered = await recoverOwner({
@@ -1723,17 +1889,61 @@ async function runRecoverySymlinkAndRollbackTest() {
     });
     const dirMode = statSync(path.join(rootOk, '.kb', 'recovery')).mode & 0o777;
     const fileMode = statSync(recovered.recoveryFilePath).mode & 0o777;
+    const rawOkCode = readFileSync(recovered.recoveryFilePath, 'utf8').trim();
+    const dbAfterOk = snapshotRecoveryDb(path.join(dir, 'rec.sqlite'));
+    const rawCodeInDb = dbAfterOk.recoveryTokens.some((r) => r.data.includes(rawOkCode));
+    const sessionAfterOk = await s.sessions.getFamily(preSession.familyId);
 
-    if (!symlinkRejected || !outsideStillIntact || activeAfterSymlink.length !== 0) {
-      throw new Error(`Symlink rollback check failed: rejected=${symlinkRejected} intact=${outsideStillIntact} active=${activeAfterSymlink.length}`);
+    if (!symlinkRejected || symlinkCode !== 'KB_AUTH_LOCKED_OUT' || !outsideStillIntact || activeAfterSymlink.length !== 0) {
+      throw new Error(`Pre-existing symlink check failed: rejected=${symlinkRejected} code=${symlinkCode} intact=${outsideStillIntact} active=${activeAfterSymlink.length}`);
     }
-    if (!badModeRejected) {
-      throw new Error('Expected group/world-writable recovery directory to be rejected');
+    if (!badModeRejected || badModeCode !== 'KB_AUTH_LOCKED_OUT') {
+      throw new Error(`Expected group/world-writable dir rejected with KB_AUTH_LOCKED_OUT, got rejected=${badModeRejected} code=${badModeCode}`);
     }
-    if (dirMode !== 0o700 || fileMode !== 0o600) {
-      throw new Error(`Expected 0700/0600 modes, got dir=${dirMode.toString(8)} file=${fileMode.toString(8)}`);
+    if (!roPreRejected || roPreCode !== 'KB_AUTH_LOCKED_OUT') {
+      throw new Error(`Expected pre-existing read-only dir rejected with KB_AUTH_LOCKED_OUT, got rejected=${roPreRejected} code=${roPreCode}`);
     }
-    return { ok: true, symlinkRejected, badModeRejected, dirMode: dirMode.toString(8), fileMode: fileMode.toString(8) };
+    if (
+      !postSymAuditReached ||
+      !postSymRejected ||
+      postSymCode !== 'KB_AUTH_LOCKED_OUT' ||
+      !postSymMsg.toLowerCase().includes('symbolic link') ||
+      tokensAfterPostSym.length !== 0 ||
+      revAfterPostSym !== revBeforeFailures ||
+      !sessionAfterPostSym ||
+      !outsidePostIntact ||
+      !postSymLockCleaned
+    ) {
+      throw new Error(`Post-generation symlink rollback failed: reached=${postSymAuditReached} rejected=${postSymRejected} code=${postSymCode} msg=${postSymMsg} tokens=${tokensAfterPostSym.length} rev=${revAfterPostSym}/${revBeforeFailures} sessionPreserved=${Boolean(sessionAfterPostSym)} intact=${outsidePostIntact} lockCleaned=${postSymLockCleaned}`);
+    }
+    if (
+      !postRoAuditReached ||
+      !postRoRejected ||
+      postRoCode !== 'KB_AUTH_LOCKED_OUT' ||
+      tokensAfterPostRo.length !== 0 ||
+      revAfterPostRo !== revBeforeFailures ||
+      !sessionAfterPostRo ||
+      existsSync(path.join(recDirPostRo, 'owner-recovery.code'))
+    ) {
+      throw new Error(`Post-generation read-only rollback failed: reached=${postRoAuditReached} rejected=${postRoRejected} code=${postRoCode} msg=${postRoMsg} tokens=${tokensAfterPostRo.length} rev=${revAfterPostRo}/${revBeforeFailures} sessionPreserved=${Boolean(sessionAfterPostRo)} codeExists=${existsSync(path.join(recDirPostRo, 'owner-recovery.code'))}`);
+    }
+    if (dirMode !== 0o700 || fileMode !== 0o600 || rawCodeInDb || sessionAfterOk !== null || dbAfterOk.counts.recoveryTokens !== 1) {
+      throw new Error(`Valid recovery post-check failed: dir=${dirMode.toString(8)} file=${fileMode.toString(8)} rawCodeInDb=${rawCodeInDb} sessionRevoked=${sessionAfterOk === null} tokenCount=${dbAfterOk.counts.recoveryTokens}`);
+    }
+    return {
+      ok: true,
+      symlinkRejected,
+      badModeRejected,
+      roPreRejected,
+      postGenerationSymlinkRollback: true,
+      postGenerationSymlinkLockCleaned: postSymLockCleaned,
+      postGenerationReadOnlyRollback: true,
+      postGenerationReadOnlyLockUnlinkBlockedBy0500: !postRoLockCleaned,
+      postGenerationInjectionMechanism: 'audit.append-after-insertDigest-before-writeExclusive0600',
+      dirMode: dirMode.toString(8),
+      fileMode: fileMode.toString(8),
+      rawCodeInDb,
+    };
   } finally {
     await docs.close?.().catch?.(() => {});
     rmSync(dir, { recursive: true, force: true });
@@ -1846,10 +2056,69 @@ async function main() {
     { pluginId: '@kb-labs/demo-plain', manifest: demoPlainManifest, pluginRoot: '/plugins/demo-plain', source: { kind: 'local', path: '/plugins/demo-plain' }, discoveredAt: new Date().toISOString() },
   ]);
 
+  // Real on-disk alpha & beta project workspaces with distinct @kb-labs/demo-plain plugins
+  // for end-to-end S-402.6 Gateway -> registered WS host -> ExecutionHandler -> LocalPluginResolver -> NDJSON!
+  const execProjectsWork = path.join(tempRoot, 'exec-projects');
+  const alphaExecDir = path.join(execProjectsWork, 'alpha');
+  const betaExecDir = path.join(execProjectsWork, 'beta');
+  for (const [projDir, markerTag] of [
+    [alphaExecDir, 'alpha-real-disk-plugin-output'],
+    [betaExecDir, 'beta-real-disk-plugin-output'],
+  ]) {
+    const pDir = path.join(projDir, 'demo-plain');
+    mkdirSync(path.join(pDir, 'dist'), { recursive: true });
+    writeFileSync(path.join(pDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/demo-plain',
+      version: '1.0.0',
+      type: 'module',
+      kb: { manifest: './dist/manifest.json' },
+    }), 'utf8');
+    writeFileSync(path.join(pDir, 'dist', 'manifest.json'), JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@kb-labs/demo-plain',
+      version: '1.0.0',
+      display: { name: 'Demo Plain' },
+      cli: { commands: [{ id: 'hello', path: 'hello', handler: './dist/hello.js', describe: 'Hello' }] },
+    }), 'utf8');
+    writeFileSync(path.join(pDir, 'dist', 'hello.js'), `
+      export default {
+        async execute(ctx, input) {
+          return {
+            ok: true,
+            marker: ${JSON.stringify(markerTag)},
+            projectId: ctx.projectId ?? null,
+            userId: ctx.caller?.userId ?? null,
+            echo: input?.echo ?? null,
+          };
+        },
+      };
+    `, 'utf8');
+  }
+  const alphaExecProjectId = deriveProjectId(realpathSync(alphaExecDir));
+  const betaExecProjectId = deriveProjectId(realpathSync(betaExecDir));
+
   // Real @kb-labs/host-app createProjectsRoutes mounted on Gateway for GET /api/v1/projects (R3-T7 / S-401.8)
   const projectsMap = new Map();
   for (const pid of ['proj-alpha', 'project-alpha', 'project-beta', 'project-open-a', 'project-open-b']) {
     const pdir = path.join(tempRoot, 'projects', pid);
+    mkdirSync(path.join(pdir, '.kb'), { recursive: true });
+    projectsMap.set(pid, {
+      project: {
+        id: pid,
+        name: pid,
+        status: 'active',
+        path: pdir,
+        addedAt: new Date().toISOString(),
+      },
+      declaration: 'workspace',
+      pathExists: true,
+      stateDir: path.join(pdir, '.kb', 'state'),
+    });
+  }
+  for (const [pid, pdir] of [
+    [alphaExecProjectId, alphaExecDir],
+    [betaExecProjectId, betaExecDir],
+  ]) {
     mkdirSync(path.join(pdir, '.kb'), { recursive: true });
     projectsMap.set(pid, {
       project: {
@@ -2470,16 +2739,28 @@ async function main() {
         });
       }
 
-      // T2 / S-402.8: REAL execution in private project via /hosts/connect + POST /api/v1/execute
+      // T2 / S-402.8: REAL execution in private project via POST /hosts/register + /hosts/connect + POST /api/v1/execute
       if (u.pathname === '/run/clients-connect-cross-project' && req.method === 'POST') {
-        const hostId = `host-journey-${randomUUID().slice(0, 8)}`;
-        const hostToken = `kbl_host_${randomUUID().replace(/-/g, '')}`;
-        await cache.set(`host:token:${hostToken}`, {
-          hostId,
-          namespaceId: TENANT_ID,
-          permissions: ['host:connect'],
-          kind: 'host-runner',
-        }, 60_000);
+        const gwOrigin = `http://127.0.0.1:${gwPort}`;
+        const ownerBrowser = await browserLogin(OWNER_EMAIL, OWNER_PASSWORD);
+        const hostName = `host-journey-${randomUUID().slice(0, 8)}`;
+        const regRes = await fetch(`${gwOrigin}/hosts/register`, {
+          method: 'POST',
+          headers: ownerBrowser.mutateHeaders,
+          body: JSON.stringify({
+            name: hostName,
+            namespaceId: TENANT_ID,
+            capabilities: ['execution'],
+            workspacePaths: [],
+            projectId: 'proj-private',
+            projectIds: ['proj-private'],
+          }),
+        });
+        if (regRes.status !== 201) {
+          throw new Error(`POST /hosts/register failed for ${hostName}: ${regRes.status} ${await regRes.text()}`);
+        }
+        const regJson = await regRes.json();
+        const { hostId, machineToken: hostToken } = regJson.data ?? regJson;
 
         const hostWs = new WebSocket(`ws://127.0.0.1:${gwPort}/hosts/connect`, {
           headers: { Authorization: `Bearer ${hostToken}` },
@@ -2488,6 +2769,8 @@ async function main() {
           hostWs.once('open', resolve);
           hostWs.once('error', reject);
         });
+        // Omit projectId/projectIds from WS hello so Gateway resolves scope from
+        // the authoritative HostRegistry entry registered via POST /hosts/register.
         hostWs.send(JSON.stringify({
           type: 'hello',
           protocolVersion: '1.0',
@@ -2495,7 +2778,7 @@ async function main() {
           capabilities: ['execution'],
         }));
         await new Promise((resolve, reject) => {
-          const t = setTimeout(() => reject(new Error('timeout waiting for host connected')), 4000);
+          const t = setTimeout(() => reject(new Error(`timeout waiting for ${hostId} connected`)), 4000);
           hostWs.once('message', (raw) => { clearTimeout(t); resolve(JSON.parse(raw.toString())); });
         });
 
@@ -2683,7 +2966,16 @@ async function main() {
           method: 'POST',
           headers: userMutateHeaders,
           body: JSON.stringify({
-            name: 'pat-a-open-a-wf-read',
+            name: 'pat-a-open-a-wf-read-only',
+            allowedProjectIds: ['project-open-a'],
+            allowedPermissions: [PERMISSIONS.WORKFLOWS_READ],
+          }),
+        });
+        const mintAWs = await fetch(`${gwOrigin}/auth/tokens`, {
+          method: 'POST',
+          headers: userMutateHeaders,
+          body: JSON.stringify({
+            name: 'pat-a-ws-open-a-plugin-control',
             allowedProjectIds: ['project-open-a'],
             allowedPermissions: [PERMISSIONS.WORKFLOWS_READ, pluginAccessPermissionId('@kb-labs/demo-plain')],
           }),
@@ -2697,20 +2989,121 @@ async function main() {
             allowedPermissions: [PERMISSIONS.PROJECTS_READ],
           }),
         });
-        if (mintA.status !== 201 || mintB.status !== 201) {
-          throw new Error(`PAT mint failed: A=${mintA.status} B=${mintB.status}`);
+        if (mintA.status !== 201 || mintAWs.status !== 201 || mintB.status !== 201) {
+          throw new Error(`PAT mint failed: A=${mintA.status} A_WS=${mintAWs.status} B=${mintB.status}`);
         }
         const mintABody = await mintA.json();
+        const mintAWsBody = await mintAWs.json();
         const mintBBody = await mintB.json();
         const patA = mintABody.token ?? mintABody.data?.token;
+        const patAWs = mintAWsBody.token ?? mintAWsBody.data?.token;
         const patB = mintBBody.token ?? mintBBody.data?.token;
-        if (!patA || !patB) {
-          throw new Error(`PAT mint missing token: A=${JSON.stringify(mintABody)}`);
+        if (!patA || !patAWs || !patB) {
+          throw new Error(`PAT mint missing token: A=${JSON.stringify(mintABody)} A_WS=${JSON.stringify(mintAWsBody)}`);
         }
         const hdrA = { Authorization: `Bearer ${patA}`, 'content-type': 'application/json' };
+        const hdrAWs = { Authorization: `Bearer ${patAWs}`, 'content-type': 'application/json' };
         const hdrB = { Authorization: `Bearer ${patB}`, 'content-type': 'application/json' };
 
         const baselineRev = await liveUserAuth.policyRevisions.getRevision(TENANT_ID);
+
+        // R4-M3: Direct production PDP warm-cache sequence with the EXACT SAME PAT_A principal,
+        // resource (project-open-a), and unchanged policyRevision:
+        // workflows:read (ALLOW) -> workflows:write (DENY) -> workflows:read (ALLOW) -> workflows:write (DENY).
+        const userTokens = await liveUserAuth.apiTokens.listByUser(user.userId);
+        const patARecord = userTokens.find((t) => t.name === 'pat-a-open-a-wf-read-only');
+        if (!patARecord) {
+          throw new Error('Could not find minted PAT_A record in apiTokens store');
+        }
+        const patAPrincipal = {
+          kind: 'pat',
+          tokenId: patARecord.tokenId,
+          ownerUserId: user.userId,
+          tenantId: TENANT_ID,
+          allowedProjectIds: patARecord.allowedProjectIds,
+          allowedPermissions: patARecord.allowedPermissions,
+        };
+        const patAResource = { type: 'project', scope: 'project', projectId: 'project-open-a' };
+        const pdpPat1 = await liveUserAuth.pdp.authorize({ principal: patAPrincipal, action: PERMISSIONS.WORKFLOWS_READ, resource: patAResource });
+        const pdpPat2 = await liveUserAuth.pdp.authorize({ principal: patAPrincipal, action: PERMISSIONS.WORKFLOWS_WRITE, resource: patAResource });
+        const pdpPat3 = await liveUserAuth.pdp.authorize({ principal: patAPrincipal, action: PERMISSIONS.WORKFLOWS_READ, resource: patAResource });
+        const pdpPat4 = await liveUserAuth.pdp.authorize({ principal: patAPrincipal, action: PERMISSIONS.WORKFLOWS_WRITE, resource: patAResource });
+        if (
+          !pdpPat1.allow || pdpPat1.policyRevision !== baselineRev ||
+          pdpPat2.allow || pdpPat2.reason !== 'permission_denied' || pdpPat2.policyRevision !== baselineRev ||
+          !pdpPat3.allow || pdpPat3.policyRevision !== baselineRev ||
+          pdpPat4.allow || pdpPat4.reason !== 'permission_denied' || pdpPat4.policyRevision !== baselineRev
+        ) {
+          throw new Error(`Direct PDP PAT_A sequence failed: ${JSON.stringify({ pdpPat1, pdpPat2, pdpPat3, pdpPat4, baselineRev })}`);
+        }
+
+        // Also directly verify the live PDP decisionCache HIT & action-key isolation with a human
+        // principal (since liveUserAuth.pdp intentionally bypasses decisionCache for PAT principals
+        // when apiTokens store is attached, policy-pdp.ts:1172):
+        // workflows:read (ALLOW -> cold miss warms cache) ->
+        // workflows:write (DENY -> proves action is in cache key) ->
+        // workflows:read (ALLOW -> TRUE warm decisionCache hit, 0 binding reads!) ->
+        // workflows:write (DENY -> still denied, never poisoned by prior ALLOW!).
+        const cacheProbeUser = await liveUserAuth.users.create({
+          userId: randomUUID(),
+          tenantId: TENANT_ID,
+          email: `cache-probe-${randomUUID().slice(0, 8)}@corp.test`,
+          status: 'active',
+        });
+        await liveUserAuth.projectMemberships.setMembership({ tenantId: TENANT_ID, projectId: 'project-open-a', userId: cacheProbeUser.userId, mode: 'explicit', updatedBy: 'owner' });
+        const wfReadRoleRes = await fetch(`${gwOrigin}/auth/roles`, {
+          method: 'POST',
+          headers: ownerBrowser.mutateHeaders,
+          body: JSON.stringify({
+            slug: `wf-read-only-${randomUUID().slice(0, 8)}`,
+            title: 'WF Read Only Probe',
+            scope: 'project',
+            permissions: [PERMISSIONS.WORKFLOWS_READ],
+          }),
+        });
+        const wfReadRoleBody = await wfReadRoleRes.json();
+        const wfReadRoleId = wfReadRoleBody.data?.role?.roleId ?? wfReadRoleBody.role?.roleId ?? wfReadRoleBody.data?.roleId ?? wfReadRoleBody.roleId;
+        await liveUserAuth.roleBindings.addBinding({ tenantId: TENANT_ID, scopeType: 'project', projectId: 'project-open-a', userId: cacheProbeUser.userId, roleId: wfReadRoleId, originType: 'manual', grantedBy: 'owner' });
+        const revAfterProbe = await liveUserAuth.policyRevisions.getRevision(TENANT_ID);
+        const probePrincipal = {
+          kind: 'human',
+          userId: cacheProbeUser.userId,
+          tenantId: TENANT_ID,
+          source: 'cli-session',
+          assurance: 'human-session',
+        };
+        const origListBindings = liveUserAuth.roleBindings.listBindingsForUser.bind(liveUserAuth.roleBindings);
+        let bindingReads = 0;
+        let humanSeq;
+        liveUserAuth.roleBindings.listBindingsForUser = async (...args) => {
+          bindingReads++;
+          return origListBindings(...args);
+        };
+        try {
+          const h1 = await liveUserAuth.pdp.authorize({ principal: probePrincipal, action: PERMISSIONS.WORKFLOWS_READ, resource: patAResource });
+          const r1 = bindingReads;
+          bindingReads = 0;
+          const h2 = await liveUserAuth.pdp.authorize({ principal: probePrincipal, action: PERMISSIONS.WORKFLOWS_WRITE, resource: patAResource });
+          const r2 = bindingReads;
+          bindingReads = 0;
+          const h3 = await liveUserAuth.pdp.authorize({ principal: probePrincipal, action: PERMISSIONS.WORKFLOWS_READ, resource: patAResource });
+          const r3 = bindingReads;
+          bindingReads = 0;
+          const h4 = await liveUserAuth.pdp.authorize({ principal: probePrincipal, action: PERMISSIONS.WORKFLOWS_WRITE, resource: patAResource });
+          const r4 = bindingReads;
+          humanSeq = { h1, r1, h2, r2, h3, r3, h4, r4 };
+        } finally {
+          liveUserAuth.roleBindings.listBindingsForUser = origListBindings;
+        }
+        if (
+          !humanSeq.h1.allow || humanSeq.r1 < 1 || humanSeq.h1.policyRevision !== revAfterProbe ||
+          humanSeq.h2.allow || humanSeq.h2.reason !== 'permission_denied' || humanSeq.h2.policyRevision !== revAfterProbe ||
+          !humanSeq.h3.allow || humanSeq.r3 !== 0 || humanSeq.h3.policyRevision !== revAfterProbe ||
+          humanSeq.h4.allow || humanSeq.h4.reason !== 'permission_denied' || humanSeq.h4.policyRevision !== revAfterProbe
+        ) {
+          throw new Error(`Direct PDP human decisionCache isolation failed: ${JSON.stringify({ humanSeq, revAfterProbe })}`);
+        }
+        const checkBaselineRev = revAfterProbe;
 
         // HTTP alternation (note: /auth/permissions returns { ok: true, data: { permissions, policyRevision } })
         const permsAOnA = await fetch(`${gwOrigin}/auth/permissions?projectId=project-open-a`, { headers: hdrA });
@@ -2725,12 +3118,9 @@ async function main() {
         const permsBOnAData = (await permsBOnA.json()).data ?? {};
         if (
           permsAOnA.status !== 200 ||
-          !permsAOnAData.permissions?.includes(PERMISSIONS.WORKFLOWS_READ) ||
-          permsAOnAData.permissions?.includes(PERMISSIONS.PROJECTS_READ) ||
-          permsAOnAData.permissions?.includes(PERMISSIONS.WORKFLOWS_WRITE) ||
+          JSON.stringify(permsAOnAData.permissions) !== JSON.stringify([PERMISSIONS.WORKFLOWS_READ]) ||
           permsBOnB.status !== 200 ||
-          !permsBOnBData.permissions?.includes(PERMISSIONS.PROJECTS_READ) ||
-          permsBOnBData.permissions?.includes(PERMISSIONS.WORKFLOWS_READ) ||
+          JSON.stringify(permsBOnBData.permissions) !== JSON.stringify([PERMISSIONS.PROJECTS_READ]) ||
           (permsAOnB.status !== 403 && !(permsAOnB.status === 200 && (permsAOnBData.permissions?.length ?? 0) === 0)) ||
           (permsBOnA.status !== 403 && !(permsBOnA.status === 200 && (permsBOnAData.permissions?.length ?? 0) === 0))
         ) {
@@ -2766,32 +3156,53 @@ async function main() {
           throw new Error(`Cross-project HTTP PAT denial failed: A@B=${httpAonB.status} B@A=${httpBonA.status}`);
         }
 
-        // MCP tools/list & tools/call alternation
+        // MCP tools/list & tools/call alternation:
+        // PAT_A lacks plugin access so it MUST be denied on demo-plain MCP; PAT_A_WS holds explicit plugin access for positive control!
         const mcpCall = (projectId, headers, method, params = {}) =>
           fetch(`${gwOrigin}/api/v1/projects/${projectId}/mcp`, {
             method: 'POST',
             headers,
             body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
           });
-        const mcpAListB = await mcpCall('project-open-b', hdrA, 'tools/list');
-        const mcpBCallA = await mcpCall('project-open-a', hdrB, 'tools/call', { name: 'kb-labs-demo-plain__hello', arguments: {} });
         const mcpACallA = await mcpCall('project-open-a', hdrA, 'tools/call', { name: 'kb-labs-demo-plain__hello', arguments: {} });
+        const mcpAListB = await mcpCall('project-open-b', hdrA, 'tools/list');
+        const mcpAWsCallA = await mcpCall('project-open-a', hdrAWs, 'tools/call', { name: 'kb-labs-demo-plain__hello', arguments: {} });
+        const mcpAWsListB = await mcpCall('project-open-b', hdrAWs, 'tools/list');
+        const mcpBCallA = await mcpCall('project-open-a', hdrB, 'tools/call', { name: 'kb-labs-demo-plain__hello', arguments: {} });
         const mcpBListA = await mcpCall('project-open-a', hdrB, 'tools/list');
-        if (mcpAListB.status !== 403 || mcpBCallA.status !== 403 || mcpACallA.status !== 200 || mcpBListA.status !== 403) {
-          throw new Error(`MCP PAT alternation failed: AListB=${mcpAListB.status} BCallA=${mcpBCallA.status} ACallA=${mcpACallA.status} BListA=${mcpBListA.status}`);
+        if (
+          mcpACallA.status !== 403 ||
+          mcpAListB.status !== 403 ||
+          mcpAWsCallA.status !== 200 ||
+          mcpAWsListB.status !== 403 ||
+          mcpBCallA.status !== 403 ||
+          mcpBListA.status !== 403
+        ) {
+          throw new Error(`MCP PAT alternation failed: ACallA=${mcpACallA.status} AListB=${mcpAListB.status} AWsCallA=${mcpAWsCallA.status} AWsListB=${mcpAWsListB.status} BCallA=${mcpBCallA.status} BListA=${mcpBListA.status}`);
         }
 
-        // R3-T7: Real WebSocket connections using the EXACT SAME PAT_A credential for positive (101) AND negative (403)!
+        // R4-M3: Real WebSocket connections using explicit PAT_A_WS for positive (101) AND negative (403),
+        // while workflows:read-only PAT_A is strictly denied (403) on plugin WS even in project-open-a!
         const wsPathA = `ws://127.0.0.1:${gwPort}/api/v1/projects/project-open-a/rest/ws/plugins/@kb-labs/demo-plain/ws/live`;
         const wsPathB = `ws://127.0.0.1:${gwPort}/api/v1/projects/project-open-b/rest/ws/plugins/@kb-labs/demo-plain/ws/live`;
-        const wsPos = await openWS(wsPathA, { Authorization: `Bearer ${patA}` });
+        const wsPos = await openWS(wsPathA, { Authorization: `Bearer ${patAWs}` });
+        const wsNegAWsOnB = await openWS(wsPathB, { Authorization: `Bearer ${patAWs}` });
+        const wsNegAOnA = await openWS(wsPathA, { Authorization: `Bearer ${patA}` });
         const wsNegAonB = await openWS(wsPathB, { Authorization: `Bearer ${patA}` });
         const wsNegBonA = await openWS(wsPathA, { Authorization: `Bearer ${patB}` });
         if (wsPos.ws) wsPos.ws.close();
+        if (wsNegAWsOnB.ws) wsNegAWsOnB.ws.close();
+        if (wsNegAOnA.ws) wsNegAOnA.ws.close();
         if (wsNegAonB.ws) wsNegAonB.ws.close();
         if (wsNegBonA.ws) wsNegBonA.ws.close();
-        if (wsPos.status !== 101 || wsNegAonB.status !== 403 || wsNegBonA.status !== 403) {
-          throw new Error(`WS PAT alternation failed: pos=${wsPos.status} A@B=${wsNegAonB.status} B@A=${wsNegBonA.status}`);
+        if (
+          wsPos.status !== 101 ||
+          wsNegAWsOnB.status !== 403 ||
+          wsNegAOnA.status !== 403 ||
+          wsNegAonB.status !== 403 ||
+          wsNegBonA.status !== 403
+        ) {
+          throw new Error(`WS PAT alternation failed: posAWs=${wsPos.status} AWs@B=${wsNegAWsOnB.status} A@A=${wsNegAOnA.status} A@B=${wsNegAonB.status} B@A=${wsNegBonA.status}`);
         }
 
         // Post-alternation positive controls for BOTH PAT_A and PAT_B with unchanged policyRevision
@@ -2807,17 +3218,32 @@ async function main() {
           postB.status !== 200 ||
           !postAData.permissions?.includes(PERMISSIONS.WORKFLOWS_READ) ||
           !postBData.permissions?.includes(PERMISSIONS.PROJECTS_READ) ||
-          postAData.policyRevision !== baselineRev ||
-          postBData.policyRevision !== baselineRev ||
-          finalRev !== baselineRev
+          postAData.policyRevision !== checkBaselineRev ||
+          postBData.policyRevision !== checkBaselineRev ||
+          finalRev !== checkBaselineRev
         ) {
-          throw new Error(`Post-alternation control or policyRevision failed: baseline=${baselineRev} final=${finalRev} postA=${postA.status}(${JSON.stringify(postABody)}) postB=${postB.status}(${JSON.stringify(postBBody)})`);
+          throw new Error(`Post-alternation control or policyRevision failed: baseline=${checkBaselineRev} final=${finalRev} postA=${postA.status}(${JSON.stringify(postABody)}) postB=${postB.status}(${JSON.stringify(postBBody)})`);
         }
         return sendJson(200, {
           ok: true,
-          baselineRev,
+          baselineRev: checkBaselineRev,
           finalRev,
+          patAAllowedPermissions: patARecord.allowedPermissions,
+          patDirectPdpSequence: {
+            allowRead1: pdpPat1.allow,
+            denyWrite1: !pdpPat2.allow,
+            allowRead2: pdpPat3.allow,
+            denyWrite2: !pdpPat4.allow,
+          },
+          humanDecisionCacheSequence: {
+            coldReadBindingReads: humanSeq.r1,
+            warmReadBindingReads: humanSeq.r3,
+            denyWrite1: !humanSeq.h2.allow,
+            denyWrite2: !humanSeq.h4.allow,
+          },
           wsPosStatus: wsPos.status,
+          wsAWsOnBDeniedStatus: wsNegAWsOnB.status,
+          wsAonADeniedStatus: wsNegAOnA.status,
           wsAonBDeniedStatus: wsNegAonB.status,
           wsBonADeniedStatus: wsNegBonA.status,
           projAIds,
@@ -2825,12 +3251,23 @@ async function main() {
         });
       }
 
-      // S-402.6 / R2-H7 / R2-M9: Real POST /api/v1/execute with two project-bound hosts (host-alpha & host-beta)
-      // plus project-gamma failing closed 503.
+      // S-402.6 / R4-M4: Complete Gateway -> registered WS host -> real ExecutionHandler + LocalPluginResolver
+      // -> real plugin on disk -> NDJSON stream chain, plus project-gamma failing closed 503.
       if (u.pathname === '/run/execute-project-bound-hosts' && req.method === 'POST') {
         const gwOrigin = `http://127.0.0.1:${gwPort}`;
         const ownerBrowser = await browserLogin(OWNER_EMAIL, OWNER_PASSWORD);
         const demoAccess = pluginAccessPermissionId('@kb-labs/demo-plain');
+
+        const tsxApiUrl = path.join(repoRoot, 'node_modules/.pnpm/tsx@4.21.0/node_modules/tsx/dist/esm/api/index.mjs');
+        const { tsImport } = await import(tsxApiUrl);
+        const { ExecutionHandler } = await tsImport(
+          path.join(repoRoot, 'services/host-agent/app/src/handlers/execution-handler.ts'),
+          import.meta.url,
+        );
+        const { LocalPluginResolver } = await tsImport(
+          path.join(repoRoot, 'services/host-agent/app/src/handlers/local-plugin-resolver.ts'),
+          import.meta.url,
+        );
 
         const aliceRoleRes = await fetch(`${gwOrigin}/auth/roles`, {
           method: 'POST',
@@ -2845,8 +3282,8 @@ async function main() {
         const aliceRoleBody = await aliceRoleRes.json();
         const aliceRoleId = aliceRoleBody.data?.role?.roleId ?? aliceRoleBody.role?.roleId ?? aliceRoleBody.data?.roleId ?? aliceRoleBody.roleId;
         const alice = await liveUserAuth.users.create({ userId: randomUUID(), tenantId: TENANT_ID, email: `exec-alice-${randomUUID().slice(0, 8)}@corp.test`, status: 'active' });
-        await liveUserAuth.projectMemberships.setMembership({ tenantId: TENANT_ID, projectId: 'project-alpha', userId: alice.userId, mode: 'explicit', updatedBy: 'owner' });
-        await liveUserAuth.roleBindings.addBinding({ tenantId: TENANT_ID, scopeType: 'project', projectId: 'project-alpha', userId: alice.userId, roleId: aliceRoleId, originType: 'manual', grantedBy: 'owner' });
+        await liveUserAuth.projectMemberships.setMembership({ tenantId: TENANT_ID, projectId: alphaExecProjectId, userId: alice.userId, mode: 'explicit', updatedBy: 'owner' });
+        await liveUserAuth.roleBindings.addBinding({ tenantId: TENANT_ID, scopeType: 'project', projectId: alphaExecProjectId, userId: alice.userId, roleId: aliceRoleId, originType: 'manual', grantedBy: 'owner' });
         // Grant project-gamma so RBAC passes and missing host routing fails closed 503!
         await liveUserAuth.projectMemberships.setMembership({ tenantId: TENANT_ID, projectId: 'project-gamma', userId: alice.userId, mode: 'explicit', updatedBy: 'owner' });
         await liveUserAuth.roleBindings.addBinding({ tenantId: TENANT_ID, scopeType: 'project', projectId: 'project-gamma', userId: alice.userId, roleId: aliceRoleId, originType: 'manual', grantedBy: 'owner' });
@@ -2854,44 +3291,91 @@ async function main() {
         const aliceJwt = await signUserAccessToken({ userId: alice.userId, tenantId: TENANT_ID, familyId: aliceSess.familyId, ttlSec: 900 }, { secret: JWT_SECRET });
         const aliceHeaders = { Authorization: `Bearer ${aliceJwt.token}`, 'content-type': 'application/json' };
 
-        async function connectBoundHost(hostId, projectId, hostTag) {
-          const token = `kbl_host_${randomUUID().replace(/-/g, '')}`;
-          await cache.set(`host:token:${token}`, { hostId, namespaceId: TENANT_ID, permissions: ['host:connect'], kind: 'host-runner' }, 60_000);
+        async function connectBoundHostWithRealHandler(hostName, projectId, allowedProjectDir) {
+          const execHandler = new ExecutionHandler({
+            allowedPaths: [allowedProjectDir],
+            allowedPlugins: ['@kb-labs/demo-plain'],
+            gatewayTransport: {
+              send: async () => { throw new Error('unexpected rpc send'); },
+              request: async () => { throw new Error('unexpected rpc request'); },
+            },
+            executionMode: 'in-process',
+            timeoutMs: 5000,
+          });
+          const regRes = await fetch(`${gwOrigin}/hosts/register`, {
+            method: 'POST',
+            headers: ownerBrowser.mutateHeaders,
+            body: JSON.stringify({
+              name: hostName,
+              namespaceId: TENANT_ID,
+              capabilities: ['execution'],
+              workspacePaths: [allowedProjectDir],
+              projectId,
+              projectIds: [projectId],
+            }),
+          });
+          if (regRes.status !== 201) {
+            execHandler.stop();
+            throw new Error(`POST /hosts/register failed for ${hostName}: ${regRes.status} ${await regRes.text()}`);
+          }
+          const regJson = await regRes.json();
+          const { hostId, machineToken: token } = regJson.data ?? regJson;
           const ws = new WebSocket(`ws://127.0.0.1:${gwPort}/hosts/connect`, { headers: { Authorization: `Bearer ${token}` } });
           await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
-          ws.send(JSON.stringify({ type: 'hello', protocolVersion: '1.0', agentVersion: '1.0.0', capabilities: ['execution'], projectId }));
+          // Omit projectId from WS hello so Gateway resolves scope from the
+          // authoritative HostRegistry entry registered via POST /hosts/register.
+          ws.send(JSON.stringify({ type: 'hello', protocolVersion: '1.0', agentVersion: '1.0.0', capabilities: ['execution'] }));
           await new Promise((resolve, reject) => {
-            const t = setTimeout(() => reject(new Error(`timeout waiting for ${hostId} connected`)), 4000);
+            const t = setTimeout(() => reject(new Error(`timeout waiting for ${hostId} (${hostName}) connected`)), 4000);
             ws.once('message', (raw) => { clearTimeout(t); resolve(JSON.parse(raw.toString())); });
           });
           let callCount = 0;
-          ws.on('message', (raw) => {
+          let lastError = null;
+          ws.on('message', async (raw) => {
             const msg = JSON.parse(raw.toString());
-            if (msg.requestId && (msg.type === 'call' || msg.type === 'execution:start' || msg.method || msg.executionId)) {
+            if (msg.type === 'call' && msg.requestId && Array.isArray(msg.args)) {
               callCount++;
-              const callerUserId = msg.args?.[0]?.descriptor?.caller?.userId ?? null;
-              ws.send(JSON.stringify({
-                type: 'chunk',
-                requestId: msg.requestId,
-                index: 0,
-                data: {
-                  projectId,
-                  callerUserId,
-                  hostTag,
-                },
-              }));
-              ws.send(JSON.stringify({
-                type: 'result',
-                requestId: msg.requestId,
-                done: true,
-              }));
+              try {
+                // R4-M4: Invoke the REAL ExecutionHandler + LocalPluginResolver directly with Gateway's dispatchPayload!
+                const realResult = await execHandler.handle({
+                  adapter: msg.adapter,
+                  method: msg.method,
+                  args: msg.args,
+                });
+                ws.send(JSON.stringify({
+                  type: 'chunk',
+                  requestId: msg.requestId,
+                  index: 0,
+                  data: realResult,
+                }));
+                ws.send(JSON.stringify({
+                  type: 'result',
+                  requestId: msg.requestId,
+                  done: true,
+                }));
+              } catch (err) {
+                lastError = err instanceof Error ? err.message : String(err);
+                ws.send(JSON.stringify({
+                  type: 'error',
+                  requestId: msg.requestId,
+                  error: { code: 'EXECUTION_FAILED', message: lastError },
+                }));
+              }
             }
           });
-          return { ws, getCallCount: () => callCount };
+          return {
+            ws,
+            getCallCount: () => callCount,
+            getLastError: () => lastError,
+            close: () => {
+              execHandler.stop();
+              ws.close();
+            },
+          };
         }
 
-        const hostAlpha = await connectBoundHost(`host-alpha-${randomUUID().slice(0, 6)}`, 'project-alpha', 'host-alpha');
-        const hostBeta = await connectBoundHost(`host-beta-${randomUUID().slice(0, 6)}`, 'project-beta', 'host-beta');
+        const hostAlpha = await connectBoundHostWithRealHandler(`host-alpha-${randomUUID().slice(0, 6)}`, alphaExecProjectId, alphaExecDir);
+        const hostBeta = await connectBoundHostWithRealHandler(`host-beta-${randomUUID().slice(0, 6)}`, betaExecProjectId, betaExecDir);
         try {
           // 1. Missing projectId -> 400 KB_AUTH_PROJECT_SCOPE_REQUIRED
           const missRes = await fetch(`${gwOrigin}/api/v1/execute`, {
@@ -2906,30 +3390,35 @@ async function main() {
           // 2. Unregistered handler -> 403 KB_AUTH_FORBIDDEN
           const unregRes = await fetch(`${gwOrigin}/api/v1/execute`, {
             method: 'POST', headers: aliceHeaders,
-            body: JSON.stringify({ pluginId: '@kb-labs/demo-plain', handlerRef: './dist/does-not-exist.js', projectId: 'project-alpha', input: {} }),
+            body: JSON.stringify({ pluginId: '@kb-labs/demo-plain', handlerRef: './dist/does-not-exist.js', projectId: alphaExecProjectId, input: {} }),
           });
           const unregBody = await unregRes.json();
           if (unregRes.status !== 403 || unregBody.error?.code !== 'KB_AUTH_FORBIDDEN') {
             throw new Error(`Expected 403 KB_AUTH_FORBIDDEN for unregistered handler, got ${unregRes.status} ${JSON.stringify(unregBody)}`);
           }
 
-          // 3. project-beta -> 403 KB_AUTH_FORBIDDEN (host-beta NOT invoked)
+          // 3. betaExecProjectId -> 403 KB_AUTH_FORBIDDEN (host-beta NOT invoked)
           const betaRes = await fetch(`${gwOrigin}/api/v1/execute`, {
             method: 'POST', headers: aliceHeaders,
-            body: JSON.stringify({ pluginId: '@kb-labs/demo-plain', handlerRef: './dist/hello.js', projectId: 'project-beta', input: {} }),
+            body: JSON.stringify({ pluginId: '@kb-labs/demo-plain', handlerRef: './dist/hello.js', projectId: betaExecProjectId, input: {} }),
           });
           const betaBody = await betaRes.json();
           if (betaRes.status !== 403 || betaBody.error?.code !== 'KB_AUTH_FORBIDDEN' || hostBeta.getCallCount() !== 0) {
-            throw new Error(`Expected 403 KB_AUTH_FORBIDDEN on project-beta with 0 host-beta calls, got ${betaRes.status} ${JSON.stringify(betaBody)} betaCalls=${hostBeta.getCallCount()}`);
+            throw new Error(`Expected 403 KB_AUTH_FORBIDDEN on betaExecProjectId with 0 host-beta calls, got ${betaRes.status} ${JSON.stringify(betaBody)} betaCalls=${hostBeta.getCallCount()}`);
           }
 
-          // 4. project-alpha -> 200 NDJSON; structurally parse every line!
+          // 4. alphaExecProjectId -> 200 NDJSON via FULL Gateway -> WS host -> real ExecutionHandler + LocalPluginResolver -> disk plugin!
           const alphaRes = await fetch(`${gwOrigin}/api/v1/execute`, {
             method: 'POST', headers: aliceHeaders,
-            body: JSON.stringify({ pluginId: '@kb-labs/demo-plain', handlerRef: './dist/hello.js', projectId: 'project-alpha', input: {} }),
+            body: JSON.stringify({
+              pluginId: '@kb-labs/demo-plain',
+              handlerRef: './dist/hello.js',
+              projectId: alphaExecProjectId,
+              input: { echo: 'through-real-ws-gateway' },
+            }),
           });
           if (alphaRes.status !== 200) {
-            throw new Error(`Expected 200 on project-alpha execute, got ${alphaRes.status} ${await alphaRes.text()}`);
+            throw new Error(`Expected 200 on alphaExecProjectId execute, got ${alphaRes.status} ${await alphaRes.text()}`);
           }
           const ndjsonText = await alphaRes.text();
           const lines = ndjsonText.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -2939,13 +3428,14 @@ async function main() {
           if (
             doneEvent?.type !== 'execution:done' ||
             doneEvent.exitCode !== 0 ||
-            doneResult?.projectId !== 'project-alpha' ||
-            doneResult?.callerUserId !== alice.userId ||
-            doneResult?.hostTag !== 'host-alpha' ||
+            doneResult?.marker !== 'alpha-real-disk-plugin-output' ||
+            doneResult?.projectId !== alphaExecProjectId ||
+            doneResult?.userId !== alice.userId ||
+            doneResult?.echo !== 'through-real-ws-gateway' ||
             hostAlpha.getCallCount() !== 1 ||
             hostBeta.getCallCount() !== 0
           ) {
-            throw new Error(`Unexpected project-alpha execution:done event: ${JSON.stringify(doneEvent)} alphaCalls=${hostAlpha.getCallCount()} betaCalls=${hostBeta.getCallCount()}`);
+            throw new Error(`Unexpected alpha execution:done event: ${JSON.stringify(doneEvent)} alphaCalls=${hostAlpha.getCallCount()} alphaErr=${hostAlpha.getLastError()} betaCalls=${hostBeta.getCallCount()}`);
           }
 
           // 5. project-gamma (no bound host!) -> 503 fail closed
@@ -2957,108 +3447,35 @@ async function main() {
             throw new Error(`Expected 503 for project-gamma with no matching host, got ${gammaRes.status} ${await gammaRes.text()}`);
           }
 
-          // 6. R3-T8: Also exercise REAL ExecutionHandler + LocalPluginResolver from @kb-labs/host-agent-app
-          // resolving and executing a real plugin handler on disk with projectId validation!
-          const tsxApiUrl = path.join(repoRoot, 'node_modules/.pnpm/tsx@4.21.0/node_modules/tsx/dist/esm/api/index.mjs');
-          const { tsImport } = await import(tsxApiUrl);
-          const { ExecutionHandler } = await tsImport(
-            path.join(repoRoot, 'services/host-agent/app/src/handlers/execution-handler.ts'),
-            import.meta.url,
-          );
-          const { LocalPluginResolver } = await tsImport(
-            path.join(repoRoot, 'services/host-agent/app/src/handlers/local-plugin-resolver.ts'),
-            import.meta.url,
-          );
-          const agentWork = mkdtempSync(path.join(tmpdir(), 'kb-host-agent-r3t8-'));
-          const alphaProjDir = path.join(agentWork, 'alpha');
-          const betaProjDir = path.join(agentWork, 'beta');
-          const alphaPluginDir = path.join(alphaProjDir, 'demo-plain');
-          mkdirSync(path.join(alphaPluginDir, 'dist'), { recursive: true });
-          mkdirSync(betaProjDir, { recursive: true });
-          writeFileSync(path.join(alphaPluginDir, 'package.json'), JSON.stringify({
-            name: '@kb-labs/demo-plain',
-            version: '1.0.0',
-            type: 'module',
-            kb: { manifest: './dist/manifest.json' },
-          }), 'utf8');
-          writeFileSync(path.join(alphaPluginDir, 'dist', 'manifest.json'), JSON.stringify({
-            schema: 'kb.plugin/3',
-            id: '@kb-labs/demo-plain',
-            version: '1.0.0',
-            display: { name: 'Demo Plain' },
-            cli: { commands: [{ id: 'hello', path: 'hello', handler: './dist/hello.js', describe: 'Hello' }] },
-          }), 'utf8');
-          writeFileSync(path.join(alphaPluginDir, 'dist', 'hello.js'), `
-            export default {
-              async execute(ctx, input) {
-                return { ok: true, projectId: ctx.projectId ?? null, userId: ctx.caller?.userId ?? null, echo: input?.echo ?? null };
-              },
-            };
-          `, 'utf8');
-          const alphaProjectId = deriveProjectId(realpathSync(alphaProjDir));
-          const betaProjectId = deriveProjectId(realpathSync(betaProjDir));
-          const resolver = new LocalPluginResolver([alphaProjDir, betaProjDir]);
-          let mismatchRejected = false;
+          // 6. Verify LocalPluginResolver also rejects cross-project resolution (alpha plugin requested for an empty beta projectId)
+          const emptyBetaDir = mkdtempSync(path.join(tmpdir(), 'kb-empty-beta-'));
           try {
-            await resolver.resolve('@kb-labs/demo-plain', './dist/hello.js', betaProjectId);
-          } catch {
-            mismatchRejected = true;
-          }
-          if (!mismatchRejected) {
-            throw new Error('Expected LocalPluginResolver to reject plugin belonging to alpha when betaProjectId is requested');
-          }
-          const execHandler = new ExecutionHandler({
-            allowedPaths: [alphaProjDir],
-            allowedPlugins: ['@kb-labs/demo-plain'],
-            gatewayTransport: { send: async () => { throw new Error('unexpected rpc'); }, request: async () => { throw new Error('unexpected rpc'); } },
-            executionMode: 'in-process',
-            timeoutMs: 5000,
-          });
-          let realExecResult;
-          try {
-            realExecResult = await execHandler.handle({
-              method: 'execute',
-              args: [{
-                executionId: `exec-r3t8-${randomUUID()}`,
-                pluginId: '@kb-labs/demo-plain',
-                handlerRef: './dist/hello.js',
-                input: { echo: 'real-handler' },
-                descriptor: {
-                  projectId: alphaProjectId,
-                  tenantId: TENANT_ID,
-                  schemaVersion: '1.0',
-                  host: 'cli',
-                  hostContext: { host: 'cli', binaryName: 'kb', argv: [], flags: {} },
-                  pluginId: '@kb-labs/demo-plain',
-                  pluginVersion: '1.0.0',
-                  handlerId: 'hello',
-                  requestId: `req-r3t8-${randomUUID()}`,
-                  executionId: `exec-r3t8-${randomUUID()}`,
-                  caller: { authenticated: true, principalId: alice.userId, principalType: 'human', tenantId: TENANT_ID, userId: alice.userId, permissions: new Set([demoAccess]) },
-                  permissions: {},
-                },
-              }],
+            const emptyBetaProjectId = deriveProjectId(realpathSync(emptyBetaDir));
+            const resolver = new LocalPluginResolver([alphaExecDir, emptyBetaDir]);
+            let mismatchRejected = false;
+            try {
+              await resolver.resolve('@kb-labs/demo-plain', './dist/hello.js', emptyBetaProjectId);
+            } catch {
+              mismatchRejected = true;
+            }
+            if (!mismatchRejected) {
+              throw new Error('Expected LocalPluginResolver to reject plugin belonging to alpha when emptyBetaProjectId is requested');
+            }
+
+            return sendJson(200, {
+              ok: true,
+              doneEvent,
+              alphaCalls: hostAlpha.getCallCount(),
+              betaCalls: hostBeta.getCallCount(),
+              gammaStatus: gammaRes.status,
+              mismatchRejected,
             });
           } finally {
-            execHandler.stop();
-            rmSync(agentWork, { recursive: true, force: true });
+            rmSync(emptyBetaDir, { recursive: true, force: true });
           }
-          if (realExecResult?.projectId !== alphaProjectId || realExecResult?.userId !== alice.userId || realExecResult?.echo !== 'real-handler') {
-            throw new Error(`Unexpected real ExecutionHandler result: ${JSON.stringify(realExecResult)}`);
-          }
-
-          return sendJson(200, {
-            ok: true,
-            doneEvent,
-            alphaCalls: hostAlpha.getCallCount(),
-            betaCalls: hostBeta.getCallCount(),
-            gammaStatus: gammaRes.status,
-            realExecutionHandler: realExecResult,
-            mismatchRejected,
-          });
         } finally {
-          hostAlpha.ws.close();
-          hostBeta.ws.close();
+          hostAlpha.close();
+          hostBeta.close();
         }
       }
 
@@ -3069,28 +3486,12 @@ async function main() {
         try {
           const s = makeFreshStores(seedDocs);
           await s.roles.ensureBuiltInRoles(tenantId);
-          if (body.passwordless) {
-            const owner = await s.users.create({
-              userId: randomUUID(),
-              tenantId,
-              email: `${tenantId}-sso-owner@corp.test`,
-              status: 'active',
-            });
-            await s.users.setOwner(tenantId, owner.userId);
-            await s.roleBindings.addBinding({
-              tenantId,
-              scopeType: 'organization',
-              userId: owner.userId,
-              roleId: BUILTIN_ROLE_IDS.SYSTEM_OWNER,
-              originType: 'system',
-              grantedBy: 'bootstrap',
-            });
-            return sendJson(200, { ok: true, ownerUserId: owner.userId, tenantId });
-          }
+          await s.sessions.ensureSchema();
+          await s.recoveryTokens.ensureSchema();
           const owner = await s.users.create({
             userId: randomUUID(),
             tenantId,
-            email: body.email || OWNER_EMAIL,
+            email: body.passwordless ? `${tenantId}-sso-owner@corp.test` : (body.email || OWNER_EMAIL),
             status: 'active',
           });
           await s.users.setOwner(tenantId, owner.userId);
@@ -3102,10 +3503,91 @@ async function main() {
             originType: 'system',
             grantedBy: 'bootstrap',
           });
-          return sendJson(200, { ok: true, ownerUserId: owner.userId, tenantId });
+          let seededSessionFamilyId = null;
+          if (body.seedSession) {
+            const sess = await s.sessions.createSession({
+              userId: owner.userId,
+              tenantId,
+              deviceCtx: { userAgent: 'recovery-contention-seed' },
+            });
+            seededSessionFamilyId = sess.familyId;
+          }
+          return sendJson(200, { ok: true, ownerUserId: owner.userId, tenantId, seededSessionFamilyId });
         } finally {
           await seedDocs.close?.().catch?.(() => {});
         }
+      }
+      if (u.pathname === '/run/recovery-db-snapshot' && req.method === 'POST') {
+        const body = await readBody();
+        if (!body.dbPath) {
+          throw new Error('missing dbPath for recovery-db-snapshot');
+        }
+        return sendJson(200, { ok: true, snapshot: snapshotRecoveryDb(body.dbPath) });
+      }
+      if (u.pathname === '/run/recovery-db-lock-test' && req.method === 'POST') {
+        const body = await readBody();
+        const dbPath = body.dbPath;
+        const lockPlatformRoot = body.platformRoot;
+        const tenantId = body.tenantId || TENANT_ID;
+        if (!dbPath || !lockPlatformRoot) {
+          throw new Error('missing dbPath or platformRoot for recovery-db-lock-test');
+        }
+        const before = snapshotRecoveryDb(dbPath);
+        // Open an independent raw better-sqlite3 connection (bypassing shared-handle cache)
+        // and hold a real SQLite BEGIN IMMEDIATE write transaction lock!
+        const lockConn = new BetterSqlite3(dbPath);
+        let lockHeld = false;
+        let lockRejected = false;
+        let lockErrCode = '';
+        let lockErrMsg = '';
+        const lockDocs = createSqliteDocumentDatabase({ filename: dbPath });
+        try {
+          lockConn.exec('BEGIN IMMEDIATE');
+          lockHeld = true;
+          const s = makeFreshStores(lockDocs);
+          try {
+            await recoverOwner({
+              platformRoot: lockPlatformRoot,
+              tenantId,
+              docs: lockDocs,
+              users: s.users,
+              roles: s.roles,
+              roleBindings: s.roleBindings,
+              sessions: s.sessions,
+              apiTokens: s.apiTokens,
+              recoveryTokens: s.recoveryTokens,
+              policyRevisions: s.policyRevisions,
+              audit: s.securityAudit,
+            });
+          } catch (err) {
+            lockRejected = true;
+            lockErrCode = String(err?.code || err?.cause?.code || '');
+            lockErrMsg = String(err?.message || err);
+          }
+        } finally {
+          if (lockHeld) {
+            try { lockConn.exec('ROLLBACK'); } catch {}
+          }
+          lockConn.close();
+          await lockDocs.close?.().catch?.(() => {});
+        }
+        const after = snapshotRecoveryDb(dbPath);
+        const dbUnchanged = JSON.stringify(before) === JSON.stringify(after);
+        const isSqliteBusy =
+          lockErrCode === 'SQLITE_BUSY' ||
+          lockErrMsg.toLowerCase().includes('database is locked') ||
+          lockErrMsg.toLowerCase().includes('sqlite_busy');
+        if (!lockRejected || !isSqliteBusy || !dbUnchanged) {
+          throw new Error(`SQLite BEGIN IMMEDIATE contention check failed: rejected=${lockRejected} code=${lockErrCode} msg=${lockErrMsg} dbUnchanged=${dbUnchanged}`);
+        }
+        return sendJson(200, {
+          ok: true,
+          lockRejected,
+          lockErrCode,
+          lockErrMsg,
+          dbUnchanged,
+          counts: after.counts,
+        });
       }
       if (u.pathname === '/run/expire-recovery-code' && req.method === 'POST') {
         // Expire the active recovery token in our live Gateway DB

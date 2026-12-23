@@ -213,16 +213,19 @@ export class HostCallDispatcher {
    * Resolve a connected host for `(namespaceId, projectId, capability)` fail-closed (`R2-H7`).
    *
    * - Prefers a connected host declaring the exact matching `projectId`.
-   * - If ANY connected host in `namespaceId` with `capability` declares a `projectId`
+   * - When `options?.requireExplicitProjectMatch === true`, NEVER falls back to an unscoped
+   *   host — only returns a host whose `meta.projectIds` explicitly includes `projectId`.
+   * - Otherwise, if ANY connected host in `namespaceId` with `capability` declares a `projectId`
    *   and none matches `projectId`, returns `{ ok: false, reason: 'no_project_host' }`
    *   (never routes project A onto project B's host).
-   * - Falls back to an unscoped host only when no host in `namespaceId` with `capability`
-   *   declares a `projectId` restriction.
+   * - Falls back to an unscoped host only when `requireExplicitProjectMatch !== true` and no
+   *   host in `namespaceId` with `capability` declares a `projectId` restriction.
    */
   firstHostForProject(
     namespaceId: string,
     projectId: string,
     capability: string,
+    options?: { requireExplicitProjectMatch?: boolean },
   ): ProjectHostLookupResult {
     const normalizedProjectId = projectId.trim();
     if (!normalizedProjectId) {
@@ -257,6 +260,9 @@ export class HostCallDispatcher {
       }
     }
 
+    if (options?.requireExplicitProjectMatch === true) {
+      return { ok: false, reason: 'no_project_host' };
+    }
     if (hasProjectScopedHost || unscopedHosts.length !== 1) {
       return { ok: false, reason: 'no_project_host' };
     }

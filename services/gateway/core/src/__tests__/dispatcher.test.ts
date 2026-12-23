@@ -315,5 +315,47 @@ describe('HostCallDispatcher', () => {
         reason: 'no_project_host',
       });
     });
+
+    it('R4-H1: fails closed on unscoped host when requireExplicitProjectMatch is true', () => {
+      const { socket: sUnscoped } = makeMockSocket();
+      dispatcher.registerConnection('host-unscoped', 'ns-explicit', sUnscoped, ['execution']);
+
+      // Legacy fallback still works when requireExplicitProjectMatch is false/omitted
+      expect(dispatcher.firstHostForProject('ns-explicit', 'project-alpha', 'execution')).toEqual({
+        ok: true,
+        hostId: 'host-unscoped',
+      });
+
+      // Secured mode rejects unscoped hosts even when only one host is connected
+      expect(
+        dispatcher.firstHostForProject('ns-explicit', 'project-alpha', 'execution', {
+          requireExplicitProjectMatch: true,
+        }),
+      ).toEqual({
+        ok: false,
+        reason: 'no_project_host',
+      });
+
+      const { socket: sScoped } = makeMockSocket();
+      dispatcher.registerConnection('host-alpha', 'ns-explicit', sScoped, ['execution'], {
+        projectIds: ['project-alpha'],
+      });
+      expect(
+        dispatcher.firstHostForProject('ns-explicit', 'project-alpha', 'execution', {
+          requireExplicitProjectMatch: true,
+        }),
+      ).toEqual({
+        ok: true,
+        hostId: 'host-alpha',
+      });
+      expect(
+        dispatcher.firstHostForProject('ns-explicit', 'project-beta', 'execution', {
+          requireExplicitProjectMatch: true,
+        }),
+      ).toEqual({
+        ok: false,
+        reason: 'no_project_host',
+      });
+    });
   });
 });

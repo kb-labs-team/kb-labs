@@ -39,6 +39,8 @@ vars:
   idpAdminUserId: "${{ env.KB_JOURNEY_IDP_ADMIN_USER_ID }}"
   ownerPatToken: "${{ env.KB_JOURNEY_OWNER_PAT_TOKEN }}"
   appToken: "${{ env.KB_JOURNEY_APP_TOKEN }}"
+  alphaAppToken: "${{ env.KB_JOURNEY_ALPHA_APP_TOKEN }}"
+  secretAppToken: "${{ env.KB_JOURNEY_SECRET_APP_TOKEN }}"
   hostToken: "${{ env.KB_JOURNEY_HOST_TOKEN }}"
   automationToken: "${{ env.KB_JOURNEY_AUTOMATION_TOKEN }}"
   proxyUserEmail: "${{ env.KB_JOURNEY_PROXY_USER_EMAIL }}"
@@ -254,7 +256,7 @@ scenarios:
             - "attacker-ext-id"
           noSecret: true
       - id: verify-assurance-matrix-principals
-        name: Verify every assurance-matrix credential resolves its real principal kind, source, and assurance
+        name: Verify every assurance-matrix credential resolves its real principal kind, source, and assurance at Gateway and internal automation principal is denied IAM mutations
         cases:
           - S-400.4
         http:
@@ -266,10 +268,34 @@ scenarios:
           jsonPath:
             ok: true
             patKind: pat
+            patSource: api-token
+            patAssurance: none
+            patStatus: 403
             appKind: platform-app
-            hostKind: host-runner
+            appSource: platform-app
+            appAssurance: none
+            appStatus: 403
+            hostKind: machine
+            hostSource: host-runner
+            hostStatus: 403
+            machineKind: machine
+            machineStatus: 403
+            automationKind: automation
+            automationSource: automation
+            automationAssurance: none
+            automationIamDenied: true
             proxyKind: proxy-session
+            proxySource: proxy-session
+            proxyAssurance: none
+            proxyStatus: 403
+            cliKind: human
             cliSource: cli-session
+            cliAssurance: human-session
+            cliStatus: 403
+            browserKind: human
+            browserSource: browser-session
+            browserAssurance: browser-operator
+            browserStatus: 200
           noSecret: true
       - id: deny-pat-role-mutation
         name: Deny Owner-minted PAT on IAM role mutation
@@ -341,7 +367,7 @@ scenarios:
             "error.code": KB_AUTH_FORBIDDEN
           noSecret: true
       - id: deny-automation-role-mutation
-        name: Deny automation principal on IAM role mutation
+        name: Deny machine_access JWT on IAM role mutation
         cases:
           - S-400.4
         http:
@@ -409,6 +435,450 @@ scenarios:
           jsonPath:
             ok: false
             "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-pat-invite-mutation
+        name: Deny Owner-minted PAT on invite creation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Authorization: "Bearer ${{ vars.ownerPatToken }}"
+          json:
+            email: pat-denied-invite@corp.test
+            role: member
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-app-invite-mutation
+        name: Deny platform app token on invite creation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Authorization: "Bearer ${{ vars.appToken }}"
+          json:
+            email: app-denied-invite@corp.test
+            role: member
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-host-invite-mutation
+        name: Deny host token on invite creation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Authorization: "Bearer ${{ vars.hostToken }}"
+          json:
+            email: host-denied-invite@corp.test
+            role: member
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-machine-invite-mutation
+        name: Deny machine_access JWT on invite creation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Authorization: "Bearer ${{ vars.automationToken }}"
+          json:
+            email: machine-denied-invite@corp.test
+            role: member
+        expect:
+          status: 401
+          contains:
+            - KB_AUTH_REQUIRED
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_REQUIRED
+          noSecret: true
+      - id: deny-proxy-invite-mutation
+        name: Deny ambient trusted-proxy request without step-up on invite creation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites"
+          useAuth: false
+          headers:
+            x-corp-proxy-user: "${{ vars.proxyUserEmail }}"
+          json:
+            email: proxy-denied-invite@corp.test
+            role: member
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-cli-session-invite-mutation
+        name: Deny interactive cli-session on browser-only invite creation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Authorization: "Bearer ${{ vars.cliSessionToken }}"
+          json:
+            email: cli-denied-invite@corp.test
+            role: member
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-pat-idp-mapping-mutation
+        name: Deny Owner-minted PAT on IdP group mapping creation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/idp-mappings"
+          headers:
+            Authorization: "Bearer ${{ vars.ownerPatToken }}"
+          json:
+            providerNamespaceId: "${{ vars.providerNamespaceCorp }}"
+            externalGroupId: pat-denied-group
+            scopeType: project
+            projectId: "${{ vars.projectAlphaId }}"
+            roleId: viewer
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-app-idp-mapping-mutation
+        name: Deny platform app token on IdP group mapping creation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/idp-mappings"
+          headers:
+            Authorization: "Bearer ${{ vars.appToken }}"
+          json:
+            providerNamespaceId: "${{ vars.providerNamespaceCorp }}"
+            externalGroupId: app-denied-group
+            scopeType: project
+            projectId: "${{ vars.projectAlphaId }}"
+            roleId: viewer
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-host-idp-mapping-mutation
+        name: Deny host token on IdP group mapping creation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/idp-mappings"
+          headers:
+            Authorization: "Bearer ${{ vars.hostToken }}"
+          json:
+            providerNamespaceId: "${{ vars.providerNamespaceCorp }}"
+            externalGroupId: host-denied-group
+            scopeType: project
+            projectId: "${{ vars.projectAlphaId }}"
+            roleId: viewer
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-machine-idp-mapping-mutation
+        name: Deny machine_access JWT on IdP group mapping creation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/idp-mappings"
+          headers:
+            Authorization: "Bearer ${{ vars.automationToken }}"
+          json:
+            providerNamespaceId: "${{ vars.providerNamespaceCorp }}"
+            externalGroupId: machine-denied-group
+            scopeType: project
+            projectId: "${{ vars.projectAlphaId }}"
+            roleId: viewer
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-proxy-idp-mapping-mutation
+        name: Deny ambient trusted-proxy request without step-up on IdP group mapping creation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/idp-mappings"
+          useAuth: false
+          headers:
+            x-corp-proxy-user: "${{ vars.proxyUserEmail }}"
+          json:
+            providerNamespaceId: "${{ vars.providerNamespaceCorp }}"
+            externalGroupId: proxy-denied-group
+            scopeType: project
+            projectId: "${{ vars.projectAlphaId }}"
+            roleId: viewer
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-cli-session-idp-mapping-mutation
+        name: Deny interactive cli-session on browser-only IdP group mapping creation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/idp-mappings"
+          headers:
+            Authorization: "Bearer ${{ vars.cliSessionToken }}"
+          json:
+            providerNamespaceId: "${{ vars.providerNamespaceCorp }}"
+            externalGroupId: cli-denied-group
+            scopeType: project
+            projectId: "${{ vars.projectAlphaId }}"
+            roleId: viewer
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: allow-cli-session-own-pat
+        name: Permit interactive cli-session on own-PAT creation (S-103 positive control)
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          headers:
+            Authorization: "Bearer ${{ vars.cliSessionToken }}"
+          json:
+            name: cli-matrix-own-pat
+        expect:
+          status: 201
+          contains:
+            - cli-matrix-own-pat
+          noSecret: true
+      - id: allow-browser-session-own-pat
+        name: Permit browser-operator session on own-PAT creation (positive control)
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+          json:
+            name: browser-matrix-own-pat
+        expect:
+          status: 201
+          contains:
+            - browser-matrix-own-pat
+          noSecret: true
+      - id: deny-pat-own-pat-mutation
+        name: Deny PAT minting another PAT
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          headers:
+            Authorization: "Bearer ${{ vars.ownerPatToken }}"
+          json:
+            name: pat-nested-denied
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-app-own-pat-mutation
+        name: Deny platform-app minting a user PAT
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          headers:
+            Authorization: "Bearer ${{ vars.appToken }}"
+          json:
+            name: app-pat-denied
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-proxy-own-pat-mutation
+        name: Deny ambient proxy-session minting a user PAT without step-up
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          useAuth: false
+          headers:
+            x-corp-proxy-user: "${{ vars.proxyUserEmail }}"
+          json:
+            name: proxy-pat-denied
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-host-own-pat-mutation
+        name: Deny host-runner minting a user PAT
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          headers:
+            Authorization: "Bearer ${{ vars.hostToken }}"
+          json:
+            name: host-pat-denied
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-machine-own-pat-mutation
+        name: Deny machine_access JWT minting a user PAT
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          headers:
+            Authorization: "Bearer ${{ vars.automationToken }}"
+          json:
+            name: machine-pat-denied
+        expect:
+          status: 401
+          contains:
+            - KB_AUTH_REQUIRED
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_REQUIRED
+          noSecret: true
+      - id: verify-assurance-matrix-tokens-absent
+        name: Confirm internal automation principal is denied credential management and zero denied PATs persisted
+        cases:
+          - S-400.4
+        http:
+          method: GET
+          url: "${{ vars.controlUrl }}/verify/assurance-matrix"
+          useAuth: false
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            automationCredentialDenied: true
+            deniedPersistedCount: 0
+          noSecret: true
+      - id: verify-assurance-matrix-invites-absent
+        name: Confirm none of the rejected non-browser invites persisted
+        cases:
+          - S-400.4
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          notContains:
+            - pat-denied-invite@corp.test
+            - app-denied-invite@corp.test
+            - host-denied-invite@corp.test
+            - machine-denied-invite@corp.test
+            - proxy-denied-invite@corp.test
+            - cli-denied-invite@corp.test
+          noSecret: true
+      - id: verify-assurance-matrix-mappings-absent
+        name: Confirm none of the rejected non-browser IdP mappings persisted
+        cases:
+          - S-400.4
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/idp-mappings"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          notContains:
+            - pat-denied-group
+            - app-denied-group
+            - host-denied-group
+            - machine-denied-group
+            - proxy-denied-group
+            - cli-denied-group
           noSecret: true
       - id: verify-assurance-matrix-roles-absent
         name: Confirm none of the rejected non-browser IAM role mutations persisted
@@ -959,6 +1429,67 @@ scenarios:
           contains:
             - KB_AUTH_FORBIDDEN
           noSecret: true
+      - id: allow-owner-workflow-run-open-b
+        name: Permit Owner to trigger workflow run on identical project-open-b endpoint (positive control)
+        cases:
+          - S-401.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenBId }}/workflow/workflows/${{ vars.workflowId }}/runs"
+          headers:
+            Cookie: "${{ steps.owner-login-rbac.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-rbac.out.csrfToken }}"
+          json: {}
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: deny-alice-private-project-host
+        name: Confirm Host API access targeting private project-secret fails closed without metadata leak
+        cases:
+          - S-401.4
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectSecretId }}"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-alice-private-project-rest
+        name: Confirm REST access targeting private project-secret fails closed without metadata leak
+        cases:
+          - S-401.4
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectSecretId }}/rest/demo-plain/hello"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-alice-private-project-workflow
+        name: Confirm dev-alice workflow run trigger on private project-secret fails with 403 KB_AUTH_FORBIDDEN
+        cases:
+          - S-401.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectSecretId }}/workflow/workflows/wf-1/runs"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+          json: {}
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
       - id: deny-alice-private-project-mcp
         name: Confirm MCP access targeting private project-secret fails closed without metadata leak
         cases:
@@ -977,6 +1508,24 @@ scenarios:
           status: 403
           contains:
             - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: allow-owner-workflow-run-secret
+        name: Permit Owner browser-operator session to trigger workflow run on private project-secret (positive control)
+        cases:
+          - S-401.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectSecretId }}/workflow/workflows/wf-1/runs"
+          headers:
+            Cookie: "${{ steps.owner-login-rbac.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-rbac.out.csrfToken }}"
+          json: {}
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
           noSecret: true
       - id: mint-pat-a
         name: Mint constrained PAT_A scoped to project-open-a with workflows:read only
@@ -1213,8 +1762,194 @@ scenarios:
           contains:
             - KB_AUTH_FORBIDDEN
           noSecret: true
+      - id: deny-unauthorized-platform-adapter
+        name: Reject unauthorized platform adapter call by dev-alice lacking platform-settings:read
+        cases:
+          - S-401.10
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/platform/v1/kvStore/get"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+          json:
+            args:
+              - "sys__auth:probe"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: platform-adapter-secret-write
+        name: Permit project-secret platform app to write items:1 in its own cache namespace
+        cases:
+          - S-401.10
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/platform/v1/cache/set"
+          headers:
+            Authorization: "Bearer ${{ vars.secretAppToken }}"
+          json:
+            args:
+              - "items:1"
+              - project: secret-only
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: platform-adapter-alpha-write
+        name: Permit project-alpha platform app to write items:1 in its own isolated cache namespace
+        cases:
+          - S-401.10
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/platform/v1/cache/set"
+          headers:
+            Authorization: "Bearer ${{ vars.alphaAppToken }}"
+          json:
+            args:
+              - "items:1"
+              - project: alpha-only
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: platform-adapter-alpha-read-isolated
+        name: Confirm project-alpha platform app reads only alpha-only value from its isolated cache scope
+        cases:
+          - S-401.10
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/platform/v1/cache/get"
+          headers:
+            Authorization: "Bearer ${{ vars.alphaAppToken }}"
+          json:
+            args:
+              - "items:1"
+        expect:
+          status: 200
+          contains:
+            - alpha-only
+          notContains:
+            - secret-only
+          noSecret: true
+      - id: platform-adapter-secret-read-isolated
+        name: Confirm project-secret platform app still reads secret-only after alpha write (simultaneous survival)
+        cases:
+          - S-401.10
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/platform/v1/cache/get"
+          headers:
+            Authorization: "Bearer ${{ vars.secretAppToken }}"
+          json:
+            args:
+              - "items:1"
+        expect:
+          status: 200
+          contains:
+            - secret-only
+          notContains:
+            - alpha-only
+          noSecret: true
+      - id: verify-platform-cache-physical-prefixes
+        name: Confirm physical cache entries carry distinct project-scoped prefixes for alpha and secret apps
+        cases:
+          - S-401.10
+        http:
+          method: GET
+          url: "${{ vars.controlUrl }}/verify/platform-cache-isolation"
+          useAuth: false
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            alphaPrefixPresent: true
+            privatePrefixPresent: true
+            alphaEntryMatched: true
+            privateEntryMatched: true
+          noSecret: true
+      - id: platform-adapter-alpha-cross-project-read-denied
+        name: Reject project-alpha platform app reading out-of-scope cross-project cache key
+        cases:
+          - S-401.10
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/platform/v1/cache/get"
+          headers:
+            Authorization: "Bearer ${{ vars.alphaAppToken }}"
+          json:
+            args:
+              - "v1/t:default/p:project-secret/items:1"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          notContains:
+            - secret-only
+          noSecret: true
+      - id: platform-adapter-alpha-ungranted-adapter-denied
+        name: Reject project-alpha platform app calling ungranted kvStore adapter
+        cases:
+          - S-401.10
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/platform/v1/kvStore/get"
+          headers:
+            Authorization: "Bearer ${{ vars.alphaAppToken }}"
+          json:
+            args:
+              - "items:1"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-unauthorized-registry-admin
+        name: Reject Registry admin mutation by dev-alice lacking registry:admin
+        cases:
+          - S-401.10
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/registry/admin/packages"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+          json:
+            id: "@acme/admin-probe"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+            "error.details.permission": "registry:admin"
+          noSecret: true
+      - id: allow-owner-registry-admin
+        name: Permit Owner holding registry:admin to invoke Registry admin mutation (positive control)
+        cases:
+          - S-401.10
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/registry/admin/packages"
+          headers:
+            Cookie: "${{ steps.owner-login-rbac.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-rbac.out.csrfToken }}"
+          json:
+            id: "@acme/admin-probe"
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
       - id: verify-static-route-auth-scope-rail
-        name: Confirm static check-route-auth-scope rail rejects unclassified route fixture
+        name: Confirm static check-route-auth-scope --strict rejects unclassified route fixture with exit 1
         cases:
           - S-401.10
         cli:
@@ -1222,9 +1957,12 @@ scenarios:
           command: node
           args:
             - scripts/checks/check-route-auth-scope.mjs
+            - --strict
             - --fixture
             - "${{ vars.unclassifiedRouteFixture }}"
         expect:
+          exitCode: 1
           contains:
-            - AuthorizationScope
+            - MISSING_ROUTE_AUTH_SCOPE
+            - unclassified-demo
           noSecret: true

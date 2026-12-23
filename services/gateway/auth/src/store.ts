@@ -29,6 +29,9 @@ export interface ClientRecord {
   /** Unique human-readable handle for the marketplace (e.g. "kirill"). Immutable once set. */
   handle?: string;
   email?: string;
+  /** Authoritative project scope for registered execution hosts. */
+  projectId?: string;
+  projectIds?: string[];
 }
 
 function hashSecret(secret: string): string {
@@ -105,7 +108,26 @@ export function buildClientRecord(opts: {
   namespaceId?: string;
   handle?: string;
   email?: string;
+  projectId?: string;
+  projectIds?: string[];
 }): ClientRecord {
+  const normalizedProjectIds = new Set<string>();
+  const trimmedProjectId =
+    typeof opts.projectId === 'string' && opts.projectId.trim() !== ''
+      ? opts.projectId.trim()
+      : undefined;
+  if (trimmedProjectId) {
+    normalizedProjectIds.add(trimmedProjectId);
+  }
+  if (Array.isArray(opts.projectIds)) {
+    for (const id of opts.projectIds) {
+      if (typeof id === 'string' && id.trim() !== '') {
+        normalizedProjectIds.add(id.trim());
+      }
+    }
+  }
+  const projectIds = [...normalizedProjectIds];
+
   return {
     clientId: generateClientId(),
     secretHash: hashSecret(opts.secret),
@@ -119,6 +141,8 @@ export function buildClientRecord(opts: {
     createdAt: Date.now(),
     handle: opts.handle,
     email: opts.email,
+    ...(trimmedProjectId ? { projectId: trimmedProjectId } : {}),
+    ...(projectIds.length > 0 ? { projectIds } : {}),
   };
 }
 

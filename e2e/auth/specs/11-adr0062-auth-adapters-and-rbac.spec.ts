@@ -224,7 +224,7 @@ test('Header-SSO logout renders proxy-managed notice and removing upstream heade
     const profileTrigger = page.locator('button[aria-label^="Profile menu:"]').first()
     await expect(profileTrigger).toBeVisible({ timeout: 10_000 })
     await profileTrigger.click()
-    const logoutItem = page.getByRole('menuitem', { name: /Logout/i }).or(page.getByText('Logout', { exact: true })).first()
+    const logoutItem = page.getByRole('menuitem', { name: /Sign out|Logout/i }).or(page.getByText(/^(Sign out|Logout)$/)).first()
     await expect(logoutItem).toBeVisible({ timeout: 5_000 })
     await logoutItem.click()
 

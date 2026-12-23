@@ -78,6 +78,7 @@ describe('AccountResolver transactional external identity resolution (ADR-0063 Â
       policyRevisions,
       pdp,
       audit,
+      projectExists: async (_tenantId, projectId) => projectId === 'project-alpha',
       now: () => now,
     });
 
@@ -959,5 +960,103 @@ describe('AccountResolver transactional external identity resolution (ADR-0063 Â
     ).rejects.toMatchObject({ code: 'KB_RUNTIME_RESOURCE_NOT_FOUND', httpStatus: 404 });
 
     expect((await invites.findById(inv.inviteId))?.status).toBe('active');
+  });
+
+  it('R4-H2: fails closed when projectExists is missing or project disappears without tombstone', async () => {
+    const orgMemberRole = (await roles.getRole(TENANT, 'org-member'))!;
+    const developerRole = (await roles.getRole(TENANT, 'developer'))!;
+    const existingProjects = new Set<string>(['project-alpha']);
+
+    const resolverWithoutChecker = new AccountResolver({
+      docs,
+      users,
+      userIdentities,
+      authProviderInstances,
+      invites,
+      roles,
+      roleBindings,
+      projectMemberships,
+      idpGroupMappings,
+      policyRevisions,
+      pdp,
+      audit,
+      now: () => now,
+    });
+
+    const resolverWithMutableProjects = new AccountResolver({
+      docs,
+      users,
+      userIdentities,
+      authProviderInstances,
+      invites,
+      roles,
+      roleBindings,
+      projectMemberships,
+      idpGroupMappings,
+      policyRevisions,
+      pdp,
+      audit,
+      projectExists: async (_tenantId, projectId) => existingProjects.has(projectId),
+      now: () => now,
+    });
+
+    const inv = await invites.createInvite({
+      email: 'vanished-proj@corp.test',
+      tenantId: TENANT,
+      authMode: 'sso-only',
+      allowedProviderNamespaces: ['ns-corp-1'],
+      projectPolicies: [{ projectId: 'project-alpha', roleIds: ['developer'] }],
+      approvedPermissionsSnapshot: buildInvitePermissionSnapshot({
+        orgRoles: [{ roleId: 'org-member', permissions: orgMemberRole.permissions }],
+        projectRoles: [
+          {
+            projectId: 'project-alpha',
+            roleId: 'developer',
+            permissions: developerRole.permissions,
+          },
+        ],
+      }),
+      createdBy: 'u-owner',
+      ttlMs: 3_600_000,
+    });
+
+    // Missing projectExists checker must fail closed
+    await expect(
+      resolverWithoutChecker.resolve({
+        tenantId: TENANT,
+        providerId: 'corp-sso',
+        providerNamespaceId: 'ns-corp-1',
+        inviteToken: inv.activationToken,
+        identity: {
+          externalId: 'ext-vanished-1',
+          email: 'vanished-proj@corp.test',
+          emailVerified: true,
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'KB_RUNTIME_RESOURCE_NOT_FOUND', httpStatus: 404 });
+
+    expect((await invites.findById(inv.inviteId))?.status).toBe('active');
+    expect(await users.findByEmailTenant('vanished-proj@corp.test', TENANT)).toBeNull();
+    expect(await roleBindings.listBindingsByTenant(TENANT, { originRef: `invite:${inv.inviteId}` })).toHaveLength(0);
+
+    // Project removed from authoritative registry with NO deleted-project tombstone
+    existingProjects.delete('project-alpha');
+    await expect(
+      resolverWithMutableProjects.resolve({
+        tenantId: TENANT,
+        providerId: 'corp-sso',
+        providerNamespaceId: 'ns-corp-1',
+        inviteToken: inv.activationToken,
+        identity: {
+          externalId: 'ext-vanished-2',
+          email: 'vanished-proj@corp.test',
+          emailVerified: true,
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'KB_RUNTIME_RESOURCE_NOT_FOUND', httpStatus: 404 });
+
+    expect((await invites.findById(inv.inviteId))?.status).toBe('active');
+    expect(await users.findByEmailTenant('vanished-proj@corp.test', TENANT)).toBeNull();
+    expect(await roleBindings.listBindingsByTenant(TENANT, { originRef: `invite:${inv.inviteId}` })).toHaveLength(0);
   });
 });

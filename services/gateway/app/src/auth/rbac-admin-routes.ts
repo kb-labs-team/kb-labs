@@ -278,11 +278,19 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
 
   // ── Roles CRUD (`/auth/roles`, `/auth/roles/:roleId`, `S-400.4`, `S-400.10`, `S-401.1`) ──
   if (roles && roleBindings) {
-    const computeRoleImpact = async (tenantId: string, roleId: string, scope: RoleScope) => {
+    const computeRoleImpact = async (
+      tenantId: string,
+      roleId: string,
+      scope: RoleScope,
+      tx?: Parameters<NonNullable<Parameters<typeof assertIamImpactAllowed>[0]['mutate']>>[0],
+    ) => {
       const affectedUserIds = new Set<string>();
       const affectedProjectIds = new Set<string>();
 
-      const bindings = await roleBindings.listBindingsByTenant(tenantId, { roleId });
+      const bindings = await roleBindings.listBindingsByTenant(tenantId, {
+        roleId,
+        ...(tx ? { tx } : {}),
+      });
       for (const b of bindings) {
         affectedUserIds.add(b.userId);
         if (b.scopeType === 'project' && b.projectId && b.projectId !== '_org') {
@@ -291,12 +299,41 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
       }
 
       if (scope === 'project' && projectMemberships) {
-        const projects = await projectMemberships.listProjectsAccess(tenantId);
-        for (const p of projects) {
-          affectedProjectIds.add(p.projectId);
-          const pmList = await projectMemberships.listProjectMemberships(tenantId, p.projectId);
-          for (const pm of pmList) {
-            affectedUserIds.add(pm.userId);
+        const settings = await projectMemberships.getTenantSettings(tenantId, tx);
+        if (settings.defaultProjectRoleId === roleId) {
+          const projects = await projectMemberships.listProjectsAccess(tenantId, {
+            ...(tx ? { tx } : {}),
+          });
+          for (const p of projects) {
+            if (p.visibility === 'organization') {
+              affectedProjectIds.add(p.projectId);
+              const pmList = await projectMemberships.listProjectMemberships(
+                tenantId,
+                p.projectId,
+                tx,
+              );
+              for (const pm of pmList) {
+                affectedUserIds.add(pm.userId);
+              }
+            }
+          }
+        }
+      }
+
+      if (idpGroupMappings) {
+        const mappings = await idpGroupMappings.listMappings(tenantId, {
+          enabledOnly: true,
+          ...(tx ? { tx } : {}),
+        });
+        for (const m of mappings) {
+          if (
+            m.enabled &&
+            m.roleId === roleId &&
+            m.scopeType === 'project' &&
+            m.projectId &&
+            m.projectId !== '_org'
+          ) {
+            affectedProjectIds.add(m.projectId);
           }
         }
       }
@@ -310,6 +347,72 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
         affectedProjectIds: [...affectedProjectIds],
         affectedScopes,
       };
+    };
+
+    const hasSamePermissions = (a: readonly string[], b: readonly string[]): boolean => {
+      if (a.length !== b.length) {
+        return false;
+      }
+      const sa = [...a].sort();
+      const sb = [...b].sort();
+      return sa.every((perm, idx) => perm === sb[idx]);
+    };
+
+    const assertRoleUnchangedInTx = (
+      preRole: {
+        roleId: string;
+        revision: number;
+        updatedAt: number;
+        scope: RoleScope;
+        permissions: readonly string[];
+      },
+      txRole: {
+        roleId: string;
+        revision: number;
+        updatedAt: number;
+        scope: RoleScope;
+        permissions: readonly string[];
+      } | null,
+    ): void => {
+      if (!txRole) {
+        throw new GatewayAuthError(
+          'KB_RUNTIME_RESOURCE_NOT_FOUND',
+          `Role "${preRole.roleId}" not found.`,
+          { details: { roleId: preRole.roleId } },
+        );
+      }
+      if (
+        txRole.revision !== preRole.revision ||
+        txRole.updatedAt !== preRole.updatedAt ||
+        txRole.scope !== preRole.scope ||
+        !hasSamePermissions(txRole.permissions, preRole.permissions)
+      ) {
+        throw new GatewayAuthError(
+          'KB_AUTH_PRIVILEGE_ESCALATION',
+          `Role "${preRole.roleId}" changed concurrently during transaction; retry.`,
+          { httpStatus: 409, details: { roleId: preRole.roleId } },
+        );
+      }
+    };
+
+    const assertRoleImpactUnchangedInTx = (
+      preImpact: { affectedUserIds: string[]; affectedProjectIds: string[] },
+      txImpact: { affectedUserIds: string[]; affectedProjectIds: string[] },
+      roleId: string,
+    ): void => {
+      const preProjects = new Set(preImpact.affectedProjectIds);
+      const preUsers = new Set(preImpact.affectedUserIds);
+      const projectExpanded = txImpact.affectedProjectIds.some((id) => !preProjects.has(id));
+      const userExpanded = txImpact.affectedUserIds.some((id) => !preUsers.has(id));
+      const boundStateChanged =
+        (preImpact.affectedProjectIds.length === 0) !== (txImpact.affectedProjectIds.length === 0);
+      if (projectExpanded || userExpanded || boundStateChanged) {
+        throw new GatewayAuthError(
+          'KB_AUTH_PRIVILEGE_ESCALATION',
+          `Role "${roleId}" impact changed concurrently during transaction; retry.`,
+          { details: { roleId } },
+        );
+      }
     };
 
     app.get('/auth/roles', {
@@ -518,7 +621,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
         const patch = {
           ...(body.title !== undefined ? { title: body.title } : {}),
           ...(body.description !== undefined ? { description: body.description } : {}),
-          permissions: nextPermissions,
+          ...(body.permissions !== undefined ? { permissions: nextPermissions } : {}),
         };
 
         const updated = await assertIamImpactAllowed({
@@ -530,6 +633,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
           roles,
           roleBindings,
           projectMemberships,
+          idpGroupMappings,
           policyRevisions,
           pluginCatalog: rbacPluginCatalog,
           audit: securityAudit,
@@ -538,7 +642,18 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
           directRoles: [directRole],
           expectedPolicyRevision: body.expectedPolicyRevision,
           mutate: docs
-            ? async (tx) => roles.updateRole(principal.tenantId, existing.roleId, patch, { tx })
+            ? async (tx) => {
+                const txRole = await roles.getRole(principal.tenantId, existing.roleId, { tx });
+                assertRoleUnchangedInTx(existing, txRole);
+                const txImpact = await computeRoleImpact(
+                  principal.tenantId,
+                  existing.roleId,
+                  existing.scope,
+                  tx,
+                );
+                assertRoleImpactUnchangedInTx(impact, txImpact, existing.roleId);
+                return roles.updateRole(principal.tenantId, existing.roleId, patch, { tx });
+              }
             : undefined,
         });
 
@@ -633,13 +748,27 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
           roles,
           roleBindings,
           projectMemberships,
+          idpGroupMappings,
           policyRevisions,
           pluginCatalog: rbacPluginCatalog,
           audit: securityAudit,
           affectedUserIds: impact.affectedUserIds,
           affectedScopes: impact.affectedScopes,
           directRoles: [directRole],
-          mutate: docs ? async (tx) => runDetachAndDelete(tx) : undefined,
+          mutate: docs
+            ? async (tx) => {
+                const txRole = await roles.getRole(principal.tenantId, existing.roleId, { tx });
+                assertRoleUnchangedInTx(existing, txRole);
+                const txImpact = await computeRoleImpact(
+                  principal.tenantId,
+                  existing.roleId,
+                  existing.scope,
+                  tx,
+                );
+                assertRoleImpactUnchangedInTx(impact, txImpact, existing.roleId);
+                return runDetachAndDelete(tx);
+              }
+            : undefined,
         });
 
         if (!docs) {

@@ -1046,7 +1046,7 @@ export async function createServer(
 
     scope.post(
       "/hosts/register",
-      { schema: { tags: ["Hosts"], summary: "Register a host", querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { name: { type: 'string' }, namespaceId: { type: 'string' }, capabilities: { type: 'array', items: { type: 'string', enum: ['filesystem', 'git', 'editor-context', 'execution'] } }, workspacePaths: { type: 'array', items: { type: 'string' } }, hostType: { type: 'string', enum: ['local', 'cloud'] } }, required: ['name', 'namespaceId', 'capabilities', 'workspacePaths'], additionalProperties: false }, response: { 201: { type: 'object', properties: { hostId: { type: 'string' }, machineToken: { type: 'string' }, status: { type: 'string' } }, required: ['hostId', 'machineToken', 'status'] }, 400: { type: 'object' }, 401: { type: 'object' }, 403: { type: 'object' } } } },
+      { schema: { tags: ["Hosts"], summary: "Register a host", querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { name: { type: 'string' }, namespaceId: { type: 'string' }, capabilities: { type: 'array', items: { type: 'string', enum: ['filesystem', 'git', 'editor-context', 'execution'] } }, workspacePaths: { type: 'array', items: { type: 'string' } }, hostType: { type: 'string', enum: ['local', 'cloud'] }, projectId: { type: 'string' }, projectIds: { type: 'array', items: { type: 'string' } } }, required: ['name', 'namespaceId', 'capabilities', 'workspacePaths'], additionalProperties: false }, response: { 201: { type: 'object', properties: { hostId: { type: 'string' }, machineToken: { type: 'string' }, status: { type: 'string' } }, required: ['hostId', 'machineToken', 'status'] }, 400: { type: 'object' }, 401: { type: 'object' }, 403: { type: 'object' } } } },
       async (request, reply) => {
         const parsed = HostRegistrationSchema.safeParse(request.body);
         if (!parsed.success) {
@@ -1349,6 +1349,7 @@ export async function createServer(
     projectWsServer,
     {
       authEnabled: access.authEnabled,
+      allowHelloProjectScope: !access.authEnabled,
       publicUrl: process.env.GATEWAY_PUBLIC_URL,
       internalSecret: process.env.GATEWAY_INTERNAL_SECRET,
       ...(userAuth ? {

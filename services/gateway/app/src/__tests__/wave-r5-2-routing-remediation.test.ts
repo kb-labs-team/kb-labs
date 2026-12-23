@@ -675,7 +675,10 @@ describe('Wave R5-2 routing & host dispatch remediation (R2-H6, R2-H7)', () => {
       );
       globalDispatcher.removeConnection(clientHostId, ns);
 
-      // 3. Unregistered static/dev token host accepts validated hello projectId/projectIds
+      // 3. Unregistered static/dev token host accepts validated hello projectId/projectIds only in explicit dev mode
+      const devWsHandler = createWsHandler(cache, jwtConfig, logger, registry, {
+        allowHelloProjectScope: true,
+      });
       const devHostId = 'host_dev_r3h4';
       const devToken = (
         await signAccessToken(
@@ -690,7 +693,7 @@ describe('Wave R5-2 routing & host dispatch remediation (R2-H6, R2-H7)', () => {
         )
       ).token;
       const sock3 = makeFakeSocket();
-      const p3 = wsHandler(sock3 as unknown as WebSocket, {
+      const p3 = devWsHandler(sock3 as unknown as WebSocket, {
         headers: { authorization: `Bearer ${devToken}` },
       });
       sock3.emit(

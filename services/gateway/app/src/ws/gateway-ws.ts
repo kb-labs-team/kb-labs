@@ -79,6 +79,7 @@ export interface GatewayWsUserAuthDeps {
 
 export interface GatewayWsOptions {
   authEnabled?: boolean;
+  allowHelloProjectScope?: boolean;
   publicUrl?: string;
   internalSecret?: string;
   userAuth?: GatewayWsUserAuthDeps;
@@ -507,7 +508,11 @@ export function attachGatewayWs(
   options?: GatewayWsOptions,
 ): void {
   const wss = new WebSocketServer({ noServer: true });
-  const hostsHandler = createWsHandler(cache, jwtConfig, logger, hostRegistry);
+  const allowHelloProjectScope =
+    options?.allowHelloProjectScope ?? (options?.authEnabled === false);
+  const hostsHandler = createWsHandler(cache, jwtConfig, logger, hostRegistry, {
+    allowHelloProjectScope,
+  });
   const clientsHandler = createClientWsHandler(cache, jwtConfig, logger, options?.userAuth);
 
   const existingListeners = server.listeners('upgrade').slice() as Array<

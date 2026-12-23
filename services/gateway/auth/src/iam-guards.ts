@@ -24,6 +24,7 @@ import {
   type AssuranceEvaluationOptions,
   type UnifiedPolicyDecisionPoint,
 } from './policy-pdp.js';
+import type { IdpGroupMappingsStore } from './idp-group-mappings-store.js';
 import type { PolicyRevisionsStore } from './policy-revisions-store.js';
 import type { ProjectMembershipsStore } from './project-memberships-store.js';
 import type { RbacPluginCatalogStore } from './rbac-plugin-catalog-store.js';
@@ -238,6 +239,7 @@ export interface AssertIamImpactInput<TResult = void> {
   readonly roles?: RolesStore;
   readonly roleBindings?: RoleBindingsStore;
   readonly projectMemberships?: ProjectMembershipsStore;
+  readonly idpGroupMappings?: IdpGroupMappingsStore;
   readonly policyRevisions?: PolicyRevisionsStore;
   readonly pluginCatalog?: RbacPluginCatalogStore;
   readonly audit?: SecurityAuditStore;
@@ -494,6 +496,23 @@ export async function assertIamImpactAllowed<TResult = void>(
               }
             }
           }
+          if (roleImpact.roleId && input.idpGroupMappings) {
+            const mappings = await input.idpGroupMappings.listMappings(tenantId, {
+              enabledOnly: true,
+              tx,
+            });
+            for (const m of mappings) {
+              if (
+                m.enabled &&
+                m.roleId === roleImpact.roleId &&
+                m.scopeType === 'project' &&
+                m.projectId &&
+                m.projectId !== '_org'
+              ) {
+                targetProjects.add(m.projectId);
+              }
+            }
+          }
         }
 
         if (targetProjects.size > 0) {
@@ -706,6 +725,9 @@ export async function assertIamImpactAllowed<TResult = void>(
       }
       if (input.projectMemberships) {
         ensureSchemas.push(() => input.projectMemberships!.ensureSchema());
+      }
+      if (input.idpGroupMappings) {
+        ensureSchemas.push(() => input.idpGroupMappings!.ensureSchema());
       }
       if (input.policyRevisions) {
         ensureSchemas.push(() => input.policyRevisions!.ensureSchema());

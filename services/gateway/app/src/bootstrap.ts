@@ -321,6 +321,7 @@ export async function startGateway(
       policyRevisions,
       pdp,
       audit: securityAudit,
+      ...(options.projectExists ? { projectExists: options.projectExists } : {}),
     });
 
     const tenantResolver = createTenantResolver({ pattern: tenantPattern });
@@ -348,6 +349,7 @@ export async function startGateway(
       projectMemberships,
       policyRevisions,
       securityAudit,
+      ...(options.projectExists ? { projectExists: options.projectExists } : {}),
     });
 
     // Seed bootstrap admin account (step 1.14). Idempotent.

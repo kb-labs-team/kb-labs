@@ -715,6 +715,22 @@ func runOfflineRecoverIssue(ctx *cases.Context, cfg AuthTransactionsRecoveryAndS
 	return nil
 }
 
+func fetchRecoveryDBSnapshot(controlURL, dbPath string) (string, map[string]any, error) {
+	st, body, err := doHTTPJSON(http.MethodPost, controlURL+"/run/recovery-db-snapshot", nil, map[string]any{
+		"dbPath": dbPath,
+	})
+	if err != nil || st != http.StatusOK {
+		return "", nil, fmt.Errorf("recovery-db-snapshot failed: status=%d err=%v body=%v", st, err, body)
+	}
+	snap, _ := body["snapshot"].(map[string]any)
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return "", nil, err
+	}
+	counts, _ := snap["counts"].(map[string]any)
+	return string(raw), counts, nil
+}
+
 func runRecoverRefusesActiveService(ctx *cases.Context, cfg AuthTransactionsRecoveryAndStreamsConfig, h *txRecoverySession) error {
 	workDir, err := os.MkdirTemp("", "kb-rec-active-*")
 	if err != nil {
@@ -723,21 +739,294 @@ func runRecoverRefusesActiveService(ctx *cases.Context, cfg AuthTransactionsReco
 	defer func() { _ = os.RemoveAll(workDir) }()
 	homeDir := filepath.Join(workDir, "home")
 	_ = os.MkdirAll(homeDir, 0o700)
-	// Point healthUrl & port at our LIVE listening Gateway port!
-	platformRoot, _, err := prepareKBCreateRecoverRoot(cfg.RepoRoot, workDir, h.info.DBPath, cfg.RecoverBinJS, h.info.GatewayPort, "default")
+
+	// (a) Active listening Host: launch a real HTTP health-responding host managed by kb-create start
+	//     on an isolated port & seeded SQLite DB, and assert exact refusal code KB_INSTALL_RECOVERY_HOST_RUNNING
+	//     with unchanged DB state!
+	hostWork := filepath.Join(workDir, "host-active")
+	_ = os.MkdirAll(hostWork, 0o700)
+	hostDB := filepath.Join(hostWork, "host.sqlite")
+	if err := assertControlOK(h.info.ControlURL, "/run/owner-recovery-seed", map[string]any{
+		"dbPath":      hostDB,
+		"tenantId":    "default",
+		"email":       "host-owner@corp.test",
+		"seedSession": true,
+	}); err != nil {
+		return err
+	}
+	hostBeforeSnap, hostBeforeCounts, err := fetchRecoveryDBSnapshot(h.info.ControlURL, hostDB)
 	if err != nil {
 		return err
 	}
-	res, err := runKBCreateRecover(ctx, cfg, homeDir, "doctor", "--platform-root", platformRoot, "--recover", "--tenant", "default", "--yes", "--json")
+	hostPort, err := pickUnusedLocalPort()
 	if err != nil {
 		return err
 	}
-	if res.exitCode == 0 {
-		return errors.New("expected kb-create doctor --recover to refuse while Gateway is listening on port")
+	hostRoot, hostCodePath, err := prepareKBCreateRecoverRoot(cfg.RepoRoot, hostWork, hostDB, cfg.RecoverBinJS, hostPort, "default")
+	if err != nil {
+		return err
 	}
-	combined := res.stdout + "\n" + res.stderr
-	if !strings.Contains(combined, "KB_INSTALL_RECOVERY_FAILED") && !strings.Contains(combined, "KB_RECOVERY_FAILED") && !strings.Contains(combined, "KB_RECOVERY_HOST_RUNNING") && !strings.Contains(strings.ToLower(combined), "listening") && !strings.Contains(strings.ToLower(combined), "running") {
-		return errors.New(formatRecoveryFailureDiagnostic("kb-create doctor --recover (unexpected active-service refusal)", res.exitCode, nil, res.stdout, res.stderr, ""))
+	hostReceiptPath := filepath.Join(hostRoot, "versions", "1.0.0", ".kb", "v2", "receipt.json")
+	hostRecRaw, err := os.ReadFile(hostReceiptPath)
+	if err != nil {
+		return err
+	}
+	var hostRec map[string]any
+	if err := json.Unmarshal(hostRecRaw, &hostRec); err != nil {
+		return err
+	}
+	fakeHostScript := filepath.Join(hostWork, "fake-host.mjs")
+	hostScriptSrc := fmt.Sprintf(
+		"import http from 'node:http';\nconst s = http.createServer((_req, res) => {\n  res.writeHead(200, {\n    'content-type': 'application/json',\n    'x-kb-host-active-work-address': 'http://127.0.0.1:%d',\n  });\n  res.end('{\"ok\":true}');\n});\ns.listen(%d, '127.0.0.1');\nprocess.on('SIGTERM', () => s.close(() => process.exit(0)));\n",
+		hostPort,
+		hostPort,
+	)
+	if err := os.WriteFile(fakeHostScript, []byte(hostScriptSrc), 0o700); err != nil {
+		return err
+	}
+	planMap := hostRec["plan"].(map[string]any)
+	hostMap := planMap["host"].(map[string]any)
+	hostMap["command"] = "node"
+	hostMap["args"] = []string{fakeHostScript}
+	updatedHostRec, _ := json.MarshalIndent(hostRec, "", "  ")
+	if err := os.WriteFile(hostReceiptPath, updatedHostRec, 0o600); err != nil {
+		return err
+	}
+	startRes, err := runKBCreateRecover(ctx, cfg, homeDir, "start", "--platform-root", hostRoot, "--json")
+	if err != nil || startRes.exitCode != 0 {
+		return errors.New(formatRecoveryFailureDiagnostic("kb-create start (active host fixture)", startRes.exitCode, err, startRes.stdout, startRes.stderr, ""))
+	}
+	defer func() {
+		_, _ = runKBCreateRecover(ctx, cfg, homeDir, "stop", "--platform-root", hostRoot, "--json")
+	}()
+	hostRes, err := runKBCreateRecover(ctx, cfg, homeDir, "doctor", "--platform-root", hostRoot, "--recover", "--tenant", "default", "--yes", "--json")
+	if err != nil {
+		return err
+	}
+	if hostRes.exitCode == 0 {
+		return errors.New("sub-check (a) active Host: expected kb-create doctor --recover to refuse while Host is running")
+	}
+	hostCombined := hostRes.stdout + "\n" + hostRes.stderr
+	if !strings.Contains(hostCombined, "KB_INSTALL_RECOVERY_HOST_RUNNING") {
+		return errors.New(formatRecoveryFailureDiagnostic("sub-check (a) expected exact KB_INSTALL_RECOVERY_HOST_RUNNING", hostRes.exitCode, nil, hostRes.stdout, hostRes.stderr, ""))
+	}
+	if _, statErr := os.Stat(hostCodePath); !os.IsNotExist(statErr) {
+		return errors.New("sub-check (a) active Host: recovery code file must not be created")
+	}
+	hostAfterSnap, _, err := fetchRecoveryDBSnapshot(h.info.ControlURL, hostDB)
+	if err != nil {
+		return err
+	}
+	if hostBeforeSnap != hostAfterSnap {
+		return fmt.Errorf("sub-check (a) active Host: SQLite DB state mutated! countsBefore=%v", hostBeforeCounts)
+	}
+	_, _ = runKBCreateRecover(ctx, cfg, homeDir, "stop", "--platform-root", hostRoot, "--json")
+
+	// (b) Active listening Gateway: NO Host started, point port & healthUrl at live Gateway port!
+	//     Assert exact refusal code KB_GATEWAY_RECOVERY_FAILED with "Something is listening on"
+	//     (no overly broad generic recovery error matching) and unchanged SQLite DB state!
+	gwWork := filepath.Join(workDir, "gw-active")
+	_ = os.MkdirAll(gwWork, 0o700)
+	gwDB := filepath.Join(gwWork, "gw.sqlite")
+	if err := assertControlOK(h.info.ControlURL, "/run/owner-recovery-seed", map[string]any{
+		"dbPath":      gwDB,
+		"tenantId":    "default",
+		"email":       "gw-owner@corp.test",
+		"seedSession": true,
+	}); err != nil {
+		return err
+	}
+	gwBeforeSnap, gwBeforeCounts, err := fetchRecoveryDBSnapshot(h.info.ControlURL, gwDB)
+	if err != nil {
+		return err
+	}
+	gwRoot, gwCodePath, err := prepareKBCreateRecoverRoot(cfg.RepoRoot, gwWork, gwDB, cfg.RecoverBinJS, h.info.GatewayPort, "default")
+	if err != nil {
+		return err
+	}
+	gwRes, err := runKBCreateRecover(ctx, cfg, homeDir, "doctor", "--platform-root", gwRoot, "--recover", "--tenant", "default", "--yes", "--json")
+	if err != nil {
+		return err
+	}
+	if gwRes.exitCode == 0 {
+		return errors.New("sub-check (b) active Gateway: expected kb-create doctor --recover to refuse while Gateway is listening")
+	}
+	if !strings.Contains(gwRes.stdout, "KB_INSTALL_RECOVERY_FAILED") || strings.Contains(gwRes.stdout, "KB_INSTALL_RECOVERY_HOST_RUNNING") {
+		return errors.New(formatRecoveryFailureDiagnostic("sub-check (b) expected KB_INSTALL_RECOVERY_FAILED from kb-create", gwRes.exitCode, nil, gwRes.stdout, gwRes.stderr, ""))
+	}
+	// Also invoke recover-bin.js directly with --json because kb-create doctor_recovery_command.go:179
+	// discards non-zero tool stdout JSON and wraps it into KB_INSTALL_RECOVERY_FAILED.
+	gwVersionDir := filepath.Join(gwRoot, "versions", "1.0.0")
+	gwDirectCmd := exec.CommandContext(ctx.Ctx, "node", cfg.RecoverBinJS, "--owner-code", "--platform-root", gwVersionDir, "--db", gwDB, "--host", "127.0.0.1", "--port", fmt.Sprint(h.info.GatewayPort), "--tenant", "default", "--yes", "--json")
+	var gwDirectOut, gwDirectErr bytes.Buffer
+	gwDirectCmd.Stdout = &gwDirectOut
+	gwDirectCmd.Stderr = &gwDirectErr
+	gwDirectRunErr := gwDirectCmd.Run()
+	if gwDirectRunErr == nil {
+		return errors.New("sub-check (b) active Gateway: expected recover-bin.js to refuse while Gateway is listening")
+	}
+	var gwDirectJSON struct {
+		OK    bool `json:"ok"`
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if uErr := json.Unmarshal([]byte(strings.TrimSpace(gwDirectOut.String())), &gwDirectJSON); uErr != nil ||
+		gwDirectJSON.Error.Code != "KB_GATEWAY_RECOVERY_FAILED" ||
+		!strings.Contains(gwDirectJSON.Error.Message, "Something is listening on") {
+		return errors.New(formatRecoveryFailureDiagnostic("sub-check (b) recover-bin.js lacked exact listening refusal", 1, uErr, gwDirectOut.String(), gwDirectErr.String(), ""))
+	}
+	if _, statErr := os.Stat(gwCodePath); !os.IsNotExist(statErr) {
+		return errors.New("sub-check (b) active Gateway: recovery code file must not be created")
+	}
+	gwAfterSnap, _, err := fetchRecoveryDBSnapshot(h.info.ControlURL, gwDB)
+	if err != nil {
+		return err
+	}
+	if gwBeforeSnap != gwAfterSnap {
+		return fmt.Errorf("sub-check (b) active Gateway: SQLite DB state mutated! countsBefore=%v", gwBeforeCounts)
+	}
+
+	// (c) Active SQLite BEGIN IMMEDIATE DB-writer lock held by another independent connection!
+	lockWork := filepath.Join(workDir, "db-lock")
+	_ = os.MkdirAll(lockWork, 0o700)
+	lockDB := filepath.Join(lockWork, "lock.sqlite")
+	if err := assertControlOK(h.info.ControlURL, "/run/owner-recovery-seed", map[string]any{
+		"dbPath":      lockDB,
+		"tenantId":    "default",
+		"email":       "lock-owner@corp.test",
+		"seedSession": true,
+	}); err != nil {
+		return err
+	}
+	lockPlatformRoot := filepath.Join(lockWork, "platform")
+	_ = os.MkdirAll(lockPlatformRoot, 0o700)
+	if err := assertControlOK(h.info.ControlURL, "/run/recovery-db-lock-test", map[string]any{
+		"dbPath":       lockDB,
+		"platformRoot": lockPlatformRoot,
+		"tenantId":     "default",
+	}); err != nil {
+		return fmt.Errorf("sub-check (c) SQLite BEGIN IMMEDIATE lock failed: %w", err)
+	}
+
+	// (d) Two competing recovery processes:
+	//     (d1) Deterministic held .owner-recovery.lock proves recoverOwner refuses with exact maintenance lock error & unchanged DB.
+	compWork := filepath.Join(workDir, "competing")
+	_ = os.MkdirAll(compWork, 0o700)
+	compDB := filepath.Join(compWork, "comp.sqlite")
+	if err := assertControlOK(h.info.ControlURL, "/run/owner-recovery-seed", map[string]any{
+		"dbPath":      compDB,
+		"tenantId":    "default",
+		"email":       "comp-owner@corp.test",
+		"seedSession": true,
+	}); err != nil {
+		return err
+	}
+	compBeforeSnap, compBeforeCounts, err := fetchRecoveryDBSnapshot(h.info.ControlURL, compDB)
+	if err != nil {
+		return err
+	}
+	compUnusedPort, err := pickUnusedLocalPort()
+	if err != nil {
+		return err
+	}
+	compRoot, compCodePath, err := prepareKBCreateRecoverRoot(cfg.RepoRoot, compWork, compDB, cfg.RecoverBinJS, compUnusedPort, "default")
+	if err != nil {
+		return err
+	}
+	compRecDir := filepath.Dir(compCodePath)
+	if err := os.MkdirAll(compRecDir, 0o700); err != nil {
+		return err
+	}
+	lockFilePath := filepath.Join(compRecDir, ".owner-recovery.lock")
+	if err := os.WriteFile(lockFilePath, []byte("99999\n"), 0o600); err != nil {
+		return err
+	}
+	heldRes, err := runKBCreateRecover(ctx, cfg, homeDir, "doctor", "--platform-root", compRoot, "--recover", "--tenant", "default", "--yes", "--json")
+	if err != nil {
+		return err
+	}
+	if heldRes.exitCode == 0 {
+		return errors.New("sub-check (d1) held .owner-recovery.lock: expected kb-create doctor --recover to refuse")
+	}
+	if !strings.Contains(heldRes.stdout, "KB_INSTALL_RECOVERY_FAILED") {
+		return errors.New(formatRecoveryFailureDiagnostic("sub-check (d1) expected KB_INSTALL_RECOVERY_FAILED from kb-create", heldRes.exitCode, nil, heldRes.stdout, heldRes.stderr, ""))
+	}
+	compVersionDir := filepath.Join(compRoot, "versions", "1.0.0")
+	heldDirectCmd := exec.CommandContext(ctx.Ctx, "node", cfg.RecoverBinJS, "--owner-code", "--platform-root", compVersionDir, "--db", compDB, "--host", "127.0.0.1", "--port", fmt.Sprint(compUnusedPort), "--tenant", "default", "--yes", "--json")
+	var heldDirectOut, heldDirectErr bytes.Buffer
+	heldDirectCmd.Stdout = &heldDirectOut
+	heldDirectCmd.Stderr = &heldDirectErr
+	if heldDirectCmd.Run() == nil {
+		return errors.New("sub-check (d1) held .owner-recovery.lock: expected recover-bin.js to refuse")
+	}
+	var heldDirectJSON struct {
+		OK    bool `json:"ok"`
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if uErr := json.Unmarshal([]byte(strings.TrimSpace(heldDirectOut.String())), &heldDirectJSON); uErr != nil ||
+		heldDirectJSON.Error.Code != "KB_GATEWAY_RECOVERY_FAILED" ||
+		!strings.Contains(heldDirectJSON.Error.Message, "holding the maintenance lock") {
+		return errors.New(formatRecoveryFailureDiagnostic("sub-check (d1) recover-bin.js lacked exact maintenance lock refusal", 1, uErr, heldDirectOut.String(), heldDirectErr.String(), ""))
+	}
+	compAfterHeldSnap, _, err := fetchRecoveryDBSnapshot(h.info.ControlURL, compDB)
+	if err != nil {
+		return err
+	}
+	if compBeforeSnap != compAfterHeldSnap {
+		return fmt.Errorf("sub-check (d1) held maintenance lock: SQLite DB state mutated! countsBefore=%v", compBeforeCounts)
+	}
+	_ = os.Remove(lockFilePath)
+
+	//     (d2) Race TWO real kb-create doctor --recover OS processes simultaneously against the same platformRoot!
+	type raceProcOut struct {
+		res authCLIResult
+		err error
+	}
+	raceCh := make(chan raceProcOut, 2)
+	startGate := make(chan struct{})
+	for i := 0; i < 2; i++ {
+		go func() {
+			<-startGate
+			r, e := runKBCreateRecover(ctx, cfg, homeDir, "doctor", "--platform-root", compRoot, "--recover", "--tenant", "default", "--yes", "--json")
+			raceCh <- raceProcOut{res: r, err: e}
+		}()
+	}
+	close(startGate)
+	o1, o2 := <-raceCh, <-raceCh
+	// Track issued secret (if one won) so no secret leaks on error diagnostics.
+	raceCode := ""
+	if rawBytes, rErr := os.ReadFile(compCodePath); rErr == nil {
+		raceCode = strings.TrimSpace(string(rawBytes))
+		trackIssuedRecoverySecret(raceCode)
+	}
+	winners := 0
+	for _, o := range []raceProcOut{o1, o2} {
+		if o.err != nil {
+			return fmt.Errorf("sub-check (d2) competing recovery process error: %w", o.err)
+		}
+		if o.res.exitCode == 0 {
+			winners++
+		} else {
+			combined := o.res.stdout + "\n" + o.res.stderr
+			if !strings.Contains(combined, "KB_INSTALL_OPERATION_IN_PROGRESS") && !strings.Contains(combined, "holding the maintenance lock") {
+				return errors.New(formatRecoveryFailureDiagnostic("sub-check (d2) losing process lacked exact contention code", o.res.exitCode, nil, o.res.stdout, o.res.stderr, raceCode))
+			}
+		}
+	}
+	if winners != 1 {
+		return fmt.Errorf("sub-check (d2) competing recovery processes: expected exactly 1 winner, got winners=%d (p1=%d p2=%d)", winners, o1.res.exitCode, o2.res.exitCode)
+	}
+	_, compFinalCounts, err := fetchRecoveryDBSnapshot(h.info.ControlURL, compDB)
+	if err != nil {
+		return err
+	}
+	if tokCount, _ := compFinalCounts["recoveryTokens"].(float64); tokCount != 1 {
+		return fmt.Errorf("sub-check (d2) expected exactly 1 recovery token after competing race, got counts=%v", compFinalCounts)
 	}
 	return nil
 }

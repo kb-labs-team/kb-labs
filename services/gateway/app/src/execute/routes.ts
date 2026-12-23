@@ -348,6 +348,7 @@ export function registerExecuteRoutes(
               auth.namespaceId,
               projectId,
               'execution',
+              { requireExplicitProjectMatch: enforceRbacPerimeter },
             );
             return lookup.ok ? lookup.hostId : null;
           })()

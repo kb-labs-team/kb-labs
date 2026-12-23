@@ -59,6 +59,10 @@ export const RegisterRequestSchema = z.object({
   handle: z.string().regex(/^[a-z0-9-]{2,32}$/).optional(),
   /** Contact email for the author. */
   email: z.string().email().optional(),
+  /** Optional single project binding for authoritative execution-host routing. */
+  projectId: z.string().optional(),
+  /** Optional multi-project bindings for authoritative execution-host routing. */
+  projectIds: z.array(z.string()).optional(),
 });
 
 export const RegisterResponseSchema = z.object({

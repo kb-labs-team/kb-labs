@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,7 +34,7 @@ func TestRecoverRefusesActiveServiceUnexpectedErrorNeverLeaksSentinelSecret(t *t
 	const sentinel = "SENTINEL_UNEXPECTED_ACTIVE_REFUSAL_SECRET_987654"
 	tmp := t.TempDir()
 	fakeKBCreate := filepath.Join(tmp, "kb-create")
-	script := "#!/bin/sh\necho \"" + sentinel + "\"\necho \"" + sentinel + "\" >&2\nexit 2\n"
+	script := "#!/bin/sh\nif [ \"$1\" = \"start\" ] || [ \"$1\" = \"stop\" ]; then exit 0; fi\necho \"" + sentinel + "\"\necho \"" + sentinel + "\" >&2\nexit 2\n"
 	if err := os.WriteFile(fakeKBCreate, []byte(script), 0o700); err != nil {
 		t.Fatalf("write fake kb-create: %v", err)
 	}
@@ -40,12 +42,26 @@ func TestRecoverRefusesActiveServiceUnexpectedErrorNeverLeaksSentinelSecret(t *t
 	if err != nil {
 		t.Fatalf("detectAuthRepoRoot: %v", err)
 	}
+	ctrl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/run/owner-recovery-seed":
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case "/run/recovery-db-snapshot":
+			_, _ = w.Write([]byte(`{"ok":true,"snapshot":{"counts":{}}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"ok":false}`))
+		}
+	}))
+	defer ctrl.Close()
 	cfg := normalizeTxRecoveryConfig(AuthTransactionsRecoveryAndStreamsConfig{
 		RepoRoot:    repoRoot,
 		KBCreateBin: fakeKBCreate,
 	})
 	h := &txRecoverySession{
 		info: txRecoveryHarnessInfo{
+			ControlURL:  ctrl.URL,
 			GatewayPort: 59999,
 			DBPath:      filepath.Join(tmp, "dummy.sqlite"),
 		},

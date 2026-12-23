@@ -2,19 +2,31 @@
 /**
  * Live secured Gateway + INV-15-verified external auth adapter + controlled
  * OIDC/SSO IdP + SQLite + REAL production route handlers (`@kb-labs/host-app`
- * `createProjectsRoutes`, `@kb-labs/workflow-daemon` `registerAutomationsAPI`,
- * `@kb-labs/mcp-app` `buildAllTools`/`filterTools`/`assertNoMcpToolCollisions`,
- * `@kb-labs/shared-http` `registerPluginRegistryRoutes`,
+ * `createProjectsRoutes` and `createPluginsRoutes`, `@kb-labs/workflow-daemon`
+ * `registerAutomationsAPI` and `registerWorkflowsAPI`, `@kb-labs/marketplace-registry-api`
+ * `createRegistryAuthMiddleware`, `@kb-labs/mcp-app` `buildAllTools`/`filterTools`/
+ * `assertNoMcpToolCollisions`, `@kb-labs/shared-http` `registerPluginRegistryRoutes`,
  * `@kb-labs/plugin-execution` `decodeVerifiedForwardedHeaders`, and
  * `@kb-labs/rest-api-app` `resolvePluginCallerIdentity`) + real built checkout
  * CLI shim for executing the auth declarative *.journey.yaml specs through the
  * real `kb-journey run --spec ...` binary.
+ *
+ * Gateway-forwarding contract stub (clearly distinguished from mounted
+ * production handlers above; full daemon runtime coverage lives in
+ * `tx_recovery_streams_harness.mjs` and daemon unit/integration suites):
+ * - `GET /api/v1/state/keys` (`services/state/daemon/src/server.ts` protects
+ *   `/state/*` via inter-service `x-state-secret`/`x-internal-secret` rather
+ *   than exporting a per-user project-scope guard, so this route exercises
+ *   Gateway forwarding + real `resolvePluginCallerIdentity` + live PDP checks
+ *   only; state-daemon secret auth is verified in its package tests)
  */
 
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import {
   chmodSync,
+  copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -27,7 +39,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -36,6 +48,7 @@ const reqFromAuth = createRequire(path.join(repoRoot, 'services/gateway/auth/pac
 const reqFromGw = createRequire(path.join(repoRoot, 'services/gateway/app/package.json'));
 const bcrypt = reqFromAuth('bcryptjs');
 const Fastify = reqFromGw('fastify');
+const WebSocket = reqFromGw('ws');
 
 const tsxApiUrl = path.join(repoRoot, 'node_modules/.pnpm/tsx@4.21.0/node_modules/tsx/dist/esm/api/index.mjs');
 const { tsImport } = await import(tsxApiUrl);
@@ -43,6 +56,7 @@ const { tsImport } = await import(tsxApiUrl);
 const { startGateway } = await import(path.join(repoRoot, 'services/gateway/app/dist/index.js'));
 const { createProjectsRoutes } = await import(path.join(repoRoot, 'services/host/app/dist/index.js'));
 const { createSqliteDocumentDatabase } = await import(path.join(repoRoot, 'adapters/sqlite/dist/index.js'));
+const { ADAPTER_DEFAULTS, createErrorEnvelope, loadAdapterManifest } = await import(path.join(repoRoot, 'core/platform/dist/index.js'));
 const {
   InMemoryCache,
   InMemoryEventBus,
@@ -53,13 +67,30 @@ const {
   permissionSetAllows,
   pluginAccessPermissionId,
 } = await import(path.join(repoRoot, 'core/contracts/dist/index.js'));
-const { decodeVerifiedForwardedHeaders } = await import(path.join(repoRoot, 'core/plugin-execution/dist/index.js'));
+const { buildPluginCallerDescriptor } = await import(path.join(repoRoot, 'core/plugin-contracts/dist/index.js'));
+const { createPluginContextV3 } = await import(path.join(repoRoot, 'core/plugin-runtime/dist/index.js'));
+const {
+  decodeVerifiedForwardedHeaders,
+  evaluatePluginSurfaceAccess,
+  normalizeHeaders,
+  resolvePluginExecutionCaller,
+  stripInternalAuthHeaders,
+} = await import(path.join(repoRoot, 'core/plugin-execution/dist/index.js'));
 const { registerPluginRegistryRoutes } = await import(path.join(repoRoot, 'shared/http/dist/index.js'));
+const { createProjectRegistry } = await import(path.join(repoRoot, 'core/project-registry/dist/index.js'));
+const { createExtensionStore } = await import(path.join(repoRoot, 'core/extension-store/dist/index.js'));
+const discovery = await import(path.join(repoRoot, 'core/discovery/dist/index.js'));
 const {
   BUILTIN_ROLE_IDS,
   CredentialsStore,
+  assertIamImpactAllowed,
   signAccessToken,
 } = await import(path.join(repoRoot, 'services/gateway/auth/dist/index.js'));
+
+const { createPluginsRoutes } = await tsImport(
+  path.join(repoRoot, 'services/host/app/src/plugins-routes.ts'),
+  import.meta.url,
+);
 
 const {
   McpToolCollisionError,
@@ -72,6 +103,14 @@ const {
 );
 const { registerAutomationsAPI } = await tsImport(
   path.join(repoRoot, 'services/workflow/daemon/src/api/automations-api.ts'),
+  import.meta.url,
+);
+const { registerWorkflowsAPI } = await tsImport(
+  path.join(repoRoot, 'services/workflow/daemon/src/api/workflows-api.ts'),
+  import.meta.url,
+);
+const { createRegistryAuthMiddleware } = await tsImport(
+  path.join(repoRoot, 'services/marketplace-registry/api/src/auth-middleware.ts'),
   import.meta.url,
 );
 const { resolvePluginCallerIdentity } = await tsImport(
@@ -343,21 +382,74 @@ function materializeTestPluginOnDisk(projectDir, pluginId, manifest, counterFile
   for (const cmd of manifest.cli?.commands ?? []) if (cmd.handler) handlers.add(cmd.handler);
   for (const r of manifest.rest?.routes ?? []) if (r.handler) handlers.add(r.handler);
   for (const h of handlers) {
-    const abs = path.join(pkgDir, h);
+    const fileRel = String(h).split('#', 1)[0].replace(/^\.\//, '');
+    const abs = path.join(pkgDir, fileRel);
     mkdirSync(path.dirname(abs), { recursive: true });
-    writeFileSync(abs, `
+    const countKey = `${pluginId}:${fileRel}`;
+    if (pluginId === '@acme/release-pro' && fileRel === 'dist/publish.js') {
+      writeFileSync(abs, `
 import { readFileSync, writeFileSync } from 'node:fs';
 export default {
   async execute(ctx, input) {
-    const key = ${JSON.stringify(pluginId + ':' + h)};
+    const key = ${JSON.stringify(countKey)};
     let counts = {};
     try { counts = JSON.parse(readFileSync(${JSON.stringify(counterFile)}, 'utf8')); } catch {}
     counts[key] = (counts[key] || 0) + 1;
     writeFileSync(${JSON.stringify(counterFile)}, JSON.stringify(counts), 'utf8');
-    return { exitCode: 0, data: { ok: true, pluginId: ${JSON.stringify(pluginId)}, handler: ${JSON.stringify(h)}, input } };
+
+    const headers = ctx?.hostContext?.headers && typeof ctx.hostContext.headers === 'object'
+      ? ctx.hostContext.headers
+      : {};
+    const spoofedHeaderPresent = Object.keys(headers).some((k) => {
+      const lower = k.toLowerCase();
+      return lower.startsWith('x-kb-auth-') || lower === 'x-internal-secret';
+    });
+
+    const probeCrossPlugin = Boolean(
+      input?.flags?.['probe-cross-plugin'] ??
+      input?.flags?.probeCrossPlugin ??
+      input?.probeCrossPlugin,
+    );
+    if (probeCrossPlugin) {
+      ctx.caller.requirePermission('plugin:@acme/audit-helper:approve-prod');
+    }
+
+    const force = Boolean(input?.flags?.force ?? input?.force);
+    if (force) {
+      ctx.caller.requirePermission('force-push');
+    }
+
+    return {
+      exitCode: 0,
+      data: {
+        ok: true,
+        pluginId: ${JSON.stringify(pluginId)},
+        handler: ${JSON.stringify(fileRel)},
+        published: true,
+        force,
+        spoofedHeaderPresent,
+        callerPrincipalType: ctx.caller.principalType,
+        callerUserId: ctx.caller.userId ?? null,
+      },
+    };
   },
 };
 `, 'utf8');
+    } else {
+      writeFileSync(abs, `
+import { readFileSync, writeFileSync } from 'node:fs';
+export default {
+  async execute(ctx, input) {
+    const key = ${JSON.stringify(countKey)};
+    let counts = {};
+    try { counts = JSON.parse(readFileSync(${JSON.stringify(counterFile)}, 'utf8')); } catch {}
+    counts[key] = (counts[key] || 0) + 1;
+    writeFileSync(${JSON.stringify(counterFile)}, JSON.stringify(counts), 'utf8');
+    return { exitCode: 0, data: { ok: true, pluginId: ${JSON.stringify(pluginId)}, handler: ${JSON.stringify(fileRel)}, input } };
+  },
+};
+`, 'utf8');
+    }
   }
   return pkgDir;
 }
@@ -400,6 +492,8 @@ async function main() {
   const counterFile = path.join(tempRoot, 'plugin-handler-counts.json');
   const cliHomeDir = path.join(tempRoot, 'cli-home');
   const cliAuthDir = path.join(tempRoot, 'cli-auth-root');
+  const danaCliHomeDir = path.join(tempRoot, 'dana-cli-home');
+  const danaCliAuthDir = path.join(tempRoot, 'dana-cli-auth-root');
   const projectAlphaDir = path.join(tempRoot, 'projects', 'project-alpha');
   const projectBetaDir = path.join(tempRoot, 'projects', 'project-beta');
   const projectOpenADir = path.join(tempRoot, 'projects', 'project-open-a');
@@ -411,7 +505,9 @@ async function main() {
   for (const d of [
     path.join(platformRoot, '.kb'),
     cliHomeDir,
+    danaCliHomeDir,
     path.join(cliAuthDir, '.kb'),
+    path.join(danaCliAuthDir, '.kb'),
     path.join(projectAlphaDir, '.kb'),
     path.join(projectBetaDir, '.kb'),
     path.join(projectOpenADir, '.kb'),
@@ -442,9 +538,8 @@ async function main() {
     id: '@kb-labs/demo-plain',
     version: '1.0.0',
     display: { name: 'Demo Plain' },
-    cli: { commands: [{ id: 'demo-plain:hello', group: 'demo-plain', path: 'demo-plain hello', handler: './dist/hello.js', describe: 'Hello' }] },
-    mcp: { tools: [{ name: 'kb-labs-demo-plain__hello', handler: './dist/hello.js' }] },
-    rest: { basePath: '/demo-plain', routes: [{ method: 'GET', path: '/hello', handler: './dist/hello.js' }] },
+    cli: { commands: [{ id: 'demo-plain:hello', group: 'demo-plain', path: 'demo-plain hello', handler: 'dist/hello.js', describe: 'Hello' }] },
+    rest: { basePath: '/demo-plain', routes: [{ method: 'GET', path: '/hello', handler: 'dist/hello.js' }] },
   };
   const releaseProManifest = {
     schema: 'kb.plugin/3',
@@ -459,14 +554,19 @@ async function main() {
     },
     cli: {
       commands: [
-        { id: 'release-pro:plan', group: 'release-pro', path: 'release-pro plan', handler: './dist/plan.js', describe: 'Plan' },
-        { id: 'release-pro:approve', group: 'release-pro', path: 'release-pro approve', handler: './dist/approve.js', describe: 'Approve', requiredPermissions: ['approve-prod'] },
-      ],
-    },
-    mcp: {
-      tools: [
-        { name: 'acme-release-pro__plan', handler: './dist/plan.js' },
-        { name: 'acme-release-pro__approve', handler: './dist/approve.js', requiredPermissions: ['approve-prod'] },
+        { id: 'release-pro:plan', group: 'release-pro', path: 'release-pro plan', handler: 'dist/plan.js', describe: 'Plan' },
+        { id: 'release-pro:approve', group: 'release-pro', path: 'release-pro approve', handler: 'dist/approve.js', describe: 'Approve', requiredPermissions: ['approve-prod'] },
+        {
+          id: 'release-pro:publish',
+          group: 'release-pro',
+          path: 'release-pro publish',
+          handler: 'dist/publish.js',
+          describe: 'Publish release',
+          flags: [
+            { name: 'force', type: 'boolean', description: 'Force publish' },
+            { name: 'probe-cross-plugin', type: 'boolean', description: 'Probe cross-plugin permission check' },
+          ],
+        },
       ],
     },
     rest: {
@@ -500,21 +600,58 @@ async function main() {
   const betaDemoDir = materializeTestPluginOnDisk(projectBetaDir, '@kb-labs/demo-plain', demoPlainManifest, counterFile);
   const betaReleaseDir = materializeTestPluginOnDisk(projectBetaDir, '@acme/release-pro', releaseProManifest, counterFile);
 
-  // Write valid kb.marketplace/3 locks so the real built checkout CLI discovers both plugins natively
-  writeFileSync(path.join(projectAlphaDir, '.kb', 'marketplace.lock'), JSON.stringify({
-    schema: 'kb.marketplace/3',
-    plugins: {
-      '@kb-labs/demo-plain': { link: alphaDemoDir, enabled: true, source: 'local' },
-      '@acme/release-pro': { link: alphaReleaseDir, enabled: true, source: 'local' },
-    },
-  }, null, 2), 'utf8');
-  writeFileSync(path.join(projectBetaDir, '.kb', 'marketplace.lock'), JSON.stringify({
-    schema: 'kb.marketplace/3',
-    plugins: {
-      '@kb-labs/demo-plain': { link: betaDemoDir, enabled: true, source: 'local' },
-      '@acme/release-pro': { link: betaReleaseDir, enabled: true, source: 'local' },
-    },
-  }, null, 2), 'utf8');
+  const cliKbHome = path.join(cliHomeDir, '.kb');
+  mkdirSync(cliKbHome, { recursive: true });
+  // Write valid kb.marketplace/3 locks via real @kb-labs/core-discovery AND register packages in shared extension-store
+  const writeProjectLock = async (pdir, demoDir, releaseDir) => {
+    const lock = discovery.createEmptyLock();
+    for (const [pkgName, dir] of [['@kb-labs/demo-plain', demoDir], ['@acme/release-pro', releaseDir]]) {
+      const integrity = await discovery.computePackageIntegrity(dir);
+      const extStore = createExtensionStore({
+        root: cliKbHome,
+        installer: {
+          async install({ name, projectDir }) {
+            const packageRoot = path.join(projectDir, 'node_modules', ...name.split('/'));
+            mkdirSync(path.dirname(packageRoot), { recursive: true });
+            cpSync(dir, packageRoot, { recursive: true });
+            return { integrity, packageRoot };
+          },
+        },
+      });
+      await extStore.resolve({
+        name: pkgName,
+        version: '1.0.0',
+        kind: 'plugin',
+        spec: `${pkgName}@1.0.0`,
+        expectedIntegrity: integrity,
+      });
+      lock.plugins[pkgName] = discovery.createMarketplaceEntry({
+        version: '1.0.0',
+        integrity,
+        source: 'marketplace',
+        package: pkgName,
+        artifactSha256: createHash('sha256').update(integrity).digest('hex'),
+        primaryKind: 'plugin',
+        provides: ['plugin', 'cli-command'],
+        marketplaceSource: 'npm',
+        signatureStatus: 'unsigned',
+      });
+    }
+    await discovery.writeMarketplaceLock(pdir, lock, 'project');
+  };
+  await writeProjectLock(projectAlphaDir, alphaDemoDir, alphaReleaseDir);
+  await writeProjectLock(projectBetaDir, betaDemoDir, betaReleaseDir);
+  const cliRegistry = createProjectRegistry({
+    env: { HOME: cliHomeDir, KB_HOME: cliKbHome, KB_PLATFORM_ROOT: cliAuthDir },
+  });
+  const alphaReg = await cliRegistry.add(projectAlphaDir);
+  const betaReg = await cliRegistry.add(projectBetaDir);
+  const cliAlphaProjectId = alphaReg.project.id;
+  const cliBetaProjectId = betaReg.project.id;
+  projectDirs.set(cliAlphaProjectId, projectAlphaDir);
+  projectDirs.set(cliBetaProjectId, projectBetaDir);
+  const danaCliKbHome = path.join(danaCliHomeDir, '.kb');
+  cpSync(cliKbHome, danaCliKbHome, { recursive: true });
 
   let pluginCatalogManifests = [
     { pluginId: '@kb-labs/demo-plain', manifest: demoPlainManifest, pluginRoot: alphaDemoDir, source: { kind: 'local', path: alphaDemoDir }, discoveredAt: new Date().toISOString() },
@@ -565,7 +702,18 @@ async function main() {
   const docs = createSqliteDocumentDatabase({ filename: dbPath });
   const kv = new InMemoryKVStore();
   const cache = new InMemoryCache();
+  const writtenCacheEntries = new Map();
+  const origCacheSet = cache.set.bind(cache);
+  cache.set = async (k, v, ttl) => {
+    writtenCacheEntries.set(k, v);
+    return origCacheSet(k, v, ttl);
+  };
   const eventBus = new InMemoryEventBus();
+  // Bind cache on the exact @kb-labs/core-runtime singleton read by Gateway's registerPlatformRoutes
+  // so /platform/v1/cache/* exercises real ExecutionScope project isolation (S-401.10).
+  const { platform: runtimePlatform } = await import(pathToFileURL(path.join(repoRoot, 'core/runtime/dist/index.js')).href);
+  runtimePlatform.setAdapter('cache', cache);
+  runtimePlatform.setAdapter('kvStore', kv);
 
   const writeLogLine = (level, msg, meta) => {
     const line = JSON.stringify({ level, msg, ...(meta ? { meta } : {}) }) + '\n';
@@ -585,6 +733,67 @@ async function main() {
     forRequest: () => logger,
     withContext: () => logger,
   };
+
+  const noopUI = {
+    info: () => {},
+    warn: () => {},
+    error: () => {},
+    success: () => {},
+    debug: () => {},
+    write: () => {},
+    json: () => {},
+    spinner: () => ({ start: () => {}, succeed: () => {}, fail: () => {}, stop: () => {}, text: '' }),
+    progress: () => ({ update: () => {}, finish: () => {} }),
+    table: () => {},
+    colors: { green: (s) => s, red: (s) => s, yellow: (s) => s, blue: (s) => s, dim: (s) => s, bold: (s) => s },
+    symbols: { success: '✓', error: '✗', warning: '!', info: 'i' },
+  };
+  const pluginPlatform = {
+    logger,
+    cache,
+    eventBus,
+    analytics: { track: () => {}, identify: () => {} },
+    storage: { read: async () => null, write: async () => {}, delete: async () => {}, exists: async () => false, list: async () => [] },
+    llm: { complete: async () => ({ text: '' }), stream: async function* () {} },
+    embeddings: { embed: async () => [], embedBatch: async () => [], getDimensions: async () => 0 },
+    vectorStore: { search: async () => [], upsert: async () => {}, delete: async () => {}, count: async () => 0 },
+    logs: { query: async () => ({ logs: [], total: 0, hasMore: false, source: 'buffer' }), getById: async () => null, search: async () => ({ logs: [], total: 0, hasMore: false }), subscribe: () => () => {}, getStats: async () => ({}), getCapabilities: () => ({ hasBuffer: false, hasPersistence: false, hasSearch: false, hasStreaming: false }) },
+    config: { getConfig: async () => ({}), getRawConfig: async () => ({}) },
+  };
+
+  function resolvePluginDirForProject(projectId, pluginId, fallbackDir) {
+    if (projectId === 'project-beta' || projectId === cliBetaProjectId) {
+      if (pluginId === '@kb-labs/demo-plain') return betaDemoDir;
+      if (pluginId === '@acme/release-pro') return betaReleaseDir;
+    }
+    if (pluginId === '@kb-labs/demo-plain') return alphaDemoDir;
+    if (pluginId === '@acme/release-pro') return alphaReleaseDir;
+    return fallbackDir;
+  }
+
+  async function executeMaterializedPluginHandler({
+    pluginDir,
+    handlerRef,
+    descriptor,
+    input,
+  }) {
+    const fileRel = String(handlerRef || '').split('#', 1)[0].replace(/^\.\//, '');
+    const absHandler = path.resolve(pluginDir, fileRel);
+    if (!existsSync(absHandler)) {
+      const err = new Error(`Materialized plugin handler not found: ${absHandler}`);
+      err.code = 'KB_PLUGIN_NOT_FOUND';
+      err.httpStatus = 404;
+      throw err;
+    }
+    const { context } = createPluginContextV3({
+      descriptor,
+      platform: pluginPlatform,
+      ui: noopUI,
+      cwd: pluginDir,
+    });
+    const mod = await import(`${pathToFileURL(absHandler).href}?t=${Date.now()}`);
+    return (mod.default?.execute ?? mod.execute)(context, input ?? {});
+  }
 
   // Decode forwarded identity headers using REAL @kb-labs/plugin-execution helper
   function parseVerifiedAuth(req) {
@@ -644,7 +853,8 @@ async function main() {
   }
 
   // Real Fastify upstream server mounting REAL production handlers:
-  // - @kb-labs/workflow-daemon `registerAutomationsAPI`
+  // - @kb-labs/workflow-daemon `registerAutomationsAPI` & `registerWorkflowsAPI`
+  // - @kb-labs/marketplace-registry-api `createRegistryAuthMiddleware`
   // - @kb-labs/shared-http `registerPluginRegistryRoutes`
   // - @kb-labs/mcp-app `buildAllTools` + `filterTools`
   // - @kb-labs/rest-api-app `resolvePluginCallerIdentity`
@@ -655,8 +865,17 @@ async function main() {
     apiBasePath: '/api/v1',
     getSnapshot: async () => ({ manifests: pluginCatalogManifests, diagnostics: [] }),
     logger,
-    authMode: 'secured',
-    internalSecret: INTERNAL_SECRET,
+    securedMode: true,
+    denyWidgetsInSecuredMode: true,
+    resolveCaller: (request) => {
+      const auth = parseVerifiedAuth(request);
+      return {
+        authenticated: Boolean(auth.userId),
+        mode: 'secured',
+        securedMode: true,
+        permissions: auth.permissions,
+      };
+    },
   });
 
   // Mount REAL registerAutomationsAPI per project from @kb-labs/workflow-daemon
@@ -700,73 +919,14 @@ async function main() {
     return reply.send(res.body);
   });
 
-  // /api/v1/plugins* — uses real resolvePluginCallerIdentity + live PDP + real rbacPluginCatalog.syncInstalledPlugins
-  upstreamApp.get('/api/v1/plugins', async (req, reply) => {
-    const auth = parseVerifiedAuth(req);
-    const projectId = req.query?.projectId;
-    if (!projectId) {
-      return reply.code(400).send({ ok: false, error: { code: 'KB_AUTH_PROJECT_SCOPE_REQUIRED', message: 'projectId is required' } });
-    }
-    if (!(await canAccessProject(auth, projectId))) {
-      return reply.code(403).send({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN', message: 'Forbidden' } });
-    }
-    const perms = await evalUserPerms(auth.userId, projectId);
-    if (!permissionSetAllows(perms, PERMISSIONS.PROJECTS_READ)) {
-      return reply.code(403).send({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN', message: 'Forbidden' } });
-    }
-    return reply.send({ ok: true, data: { plugins: pluginCatalogManifests.map((m) => m.pluginId) } });
-  });
+  // /api/v1/plugins, /api/v1/plugins/enable, and /api/v1/plugins/install are
+  // served directly on Gateway by the REAL `@kb-labs/host-app` `createPluginsRoutes`
+  // mounted inside `hostRoutes` below (NOT stubbed on `upstreamApp`).
 
-  upstreamApp.post('/api/v1/plugins/enable', async (req, reply) => {
-    const auth = parseVerifiedAuth(req);
-    const body = req.body ?? {};
-    if (!body.projectId) {
-      return reply.code(400).send({ ok: false, error: { code: 'KB_AUTH_PROJECT_SCOPE_REQUIRED', message: 'projectId required' } });
-    }
-    if (!(await canAccessProject(auth, body.projectId))) {
-      return reply.code(403).send({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN', message: 'Forbidden' } });
-    }
-    const perms = await evalUserPerms(auth.userId, body.projectId);
-    if (!permissionSetAllows(perms, PERMISSIONS.PLUGINS_WRITE)) {
-      return reply.code(403).send({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN', message: 'Missing plugins:write' } });
-    }
-    return reply.send({ ok: true });
-  });
-
-  // R3-T5: REAL syncInstalledPlugins upgrade path — ZERO manual tech-lead repair!
-  upstreamApp.post('/api/v1/plugins/install', async (req, reply) => {
-    const auth = parseVerifiedAuth(req);
-    const body = req.body ?? {};
-    if (body.kind === 'authProvider') {
-      const user = await liveUserAuth.users.getById(auth.userId);
-      if (!user?.isOwner) {
-        return reply.code(403).send({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN', message: 'Only Owner may install authProvider' } });
-      }
-    }
-    if (body.spec && String(body.spec).includes('release-pro')) {
-      const idx = pluginCatalogManifests.findIndex((m) => m.pluginId === '@acme/release-pro');
-      if (idx >= 0 && !pluginCatalogManifests[idx].manifest.rbac.permissions.some((p) => p.id === 'rollback-prod')) {
-        pluginCatalogManifests[idx].manifest.version = '2.0.0';
-        pluginCatalogManifests[idx].manifest.rbac.permissions.push({
-          id: 'rollback-prod',
-          title: 'Rollback Prod',
-          defaultGrant: 'admin',
-        });
-        await liveUserAuth.rbacPluginCatalog.syncInstalledPlugins(
-          TENANT_ID,
-          pluginCatalogManifests.map((m) => ({
-            pluginId: m.pluginId,
-            title: m.manifest.display?.name || m.pluginId,
-            version: m.manifest.version,
-            rbacPermissions: m.manifest.rbac?.permissions ?? [],
-          })),
-        );
-      }
-    }
-    return reply.code(201).send({ ok: true, data: { installed: true } });
-  });
-
-  // /api/v1/state/keys — real resolvePluginCallerIdentity + live PDP check
+  // Gateway-forwarding contract stub (NOT a full state-daemon runtime test):
+  // `@kb-labs/state-daemon` serves `/state/*` behind `StateDaemonRuntime` and
+  // `KB_STATE_DAEMON_SECRET`, so this route exercises Gateway forwarding +
+  // real `resolvePluginCallerIdentity` + live PDP checks only.
   upstreamApp.get('/api/v1/state/keys', async (req, reply) => {
     const projectId = req.query?.projectId;
     if (!projectId) {
@@ -794,17 +954,21 @@ async function main() {
     return reply.send({ ok: true, path: req.url });
   });
 
-  // MCP JSON-RPC backed by REAL @kb-labs/mcp-app `buildAllTools` + `filterTools`!
+  // MCP JSON-RPC backed by REAL @kb-labs/mcp-app `buildAllTools` + `filterTools`
+  // AND executing the REAL materialized plugin handler on disk via `createPluginContextV3`!
   const handleMcp = async (req, reply) => {
+    const decoded = decodeVerifiedForwardedHeaders(req.headers, INTERNAL_SECRET);
     const auth = parseVerifiedAuth(req);
     const mcpProjectId = auth.projectId || req.url.match(/\/projects\/([^/]+)\//)?.[1];
     if (mcpProjectId && !(await canAccessProject(auth, mcpProjectId))) {
       return reply.code(403).send({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN', message: 'Forbidden' } });
     }
     const body = req.body ?? {};
-    const allTools = buildAllTools({ manifests: pluginCatalogManifests });
-    const allowedTools = filterTools(allTools, undefined, auth.permissions);
-    const allowedNames = new Set(allowedTools.map((t) => t.name));
+    const allowedTools = filterTools(
+      { manifests: pluginCatalogManifests },
+      () => true,
+      { enforcePluginRbac: true, callerPermissions: auth.permissions },
+    );
 
     if (body.method === 'tools/list') {
       return reply.send({
@@ -815,86 +979,235 @@ async function main() {
     }
     if (body.method === 'tools/call') {
       const toolName = String(body.params?.name || '');
-      if (!allowedNames.has(toolName)) {
+      const tool = allowedTools.find((t) => t.name === toolName);
+      if (!tool) {
         return reply.code(403).send({
           jsonrpc: '2.0',
           id: body.id ?? 1,
           error: { code: -32003, message: 'KB_AUTH_FORBIDDEN' },
         });
       }
-      return reply.send({
-        jsonrpc: '2.0',
-        id: body.id ?? 1,
-        result: { content: [{ type: 'text', text: 'ok' }] },
+      const pluginDir = resolvePluginDirForProject(mcpProjectId, tool.pluginId, tool.pluginRoot);
+      const args = body.params?.arguments && typeof body.params.arguments === 'object' ? body.params.arguments : {};
+      const callerDescriptor = buildPluginCallerDescriptor({
+        auth: decoded.kind === 'identity' ? {
+          type: decoded.identity.type,
+          source: decoded.identity.source,
+          assurance: decoded.identity.assurance,
+          userId: decoded.identity.userId,
+          namespaceId: decoded.identity.tenantId,
+          projectId: mcpProjectId,
+          tokenId: decoded.identity.tokenId,
+          appId: decoded.identity.appId,
+          automationId: decoded.identity.automationId,
+          policyRevision: decoded.identity.policyRevision,
+        } : null,
+        mode: 'secured',
+        projectId: mcpProjectId,
+        permissions: auth.permissions,
+        explicitPermissions: true,
       });
+      try {
+        const out = await executeMaterializedPluginHandler({
+          pluginDir,
+          handlerRef: tool.handlerPath,
+          descriptor: {
+            hostType: 'cli',
+            hostContext: { host: 'cli', binaryName: 'kb', argv: tool.commandPath.split(/\s+/), flags: args },
+            permissions: tool.permissions ?? {},
+            pluginId: tool.pluginId,
+            pluginVersion: tool.version,
+            requestId: String(req.id),
+            tenantId: callerDescriptor.tenantId,
+            ...(mcpProjectId ? { projectId: mcpProjectId } : {}),
+            mode: 'secured',
+            ...(callerDescriptor.userId ? { userId: callerDescriptor.userId } : {}),
+            caller: callerDescriptor,
+          },
+          input: { flags: args, ...args },
+        });
+        return reply.send({
+          jsonrpc: '2.0',
+          id: body.id ?? 1,
+          result: { content: [{ type: 'text', text: JSON.stringify(out?.data ?? out) }] },
+        });
+      } catch (err) {
+        const code = err?.code || 'KB_RUNTIME_UNEXPECTED';
+        const status = err?.httpStatus || 500;
+        return reply.code(status).send({
+          jsonrpc: '2.0',
+          id: body.id ?? 1,
+          error: { code: status === 403 ? -32003 : -32602, message: `${code}: ${err?.message ?? String(err)}` },
+        });
+      }
     }
     return reply.send({ jsonrpc: '2.0', id: body.id ?? 1, result: { ok: true } });
   };
   upstreamApp.post('/mcp', handleMcp);
+  upstreamApp.post('/mcp/', handleMcp);
   upstreamApp.post('/api/v1/projects/:projectId/mcp', handleMcp);
 
-  // Real CLI plugin command execution route (used by real built checkout CLI!)
-  upstreamApp.post('/commands/execute', async (req, reply) => {
-    const auth = parseVerifiedAuth(req);
-    const { pluginId, commandPath, input } = req.body ?? {};
-    const entry = pluginCatalogManifests.find((m) => m.pluginId === pluginId);
-    const cmd = entry?.manifest?.cli?.commands?.find((c) => c.path === commandPath);
-    if (!entry || !cmd) {
-      return reply.code(404).send({ ok: false, error: { code: 'KB_PLUGIN_NOT_FOUND', message: `Unknown command ${pluginId} ${commandPath}` } });
+  // REST release-pro/publish executing the REAL materialized dist/publish.js handler
+  // via @kb-labs/plugin-execution `resolvePluginExecutionCaller` + `evaluatePluginSurfaceAccess`
+  // + `stripInternalAuthHeaders` + @kb-labs/plugin-runtime `createPluginContextV3`!
+  const handleReleasePublish = async (req, reply) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const callerResolution = resolvePluginExecutionCaller(
+      {
+        pluginId: '@acme/release-pro',
+        requestHeaders: req.headers,
+        internalSecret: INTERNAL_SECRET,
+        securedMode: true,
+        enforcePluginAccess: true,
+      },
+      String(req.id),
+    );
+    if (!callerResolution.ok) {
+      return reply.code(callerResolution.statusCode).send({ ok: false, error: callerResolution.envelope });
     }
-    const accessPerm = pluginAccessPermissionId(pluginId);
-    if (!permissionSetAllows(auth.permissions, accessPerm)) {
-      return reply.code(403).send({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN', message: `Missing ${accessPerm}` } });
+    const surfaceAccess = evaluatePluginSurfaceAccess({
+      pluginId: '@acme/release-pro',
+      surface: {},
+      effectivePermissions: callerResolution.effectivePermissions,
+      enforceTier1Access: callerResolution.enforceTier1Access,
+      enforceTier2Capabilities: callerResolution.enforceTier2Capabilities,
+      correlationId: String(req.id),
+    });
+    if (!surfaceAccess.allowed) {
+      return reply.code(surfaceAccess.statusCode).send({ ok: false, error: surfaceAccess.envelope });
     }
-    for (const rp of cmd.requiredPermissions ?? []) {
-      const fullPerm = rp.startsWith('plugin:') ? rp : `plugin:${pluginId}:${rp}`;
-      if (!permissionSetAllows(auth.permissions, fullPerm)) {
-        return reply.code(403).send({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN', message: `Missing ${fullPerm}` } });
-      }
+    const sanitizedHeaders = stripInternalAuthHeaders(normalizeHeaders(req.headers));
+    const projectId = callerResolution.caller.projectId || (typeof req.headers['x-kb-auth-project-id'] === 'string' ? req.headers['x-kb-auth-project-id'] : undefined);
+    const pluginDir = resolvePluginDirForProject(projectId, '@acme/release-pro', alphaReleaseDir);
+    try {
+      const out = await executeMaterializedPluginHandler({
+        pluginDir,
+        handlerRef: 'dist/publish.js',
+        descriptor: {
+          hostType: 'rest',
+          hostContext: {
+            host: 'rest',
+            method: req.method,
+            path: req.url,
+            requestId: String(req.id),
+            traceId: String(req.id),
+            tenantId: callerResolution.caller.tenantId,
+            ...(callerResolution.caller.userId ? { userId: callerResolution.caller.userId } : {}),
+            securedMode: true,
+            headers: sanitizedHeaders,
+          },
+          permissions: {},
+          pluginId: '@acme/release-pro',
+          pluginVersion: releaseProManifest.version,
+          requestId: String(req.id),
+          tenantId: callerResolution.caller.tenantId,
+          ...(projectId ? { projectId } : {}),
+          mode: 'secured',
+          ...(callerResolution.caller.userId ? { userId: callerResolution.caller.userId } : {}),
+          caller: callerResolution.caller,
+        },
+        input: { flags: body, ...body },
+      });
+      return reply.send({ ok: true, data: out?.data ?? out });
+    } catch (err) {
+      const status = err?.httpStatus || 500;
+      const envelope = err?.envelope ?? createErrorEnvelope(
+        err?.code || 'KB_RUNTIME_UNEXPECTED',
+        {
+          message: err?.message ?? String(err),
+          ...(err?.details ? { details: err.details } : {}),
+          correlationId: String(req.id),
+        },
+      );
+      return reply.code(status).send({ ok: false, error: envelope });
     }
-    const handlerAbs = path.join(entry.pluginRoot, cmd.handler);
-    const mod = await import(`${handlerAbs}?t=${Date.now()}`);
-    const out = await mod.default.execute({ projectId: auth.projectId, caller: { userId: auth.userId, tenantId: auth.tenantId } }, input ?? {});
-    const ndjson = [
-      JSON.stringify({ type: 'execution:done', exitCode: 0, metadata: { result: out.data } }),
-    ].join('\n') + '\n';
-    reply.header('content-type', 'application/x-ndjson');
-    return reply.send(ndjson);
-  });
+  };
+  upstreamApp.post('/release-pro/publish', handleReleasePublish);
+  upstreamApp.post('/api/v1/release-pro/publish', handleReleasePublish);
 
-  // REST release-pro/publish executing real plugin handler with counter!
-  upstreamApp.post('/release-pro/publish', async (req, reply) => {
-    const auth = parseVerifiedAuth(req);
-    const body = req.body ?? {};
-    if (!permissionSetAllows(auth.permissions, pluginAccessPermissionId('@acme/release-pro'))) {
-      return reply.code(403).send({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN', message: 'Missing release-pro access' } });
-    }
-    if (body.force && !permissionSetAllows(auth.permissions, 'plugin:@acme/release-pro:force-push')) {
-      return reply.code(403).send({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN', message: 'Missing force-push capability' } });
-    }
-    return reply.send({ ok: true, data: { published: true, force: Boolean(body.force) } });
+  // Mount REAL registerWorkflowsAPI per project from @kb-labs/workflow-daemon
+  // backed by minimal in-memory hostService/engine/observability stubs so the
+  // production `requireWorkflowPermission` guard executes verbatim (`R6-M1`).
+  const inMemoryWorkflowRuns = new Map();
+  const makeWorkflowStubDeps = (pid) => ({
+    hostService: {
+      listWorkflows: async () => ({ workflows: [] }),
+      getWorkflow: async () => null,
+      listWorkflowRuns: async (wfId) => {
+        const runs = (inMemoryWorkflowRuns.get(`${pid}:${wfId}`) ?? []);
+        return { runs, total: runs.length };
+      },
+      runWorkflow: async (wfId, _body, tenantId, initiatingPrincipal) => {
+        const runId = randomUUID();
+        const run = {
+          id: runId,
+          workflowId: wfId,
+          projectId: pid,
+          tenantId,
+          status: 'queued',
+          eventSequence: 0,
+          initiatingPrincipal,
+        };
+        const key = `${pid}:${wfId}`;
+        inMemoryWorkflowRuns.set(key, [...(inMemoryWorkflowRuns.get(key) ?? []), run]);
+        return { runId, status: 'queued' };
+      },
+      cancelRun: async () => undefined,
+      rerunWorkflow: async () => ({ runId: randomUUID(), status: 'queued' }),
+      restartRun: async () => ({ runId: randomUUID(), status: 'queued' }),
+      listRuns: async () => ({ runs: [], total: 0 }),
+      getRun: async () => null,
+      getRunLogs: async () => [],
+    },
+    engine: {
+      getRun: async () => null,
+      subscribeToRunEvents: () => () => {},
+    },
+    observability: {
+      observeOperation: (_name, fn) => fn(),
+    },
   });
+  for (const pid of projectDirs.keys()) {
+    await upstreamApp.register(async (scoped) => {
+      const wfDeps = makeWorkflowStubDeps(pid);
+      registerWorkflowsAPI({
+        server: scoped,
+        hostService: wfDeps.hostService,
+        engine: wfDeps.engine,
+        logger,
+        observability: wfDeps.observability,
+        projectId: pid,
+      });
+    }, { prefix: `/__workflow_project/${pid}` });
+  }
 
-  // Workflow runs (real PDP check)
+  // Forward rewritten workflow run routes to the real project-scoped `registerWorkflowsAPI`
+  // instance while preserving only forwarded identity headers (plus content-type).
   const handleWorkflowRuns = async (req, reply) => {
     const auth = parseVerifiedAuth(req);
     const wfProjectId = auth.projectId || req.url.match(/\/projects\/([^/]+)\//)?.[1];
-    const effPerms = wfProjectId && auth.source !== 'api-token'
-      ? await evalUserPerms(auth.userId, wfProjectId)
-      : auth.permissions;
-    if (req.method === 'GET') {
-      if (!permissionSetAllows(effPerms, PERMISSIONS.WORKFLOWS_READ)) {
-        return reply.code(403).send({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN', message: 'Missing workflows:read' } });
-      }
-      return reply.send({ ok: true, data: { runs: [] } });
+    if (!wfProjectId || !projectDirs.has(wfProjectId)) {
+      return reply.code(400).send({ ok: false, error: { code: 'KB_AUTH_PROJECT_SCOPE_REQUIRED', message: 'Valid projectId required' } });
     }
-    if (req.method === 'POST') {
-      if (!permissionSetAllows(effPerms, PERMISSIONS.WORKFLOWS_WRITE)) {
-        return reply.code(403).send({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN', message: 'Missing workflows:write' } });
+    const wfId = req.params?.id || 'wf-smoke';
+    const fwdHeaders = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      const lk = k.toLowerCase();
+      if (v !== undefined && (lk.startsWith('x-kb-auth-') || lk === 'x-internal-secret' || lk === 'content-type')) {
+        fwdHeaders[lk] = v;
       }
-      return reply.send({ ok: true, data: { runId: randomUUID() } });
     }
-    return reply.code(405).send({ ok: false });
+    const res = await upstreamApp.inject({
+      method: req.method,
+      url: `/__workflow_project/${encodeURIComponent(wfProjectId)}/api/v1/workflows/${encodeURIComponent(wfId)}/runs`,
+      headers: fwdHeaders,
+      payload: req.method === 'POST' ? (req.body ?? {}) : undefined,
+    });
+    reply.code(res.statusCode);
+    for (const [k, v] of Object.entries(res.headers)) {
+      if (v !== undefined && k.toLowerCase() !== 'content-length') reply.header(k, v);
+    }
+    return reply.send(res.body);
   };
   upstreamApp.get('/workflow/runs', handleWorkflowRuns);
   upstreamApp.post('/workflow/runs', handleWorkflowRuns);
@@ -909,8 +1222,28 @@ async function main() {
   upstreamApp.get('/api/v1/workflow/workflows/:id/runs', handleWorkflowRuns);
   upstreamApp.post('/api/v1/workflow/workflows/:id/runs', handleWorkflowRuns);
 
-  // Fallback for any other project-routed endpoints
-  upstreamApp.all('/*', async (req, reply) => reply.send({ ok: true, path: req.url }));
+  // Mount REAL @kb-labs/marketplace-registry-api `createRegistryAuthMiddleware`
+  // on an encapsulated scope for Registry admin routes (`R6-M3` / `S-401.10`).
+  await upstreamApp.register(async (registryScope) => {
+    registryScope.addHook('onRequest', createRegistryAuthMiddleware(INTERNAL_SECRET));
+    registryScope.post(
+      '/api/v1/registry/admin/packages',
+      { config: { registryAccess: 'admin' } },
+      async (req) => ({
+        ok: true,
+        data: {
+          action: 'admin-package-upsert',
+          packageId: req.body?.id ?? null,
+          actorUserId: req.authContext?.userId ?? null,
+        },
+      }),
+    );
+  });
+
+  // Strict 404 for unmatched upstream routes (R4-H3)
+  upstreamApp.all('/*', async (req, reply) =>
+    reply.code(404).send({ ok: false, error: { code: 'KB_UPSTREAM_ROUTE_NOT_FOUND', path: req.url } }),
+  );
 
   await upstreamApp.listen({ host: '127.0.0.1', port: 0 });
   const upstreamPort = upstreamApp.server.address().port;
@@ -923,10 +1256,10 @@ async function main() {
       port: gwPort,
       access: { mode: 'secured' },
       upstreams: {
-        plugins: { serviceId: 'host', prefix: '/api/v1/plugins', rewritePrefix: '/api/v1/plugins' },
         pluginsAssets: { serviceId: 'host', prefix: '/plugins', rewritePrefix: '/plugins' },
         studio: { serviceId: 'host', prefix: '/api/v1/studio', rewritePrefix: '/api/v1/studio' },
         state: { serviceId: 'host', prefix: '/api/v1/state', rewritePrefix: '/api/v1/state' },
+        registry: { serviceId: 'host', prefix: '/api/v1/registry', rewritePrefix: '/api/v1/registry' },
       },
       auth: {
         enabled: true,
@@ -989,8 +1322,13 @@ async function main() {
     call: async () => ({ status: 200, headers: {}, body: null }),
   };
 
-  // REAL @kb-labs/host-app `createProjectsRoutes` mounted directly on Gateway!
-  const hostRoutes = createProjectsRoutes({
+  // Capture the ACTUAL `request.principal` & `request.authContext` set by Gateway's real authMiddleware
+  // for explicit assurance-matrix probes (`S-400.4` / R4-M2) without modifying `services/`.
+  const principalProbeResults = new Map();
+
+  // REAL @kb-labs/host-app `createProjectsRoutes` AND `createPluginsRoutes`
+  // mounted directly on Gateway!
+  const baseHostRoutes = createProjectsRoutes({
     registry: hostRegistry,
     manager: hostManager,
     authEnabled: true,
@@ -1008,6 +1346,95 @@ async function main() {
       bootstrapTenantId: TENANT_ID,
     } : undefined,
   });
+  // In-memory marketplace adapter backing REAL `createPluginsRoutes` so
+  // `GET /api/v1/plugins`, `POST /api/v1/plugins/enable`, and
+  // `POST /api/v1/plugins/install` run through production authz +
+  // `syncRbacCatalogIfAvailable` (`liveUserAuth.rbacPluginCatalog.syncInstalledPlugins`)
+  // without spawning the full marketplace daemon.
+  const pluginEnabledState = new Map();
+  const inMemoryMarketplace = {
+    async listPackages(params) {
+      return {
+        entries: pluginCatalogManifests.map((m) => ({
+          id: m.pluginId,
+          version: m.manifest.version,
+          source: 'marketplace',
+          primaryKind: 'plugin',
+          provides: ['plugin'],
+          enabled: pluginEnabledState.get(`${params.projectRoot ?? 'platform'}:${m.pluginId}`) ?? true,
+          scope: params.scope === 'platform' ? 'platform' : 'project',
+        })),
+        total: pluginCatalogManifests.length,
+      };
+    },
+    async setEnabled(params, enabled) {
+      pluginEnabledState.set(`${params.projectRoot ?? 'platform'}:${params.packageId}`, Boolean(enabled));
+    },
+    async installPackages(params) {
+      const installed = [];
+      for (const spec of params.specs ?? []) {
+        if (String(spec).includes('release-pro')) {
+          const idx = pluginCatalogManifests.findIndex((m) => m.pluginId === '@acme/release-pro');
+          if (idx >= 0 && !pluginCatalogManifests[idx].manifest.rbac.permissions.some((p) => p.id === 'rollback-prod')) {
+            pluginCatalogManifests[idx].manifest.version = '2.0.0';
+            pluginCatalogManifests[idx].manifest.rbac.permissions.push({
+              id: 'rollback-prod',
+              title: 'Rollback Prod',
+              defaultGrant: 'admin',
+            });
+          }
+          installed.push({
+            id: '@acme/release-pro',
+            version: '2.0.0',
+            primaryKind: 'plugin',
+            provides: ['plugin'],
+          });
+        } else {
+          installed.push({
+            id: String(spec),
+            version: '1.0.0',
+            primaryKind: 'plugin',
+            provides: ['plugin'],
+          });
+        }
+      }
+      return { installed };
+    },
+  };
+  const realPluginsRoutes = createPluginsRoutes({
+    platformRoot,
+    registry: hostRegistry,
+    marketplace: inMemoryMarketplace,
+    authEnabled: true,
+    getRbac: () => liveUserAuth ? {
+      pdp: liveUserAuth.pdp,
+      rbacPluginCatalog: liveUserAuth.rbacPluginCatalog,
+      getCatalogManifests: () => pluginCatalogManifests,
+      bootstrapTenantId: TENANT_ID,
+    } : undefined,
+  });
+  const hostRoutes = Object.assign(
+    async function hostRoutesWithPrincipalObserver(app, opts) {
+      app.addHook('onResponse', async (request, reply) => {
+        const probeId = request.headers['x-journey-probe-id'];
+        if (typeof probeId === 'string' && probeId.length > 0) {
+          principalProbeResults.set(probeId, {
+            statusCode: reply.statusCode,
+            principalKind: request.principal?.kind ?? null,
+            principalSource: request.principal && 'source' in request.principal ? (request.principal.source ?? null) : null,
+            principalAssurance: request.principal && 'assurance' in request.principal ? (request.principal.assurance ?? null) : null,
+            authSource: request.authContext?.source ?? null,
+            authAssurance: request.authContext?.assurance ?? null,
+            authType: request.authContext?.type ?? null,
+            automationId: request.authContext?.automationId ?? null,
+          });
+        }
+      });
+      await app.register(baseHostRoutes, opts);
+      await app.register(realPluginsRoutes, opts);
+    },
+    { [Symbol.for('skip-override')]: true },
+  );
 
   const stopGw = await startGateway(
     {
@@ -1046,6 +1473,109 @@ async function main() {
       onUserAuthReady: (ua) => { liveUserAuth = ua; },
     },
   );
+
+  // Connect real project-bound execution hosts AFTER Owner browser session is
+  // established below so hosts register authoritatively via `POST /hosts/register`
+  // (compatible with `R5-H1` / `allowHelloProjectScope: false` in secured mode).
+  const hostSockets = [];
+  const connectExecHost = async (hostName, projectIds, pluginDirsById, ownerMutateHeaders) => {
+    const boundProjectIds = Array.isArray(projectIds) ? projectIds : [projectIds];
+    const regRes = await fetch(`${gwOrigin}/hosts/register`, {
+      method: 'POST',
+      headers: ownerMutateHeaders,
+      body: JSON.stringify({
+        name: hostName,
+        namespaceId: TENANT_ID,
+        capabilities: ['execution'],
+        workspacePaths: [],
+        projectIds: boundProjectIds,
+        ...(boundProjectIds.length === 1 ? { projectId: boundProjectIds[0] } : {}),
+      }),
+    });
+    if (regRes.status !== 201) {
+      throw new Error(`POST /hosts/register failed for ${hostName}: ${regRes.status} ${await regRes.text()}`);
+    }
+    const regJson = await regRes.json();
+    const { hostId, machineToken } = regJson.data ?? regJson;
+    const ws = new WebSocket(`ws://127.0.0.1:${gwPort}/hosts/connect`, {
+      headers: { Authorization: `Bearer ${machineToken}` },
+    });
+    await new Promise((resolve, reject) => {
+      ws.once('open', resolve);
+      ws.once('error', reject);
+    });
+    // Omit projectIds from WS hello so Gateway MUST resolve scope from the
+    // authoritative HostRegistry descriptor created by POST /hosts/register.
+    ws.send(JSON.stringify({
+      type: 'hello',
+      protocolVersion: '1.0',
+      agentVersion: '1.0.0',
+      capabilities: ['execution'],
+    }));
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`timeout waiting for ${hostId} (${hostName}) connected`)), 4000);
+      ws.once('message', (raw) => { clearTimeout(t); resolve(JSON.parse(raw.toString())); });
+    });
+    ws.on('message', async (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.requestId && (msg.type === 'call' || msg.type === 'execution:start' || msg.method || msg.executionId)) {
+        try {
+          const payload = msg.args?.[0] ?? {};
+          const pluginDir = pluginDirsById[payload.pluginId];
+          const handlerRef = String(payload.handlerRef || '').split('#', 1)[0].replace(/^\.\//, '');
+          const absHandler = pluginDir && handlerRef ? path.resolve(pluginDir, handlerRef) : '';
+          let execResult = { exitCode: 0, data: { ok: true, projectIds: boundProjectIds } };
+          if (absHandler && existsSync(absHandler)) {
+            execResult = await executeMaterializedPluginHandler({
+              pluginDir,
+              handlerRef,
+              descriptor: payload.descriptor ?? {
+                hostType: 'cli',
+                hostContext: { host: 'cli', binaryName: 'kb', argv: [], flags: {} },
+                permissions: {},
+                pluginId: payload.pluginId,
+                pluginVersion: '1.0.0',
+                requestId: String(msg.requestId),
+                tenantId: TENANT_ID,
+                projectId: boundProjectIds[0],
+                mode: 'secured',
+              },
+              input: payload.input ?? {},
+            });
+          }
+          ws.send(JSON.stringify({
+            type: 'chunk',
+            requestId: msg.requestId,
+            index: 0,
+            data: execResult.data ?? execResult,
+          }));
+          ws.send(JSON.stringify({
+            type: 'result',
+            requestId: msg.requestId,
+            done: true,
+          }));
+        } catch (err) {
+          const envelope = err?.envelope ?? (
+            err?.code
+              ? createErrorEnvelope(err.code, {
+                  message: err.message,
+                  ...(err.details ? { details: err.details } : {}),
+                })
+              : createErrorEnvelope('KB_RUNTIME_UNEXPECTED', {
+                  message: err instanceof Error ? err.message : String(err),
+                })
+          );
+          ws.send(JSON.stringify({
+            type: 'error',
+            requestId: msg.requestId,
+            error: envelope,
+          }));
+        }
+      }
+    });
+    hostSockets.push(ws);
+    return ws;
+  };
 
   // Seed roles, plugin catalog, personas, provider instances, IdP mappings
   await liveUserAuth.roles.ensureBuiltInRoles(TENANT_ID);
@@ -1126,6 +1656,8 @@ async function main() {
   // Check existing projects-routes behavior: project-open-a/b use 'organization', alpha/beta/secret use 'private'.
   await liveUserAuth.projectMemberships.setProjectVisibility(TENANT_ID, 'project-alpha', 'private', { updatedBy: owner.userId });
   await liveUserAuth.projectMemberships.setProjectVisibility(TENANT_ID, 'project-beta', 'private', { updatedBy: owner.userId });
+  await liveUserAuth.projectMemberships.setProjectVisibility(TENANT_ID, cliAlphaProjectId, 'private', { updatedBy: owner.userId });
+  await liveUserAuth.projectMemberships.setProjectVisibility(TENANT_ID, cliBetaProjectId, 'private', { updatedBy: owner.userId });
   await liveUserAuth.projectMemberships.setProjectVisibility(TENANT_ID, 'project-secret', 'private', { updatedBy: owner.userId });
   await liveUserAuth.projectMemberships.setProjectVisibility(TENANT_ID, 'project-open-a', 'organization', { updatedBy: owner.userId });
   await liveUserAuth.projectMemberships.setProjectVisibility(TENANT_ID, 'project-open-b', 'organization', { updatedBy: owner.userId });
@@ -1193,6 +1725,9 @@ async function main() {
   await bindProj('project-alpha', alice.userId, aliceAlphaRole.roleId);
   await bindProj('project-beta', alice.userId, aliceBetaRole.roleId);
   await bindProj('project-alpha', dana.userId, danaAlphaRole.roleId);
+  await bindProj(cliAlphaProjectId, alice.userId, aliceAlphaRole.roleId);
+  await bindProj(cliBetaProjectId, alice.userId, aliceBetaRole.roleId);
+  await bindProj(cliAlphaProjectId, dana.userId, danaAlphaRole.roleId);
   await bindProj('project-alpha', viewer.userId, BUILTIN_ROLE_IDS.VIEWER);
   // Seed viewer explicitly excluded on project-open-a so S-400.11 restore-inheritance expands permissions above lead ceiling.
   await liveUserAuth.projectMemberships.setMembership({ tenantId: TENANT_ID, projectId: 'project-open-a', userId: viewer.userId, mode: 'explicit', blockIdpSync: true, updatedBy: owner.userId });
@@ -1239,6 +1774,14 @@ async function main() {
 
   // R3-T6 (S-400.4): Obtain EVERY assurance-matrix principal through its REAL production auth path!
   const ownerBrowser = await browserLoginCookies(gwOrigin, OWNER_EMAIL, OWNER_PASSWORD);
+  await connectExecHost('host-yaml-alpha', ['project-alpha', cliAlphaProjectId], {
+    '@kb-labs/demo-plain': alphaDemoDir,
+    '@acme/release-pro': alphaReleaseDir,
+  }, ownerBrowser.mutateHeaders);
+  await connectExecHost('host-yaml-beta', ['project-beta', cliBetaProjectId], {
+    '@kb-labs/demo-plain': betaDemoDir,
+    '@acme/release-pro': betaReleaseDir,
+  }, ownerBrowser.mutateHeaders);
   const patRes = await fetch(`${gwOrigin}/auth/tokens`, {
     method: 'POST',
     headers: ownerBrowser.mutateHeaders,
@@ -1256,6 +1799,38 @@ async function main() {
   if (appRes.status !== 201 && appRes.status !== 200) throw new Error(`POST /auth/apps failed: ${appRes.status} ${await appRes.text()}`);
   const appBody = await appRes.json();
   const appToken = appBody.data?.token ?? appBody.token;
+
+  const alphaAppRes = await fetch(`${gwOrigin}/auth/apps`, {
+    method: 'POST',
+    headers: ownerBrowser.mutateHeaders,
+    body: JSON.stringify({
+      name: 'alpha-cache-app',
+      projectId: 'project-alpha',
+      permissions: { platform: { cache: { namespaces: ['items:'] } } },
+    }),
+  });
+  if (alphaAppRes.status !== 201 && alphaAppRes.status !== 200) {
+    throw new Error(`POST /auth/apps (alpha-cache-app) failed: ${alphaAppRes.status} ${await alphaAppRes.text()}`);
+  }
+  const alphaAppBody = await alphaAppRes.json();
+  const alphaAppToken = alphaAppBody.data?.token ?? alphaAppBody.token;
+  const alphaAppId = alphaAppBody.data?.app?.appId ?? alphaAppBody.app?.appId ?? '';
+
+  const secretAppRes = await fetch(`${gwOrigin}/auth/apps`, {
+    method: 'POST',
+    headers: ownerBrowser.mutateHeaders,
+    body: JSON.stringify({
+      name: 'secret-cache-app',
+      projectId: 'project-secret',
+      permissions: { platform: { cache: { namespaces: ['items:'] } } },
+    }),
+  });
+  if (secretAppRes.status !== 201 && secretAppRes.status !== 200) {
+    throw new Error(`POST /auth/apps (secret-cache-app) failed: ${secretAppRes.status} ${await secretAppRes.text()}`);
+  }
+  const secretAppBody = await secretAppRes.json();
+  const secretAppToken = secretAppBody.data?.token ?? secretAppBody.token;
+  const secretAppId = secretAppBody.data?.app?.appId ?? secretAppBody.app?.appId ?? '';
 
   const cliLoginRes = await fetch(`${gwOrigin}/auth/login/cli`, {
     method: 'POST',
@@ -1282,47 +1857,100 @@ async function main() {
   writeFileSync(kbBinPath, `#!/bin/sh\nexec node ${JSON.stringify(realCliJs)} "$@"\n`, 'utf8');
   chmodSync(kbBinPath, 0o755);
 
-  writeFileSync(path.join(cliAuthDir, '.kb', 'kb.config.json'), JSON.stringify({
-    gateway: { host: '127.0.0.1', port: gwPort, url: gwOrigin, access: { mode: 'secured' } },
-  }, null, 2), 'utf8');
+  const regManifest = JSON.parse(readFileSync(path.join(repoRoot, 'e2e', 'platform', 'registry-manifest.json'), 'utf8'));
+  const wsPackages = new Map((await discovery.findWorkspacePackages(repoRoot)).map((c) => [c.packageName, c.packageRoot]));
+  const reqSlots = Object.entries(ADAPTER_DEFAULTS)
+    .filter(([, policy]) => policy && typeof policy === 'object' && policy.preferInstalledDefault)
+    .map(([slot]) => slot);
+  const adapterDefaults = new Map();
+  for (const { name } of regManifest.adapters ?? []) {
+    const pkgRoot = wsPackages.get(name);
+    if (!pkgRoot) continue;
+    const loaded = await loadAdapterManifest({ packageRoot: pkgRoot });
+    if (loaded.kind !== 'adapter') continue;
+    const slots = Object.keys(loaded.manifest.defaultFor ?? {});
+    if (slots.length) adapterDefaults.set(name, { packageName: name, packageRoot: pkgRoot, slots });
+  }
+  const allSlots = new Set([...reqSlots, ...[...adapterDefaults.values()].flatMap((a) => a.slots)]);
+  const selectedAdapters = new Map();
+  for (const slot of allSlots) {
+    const matches = [...adapterDefaults.values()].filter((a) => a.slots.includes(slot));
+    if (matches.length === 1) selectedAdapters.set(matches[0].packageName, matches[0]);
+  }
+
+  const bootstrapCliAuthDir = async (authDir, homeDir, email, password) => {
+    const kbHomeDir = path.join(homeDir, '.kb');
+    writeFileSync(path.join(authDir, '.kb', 'kb.config.json'), JSON.stringify({
+      gateway: { host: '127.0.0.1', port: gwPort, url: gwOrigin, access: { mode: 'secured' } },
+    }, null, 2), 'utf8');
+    const cliLayoutPath = path.join(authDir, '.kb', 'v2', 'platform-layout.json');
+    mkdirSync(path.dirname(cliLayoutPath), { recursive: true });
+    copyFileSync(path.join(repoRoot, 'tools', 'kb-create', 'v2', 'contracts', 'platform-layout.json'), cliLayoutPath);
+    const cliStateDataRoot = path.join(authDir, 'state', 'data');
+    mkdirSync(cliStateDataRoot, { recursive: true });
+    if (!existsSync(path.join(authDir, '.kb', 'data'))) {
+      symlinkSync(cliStateDataRoot, path.join(authDir, '.kb', 'data'), 'dir');
+    }
+    const cliAdaptersLock = {};
+    for (const { packageName: name, packageRoot: pkgRoot } of selectedAdapters.values()) {
+      const linkPath = path.join(authDir, 'node_modules', name);
+      mkdirSync(path.dirname(linkPath), { recursive: true });
+      if (!existsSync(linkPath)) symlinkSync(pkgRoot, linkPath, 'dir');
+      const entry = discovery.createMarketplaceEntry({
+        version: '2.120.1',
+        integrity: 'sha512-aW50ZWdyYXRpb24=',
+        primaryKind: 'adapter',
+        provides: ['adapter'],
+        source: 'platform',
+        package: name,
+        resolvedPath: path.relative(authDir, linkPath),
+      });
+      cliAdaptersLock[name] = { ...entry, enabled: true };
+    }
+    await discovery.writeMarketplaceLock(authDir, { ...discovery.createEmptyLock(), adapters: cliAdaptersLock });
+    await new Promise((resolve, reject) => {
+      const child = spawn(
+        'node',
+        [realCliJs, 'auth', 'login', '--gateway-url', gwOrigin, '--email', email, '--password-stdin'],
+        {
+          cwd: authDir,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: {
+            ...process.env,
+            HOME: homeDir,
+            KB_HOME: kbHomeDir,
+            KB_PLATFORM_ROOT: authDir,
+            KB_PROJECT_ROOT: authDir,
+            KB_GATEWAY_URL: gwOrigin,
+            KB_AUTH_NO_BROWSER: '1',
+            KB_HEADLESS: '1',
+            NO_COLOR: '1',
+          },
+        },
+      );
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (c) => { out += c.toString(); });
+      child.stderr.on('data', (c) => { err += c.toString(); });
+      child.on('error', reject);
+      child.on('close', (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(`Real CLI auth login failed for ${email} (exit=${code}): ${out}\n${err}`));
+      });
+      child.stdin.write(password + '\n');
+      child.stdin.end();
+    });
+  };
+
   for (const [, pdir] of projectDirs.entries()) {
     writeFileSync(path.join(pdir, '.kb', 'kb.config.json'), JSON.stringify({
       gateway: { host: '127.0.0.1', port: gwPort, url: gwOrigin, access: { mode: 'secured' } },
     }, null, 2), 'utf8');
   }
 
-  // Authenticate Alice via the REAL built CLI (async so this process's Gateway event loop stays live!)
-  await new Promise((resolve, reject) => {
-    const child = spawn(
-      'node',
-      [realCliJs, 'auth', 'login', '--gateway-url', gwOrigin, '--email', ALICE_EMAIL, '--password-stdin'],
-      {
-        cwd: cliAuthDir,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          HOME: cliHomeDir,
-          KB_PLATFORM_ROOT: cliAuthDir,
-          KB_PROJECT_ROOT: cliAuthDir,
-          KB_GATEWAY_URL: gwOrigin,
-          KB_AUTH_NO_BROWSER: '1',
-          KB_HEADLESS: '1',
-          NO_COLOR: '1',
-        },
-      },
-    );
-    let out = '';
-    let err = '';
-    child.stdout.on('data', (c) => { out += c.toString(); });
-    child.stderr.on('data', (c) => { err += c.toString(); });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`Real CLI auth login failed (exit=${code}): ${out}\n${err}`));
-    });
-    child.stdin.write(ALICE_PASSWORD + '\n');
-    child.stdin.end();
-  });
+  // Authenticate Alice and Dana via the REAL built CLI in isolated HOME + KB_PLATFORM_ROOT dirs
+  await bootstrapCliAuthDir(cliAuthDir, cliHomeDir, ALICE_EMAIL, ALICE_PASSWORD);
+  await bootstrapCliAuthDir(danaCliAuthDir, danaCliHomeDir, DANA_EMAIL, DANA_PASSWORD);
 
   const controlServer = http.createServer(async (req, res) => {
     const u = new URL(req.url || '/', 'http://127.0.0.1');
@@ -1391,10 +2019,27 @@ async function main() {
 
         let collisionRejected = false;
         try {
-          assertNoMcpToolCollisions([
-            { ownerId: '@acme/release-pro', commandPath: 'release approve' },
-            { ownerId: '@acme/release-pro', commandPath: 'release_approve' },
-          ]);
+          assertNoMcpToolCollisions({
+            manifests: [
+              {
+                pluginId: '@acme/release-pro',
+                manifest: {
+                  schema: 'kb.plugin/3',
+                  id: '@acme/release-pro',
+                  version: '1.0.0',
+                  cli: {
+                    commands: [
+                      { id: 'c1', group: 'release', path: 'release approve', handler: 'dist/a.js', describe: 'A' },
+                      { id: 'c2', group: 'release', path: 'release_approve', handler: 'dist/b.js', describe: 'B' },
+                    ],
+                  },
+                },
+                pluginRoot: alphaReleaseDir,
+                source: { kind: 'local', path: alphaReleaseDir },
+                discoveredAt: new Date().toISOString(),
+              },
+            ],
+          });
         } catch (err) {
           collisionRejected = err instanceof McpToolCollisionError;
         }
@@ -1407,23 +2052,217 @@ async function main() {
         });
       }
 
-      // R3-T6: Verify every assurance-matrix credential resolves its real principal kind / source / assurance
+      // R4-M2 (`S-400.4`): Observe the ACTUAL `request.principal` & `request.authContext`
+      // captured inside Gateway's real `authMiddleware` boundary (via `onResponse` hook).
+      // Zero fallback strings, zero record-existence inference!
       if (u.pathname === '/verify/assurance-matrix' && req.method === 'GET') {
-        const patMe = await fetch(`${gwOrigin}/auth/me`, { headers: { Authorization: `Bearer ${ownerPatToken}` } });
-        const cliMe = await fetch(`${gwOrigin}/auth/me`, { headers: { Authorization: `Bearer ${cliSessionToken}` } });
-        const proxyMe = await fetch(`${gwOrigin}/auth/me`, { headers: { 'x-corp-proxy-user': ALICE_EMAIL } });
-        const patEntry = await liveUserAuth.apiTokens.listByUser(owner.userId);
-        const hostEntry = await cache.get(`host:token:${hostToken}`);
-        const appList = await liveUserAuth.platformApps?.listByTenant(TENANT_ID) ?? [];
-        const cliBody = cliMe.ok ? await cliMe.json() : {};
+        principalProbeResults.clear();
+        const orgAdminBrowser = await browserLoginCookies(gwOrigin, ORG_ADMIN_EMAIL, ORG_ADMIN_PASSWORD);
+        const probeBody = JSON.stringify({ slug: 'probe-role', title: 'Probe', scope: 'project', permissions: ['projects:read'] });
+        const probe = async (id, url, init) => {
+          const r = await fetch(url, {
+            ...init,
+            headers: { ...(init.headers ?? {}), 'x-journey-probe-id': id },
+          });
+          await r.text().catch(() => {});
+          return principalProbeResults.get(id) ?? null;
+        };
+        const pat = await probe('pat', `${gwOrigin}/auth/roles`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${ownerPatToken}`, 'content-type': 'application/json' },
+          body: probeBody,
+        });
+        const app = await probe('app', `${gwOrigin}/auth/roles`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${appToken}`, 'content-type': 'application/json' },
+          body: probeBody,
+        });
+        const host = await probe('host', `${gwOrigin}/auth/roles`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${hostToken}`, 'content-type': 'application/json' },
+          body: probeBody,
+        });
+        const machine = await probe('machine', `${gwOrigin}/auth/roles`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${automationToken}`, 'content-type': 'application/json' },
+          body: probeBody,
+        });
+        // Real internal `automation` principal (`S-400.4`, `R5-M2`) exercised
+        // directly against production `liveUserAuth.pdp.authorize(...)` AND
+        // `assertIamImpactAllowed(...)` across all IAM mutation classes.
+        // (`machine_access` JWT is tested separately above as `machine`.)
+        const automationPrincipal = {
+          kind: 'automation',
+          automationId: 'auto-matrix',
+          grantId: 'grant-matrix',
+          tenantId: TENANT_ID,
+          projectId: 'project-alpha',
+          trigger: 'cron',
+          assurance: 'none',
+        };
+        const automationIamTargets = [
+          { permission: PERMISSIONS.IAM_ROLES_MANAGE, scope: {} },
+          { permission: PERMISSIONS.IAM_USERS_MANAGE, scope: {} },
+          { permission: PERMISSIONS.IAM_IDP_MAPPINGS_MANAGE, scope: {} },
+          { permission: PERMISSIONS.PROJECT_MEMBERS_MANAGE, scope: { projectId: 'project-alpha' } },
+        ];
+        const automationIamChecks = [];
+        for (const target of automationIamTargets) {
+          const pdpDecision = await liveUserAuth.pdp.authorize({
+            principal: automationPrincipal,
+            action: target.permission,
+            resource: target.scope.projectId
+              ? { type: 'project', projectId: target.scope.projectId, scope: 'project' }
+              : { type: 'organization', scope: 'organization' },
+          });
+          let guardDenied = false;
+          let guardCode = null;
+          try {
+            await assertIamImpactAllowed({
+              callerPrincipal: automationPrincipal,
+              requiredAdminPermission: target.permission,
+              authoritativeScope: target.scope,
+              pdp: liveUserAuth.pdp,
+              audit: liveUserAuth.securityAudit,
+            });
+          } catch (err) {
+            guardDenied = true;
+            guardCode = err?.code ?? null;
+          }
+          automationIamChecks.push({
+            permission: target.permission,
+            pdpAllowed: pdpDecision.allow,
+            pdpReason: pdpDecision.reason,
+            guardDenied,
+            guardCode,
+          });
+        }
+        const automationIamDenied = automationIamChecks.every(
+          (c) =>
+            c.pdpAllowed === false &&
+            (c.pdpReason === 'insufficient_assurance' || c.pdpReason === 'assurance_insufficient') &&
+            c.guardDenied === true &&
+            c.guardCode === 'KB_AUTH_FORBIDDEN',
+        );
+        // Credential-management (`POST /auth/tokens`) check against real PDP (`R6-M2`).
+        // Note: `POST /auth/tokens` in `user-routes.ts` gates via `requireHumanSession`;
+        // the canonical self-account write permission in `@kb-labs/core-contracts` is
+        // `PERMISSIONS.ACCOUNT_WRITE` (there is no `TOKENS_WRITE`).
+        const automationCredentialDecision = await liveUserAuth.pdp.authorize({
+          principal: automationPrincipal,
+          action: PERMISSIONS.ACCOUNT_WRITE,
+          minimumAssurance: 'human-session',
+          resource: { type: 'organization', scope: 'organization' },
+        });
+        const automationCredentialDenied =
+          automationCredentialDecision.allow === false &&
+          automationCredentialDecision.reason === 'insufficient_assurance';
+        const deniedTokenNames = new Set([
+          'pat-nested-denied',
+          'app-pat-denied',
+          'host-pat-denied',
+          'machine-pat-denied',
+          'proxy-pat-denied',
+        ]);
+        await liveUserAuth.apiTokens.ensureSchema();
+        const allTokenDocs = await docs.find('user_api_tokens', {});
+        const deniedPersistedNames = allTokenDocs
+          .filter((doc) => deniedTokenNames.has(doc.name))
+          .map((doc) => doc.name);
+        // First issue a CSRF cookie via safe GET so the unsafe POST passes CSRF
+        // and exercises the real proxy-session assurance denial inside Gateway.
+        const proxyGetRes = await fetch(`${gwOrigin}/auth/roles`, {
+          method: 'GET',
+          headers: { 'x-corp-proxy-user': ALICE_EMAIL },
+        });
+        const proxySetCookies = typeof proxyGetRes.headers.getSetCookie === 'function' ? proxyGetRes.headers.getSetCookie() : [];
+        let proxyCsrf = '';
+        for (const sc of proxySetCookies) {
+          const pair = sc.split(';', 1)[0];
+          const idx = pair.indexOf('=');
+          if (idx > 0 && pair.slice(0, idx).trim() === 'kb_csrf') proxyCsrf = pair.slice(idx + 1).trim();
+        }
+        await proxyGetRes.text().catch(() => {});
+        const proxy = await probe('proxy', `${gwOrigin}/auth/roles`, {
+          method: 'POST',
+          headers: {
+            'x-corp-proxy-user': ALICE_EMAIL,
+            ...(proxyCsrf ? { cookie: `kb_csrf=${proxyCsrf}`, 'x-csrf-token': proxyCsrf } : {}),
+            origin: gwOrigin,
+            'sec-fetch-site': 'same-origin',
+            'content-type': 'application/json',
+          },
+          body: probeBody,
+        });
+        const cli = await probe('cli', `${gwOrigin}/auth/roles`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${cliSessionToken}`, 'content-type': 'application/json' },
+          body: probeBody,
+        });
+        const browser = await probe('browser', `${gwOrigin}/auth/roles`, {
+          method: 'GET',
+          headers: { Cookie: orgAdminBrowser.cookieHeader },
+        });
         return send(200, {
           ok: true,
-          patKind: patEntry.length > 0 ? 'pat' : 'unknown',
-          patMeStatus: patMe.status,
-          appKind: appList.length > 0 ? 'platform-app' : 'unknown',
-          hostKind: hostEntry?.kind ?? 'unknown',
-          proxyKind: proxyMe.ok ? 'proxy-session' : 'unknown',
-          cliSource: cliBody?.source ?? cliBody?.session?.surface ?? (cliMe.ok ? 'cli-session' : 'unknown'),
+          patKind: pat?.principalKind ?? null,
+          patSource: pat?.authSource ?? null,
+          patAssurance: pat?.authAssurance ?? null,
+          patStatus: pat?.statusCode ?? null,
+          appKind: app?.principalKind ?? null,
+          appSource: app?.authSource ?? null,
+          appAssurance: app?.authAssurance ?? null,
+          appStatus: app?.statusCode ?? null,
+          hostKind: host?.principalKind ?? null,
+          hostSource: host?.authSource ?? null,
+          hostAssurance: host?.authAssurance ?? null,
+          hostStatus: host?.statusCode ?? null,
+          machineKind: machine?.principalKind ?? null,
+          machineSource: machine?.authSource ?? null,
+          machineAssurance: machine?.authAssurance ?? null,
+          machineStatus: machine?.statusCode ?? null,
+          automationKind: automationPrincipal.kind,
+          automationSource: 'automation',
+          automationAssurance: automationPrincipal.assurance,
+          automationIamDenied,
+          automationIamChecks,
+          automationCredentialDenied,
+          automationCredentialReason: automationCredentialDecision.reason,
+          deniedPersistedCount: deniedPersistedNames.length,
+          deniedPersistedNames,
+          automationHttpPrincipalSupported: machine?.principalKind === 'automation',
+          proxyKind: proxy?.principalKind ?? null,
+          proxySource: proxy?.authSource ?? null,
+          proxyAssurance: proxy?.authAssurance ?? null,
+          proxyStatus: proxy?.statusCode ?? null,
+          cliKind: cli?.principalKind ?? null,
+          cliSource: cli?.authSource ?? null,
+          cliAssurance: cli?.authAssurance ?? null,
+          cliStatus: cli?.statusCode ?? null,
+          browserKind: browser?.principalKind ?? null,
+          browserSource: browser?.authSource ?? null,
+          browserAssurance: browser?.authAssurance ?? null,
+          browserStatus: browser?.statusCode ?? null,
+        });
+      }
+
+      if (u.pathname === '/verify/handler-counts' && req.method === 'GET') {
+        let counts = {};
+        try { counts = JSON.parse(readFileSync(counterFile, 'utf8')); } catch {}
+        return send(200, { ok: true, counts });
+      }
+
+      if (u.pathname === '/verify/platform-cache-isolation' && req.method === 'GET') {
+        const expectedAlphaKey = `v1/t:${TENANT_ID}/p:project-alpha/pl:${alphaAppId}/items:1`;
+        const expectedSecretKey = `v1/t:${TENANT_ID}/p:project-secret/pl:${secretAppId}/items:1`;
+        const alphaVal = writtenCacheEntries.get(expectedAlphaKey);
+        const secretVal = writtenCacheEntries.get(expectedSecretKey);
+        return send(200, {
+          ok: true,
+          alphaPrefixPresent: Boolean(alphaAppId) && writtenCacheEntries.has(expectedAlphaKey),
+          privatePrefixPresent: Boolean(secretAppId) && writtenCacheEntries.has(expectedSecretKey),
+          alphaEntryMatched: alphaVal?.project === 'alpha-only',
+          privateEntryMatched: secretVal?.project === 'secret-only',
         });
       }
 
@@ -1445,6 +2284,7 @@ async function main() {
   async function cleanup(exitCode) {
     if (cleaned) return;
     cleaned = true;
+    for (const ws of hostSockets) { try { ws.close(); } catch {} }
     await new Promise((r) => controlServer.close(() => r()));
     await stopGw().catch(() => {});
     await upstreamApp.close().catch(() => {});
@@ -1464,10 +2304,15 @@ async function main() {
     aliceCliToken: cliSessionToken,
     env: {
       HOME: cliHomeDir,
+      KB_JOURNEY_CLI_HOME: cliHomeDir,
+      KB_HOME: cliKbHome,
       KB_GATEWAY_URL: gwOrigin,
       GATEWAY_HOST: '127.0.0.1',
       GATEWAY_PORT: String(gwPort),
       KB_PLATFORM_ROOT: cliAuthDir,
+      KB_JOURNEY_DANA_CLI_HOME: danaCliHomeDir,
+      KB_JOURNEY_DANA_KB_HOME: danaCliKbHome,
+      KB_JOURNEY_DANA_PLATFORM_ROOT: danaCliAuthDir,
       KB_JOURNEY_CONTROL_URL: controlUrl,
       KB_JOURNEY_OWNER_PASSWORD: OWNER_PASSWORD,
       KB_JOURNEY_ORG_ADMIN_PASSWORD: ORG_ADMIN_PASSWORD,
@@ -1510,6 +2355,8 @@ async function main() {
       KB_JOURNEY_OVERSIZED_FIELD: 'x'.repeat(2048),
       KB_JOURNEY_OWNER_PAT_TOKEN: ownerPatToken,
       KB_JOURNEY_APP_TOKEN: appToken,
+      KB_JOURNEY_ALPHA_APP_TOKEN: alphaAppToken,
+      KB_JOURNEY_SECRET_APP_TOKEN: secretAppToken,
       KB_JOURNEY_HOST_TOKEN: hostToken,
       KB_JOURNEY_AUTOMATION_TOKEN: automationToken,
       KB_JOURNEY_PROXY_USER_EMAIL: ALICE_EMAIL,
@@ -1517,6 +2364,7 @@ async function main() {
       KB_JOURNEY_SHARED_ROLE_ID: sharedRole.roleId,
       KB_JOURNEY_UNCLASSIFIED_ROUTE_FIXTURE: fixturePath,
       KB_JOURNEY_PROJECT_ALPHA_DIR: projectAlphaDir,
+      KB_JOURNEY_PROJECT_ALPHA_CLI_ID: cliAlphaProjectId,
       KB_JOURNEY_PROJECT_BETA_DIR: projectBetaDir,
       KB_JOURNEY_RELEASE_PRO_V2_SPEC: '@acme/release-pro@2.0.0',
     },

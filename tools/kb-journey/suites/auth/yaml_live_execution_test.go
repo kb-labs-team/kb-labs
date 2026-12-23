@@ -201,6 +201,38 @@ func TestLiveAuthYAMLSpecsExecuteAllScenarios(t *testing.T) {
 				t.Fatalf("kb-journey run %s failed: runErr=%v validateErr=%v\nfailures:\n%s\nstdout:\n%s\nstderr:\n%s\nharnessStderr:\n%s",
 					relSpec, runErr, validateErr, summary.String(), outBuf.String(), errBuf.String(), trimOut(hStderr.String()))
 			}
+			if filepath.Base(relSpec) == "plugin-perimeter-and-capabilities.journey.yaml" {
+				resp, gErr := (&http.Client{Timeout: 3 * time.Second}).Get(info.ControlURL + "/verify/handler-counts")
+				if gErr != nil {
+					t.Fatalf("GET /verify/handler-counts failed: %v", gErr)
+				}
+				var countsResp struct {
+					OK     bool           `json:"ok"`
+					Counts map[string]int `json:"counts"`
+				}
+				decErr := json.NewDecoder(resp.Body).Decode(&countsResp)
+				_ = resp.Body.Close()
+				if decErr != nil || !countsResp.OK {
+					t.Fatalf("invalid /verify/handler-counts response: err=%v resp=%+v", decErr, countsResp)
+				}
+				helloCount := countsResp.Counts["@kb-labs/demo-plain:dist/hello.js"]
+				planCount := countsResp.Counts["@acme/release-pro:dist/plan.js"]
+				approveCount := countsResp.Counts["@acme/release-pro:dist/approve.js"]
+				publishCount := countsResp.Counts["@acme/release-pro:dist/publish.js"]
+				if helloCount < 2 {
+					t.Fatalf("expected @kb-labs/demo-plain hello count>=2 (CLI + MCP tools/call on alpha, denied on beta), got counts=%v", countsResp.Counts)
+				}
+				if planCount != 1 {
+					t.Fatalf("expected @acme/release-pro plan count=1, got counts=%v", countsResp.Counts)
+				}
+				if approveCount != 0 {
+					t.Fatalf("expected @acme/release-pro approve count=0 (denied before dispatch), got counts=%v", countsResp.Counts)
+				}
+				if publishCount != 8 {
+					t.Fatalf("expected @acme/release-pro publish count=8 (4 CLI + 4 REST calls executing real dist/publish.js), got counts=%v", countsResp.Counts)
+				}
+				t.Logf("Verified real plugin handler counts: %v", countsResp.Counts)
+			}
 			t.Logf("PASS %s (%d/%d verified claims)", relSpec, len(parsed.Cases), entry.expectedCount)
 		})
 	}

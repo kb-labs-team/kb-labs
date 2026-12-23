@@ -263,14 +263,18 @@ export async function validateInviteAuthorizationInTx(
         { details: { projectId: policy.projectId } },
       );
     }
-    if (
-      input.projectExists &&
-      !(await input.projectExists(tenantId, policy.projectId, tx))
-    ) {
+    if (!input.projectExists) {
+      throw new GatewayAuthError(
+        'KB_RUNTIME_RESOURCE_NOT_FOUND',
+        `Authoritative project existence checker is unavailable for invited target project "${policy.projectId}".`,
+        { details: { projectId: policy.projectId, reason: 'project_not_found' } },
+      );
+    }
+    if (!(await input.projectExists(tenantId, policy.projectId, tx))) {
       throw new GatewayAuthError(
         'KB_RUNTIME_RESOURCE_NOT_FOUND',
         `Invited target project "${policy.projectId}" does not exist.`,
-        { details: { projectId: policy.projectId } },
+        { details: { projectId: policy.projectId, reason: 'project_not_found' } },
       );
     }
     const pSet = projectPermsByProject.get(policy.projectId) ?? new Set<string>();
