@@ -28,6 +28,9 @@ func ResolveSafePath(root, relPath string) (string, error) {
 	if strings.TrimSpace(root) == "" {
 		return "", errors.New("workspace root is required")
 	}
+	if strings.ContainsRune(root, 0) || strings.ContainsRune(relPath, 0) {
+		return "", fmt.Errorf("%w: null byte in path is not allowed", ErrPathTraversal)
+	}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return "", fmt.Errorf("resolve workspace root: %w", err)
@@ -79,6 +82,9 @@ func ResolveSafePath(root, relPath string) (string, error) {
 // paths) or inside one of allowedRoots (for absolute paths), rejecting traversal
 // and symlink escapes outside the matched root.
 func ResolveSafePathWithAllowed(root string, allowedRoots []string, rawPath string) (string, error) {
+	if strings.ContainsRune(rawPath, 0) {
+		return "", fmt.Errorf("%w: null byte in path is not allowed", ErrPathTraversal)
+	}
 	cleaned := filepath.Clean(rawPath)
 	if filepath.IsAbs(cleaned) {
 		for _, allowed := range allowedRoots {
