@@ -1,5 +1,15 @@
 # Product decisions log
 
+## 2026-12-23
+
+### Local plugin install/link ergonomics and unified `package.json` version
+
+- **Local-topology-gated filesystem install and external link:** Operators in `deployment.topology: "local"` (or unset default local topology) can install a local plugin directory or `.tgz` archive directly via `kb marketplace install <path|tgz>` (without running a temporary npm registry) and live-link an external directory via `kb marketplace plugins add --link <path> --external`. Non-local topologies (`container`, `cloud`, `distributed`, `secured`) fail closed. Default `--link` without `--external` continues rejecting paths outside the scope root.
+- **Immutability preserved for published artifacts:** `--replace` permits replacing a local build at the same version (or switching a pin to a local build explicitly). Published `registry`/`npm` version immutability remains unchanged for marketplace installs and updates.
+- **Canonical runtime version:** Plugin discovery resolves `package.json` `version` ahead of placeholder manifest versions (e.g. `0.1.0`), so `kb marketplace plugins list`, `GET /packages`, `kb health --json`, and Studio Installed Plugins show the same version, source label, and short integrity digest for both `local` and `marketplace` plugins.
+
+Cases: S-406.1, S-406.2, S-406.3, S-406.4, S-406.5.
+
 ## 2026-12-22
 
 ### Studio Web UI and Tauri shell support EN/RU; CLIs, MCP, and wire protocols remain English

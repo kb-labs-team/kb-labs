@@ -560,11 +560,16 @@ export class DiscoveryManager {
       });
     }
 
+    const effectiveVersion = loaded.loaded.packageVersion ?? entry?.version ?? manifest.version;
+    const effectiveManifest = manifest.version === effectiveVersion
+      ? manifest
+      : { ...manifest, version: effectiveVersion };
+
     const plugin: DiscoveredPlugin = {
-      id: manifest.id,
-      version: manifest.version,
+      id: effectiveManifest.id,
+      version: effectiveVersion,
       packageRoot,
-      packageName: loaded.loaded.packageName ?? candidate.packageName ?? manifest.id,
+      packageName: loaded.loaded.packageName ?? candidate.packageName ?? effectiveManifest.id,
       scope: candidate.scope,
       origin: candidate.origin,
       manifestPath: loaded.loaded.manifestPath,
@@ -572,14 +577,14 @@ export class DiscoveryManager {
       source: entry
         ? { kind: entry.source === 'platform' ? 'marketplace' : entry.source, path: entry.link ?? entry.resolvedPath ?? packageRoot }
         : { kind: 'local', path: relativeTo(candidate.root, packageRoot) },
-      display: manifest.display
-        ? { name: manifest.display.name, description: manifest.display.description }
+      display: effectiveManifest.display
+        ? { name: effectiveManifest.display.name, description: effectiveManifest.display.description }
         : undefined,
       integrity: entry?.integrity,
       signature: entry?.signature,
-      provides: extractEntityKinds(manifest),
+      provides: extractEntityKinds(effectiveManifest),
     };
-    return { events: diag.getEvents(), loaded: { plugin, manifest } };
+    return { events: diag.getEvents(), loaded: { plugin, manifest: effectiveManifest } };
   }
 
   /** Apply plugins.allow/block/linked; records a diagnostic and returns false when the package is gated out. */

@@ -292,15 +292,16 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
         type: 'object',
         required: ['specs'],
         properties: {
-          specs: { type: 'array', items: { type: 'string' }, description: 'Package specs (name, name@version, etc.)' },
+          specs: { type: 'array', items: { type: 'string' }, description: 'Package specs (name, name@version, local path, or .tgz)' },
           dev: { type: 'boolean', description: 'Install as dev dependency' },
+          replace: { type: 'boolean', description: 'Replace an existing local or pinned entry with a local build in local topology' },
           token: { type: 'string', description: 'Share token for private kb: packages (kbrt_...)' },
           ...scopeBodySchemaFragment,
         },
       },
     },
   }, async (request, reply) => {
-    const body = request.body as { specs: string[]; dev?: boolean; token?: string; kind?: string } & Record<string, unknown>;
+    const body = request.body as { specs: string[]; dev?: boolean; replace?: boolean; token?: string; kind?: string } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
     if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
     if (body.kind === 'authProvider' && !requireOwnerReauthenticatedForAuthProvider(request.headers, reply)) {
@@ -317,7 +318,7 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     }
     const result = await app.observability.observeOperation(
       'marketplace.install',
-      () => app.marketplace.install(ctx, body.specs, { dev: body.dev, shareToken: body.token }),
+      () => app.marketplace.install(ctx, body.specs, { dev: body.dev, shareToken: body.token, replace: body.replace }),
     );
     if (!isOwnerReauthenticatedHeaders(request.headers) && Array.isArray(result?.installed)) {
       const authEntries: string[] = [];
@@ -504,14 +505,15 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
         type: 'object',
         required: ['path'],
         properties: {
-          path: { type: 'string', description: 'Absolute path to local package' },
+          path: { type: 'string', description: 'Local package path (relative to scope root, or absolute when external=true in local topology)' },
+          external: { type: 'boolean', description: 'Allow linking an external path outside the scope root in local topology' },
           manifest: { type: 'object', description: 'Validated source manifest for packages generated before build' },
           ...scopeBodySchemaFragment,
         },
       },
     },
   }, async (request, reply) => {
-    const body = request.body as { path: string; manifest?: unknown } & Record<string, unknown>;
+    const body = request.body as { path: string; external?: boolean; manifest?: unknown } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
     if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
     if (
@@ -523,7 +525,7 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     }
     const result = await app.observability.observeOperation(
       'marketplace.link',
-      () => app.marketplace.link(ctx, body.path, body.manifest),
+      () => app.marketplace.link(ctx, body.path, body.manifest, { external: body.external }),
     );
     return reply.send(result);
   });

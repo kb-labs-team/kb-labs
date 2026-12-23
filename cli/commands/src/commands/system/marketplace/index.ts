@@ -52,6 +52,7 @@ const jsonFlag = { type: 'boolean', description: 'Output JSON for automation' } 
 
 const marketplaceInstall = marketplaceCommand('install', 'Install package(s)', {
   dev: { type: 'boolean', description: 'Install development dependencies' },
+  replace: { type: 'boolean', description: 'Replace an existing local or pinned entry with a local build (local topology only)' },
   token: { type: 'string', description: 'Marketplace access token', secret: true },
   'dry-run': { type: 'boolean', description: 'Preview without installing' },
   scope: scopeFlag,
@@ -71,7 +72,8 @@ const marketplaceSync = marketplaceCommand('sync', 'Sync workspace to lock', {
 }, syncHandler);
 
 const marketplacePluginAdd = marketplaceCommand('add', 'Register a local project plugin', {
-  link: { type: 'string', description: 'Project-relative path to the local plugin package' },
+  link: { type: 'string', description: 'Path to the local plugin package (relative to scope root, or absolute with --external)' },
+  external: { type: 'boolean', description: 'Allow live-linking an external path outside the scope root (local topology only)' },
   json: jsonFlag,
   'dry-run': { type: 'boolean', description: 'Preview without registering' },
   scope: scopeFlag,

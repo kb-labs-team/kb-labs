@@ -26,6 +26,7 @@ shards:
     tier: core
     description: Local plugin loop and project plugin isolation
     specs:
+      - suites/cli/local-plugin-dx-and-versioning.journey.yaml
       - suites/plugins/local-plugin-loop.journey.yaml
       - suites/plugins/project-plugin-isolation.journey.yaml
   - name: runtime-mcp

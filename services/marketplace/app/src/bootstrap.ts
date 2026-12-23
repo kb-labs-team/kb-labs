@@ -55,6 +55,11 @@ export async function createMarketplaceService(
   options: { useExtensionStore?: boolean } = {},
 ) {
   const kbConfig = await loadEffectiveConfig({ platformRoot });
+  const cfgData = isRecord(kbConfig?.data) ? kbConfig.data : {};
+  const platformCfg = isRecord(cfgData.platform) ? cfgData.platform : {};
+  const deploymentCfg = isRecord(platformCfg.deployment) ? platformCfg.deployment : {};
+  const topology = typeof deploymentCfg.topology === 'string' ? deploymentCfg.topology : undefined;
+  const allowLocalPaths = topology === undefined || topology === 'local';
   const marketplace = (kbConfig?.data as { marketplace?: { sources?: MarketplaceSourcesConfig } } | undefined)?.marketplace;
   const sourcesConfig = interpolateConfig(marketplace?.sources);
   if (!sourcesConfig?.[0]) {
@@ -85,6 +90,7 @@ export async function createMarketplaceService(
   const service = new MarketplaceService({
     platformRoot,
     logger,
+    allowLocalPaths,
     ...(options.useExtensionStore === false ? {} : { extensionStore: createExtensionStore({ platformRoot }) }),
     sources,
     ...(registryCatalogSource ? { registryCatalog: new RegistryCatalogClient(registryCatalogSource.url) } : {}),

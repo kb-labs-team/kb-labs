@@ -276,7 +276,13 @@ export interface QueryScopeContext {
  * Strategies must not depend on the full implementation.
  */
 /** Marketplace entry with its package ID (key from lock record). */
-export type MarketplaceEntryWithId = MarketplaceLockEntry & { id: string };
+export type MarketplaceEntryWithId = MarketplaceLockEntry & {
+  id: string;
+  version?: string;
+  integrity?: string;
+  primaryKind?: EntityKind;
+  provides?: EntityKind[];
+};
 
 /**
  * Marketplace entry annotated with the scope it came from. Returned by
