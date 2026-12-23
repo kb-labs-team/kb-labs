@@ -1,6 +1,6 @@
 schema: kb.journey-spec/v1
 name: project-mcp-and-analytics
-description: Linear declarative journeys covering project-scoped analytics, workflow runs, and log isolation (S-201), project MCP endpoint verification, and independent project plugin settings precedence (S-204).
+description: Linear declarative journeys covering project-scoped analytics, workflow runs, and log isolation (S-201), project MCP endpoint verification, independent project plugin settings precedence (S-204), and MCP Streamable HTTP protocol conformance with clean host logs (S-391.5).
 cases:
   - S-045.6
   - S-201.1
@@ -15,6 +15,7 @@ cases:
   - S-204.9
   - S-204.11
   - S-204.12
+  - S-391.5
 vars:
   kbBin: kb
   baseUrl: "http://127.0.0.1:5050"
@@ -30,6 +31,7 @@ vars:
   markerA: project-alpha-event
   markerB: project-beta-event
   secondPluginId: "${{ env.KB_JOURNEY_SECOND_PLUGIN_ID }}"
+  hostLogPath: host.jsonl
 scenarios:
   - id: project-analytics-logs-and-mcp-isolation
     name: Isolate analytics events, workflow run history, logs, and MCP catalog between Project A and Project B
@@ -532,3 +534,145 @@ scenarios:
           contains:
             - kb-labs__mcp_diagnostics
           noSecret: true
+
+  - id: mcp-streamable-http-conformance-and-clean-logs
+    name: Enforce MCP Streamable HTTP Accept 406, initialize/tools/list 200, unknown tool and malformed JSON errors, and clean host logs
+    cases:
+      - S-391.5
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Verify gateway health before MCP Streamable HTTP conformance checks
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: mcp-reject-missing-event-stream-accept
+        name: Return HTTP 406 JSON-RPC error when Accept omits text/event-stream
+        cases:
+          - S-391.5
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/mcp"
+          headers:
+            Accept: "application/json"
+            Content-Type: "application/json"
+          body:
+            jsonrpc: "2.0"
+            id: 39151
+            method: initialize
+            params:
+              protocolVersion: "2025-03-26"
+              capabilities: {}
+              clientInfo:
+                name: kb-journey
+                version: "1.0.0"
+        expect:
+          status: 406
+          contains:
+            - "application/json"
+            - "text/event-stream"
+          notContains:
+            - KB_RUNTIME_UNEXPECTED
+            - KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION
+          jsonPath:
+            jsonrpc: "2.0"
+            error.code: -32000
+          noSecret: true
+      - id: mcp-initialize-streamable-http
+        name: Initialize project MCP cleanly with Accept application/json, text/event-stream
+        cases:
+          - S-391.5
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/mcp"
+          method: initialize
+          headers:
+            Accept: "application/json, text/event-stream"
+          params:
+            protocolVersion: "2025-03-26"
+            capabilities: {}
+            clientInfo:
+              name: kb-journey
+              version: "1.0.0"
+        expect:
+          status: 200
+          contains:
+            - "2025-03-26"
+          notContains:
+            - KB_RUNTIME_UNEXPECTED
+            - KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION
+          noSecret: true
+      - id: mcp-tools-list-streamable-http
+        name: Return non-empty MCP tool list with Accept application/json, text/event-stream
+        cases:
+          - S-391.5
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/mcp"
+          method: tools/list
+          headers:
+            Accept: "application/json, text/event-stream"
+        expect:
+          status: 200
+          contains:
+            - tools
+            - kb-labs__mcp_diagnostics
+          notContains:
+            - KB_RUNTIME_UNEXPECTED
+            - KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION
+          noSecret: true
+      - id: mcp-unknown-tool-error
+        name: Return structured JSON-RPC error for unknown MCP tool without HTTP 500 wrapper
+        cases:
+          - S-391.5
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/mcp"
+          method: tools/call
+          allowError: true
+          headers:
+            Accept: "application/json, text/event-stream"
+          params:
+            name: missing__tool_xyz
+            arguments: {}
+        expect:
+          contains:
+            - error
+          notContains:
+            - KB_RUNTIME_UNEXPECTED
+            - KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION
+          noSecret: true
+      - id: mcp-malformed-json-body
+        name: Return HTTP 400 structured error envelope for malformed JSON body
+        cases:
+          - S-391.5
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/mcp"
+          headers:
+            Accept: "application/json, text/event-stream"
+            Content-Type: "application/json"
+          body: '{"jsonrpc":"2.0",'
+        expect:
+          status: 400
+          contains:
+            - error
+          notContains:
+            - KB_RUNTIME_UNEXPECTED
+            - KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION
+          noSecret: true
+      - id: host-logs-no-contract-violation
+        name: Assert host logs contain zero KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION entries
+        cases:
+          - S-391.5
+        logs:
+          action: assert-absent
+          path: "${{ vars.hostLogPath }}"
+          text: KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION
+      - id: host-logs-no-integrity-mismatch
+        name: Assert host logs contain zero INTEGRITY_MISMATCH entries
+        cases:
+          - S-391.5
+        logs:
+          action: assert-absent
+          path: "${{ vars.hostLogPath }}"
+          text: INTEGRITY_MISMATCH
