@@ -15,9 +15,9 @@ func TestRealAuthCLISSOAndProxySuite(t *testing.T) {
 		t.Skip("node binary not available")
 	}
 	cfg := normalizeAuthCLIConfig(AuthCLISSOAndProxyConfig{})
-	if _, err := os.Stat(cfg.CLIScript); err != nil {
-		t.Fatalf("built CLI binary missing at %s: %v", cfg.CLIScript, err)
-	}
+	requirePrebuiltAuthArtifact(t, cfg.CLIScript, "cli/bin/dist/bin.js")
+	requirePrebuiltAuthArtifact(t, filepath.Join(cfg.RepoRoot, "services", "gateway", "app", "dist", "index.js"), "services/gateway/app/dist/index.js")
+	requirePrebuiltAuthArtifact(t, filepath.Join(cfg.RepoRoot, "adapters", "sqlite", "dist", "index.js"), "adapters/sqlite/dist/index.js")
 	suite := NewAuthCLISSOAndProxySuite(cfg)
 	if got := len(suite.Steps()); got != 7 {
 		t.Fatalf("expected 7 steps in auth-cli-sso-and-proxy, got %d", got)
