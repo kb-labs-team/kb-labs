@@ -1,3 +1,4 @@
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UICard,
   UIAlert,
@@ -24,6 +25,7 @@ function formatTime(timestamp: string): string {
  * Shows real-time system events from /events/registry SSE stream.
  */
 export function SystemEventsPage() {
+  const { t } = useLocale();
   const sources = useDataSources();
   const { events, isConnected, error } = useSystemEvents(sources.observability);
 
@@ -32,12 +34,16 @@ export function SystemEventsPage() {
 
   const summaryMetrics = [
     {
-      label: 'Status',
-      value: latestHealth ? (latestHealth.ready ? 'Ready' : 'Not ready') : '—',
+      label: t('observability.systemEvents.labelStatus', undefined, 'Status'),
+      value: latestHealth
+        ? (latestHealth.ready
+          ? t('observability.systemEvents.statusReady', undefined, 'Ready')
+          : t('observability.systemEvents.statusNotReady', undefined, 'Not ready'))
+        : '—',
       valueColor: latestHealth ? (latestHealth.ready ? 'var(--success-text)' : 'var(--error-text)') : undefined,
     },
     {
-      label: 'Plugins mounted',
+      label: t('observability.systemEvents.labelPluginsMounted', undefined, 'Plugins mounted'),
       value: latestHealth?.pluginsMounted !== undefined
         ? (latestHealth.pluginsFailed !== undefined
           ? `${latestHealth.pluginsMounted}/${latestHealth.pluginsMounted + latestHealth.pluginsFailed}`
@@ -45,18 +51,24 @@ export function SystemEventsPage() {
         : '—',
     },
     {
-      label: 'Redis',
+      label: t('observability.systemEvents.labelRedis', undefined, 'Redis'),
       value: latestHealth
-        ? (latestHealth.redisEnabled ? (latestHealth.redisHealthy ? 'Healthy' : 'Unhealthy') : 'Disabled')
+        ? (latestHealth.redisEnabled
+          ? (latestHealth.redisHealthy
+            ? t('observability.systemEvents.redisHealthy', undefined, 'Healthy')
+            : t('observability.systemEvents.redisUnhealthy', undefined, 'Unhealthy'))
+          : t('observability.systemEvents.redisDisabled', undefined, 'Disabled'))
         : '—',
       valueColor: latestHealth?.redisEnabled
         ? (latestHealth.redisHealthy ? 'var(--success-text)' : 'var(--error-text)')
         : 'var(--text-tertiary)',
     },
     {
-      label: 'Registry',
+      label: t('observability.systemEvents.labelRegistry', undefined, 'Registry'),
       value: latestRegistry
-        ? `${latestRegistry.stale ? 'Stale' : 'Fresh'} · ${String(latestRegistry.rev).substring(0, 8)}`
+        ? `${latestRegistry.stale
+          ? t('observability.systemEvents.registryStale', undefined, 'Stale')
+          : t('observability.systemEvents.registryFresh', undefined, 'Fresh')} · ${String(latestRegistry.rev).substring(0, 8)}`
         : '—',
       valueColor: latestRegistry?.stale ? 'var(--warning-text)' : undefined,
     },
@@ -65,12 +77,16 @@ export function SystemEventsPage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="System Events"
-        description="Real-time health and registry event stream"
+        title={t('observability.systemEvents.title', undefined, 'System Events')}
+        description={t('observability.systemEvents.description', undefined, 'Real-time health and registry event stream')}
         actions={
           <UIStatusMark
             tone={error ? 'error' : isConnected ? 'success' : 'default'}
-            label={error ? 'Disconnected' : isConnected ? 'Live' : 'Connecting…'}
+            label={error
+              ? t('observability.systemEvents.disconnected', undefined, 'Disconnected')
+              : isConnected
+                ? t('observability.systemEvents.live', undefined, 'Live')
+                : t('observability.systemEvents.connecting', undefined, 'Connecting…')}
           />
         }
       />
@@ -78,8 +94,12 @@ export function SystemEventsPage() {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         {error && (
           <UIAlert
-            message="Event stream unavailable"
-            description={`${error.message} — Check that the selected project runtime is running.`}
+            message={t('observability.systemEvents.streamUnavailableTitle', undefined, 'Event stream unavailable')}
+            description={t(
+              'observability.systemEvents.streamUnavailableDescription',
+              { message: error.message },
+              '{message} — Check that the selected project runtime is running.',
+            )}
             variant="error"
             showIcon
           />
@@ -88,10 +108,14 @@ export function SystemEventsPage() {
         <AnalyticsSummaryStrip metrics={summaryMetrics} />
 
         <UICard
-          title="Live event feed"
+          title={t('observability.systemEvents.liveEventFeed', undefined, 'Live event feed')}
           extra={
             <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-              {events.length} {events.length === 1 ? 'event' : 'events'}
+              {t(
+                'observability.systemEvents.eventCount',
+                { count: events.length },
+                '{count, plural, one {# event} other {# events}}',
+              )}
             </span>
           }
         >
@@ -118,7 +142,7 @@ export function SystemEventsPage() {
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
                           <span style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)' }}>
-                            Health · {healthEvent.status}
+                            {t('observability.systemEvents.healthItemTitle', { status: healthEvent.status }, 'Health · {status}')}
                           </span>
                           {!healthEvent.ready && healthEvent.reason && (
                             <span style={{ fontSize: 12, color: 'var(--warning-text)' }}>{healthEvent.reason}</span>
@@ -136,10 +160,22 @@ export function SystemEventsPage() {
                         </div>
                         <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
                           {healthEvent.pluginsMounted !== undefined && healthEvent.pluginsFailed !== undefined
-                            ? `${healthEvent.pluginsMounted} mounted, ${healthEvent.pluginsFailed} failed`
-                            : 'Plugin status unavailable'}
+                            ? t(
+                                'observability.systemEvents.pluginsSummary',
+                                { mounted: healthEvent.pluginsMounted, failed: healthEvent.pluginsFailed },
+                                '{mounted} mounted, {failed} failed',
+                              )
+                            : t('observability.systemEvents.pluginStatusUnavailable', undefined, 'Plugin status unavailable')}
                           {healthEvent.redisEnabled
-                            ? ` · Redis ${healthEvent.redisHealthy ? 'healthy' : 'unhealthy'}`
+                            ? t(
+                                'observability.systemEvents.redisInline',
+                                {
+                                  state: healthEvent.redisHealthy
+                                    ? t('observability.systemEvents.redisInlineHealthy', undefined, 'healthy')
+                                    : t('observability.systemEvents.redisInlineUnhealthy', undefined, 'unhealthy'),
+                                },
+                                ' · Redis {state}',
+                              )
                             : ''}
                         </div>
                       </div>
@@ -165,11 +201,18 @@ export function SystemEventsPage() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
                         <span style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)' }}>
-                          Registry · {String(registryEvent.rev).substring(0, 8)}
+                          {t(
+                            'observability.systemEvents.registryItemTitle',
+                            { rev: String(registryEvent.rev).substring(0, 8) },
+                            'Registry · {rev}',
+                          )}
                         </span>
                         {(registryEvent.stale || registryEvent.partial) && (
                           <span style={{ fontSize: 12, color: 'var(--warning-text)' }}>
-                            {[registryEvent.stale ? 'stale' : '', registryEvent.partial ? 'partial' : ''].filter(Boolean).join(', ')}
+                            {[
+                              registryEvent.stale ? t('observability.systemEvents.flagStale', undefined, 'stale') : '',
+                              registryEvent.partial ? t('observability.systemEvents.flagPartial', undefined, 'partial') : '',
+                            ].filter(Boolean).join(', ')}
                           </span>
                         )}
                         <span
@@ -192,7 +235,9 @@ export function SystemEventsPage() {
                           }}
                         >
                           {registryEvent.checksum.substring(0, 16)}
-                          {registryEvent.previousChecksum ? ' (updated)' : ''}
+                          {registryEvent.previousChecksum
+                            ? t('observability.systemEvents.checksumUpdated', undefined, ' (updated)')
+                            : ''}
                         </div>
                       )}
                     </div>
@@ -202,11 +247,11 @@ export function SystemEventsPage() {
             />
           ) : error ? (
             <div style={{ padding: '16px 0', fontSize: 13, color: 'var(--text-tertiary)' }}>
-              No events received while disconnected.
+              {t('observability.systemEvents.emptyDisconnected', undefined, 'No events received while disconnected.')}
             </div>
           ) : isConnected ? (
             <div style={{ padding: '16px 0', fontSize: 13, color: 'var(--text-tertiary)' }}>
-              Listening for health and registry events…
+              {t('observability.systemEvents.listening', undefined, 'Listening for health and registry events…')}
             </div>
           ) : (
             <UISkeleton active lines={4} />

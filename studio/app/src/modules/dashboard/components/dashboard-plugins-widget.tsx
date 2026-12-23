@@ -1,33 +1,35 @@
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UICard, UIIcon, UITable } from '@kb-labs/studio-ui-kit';
 import { usePrometheusMetrics } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 
 export function DashboardPluginsWidget() {
+  const { t } = useLocale();
   const sources = useDataSources();
   const { data: metrics, isLoading } = usePrometheusMetrics(sources.observability);
 
   const columns = [
     {
-      title: 'Plugin',
+      title: t('dashboard.pluginPerformance.plugin', undefined, 'Plugin'),
       dataIndex: 'pluginId',
       key: 'pluginId',
-      render: (text: string) => text || 'unknown',
+      render: (text: string) => text || t('dashboard.common.unknown', undefined, 'unknown'),
     },
     {
-      title: 'Requests',
+      title: t('dashboard.pluginPerformance.requests', undefined, 'Requests'),
       dataIndex: 'total',
       key: 'total',
       sorter: (a: any, b: any) => a.total - b.total,
       defaultSortOrder: 'descend' as const,
     },
     {
-      title: 'Avg (ms)',
+      title: t('dashboard.pluginPerformance.avgMs', undefined, 'Avg (ms)'),
       dataIndex: 'avgDuration',
       key: 'avgDuration',
       render: (value: number) => value.toFixed(0),
     },
     {
-      title: 'Max (ms)',
+      title: t('dashboard.pluginPerformance.maxMs', undefined, 'Max (ms)'),
       dataIndex: 'maxDuration',
       key: 'maxDuration',
       render: (value: number) => value.toFixed(0),
@@ -47,7 +49,7 @@ export function DashboardPluginsWidget() {
       title={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <UIIcon name="grip-vertical" size="sm" color="tertiary" className="drag-handle" style={{ cursor: 'grab' }} />
-          <span>Plugin Performance</span>
+          <span>{t('dashboard.pluginPerformance.title', undefined, 'Plugin Performance')}</span>
         </div>
       }
       style={{ height: '100%', display: 'flex', flexDirection: 'column' }}

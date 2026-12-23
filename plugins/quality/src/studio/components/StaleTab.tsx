@@ -3,13 +3,14 @@
  */
 
 import * as React from 'react';
-import { useData, UICard, UITable, UITag, UISkeleton, UIAlert, UISpace, UIButton, UITypographyText, UIIcon } from '@kb-labs/sdk/studio';
+import { useData, UICard, UITable, UITag, UISkeleton, UIAlert, UISpace, UIButton, UITypographyText, UIIcon, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { UITableColumn } from '@kb-labs/sdk/studio';
 import type { StaleResponse, StalePackage, StaleChain } from '../../contracts/index.js';
 
 const Text = UITypographyText;
 
 export function StaleTab() {
+  const { t } = usePluginI18n('@kb-labs/quality');
   const { data, isLoading, isError } = useData<StaleResponse>(
     '/v1/plugins/quality/stale?detailed=true',
   );
@@ -19,7 +20,7 @@ export function StaleTab() {
   }
 
   if (isError) {
-    return <UIAlert message="Failed to load stale packages" variant="error" showIcon />;
+    return <UIAlert message={t('stale.loadError', undefined, 'Failed to load stale packages')} variant="error" showIcon />;
   }
 
   const getSeverityColor = (severity: string): string => {
@@ -32,11 +33,21 @@ export function StaleTab() {
     }
   };
 
+  const getSeverityText = (severity: string): string => {
+    switch (severity) {
+      case 'critical': return t('stale.severity.critical', undefined, 'Critical');
+      case 'high': return t('stale.severity.high', undefined, 'High');
+      case 'medium': return t('stale.severity.medium', undefined, 'Medium');
+      case 'low': return t('stale.severity.low', undefined, 'Low');
+      default: return severity;
+    }
+  };
+
   const getReasonText = (reason: string): string => {
     switch (reason) {
-      case 'source-newer': return 'Source Modified';
-      case 'dependency-rebuilt': return 'Dependency Rebuilt';
-      case 'missing-dist': return 'Missing Build';
+      case 'source-newer': return t('stale.reason.sourceNewer', undefined, 'Source Modified');
+      case 'dependency-rebuilt': return t('stale.reason.dependencyRebuilt', undefined, 'Dependency Rebuilt');
+      case 'missing-dist': return t('stale.reason.missingDist', undefined, 'Missing Build');
       default: return reason;
     }
   };
@@ -52,20 +63,20 @@ export function StaleTab() {
 
   const staleColumns: UITableColumn<StalePackage>[] = [
     {
-      title: 'Package',
+      title: t('table.package', undefined, 'Package'),
       dataIndex: 'name',
       key: 'name',
       sorter: (a, b) => a.name.localeCompare(b.name),
       render: (name: string) => <code>{name}</code>,
     },
     {
-      title: 'Reason',
+      title: t('stale.col.reason', undefined, 'Reason'),
       dataIndex: 'reason',
       key: 'reason',
       filters: [
-        { text: 'Source Modified', value: 'source-newer' },
-        { text: 'Dependency Rebuilt', value: 'dependency-rebuilt' },
-        { text: 'Missing Build', value: 'missing-dist' },
+        { text: t('stale.reason.sourceNewer', undefined, 'Source Modified'), value: 'source-newer' },
+        { text: t('stale.reason.dependencyRebuilt', undefined, 'Dependency Rebuilt'), value: 'dependency-rebuilt' },
+        { text: t('stale.reason.missingDist', undefined, 'Missing Build'), value: 'missing-dist' },
       ],
       onFilter: (value, record) => record.reason === value,
       render: (reason: string) => (
@@ -73,7 +84,7 @@ export function StaleTab() {
       ),
     },
     {
-      title: 'Severity',
+      title: t('stale.col.severity', undefined, 'Severity'),
       dataIndex: 'severity',
       key: 'severity',
       sorter: (a, b) => {
@@ -81,40 +92,44 @@ export function StaleTab() {
         return order.indexOf(a.severity) - order.indexOf(b.severity);
       },
       filters: [
-        { text: 'Critical', value: 'critical' },
-        { text: 'High', value: 'high' },
-        { text: 'Medium', value: 'medium' },
-        { text: 'Low', value: 'low' },
+        { text: t('stale.severity.critical', undefined, 'Critical'), value: 'critical' },
+        { text: t('stale.severity.high', undefined, 'High'), value: 'high' },
+        { text: t('stale.severity.medium', undefined, 'Medium'), value: 'medium' },
+        { text: t('stale.severity.low', undefined, 'Low'), value: 'low' },
       ],
       onFilter: (value, record) => record.severity === value,
       render: (severity: string) => (
-        <UITag color={getSeverityColor(severity)}>{severity.toUpperCase()}</UITag>
+        <UITag color={getSeverityColor(severity)}>{getSeverityText(severity).toUpperCase()}</UITag>
       ),
     },
     {
-      title: 'Affected',
+      title: t('stale.col.affected', undefined, 'Affected'),
       dataIndex: 'affectedCount',
       key: 'affectedCount',
       sorter: (a, b) => a.affectedCount - b.affectedCount,
       render: (count: number) => (
         <Text type={count > 10 ? 'danger' : count > 5 ? 'warning' : 'secondary'}>
-          {count} package{count !== 1 ? 's' : ''}
+          {t('stale.packageCount', { count }, `${count} package${count !== 1 ? 's' : ''}`)}
         </Text>
       ),
     },
     {
-      title: 'Modified',
+      title: t('stale.col.modified', undefined, 'Modified'),
       key: 'modified',
       render: (_, record) => {
         if (record.sourceModified) {
+          const sourceDate = new Date(record.sourceModified).toLocaleString();
           return (
             <UISpace direction="vertical" size={0}>
               <Text type="secondary" style={{ fontSize: 12 }}>
-                Source: {new Date(record.sourceModified).toLocaleString()}
+                {t('stale.sourceLabel', { date: sourceDate }, `Source: ${sourceDate}`)}
               </Text>
               {record.distModified && (
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  Dist: {new Date(record.distModified).toLocaleString()}
+                  {(() => {
+                    const distDate = new Date(record.distModified).toLocaleString();
+                    return t('stale.distLabel', { date: distDate }, `Dist: ${distDate}`);
+                  })()}
                 </Text>
               )}
             </UISpace>
@@ -127,28 +142,30 @@ export function StaleTab() {
 
   const chainColumns: UITableColumn<StaleChain>[] = [
     {
-      title: 'Root Package',
+      title: t('stale.col.rootPackage', undefined, 'Root Package'),
       dataIndex: 'root',
       key: 'root',
       render: (root: string) => <code>{root}</code>,
     },
     {
-      title: 'Depth',
+      title: t('stale.col.depth', undefined, 'Depth'),
       dataIndex: 'depth',
       key: 'depth',
       sorter: (a, b) => a.depth - b.depth,
       render: (depth: number) => (
-        <UITag color={depth > 5 ? 'red' : depth > 3 ? 'orange' : 'blue'}>{depth} levels</UITag>
+        <UITag color={depth > 5 ? 'red' : depth > 3 ? 'orange' : 'blue'}>
+          {t('stale.depthLevels', { count: depth }, `${depth} levels`)}
+        </UITag>
       ),
     },
     {
-      title: 'Affected Packages',
+      title: t('stale.col.affectedPackages', undefined, 'Affected Packages'),
       dataIndex: 'affected',
       key: 'affected',
       sorter: (a, b) => a.affected.length - b.affected.length,
       render: (affected: string[]) => (
         <Text type={affected.length > 20 ? 'danger' : 'secondary'}>
-          {affected.length} package{affected.length !== 1 ? 's' : ''}
+          {t('stale.packageCount', { count: affected.length }, `${affected.length} package${affected.length !== 1 ? 's' : ''}`)}
         </Text>
       ),
     },
@@ -165,19 +182,27 @@ export function StaleTab() {
           message={
             <UISpace>
               <strong>
-                {data.totalStale} stale package{data.totalStale > 1 ? 's' : ''} detected
+                {t(
+                  'stale.detectedSummary',
+                  { count: data.totalStale },
+                  `${data.totalStale} stale package${data.totalStale > 1 ? 's' : ''} detected`,
+                )}
               </strong>
               <Text type="secondary">
-                affecting {data.totalAffected} downstream package{data.totalAffected > 1 ? 's' : ''}
+                {t(
+                  'stale.affectingSummary',
+                  { count: data.totalAffected },
+                  `affecting ${data.totalAffected} downstream package${data.totalAffected > 1 ? 's' : ''}`,
+                )}
               </Text>
             </UISpace>
           }
           action={
             <UISpace>
               <UIButton variant="primary" danger icon={<UIIcon name="ThunderboltOutlined" />} size="small">
-                Rebuild All
+                {t('stale.rebuildAll', undefined, 'Rebuild All')}
               </UIButton>
-              <UIButton size="small">Export Report</UIButton>
+              <UIButton size="small">{t('stale.exportReport', undefined, 'Export Report')}</UIButton>
             </UISpace>
           }
           style={{ marginBottom: 24 }}
@@ -186,8 +211,12 @@ export function StaleTab() {
         <UIAlert
           variant="success"
           showIcon
-          message="All packages are up to date"
-          description="No stale packages detected. Your monorepo build state is healthy."
+          message={t('stale.allUpToDate', undefined, 'All packages are up to date')}
+          description={t(
+            'stale.allUpToDateDesc',
+            undefined,
+            'No stale packages detected. Your monorepo build state is healthy.',
+          )}
           style={{ marginBottom: 24 }}
         />
       )}
@@ -195,14 +224,18 @@ export function StaleTab() {
       {/* Critical Chains */}
       {data?.criticalChains && data.criticalChains.length > 0 && (
         <UICard
-          title="Critical Rebuild Chains"
+          title={t('stale.criticalChainsTitle', undefined, 'Critical Rebuild Chains')}
           style={{ marginBottom: 24 }}
         >
           <UIAlert
             variant="warning"
             showIcon
-            message="High-impact stale packages"
-            description="These packages affect many downstream packages. Rebuilding them will trigger cascading rebuilds."
+            message={t('stale.highImpactTitle', undefined, 'High-impact stale packages')}
+            description={t(
+              'stale.highImpactDesc',
+              undefined,
+              'These packages affect many downstream packages. Rebuilding them will trigger cascading rebuilds.',
+            )}
             style={{ marginBottom: 16 }}
           />
           <UITable
@@ -215,7 +248,7 @@ export function StaleTab() {
       )}
 
       {/* Stale Packages Table */}
-      <UICard title="Stale Packages">
+      <UICard title={t('stale.packagesTitle', undefined, 'Stale Packages')}>
         <UITable
           dataSource={data?.stalePackages ?? []}
           columns={staleColumns}
@@ -226,14 +259,20 @@ export function StaleTab() {
               <div style={{ padding: '8px 16px' }}>
                 <UISpace direction="vertical" size={8} style={{ width: '100%' }}>
                   <div>
-                    <Text strong>Path: </Text>
+                    <Text strong>{t('stale.pathLabel', undefined, 'Path:')} </Text>
                     <Text type="secondary" code>
                       {record.path}
                     </Text>
                   </div>
                   {record.affectedPackages && record.affectedPackages.length > 0 && (
                     <div>
-                      <Text strong>Affected Packages ({record.affectedPackages.length}):</Text>
+                      <Text strong>
+                        {t(
+                          'stale.affectedPackagesCount',
+                          { count: record.affectedPackages.length },
+                          `Affected Packages (${record.affectedPackages.length}):`,
+                        )}
+                      </Text>
                       <div style={{ marginTop: 8 }}>
                         {record.affectedPackages.slice(0, 10).map((pkg: string) => (
                           <UITag key={pkg} style={{ marginBottom: 4 }}>
@@ -241,7 +280,13 @@ export function StaleTab() {
                           </UITag>
                         ))}
                         {record.affectedPackages.length > 10 && (
-                          <UITag>+{record.affectedPackages.length - 10} more</UITag>
+                          <UITag>
+                            {t(
+                              'stale.moreCount',
+                              { count: record.affectedPackages.length - 10 },
+                              `+${record.affectedPackages.length - 10} more`,
+                            )}
+                          </UITag>
                         )}
                       </div>
                     </div>

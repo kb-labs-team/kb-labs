@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useState, useMemo, useCallback } from 'react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UITag, UIBadge, UIFlex, UIInput, UITypographyText } from '@kb-labs/studio-ui-kit';
 import type { DevToolsChannel, MFEvent, EventBusEvent } from '@kb-labs/studio-devtools';
 import { useDevToolsStore } from '@/hooks/use-devtools-store';
@@ -103,13 +104,14 @@ function StatusBadge({ status }: { status: LogEntry['status'] }) {
 // ---------------------------------------------------------------------------
 
 function ExpandedDetail({ entry }: { entry: LogEntry }) {
+  const { t } = useLocale();
   if (entry.channelId === 'mf-events') {
     const mf = entry.raw as MFEvent;
     return (
       <div className={styles.detail}>
         {mf.isDefaultUndefined && (
           <UITag variant="warning" style={{ marginBottom: 8 }}>
-            Missing default export — add <code>export default</code> to the component
+            {t('shell.devtools.missingDefaultExport', undefined, 'Missing default export — add export default to the component')}
           </UITag>
         )}
         {mf.error && (
@@ -120,7 +122,7 @@ function ExpandedDetail({ entry }: { entry: LogEntry }) {
         )}
         {!mf.isDefaultUndefined && !mf.error && (
           <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-            attempt {mf.attempt}
+            {t('shell.devtools.attempt', { count: mf.attempt }, 'attempt {count}')}
           </UITypographyText>
         )}
       </div>
@@ -210,6 +212,7 @@ function LogRow({ entry }: { entry: LogEntry }) {
 // ---------------------------------------------------------------------------
 
 export function DevToolsLogFeed() {
+  const { t } = useLocale();
   const { channels, clear } = useDevToolsStore();
   const [activeChannel, setActiveChannel] = useState<string>('all');
   const [search, setSearch] = useState('');
@@ -252,7 +255,7 @@ export function DevToolsLogFeed() {
 
         <UIInput
           className={styles.toolbarSearch}
-          placeholder="Search..."
+          placeholder={t('shell.devtools.searchPlaceholder', undefined, 'Search...')}
           value={search}
           onChange={(value) => setSearch(value)}
           allowClear
@@ -265,7 +268,7 @@ export function DevToolsLogFeed() {
             color={activeChannel === 'all' ? 'blue' : undefined}
             onClick={() => setActiveChannel('all')}
           >
-            All{countFor('all') > 0 ? ` ×${countFor('all')}` : ''}
+            {t('common.all', undefined, 'All')}{countFor('all') > 0 ? ` ×${countFor('all')}` : ''}
           </UITag>
           {channels.map((ch) => (
             <UITag
@@ -279,7 +282,7 @@ export function DevToolsLogFeed() {
           ))}
         </div>
 
-        <button className={styles.clearBtn} onClick={clear}>Clear</button>
+        <button className={styles.clearBtn} onClick={clear}>{t('common.clear', undefined, 'Clear')}</button>
       </div>
 
       <div className={styles.logList}>
@@ -287,8 +290,8 @@ export function DevToolsLogFeed() {
           <div className={styles.empty}>
             <UITypographyText type="secondary" style={{ fontSize: 12 }}>
               {allEntries.length === 0
-                ? 'No events captured yet. Navigate to a plugin page to see MF events.'
-                : 'No events match the current filter.'}
+                ? t('shell.devtools.emptyNoEvents', undefined, 'No events captured yet. Navigate to a plugin page to see MF events.')
+                : t('shell.devtools.emptyNoMatch', undefined, 'No events match the current filter.')}
             </UITypographyText>
           </div>
         ) : (

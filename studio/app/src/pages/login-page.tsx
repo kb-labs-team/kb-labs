@@ -7,7 +7,7 @@
  */
 
 import * as React from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Building2 } from 'lucide-react';
 import type { AuthCredentialFieldSchema, ProviderPublicDescriptor } from '@kb-labs/core-contracts';
 import { decodeUxSuccessResult } from '@kb-labs/core-platform/ux-result';
@@ -24,6 +24,7 @@ import {
   useUIForm,
 } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '@/auth/auth-provider';
+import { useLocale } from '@kb-labs/studio-hooks';
 import styles from './login-page.module.css';
 
 // ── Provider descriptor helpers ───────────────────────────────────────────────
@@ -104,6 +105,7 @@ export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const auth = useAuth();
+  const { t } = useLocale();
 
   const searchParams = React.useMemo(() => new URLSearchParams(location.search), [location.search]);
   const queryReturnTo = React.useMemo(
@@ -259,7 +261,7 @@ export function LoginPage() {
       navigate(destination, { replace: true });
     } catch {
       // Uniform failure message per CD-8 — never reveals which credential field failed.
-      setError('Invalid credentials');
+      setError(t('auth.invalidCredentials', undefined, 'Invalid credentials'));
     } finally {
       setLoading(false);
     }
@@ -269,8 +271,12 @@ export function LoginPage() {
 
   return (
     <UIAuthShell
-      title="Welcome back"
-      description="Sign in with your workspace credentials or identity provider."
+      title={t('auth.title', undefined, 'Welcome back')}
+      description={t(
+        'auth.subtitle',
+        undefined,
+        'Sign in with your workspace credentials or identity provider.',
+      )}
       maxWidth={400}
     >
       {/* Explicit proxy-managed session notice (S-398.15) */}
@@ -279,8 +285,16 @@ export function LoginPage() {
           <UIAlert
             variant="warning"
             showIcon
-            message="Session managed by upstream authentication proxy"
-            description="Local Studio cookies were cleared, but your session is controlled by an upstream identity proxy. Sign out through your corporate proxy or close all browser windows to end access completely."
+            message={t(
+              'auth.proxyLogoutTitle',
+              undefined,
+              'Session managed by upstream authentication proxy',
+            )}
+            description={t(
+              'auth.proxyLogoutDescription',
+              undefined,
+              'Local Studio cookies were cleared, but your session is controlled by an upstream identity proxy. Sign out through your corporate proxy or close all browser windows to end access completely.',
+            )}
           />
         </div>
       )}
@@ -291,7 +305,11 @@ export function LoginPage() {
           <UIAlert
             variant="error"
             showIcon
-            message="Single sign-on could not be completed. Verify your account access or try again."
+            message={t(
+              'auth.ssoFailed',
+              undefined,
+              'Single sign-on could not be completed. Verify your account access or try again.',
+            )}
           />
         </div>
       )}
@@ -302,7 +320,7 @@ export function LoginPage() {
           {credentialProviders.length <= 3 ? (
             <UISegmented
               block
-              aria-label="Authentication provider"
+              aria-label={t('auth.providerAriaLabel', undefined, 'Authentication provider')}
               value={selectedProvider.id}
               options={credentialProviders.map((p) => ({
                 label: getProviderTitle(p),
@@ -313,7 +331,7 @@ export function LoginPage() {
           ) : (
             <UISelect
               fullWidth
-              aria-label="Authentication provider"
+              aria-label={t('auth.providerAriaLabel', undefined, 'Authentication provider')}
               value={selectedProvider.id}
               options={credentialProviders.map((p) => ({
                 label: getProviderTitle(p),
@@ -333,7 +351,7 @@ export function LoginPage() {
       {showCredentialForm && selectedProvider && (
         <UIForm
           key={selectedProvider.id}
-          aria-label="login form"
+          aria-label={t('auth.formAriaLabel', undefined, 'login form')}
           form={form}
           layout="vertical"
           requiredMark={false}
@@ -344,17 +362,38 @@ export function LoginPage() {
           {activeFields.map((field) => {
             const isRequired =
               field.required !== undefined ? field.required : field.type !== 'otp';
+            const localizedLabel =
+              field.name === 'email' && field.label === 'Email'
+                ? t('auth.email', undefined, 'Email')
+                : field.name === 'password' && field.label === 'Password'
+                  ? t('auth.password', undefined, 'Password')
+                  : field.label;
             const rules: Array<Record<string, unknown>> = [];
             if (isRequired) {
-              rules.push({ required: true, message: `${field.label} is required` });
+              rules.push({
+                required: true,
+                message:
+                  field.name === 'email' && field.label === 'Email'
+                    ? t('auth.emailRequired', undefined, 'Email is required')
+                    : field.name === 'password' && field.label === 'Password'
+                      ? t('auth.passwordRequired', undefined, 'Password is required')
+                      : t('auth.fieldRequired', { label: localizedLabel }, '{label} is required'),
+              });
             }
             if (field.type === 'email') {
-              rules.push({ type: 'email', message: 'Enter a valid email address' });
+              rules.push({
+                type: 'email',
+                message: t('auth.emailInvalid', undefined, 'Enter a valid email address'),
+              });
             }
             if (typeof field.maxLength === 'number' && field.maxLength > 0) {
               rules.push({
                 max: field.maxLength,
-                message: `${field.label} must be at most ${field.maxLength} characters`,
+                message: t(
+                  'auth.fieldMaxLength',
+                  { label: localizedLabel, max: field.maxLength },
+                  '{label} must be at most {max} characters',
+                ),
               });
             }
 
@@ -362,7 +401,7 @@ export function LoginPage() {
               <div key={field.name} className={styles.fieldWrap}>
                 <UIFormItem
                   className={styles.field}
-                  label={field.label}
+                  label={localizedLabel}
                   name={field.name}
                   rules={rules}
                 >
@@ -422,7 +461,9 @@ export function LoginPage() {
             disabled={loading}
             className={styles.submit}
           >
-            {loading ? 'Signing in…' : 'Sign in'}
+            {loading
+              ? t('auth.signingIn', undefined, 'Signing in…')
+              : t('auth.submit', undefined, 'Sign in')}
           </UIButton>
         </UIForm>
       )}
@@ -430,7 +471,7 @@ export function LoginPage() {
       {/* Divider when both credential form and redirect SSO providers exist */}
       {showCredentialForm && redirectProviders.length > 0 && (
         <div aria-hidden="true" className={styles.divider}>
-          or
+          {t('auth.or', undefined, 'or')}
         </div>
       )}
 
@@ -442,9 +483,13 @@ export function LoginPage() {
           className={styles.providerLink}
         >
           <Building2 size={16} aria-hidden="true" />
-          Continue with {getProviderTitle(provider)}
+          {t('auth.continueWith', { provider: getProviderTitle(provider) }, 'Continue with {provider}')}
         </a>
       ))}
+
+      <p style={{ marginTop: 16, marginBottom: 0, textAlign: 'center', fontSize: 13 }}>
+        <Link to="/recover">{t('auth.recoverOwnerLink', undefined, 'Owner break-glass recovery')}</Link>
+      </p>
     </UIAuthShell>
   );
 }

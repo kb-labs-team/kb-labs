@@ -6,7 +6,7 @@ import * as React from 'react';
 import {
   UICard, UIRow, UICol, UITag, UIStatistic, UISkeleton, UIAlert, UISpace, UISelect,
   UITimeline, UITimelineItem, UIEmptyState, UIIcon, UIStatisticsChart, UIFlex,
-  useData, useTheme,
+  useData, useTheme, usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type { TrendAnalysis, TaskTrend, TaskTrendChangelog } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
@@ -29,11 +29,14 @@ function getTrendIcon(direction: string): React.ReactNode {
   }
 }
 
-function getTrendTag(direction: string): React.ReactNode {
+function getTrendTag(
+  direction: string,
+  t: (key: string, params?: Record<string, string | number>, fallback?: string) => string,
+): React.ReactNode {
   switch (direction) {
-    case 'regression': return <UITag color="error">Regression</UITag>;
-    case 'improvement': return <UITag color="success">Improvement</UITag>;
-    default: return <UITag>No Change</UITag>;
+    case 'regression': return <UITag color="error">{t('trends.direction.regression', undefined, 'Regression')}</UITag>;
+    case 'improvement': return <UITag color="success">{t('trends.direction.improvement', undefined, 'Improvement')}</UITag>;
+    default: return <UITag>{t('trends.direction.noChange', undefined, 'No Change')}</UITag>;
   }
 }
 
@@ -80,6 +83,7 @@ function buildMergedChangelog(tasks: TaskTrend[]) {
 
 export function TrendsTab() {
   const { antdToken: token } = useTheme();
+  const { t, locale } = usePluginI18n('@kb-labs/qa');
   const [windowSize, setWindowSize] = React.useState<number | undefined>(undefined);
 
   const trendsUrl = windowSize
@@ -96,8 +100,8 @@ export function TrendsTab() {
       <UIAlert
         variant="info"
         showIcon
-        message="Not enough data for trend analysis"
-        description="Need at least 2 history entries. Run 'kb qa run --save' multiple times."
+        message={t('trends.notEnoughData', undefined, 'Not enough data for trend analysis')}
+        description={t('trends.notEnoughDataDesc', undefined, "Need at least 2 history entries. Run 'kb qa run --save' multiple times.")}
       />
     );
   }
@@ -110,10 +114,14 @@ export function TrendsTab() {
       {/* Window selector */}
       <UIFlex justify="between" align="center" style={{ marginBottom: token.marginMD }}>
         <span style={{ color: token.colorTextSecondary }}>
-          Analyzing {data.historyCount} history entries (window: {data.window})
+          {t(
+            'trends.analyzing',
+            { count: data.historyCount, window: data.window },
+            `Analyzing ${data.historyCount} history entries (window: ${data.window})`,
+          )}
         </span>
         <UISpace>
-          <span>Window size:</span>
+          <span>{t('trends.windowSize', undefined, 'Window size:')}</span>
           <UISelect
             value={windowSize ?? data.window}
             onChange={(val) => setWindowSize(val as number | undefined)}
@@ -130,7 +138,7 @@ export function TrendsTab() {
 
       {/* Time-series chart */}
       <UIStatisticsChart
-        title="Failure Count Over Time"
+        title={t('trends.chartTitle', undefined, 'Failure Count Over Time')}
         data={chartData}
         loading={false}
         xField="date"
@@ -153,20 +161,20 @@ export function TrendsTab() {
                     <span style={{ fontWeight: 600, fontSize: token.fontSizeLG }}>
                       {trend.task}
                     </span>
-                    {getTrendTag(trend.direction)}
+                    {getTrendTag(trend.direction, t)}
                   </UISpace>
                 </UICol>
               </UIRow>
               <UIRow gutter={[12, 12]} style={{ marginTop: token.marginSM }}>
                 <UICol xs={12} md={6}>
-                  <UIStatistic title="Previous" value={trend.previous} valueStyle={{ fontSize: token.fontSizeHeading4 }} />
+                  <UIStatistic title={t('trends.previous', undefined, 'Previous')} value={trend.previous} valueStyle={{ fontSize: token.fontSizeHeading4 }} />
                 </UICol>
                 <UICol xs={12} md={6}>
-                  <UIStatistic title="Current" value={trend.current} valueStyle={{ fontSize: token.fontSizeHeading4 }} />
+                  <UIStatistic title={t('trends.current', undefined, 'Current')} value={trend.current} valueStyle={{ fontSize: token.fontSizeHeading4 }} />
                 </UICol>
                 <UICol xs={12} md={6}>
                   <UIStatistic
-                    title="Delta"
+                    title={t('trends.delta', undefined, 'Delta')}
                     value={Math.abs(trend.delta)}
                     prefix={getTrendIcon(trend.direction)}
                     valueStyle={{ color: getTrendColor(trend.direction, token), fontSize: token.fontSizeHeading4 }}
@@ -174,7 +182,7 @@ export function TrendsTab() {
                 </UICol>
                 <UICol xs={12} md={6}>
                   <UIStatistic
-                    title="Velocity"
+                    title={t('trends.velocity', undefined, 'Velocity')}
                     value={Math.abs(trend.velocity)}
                     precision={1}
                     prefix={
@@ -184,7 +192,7 @@ export function TrendsTab() {
                           ? <UIIcon name="ArrowDownOutlined" />
                           : <UIIcon name="MinusOutlined" />
                     }
-                    suffix="/run"
+                    suffix={t('trends.perRun', undefined, '/run')}
                     valueStyle={{
                       color: trend.velocity > 0
                         ? token.colorError
@@ -202,9 +210,9 @@ export function TrendsTab() {
       </UIRow>
 
       {/* Changelog Timeline */}
-      <UICard title="Changelog — What Changed" style={{ marginTop: token.marginMD }}>
+      <UICard title={t('trends.changelogTitle', undefined, 'Changelog — What Changed')} style={{ marginTop: token.marginMD }}>
         {mergedChangelog.length === 0 ? (
-          <UIEmptyState description="No changes detected between entries" />
+          <UIEmptyState description={t('trends.noChanges', undefined, 'No changes detected between entries')} />
         ) : (
           <UITimeline>
             {mergedChangelog.map((group) => {
@@ -217,7 +225,7 @@ export function TrendsTab() {
                   <div style={{ marginBottom: token.marginXXS }}>
                     <UITag style={{ fontFamily: 'monospace' }}>{group.gitCommit.slice(0, 7)}</UITag>
                     <span style={{ color: token.colorTextSecondary, fontSize: token.fontSizeSM }}>
-                      {new Date(group.timestamp).toLocaleString()}
+                      {new Date(group.timestamp).toLocaleString(locale)}
                     </span>
                   </div>
                   <div style={{ fontSize: token.fontSize, color: token.colorTextSecondary, marginBottom: token.marginXS }}>
@@ -228,7 +236,9 @@ export function TrendsTab() {
                       <span style={{ fontWeight: 500 }}>{task}:</span>
                       {entry.newFailures.length > 0 && (
                         <span style={{ marginLeft: 8 }}>
-                          <UITag variant="error" style={{ fontSize: token.fontSizeSM }}>+{entry.newFailures.length} new</UITag>
+                          <UITag variant="error" style={{ fontSize: token.fontSizeSM }}>
+                            {t('trends.newTag', { count: entry.newFailures.length }, `+${entry.newFailures.length} new`)}
+                          </UITag>
                           {entry.newFailures.map((pkg) => (
                             <UITag key={pkg} variant="error" style={{ fontSize: token.fontSizeSM }}>{pkg}</UITag>
                           ))}
@@ -236,7 +246,9 @@ export function TrendsTab() {
                       )}
                       {entry.fixed.length > 0 && (
                         <span style={{ marginLeft: 8 }}>
-                          <UITag variant="success" style={{ fontSize: token.fontSizeSM }}>-{entry.fixed.length} fixed</UITag>
+                          <UITag variant="success" style={{ fontSize: token.fontSizeSM }}>
+                            {t('trends.fixedTag', { count: entry.fixed.length }, `-${entry.fixed.length} fixed`)}
+                          </UITag>
                           {entry.fixed.map((pkg) => (
                             <UITag key={pkg} variant="success" style={{ fontSize: token.fontSizeSM }}>{pkg}</UITag>
                           ))}

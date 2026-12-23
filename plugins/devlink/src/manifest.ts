@@ -34,6 +34,10 @@ export const manifest = {
     tags: ['monorepo', 'devlink', 'dependencies', 'publish', 'local-dev'],
   },
 
+  i18n: {
+    locales: ['en', 'ru'],
+  },
+
   platform: {
     requires: ['storage'],
     optional: [],

@@ -1,0 +1,10 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "ru",
+  "manifest": {
+    "display": {
+      "name": "Инструменты сайта",
+      "description": "Инструменты разработчика для маркетингового сайта KB Labs"
+    }
+  }
+}

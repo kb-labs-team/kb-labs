@@ -1,5 +1,5 @@
 import { useParams } from 'react-router-dom';
-import { useShellBack } from '@kb-labs/studio-hooks';
+import { useLocale, useShellBack } from '@kb-labs/studio-hooks';
 import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import { AppearanceSettings } from '../components/appearance-settings';
 import { DataPrivacySettings } from '../components/data-privacy-settings';
@@ -7,24 +7,28 @@ import { ExperimentalSettings } from '../components/experimental-settings';
 import { NavigationSettings } from '../components/navigation-settings';
 import styles from './settings.module.css';
 
-const pages = {
-  appearance: { title: 'Appearance', description: 'Personalize how Studio looks on this device.', content: AppearanceSettings },
-  navigation: { title: 'Navigation', description: 'Organize contributed Apps in your sidebar.', content: NavigationSettings },
-  privacy: { title: 'Data & Privacy', description: 'Manage your locally stored preferences and backups.', content: DataPrivacySettings },
-  experimental: { title: 'Experimental', description: 'Manage access to in-progress Studio features.', content: ExperimentalSettings },
-};
+const pageContent = {
+  appearance: AppearanceSettings,
+  navigation: NavigationSettings,
+  privacy: DataPrivacySettings,
+  experimental: ExperimentalSettings,
+} as const;
 
 export function SettingsPage() {
   useShellBack({ hidden: true });
+  const { t } = useLocale();
   const { tab } = useParams();
-  const page = tab && Object.prototype.hasOwnProperty.call(pages, tab)
-    ? pages[tab as keyof typeof pages]
-    : pages.appearance;
-  const Content = page.content;
+  const key: keyof typeof pageContent = tab && Object.prototype.hasOwnProperty.call(pageContent, tab)
+    ? (tab as keyof typeof pageContent)
+    : 'appearance';
+  const Content = pageContent[key];
 
   return (
     <UIPage width="narrow">
-      <UIPageHeader title={page.title} description={page.description} />
+      <UIPageHeader
+        title={t(`settings.pages.${key}.title`)}
+        description={t(`settings.pages.${key}.description`)}
+      />
       <div className={styles.settingsBody}>
         <Content />
       </div>

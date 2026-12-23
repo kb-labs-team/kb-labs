@@ -8,6 +8,7 @@
 
 import * as React from 'react';
 import { WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UIAlert,
   UIButton,
@@ -125,8 +126,8 @@ function deriveBaseRole(user: UserRecord): 'admin' | 'member' {
 
 function UsersList() {
   const auth = useAuth();
+  const { t } = useLocale();
   const callerIsOwner = auth.permissions.has(WILDCARD_PERMISSION);
-
   const [users, setUsers] = React.useState<UserRecord[]>([]);
   const [orgRoles, setOrgRoles] = React.useState<RoleRecord[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -153,11 +154,11 @@ function UsersList() {
           : [];
       setOrgRoles(parsedRoles.filter((r) => r.scope === 'organization'));
     } catch {
-      setError('Failed to load users');
+      setError(t('admin.users.loadError', undefined, 'Failed to load users'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   React.useEffect(() => {
     void loadUsers();
@@ -172,7 +173,11 @@ function UsersList() {
       await authClient.fetch<unknown>(`/auth/users/${user.userId}/${action}`, { method: 'POST' });
       await loadUsers();
     } catch {
-      setError(`Failed to ${action} user`);
+      setError(
+        action === 'disable'
+          ? t('admin.users.disableError', undefined, 'Failed to disable user')
+          : t('admin.users.enableError', undefined, 'Failed to enable user'),
+      );
     }
   };
 
@@ -201,9 +206,13 @@ function UsersList() {
         { method: 'POST' },
       );
       await navigator.clipboard.writeText(result.resetUrl);
-      setResetMessage(`24-hour password reset link for ${user.email} copied to clipboard.`);
+      setResetMessage(
+        t('admin.users.resetLinkCopied', { email: user.email }, '24-hour password reset link for {email} copied to clipboard.'),
+      );
     } catch {
-      setError(`Could not create a password reset link for ${user.email}.`);
+      setError(
+        t('admin.users.resetLinkError', { email: user.email }, 'Could not create a password reset link for {email}.'),
+      );
     }
   };
 
@@ -226,7 +235,11 @@ function UsersList() {
       await loadUsers();
     } catch {
       setError(
-        `Could not change ${user.email}'s role. The last active administrator must remain an admin.`,
+        t(
+          'admin.users.roleChangeError',
+          { email: user.email },
+          "Could not change {email}'s role. The last active administrator must remain an admin.",
+        ),
       );
     }
   };
@@ -243,7 +256,13 @@ function UsersList() {
       });
       await loadUsers();
     } catch {
-      setError(`Could not update organization roles for ${user.email}.`);
+      setError(
+        t(
+          'admin.users.multiRoleError',
+          { email: user.email },
+          'Could not update organization roles for {email}.',
+        ),
+      );
     }
   };
 
@@ -267,6 +286,18 @@ function UsersList() {
     [orgRoles],
   );
 
+  const roleOptions = [
+    { value: 'admin', label: t('admin.users.roleAdmin', undefined, 'Admin') },
+    { value: 'member', label: t('admin.users.roleMember', undefined, 'Member') },
+  ];
+
+  const statusLabel = (status: UserRecord['status']) =>
+    status === 'active'
+      ? t('admin.users.status.active', undefined, 'active')
+      : status === 'pending'
+        ? t('admin.users.status.pending', undefined, 'pending')
+        : t('admin.users.status.disabled', undefined, 'disabled');
+
   const renderIdentityBadges = (user: UserRecord) => {
     const isOwner = Boolean(user.isOwner);
     const collision = hasEmailCollision(user);
@@ -277,7 +308,7 @@ function UsersList() {
       <UISpace size="small" wrap>
         {isOwner && (
           <UITag variant="info" data-testid={`owner-badge-${user.userId}`}>
-            <UIIcon name="lock" /> Owner
+            <UIIcon name="lock" /> {t('admin.users.ownerBadge', undefined, 'Owner')}
           </UITag>
         )}
         {roleEntries.map((entry, idx) => {
@@ -293,7 +324,7 @@ function UsersList() {
           return (
             <UITag key={`${originKey}:${label}:${idx}`} variant={isSynced ? 'info' : 'neutral'}>
               {label}
-              {isSynced ? ' (IdP)' : ''}
+              {isSynced ? ` ${t('admin.users.idpSuffix', undefined, '(IdP)')}` : ''}
             </UITag>
           );
         })}
@@ -307,7 +338,7 @@ function UsersList() {
         ))}
         {collision && (
           <UITag variant="warning" data-testid={`email-collision-${user.userId}`}>
-            <UIIcon name="alert-triangle" /> Email collision
+            <UIIcon name="alert-triangle" /> {t('admin.users.emailCollision', undefined, 'Email collision')}
           </UITag>
         )}
       </UISpace>
@@ -316,7 +347,7 @@ function UsersList() {
 
   return (
     <UIPage>
-      <UIPageHeader title="Users" />
+      <UIPageHeader title={t('admin.users.title', undefined, 'Users')} />
 
       {loading && <UISkeleton active lines={4} />}
       {error && (
@@ -332,7 +363,7 @@ function UsersList() {
 
       {!loading && (
         <UITable<UserRecord>
-          ariaLabel="Tenant users"
+          ariaLabel={t('admin.users.tableAriaLabel', undefined, 'Tenant users')}
           dataSource={users}
           rowKey="userId"
           pagination={false}
@@ -355,21 +386,18 @@ function UsersList() {
                           ? 'warning'
                           : 'default'
                     }
-                    label={user.status}
+                    label={statusLabel(user.status)}
                     muted={user.status === 'disabled'}
                   />
                 </div>
                 {showExtendedIdentityColumn && <div>{renderIdentityBadges(user)}</div>}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <UISelect
-                    aria-label={`Role for ${userLabel}`}
+                    aria-label={t('admin.users.roleFor', { email: userLabel }, 'Role for {email}')}
                     value={baseRole}
                     disabled={isOwner}
                     style={{ minWidth: 112 }}
-                    options={[
-                      { value: 'admin', label: 'Admin' },
-                      { value: 'member', label: 'Member' },
-                    ]}
+                    options={roleOptions}
                     onChange={(value) => {
                       if (value === 'admin' || value === 'member') {
                         void handleRoleChange(user, value);
@@ -384,33 +412,35 @@ function UsersList() {
                       user.status === 'active' ? setDisableTarget(user) : void handleToggle(user)
                     }
                   >
-                    {user.status === 'active' ? 'Disable' : 'Enable'}
+                    {user.status === 'active'
+                      ? t('admin.users.disable', undefined, 'Disable')
+                      : t('admin.users.enable', undefined, 'Enable')}
                   </UIButton>
                   <UIButton
                     size="small"
                     disabled={isOwner && !callerIsOwner}
                     onClick={() => void handleResetLink(user)}
                   >
-                    Copy reset link
+                    {t('admin.users.copyResetLink', undefined, 'Copy reset link')}
                   </UIButton>
                 </div>
               </div>
             );
           }}
           columns={[
-            { key: 'email', title: 'Email', dataIndex: 'email' },
+            { key: 'email', title: t('admin.users.colEmail', undefined, 'Email'), dataIndex: 'email' },
             ...(showExtendedIdentityColumn
               ? [
                   {
                     key: 'identity',
-                    title: 'Identity & roles',
+                    title: t('admin.users.colIdentityRoles', undefined, 'Identity & roles'),
                     render: (_value: unknown, user: UserRecord) => renderIdentityBadges(user),
                   },
                 ]
               : []),
             {
               key: 'role',
-              title: 'Role',
+              title: t('admin.users.colRole', undefined, 'Role'),
               dataIndex: 'role',
               render: (_value, user) => {
                 const isOwner = Boolean(user.isOwner);
@@ -420,13 +450,10 @@ function UsersList() {
                 return (
                   <UISpace size="small" wrap>
                     <UISelect
-                      aria-label={`Role for ${userLabel}`}
+                      aria-label={t('admin.users.roleFor', { email: userLabel }, 'Role for {email}')}
                       value={baseRole}
                       disabled={isOwner}
-                      options={[
-                        { value: 'admin', label: 'Admin' },
-                        { value: 'member', label: 'Member' },
-                      ]}
+                      options={roleOptions}
                       onChange={(value) => {
                         if (value === 'admin' || value === 'member') {
                           void handleRoleChange(user, value);
@@ -436,8 +463,12 @@ function UsersList() {
                     {assignableOrgRoleOptions.length > 0 && !isOwner && (
                       <UISelect
                         mode="multiple"
-                        aria-label={`Organization roles for ${userLabel}`}
-                        placeholder="Assign org roles"
+                        aria-label={t(
+                          'admin.users.orgRolesFor',
+                          { email: userLabel },
+                          'Organization roles for {email}',
+                        )}
+                        placeholder={t('admin.users.assignOrgRoles', undefined, 'Assign org roles')}
                         value={currentRoleIds}
                         options={assignableOrgRoleOptions}
                         style={{ minWidth: 180 }}
@@ -457,7 +488,7 @@ function UsersList() {
             },
             {
               key: 'status',
-              title: 'Status',
+              title: t('admin.users.colStatus', undefined, 'Status'),
               dataIndex: 'status',
               render: (_value, user) => (
                 <UIStatusMark
@@ -468,14 +499,14 @@ function UsersList() {
                         ? 'warning'
                         : 'default'
                   }
-                  label={user.status}
+                  label={statusLabel(user.status)}
                   muted={user.status === 'disabled'}
                 />
               ),
             },
             {
               key: 'actions',
-              title: 'Actions',
+              title: t('admin.users.colActions', undefined, 'Actions'),
               render: (_value, user) => {
                 const isOwner = Boolean(user.isOwner);
                 return (
@@ -488,14 +519,16 @@ function UsersList() {
                         user.status === 'active' ? setDisableTarget(user) : void handleToggle(user)
                       }
                     >
-                      {user.status === 'active' ? 'Disable' : 'Enable'}
+                      {user.status === 'active'
+                        ? t('admin.users.disable', undefined, 'Disable')
+                        : t('admin.users.enable', undefined, 'Enable')}
                     </UIButton>
                     <UIButton
                       size="small"
                       disabled={isOwner && !callerIsOwner}
                       onClick={() => void handleResetLink(user)}
                     >
-                      Copy reset link
+                      {t('admin.users.copyResetLink', undefined, 'Copy reset link')}
                     </UIButton>
                   </UISpace>
                 );
@@ -509,9 +542,11 @@ function UsersList() {
       </div>
       <UIConfirmModal
         open={disableTarget !== null}
-        title={disableTarget ? `Disable ${disableTarget.email}?` : 'Disable user?'}
-        description="This user will lose access until re-enabled."
-        confirmLabel="Disable"
+        title={disableTarget
+          ? t('admin.users.confirmDisableTitle', { email: disableTarget.email }, 'Disable {email}?')
+          : t('admin.users.confirmDisableFallbackTitle', undefined, 'Disable user?')}
+        description={t('admin.users.confirmDisableDescription', undefined, 'This user will lose access until re-enabled.')}
+        confirmLabel={t('admin.users.disable', undefined, 'Disable')}
         danger
         loading={disabling}
         onCancel={() => setDisableTarget(null)}

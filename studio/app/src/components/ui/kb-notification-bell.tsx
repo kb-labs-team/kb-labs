@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Bell, AlertTriangle, XCircle, X, CheckCheck } from 'lucide-react';
-import { useViewport } from '@kb-labs/studio-hooks';
-import { UIBadge, UIButton, UIDrawer, UIDropdown, UIEmptyState, UISpace, UITag, UITooltip, UITypographyText, UITypographyParagraph } from '@kb-labs/studio-ui-kit';
+import { useLocale, useViewport } from '@kb-labs/studio-hooks';
+import { UIBadge, UIButton, UIDrawer, UIDropdown, UIEmptyState, UISpace, UITag, UITooltip, UITypographyText, UITypographyParagraph, formatRelativeTime } from '@kb-labs/studio-ui-kit';
 import styles from './kb-notification-bell.module.css';
 
 export interface LogNotification {
@@ -41,20 +41,9 @@ export function KBNotificationBell({
 }: KBNotificationBellProps) {
   const [open, setOpen] = React.useState(false);
   const { isMobile } = useViewport();
+  const { locale, t } = useLocale();
 
-  const formatTimestamp = (timestamp: string) => {
-    const date = new Date(timestamp);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffMins = Math.floor(diffMs / 60000);
-    const diffHours = Math.floor(diffMs / 3600000);
-    const diffDays = Math.floor(diffMs / 86400000);
-
-    if (diffMins < 1) { return 'Just now'; }
-    if (diffMins < 60) { return `${diffMins}m ago`; }
-    if (diffHours < 24) { return `${diffHours}h ago`; }
-    return `${diffDays}d ago`;
-  };
+  const formatTimestamp = (timestamp: string) => formatRelativeTime(timestamp, Date.now(), locale);
 
   const getLevelIcon = (level: 'warn' | 'error') => {
     if (level === 'error') {
@@ -71,28 +60,28 @@ export function KBNotificationBell({
             <UIButton
               variant="text"
               size="small"
-              aria-label="Mark all logs as read"
+              aria-label={t('shell.markAllLogsRead', undefined, 'Mark all logs as read')}
               icon={<CheckCheck size={14} />}
               onClick={(e) => { e.stopPropagation(); onMarkAllAsRead(); }}
             >
-              Mark all read
+              {t('shell.markAllRead', undefined, 'Mark all read')}
             </UIButton>
             <UIButton
               variant="text"
               size="small"
               danger
-              aria-label="Clear all logs"
+              aria-label={t('shell.clearAllLogs', undefined, 'Clear all logs')}
               icon={<X size={14} />}
               onClick={(e) => { e.stopPropagation(); onClearAll(); }}
             >
-              Clear all
+              {t('shell.clearAll', undefined, 'Clear all')}
             </UIButton>
           </div>
         )
       ) : (
         <div className={styles.panelHeader}>
           <UISpace>
-            <UITypographyText strong>Notifications</UITypographyText>
+            <UITypographyText strong>{t('shell.notifications', undefined, 'Notifications')}</UITypographyText>
             {unreadCount > 0 && (
               <UIBadge count={unreadCount} variant="error" />
             )}
@@ -100,21 +89,21 @@ export function KBNotificationBell({
           <UISpace size="small">
             {notifications.length > 0 && (
               <>
-                <UITooltip title="Mark all logs as read">
+                <UITooltip title={t('shell.markAllLogsRead', undefined, 'Mark all logs as read')}>
                   <UIButton
                     variant="text"
                     size="small"
-                    aria-label="Mark all logs as read"
+                    aria-label={t('shell.markAllLogsRead', undefined, 'Mark all logs as read')}
                     icon={<CheckCheck size={14} />}
                     onClick={(e) => { e.stopPropagation(); onMarkAllAsRead(); }}
                   />
                 </UITooltip>
-                <UITooltip title="Clear all logs">
+                <UITooltip title={t('shell.clearAllLogs', undefined, 'Clear all logs')}>
                   <UIButton
                     variant="text"
                     size="small"
                     danger
-                    aria-label="Clear all logs"
+                    aria-label={t('shell.clearAllLogs', undefined, 'Clear all logs')}
                     icon={<X size={14} />}
                     onClick={(e) => { e.stopPropagation(); onClearAll(); }}
                   />
@@ -129,7 +118,7 @@ export function KBNotificationBell({
         {open && pendingRequests?.(() => setOpen(false))}
         {notifications.length === 0 ? (
           <div className={styles.emptyState}>
-            <UIEmptyState description="No critical logs" style={{ padding: 0 }} />
+            <UIEmptyState description={t('shell.noCriticalLogs', undefined, 'No critical logs')} style={{ padding: 0 }} />
           </div>
         ) : (
           <div>
@@ -160,8 +149,8 @@ export function KBNotificationBell({
                     </div>
                     <UITypographyParagraph className={styles.notifMessage} ellipsis={{ rows: 2 }}>
                       {notification.error && typeof notification.error === 'object'
-                        ? `${notification.error.name || 'Error'}: ${notification.error.message || 'Unknown error'}`
-                        : notification.message || 'No message'}
+                        ? `${notification.error.name || 'Error'}: ${notification.error.message || t('shell.unknownError', undefined, 'Unknown error')}`
+                        : notification.message || t('shell.noMessage', undefined, 'No message')}
                     </UITypographyParagraph>
                     {notification.executionId && (
                       <span className={styles.notifExecId}>
@@ -173,7 +162,7 @@ export function KBNotificationBell({
                     <UIButton
                       variant="text"
                       size="small"
-                      aria-label={`Clear notification ${notification.id}`}
+                      aria-label={t('shell.clearNotification', { id: notification.id }, 'Clear notification {id}')}
                       icon={<X size={12} />}
                       onClick={(e) => { e.stopPropagation(); onClearNotification(notification.id); }}
                     />
@@ -195,7 +184,7 @@ export function KBNotificationBell({
               window.location.href = '/observability/logs';
             }}
           >
-            View all logs →
+            {t('shell.viewAllLogs', undefined, 'View all logs →')}
           </UIButton>
         </div>
       )}
@@ -206,8 +195,8 @@ export function KBNotificationBell({
     <button
       type="button"
       className={styles.railTrigger}
-      aria-label={`Notifications, ${unreadCount} unread logs`}
-      title="Notifications"
+      aria-label={t('shell.unreadLogsLabel', { count: unreadCount }, 'Notifications, {count} unread logs')}
+      title={t('shell.notifications', undefined, 'Notifications')}
       onClick={isMobile ? () => setOpen(true) : undefined}
     >
       <Bell size={17} strokeWidth={1.7} aria-hidden="true" />
@@ -225,8 +214,8 @@ export function KBNotificationBell({
         <button
           type="button"
           className={styles.mobileTrigger}
-          aria-label={`Notifications, ${unreadCount} unread logs`}
-          title="Notifications"
+          aria-label={t('shell.unreadLogsLabel', { count: unreadCount }, 'Notifications, {count} unread logs')}
+          title={t('shell.notifications', undefined, 'Notifications')}
           onClick={() => setOpen(true)}
         >
           <Bell size={17} strokeWidth={1.75} aria-hidden="true" />
@@ -239,7 +228,7 @@ export function KBNotificationBell({
         <UIDrawer
           title={
             <UISpace size={8}>
-              <span>Notifications</span>
+              <span>{t('shell.notifications', undefined, 'Notifications')}</span>
               {unreadCount > 0 && <UIBadge count={unreadCount} variant="error" />}
             </UISpace>
           }

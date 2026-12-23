@@ -1,3 +1,13 @@
+export interface KBErrorEnvelopeFields {
+  area?: string;
+  stage?: string;
+  severity?: string;
+  retryable?: boolean;
+  details?: Readonly<Record<string, unknown>>;
+  actions?: ReadonlyArray<{ id: string; label: string; command?: string }>;
+  diagnostics?: ReadonlyArray<unknown>;
+}
+
 export class KBError extends Error {
   constructor(
     public code: string,
@@ -6,6 +16,7 @@ export class KBError extends Error {
     public override cause?: unknown,
     public hint?: string,
     public correlationId?: string,
+    public envelope?: KBErrorEnvelopeFields,
   ) {
     super(message);
     this.name = 'KBError';

@@ -4,6 +4,7 @@
  */
 
 import { useMemo } from 'react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UITable, UITypographyText } from '@kb-labs/studio-ui-kit';
 import type { UITableColumn } from '@kb-labs/studio-ui-kit';
@@ -11,9 +12,9 @@ import type { WorkflowRun } from '@kb-labs/workflow-contracts';
 import { WorkflowStatusBadge } from '../shared/WorkflowStatusBadge';
 import styles from '../../pages/workflow-collections.module.css';
 
-function formatDate(dateStr?: string) {
+function formatDate(dateStr: string | undefined, locale: string) {
   if (!dateStr) { return '-'; }
-  return new Date(dateStr).toLocaleString();
+  return new Date(dateStr).toLocaleString(locale);
 }
 
 function formatDuration(run: WorkflowRun) {
@@ -36,10 +37,11 @@ interface TableViewProps {
 }
 
 export function TableView({ runs, loading, onRunClick }: TableViewProps) {
+  const { locale, t } = useLocale();
   const columns = useMemo<UITableColumn<WorkflowRun>[]>(
     () => [
       {
-        title: 'Run ID',
+        title: t('workflow.runs.columns.runId', undefined, 'Run ID'),
         dataIndex: 'id',
         key: 'id',
         width: 180,
@@ -50,7 +52,7 @@ export function TableView({ runs, loading, onRunClick }: TableViewProps) {
         ),
       },
       {
-        title: 'Workflow',
+        title: t('workflow.runs.columns.workflow', undefined, 'Workflow'),
         dataIndex: 'name',
         key: 'name',
         width: 220,
@@ -61,44 +63,44 @@ export function TableView({ runs, loading, onRunClick }: TableViewProps) {
         ),
       },
       {
-        title: 'Status',
+        title: t('workflow.runs.columns.status', undefined, 'Status'),
         dataIndex: 'status',
         key: 'status',
         width: 140,
         render: (status: WorkflowRun['status']) => <WorkflowStatusBadge status={status} />,
       },
       {
-        title: 'Triggered By',
+        title: t('workflow.runs.columns.triggeredBy', undefined, 'Triggered By'),
         key: 'actor',
         width: 140,
         render: (_value: unknown, record: WorkflowRun) => (
           <UITypographyText className="typo-caption text-secondary">
-            {record.trigger.actor ?? 'unknown'}
+            {record.trigger.actor ?? t('workflow.runs.unknownActor', undefined, 'unknown')}
           </UITypographyText>
         ),
       },
       {
-        title: 'Started At',
+        title: t('workflow.runs.columns.startedAt', undefined, 'Started At'),
         dataIndex: 'startedAt',
         key: 'startedAt',
         width: 180,
         render: (val: string) => (
-          <UITypographyText className="typo-caption">{formatDate(val)}</UITypographyText>
+          <UITypographyText className="typo-caption">{formatDate(val, locale)}</UITypographyText>
         ),
       },
       {
-        title: 'Finished At',
+        title: t('workflow.runs.columns.finishedAt', undefined, 'Finished At'),
         dataIndex: 'finishedAt',
         key: 'finishedAt',
         width: 200,
         render: (value?: string) => (
           <UITypographyText className="typo-caption">
-            {value ? <time dateTime={value}>{formatDate(value)}</time> : '-'}
+            {value ? <time dateTime={value}>{formatDate(value, locale)}</time> : '-'}
           </UITypographyText>
         ),
       },
       {
-        title: 'Duration',
+        title: t('workflow.runs.columns.duration', undefined, 'Duration'),
         key: 'duration',
         width: 100,
         render: (_value: unknown, record: WorkflowRun) => (
@@ -106,7 +108,7 @@ export function TableView({ runs, loading, onRunClick }: TableViewProps) {
         ),
       },
     ],
-    [],
+    [locale, t],
   );
 
   return (
@@ -138,13 +140,13 @@ export function TableView({ runs, loading, onRunClick }: TableViewProps) {
           </div>
           <div className={styles.mobileCardCode}>{record.id.slice(0, 16)}…</div>
           <div className={styles.mobileCardMeta}>
-            <span>{record.trigger.actor ?? 'unknown'}</span>
+            <span>{record.trigger.actor ?? t('workflow.runs.unknownActor', undefined, 'unknown')}</span>
             <span>·</span>
             <span>{formatDuration(record)}</span>
             {record.startedAt && (
               <>
                 <span>·</span>
-                <span>{formatDate(record.startedAt)}</span>
+                <span>{formatDate(record.startedAt, locale)}</span>
               </>
             )}
           </div>

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, PanelRightOpen } from 'lucide-react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UIButton, UITypographyParagraph } from '@kb-labs/studio-ui-kit';
 import type { LogRecord } from '@kb-labs/studio-data-client';
 import styles from './LogRow.module.css';
@@ -42,6 +43,7 @@ export interface LogRowProps {
  * Mutes debug/trace lines so info, warn, and error entries stand out naturally.
  */
 export function LogRow({ log, onInspect }: LogRowProps) {
+  const { t } = useLocale();
   const [expanded, setExpanded] = useState(false);
   const levelKey = String(log.level ?? 'info').toLowerCase();
   const levelColor = LEVEL_COLORS[levelKey] ?? 'var(--text-tertiary)';
@@ -104,7 +106,7 @@ export function LogRow({ log, onInspect }: LogRowProps) {
           {log.plugin && <span className={styles.pluginBadge}>[{log.plugin}]</span>}
           {reasonCode && <span className={styles.reasonBadge}>{reasonCode}</span>}
           <span className={messageClass}>
-            {String(log.msg || '(no message)')}
+            {String(log.msg || t('observability.logRow.noMessage', undefined, '(no message)'))}
             {log.err ? ` (${String(log.err.name || 'Error')})` : ''}
           </span>
         </UIButton>
@@ -113,8 +115,8 @@ export function LogRow({ log, onInspect }: LogRowProps) {
           <UIButton
             variant="text"
             size="small"
-            aria-label="Inspect"
-            title="Inspect log details"
+            aria-label={t('observability.logRow.inspect', undefined, 'Inspect')}
+            title={t('observability.logRow.inspectTitle', undefined, 'Inspect log details')}
             className={styles.inspectBtn}
             icon={<PanelRightOpen size={14} />}
             onClick={(e) => {
@@ -130,7 +132,7 @@ export function LogRow({ log, onInspect }: LogRowProps) {
           {onInspect && (
             <div className={styles.expandedActions}>
               <UIButton size="small" onClick={() => onInspect(log)}>
-                Open in Inspector
+                {t('observability.logRow.openInInspector', undefined, 'Open in Inspector')}
               </UIButton>
             </div>
           )}

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useState, useRef, useCallback, useEffect } from 'react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UIBadge } from '@kb-labs/studio-ui-kit';
 import { useDevToolsStore } from '@/hooks/use-devtools-store';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
@@ -16,6 +17,7 @@ export function DevToolsPanel() {
 }
 
 function DevToolsPanelInner() {
+  const { t } = useLocale();
   const { channels } = useDevToolsStore();
   const [open, setOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
@@ -95,14 +97,16 @@ function DevToolsPanelInner() {
             <button
               className={styles.iconBtn}
               onClick={() => setMaximized((v) => !v)}
-              title={maximized ? 'Restore' : 'Maximize'}
+              title={maximized
+                ? t('shell.devtools.restore', undefined, 'Restore')
+                : t('shell.devtools.maximize', undefined, 'Maximize')}
             >
               {maximized ? '⊡' : '⊞'}
             </button>
             <button
               className={styles.iconBtn}
               onClick={() => setOpen(false)}
-              title="Close (Ctrl+Shift+D)"
+              title={t('shell.devtools.closeShortcut', undefined, 'Close (Ctrl+Shift+D)')}
             >
               ✕
             </button>

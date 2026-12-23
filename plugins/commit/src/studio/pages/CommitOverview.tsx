@@ -4,11 +4,12 @@
  */
 
 import { useState, useEffect } from 'react';
-import { useData, UIPage, UIPageHeader, UITabs, UISelect, type SelectData } from '@kb-labs/sdk/studio';
+import { useData, usePluginI18n, UIPage, UIPageHeader, UITabs, UISelect, type SelectData } from '@kb-labs/sdk/studio';
 import { CommitPlanTab } from '../components/CommitPlanTab';
 import { CommitFilesTab } from '../components/CommitFilesTab';
 
 export default function CommitOverview() {
+  const { t } = usePluginI18n('@kb-labs/commit');
   const [scope, setScope] = useState<string>('');
 
   const { data: scopesData, isLoading: scopesLoading } = useData<SelectData>(
@@ -33,12 +34,12 @@ export default function CommitOverview() {
       items={[
         {
           key: 'plan',
-          label: 'Commit Plan',
+          label: t('overview.tab.plan', undefined, 'Commit Plan'),
           children: <CommitPlanTab scope={scope} />,
         },
         {
           key: 'files',
-          label: 'Files',
+          label: t('overview.tab.files', undefined, 'Files'),
           children: <CommitFilesTab scope={scope} />,
         },
       ]}
@@ -50,13 +51,13 @@ export default function CommitOverview() {
   return (
     <UIPage>
       <UIPageHeader
-        title="Commit"
-        description="AI-powered commit generation"
+        title={t('overview.title', undefined, 'Commit')}
+        description={t('overview.description', undefined, 'AI-powered commit generation')}
         actions={
           showScopeSelect ? (
             <UISelect
               style={{ width: 'min(260px, 100%)' }}
-              placeholder="Select repository..."
+              placeholder={t('overview.selectRepoPlaceholder', undefined, 'Select repository...')}
               value={scope || undefined}
               onChange={(v) => setScope(v as string)}
               loading={scopesLoading}

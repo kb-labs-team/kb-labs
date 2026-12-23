@@ -5,6 +5,14 @@ services:
     image: redis:7-alpine
     volumes:
       - redis_data:/data
+    mem_limit: ${KB_REDIS_MEM_LIMIT:-256m}
+    cpus: ${KB_REDIS_CPUS:-0.5}
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped
     logging: &kb-json-logging
       driver: json-file
@@ -22,6 +30,14 @@ services:
       - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
     volumes:
       - minio_data:/data
+    mem_limit: ${KB_MINIO_MEM_LIMIT:-512m}
+    cpus: ${KB_MINIO_CPUS:-0.5}
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     restart: unless-stopped
     logging: *kb-json-logging
     networks:
@@ -33,8 +49,19 @@ services:
       - "${KB_STATE_DAEMON_HOST_PORT:-7777}:7777"
     environment:
       - KB_STATE_DAEMON_PORT=7777
-    # No adapters, no persistence (InMemoryStateBroker) — see services/state/daemon/Dockerfile.
-    # A restart wipes any in-flight locks; that is current, expected behaviour.
+      # Matches /app/.kb/data/state pre-created with kb:nodejs ownership in
+      # services/state/daemon/Dockerfile; entrypoint holds an exclusive flock there.
+      - KB_STATE_DAEMON_DATA_ROOT=${KB_STATE_DAEMON_DATA_ROOT:-/app/.kb/data/state}
+    volumes:
+      - state_data:/app/.kb/data/state
+    mem_limit: ${KB_STATE_DAEMON_MEM_LIMIT:-256m}
+    cpus: ${KB_STATE_DAEMON_CPUS:-0.5}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7777/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
     logging: *kb-json-logging
     networks:
@@ -50,16 +77,36 @@ services:
       - KB_REGISTRY_URL
       - KB_REGISTRY_PORT=5071
       - KB_SITE_URL=${KB_SITE_URL:-https://kblabs.ru}
+      # Fail-closed: empty means no Gateway namespace is authorized to publish or sign
+      # official namespaces unless explicitly granted by the deployment operator.
+      - KB_REGISTRY_OFFICIAL_PUBLISHER_NAMESPACES=${KB_REGISTRY_OFFICIAL_PUBLISHER_NAMESPACES:-}
       - GATEWAY_JWT_SECRET=${GATEWAY_JWT_SECRET:?set GATEWAY_JWT_SECRET in the deployment secret configuration}
       - GATEWAY_INTERNAL_SECRET=${GATEWAY_INTERNAL_SECRET:?set GATEWAY_INTERNAL_SECRET in the deployment secret configuration}
       - GATEWAY_BOOTSTRAP_ADMIN_PASSWORD=${GATEWAY_BOOTSTRAP_ADMIN_PASSWORD:?set GATEWAY_BOOTSTRAP_ADMIN_PASSWORD in the deployment secret configuration}
       - MINIO_ROOT_USER=${MINIO_ROOT_USER}
       - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+    volumes:
+      # Matches /app/.kb/data pre-created with kb:nodejs ownership in
+      # services/marketplace-registry/app/Dockerfile.
+      - registry_data:/app/.kb/data
+    mem_limit: ${KB_MARKETPLACE_REGISTRY_MEM_LIMIT:-384m}
+    cpus: ${KB_MARKETPLACE_REGISTRY_CPUS:-0.5}
+    healthcheck:
+      # /health requires Gateway service identity (x-internal-secret); read from container
+      # env at probe time without hardcoding any credential in the compose template.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5071/health',{headers:{'x-internal-secret':process.env.GATEWAY_INTERNAL_SECRET||''}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
-      - kb-redis
-      - kb-minio
+      kb-redis:
+        condition: service_healthy
+      kb-minio:
+        condition: service_healthy
       # services/marketplace-registry/README.md:46 — real runtime dependency, not dev-only.
-      - kb-state-daemon
+      kb-state-daemon:
+        condition: service_healthy
     restart: unless-stopped
     logging: *kb-json-logging
     networks:
@@ -75,6 +122,16 @@ services:
       # Consumer-side daemon (distinct from kb-marketplace-registry, the
       # publisher/storage service). Points at your own registry, not any
       # KB Labs default — see services/marketplace/app/Dockerfile.
+      # Artifact cache resolves to $KB_HOME/store/artifacts; mount a uid-1001-owned
+      # volume only if you override KB_HOME in a derived image or host setup.
+    mem_limit: ${KB_MARKETPLACE_MEM_LIMIT:-384m}
+    cpus: ${KB_MARKETPLACE_CPUS:-0.5}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5070/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
     logging: *kb-json-logging
     networks:
@@ -86,13 +143,25 @@ services:
       - "${KB_GATEWAY_HOST_PORT:-4000}:4000"
     environment:
       - NODE_ENV=production
+      # Explicit secured-mode default matching the baked cloud kb.config.json
+      # (tools/release/generate-platform-image-default.mjs sets gateway.access.mode: "secured").
+      - KB_GATEWAY_AUTH_MODE=${KB_GATEWAY_AUTH_MODE:-secured}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - GATEWAY_JWT_SECRET=${GATEWAY_JWT_SECRET}
       - GATEWAY_INTERNAL_SECRET=${GATEWAY_INTERNAL_SECRET:?set GATEWAY_INTERNAL_SECRET in the deployment secret configuration}
     volumes:
       - gateway_data:/app/.kb/data
+    mem_limit: ${KB_GATEWAY_MEM_LIMIT:-512m}
+    cpus: ${KB_GATEWAY_CPUS:-1.0}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
-      - kb-redis
+      kb-redis:
+        condition: service_healthy
     restart: unless-stopped
     logging: *kb-json-logging
     networks:
@@ -105,8 +174,17 @@ services:
     environment:
       - NODE_ENV=production
       - GATEWAY_INTERNAL_SECRET=${GATEWAY_INTERNAL_SECRET:?set GATEWAY_INTERNAL_SECRET in the deployment secret configuration}
+    mem_limit: ${KB_REST_API_MEM_LIMIT:-512m}
+    cpus: ${KB_REST_API_CPUS:-0.75}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5050/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
-      - kb-redis
+      kb-redis:
+        condition: service_healthy
     restart: unless-stopped
     logging: *kb-json-logging
     networks:
@@ -120,8 +198,17 @@ services:
       - NODE_ENV=production
     volumes:
       - gateway_data:/app/.kb/data
+    mem_limit: ${KB_WORKFLOW_MEM_LIMIT:-512m}
+    cpus: ${KB_WORKFLOW_CPUS:-0.75}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7778/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
-      - kb-redis
+      kb-redis:
+        condition: service_healthy
     restart: unless-stopped
     logging: *kb-json-logging
     networks:
@@ -139,6 +226,14 @@ services:
     environment:
       - NODE_ENV=production
       - GATEWAY_JWT_SECRET=${GATEWAY_JWT_SECRET}
+    mem_limit: ${KB_MCP_MEM_LIMIT:-256m}
+    cpus: ${KB_MCP_CPUS:-0.5}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7779/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
     logging: *kb-json-logging
     networks:
@@ -151,8 +246,17 @@ services:
     environment:
       - NODE_ENV=production
       - KB_API_BASE_URL=http://kb-gateway:4000/api/v1
+    mem_limit: ${KB_STUDIO_MEM_LIMIT:-256m}
+    cpus: ${KB_STUDIO_CPUS:-0.5}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     depends_on:
-      - kb-gateway
+      kb-gateway:
+        condition: service_healthy
     restart: unless-stopped
     logging: *kb-json-logging
     networks:
@@ -165,6 +269,10 @@ networks:
 volumes:
   redis_data:
     name: ${KB_REDIS_VOLUME_NAME:-${COMPOSE_PROJECT_NAME:-kb-labs-workspace}_redis_data}
+  state_data:
+    name: ${KB_STATE_VOLUME_NAME:-${COMPOSE_PROJECT_NAME:-kb-labs-workspace}_state_data}
+  registry_data:
+    name: ${KB_REGISTRY_VOLUME_NAME:-${COMPOSE_PROJECT_NAME:-kb-labs-workspace}_registry_data}
   gateway_data:
     name: ${KB_GATEWAY_VOLUME_NAME:-${COMPOSE_PROJECT_NAME:-kb-labs-workspace}_gateway_data}
   minio_data:

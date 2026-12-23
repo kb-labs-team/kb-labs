@@ -61,6 +61,10 @@ export const manifest = {
     tags: ['rag', 'search', 'embeddings', 'ai', 'mind'],
   },
 
+  i18n: {
+    locales: ['en', 'ru'],
+  },
+
   platform: {
     requires: ['cache', 'storage'],
     optional: ['llm', 'embeddings', 'vectorStore', 'analytics'],

@@ -3,18 +3,19 @@
  * Columns: Queued → Running → Waiting Approval → Success → Failed → Cancelled
  */
 
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UITypographyText } from '@kb-labs/studio-ui-kit';
 import type { WorkflowRun } from '@kb-labs/workflow-contracts';
 import { RunCard } from '../triage/RunCard';
 
-const COLUMNS: { status: WorkflowRun['status'] | 'waiting_approval'; label: string; color: string }[] = [
-  { status: 'queued',           label: 'Queued',           color: 'var(--text-tertiary)' },
-  { status: 'running',          label: 'Running',          color: 'var(--info)' },
-  { status: 'waiting_approval', label: 'Waiting Approval', color: 'var(--warning)' },
-  { status: 'success',          label: 'Success',          color: 'var(--success)' },
-  { status: 'failed',           label: 'Failed',           color: 'var(--error)' },
-  { status: 'dlq',              label: 'Dead Letter',      color: 'var(--error)' },
-  { status: 'cancelled',        label: 'Cancelled',        color: 'var(--text-tertiary)' },
+const COLUMNS: { status: WorkflowRun['status'] | 'waiting_approval'; labelKey: string; label: string; color: string }[] = [
+  { status: 'queued',           labelKey: 'workflow.status.queued',          label: 'Queued',           color: 'var(--text-tertiary)' },
+  { status: 'running',          labelKey: 'workflow.status.running',         label: 'Running',          color: 'var(--info)' },
+  { status: 'waiting_approval', labelKey: 'workflow.status.waitingApproval', label: 'Waiting Approval', color: 'var(--warning)' },
+  { status: 'success',          labelKey: 'workflow.status.success',         label: 'Success',          color: 'var(--success)' },
+  { status: 'failed',           labelKey: 'workflow.status.failed',          label: 'Failed',           color: 'var(--error)' },
+  { status: 'dlq',              labelKey: 'workflow.status.dlq',             label: 'Dead Letter',      color: 'var(--error)' },
+  { status: 'cancelled',        labelKey: 'workflow.status.cancelled',       label: 'Cancelled',        color: 'var(--text-tertiary)' },
 ];
 
 interface BoardViewProps {
@@ -23,6 +24,7 @@ interface BoardViewProps {
 }
 
 export function BoardView({ runs, onRunClick }: BoardViewProps) {
+  const { t } = useLocale();
   const byStatus = Object.fromEntries(
     COLUMNS.map((col) => [col.status, runs.filter((r) => r.status === col.status)]),
   );
@@ -32,7 +34,7 @@ export function BoardView({ runs, onRunClick }: BoardViewProps) {
   if (activeCols.length === 0) {
     return (
       <div style={{ textAlign: 'center', padding: '48px 0' }}>
-        <UITypographyText className="typo-description text-secondary">No runs found</UITypographyText>
+        <UITypographyText className="typo-description text-secondary">{t('workflow.runs.noRunsFound', undefined, 'No runs found')}</UITypographyText>
       </div>
     );
   }
@@ -60,7 +62,7 @@ export function BoardView({ runs, onRunClick }: BoardViewProps) {
           }}>
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: col.color, display: 'inline-block' }} />
             <UITypographyText className="typo-label" style={{ color: 'var(--text-secondary)' }}>
-              {col.label}
+              {t(col.labelKey, undefined, col.label)}
             </UITypographyText>
             <UITypographyText className="typo-caption text-tertiary">
               {byStatus[col.status]!.length}

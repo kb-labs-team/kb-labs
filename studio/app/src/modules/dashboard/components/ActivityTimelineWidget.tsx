@@ -8,7 +8,7 @@ import {
   UISkeletonChart,
   useChartColors,
 } from '@kb-labs/studio-ui-kit';
-import { useTheme } from '@kb-labs/studio-hooks';
+import { useFormatters, useLocale, useTheme } from '@kb-labs/studio-hooks';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { useMetricsHistory } from '@kb-labs/studio-data-client';
 import { mergeMetricHistory } from './activity-timeline-data';
@@ -16,17 +16,19 @@ import styles from './ActivityTimelineWidget.module.css';
 
 type TimeRange = '1m' | '5m' | '10m' | '30m';
 
-const TIME_RANGE_CONFIG: Record<TimeRange, { label: string }> = {
-  '1m': { label: '1 min' },
-  '5m': { label: '5 min' },
-  '10m': { label: '10 min' },
-  '30m': { label: '30 min' },
+const TIME_RANGE_CONFIG: Record<TimeRange, { fallback: string }> = {
+  '1m': { fallback: '1 min' },
+  '5m': { fallback: '5 min' },
+  '10m': { fallback: '10 min' },
+  '30m': { fallback: '30 min' },
 };
 
 export function ActivityTimelineWidget() {
+  const { t } = useLocale();
+  const { formatNumber } = useFormatters();
   const sources = useDataSources();
   const palette = useChartColors();
-  const { mode } = useTheme();
+  useTheme();
   const [timeRange, setTimeRange] = useState<TimeRange>('10m');
 
   const requestsColor = palette.getColor(0);
@@ -35,6 +37,11 @@ export function ActivityTimelineWidget() {
     Requests: requestsColor,
     Errors: errorsColor,
   };
+  const seriesLabel = (type: string) => (
+    type === 'Requests'
+      ? t('dashboard.common.requests', undefined, 'Requests')
+      : t('dashboard.common.errors', undefined, 'Errors')
+  );
 
   const requestsQuery = useMetricsHistory(sources.observability, {
     metric: 'requests',
@@ -91,7 +98,7 @@ export function ActivityTimelineWidget() {
           formatter: (v: string) => {
             const num = Number(v);
             if (num >= 1000) { return `${(num / 1000).toFixed(1)}K`; }
-            return num.toLocaleString();
+            return formatNumber(num);
           },
         },
       },
@@ -101,8 +108,10 @@ export function ActivityTimelineWidget() {
       title: (d: { time: string }) => d.time,
       items: [
         (d: { type: string; value?: number }) => ({
-          name: d.type,
-          value: d.value === undefined || !Number.isFinite(d.value) ? 'Unavailable' : d.value.toLocaleString(),
+          name: seriesLabel(d.type),
+          value: d.value === undefined || !Number.isFinite(d.value)
+            ? t('dashboard.common.unavailable', undefined, 'Unavailable')
+            : formatNumber(d.value),
           color: colorMap[d.type],
         }),
       ],
@@ -116,16 +125,17 @@ export function ActivityTimelineWidget() {
 
   const isLoading = requestsQuery.isLoading || errorsQuery.isLoading;
   const hasError = requestsQuery.isError || errorsQuery.isError;
+  const unavailableLower = t('dashboard.common.unavailableLower', undefined, 'unavailable');
 
   return (
     <UICard
       className={styles.card}
       title={(
         <div className={styles.header}>
-          <span className={styles.title}>Project REST Request History</span>
+          <span className={styles.title}>{t('dashboard.timeline.title', undefined, 'Project REST Request History')}</span>
           <UISegmented
             options={Object.entries(TIME_RANGE_CONFIG).map(([key, cfg]) => ({
-              label: cfg.label,
+              label: t(`dashboard.timeline.ranges.${key}`, undefined, cfg.fallback),
               value: key,
             }))}
             value={timeRange}
@@ -136,14 +146,14 @@ export function ActivityTimelineWidget() {
       )}
     >
       {isLoading ? (
-        <UISkeletonChart height={250} series={2} label="Loading request metrics" />
+        <UISkeletonChart height={250} series={2} label={t('dashboard.timeline.loading', undefined, 'Loading request metrics')} />
       ) : hasError ? (
         <div className={styles.placeholder}>
           <UIErrorState
-            title="Failed to load metrics"
-            description="Project request history could not be fetched."
+            title={t('dashboard.timeline.errorTitle', undefined, 'Failed to load metrics')}
+            description={t('dashboard.timeline.errorDescription', undefined, 'Project request history could not be fetched.')}
             showRetry
-            retryText="Retry"
+            retryText={t('dashboard.common.retry', undefined, 'Retry')}
             onRetry={() => {
               void requestsQuery.refetch();
               void errorsQuery.refetch();
@@ -155,11 +165,15 @@ export function ActivityTimelineWidget() {
           <div className={styles.legend}>
             <span className={styles.legendItem}>
               <span className={styles.swatch} style={{ backgroundColor: requestsColor }} aria-hidden="true" />
-              Requests (cumulative {currentRequests?.toLocaleString() ?? 'unavailable'})
+              {t('dashboard.timeline.requestsCumulative', {
+                value: currentRequests === undefined ? unavailableLower : formatNumber(currentRequests),
+              }, `Requests (cumulative ${currentRequests?.toLocaleString() ?? 'unavailable'})`)}
             </span>
             <span className={styles.legendItem}>
               <span className={styles.swatch} style={{ backgroundColor: errorsColor }} aria-hidden="true" />
-              Errors (cumulative {currentErrors?.toLocaleString() ?? 'unavailable'})
+              {t('dashboard.timeline.errorsCumulative', {
+                value: currentErrors === undefined ? unavailableLower : formatNumber(currentErrors),
+              }, `Errors (cumulative ${currentErrors?.toLocaleString() ?? 'unavailable'})`)}
             </span>
           </div>
           <UIAreaChart {...config} colors={[requestsColor, errorsColor]} data={multiSeriesData} />
@@ -168,7 +182,7 @@ export function ActivityTimelineWidget() {
         <div className={styles.placeholder}>
           <UIEmptyState
             image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
-            description="No data available"
+            description={t('dashboard.timeline.empty', undefined, 'No data available')}
           />
         </div>
       )}

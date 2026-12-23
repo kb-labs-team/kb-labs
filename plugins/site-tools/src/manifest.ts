@@ -21,6 +21,9 @@ export const manifest = {
     description: 'Developer tools for the KB Labs marketing site',
     tags: ['site', 'scaffold', 'seo', 'dx'],
   },
+  i18n: {
+    locales: ['en', 'ru'],
+  },
   cli: {
     groupMeta: [
       { path: 'site', describe: 'Marketing site developer tools' },

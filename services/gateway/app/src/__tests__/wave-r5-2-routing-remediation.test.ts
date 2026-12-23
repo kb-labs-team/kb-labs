@@ -240,6 +240,29 @@ describe('Wave R5-2 routing & host dispatch remediation (R2-H6, R2-H7)', () => {
         url: '/api/v1/projects/proj-a/rest/plugins/@acme/r52-plugin/status',
       });
       expect(resOk.statusCode).toBe(200);
+
+      // 7. Studio plugin i18n locale file: GET allowed at Tier-1 when manifest.studio is declared; POST stays 403
+      manifests = [
+        {
+          pluginId: '@acme/r52-plugin',
+          manifest: {
+            ...pluginManifest,
+            studio: { version: 2, remoteName: 'r52Plugin', pages: [], menus: [] },
+          },
+        },
+      ];
+      const localeGetRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/projects/proj-a/rest/plugins/@acme/r52-plugin/locales/en.json',
+      });
+      expect(localeGetRes.statusCode).toBe(200);
+
+      const localePostRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/proj-a/rest/plugins/@acme/r52-plugin/locales/en.json',
+      });
+      expect(localePostRes.statusCode).toBe(403);
+      expect(localePostRes.json().error.code).toBe('KB_AUTH_FORBIDDEN');
     } finally {
       upstreamWss.close();
       upstream.closeAllConnections();

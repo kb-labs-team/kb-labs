@@ -126,6 +126,9 @@ export const manifest = {
     description: 'AI-powered conventional commit generation',
     tags: ['commit', 'git', 'ai', 'conventional-commits'],
   },
+  i18n: {
+    locales: ['en', 'ru'],
+  },
 
   // Platform requirements (LLM is optional but preferred)
   platform: {

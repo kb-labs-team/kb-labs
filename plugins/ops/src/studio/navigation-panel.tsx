@@ -4,6 +4,7 @@ import {
   UIIcon,
   useData,
   useMutateData,
+  usePluginI18n,
   type StudioPanelProps,
 } from '@kb-labs/sdk/studio';
 import {
@@ -36,14 +37,18 @@ function hostTone(host: OverviewPayload['hosts'][number]): StatusTone {
   return 'ok';
 }
 
-function overallLabel(overall: OverviewPayload['overall'] | undefined): { label: string; tone: StatusTone } {
-  if (overall === 'critical') { return { label: 'Critical', tone: 'error' }; }
-  if (overall === 'degraded') { return { label: 'Degraded', tone: 'warn' }; }
-  if (overall === 'ok') { return { label: 'Healthy', tone: 'ok' }; }
-  return { label: 'Unknown', tone: 'neutral' };
+function overallLabel(
+  overall: OverviewPayload['overall'] | undefined,
+  t: (key: string, params?: Record<string, string | number>, fallback?: string) => string,
+): { label: string; tone: StatusTone } {
+  if (overall === 'critical') { return { label: t('status.critical', undefined, 'Critical'), tone: 'error' }; }
+  if (overall === 'degraded') { return { label: t('status.degraded', undefined, 'Degraded'), tone: 'warn' }; }
+  if (overall === 'ok') { return { label: t('status.healthy', undefined, 'Healthy'), tone: 'ok' }; }
+  return { label: t('status.unknown', undefined, 'Unknown'), tone: 'neutral' };
 }
 
 export default function NavigationPanel({ pathname, destinations, navigate }: StudioPanelProps) {
+  const { t } = usePluginI18n('@kb-labs/ops');
   const { data, refetch } = useData<OverviewPayload>('/v1/plugins/ops/overview', {
     retry: false,
     pollingMs: 30_000,
@@ -56,7 +61,7 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
   const healthyEndpoints = (data?.endpoints ?? []).filter((ep) => ep.ok).length;
   const totalEndpoints = (data?.endpoints ?? []).length;
   const primaryBucket = data?.buckets[0];
-  const overall = overallLabel(data?.overall);
+  const overall = overallLabel(data?.overall, t);
 
   const onCollect = async () => {
     try {
@@ -75,7 +80,7 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
           <StatusDot
             tone={criticalIncidents > 0 ? 'error' : 'warn'}
-            label={`${openIncidents.length} open incidents`}
+            label={t('panel.openIncidents', { count: openIncidents.length }, `${openIncidents.length} open incidents`)}
           />
           <span
             style={{
@@ -139,7 +144,7 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
 
   return (
     <nav
-      aria-label="Ops navigation"
+      aria-label={t('panel.navAriaLabel', undefined, 'Ops navigation')}
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -216,8 +221,8 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
           <div style={{ height: 1, background: 'var(--border-primary)', margin: '10px 4px' }} />
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', scrollbarWidth: 'thin' }}>
             {data.hosts.length > 0 && (
-              <section aria-label="Hosts">
-                <div style={SECTION_LABEL_STYLE}>Hosts</div>
+              <section aria-label={t('panel.hosts', undefined, 'Hosts')}>
+                <div style={SECTION_LABEL_STYLE}>{t('panel.hosts', undefined, 'Hosts')}</div>
                 {data.hosts.map((host) => {
                   const key = `host:${host.hostId}`;
                   const isHovered = hoveredId === key;
@@ -250,7 +255,13 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
                     >
                       <StatusDot
                         tone={tone}
-                        label={isErr ? `${hostLabel} unreachable` : host.rebootRequired ? `${hostLabel} reboot required` : `${hostLabel} healthy`}
+                        label={
+                          isErr
+                            ? t('panel.hostUnreachable', { host: hostLabel }, '{host} unreachable')
+                            : host.rebootRequired
+                              ? t('panel.hostRebootRequired', { host: hostLabel }, '{host} reboot required')
+                              : t('panel.hostHealthy', { host: hostLabel }, '{host} healthy')
+                        }
                       />
                       <span
                         title={host.hostname ? `${hostLabel} (${host.hostname})` : hostLabel}
@@ -272,7 +283,7 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
                           color: isErr ? 'var(--error)' : 'var(--text-tertiary)',
                         }}
                       >
-                        {isErr ? 'err' : `${Math.round(host.memory.usedPct)}%`}
+                        {isErr ? t('panel.errShort', undefined, 'err') : `${Math.round(host.memory.usedPct)}%`}
                       </span>
                     </button>
                   );
@@ -281,8 +292,8 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
             )}
 
             {data.buckets.length > 0 && (
-              <section aria-label="Storage" style={{ marginTop: 12 }}>
-                <div style={SECTION_LABEL_STYLE}>Storage</div>
+              <section aria-label={t('panel.storage', undefined, 'Storage')} style={{ marginTop: 12 }}>
+                <div style={SECTION_LABEL_STYLE}>{t('panel.storage', undefined, 'Storage')}</div>
                 {data.buckets.map((bucket) => {
                   const key = `bucket:${bucket.bucketId}`;
                   const isHovered = hoveredId === key;
@@ -347,8 +358,8 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
             )}
 
             {openIncidents.length > 0 && (
-              <section aria-label="Attention" style={{ marginTop: 12 }}>
-                <div style={SECTION_LABEL_STYLE}>Attention</div>
+              <section aria-label={t('panel.attention', undefined, 'Attention')} style={{ marginTop: 12 }}>
+                <div style={SECTION_LABEL_STYLE}>{t('panel.attention', undefined, 'Attention')}</div>
                 <button
                   type="button"
                   onClick={() => navigate('ops.overview')}
@@ -374,10 +385,14 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
                 >
                   <StatusDot
                     tone={criticalIncidents > 0 ? 'error' : 'warn'}
-                    label="Active incidents"
+                    label={t('panel.activeIncidentsAria', undefined, 'Active incidents')}
                   />
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {openIncidents.length} active incident{openIncidents.length === 1 ? '' : 's'}
+                    {t(
+                      'common.activeIncidents',
+                      { count: openIncidents.length },
+                      '{count, plural, =0 {No active incidents} one {# active incident} other {# active incidents}}',
+                    )}
                   </span>
                 </button>
               </section>
@@ -412,14 +427,14 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
           <StatusDot tone={overall.tone} label={overall.label} />
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {overall.label}
-            {data?.checkedAt ? ` · ${formatRelativeTime(data.checkedAt)}` : ''}
+            {data?.checkedAt ? ` · ${formatRelativeTime(data.checkedAt, t)}` : ''}
           </span>
         </div>
         <UIButton
           variant="text"
           size="small"
-          aria-label="Collect now"
-          title="Collect now"
+          aria-label={t('common.collectNow', undefined, 'Collect now')}
+          title={t('common.collectNow', undefined, 'Collect now')}
           disabled={collectMutation.isLoading}
           icon={<UIIcon name="SyncOutlined" spin={collectMutation.isLoading} style={{ fontSize: 13 }} />}
           onClick={() => void onCollect()}

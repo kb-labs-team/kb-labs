@@ -1,4 +1,5 @@
 import { UISpace, UITag, UIIcon } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 import type { PluginManifestEntry } from '@kb-labs/studio-data-client';
 import './plugin-status-strip.css';
 
@@ -29,6 +30,7 @@ export function toSafeExternalHttpUrl(raw: string | undefined): string | null {
 }
 
 export function PluginStatusStrip({ plugin }: PluginStatusStripProps) {
+  const { t } = useLocale();
   const { manifest } = plugin;
   const display = manifest.display;
   const safeHomepage = toSafeExternalHttpUrl(display?.homepage);
@@ -43,11 +45,11 @@ export function PluginStatusStrip({ plugin }: PluginStatusStripProps) {
   const platformReqs = manifest.platform;
 
   const metrics: { value: string; label: string }[] = [
-    { value: `v${manifest.version}`, label: typeof plugin.source === 'string' ? plugin.source : plugin.source?.kind || 'unknown' },
-    ...(cliCommands.length > 0 ? [{ value: String(cliCommands.length), label: cliCommands.length === 1 ? 'CLI command' : 'CLI commands' }] : []),
-    ...(restRoutes.length > 0 ? [{ value: String(restRoutes.length), label: restRoutes.length === 1 ? 'REST route' : 'REST routes' }] : []),
-    ...(workflowHandlers.length > 0 ? [{ value: String(workflowHandlers.length), label: workflowHandlers.length === 1 ? 'workflow' : 'workflows' }] : []),
-    ...(jobs.length > 0 ? [{ value: String(jobs.length), label: jobs.length === 1 ? 'scheduled job' : 'scheduled jobs' }] : []),
+    { value: `v${manifest.version}`, label: typeof plugin.source === 'string' ? plugin.source : plugin.source?.kind || t('plugins.source.unknown', undefined, 'unknown') },
+    ...(cliCommands.length > 0 ? [{ value: String(cliCommands.length), label: t('plugins.statusStrip.cliCommand', { count: cliCommands.length }, '{count, plural, one {CLI command} other {CLI commands}}') }] : []),
+    ...(restRoutes.length > 0 ? [{ value: String(restRoutes.length), label: t('plugins.statusStrip.restRoute', { count: restRoutes.length }, '{count, plural, one {REST route} other {REST routes}}') }] : []),
+    ...(workflowHandlers.length > 0 ? [{ value: String(workflowHandlers.length), label: t('plugins.statusStrip.workflow', { count: workflowHandlers.length }, '{count, plural, one {workflow} other {workflows}}') }] : []),
+    ...(jobs.length > 0 ? [{ value: String(jobs.length), label: t('plugins.statusStrip.job', { count: jobs.length }, '{count, plural, one {scheduled job} other {scheduled jobs}}') }] : []),
   ];
 
   return (
@@ -56,7 +58,7 @@ export function PluginStatusStrip({ plugin }: PluginStatusStripProps) {
         <div className="plugin-status-strip__status">
           <span className={`plugin-status-strip__dot${isValid ? '' : ' plugin-status-strip__dot--error'}`} />
           <span className="plugin-status-strip__status-label">
-            {isValid ? 'Valid manifest' : 'Validation failed'}
+            {isValid ? t('plugins.statusStrip.validManifest', undefined, 'Valid manifest') : t('plugins.statusStrip.validationFailed', undefined, 'Validation failed')}
           </span>
         </div>
 
@@ -72,14 +74,14 @@ export function PluginStatusStrip({ plugin }: PluginStatusStripProps) {
         {permissions && (
           <div className="plugin-status-strip__metric plugin-status-strip__metric--warning">
             <UIIcon name="LockOutlined" />
-            <span className="plugin-status-strip__value">Requires permissions</span>
+            <span className="plugin-status-strip__value">{t('plugins.statusStrip.requiresPermissions', undefined, 'Requires permissions')}</span>
           </div>
         )}
       </div>
 
       {platformReqs?.requires && platformReqs.requires.length > 0 && (
         <UISpace wrap size="small">
-          <span className="plugin-status-strip__label">Platform requirements:</span>
+          <span className="plugin-status-strip__label">{t('plugins.statusStrip.platformRequirements', undefined, 'Platform requirements:')}</span>
           {platformReqs.requires.map((req) => (
             <UITag key={req}>{req}</UITag>
           ))}
@@ -102,12 +104,12 @@ export function PluginStatusStrip({ plugin }: PluginStatusStripProps) {
             safeHomepage ? (
               <a href={safeHomepage} target="_blank" rel="noopener noreferrer">
                 <UIIcon name="GlobalOutlined" />
-                Homepage
+                {t('plugins.common.homepage', undefined, 'Homepage')}
               </a>
             ) : (
               <span className="plugin-status-strip__unsafe-link" data-blocked-url="true">
                 <UIIcon name="GlobalOutlined" />
-                Homepage (blocked unsafe URL)
+                {t('plugins.detail.homepageBlocked', undefined, 'Homepage (blocked unsafe URL)')}
               </span>
             )
           )}
@@ -115,12 +117,12 @@ export function PluginStatusStrip({ plugin }: PluginStatusStripProps) {
             safeRepository ? (
               <a href={safeRepository} target="_blank" rel="noopener noreferrer">
                 <UIIcon name="LinkOutlined" />
-                Repository
+                {t('plugins.common.repository', undefined, 'Repository')}
               </a>
             ) : (
               <span className="plugin-status-strip__unsafe-link" data-blocked-url="true">
                 <UIIcon name="LinkOutlined" />
-                Repository (blocked unsafe URL)
+                {t('plugins.detail.repositoryBlocked', undefined, 'Repository (blocked unsafe URL)')}
               </span>
             )
           )}

@@ -5,7 +5,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { usePermissions } from '@kb-labs/studio-hooks';
-import type { PageContainerProps } from '@kb-labs/studio-federation';
+import type { PageContainerProps, PluginPanelContainerProps } from '@kb-labs/studio-federation';
 import type { StudioPluginEntryV2, StudioRegistryV2 } from '@kb-labs/plugin-contracts';
 import { AuthContext, type AuthState } from '../../auth/auth-provider.js';
 import { PluginContextPanel } from '../../components/plugin-context-panel.js';
@@ -58,12 +58,69 @@ vi.mock('@kb-labs/studio-federation', async (importOriginal) => {
       </ProjectScopeProvider>
     );
   }
+  function MockedPluginPanelContainer({
+    plugin,
+    projectId,
+    pathname,
+    search,
+    destinations,
+    navigate,
+    fallback,
+  }: PluginPanelContainerProps) {
+    const [Comp, setComp] = React.useState<React.ComponentType<{
+      projectId: string | null;
+      pathname: string;
+      search: string;
+      destinations: PluginPanelContainerProps['destinations'];
+      navigate: PluginPanelContainerProps['navigate'];
+    }> | null>(null);
+    React.useEffect(() => {
+      let active = true;
+      if (plugin.panel) {
+        void federationMocks.loadPluginModule(
+          plugin.remoteName,
+          plugin.panel.entry,
+          plugin.remoteEntryUrl,
+        ).then((mod: {
+          default: React.ComponentType<{
+            projectId: string | null;
+            pathname: string;
+            search: string;
+            destinations: PluginPanelContainerProps['destinations'];
+            navigate: PluginPanelContainerProps['navigate'];
+          }>;
+        }) => {
+          if (active) {
+            setComp(() => mod.default);
+          }
+        });
+      }
+      return () => {
+        active = false;
+      };
+    }, [plugin.remoteName, plugin.remoteEntryUrl, plugin.panel]);
+    if (!Comp) {
+      return <>{fallback}</>;
+    }
+    return (
+      <ProjectScopeProvider projectId={projectId}>
+        <Comp
+          projectId={projectId}
+          pathname={pathname}
+          search={search}
+          destinations={destinations}
+          navigate={navigate}
+        />
+      </ProjectScopeProvider>
+    );
+  }
   return {
     ...actual,
     initFederation: federationMocks.initFederation,
     loadPageComponent: federationMocks.loadPageComponent,
     loadPluginModule: federationMocks.loadPluginModule,
     PageContainer: MockedPageContainer,
+    PluginPanelContainer: MockedPluginPanelContainer,
   };
 });
 

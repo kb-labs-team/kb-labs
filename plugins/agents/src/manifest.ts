@@ -135,6 +135,10 @@ export const manifest = {
     tags: ['agent', 'autonomous', 'llm', 'orchestration'],
   },
 
+  i18n: {
+    locales: ['en', 'ru'],
+  },
+
   // Configuration lives under kb.config.json -> agents
   configSection: 'agents',
 

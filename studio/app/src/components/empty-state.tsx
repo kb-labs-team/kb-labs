@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UIEmptyState as UIEmptyStateBase, UIButton } from '@kb-labs/studio-ui-kit';
 
 export interface EmptyStateProps {
@@ -12,6 +13,7 @@ export interface EmptyStateProps {
 export type EmptyStateKind = 'empty' | 'loading' | 'failed' | 'unconfigured' | 'unavailable';
 
 export function EmptyState({ kind, icon, title, description, action }: EmptyStateProps) {
+  const { t } = useLocale();
   // Convert icon component to React element if it's a component
   const iconElement = React.isValidElement(icon)
     ? icon
@@ -20,7 +22,7 @@ export function EmptyState({ kind, icon, title, description, action }: EmptyStat
     : icon;
 
   return (
-    <section data-state={kind} aria-label={`${kind} state`}>
+    <section data-state={kind} aria-label={t('common.emptyStateAria', { kind }, '{kind} state')}>
       <UIEmptyStateBase
         icon={iconElement}
         title={title}

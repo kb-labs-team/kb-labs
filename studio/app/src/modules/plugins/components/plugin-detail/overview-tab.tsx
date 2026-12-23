@@ -8,6 +8,7 @@ import {
   UITypographyText,
   type UIKeyValueItem,
 } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 import type { PluginManifestEntry } from '@kb-labs/studio-data-client';
 import { PluginMarkdownContent } from './plugin-markdown-content';
 import { toSafeExternalHttpUrl } from './plugin-status-strip';
@@ -23,11 +24,10 @@ export interface OverviewTabProps {
   onNavigateTab?: (tab: 'capabilities' | 'permissions' | 'changelog') => void;
 }
 
-const shortDateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-
-function formatBuiltDate(timestamp: string): string {
+function formatBuiltDate(timestamp: string, locale: string): string {
   const parsed = new Date(timestamp);
-  return Number.isNaN(parsed.getTime()) ? timestamp : shortDateFormat.format(parsed);
+  if (Number.isNaN(parsed.getTime())) { return timestamp; }
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(parsed);
 }
 
 export function OverviewTab({
@@ -39,6 +39,7 @@ export function OverviewTab({
   onOpenRawManifest,
   onNavigateTab,
 }: OverviewTabProps) {
+  const { locale, t } = useLocale();
   const { manifest } = plugin;
   const display = manifest.display;
   const sourceLabel = typeof plugin.source === 'string' ? plugin.source : plugin.source?.kind;
@@ -48,10 +49,10 @@ export function OverviewTab({
   const jobCount = manifest.jobs?.handlers?.length ?? 0;
 
   const capabilityParts = [
-    ...(workflowCount > 0 ? [`${workflowCount} ${workflowCount === 1 ? 'workflow' : 'workflows'}`] : []),
-    ...(cliCount > 0 ? [`${cliCount} CLI`] : []),
-    ...(restCount > 0 ? [`${restCount} REST`] : []),
-    ...(jobCount > 0 ? [`${jobCount} ${jobCount === 1 ? 'job' : 'jobs'}`] : []),
+    ...(workflowCount > 0 ? [t('plugins.capabilities.capabilityWorkflows', { count: workflowCount }, '{count, plural, one {# workflow} other {# workflows}}')] : []),
+    ...(cliCount > 0 ? [t('plugins.capabilities.capabilityCli', { count: cliCount }, '{count} CLI')] : []),
+    ...(restCount > 0 ? [t('plugins.capabilities.capabilityRest', { count: restCount }, '{count} REST')] : []),
+    ...(jobCount > 0 ? [t('plugins.capabilities.capabilityJobs', { count: jobCount }, '{count, plural, one {# job} other {# jobs}}')] : []),
   ];
 
   const safeHomepage = toSafeExternalHttpUrl(display?.homepage);
@@ -62,36 +63,36 @@ export function OverviewTab({
   const factItems: UIKeyValueItem[] = [
     {
       key: 'status',
-      label: 'Status',
+      label: t('plugins.detail.status', undefined, 'Status'),
       value: (
         <span className={styles.statusInline}>
           <span className={`${styles.statusDot}${installed ? ` ${styles.statusDotInstalled}` : ''}`} />
-          <span>{installed ? 'Installed' : 'Available'}</span>
+          <span>{installed ? t('plugins.detail.statusInstalled', undefined, 'Installed') : t('plugins.detail.statusAvailable', undefined, 'Available')}</span>
           {sourceLabel && <span className={styles.statusSource}>· {sourceLabel}</span>}
         </span>
       ),
     },
     {
       key: 'id',
-      label: 'Plugin ID',
+      label: t('plugins.detail.pluginId', undefined, 'Plugin ID'),
       value: manifest.id,
       mono: true,
       copyText: manifest.id,
     },
     {
       key: 'version',
-      label: 'Version',
+      label: t('plugins.common.version', undefined, 'Version'),
       value: <UIText variant="body-sm" tabular>{`v${manifest.version}`}</UIText>,
     },
     {
       key: 'author',
-      label: 'Author',
+      label: t('plugins.common.author', undefined, 'Author'),
       value: display?.author,
       hidden: !display?.author,
     },
     {
       key: 'capabilities',
-      label: 'Capabilities',
+      label: t('plugins.common.capabilities', undefined, 'Capabilities'),
       hidden: capabilityParts.length === 0,
       value: (
         <div className={styles.factGroup}>
@@ -114,7 +115,7 @@ export function OverviewTab({
     },
     {
       key: 'permissions',
-      label: 'Permissions',
+      label: t('plugins.common.permissions', undefined, 'Permissions'),
       value: manifest.permissions ? (
         onNavigateTab ? (
           <button
@@ -122,18 +123,18 @@ export function OverviewTab({
             className={styles.factLink}
             onClick={() => onNavigateTab('permissions')}
           >
-            Review permissions
+            {t('plugins.detail.reviewPermissions', undefined, 'Review permissions')}
           </button>
         ) : (
-          'Required'
+          t('plugins.common.required', undefined, 'Required')
         )
       ) : (
-        <span className={styles.statusSource}>None</span>
+        <span className={styles.statusSource}>{t('plugins.common.none', undefined, 'None')}</span>
       ),
     },
     {
       key: 'platform',
-      label: 'Platform',
+      label: t('plugins.common.platform', undefined, 'Platform'),
       hidden: !(manifest.platform?.requires && manifest.platform.requires.length > 0),
       value: (
         <div className={styles.tagList}>
@@ -145,7 +146,7 @@ export function OverviewTab({
     },
     {
       key: 'tags',
-      label: 'Tags',
+      label: t('plugins.common.tags', undefined, 'Tags'),
       hidden: visibleTags.length === 0,
       value: (
         <div className={styles.tagList}>
@@ -159,7 +160,7 @@ export function OverviewTab({
     },
     {
       key: 'links',
-      label: 'Links',
+      label: t('plugins.common.links', undefined, 'Links'),
       hidden: !hasLinks,
       value: (
         <div className={styles.factGroup}>
@@ -167,12 +168,12 @@ export function OverviewTab({
             safeHomepage ? (
               <a className={styles.factLink} href={safeHomepage} target="_blank" rel="noopener noreferrer">
                 <UIIcon name="GlobalOutlined" size="sm" />
-                Homepage
+                {t('plugins.common.homepage', undefined, 'Homepage')}
               </a>
             ) : (
               <span className={styles.blockedUrl} data-blocked-url="true">
                 <UIIcon name="GlobalOutlined" size="sm" />
-                Homepage (blocked unsafe URL)
+                {t('plugins.detail.homepageBlocked', undefined, 'Homepage (blocked unsafe URL)')}
               </span>
             )
           )}
@@ -180,12 +181,12 @@ export function OverviewTab({
             safeRepository ? (
               <a className={styles.factLink} href={safeRepository} target="_blank" rel="noopener noreferrer">
                 <UIIcon name="LinkOutlined" size="sm" />
-                Repository
+                {t('plugins.common.repository', undefined, 'Repository')}
               </a>
             ) : (
               <span className={styles.blockedUrl} data-blocked-url="true">
                 <UIIcon name="LinkOutlined" size="sm" />
-                Repository (blocked unsafe URL)
+                {t('plugins.detail.repositoryBlocked', undefined, 'Repository (blocked unsafe URL)')}
               </span>
             )
           )}
@@ -200,7 +201,7 @@ export function OverviewTab({
         <UIAlert
           variant="error"
           icon={<UIIcon name="CloseCircleOutlined" />}
-          message={`Manifest validation failed (${plugin.validation.errors.length} error${plugin.validation.errors.length > 1 ? 's' : ''})`}
+          message={t('plugins.detail.validationFailed', { count: plugin.validation.errors.length }, 'Manifest validation failed ({count, plural, one {# error} other {# errors}})')}
           description={
             <ul style={{ margin: '8px 0 0', paddingLeft: 20 }}>
               {plugin.validation.errors.map((error, idx) => (
@@ -216,19 +217,19 @@ export function OverviewTab({
       )}
 
       <div className={styles.overview}>
-        <section className={styles.readme} aria-label="README">
+        <section className={styles.readme} aria-label={t('plugins.detail.readmeAria', undefined, 'README')}>
           <PluginMarkdownContent
             plain
             content={readmeContent}
             loading={readmeLoading}
             error={readmeError}
-            emptyText="This plugin has no README.md"
+            emptyText={t('plugins.detail.noReadmeFile', undefined, 'This plugin has no README.md')}
             stripHeader={{ title: display?.name, id: manifest.id }}
           />
         </section>
 
-        <aside className={styles.facts} aria-label="Plugin details">
-          <h3 className={styles.factsHeading}>Details</h3>
+        <aside className={styles.facts} aria-label={t('plugins.detail.pluginDetailsAria', undefined, 'Plugin details')}>
+          <h3 className={styles.factsHeading}>{t('plugins.common.details', undefined, 'Details')}</h3>
           <UIKeyValueList layout="horizontal" items={factItems} />
 
           {hasFooter && (
@@ -236,7 +237,7 @@ export function OverviewTab({
               {plugin.buildTimestamp && (
                 <div className={styles.factMeta}>
                   <span title={new Date(plugin.buildTimestamp).toISOString()}>
-                    Built {formatBuiltDate(plugin.buildTimestamp)}
+                    {t('plugins.detail.builtOn', { date: formatBuiltDate(plugin.buildTimestamp, locale) }, 'Built {date}')}
                   </span>
                 </div>
               )}
@@ -248,7 +249,7 @@ export function OverviewTab({
                   onClick={onOpenRawManifest}
                   style={{ paddingInline: 0, color: 'var(--text-secondary)' }}
                 >
-                  View manifest JSON
+                  {t('plugins.detail.viewManifestJson', undefined, 'View manifest JSON')}
                 </UIButton>
               )}
             </div>

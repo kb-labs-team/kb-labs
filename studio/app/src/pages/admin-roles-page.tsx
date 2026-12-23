@@ -7,6 +7,7 @@
 
 import * as React from 'react';
 import { PERMISSIONS, WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { normalizeStudioFailure } from '@kb-labs/studio-federation';
 import {
   UIAlert,
@@ -159,6 +160,7 @@ function slugifyRoleTitle(input: string): string {
 
 function RolesMatrix() {
   const auth = useAuth();
+  const { t } = useLocale();
 
   const canViewRoles =
     auth.permissions.has(WILDCARD_PERMISSION) ||
@@ -233,12 +235,12 @@ function RolesMatrix() {
           applyRoleToDraft(targetRole);
         }
       } catch (err) {
-        setError(extractErrorMessage(err, 'Failed to load roles and RBAC catalog'));
+        setError(extractErrorMessage(err, t('admin.roles.loadError', undefined, 'Failed to load roles and RBAC catalog')));
       } finally {
         setLoading(false);
       }
     },
-    [applyRoleToDraft],
+    [applyRoleToDraft, t],
   );
 
   React.useEffect(() => {
@@ -354,7 +356,7 @@ function RolesMatrix() {
     const title = draftTitle.trim();
     const slug = (slugTouched ? draftSlug : slugifyRoleTitle(title)).trim();
     if (!title || (creatingNew && !slug)) {
-      setError('Role title and slug are required');
+      setError(t('admin.roles.titleSlugRequired', undefined, 'Role title and slug are required'));
       return;
     }
 
@@ -377,7 +379,16 @@ function RolesMatrix() {
         );
         const createdId = created?.role?.roleId ?? created?.roleId ?? slug;
         await loadRolesAndCatalog(createdId);
-        setStatusMessage(`Created ${draftScope} role "${title}".`);
+        const scopeLabel = draftScope === 'organization'
+          ? t('admin.roles.scopeOrganizationLower', undefined, 'organization')
+          : t('admin.roles.scopeProjectLower', undefined, 'project');
+        setStatusMessage(
+          t(
+            'admin.roles.createdNotice',
+            { scope: scopeLabel, title },
+            'Created {scope} role "{title}".',
+          ),
+        );
       } else if (selectedRole) {
         await authClient.fetch<unknown>(
           `/auth/roles/${encodeURIComponent(selectedRole.roleId)}`,
@@ -392,10 +403,10 @@ function RolesMatrix() {
           },
         );
         await loadRolesAndCatalog(selectedRole.roleId);
-        setStatusMessage(`Saved changes to "${title}".`);
+        setStatusMessage(t('admin.roles.savedNotice', { title }, 'Saved changes to "{title}".'));
       }
     } catch (err) {
-      setError(extractErrorMessage(err, 'Failed to save role'));
+      setError(extractErrorMessage(err, t('admin.roles.saveError', undefined, 'Failed to save role')));
     } finally {
       setSaving(false);
     }
@@ -415,20 +426,31 @@ function RolesMatrix() {
       );
       setDeleteConfirmOpen(false);
       await loadRolesAndCatalog();
-      setStatusMessage(`Deleted role "${selectedRole.title}".`);
+      setStatusMessage(
+        t('admin.roles.deletedNotice', { title: selectedRole.title }, 'Deleted role "{title}".'),
+      );
     } catch (err) {
       setDeleteConfirmOpen(false);
-      setError(extractErrorMessage(err, 'Failed to delete role'));
+      setError(extractErrorMessage(err, t('admin.roles.deleteError', undefined, 'Failed to delete role')));
     } finally {
       setDeleting(false);
     }
   };
 
+  const roleScopeLabel = (scope: RoleRecord['scope']) =>
+    scope === 'organization'
+      ? t('admin.roles.scopeOrganization', undefined, 'Organization')
+      : t('admin.roles.scopeProject', undefined, 'Project');
+
   return (
     <UIPage width="wide">
       <UIPageHeader
-        title="Roles & permissions"
-        description="Configure organization and project roles, platform capabilities, and per-plugin visibility."
+        title={t('admin.roles.title', undefined, 'Roles & permissions')}
+        description={t(
+          'admin.roles.description',
+          undefined,
+          'Configure organization and project roles, platform capabilities, and per-plugin visibility.',
+        )}
         actions={
           canManageRoles && !creatingNew ? (
             <UIButton
@@ -436,7 +458,7 @@ function RolesMatrix() {
               icon={<UIIcon name="plus" />}
               onClick={startCreateRole}
             >
-              New role
+              {t('admin.roles.newRole', undefined, 'New role')}
             </UIButton>
           ) : undefined
         }
@@ -458,15 +480,19 @@ function RolesMatrix() {
       ) : (
         <div className={styles.layout}>
           {/* Left role directory */}
-          <aside className={styles.roleListPanel} aria-label="Roles directory">
+          <aside className={styles.roleListPanel} aria-label={t('admin.roles.directoryAria', undefined, 'Roles directory')}>
             <div className={styles.roleListHeader}>
-              <span>Roles ({roles.length})</span>
+              <span>{t('admin.roles.listHeader', { count: roles.length }, 'Roles ({count})')}</span>
             </div>
             {roles.length === 0 && !creatingNew ? (
               <div style={{ padding: 16 }}>
                 <UIEmptyState
-                  title="No roles found"
-                  description="Create a custom organization or project role to begin."
+                  title={t('admin.roles.emptyTitle', undefined, 'No roles found')}
+                  description={t(
+                    'admin.roles.emptyDescription',
+                    undefined,
+                    'Create a custom organization or project role to begin.',
+                  )}
                 />
               </div>
             ) : (
@@ -495,7 +521,7 @@ function RolesMatrix() {
                           <UISpace size="small">
                             {roleLocked && (
                               <UITag variant="info">
-                                <UIIcon name="lock" /> Immutable
+                                <UIIcon name="lock" /> {t('admin.roles.immutable', undefined, 'Immutable')}
                               </UITag>
                             )}
                             <UITag variant="neutral">{role.scope}</UITag>
@@ -514,19 +540,38 @@ function RolesMatrix() {
           {(creatingNew || selectedRole) && (
             <section
               className={styles.matrixPanel}
-              aria-label={creatingNew ? 'Create custom role' : `Edit role ${selectedRole?.title}`}
+              aria-label={
+                creatingNew
+                  ? t('admin.roles.createAria', undefined, 'Create custom role')
+                  : t('admin.roles.editAria', { title: selectedRole?.title ?? '' }, 'Edit role {title}')
+              }
             >
               <div className={styles.matrixHeader}>
                 <div>
                   <h2 className={styles.sectionTitle}>
-                    {creatingNew ? 'New custom role' : selectedRole?.title}
+                    {creatingNew ? t('admin.roles.newCustomRole', undefined, 'New custom role') : selectedRole?.title}
                   </h2>
                   <p className={styles.sectionSubtitle}>
                     {isImmutable
-                      ? 'Root Owner permissions are immutable and protected by platform invariant.'
+                      ? t(
+                          'admin.roles.ownerImmutableHint',
+                          undefined,
+                          'Root Owner permissions are immutable and protected by platform invariant.',
+                        )
                       : creatingNew
-                        ? 'Define scope and select permissions within your privilege ceiling.'
-                        : `${selectedRole?.scope === 'organization' ? 'Organization' : 'Project'} scope · ${selectedRole?.slug}`}
+                        ? t(
+                            'admin.roles.createHint',
+                            undefined,
+                            'Define scope and select permissions within your privilege ceiling.',
+                          )
+                        : t(
+                            'admin.roles.scopeMeta',
+                            {
+                              scope: roleScopeLabel(selectedRole?.scope ?? 'project'),
+                              slug: selectedRole?.slug ?? '',
+                            },
+                            '{scope} scope · {slug}',
+                          )}
                   </p>
                 </div>
 
@@ -538,7 +583,7 @@ function RolesMatrix() {
                         if (roles[0]) selectExistingRole(roles[0]);
                       }}
                     >
-                      Cancel
+                      {t('common.cancel', undefined, 'Cancel')}
                     </UIButton>
                   )}
                   {!creatingNew && selectedRole && !selectedRole.builtIn && !isImmutable && canManageRoles && (
@@ -547,7 +592,7 @@ function RolesMatrix() {
                       disabled={saving || deleting}
                       onClick={() => setDeleteConfirmOpen(true)}
                     >
-                      Delete role
+                      {t('admin.roles.deleteRole', undefined, 'Delete role')}
                     </UIButton>
                   )}
                   {canManageRoles && (
@@ -559,7 +604,9 @@ function RolesMatrix() {
                         void handleSave();
                       }}
                     >
-                      {creatingNew ? 'Create role' : 'Save changes'}
+                      {creatingNew
+                        ? t('admin.roles.createRole', undefined, 'Create role')
+                        : t('admin.roles.saveChanges', undefined, 'Save changes')}
                     </UIButton>
                   )}
                 </UISpace>
@@ -567,13 +614,13 @@ function RolesMatrix() {
 
               {/* Role metadata inputs */}
               <div className={styles.metaGrid}>
-                <UIField label="Role title" htmlFor="role-title">
+                <UIField label={t('admin.roles.roleTitleLabel', undefined, 'Role title')} htmlFor="role-title">
                   <UIInput
                     id="role-title"
-                    aria-label="Role title"
+                    aria-label={t('admin.roles.roleTitleLabel', undefined, 'Role title')}
                     value={draftTitle}
                     disabled={!canManageRoles || isImmutable || saving}
-                    placeholder="e.g. QA Observer"
+                    placeholder={t('admin.roles.roleTitlePlaceholder', undefined, 'e.g. QA Observer')}
                     onChange={(val) => {
                       setDraftTitle(val);
                       if (creatingNew && !slugTouched) {
@@ -585,13 +632,13 @@ function RolesMatrix() {
 
                 {creatingNew && (
                   <>
-                    <UIField label="Role slug" htmlFor="role-slug">
+                    <UIField label={t('admin.roles.roleSlugLabel', undefined, 'Role slug')} htmlFor="role-slug">
                       <UIInput
                         id="role-slug"
-                        aria-label="Role slug"
+                        aria-label={t('admin.roles.roleSlugLabel', undefined, 'Role slug')}
                         value={draftSlug}
                         disabled={!canManageRoles || saving}
-                        placeholder="e.g. qa-observer"
+                        placeholder={t('admin.roles.roleSlugPlaceholder', undefined, 'e.g. qa-observer')}
                         onChange={(val) => {
                           setSlugTouched(true);
                           setDraftSlug(val);
@@ -599,15 +646,15 @@ function RolesMatrix() {
                       />
                     </UIField>
 
-                    <UIField label="Role scope" htmlFor="role-scope">
+                    <UIField label={t('admin.roles.roleScopeLabel', undefined, 'Role scope')} htmlFor="role-scope">
                       <UISegmented
                         id="role-scope"
-                        aria-label="Role scope"
+                        aria-label={t('admin.roles.roleScopeLabel', undefined, 'Role scope')}
                         value={draftScope}
                         disabled={!canManageRoles || saving}
                         options={[
-                          { label: 'Project', value: 'project' },
-                          { label: 'Organization', value: 'organization' },
+                          { label: t('admin.roles.scopeProject', undefined, 'Project'), value: 'project' },
+                          { label: t('admin.roles.scopeOrganization', undefined, 'Organization'), value: 'organization' },
                         ]}
                         onChange={(val) => {
                           if (val === 'organization' || val === 'project') {
@@ -619,13 +666,13 @@ function RolesMatrix() {
                   </>
                 )}
 
-                <UIField label="Description" htmlFor="role-description">
+                <UIField label={t('admin.roles.roleDescriptionLabel', undefined, 'Description')} htmlFor="role-description">
                   <UIInput
                     id="role-description"
-                    aria-label="Role description"
+                    aria-label={t('admin.roles.roleDescriptionLabel', undefined, 'Role description')}
                     value={draftDescription}
                     disabled={!canManageRoles || isImmutable || saving}
-                    placeholder="Optional summary of responsibilities"
+                    placeholder={t('admin.roles.roleDescriptionPlaceholder', undefined, 'Optional summary of responsibilities')}
                     onChange={setDraftDescription}
                   />
                 </UIField>
@@ -634,9 +681,13 @@ function RolesMatrix() {
               {/* Platform permissions */}
               <div className={styles.section}>
                 <div>
-                  <h3 className={styles.sectionTitle}>Platform permissions</h3>
+                  <h3 className={styles.sectionTitle}>{t('admin.roles.platformPermissionsTitle', undefined, 'Platform permissions')}</h3>
                   <p className={styles.sectionSubtitle}>
-                    Core platform capabilities governed by your active privilege ceiling.
+                    {t(
+                      'admin.roles.platformPermissionsHint',
+                      undefined,
+                      'Core platform capabilities governed by your active privilege ceiling.',
+                    )}
                   </p>
                 </div>
                 <div className={styles.permissionGrid}>
@@ -667,16 +718,24 @@ function RolesMatrix() {
               {/* Plugin Tier-1 (Enabled / Hidden) & Tier-2 custom capabilities (S-402.1, S-403.1) */}
               <div className={styles.section}>
                 <div>
-                  <h3 className={styles.sectionTitle}>Plugin access & capabilities</h3>
+                  <h3 className={styles.sectionTitle}>{t('admin.roles.pluginAccessTitle', undefined, 'Plugin access & capabilities')}</h3>
                   <p className={styles.sectionSubtitle}>
-                    Toggle per-plugin Enabled / Hidden perimeter access and granular plugin capabilities.
+                    {t(
+                      'admin.roles.pluginAccessHint',
+                      undefined,
+                      'Toggle per-plugin Enabled / Hidden perimeter access and granular plugin capabilities.',
+                    )}
                   </p>
                 </div>
 
                 {plugins.length === 0 ? (
                   <UIEmptyState
-                    title="No plugins registered in catalog"
-                    description="Installed plugins automatically appear here with an Enabled / Hidden access toggle."
+                    title={t('admin.roles.noPluginsTitle', undefined, 'No plugins registered in catalog')}
+                    description={t(
+                      'admin.roles.noPluginsDescription',
+                      undefined,
+                      'Installed plugins automatically appear here with an Enabled / Hidden access toggle.',
+                    )}
                   />
                 ) : (
                   <div className={styles.pluginList}>
@@ -709,10 +768,16 @@ function RolesMatrix() {
 
                             <div className={styles.pluginControls}>
                               <UITag variant={isPluginEnabled ? 'success' : 'neutral'}>
-                                {isPluginEnabled ? 'Enabled' : 'Hidden'}
+                                {isPluginEnabled
+                                  ? t('admin.roles.pluginEnabled', undefined, 'Enabled')
+                                  : t('admin.roles.pluginHidden', undefined, 'Hidden')}
                               </UITag>
                               <UISwitch
-                                aria-label={`Plugin access for ${plugin.pluginId}`}
+                                aria-label={t(
+                                  'admin.roles.pluginAccessAria',
+                                  { pluginId: plugin.pluginId },
+                                  'Plugin access for {pluginId}',
+                                )}
                                 checked={isPluginEnabled}
                                 disabled={masterDisabled}
                                 onChange={(next) => togglePluginMasterAccess(plugin, next)}
@@ -723,7 +788,11 @@ function RolesMatrix() {
                           {plugin.capabilities.length > 0 && (
                             <div
                               className={styles.capabilityList}
-                              aria-label={`Capabilities for ${plugin.pluginId}`}
+                              aria-label={t(
+                                'admin.roles.pluginCapabilitiesAria',
+                                { pluginId: plugin.pluginId },
+                                'Capabilities for {pluginId}',
+                              )}
                             >
                               {plugin.capabilities.map((cap) => {
                                 const capChecked =
@@ -769,9 +838,17 @@ function RolesMatrix() {
 
       <UIConfirmModal
         open={deleteConfirmOpen}
-        title={selectedRole ? `Delete role "${selectedRole.title}"?` : 'Delete role?'}
-        description="Bindings referencing this custom role will immediately lose its permissions."
-        confirmLabel="Delete role"
+        title={
+          selectedRole
+            ? t('admin.roles.confirmDeleteTitle', { title: selectedRole.title }, 'Delete role "{title}"?')
+            : t('admin.roles.confirmDeleteFallbackTitle', undefined, 'Delete role?')
+        }
+        description={t(
+          'admin.roles.confirmDeleteDescription',
+          undefined,
+          'Bindings referencing this custom role will immediately lose its permissions.',
+        )}
+        confirmLabel={t('admin.roles.deleteRole', undefined, 'Delete role')}
         danger
         loading={deleting}
         onCancel={() => setDeleteConfirmOpen(false)}

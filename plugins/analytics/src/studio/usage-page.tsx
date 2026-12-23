@@ -1,25 +1,26 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { UIAlert, UIButton, UICard, UICol, UIColumnChart, UIInput, UIPage, UIPageHeader, UIRow, UISelect, UIFlex, UISkeleton, UIStack, UIStatistic, UITable, UIText, UITitle, useData } from '@kb-labs/sdk/studio';
+import { UIAlert, UIButton, UICard, UICol, UIColumnChart, UIInput, UIPage, UIPageHeader, UIRow, UISelect, UIFlex, UISkeleton, UIStack, UIStatistic, UITable, UIText, UITitle, useData, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { LlmReport } from '../report.js';
 
-function usd(value: number | null) {
+function usd(value: number | null, locale: string) {
   if (value === null) { return '—'; }
   if (value > 0 && value < 0.000001) { return '<$0.000001'; }
-  return value.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 });
+  return value.toLocaleString(locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 6 });
 }
-function change(value: number | null) {
-  return value === null ? '—' : (value > 0 ? '+' : value < 0 ? '−' : '') + usd(Math.abs(value));
+function change(value: number | null, locale: string) {
+  return value === null ? '—' : (value > 0 ? '+' : value < 0 ? '−' : '') + usd(Math.abs(value), locale);
 }
-function shortDate(date: string) {
-  return new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+function shortDate(date: string, locale: string) {
+  return new Date(date).toLocaleDateString(locale, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
 function Trend({ daily, to }: Pick<LlmReport, 'daily' | 'to'>) {
+  const { t, locale } = usePluginI18n('@kb-labs/analytics');
   const spend = daily.some(day => day.priced > 0);
-  const metric = spend ? 'USD' : 'Calls';
+  const metric = spend ? t('usage.metric.usd', undefined, 'USD') : t('usage.metric.calls', undefined, 'Calls');
   const points = daily.map(day => ({
-    date: shortDate(day.date),
+    date: shortDate(day.date, locale),
     [metric]: spend ? day.usd : day.calls,
   }));
   const tickStep = points.length > 7 ? Math.ceil(points.length / 6) : 1;
@@ -43,11 +44,12 @@ function Trend({ daily, to }: Pick<LlmReport, 'daily' | 'to'>) {
         },
       } : undefined}
     />
-    {to === new Date().toISOString().slice(0, 10) && <UIText size="xs" color="secondary">Today is still in progress · UTC</UIText>}
+    {to === new Date().toISOString().slice(0, 10) && <UIText size="xs" color="secondary">{t('usage.todayInProgress', undefined, 'Today is still in progress · UTC')}</UIText>}
   </UIStack>;
 }
 
 export function UsagePage({ resource }: { resource: 'llm' | 'embeddings' }) {
+  const { t, locale } = usePluginI18n('@kb-labs/analytics');
   const [searchParams, setSearchParams] = useSearchParams();
   const runId = resource === 'llm' ? searchParams.get('runId') ?? '' : '';
   const [runInput, setRunInput] = useState(runId);
@@ -66,17 +68,25 @@ export function UsagePage({ resource }: { resource: 'llm' | 'embeddings' }) {
   const result = model && !runId ? selected : all;
   const data = result.data;
   const current = data?.current;
-  const title = resource === 'llm' ? 'AI spend' : 'Embeddings';
+  const title = resource === 'llm'
+    ? t('usage.llm.title', undefined, 'AI spend')
+    : t('usage.embeddings.title', undefined, 'Embeddings');
   return <UIPage>
-    <UIPageHeader title={title} description={resource === 'llm' ? 'LLM usage, token volume, and estimated cost' : 'Embedding requests, tokens, and estimated cost'} actions={<UISelect aria-label="Date range" value={period}
-      options={[{ label: 'Last 7 days', value: 7 }, { label: 'Last 14 days', value: 14 },
-        { label: 'Last 30 days', value: 30 }, { label: 'Custom range', value: 'custom' }]}
+    <UIPageHeader title={title} description={resource === 'llm'
+      ? t('usage.llm.description', undefined, 'LLM usage, token volume, and estimated cost')
+      : t('usage.embeddings.description', undefined, 'Embedding requests, tokens, and estimated cost')} actions={<UISelect aria-label={t('usage.dateRange.aria', undefined, 'Date range')} value={period}
+      options={[
+        { label: t('usage.dateRange.last7', undefined, 'Last 7 days'), value: 7 },
+        { label: t('usage.dateRange.last14', undefined, 'Last 14 days'), value: 14 },
+        { label: t('usage.dateRange.last30', undefined, 'Last 30 days'), value: 30 },
+        { label: t('usage.dateRange.custom', undefined, 'Custom range'), value: 'custom' },
+      ]}
       onChange={value => { setPeriod(value === 'custom' ? value : Number(value)); setModel(''); }} />} />
     <UIStack spacing={6} align="stretch">
       {period === 'custom' && <UIFlex direction="row" gap={2} wrap="wrap" align="center">
-        <UIInput aria-label="Start date" type="date" value={start} onChange={setStart} />
-        <UIInput aria-label="End date" type="date" value={end} onChange={setEnd} />
-        {!valid && <UIText color="secondary">Choose a UTC range of 1 to 31 days.</UIText>}
+        <UIInput aria-label={t('usage.startDateAria', undefined, 'Start date')} type="date" value={start} onChange={setStart} />
+        <UIInput aria-label={t('usage.endDateAria', undefined, 'End date')} type="date" value={end} onChange={setEnd} />
+        {!valid && <UIText color="secondary">{t('usage.customRangeHint', undefined, 'Choose a UTC range of 1 to 31 days.')}</UIText>}
       </UIFlex>}
       {resource === 'llm' && <form onSubmit={event => {
         event.preventDefault();
@@ -85,60 +95,74 @@ export function UsagePage({ resource }: { resource: 'llm' | 'embeddings' }) {
         setModel('');
         setSearchParams(next, { replace: true });
       }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <UIInput aria-label="Run ID" placeholder="Run ID" value={runInput} onChange={setRunInput} style={{ flex: '1 1 180px', minWidth: 0 }} />
-        <UIButton htmlType="submit">Filter run</UIButton>
+        <UIInput aria-label={t('usage.runIdAria', undefined, 'Run ID')} placeholder={t('usage.runIdPlaceholder', undefined, 'Run ID')} value={runInput} onChange={setRunInput} style={{ flex: '1 1 180px', minWidth: 0 }} />
+        <UIButton htmlType="submit">{t('usage.filterRun', undefined, 'Filter run')}</UIButton>
         {runId && <UIButton onClick={() => {
           const next = new URLSearchParams(searchParams);
           next.delete('runId'); setRunInput(''); setSearchParams(next, { replace: true });
-        }}>Clear run filter</UIButton>}
+        }}>{t('usage.clearRunFilter', undefined, 'Clear run filter')}</UIButton>}
       </form>}
       <UIFlex direction="row" gap={2} wrap="wrap" align="center">
-        <UISelect aria-label="Model" disabled={!!runId} placeholder="All models" allowClear showSearch value={model || undefined}
+        <UISelect aria-label={t('usage.modelAria', undefined, 'Model')} disabled={!!runId} placeholder={t('usage.allModels', undefined, 'All models')} allowClear showSearch value={model || undefined}
           options={(all.data?.models ?? []).map(row => ({ label: row.model, value: row.model }))}
           onChange={value => setModel(typeof value === 'string' ? value : '')} />
-        {model && <UIButton aria-label="Clear model filter" onClick={() => setModel('')}>Clear model filter</UIButton>}
+        {model && <UIButton aria-label={t('usage.clearModelFilter', undefined, 'Clear model filter')} onClick={() => setModel('')}>{t('usage.clearModelFilter', undefined, 'Clear model filter')}</UIButton>}
       </UIFlex>
       {!valid ? null : result.isLoading ? <UISkeleton active lines={5} /> : result.error || !data || !current ?
-        <UIAlert variant="error" message={result.error?.message ?? 'Usage data unavailable'}
-          action={<UIButton onClick={() => void result.refetch()}>Retry</UIButton>} /> : <>
-        <UICard title="Usage summary" subtitle={`${shortDate(data.from)} – ${shortDate(data.to)} · UTC`}>
+        <UIAlert variant="error" message={result.error?.message ?? t('usage.unavailable', undefined, 'Usage data unavailable')}
+          action={<UIButton onClick={() => void result.refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>} /> : <>
+        <UICard title={t('usage.summaryTitle', undefined, 'Usage summary')} subtitle={`${shortDate(data.from, locale)} – ${shortDate(data.to, locale)} · UTC`}>
           <UIStack spacing={4} align="stretch">
             <UIRow gutter={[24, 16]}>
               <UICol xs={24} md={12}>
-                <UIStatistic title={`Estimated ${resource === 'llm' ? 'LLM' : 'embeddings'} spend`}
-                  value={usd(current.usd)} />
-                {data.changeUsd !== null && <UIText size="xs" color="secondary">{change(data.changeUsd)} vs previous {data.days} days</UIText>}
+                <UIStatistic title={resource === 'llm'
+                  ? t('usage.llm.estimatedSpend', undefined, 'Estimated LLM spend')
+                  : t('usage.embeddings.estimatedSpend', undefined, 'Estimated embeddings spend')}
+                  value={usd(current.usd, locale)} />
+                {data.changeUsd !== null && <UIText size="xs" color="secondary">{t('usage.vsPreviousDays', { delta: change(data.changeUsd, locale), days: data.days }, '{delta} vs previous {days, plural, one {# day} other {# days}}')}</UIText>}
               </UICol>
               <UICol xs={12} md={6}>
-                <UIStatistic title="Completed calls" value={current.calls} />
-                <UIText size="xs" color="secondary">{current.priced} of {current.calls} calls priced</UIText>
+                <UIStatistic title={t('usage.completedCalls', undefined, 'Completed calls')} value={current.calls} />
+                <UIText size="xs" color="secondary">{t('usage.callsPriced', { priced: current.priced, calls: current.calls }, '{priced} of {calls} calls priced')}</UIText>
               </UICol>
-              <UICol xs={12} md={6}><UIStatistic title="Recorded tokens" value={current.tokens} /></UICol>
+              <UICol xs={12} md={6}><UIStatistic title={t('usage.recordedTokens', undefined, 'Recorded tokens')} value={current.tokens} /></UICol>
             </UIRow>
-            {current.calls === 0 ? <UIText color="secondary">No completed calls in this period.</UIText> :
+            {current.calls === 0 ? <UIText color="secondary">{t('usage.noCompletedCalls', undefined, 'No completed calls in this period.')}</UIText> :
               current.calls > current.priced && <UIText color="secondary" size="sm">
-                {current.priced ? 'Spend covers priced calls only.' : 'Spend is unavailable because no calls have recorded pricing.'}
+                {current.priced
+                  ? t('usage.partialPricingNotice', undefined, 'Spend covers priced calls only.')
+                  : t('usage.noPricingNotice', undefined, 'Spend is unavailable because no calls have recorded pricing.')}
               </UIText>}
             {current.calls > 0 && <UIStack spacing={2} align="stretch">
-              <UITitle level={4}>Daily Usage Trend</UITitle>
+              <UITitle level={4}>{t('usage.dailyTrendTitle', undefined, 'Daily Usage Trend')}</UITitle>
               <Trend daily={data.daily} to={data.to} />
             </UIStack>}
           </UIStack>
         </UICard>
-        {runId && <UICard title="Usage by category" subtitle={`Run ${runId}`}>
+        {runId && <UICard title={t('usage.byCategoryTitle', undefined, 'Usage by category')} subtitle={t('usage.byCategorySubtitle', { runId }, 'Run {runId}')}>
           <UIStack spacing={2} align="stretch">
             {(['main', 'child', 'safety', 'compaction', 'unknown'] as const).map(category => {
               const row = data.categories.find(item => item.category === category);
-              const label = { main: 'Main execution', child: 'Child tasks', safety: 'Safety checks', compaction: 'Compaction', unknown: 'Unattributed' }[category];
+              const label = {
+                main: t('usage.category.main', undefined, 'Main execution'),
+                child: t('usage.category.child', undefined, 'Child tasks'),
+                safety: t('usage.category.safety', undefined, 'Safety checks'),
+                compaction: t('usage.category.compaction', undefined, 'Compaction'),
+                unknown: t('usage.category.unknown', undefined, 'Unattributed'),
+              }[category];
               return <div key={category}><strong>{label}</strong> · {row
-                ? `${row.calls} calls · ${row.tokens === null ? 'Unknown' : row.tokens} recorded tokens · ${usd(row.usd)}${row.priced < row.calls ? ' (partial or unknown pricing)' : ''}`
-                : 'No recorded calls'}</div>;
+                ? `${t('usage.category.row', {
+                    calls: row.calls,
+                    tokens: row.tokens === null ? t('usage.category.unknownTokens', undefined, 'Unknown') : row.tokens,
+                    usd: usd(row.usd, locale),
+                  }, '{calls, plural, =0 {0 calls} one {# call} other {# calls}} · {tokens} recorded tokens · {usd}')}${row.priced < row.calls ? t('usage.category.partialPricing', undefined, ' (partial or unknown pricing)') : ''}`
+                : t('usage.category.noCalls', undefined, 'No recorded calls')}</div>;
             })}
           </UIStack>
         </UICard>}
-        {data.models.length > 0 && <UICard title="Spend by model" subtitle="Usage by Model">
+        {data.models.length > 0 && <UICard title={t('usage.byModelTitle', undefined, 'Spend by model')} subtitle={t('usage.byModelSubtitle', undefined, 'Usage by Model')}>
           <UITable<LlmReport['models'][number]>
-            ariaLabel="Spend by model"
+            ariaLabel={t('usage.byModelTitle', undefined, 'Spend by model')}
             dataSource={data.models}
             rowKey="model"
             pagination={false}
@@ -149,20 +173,20 @@ export function UsagePage({ resource }: { resource: 'llm' | 'embeddings' }) {
                   {row.model}
                 </UIButton>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
-                  <span>{row.current.priced} / {row.current.calls} priced</span>
-                  <span>{row.current.tokens.toLocaleString()} tok</span>
-                  <strong style={{ color: 'var(--text-primary)' }}>{usd(row.current.usd)}</strong>
-                  <span>{change(row.changeUsd)}</span>
+                  <span>{t('usage.mobile.priced', { priced: row.current.priced, calls: row.current.calls }, '{priced} / {calls} priced')}</span>
+                  <span>{t('usage.mobile.tokens', { tokens: row.current.tokens.toLocaleString(locale) }, '{tokens} tok')}</span>
+                  <strong style={{ color: 'var(--text-primary)' }}>{usd(row.current.usd, locale)}</strong>
+                  <span>{change(row.changeUsd, locale)}</span>
                 </div>
               </div>
             )}
             columns={[
-              { key: 'model', title: 'Model', render: (_, row) =>
+              { key: 'model', title: t('usage.col.model', undefined, 'Model'), render: (_, row) =>
                 <UIButton variant="link" onClick={() => setModel(row.model)}>{row.model}</UIButton> },
-              { key: 'coverage', title: 'Priced / calls', align: 'right', render: (_, row) => `${row.current.priced} / ${row.current.calls}` },
-              { key: 'tokens', title: 'Tokens', align: 'right', render: (_, row) => row.current.tokens.toLocaleString() },
-              { key: 'spend', title: 'Spend', align: 'right', render: (_, row) => usd(row.current.usd) },
-              { key: 'change', title: 'Change', align: 'right', render: (_, row) => change(row.changeUsd) },
+              { key: 'coverage', title: t('usage.col.pricedCalls', undefined, 'Priced / calls'), align: 'right', render: (_, row) => `${row.current.priced} / ${row.current.calls}` },
+              { key: 'tokens', title: t('usage.col.tokens', undefined, 'Tokens'), align: 'right', render: (_, row) => row.current.tokens.toLocaleString(locale) },
+              { key: 'spend', title: t('usage.col.spend', undefined, 'Spend'), align: 'right', render: (_, row) => usd(row.current.usd, locale) },
+              { key: 'change', title: t('usage.col.change', undefined, 'Change'), align: 'right', render: (_, row) => change(row.changeUsd, locale) },
             ]}
           />
         </UICard>}

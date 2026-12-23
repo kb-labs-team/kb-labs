@@ -18,9 +18,11 @@ import {
   useUninstallProjectPlugin,
 } from '@kb-labs/studio-data-client';
 import type { ProjectPluginEntry } from '@kb-labs/studio-data-client';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { useProjectContext } from '@/providers/project-context-provider';
 
 export function InstalledProjectPlugins() {
+  const { t } = useLocale();
   const { projectId } = useProjectContext();
   const { projectPlugins: source } = useDataSources();
   const { data: plugins, isLoading, isError, refetch } = useProjectPlugins(source, projectId);
@@ -32,8 +34,12 @@ export function InstalledProjectPlugins() {
       await setEnabled.mutateAsync({ packageId: plugin.id, enabled });
     },
     {
-      successMessage: (_, plugin, enabled) => `${enabled ? 'Enabled' : 'Disabled'} ${plugin.id}`,
-      fallbackError: 'Failed to update the plugin',
+      successMessage: (_, plugin, enabled) => (
+        enabled
+          ? t('plugins.installed.enabledToast', { id: plugin.id }, 'Enabled {id}')
+          : t('plugins.installed.disabledToast', { id: plugin.id }, 'Disabled {id}')
+      ),
+      fallbackError: t('plugins.installed.updateError', undefined, 'Failed to update the plugin'),
     },
   );
 
@@ -42,8 +48,8 @@ export function InstalledProjectPlugins() {
       await uninstallPlugin.mutateAsync(packageId);
     },
     {
-      successMessage: (_, packageId) => `Uninstalled ${packageId} from this project`,
-      fallbackError: 'Failed to uninstall the plugin',
+      successMessage: (_, packageId) => t('plugins.installed.uninstalledToast', { id: packageId }, 'Uninstalled {id} from this project'),
+      fallbackError: t('plugins.installed.uninstallError', undefined, 'Failed to uninstall the plugin'),
     },
   );
 
@@ -64,7 +70,7 @@ export function InstalledProjectPlugins() {
   const columns: UITableColumn<ProjectPluginEntry>[] = [
     {
       key: 'id',
-      title: 'Plugin',
+      title: t('plugins.common.plugin', undefined, 'Plugin'),
       dataIndex: 'id',
       render: (_value, plugin) => (
         <div>
@@ -75,13 +81,13 @@ export function InstalledProjectPlugins() {
     },
     {
       key: 'source',
-      title: 'Source',
+      title: t('plugins.common.source', undefined, 'Source'),
       dataIndex: 'source',
       render: (_value, plugin) => <UITag>{plugin.source}</UITag>,
     },
     {
       key: 'enabled',
-      title: 'Enabled',
+      title: t('plugins.common.enabled', undefined, 'Enabled'),
       width: 100,
       render: (_value, plugin) => (
         <UISwitch
@@ -97,7 +103,7 @@ export function InstalledProjectPlugins() {
       width: 120,
       render: (_value, plugin) => (
         <UIButton variant="text" danger loading={uninstallPlugin.isPending} onClick={() => handleUninstall(plugin.id)}>
-          Remove
+          {t('plugins.common.remove', undefined, 'Remove')}
         </UIButton>
       ),
     },
@@ -107,25 +113,31 @@ export function InstalledProjectPlugins() {
     <section aria-labelledby="installed-plugins-heading">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 16 }}>
         <div>
-          <UIText as="h2" id="installed-plugins-heading" variant="section-title">Plugins</UIText>
-          <UIText as="p" variant="body-sm" color="secondary" style={{ margin: '2px 0 0' }}>Installed in the selected project.</UIText>
+          <UIText as="h2" id="installed-plugins-heading" variant="section-title">{t('plugins.installed.pluginsTitle', undefined, 'Plugins')}</UIText>
+          <UIText as="p" variant="body-sm" color="secondary" style={{ margin: '2px 0 0' }}>{t('plugins.installed.pluginsSubtitle', undefined, 'Installed in the selected project.')}</UIText>
         </div>
       </div>
       {!projectId ? (
-        <UIEmptyState title="Select a project" description="Choose a registered project to see and manage its installed plugins." />
+        <UIEmptyState
+          title={t('plugins.installed.pluginsSelectProjectTitle', undefined, 'Select a project')}
+          description={t('plugins.installed.pluginsSelectProjectDesc', undefined, 'Choose a registered project to see and manage its installed plugins.')}
+        />
       ) : isLoading ? (
         <UISkeleton active lines={4} />
       ) : isError ? (
         <UIErrorState
           layout="panel"
-          title="Plugins unavailable"
-          description="Installed plugins for this project could not be loaded. Try again when the Gateway is available."
+          title={t('plugins.installed.pluginsUnavailable', undefined, 'Plugins unavailable')}
+          description={t('plugins.installed.pluginsProjectUnavailableDesc', undefined, 'Installed plugins for this project could not be loaded. Try again when the Gateway is available.')}
           onRetry={() => { void refetch(); }}
           showRetry
-          retryText="Retry"
+          retryText={t('plugins.common.retry', undefined, 'Retry')}
         />
       ) : !plugins || plugins.length === 0 ? (
-        <UIEmptyState title="No plugins installed" description="Open the marketplace to find a package for this project." />
+        <UIEmptyState
+          title={t('plugins.installed.pluginsEmpty', undefined, 'No plugins installed')}
+          description={t('plugins.installed.pluginsEmptyDesc', undefined, 'Open the marketplace to find a package for this project.')}
+        />
       ) : (
         <UITable<ProjectPluginEntry>
           columns={columns}
@@ -149,7 +161,7 @@ export function InstalledProjectPlugins() {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <UITag>{plugin.source}</UITag>
                 <UIButton variant="text" size="small" danger loading={uninstallPlugin.isPending} onClick={() => handleUninstall(plugin.id)}>
-                  Remove
+                  {t('plugins.common.remove', undefined, 'Remove')}
                 </UIButton>
               </div>
             </div>

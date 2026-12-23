@@ -11,13 +11,19 @@ import {
   UIPageHeader,
   UITag,
 } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
+import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
 import { useDataSources } from '@/providers/data-sources-provider';
+import { useProjectContext } from '@/providers/project-context-provider';
 import type { PluginManifestEntry } from '@kb-labs/studio-data-client';
 import { MarketplaceCard } from '../components/marketplace-card';
 
 type SurfaceFilter = 'all' | 'cli' | 'studio' | 'rest';
 
 export function AvailablePluginsPage() {
+  const { locale, t } = useLocale();
+  const { projectId } = useProjectContext();
+  const manifestI18n = useManifestI18nBundle(projectId, locale);
   const navigate = useNavigate();
   const { plugins: pluginsSource } = useDataSources();
 
@@ -54,7 +60,8 @@ export function AvailablePluginsPage() {
       const m = p.manifest;
       if (search) {
         const q = search.toLowerCase();
-        const text = [m.id, m.display?.name, m.display?.description, ...(m.display?.tags ?? [])].join(' ').toLowerCase();
+        const localized = locale !== 'en' ? manifestI18n[p.pluginId]?.manifest?.display : undefined;
+        const text = [m.id, m.display?.name, m.display?.description, localized?.name, localized?.description, ...(m.display?.tags ?? [])].join(' ').toLowerCase();
         if (!text.includes(q)) {return false;}
       }
       if (surfaceFilter === 'cli' && !((m.cli?.commands?.length ?? 0) > 0)) {return false;}
@@ -62,16 +69,16 @@ export function AvailablePluginsPage() {
       if (surfaceFilter === 'rest' && !((m.rest?.routes?.length ?? 0) > 0)) {return false;}
       return true;
     });
-  }, [plugins, search, surfaceFilter]);
+  }, [plugins, search, surfaceFilter, locale, manifestI18n]);
 
   const handleClick = (plugin: PluginManifestEntry) => {
     navigate(`/marketplace/${encodeURIComponent(plugin.pluginId)}`);
   };
 
   const surfaceChips: { key: SurfaceFilter; label: string; count: number }[] = [
-    { key: 'cli',    label: 'CLI',       count: counts.cli },
-    { key: 'studio', label: 'Studio UI', count: counts.studio },
-    { key: 'rest',   label: 'REST API',  count: counts.rest },
+    { key: 'cli',    label: t('plugins.available.surfaceCli', undefined, 'CLI'),       count: counts.cli },
+    { key: 'studio', label: t('plugins.available.surfaceStudio', undefined, 'Studio UI'), count: counts.studio },
+    { key: 'rest',   label: t('plugins.available.surfaceRest', undefined, 'REST API'),  count: counts.rest },
   ];
 
   if (loading) {
@@ -85,14 +92,17 @@ export function AvailablePluginsPage() {
   if (loadFailed) {
     return (
       <UIPage>
-        <UIPageHeader title="Marketplace" description="Plugin catalog status" />
+        <UIPageHeader
+          title={t('plugins.marketplace.title', undefined, 'Marketplace')}
+          description={t('plugins.available.catalogStatus', undefined, 'Plugin catalog status')}
+        />
         <UIErrorState
           layout="panel"
-          title="Marketplace unavailable"
-          description="The plugin catalog could not be loaded. Try again when the Gateway is available."
+          title={t('plugins.available.unavailableTitle', undefined, 'Marketplace unavailable')}
+          description={t('plugins.available.unavailableDesc', undefined, 'The plugin catalog could not be loaded. Try again when the Gateway is available.')}
           onRetry={loadPlugins}
           showRetry
-          retryText="Retry"
+          retryText={t('plugins.common.retry', undefined, 'Retry')}
         />
       </UIPage>
     );
@@ -101,8 +111,8 @@ export function AvailablePluginsPage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="Marketplace"
-        description={`${counts.all} plugin${counts.all !== 1 ? 's' : ''} in this Gateway's runtime registry`}
+        title={t('plugins.marketplace.title', undefined, 'Marketplace')}
+        description={t('plugins.available.subtitle', { count: counts.all }, "{count, plural, one {# plugin} other {# plugins}} in this Gateway's runtime registry")}
       />
 
       {/* Filters bar */}
@@ -127,7 +137,7 @@ export function AvailablePluginsPage() {
         {/* Search — pushed to the right */}
         <div style={{ marginLeft: 'auto' }}>
           <UIInputSearch
-            placeholder="Search extensions..."
+            placeholder={t('plugins.available.searchPlaceholder', undefined, 'Search extensions...')}
             value={search}
             onChange={e => setSearch(e.target.value)}
             allowClear
@@ -139,14 +149,16 @@ export function AvailablePluginsPage() {
       {/* Grid */}
       {filtered.length === 0 ? (
         <UIEmptyState
-          description={search ? 'No extensions match your search' : 'No extensions found'}
+          description={search
+            ? t('plugins.available.emptySearch', undefined, 'No extensions match your search')
+            : t('plugins.available.empty', undefined, 'No extensions found')}
           style={{ marginTop: 48 }}
         />
       ) : (
         <UIRow gutter={[16, 16]}>
           {filtered.map(plugin => (
             <UICol key={plugin.pluginId} xs={24} sm={12} xl={8}>
-              <MarketplaceCard plugin={plugin} onClick={() => handleClick(plugin)} />
+              <MarketplaceCard plugin={plugin} manifestI18n={manifestI18n} onClick={() => handleClick(plugin)} />
             </UICol>
           ))}
         </UIRow>

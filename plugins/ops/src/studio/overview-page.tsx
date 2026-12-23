@@ -19,6 +19,7 @@ import {
   useData,
   useMutateData,
   useNavigation,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import {
   formatBytes,
@@ -45,13 +46,17 @@ function containerTone(row: ContainerRow): StatusTone {
   return 'ok';
 }
 
-function overallPhrase(overall: OverviewPayload['overall']): { text: string; tone: StatusTone } {
-  if (overall === 'critical') { return { text: 'Critical', tone: 'error' }; }
-  if (overall === 'degraded') { return { text: 'Degraded', tone: 'warn' }; }
-  return { text: 'All systems healthy', tone: 'ok' };
+function overallPhrase(
+  overall: OverviewPayload['overall'],
+  t: (key: string, params?: Record<string, string | number>, fallback?: string) => string,
+): { text: string; tone: StatusTone } {
+  if (overall === 'critical') { return { text: t('status.critical', undefined, 'Critical'), tone: 'error' }; }
+  if (overall === 'degraded') { return { text: t('status.degraded', undefined, 'Degraded'), tone: 'warn' }; }
+  return { text: t('status.allHealthy', undefined, 'All systems healthy'), tone: 'ok' };
 }
 
 export default function OverviewPage() {
+  const { t, locale } = usePluginI18n('@kb-labs/ops');
   const { data, isLoading, error, refetch } = useData<OverviewPayload>('/v1/plugins/ops/overview', { retry: false });
   const collectMutation = useMutateData<{ mode: 'fast' | 'slow' }, unknown>('/v1/plugins/ops/collect', 'POST');
   const { navigate } = useNavigation();
@@ -77,7 +82,7 @@ export default function OverviewPage() {
   if (isLoading) {
     return (
       <UIPage>
-        <UIPageHeader title="Ops Overview" />
+        <UIPageHeader title={t('overview.title', undefined, 'Ops Overview')} />
         <UISkeleton active lines={6} />
       </UIPage>
     );
@@ -86,12 +91,12 @@ export default function OverviewPage() {
   if (error || !data) {
     return (
       <UIPage>
-        <UIPageHeader title="Ops Overview" />
+        <UIPageHeader title={t('overview.title', undefined, 'Ops Overview')} />
         <UIAlert
           variant="error"
-          message="Ops data unavailable"
-          description={error?.message ?? 'Check the ops section in kb.config.jsonc and run kb ops run.'}
-          action={<UIButton onClick={() => void refetch()}>Retry</UIButton>}
+          message={t('overview.unavailable', undefined, 'Ops data unavailable')}
+          description={error?.message ?? t('overview.unavailableHint', undefined, 'Check the ops section in kb.config.jsonc and run kb ops run.')}
+          action={<UIButton onClick={() => void refetch()}>{t('overview.retry', undefined, 'Retry')}</UIButton>}
         />
       </UIPage>
     );
@@ -103,7 +108,7 @@ export default function OverviewPage() {
     .map((e) => e.tlsDaysRemaining)
     .filter((d): d is number => d !== undefined)
     .sort((a, b) => a - b)[0];
-  const statusInfo = overallPhrase(data.overall);
+  const statusInfo = overallPhrase(data.overall, t);
 
   const allContainers = data.hosts.flatMap((h) => h.containers);
   const topContainers = [...allContainers]
@@ -135,8 +140,8 @@ export default function OverviewPage() {
   const showHostTrend = validHostSamples.length >= 4 && hostSpanMinutes >= 15;
   const hostChartData = showHostTrend
     ? validHostSamples.flatMap((snap) => [
-        { time: formatShortDateTime(snap.collectedAt), value: snap.memory.usedPct, metric: 'Memory %' },
-        { time: formatShortDateTime(snap.collectedAt), value: snap.disk.usedPct, metric: 'Disk %' },
+        { time: formatShortDateTime(snap.collectedAt, locale), value: snap.memory.usedPct, metric: t('overview.chart.memoryPct', undefined, 'Memory %') },
+        { time: formatShortDateTime(snap.collectedAt, locale), value: snap.disk.usedPct, metric: t('overview.chart.diskPct', undefined, 'Disk %') },
       ])
     : [];
 
@@ -148,17 +153,23 @@ export default function OverviewPage() {
     bucketSizes.length >= 3 && Math.max(...bucketSizes) - Math.min(...bucketSizes) > 0;
   const bucketChartData = bucketHasVariance
     ? primaryBucketHistory.map((sample) => ({
-        time: formatShortDateTime(sample.collectedAt),
+        time: formatShortDateTime(sample.collectedAt, locale),
         gb: Math.round((sample.usedBytes / 1_000_000_000) * 1000) / 1000,
       }))
     : [];
 
   const filteredIncidents = incidentFilter === 'open' ? openIncidents : data.incidents;
 
+  const translateSeverity = (sev: IncidentRow['severity']) => {
+    if (sev === 'critical') { return t('severity.critical', undefined, 'critical'); }
+    if (sev === 'warn') { return t('severity.warn', undefined, 'warn'); }
+    return t('severity.info', undefined, 'info');
+  };
+
   return (
     <UIPage>
       <UIPageHeader
-        title="Ops Overview"
+        title={t('overview.title', undefined, 'Ops Overview')}
         description={
           <span
             style={{
@@ -175,10 +186,16 @@ export default function OverviewPage() {
               {statusInfo.text}
             </span>
             <span aria-hidden="true">·</span>
-            <span title={data.checkedAt}>Updated {formatRelativeTime(data.checkedAt)}</span>
+            <span title={data.checkedAt}>
+              {t('common.updatedAt', { time: formatRelativeTime(data.checkedAt, t) }, 'Updated {time}')}
+            </span>
             <span aria-hidden="true">·</span>
             <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {data.hosts.length} host{data.hosts.length === 1 ? '' : 's'} · {data.containers.total} containers · {data.endpoints.length} endpoints
+              {t(
+                'overview.summaryCounts',
+                { hosts: data.hosts.length, containers: data.containers.total, endpoints: data.endpoints.length },
+                '{hosts, plural, one {# host} other {# hosts}} · {containers, plural, one {# container} other {# containers}} · {endpoints, plural, one {# endpoint} other {# endpoints}}',
+              )}
             </span>
           </span>
         }
@@ -189,7 +206,7 @@ export default function OverviewPage() {
               icon={<UIIcon name="ReloadOutlined" />}
               onClick={() => void refetch()}
             >
-              Refresh
+              {t('common.refresh', undefined, 'Refresh')}
             </UIButton>
             <UIButton
               variant="primary"
@@ -197,7 +214,7 @@ export default function OverviewPage() {
               onClick={() => void onCollectNow()}
               loading={collectMutation.isLoading}
             >
-              Collect now
+              {t('common.collectNow', undefined, 'Collect now')}
             </UIButton>
           </>
         }
@@ -207,7 +224,11 @@ export default function OverviewPage() {
         {openIncidents.length > 0 && (
           <UIAlert
             variant={data.overall === 'critical' ? 'error' : 'warning'}
-            message={`${openIncidents.length} active incident${openIncidents.length === 1 ? '' : 's'}`}
+            message={t(
+              'common.activeIncidents',
+              { count: openIncidents.length },
+              '{count, plural, =0 {No active incidents} one {# active incident} other {# active incidents}}',
+            )}
             description={openIncidents.slice(0, 3).map((i) => i.summary).join(' · ')}
           />
         )}
@@ -217,38 +238,62 @@ export default function OverviewPage() {
           const hostHealthy = host.containers.filter((c) => c.state === 'running' && (c.health === 'healthy' || c.health === 'none')).length;
           const hostRestarts = host.containers.reduce((acc, c) => acc + c.restartCount, 0);
           const hostStatusTone: StatusTone = isOnline ? 'ok' : 'error';
+          const hostStatusText = isOnline
+            ? t('status.online', undefined, 'online')
+            : t('status.unreachable', undefined, 'unreachable');
 
           const items: MetricBandItem[] = [
             {
               key: 'cpu',
-              label: 'CPU load',
+              label: t('overview.metric.cpuLoad', undefined, 'CPU load'),
               value: isOnline ? host.cpu.load1.toFixed(2) : '—',
               sub: isOnline
-                ? `${host.cpu.cores} cores · ${host.cpu.load5.toFixed(2)} / ${host.cpu.load15.toFixed(2)}`
+                ? t(
+                    'overview.metric.cpuSub',
+                    { cores: host.cpu.cores, load5: host.cpu.load5.toFixed(2), load15: host.cpu.load15.toFixed(2) },
+                    '{cores} cores · {load5} / {load15}',
+                  )
                 : host.sourceStatus.error,
               tone: isOnline && host.cpu.load1 >= host.cpu.cores * 1.5 ? 'warn' : 'normal',
             },
             {
               key: 'memory',
-              label: 'Memory',
+              label: t('overview.metric.memory', undefined, 'Memory'),
               value: isOnline ? `${host.memory.usedPct}%` : '—',
               sub: isOnline ? `${formatBytes(host.memory.usedBytes)} / ${formatBytes(host.memory.totalBytes)}` : undefined,
               tone: host.memory.usedPct >= 90 ? 'error' : host.memory.usedPct >= 80 ? 'warn' : 'normal',
             },
             {
               key: 'disk',
-              label: `Disk (${host.disk.mount})`,
+              label: t('overview.metric.disk', { mount: host.disk.mount }, 'Disk ({mount})'),
               value: isOnline ? `${host.disk.usedPct}%` : '—',
               sub: isOnline
-                ? `${(host.disk.usedBytes / 1_000_000_000).toFixed(1)}/${(host.disk.totalBytes / 1_000_000_000).toFixed(1)} GB${host.disk.inodesPct !== undefined ? ` · ${Math.round(host.disk.inodesPct)}% inodes` : ''}`
+                ? host.disk.inodesPct !== undefined
+                  ? t(
+                      'overview.metric.diskSubInodes',
+                      {
+                        used: (host.disk.usedBytes / 1_000_000_000).toFixed(1),
+                        total: (host.disk.totalBytes / 1_000_000_000).toFixed(1),
+                        inodes: Math.round(host.disk.inodesPct),
+                      },
+                      '{used}/{total} GB · {inodes}% inodes',
+                    )
+                  : t(
+                      'overview.metric.diskSub',
+                      {
+                        used: (host.disk.usedBytes / 1_000_000_000).toFixed(1),
+                        total: (host.disk.totalBytes / 1_000_000_000).toFixed(1),
+                      },
+                      '{used}/{total} GB',
+                    )
                 : undefined,
               tone: host.disk.usedPct >= 90 ? 'error' : host.disk.usedPct >= 80 ? 'warn' : 'normal',
             },
             {
               key: 'containers',
-              label: 'Containers',
+              label: t('overview.metric.containers', undefined, 'Containers'),
               value: `${hostHealthy}/${host.containers.length}`,
-              sub: `${hostRestarts} restart${hostRestarts === 1 ? '' : 's'}`,
+              sub: t('overview.metric.restarts', { count: hostRestarts }, '{count, plural, one {# restart} other {# restarts}}'),
               tone: hostHealthy < host.containers.length ? 'error' : 'normal',
               onClick: () => navigate('/p/ops/containers'),
             },
@@ -257,11 +302,32 @@ export default function OverviewPage() {
           if (idx === 0 && primaryBucket) {
             items.push({
               key: 'backups',
-              label: 'S3 backups',
+              label: t('overview.metric.s3Backups', undefined, 'S3 backups'),
               value: formatBytes(primaryBucket.usedBytes),
               sub: primaryBucket.quotaPct !== undefined
-                ? `${primaryBucket.quotaPct.toFixed(1)}% of ${formatBytes(primaryBucket.quotaBytes)}${totalSnapshots > 0 ? ` · ${totalSnapshots} snaps` : ''}`
-                : `${primaryBucket.objectCount} objects`,
+                ? totalSnapshots > 0
+                  ? t(
+                      'overview.metric.s3QuotaSubSnaps',
+                      {
+                        pct: primaryBucket.quotaPct.toFixed(1),
+                        quota: formatBytes(primaryBucket.quotaBytes),
+                        snaps: totalSnapshots,
+                      },
+                      '{pct}% of {quota} · {snaps} snaps',
+                    )
+                  : t(
+                      'overview.metric.s3QuotaSub',
+                      {
+                        pct: primaryBucket.quotaPct.toFixed(1),
+                        quota: formatBytes(primaryBucket.quotaBytes),
+                      },
+                      '{pct}% of {quota}',
+                    )
+                : t(
+                    'overview.metric.s3ObjectsSub',
+                    { count: primaryBucket.objectCount },
+                    '{count, plural, one {# object} other {# objects}}',
+                  ),
               tone:
                 primaryBucket.thresholdState === 'critical'
                   ? 'error'
@@ -275,9 +341,11 @@ export default function OverviewPage() {
           if (idx === 0 && data.endpoints.length > 0) {
             items.push({
               key: 'endpoints',
-              label: 'Endpoints',
+              label: t('overview.metric.endpoints', undefined, 'Endpoints'),
               value: `${healthyEndpoints}/${data.endpoints.length}`,
-              sub: minTls !== undefined ? `min TLS ${minTls}d` : 'reachable',
+              sub: minTls !== undefined
+                ? t('overview.metric.minTls', { days: minTls }, 'min TLS {days}d')
+                : t('status.reachable', undefined, 'reachable'),
               tone:
                 healthyEndpoints < data.endpoints.length
                   ? 'error'
@@ -307,16 +375,16 @@ export default function OverviewPage() {
                     </span>
                   )}
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 400, color: isOnline ? 'var(--text-secondary)' : 'var(--error)' }}>
-                    <StatusDot tone={hostStatusTone} label={isOnline ? 'online' : 'unreachable'} />
-                    {isOnline ? 'online' : 'unreachable'}
+                    <StatusDot tone={hostStatusTone} label={hostStatusText} />
+                    {hostStatusText}
                   </span>
-                  {host.rebootRequired && <UITag variant="warning">Reboot required</UITag>}
+                  {host.rebootRequired && <UITag variant="warning">{t('status.rebootRequired', undefined, 'Reboot required')}</UITag>}
                 </span>
               }
               extra={
                 host.uptimeSec !== undefined ? (
                   <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-                    Uptime {formatUptime(host.uptimeSec)}
+                    {t('common.uptime', { time: formatUptime(host.uptimeSec, t) }, 'Uptime {time}')}
                   </span>
                 ) : undefined
               }
@@ -334,7 +402,9 @@ export default function OverviewPage() {
                     flexWrap: 'wrap',
                   }}
                 >
-                  <span style={{ fontSize: 12, color: 'var(--text-tertiary)', marginRight: 2 }}>Systemd</span>
+                  <span style={{ fontSize: 12, color: 'var(--text-tertiary)', marginRight: 2 }}>
+                    {t('overview.systemd', undefined, 'Systemd')}
+                  </span>
                   {host.systemd.map((unit) => {
                     const ok = unit.activeState === 'active';
                     return (
@@ -364,7 +434,7 @@ export default function OverviewPage() {
         <UIRow gutter={[16, 16]}>
           <UICol xs={24} lg={12}>
             <Surface
-              title="Workloads & Resources"
+              title={t('overview.workloads.title', undefined, 'Workloads & Resources')}
               extra={
                 <UIButton
                   variant="link"
@@ -372,13 +442,16 @@ export default function OverviewPage() {
                   style={{ paddingInline: 0, height: 'auto', fontSize: 12.5, fontWeight: 500 }}
                   onClick={() => navigate('/p/ops/containers')}
                 >
-                  All containers
+                  {t('overview.workloads.allContainers', undefined, 'All containers')}
                 </UIButton>
               }
               style={{ height: '100%' }}
             >
               {topContainers.length === 0 ? (
-                <UIEmptyState title="No containers discovered" description="Run a collection to discover Docker workloads." />
+                <UIEmptyState
+                  title={t('overview.workloads.emptyTitle', undefined, 'No containers discovered')}
+                  description={t('overview.workloads.emptyDescription', undefined, 'Run a collection to discover Docker workloads.')}
+                />
               ) : (
                 <div>
                   <div
@@ -394,9 +467,9 @@ export default function OverviewPage() {
                       color: 'var(--text-tertiary)',
                     }}
                   >
-                    <span>Container</span>
-                    <span style={{ textAlign: 'right' }}>CPU</span>
-                    <span style={{ textAlign: 'right' }}>Memory</span>
+                    <span>{t('overview.workloads.colContainer', undefined, 'Container')}</span>
+                    <span style={{ textAlign: 'right' }}>{t('overview.workloads.colCpu', undefined, 'CPU')}</span>
+                    <span style={{ textAlign: 'right' }}>{t('overview.workloads.colMemory', undefined, 'Memory')}</span>
                   </div>
                   {topContainers.map((row) => {
                     const tone = containerTone(row);
@@ -451,7 +524,11 @@ export default function OverviewPage() {
                   <UILineChart data={hostChartData} xField="time" yField="value" colorField="metric" height={165} />
                 ) : (
                   <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
-                    Historical trend builds automatically as snapshots accumulate ({validHostSamples.length} recorded)
+                    {t(
+                      'overview.workloads.trendHint',
+                      { count: validHostSamples.length },
+                      '{count, plural, one {Historical trend builds automatically as snapshots accumulate (# recorded)} other {Historical trend builds automatically as snapshots accumulate (# recorded)}}',
+                    )}
                   </div>
                 )}
               </div>
@@ -459,11 +536,11 @@ export default function OverviewPage() {
           </UICol>
 
           <UICol xs={24} lg={12}>
-            <Surface title="Backups & Endpoints" style={{ height: '100%' }}>
+            <Surface title={t('overview.backupsEndpoints.title', undefined, 'Backups & Endpoints')} style={{ height: '100%' }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                   <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
-                    S3 backup storage
+                    {t('overview.backups.sectionTitle', undefined, 'S3 backup storage')}
                   </span>
                   <UIButton
                     variant="link"
@@ -471,7 +548,7 @@ export default function OverviewPage() {
                     style={{ paddingInline: 0, height: 'auto', fontSize: 12.5, fontWeight: 500 }}
                     onClick={() => navigate('/p/ops/backups')}
                   >
-                    Backups & S3
+                    {t('overview.backups.link', undefined, 'Backups & S3')}
                   </UIButton>
                 </div>
                 {primaryBucket ? (
@@ -500,10 +577,24 @@ export default function OverviewPage() {
                       />
                     )}
                     <div style={{ fontSize: 12, color: 'var(--text-tertiary)', lineHeight: '18px' }}>
-                      {primaryBucket.objectCount} objects · versioning {primaryBucket.versioning}
-                      {latestSnapshot ? ` · latest Restic ${formatRelativeTime(latestSnapshot.time)}` : ''}
+                      {t(
+                        'overview.backups.meta',
+                        { objects: primaryBucket.objectCount, versioning: primaryBucket.versioning },
+                        '{objects, plural, one {# object} other {# objects}} · versioning {versioning}',
+                      )}
+                      {latestSnapshot
+                        ? t(
+                            'overview.backups.latestRestic',
+                            { time: formatRelativeTime(latestSnapshot.time, t) },
+                            ' · latest Restic {time}',
+                          )
+                        : ''}
                       {primaryBucket.forecast?.daysToQuota !== null && primaryBucket.forecast?.daysToQuota !== undefined
-                        ? ` · ~${primaryBucket.forecast.daysToQuota}d to quota (${primaryBucket.forecast.mbPerDay} MB/d)`
+                        ? t(
+                            'overview.backups.forecast',
+                            { days: primaryBucket.forecast.daysToQuota, rate: primaryBucket.forecast.mbPerDay },
+                            ' · ~{days}d to quota ({rate} MB/d)',
+                          )
                         : ''}
                     </div>
                     {bucketChartData.length > 0 && (
@@ -513,7 +604,9 @@ export default function OverviewPage() {
                     )}
                   </div>
                 ) : (
-                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>No S3 buckets configured.</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                    {t('overview.backups.empty', undefined, 'No S3 buckets configured.')}
+                  </div>
                 )}
               </div>
 
@@ -522,7 +615,7 @@ export default function OverviewPage() {
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                   <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
-                    Endpoints & TLS
+                    {t('overview.endpoints.sectionTitle', undefined, 'Endpoints & TLS')}
                   </span>
                   <UIButton
                     variant="link"
@@ -530,11 +623,13 @@ export default function OverviewPage() {
                     style={{ paddingInline: 0, height: 'auto', fontSize: 12.5, fontWeight: 500 }}
                     onClick={() => navigate('/p/ops/endpoints')}
                   >
-                    Endpoints & TLS
+                    {t('overview.endpoints.link', undefined, 'Endpoints & TLS')}
                   </UIButton>
                 </div>
                 {data.endpoints.length === 0 ? (
-                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>No endpoints configured.</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+                    {t('overview.endpoints.empty', undefined, 'No endpoints configured.')}
+                  </div>
                 ) : (
                   data.endpoints.map((ep) => {
                     const tlsWarn = ep.tlsDaysRemaining !== undefined && ep.tlsDaysRemaining <= 14;
@@ -556,7 +651,10 @@ export default function OverviewPage() {
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                          <StatusDot tone={ep.ok ? 'ok' : 'error'} label={ep.ok ? 'reachable' : 'error'} />
+                          <StatusDot
+                            tone={ep.ok ? 'ok' : 'error'}
+                            label={ep.ok ? t('status.reachable', undefined, 'reachable') : t('status.error', undefined, 'error')}
+                          />
                           <span
                             title={ep.url}
                             style={{
@@ -570,10 +668,12 @@ export default function OverviewPage() {
                           </span>
                         </div>
                         <span style={{ fontSize: 12, fontFamily: MONO_FONT, color: ep.ok ? 'var(--text-tertiary)' : 'var(--error)', textAlign: 'right' }}>
-                          {ep.statusCode !== undefined ? `HTTP ${ep.statusCode}` : 'ERR'}
+                          {ep.statusCode !== undefined
+                            ? t('common.httpCode', { code: ep.statusCode }, 'HTTP {code}')
+                            : t('common.errorBadge', undefined, 'ERR')}
                         </span>
                         <span style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)', textAlign: 'right' }}>
-                          {ep.latencyMs !== undefined ? `${ep.latencyMs} ms` : '—'}
+                          {ep.latencyMs !== undefined ? t('common.ms', { value: ep.latencyMs }, '{value} ms') : '—'}
                         </span>
                         <span
                           style={{
@@ -583,7 +683,7 @@ export default function OverviewPage() {
                             color: tlsErr ? 'var(--error)' : tlsWarn ? 'var(--warning)' : 'var(--text-secondary)',
                           }}
                         >
-                          {ep.tlsDaysRemaining !== undefined ? `${ep.tlsDaysRemaining}d` : '—'}
+                          {ep.tlsDaysRemaining !== undefined ? t('common.daysShort', { count: ep.tlsDaysRemaining }, '{count}d') : '—'}
                         </span>
                       </div>
                     );
@@ -595,50 +695,55 @@ export default function OverviewPage() {
         </UIRow>
 
         <Surface
-          title="Incidents"
-          subtitle={openIncidents.length === 0 ? 'No open incidents' : `${openIncidents.length} open`}
+          title={t('overview.incidents.title', undefined, 'Incidents')}
+          subtitle={
+            openIncidents.length === 0
+              ? t('overview.incidents.subtitleNone', undefined, 'No open incidents')
+              : t('overview.incidents.subtitleOpen', { count: openIncidents.length }, '{count} open')
+          }
           extra={
             <UISegmented
               size="small"
               value={incidentFilter}
               onChange={(val) => setIncidentFilterChoice(val as 'open' | 'all')}
               options={[
-                { label: `Open (${openIncidents.length})`, value: 'open' },
-                { label: `All (${data.incidents.length})`, value: 'all' },
+                { label: t('overview.incidents.filterOpen', { count: openIncidents.length }, 'Open ({count})'), value: 'open' },
+                { label: t('overview.incidents.filterAll', { count: data.incidents.length }, 'All ({count})'), value: 'all' },
               ]}
             />
           }
           noPadding
         >
           <UITable<IncidentRow>
-            ariaLabel="Ops incidents"
+            ariaLabel={t('overview.incidents.ariaLabel', undefined, 'Ops incidents')}
             dataSource={filteredIncidents}
             rowKey="id"
             pagination={filteredIncidents.length > 10 ? { pageSize: 10 } : false}
             columns={[
               {
                 key: 'severity',
-                title: 'Severity',
+                title: t('overview.incidents.colSeverity', undefined, 'Severity'),
                 dataIndex: 'severity',
-                width: 104,
+                width: 120,
                 render: (_: unknown, row) => {
                   const sev = row.severity;
+                  const sevLabel = translateSeverity(sev);
                   if (row.status === 'resolved') {
                     return (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-tertiary)' }}>
-                        <StatusDot tone="neutral" label={`${sev} (resolved)`} />
-                        {sev}
+                        <StatusDot tone="neutral" label={t('incident.ariaResolved', { severity: sevLabel }, '{severity} (resolved)')} />
+                        {sevLabel}
                       </span>
                     );
                   }
-                  if (sev === 'critical') { return <UITag variant="error">critical</UITag>; }
-                  if (sev === 'warn') { return <UITag variant="warning">warn</UITag>; }
-                  return <UITag variant="info">info</UITag>;
+                  if (sev === 'critical') { return <UITag variant="error">{sevLabel}</UITag>; }
+                  if (sev === 'warn') { return <UITag variant="warning">{sevLabel}</UITag>; }
+                  return <UITag variant="info">{sevLabel}</UITag>;
                 },
               },
               {
                 key: 'entityId',
-                title: 'Entity',
+                title: t('overview.incidents.colEntity', undefined, 'Entity'),
                 dataIndex: 'entityId',
                 width: 210,
                 render: (val: unknown) => {
@@ -655,27 +760,27 @@ export default function OverviewPage() {
               },
               {
                 key: 'summary',
-                title: 'Summary',
+                title: t('overview.incidents.colSummary', undefined, 'Summary'),
                 dataIndex: 'summary',
                 render: (val: unknown) => <span style={{ fontSize: 13, fontWeight: 400, color: 'var(--text-primary)' }}>{String(val)}</span>,
               },
               {
                 key: 'status',
-                title: 'Status',
+                title: t('overview.incidents.colStatus', undefined, 'Status'),
                 dataIndex: 'status',
                 width: 96,
                 render: (val: unknown) =>
                   val === 'open' ? (
-                    <UITag variant="warning">open</UITag>
+                    <UITag variant="warning">{t('incident.status.open', undefined, 'open')}</UITag>
                   ) : (
-                    <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>resolved</span>
+                    <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{t('incident.status.resolved', undefined, 'resolved')}</span>
                   ),
               },
               {
                 key: 'openedAt',
-                title: 'Opened',
+                title: t('overview.incidents.colOpened', undefined, 'Opened'),
                 dataIndex: 'openedAt',
-                width: 180,
+                width: 190,
                 render: (val: unknown) => {
                   const iso = String(val);
                   return (
@@ -683,8 +788,8 @@ export default function OverviewPage() {
                       title={iso}
                       style={{ whiteSpace: 'nowrap', fontSize: 12, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)' }}
                     >
-                      {formatShortDateTime(iso)}{' '}
-                      <span style={{ color: 'var(--text-tertiary)' }}>({formatRelativeTime(iso)})</span>
+                      {formatShortDateTime(iso, locale)}{' '}
+                      <span style={{ color: 'var(--text-tertiary)' }}>({formatRelativeTime(iso, t)})</span>
                     </span>
                   );
                 },

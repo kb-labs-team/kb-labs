@@ -15,6 +15,7 @@
 
 import * as React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UIAlert, UIAuthShell, UIButton, UIInputPassword } from '@kb-labs/studio-ui-kit';
 import { normalizeStudioFailure } from '@kb-labs/studio-federation';
 import { authUrl } from '../auth/api-base.js';
@@ -24,6 +25,7 @@ import styles from './account-pages.module.css';
 export function RecoverOwnerPage() {
   const navigate = useNavigate();
   const auth = React.useContext(AuthContext);
+  const { t } = useLocale();
 
   const [code, setCode] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
@@ -60,7 +62,7 @@ export function RecoverOwnerPage() {
 
     const trimmed = code.trim();
     if (!trimmed) {
-      setError('Recovery code is required');
+      setError(t('auth.recover.codeRequired', undefined, 'Recovery code is required'));
       return;
     }
 
@@ -78,15 +80,15 @@ export function RecoverOwnerPage() {
 
       if (!response.ok) {
         if (response.status === 429) {
-          setError('Too many recovery attempts. Please wait and try again.');
+          setError(t('auth.recover.rateLimited', undefined, 'Too many recovery attempts. Please wait and try again.'));
           return;
         }
         const payload = await response.json().catch(() => null);
         const failure = payload ? normalizeStudioFailure(payload) : null;
         if (!failure || failure.code === 'KB_AUTH_RECOVERY_INVALID' || response.status === 401) {
-          setError('Invalid or expired recovery code');
+          setError(t('auth.recover.invalidCode', undefined, 'Invalid or expired recovery code'));
         } else {
-          setError('Recovery code verification failed. Issue a fresh code offline and try again.');
+          setError(t('auth.recover.failed', undefined, 'Recovery code verification failed. Issue a fresh code offline and try again.'));
         }
         return;
       }
@@ -97,7 +99,7 @@ export function RecoverOwnerPage() {
       navigate('/admin/users', { replace: true });
     } catch {
       setCode('');
-      setError('Could not reach the Gateway. Verify platform services are running and try again.');
+      setError(t('auth.recover.gatewayUnreachable', undefined, 'Could not reach the Gateway. Verify platform services are running and try again.'));
     } finally {
       setLoading(false);
     }
@@ -105,12 +107,16 @@ export function RecoverOwnerPage() {
 
   return (
     <UIAuthShell
-      title="Owner break-glass recovery"
-      description="Enter the single-use recovery code written to .kb/recovery/owner-recovery.code by kb-create doctor --recover."
+      title={t('auth.recover.title', undefined, 'Owner break-glass recovery')}
+      description={t(
+        'auth.recover.description',
+        undefined,
+        'Enter the single-use recovery code written to .kb/recovery/owner-recovery.code by kb-create doctor --recover.',
+      )}
       maxWidth={420}
     >
       <form
-        aria-label="owner recovery form"
+        aria-label={t('auth.recover.formAriaLabel', undefined, 'owner recovery form')}
         onSubmit={(event) => {
           void handleSubmit(event);
         }}
@@ -119,7 +125,7 @@ export function RecoverOwnerPage() {
       >
         <div className={styles.field}>
           <label htmlFor="recovery-code" className={styles.label}>
-            Recovery code
+            {t('auth.recover.codeLabel', undefined, 'Recovery code')}
           </label>
           <UIInputPassword
             id="recovery-code"
@@ -144,11 +150,13 @@ export function RecoverOwnerPage() {
           disabled={loading}
           className={styles.submit}
         >
-          {loading ? 'Verifying…' : 'Recover Owner session'}
+          {loading
+            ? t('auth.recover.verifying', undefined, 'Verifying…')
+            : t('auth.recover.submit', undefined, 'Recover Owner session')}
         </UIButton>
 
         <p className={styles.linkRow} style={{ marginTop: 16, marginBottom: 0 }}>
-          <Link to="/login">Back to sign in</Link>
+          <Link to="/login">{t('auth.recover.backToSignIn', undefined, 'Back to sign in')}</Link>
         </p>
       </form>
     </UIAuthShell>

@@ -1,4 +1,5 @@
 import { UICard, formatMs, formatNumber } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 import styles from './permissions.module.css';
 
 interface ResourceQuotasProps {
@@ -10,15 +11,16 @@ interface ResourceQuotasProps {
 }
 
 export function ResourceQuotas({ quotas }: ResourceQuotasProps) {
+  const { t } = useLocale();
   const items: Array<{ label: string; value: string; unit?: string }> = [];
   if (quotas.timeoutMs !== undefined) {
-    items.push({ label: 'Timeout', value: formatMs(quotas.timeoutMs) });
+    items.push({ label: t('plugins.permissions.timeout', undefined, 'Timeout'), value: formatMs(quotas.timeoutMs) });
   }
   if (quotas.memoryMb !== undefined) {
-    items.push({ label: 'Memory', value: formatNumber(quotas.memoryMb), unit: 'MB' });
+    items.push({ label: t('plugins.permissions.memory', undefined, 'Memory'), value: formatNumber(quotas.memoryMb), unit: t('plugins.permissions.mb', undefined, 'MB') });
   }
   if (quotas.cpuMs !== undefined) {
-    items.push({ label: 'CPU time', value: formatMs(quotas.cpuMs) });
+    items.push({ label: t('plugins.permissions.cpuTime', undefined, 'CPU time'), value: formatMs(quotas.cpuMs) });
   }
 
   if (items.length === 0) {
@@ -27,8 +29,8 @@ export function ResourceQuotas({ quotas }: ResourceQuotasProps) {
 
   return (
     <UICard
-      title="Resource Quotas"
-      subtitle="Maximum resource limits to prevent runaway processes and ensure system stability."
+      title={t('plugins.permissions.quotasTitle', undefined, 'Resource Quotas')}
+      subtitle={t('plugins.permissions.quotasSubtitle', undefined, 'Maximum resource limits to prevent runaway processes and ensure system stability.')}
     >
       <div className={styles.quotaStrip}>
         {items.map((item) => (

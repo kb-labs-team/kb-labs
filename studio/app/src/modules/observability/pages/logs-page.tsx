@@ -34,6 +34,7 @@ import {
 } from '@kb-labs/studio-ui-kit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { useLogStream, usePluginsRegistry } from '@kb-labs/studio-data-client';
 import type { LogRecord, LogSummarizeResponse } from '@kb-labs/studio-data-client';
 import type { Dayjs } from 'dayjs';
@@ -45,23 +46,16 @@ import { LogInspectorDrawer, type LogFilterKey } from '../components/LogInspecto
 import { resolveLogTimeRange, TIME_RANGES } from '../log-time-range';
 import styles from './logs-page.module.css';
 
-const LEVEL_OPTIONS = [
-  { label: 'Trace', value: 'trace' },
-  { label: 'Debug', value: 'debug' },
-  { label: 'Info', value: 'info' },
-  { label: 'Warn', value: 'warn' },
-  { label: 'Error', value: 'error' },
-  { label: 'Fatal', value: 'fatal' },
-];
+const LEVEL_OPTION_KEYS = ['trace', 'debug', 'info', 'warn', 'error', 'fatal'] as const;
 
-const QUESTION_TEMPLATES = [
-  { label: 'What happened?', value: 'What happened in these logs?' },
-  { label: 'Show errors', value: 'What errors occurred and what caused them?' },
-  { label: 'Find patterns', value: 'Are there any patterns or repeated issues?' },
-  { label: 'Performance issues', value: 'Are there any performance or latency issues?' },
-  { label: 'Timeline', value: 'Give me a timeline of key events' },
-  { label: 'Root cause', value: 'What is the root cause of the errors?' },
-];
+const QUESTION_TEMPLATE_KEYS = [
+  { key: 'whatHappened', label: 'What happened?', value: 'What happened in these logs?' },
+  { key: 'showErrors', label: 'Show errors', value: 'What errors occurred and what caused them?' },
+  { key: 'findPatterns', label: 'Find patterns', value: 'Are there any patterns or repeated issues?' },
+  { key: 'performance', label: 'Performance issues', value: 'Are there any performance or latency issues?' },
+  { key: 'timeline', label: 'Timeline', value: 'Give me a timeline of key events' },
+  { key: 'rootCause', label: 'Root cause', value: 'What is the root cause of the errors?' },
+] as const;
 
 function getLogTraceId(log: LogRecord): string | undefined {
   const val = log.traceId ?? log.trace;
@@ -119,6 +113,7 @@ function levelsToPreset(levels: string[]): 'all' | 'warn' | 'error' | 'custom' {
 }
 
 export function LogsPage() {
+  const { t } = useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const { projectId: selectedProjectId, setProjectId } = useProjectContext();
   const sources = useDataSources();
@@ -496,7 +491,13 @@ export function LogsPage() {
       });
       setSummaryResult(result);
     } catch (err: unknown) {
-      UIMessage.error('Failed to generate summary: ' + (err instanceof Error ? err.message : String(err)));
+      UIMessage.error(
+        t(
+          'observability.logs.summarizeError',
+          { error: err instanceof Error ? err.message : String(err) },
+          'Failed to generate summary: {error}',
+        ),
+      );
     } finally {
       setSummarizing(false);
     }
@@ -504,19 +505,56 @@ export function LogsPage() {
 
   const severityPreset = levelsToPreset(selectedLevels);
 
+  const levelOptions = useMemo(
+    () =>
+      LEVEL_OPTION_KEYS.map((lvl) => ({
+        value: lvl,
+        label: t(
+          `observability.logs.level${lvl.charAt(0).toUpperCase()}${lvl.slice(1)}`,
+          undefined,
+          lvl.charAt(0).toUpperCase() + lvl.slice(1),
+        ),
+      })),
+    [t],
+  );
+
+  const timeRangeOptions = useMemo(
+    () =>
+      Object.entries(TIME_RANGES).map(([key, { label }]) => ({
+        value: key,
+        label: t(`observability.timeRange.${key}`, undefined, label),
+      })),
+    [t],
+  );
+
+  const timeRangeLabel = (key: string) => {
+    const entry = TIME_RANGES[key as keyof typeof TIME_RANGES];
+    return entry ? t(`observability.timeRange.${key}`, undefined, entry.label) : key;
+  };
+
+  const questionTemplates = useMemo(
+    () =>
+      QUESTION_TEMPLATE_KEYS.map((item) => ({
+        key: item.key,
+        label: t(`observability.logs.questions.${item.key}Label`, undefined, item.label),
+        value: t(`observability.logs.questions.${item.key}Value`, undefined, item.value),
+      })),
+    [t],
+  );
+
   return (
     <UIPage>
       <UIPageHeader
-        title="Logs"
-        description="Structured platform logs and live stream"
+        title={t('observability.logs.title', undefined, 'Logs')}
+        description={t('observability.logs.description', undefined, 'Structured platform logs and live stream')}
         actions={
           <div className={styles.headerActions}>
             <UISegmented
               value={viewMode}
               onChange={(value) => updateParams({ mode: value === 'live' ? 'live' : null })}
               options={[
-                { label: 'History', value: 'history' },
-                { label: 'Live', value: 'live' },
+                { label: t('observability.logs.modeHistory', undefined, 'History'), value: 'history' },
+                { label: t('observability.logs.modeLive', undefined, 'Live'), value: 'live' },
               ]}
             />
             <UIButton
@@ -529,7 +567,7 @@ export function LogsPage() {
               }}
               disabled={filteredLogs.length === 0}
             >
-              AI Summarize
+              {t('observability.logs.aiSummarize', undefined, 'AI Summarize')}
             </UIButton>
           </div>
         }
@@ -538,7 +576,7 @@ export function LogsPage() {
       <div className={styles.stack}>
         {!isConnected && !streamError && viewMode === 'live' && (
           <UIAlert
-            message="Connecting to live log stream..."
+            message={t('observability.logs.connecting', undefined, 'Connecting to live log stream...')}
             variant="info"
             showIcon
             icon={<UIIcon name="SyncOutlined" spin />}
@@ -548,7 +586,7 @@ export function LogsPage() {
         {streamError && viewMode === 'live' && (
           <UIErrorState
             layout="panel"
-            title="Live log stream unavailable"
+            title={t('observability.logs.liveUnavailableTitle', undefined, 'Live log stream unavailable')}
             description={streamError.message}
           />
         )}
@@ -556,7 +594,7 @@ export function LogsPage() {
         {viewMode === 'history' && historyError && (
           <UIErrorState
             layout="panel"
-            title="Observability logs unavailable"
+            title={t('observability.logs.historyUnavailableTitle', undefined, 'Observability logs unavailable')}
             description={historyError.message}
             onRetry={() => setHistoryRefreshToken((v) => v + 1)}
           />
@@ -584,15 +622,17 @@ export function LogsPage() {
                   else if (value === 'error') updateParams({ level: 'error,fatal' });
                 }}
                 options={[
-                  { label: 'All', value: 'all' },
-                  { label: 'Warn+', value: 'warn' },
-                  { label: 'Errors', value: 'error' },
+                  { label: t('observability.logs.presetAll', undefined, 'All'), value: 'all' },
+                  { label: t('observability.logs.presetWarn', undefined, 'Warn+'), value: 'warn' },
+                  { label: t('observability.logs.presetError', undefined, 'Errors'), value: 'error' },
                 ]}
               />
               <UIInput
                 value={searchInput}
                 onChange={(value: string) => setSearchInput(value)}
-                placeholder={viewMode === 'history' ? 'Search history…' : 'Search live logs…'}
+                placeholder={viewMode === 'history'
+                  ? t('observability.logs.searchHistoryPlaceholder', undefined, 'Search history…')
+                  : t('observability.logs.searchLivePlaceholder', undefined, 'Search live logs…')}
                 allowClear
                 prefix={<UIIcon name="SearchOutlined" style={{ color: 'var(--text-tertiary)' }} />}
                 className={styles.searchInput}
@@ -604,16 +644,16 @@ export function LogsPage() {
               <UISelect
                 mode="multiple"
                 style={{ width: '100%', minWidth: 118 }}
-                placeholder="Levels"
+                placeholder={t('observability.logs.levelsPlaceholder', undefined, 'Levels')}
                 allowClear
                 maxTagCount="responsive"
                 value={selectedLevels}
                 onChange={(values) => updateParams({ level: Array.isArray(values) && values.length ? values.join(',') : null })}
-                options={LEVEL_OPTIONS}
+                options={levelOptions}
               />
               <UISelect
                 style={{ width: '100%', minWidth: 132 }}
-                placeholder="Service"
+                placeholder={t('observability.logs.servicePlaceholder', undefined, 'Service')}
                 allowClear
                 value={serviceFilter ?? undefined}
                 onChange={(v) => updateParams({ service: (v as string) || null })}
@@ -621,7 +661,7 @@ export function LogsPage() {
               />
               <UISelect
                 style={{ width: '100%', minWidth: 140 }}
-                placeholder="Plugin"
+                placeholder={t('observability.logs.pluginPlaceholder', undefined, 'Plugin')}
                 allowClear
                 showSearch
                 value={pluginFilter ?? undefined}
@@ -632,17 +672,17 @@ export function LogsPage() {
                 style={{ width: '100%', minWidth: 118 }}
                 value={timeRange}
                 onChange={(v) => updateParams({ range: (v as string) || null })}
-                options={Object.entries(TIME_RANGES).map(([key, { label }]) => ({ label, value: key }))}
+                options={timeRangeOptions}
               />
               <UISelect
                 style={{ width: '100%', minWidth: 124 }}
                 value={groupBy}
                 onChange={(v) => setGroupBy(v as 'none' | 'trace' | 'plugin' | 'execution')}
                 options={[
-                  { label: 'No group', value: 'none' },
-                  { label: 'Trace ID', value: 'trace' },
-                  { label: 'Execution', value: 'execution' },
-                  { label: 'Plugin', value: 'plugin' },
+                  { label: t('observability.logs.groupNone', undefined, 'No group'), value: 'none' },
+                  { label: t('observability.logs.groupTrace', undefined, 'Trace ID'), value: 'trace' },
+                  { label: t('observability.logs.groupExecution', undefined, 'Execution'), value: 'execution' },
+                  { label: t('observability.logs.groupPlugin', undefined, 'Plugin'), value: 'plugin' },
                 ]}
               />
             </>
@@ -669,7 +709,7 @@ export function LogsPage() {
               </UITag>
             ))}
             <UIButton size="small" variant="text" onClick={clearAllFilters}>
-              Clear all
+              {t('observability.logs.clearAll', undefined, 'Clear all')}
             </UIButton>
           </div>
         )}
@@ -680,23 +720,23 @@ export function LogsPage() {
               <span className={styles.summaryStrong}>
                 {(viewMode === 'history' ? historyTotal : filteredLogs.length).toLocaleString()}
               </span>{' '}
-              matched
+              {t('observability.logs.matched', undefined, 'matched')}
             </span>
             <span>·</span>
             <span className={stats.errorCount > 0 ? styles.summaryError : undefined}>
-              {stats.errorCount} {stats.errorCount === 1 ? 'error' : 'errors'}
+              {t('observability.logs.errorCount', { count: stats.errorCount }, '{count, plural, one {# error} other {# errors}}')}
             </span>
             <span>·</span>
             <span className={stats.warningCount > 0 ? styles.summaryWarning : undefined}>
-              {stats.warningCount} {stats.warningCount === 1 ? 'warning' : 'warnings'}
+              {t('observability.logs.warningCount', { count: stats.warningCount }, '{count, plural, one {# warning} other {# warnings}}')}
             </span>
             <span>·</span>
             <span>
-              {stats.uniqueTraces.size} {stats.uniqueTraces.size === 1 ? 'trace' : 'traces'}
+              {t('observability.logs.traceCount', { count: stats.uniqueTraces.size }, '{count, plural, one {# trace} other {# traces}}')}
             </span>
             <span>·</span>
             <span>
-              {stats.uniqueExecutions.size} {stats.uniqueExecutions.size === 1 ? 'execution' : 'executions'}
+              {t('observability.logs.executionCount', { count: stats.uniqueExecutions.size }, '{count, plural, one {# execution} other {# executions}}')}
             </span>
           </div>
           <div className={styles.summaryRight}>
@@ -708,10 +748,12 @@ export function LogsPage() {
                   onClick={() => setIsPaused(!isPaused)}
                   variant={isPaused ? 'primary' : 'default'}
                 >
-                  {isPaused ? 'Resume' : 'Pause'}
+                  {isPaused
+                    ? t('observability.logs.resume', undefined, 'Resume')
+                    : t('observability.logs.pause', undefined, 'Pause')}
                 </UIButton>
                 <UIButton size="small" variant="text" onClick={clearLogs}>
-                  Clear
+                  {t('observability.logs.clear', undefined, 'Clear')}
                 </UIButton>
               </>
             ) : (
@@ -722,7 +764,7 @@ export function LogsPage() {
                 loading={historyLoading}
                 onClick={() => setHistoryRefreshToken((v) => v + 1)}
               >
-                Refresh
+                {t('observability.logs.refresh', undefined, 'Refresh')}
               </UIButton>
             )}
           </div>
@@ -735,11 +777,11 @@ export function LogsPage() {
               </div>
             ) : filteredLogs.length === 0 ? (
               <UIEmptyState
-                title="No logs match current filters"
+                title={t('observability.logs.emptyTitle', undefined, 'No logs match current filters')}
                 description={
                   viewMode === 'history'
-                    ? 'Adjust filters or widen the time range to see more stored records.'
-                    : 'Waiting for new log records matching the active filters.'
+                    ? t('observability.logs.emptyHistoryDescription', undefined, 'Adjust filters or widen the time range to see more stored records.')
+                    : t('observability.logs.emptyLiveDescription', undefined, 'Waiting for new log records matching the active filters.')
                 }
               />
             ) : groupBy === 'none' ? (
@@ -765,7 +807,11 @@ export function LogsPage() {
                           showSizeChanger: true,
                           pageSizeOptions: ['25', '50', '100', '200'],
                           showTotal: (total: number, range: [number, number]) =>
-                            `Showing ${range[0]}-${range[1]} of ${total} logs`,
+                            t(
+                              'observability.logs.showingRange',
+                              { start: range[0], end: range[1], total },
+                              'Showing {start}-{end} of {total} logs',
+                            ),
                           onChange: (page: number, pageSize: number) => {
                             if (pageSize !== historyPageSize) {
                               setHistoryPageSize(pageSize);
@@ -779,7 +825,8 @@ export function LogsPage() {
                         ? {
                             pageSize: 50,
                             showSizeChanger: true,
-                            showTotal: (total: number) => `Total ${total} logs`,
+                            showTotal: (total: number) =>
+                              t('observability.logs.totalLogs', { total }, 'Total {total} logs'),
                             pageSizeOptions: ['25', '50', '100', '200'],
                           }
                         : false
@@ -791,7 +838,11 @@ export function LogsPage() {
                 ghost
                 items={Array.from(groupedLogs?.entries() ?? []).map(([key, groupLogs]) => ({
                   key,
-                  label: `${key} (${groupLogs.length} logs)`,
+                  label: t(
+                    'observability.logs.groupLabel',
+                    { key, count: groupLogs.length },
+                    '{key} ({count} logs)',
+                  ),
                   children: (
                     <div>
                       {groupLogs.map((log, index) => (
@@ -822,7 +873,7 @@ export function LogsPage() {
         title={
           <UISpace>
             <UIIcon name="RobotOutlined" />
-            <span>AI Log Summarization</span>
+            <span>{t('observability.logs.modalTitle', undefined, 'AI Log Summarization')}</span>
           </UISpace>
         }
         open={summarizeModalOpen}
@@ -830,7 +881,7 @@ export function LogsPage() {
         width={800}
         footer={[
           <UIButton key="cancel" onClick={() => setSummarizeModalOpen(false)}>
-            Cancel
+            {t('observability.logs.cancel', undefined, 'Cancel')}
           </UIButton>,
           <UIButton
             key="summarize"
@@ -840,7 +891,7 @@ export function LogsPage() {
             onClick={handleSummarize}
             disabled={!customQuestion.trim()}
           >
-            Generate Summary
+            {t('observability.logs.generateSummary', undefined, 'Generate Summary')}
           </UIButton>,
         ]}
       >
@@ -855,30 +906,30 @@ export function LogsPage() {
           >
             <UIRow gutter={16}>
               <UICol span={6}>
-                <UITypographyText type="secondary">Logs to analyze:</UITypographyText>
+                <UITypographyText type="secondary">{t('observability.logs.logsToAnalyze', undefined, 'Logs to analyze:')}</UITypographyText>
                 <div><UITypographyText strong>{filteredLogs.length}</UITypographyText></div>
               </UICol>
               <UICol span={6}>
-                <UITypographyText type="secondary">Errors:</UITypographyText>
+                <UITypographyText type="secondary">{t('observability.logs.errorsLabel', undefined, 'Errors:')}</UITypographyText>
                 <div><UITypographyText type="danger" strong>{stats.errorCount}</UITypographyText></div>
               </UICol>
               <UICol span={6}>
-                <UITypographyText type="secondary">Warnings:</UITypographyText>
+                <UITypographyText type="secondary">{t('observability.logs.warningsLabel', undefined, 'Warnings:')}</UITypographyText>
                 <div><UITypographyText type="warning" strong>{stats.warningCount}</UITypographyText></div>
               </UICol>
               <UICol span={6}>
-                <UITypographyText type="secondary">Time range:</UITypographyText>
-                <div><UITypographyText strong>{TIME_RANGES[timeRange as keyof typeof TIME_RANGES]?.label ?? timeRange}</UITypographyText></div>
+                <UITypographyText type="secondary">{t('observability.logs.timeRangeLabel', undefined, 'Time range:')}</UITypographyText>
+                <div><UITypographyText strong>{timeRangeLabel(timeRange)}</UITypographyText></div>
               </UICol>
             </UIRow>
           </div>
 
           <div>
-            <UITypographyText strong>Quick Questions:</UITypographyText>
+            <UITypographyText strong>{t('observability.logs.quickQuestions', undefined, 'Quick Questions:')}</UITypographyText>
             <div style={{ marginTop: 8 }}>
               <UISpace wrap>
-                {QUESTION_TEMPLATES.map((template) => (
-                  <UIButton key={template.label} size="small" onClick={() => setCustomQuestion(template.value)}>
+                {questionTemplates.map((template) => (
+                  <UIButton key={template.key} size="small" onClick={() => setCustomQuestion(template.value)}>
                     {template.label}
                   </UIButton>
                 ))}
@@ -889,34 +940,38 @@ export function LogsPage() {
           <UIDivider style={{ margin: '8px 0' }} />
 
           <div>
-            <UITypographyText strong>Your Question:</UITypographyText>
+            <UITypographyText strong>{t('observability.logs.yourQuestion', undefined, 'Your Question:')}</UITypographyText>
             <UIInputTextArea
               value={customQuestion}
               onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setCustomQuestion(e.target.value)}
-              placeholder="Ask anything about these logs... (e.g., 'What went wrong in the last 5 minutes?')"
+              placeholder={t(
+                'observability.logs.questionPlaceholder',
+                undefined,
+                "Ask anything about these logs... (e.g., 'What went wrong in the last 5 minutes?')",
+              )}
               rows={3}
               style={{ marginTop: 8 }}
             />
           </div>
 
           <div>
-            <UITypographyText strong>Include in context:</UITypographyText>
+            <UITypographyText strong>{t('observability.logs.includeInContext', undefined, 'Include in context:')}</UITypographyText>
             <div style={{ marginTop: 8 }}>
               <UISpace direction="vertical">
                 <UICheckbox checked={includeContext.errors} onChange={(checked) => setIncludeContext({ ...includeContext, errors: checked })}>
-                  Error messages and stack traces
+                  {t('observability.logs.includeErrors', undefined, 'Error messages and stack traces')}
                 </UICheckbox>
                 <UICheckbox checked={includeContext.warnings} onChange={(checked) => setIncludeContext({ ...includeContext, warnings: checked })}>
-                  Warning messages
+                  {t('observability.logs.includeWarnings', undefined, 'Warning messages')}
                 </UICheckbox>
                 <UICheckbox checked={includeContext.info} onChange={(checked) => setIncludeContext({ ...includeContext, info: checked })}>
-                  Info-level logs
+                  {t('observability.logs.includeInfo', undefined, 'Info-level logs')}
                 </UICheckbox>
                 <UICheckbox checked={includeContext.metadata} onChange={(checked) => setIncludeContext({ ...includeContext, metadata: checked })}>
-                  Metadata (traceId, executionId, etc.)
+                  {t('observability.logs.includeMetadata', undefined, 'Metadata (traceId, executionId, etc.)')}
                 </UICheckbox>
                 <UICheckbox checked={includeContext.stackTraces} onChange={(checked) => setIncludeContext({ ...includeContext, stackTraces: checked })}>
-                  Full stack traces
+                  {t('observability.logs.includeStackTraces', undefined, 'Full stack traces')}
                 </UICheckbox>
               </UISpace>
             </div>
@@ -948,14 +1003,20 @@ export function LogsPage() {
                     marginBottom: 8,
                   }}
                 >
-                  Statistics
+                  {t('observability.logs.statisticsHeading', undefined, 'Statistics')}
                 </div>
                 <UIDescriptions column={2} size="small">
-                  <UIDescriptionsItem label="Total Logs">{summaryResult.summary.total}</UIDescriptionsItem>
-                  <UIDescriptionsItem label="Time Range">
+                  <UIDescriptionsItem label={t('observability.logs.totalLogsLabel', undefined, 'Total Logs')}>
+                    {summaryResult.summary.total}
+                  </UIDescriptionsItem>
+                  <UIDescriptionsItem label={t('observability.logs.timeRangeSummaryLabel', undefined, 'Time Range')}>
                     {summaryResult.summary.timeRange.from && summaryResult.summary.timeRange.to
-                      ? `${summaryResult.summary.timeRange.from} to ${summaryResult.summary.timeRange.to}`
-                      : 'All time'}
+                      ? t(
+                          'observability.logs.rangeTo',
+                          { from: summaryResult.summary.timeRange.from, to: summaryResult.summary.timeRange.to },
+                          '{from} to {to}',
+                        )
+                      : t('observability.timeRange.all', undefined, 'All time')}
                   </UIDescriptionsItem>
                 </UIDescriptions>
               </div>
@@ -964,7 +1025,7 @@ export function LogsPage() {
                   variant="info"
                   showIcon
                   icon={<UIIcon name="RobotOutlined" />}
-                  message="AI Analysis"
+                  message={t('observability.logs.aiAnalysis', undefined, 'AI Analysis')}
                   description={summaryResult.aiSummary}
                 />
               )}

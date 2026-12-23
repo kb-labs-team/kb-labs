@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useShellBack } from '@kb-labs/studio-hooks';
+import { useLocale, useShellBack } from '@kb-labs/studio-hooks';
 import { ArrowLeft } from 'lucide-react';
 import {
   UIButton,
@@ -47,15 +47,6 @@ function formatTimeOnly(timestamp: string | number): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
 }
 
-function formatRelativeTime(timestamp: string | number): string {
-  const ms = typeof timestamp === 'number' ? timestamp : new Date(timestamp).getTime();
-  const seconds = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (seconds < 60) return `${seconds}s ago`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
-  return `${Math.floor(seconds / 86400)}d ago`;
-}
-
 const CORRELATION_DEFS: Array<{ param: string; label: string; read: (l: LogRecord) => unknown }> = [
   { param: 'traceId', label: 'traceId', read: (l) => l.traceId ?? l.trace },
   { param: 'requestId', label: 'requestId', read: (l) => l.requestId },
@@ -67,10 +58,29 @@ const CORRELATION_DEFS: Array<{ param: string; label: string; read: (l: LogRecor
 ];
 
 export function LogDetailPage() {
-  useShellBack({ to: '/observability/logs', label: 'Back to Logs' });
+  const { t } = useLocale();
+  useShellBack({
+    to: '/observability/logs',
+    label: t('observability.logDetail.backToLogs', undefined, 'Back to Logs'),
+  });
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const sources = useDataSources();
+
+  const formatRelativeTimeLocalized = (timestamp: string | number): string => {
+    const ms = typeof timestamp === 'number' ? timestamp : new Date(timestamp).getTime();
+    const seconds = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+    if (seconds < 60) {
+      return t('observability.logDetail.secondsAgo', { count: seconds }, '{count}s ago');
+    }
+    if (seconds < 3600) {
+      return t('observability.logDetail.minutesAgo', { count: Math.floor(seconds / 60) }, '{count}m ago');
+    }
+    if (seconds < 86400) {
+      return t('observability.logDetail.hoursAgo', { count: Math.floor(seconds / 3600) }, '{count}h ago');
+    }
+    return t('observability.logDetail.daysAgo', { count: Math.floor(seconds / 86400) }, '{count}d ago');
+  };
 
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<Error | null>(null);
@@ -120,7 +130,7 @@ export function LogDetailPage() {
           <div className={styles.topBar}>
             <Link to="/observability/logs" className={styles.backLink}>
               <ArrowLeft size={14} />
-              <span>Logs</span>
+              <span>{t('observability.logDetail.logs', undefined, 'Logs')}</span>
             </Link>
           </div>
           <section className={styles.surface}>
@@ -138,16 +148,20 @@ export function LogDetailPage() {
           <div className={styles.topBar}>
             <Link to="/observability/logs" className={styles.backLink}>
               <ArrowLeft size={14} />
-              <span>Logs</span>
+              <span>{t('observability.logDetail.logs', undefined, 'Logs')}</span>
             </Link>
           </div>
           <UIErrorState
             layout="panel"
-            title={error ? 'Could not load log' : 'Log not found'}
-            description={error ? error.message : `No stored log entry matches ID "${id ?? ''}".`}
+            title={error
+              ? t('observability.logDetail.loadErrorTitle', undefined, 'Could not load log')
+              : t('observability.logDetail.notFoundTitle', undefined, 'Log not found')}
+            description={error
+              ? error.message
+              : t('observability.logDetail.notFoundDescription', { id: id ?? '' }, 'No stored log entry matches ID "{id}".')}
             onRetry={() => navigate('/observability/logs')}
             showRetry
-            retryText="Back to Logs"
+            retryText={t('observability.logDetail.backToLogs', undefined, 'Back to Logs')}
           />
         </div>
       </UIPage>
@@ -185,7 +199,7 @@ export function LogDetailPage() {
   const fieldsTab = (
     <div>
       <UIInput
-        placeholder="Search fields…"
+        placeholder={t('observability.logDetail.searchFieldsPlaceholder', undefined, 'Search fields…')}
         value={fieldSearch}
         onChange={(value: string) => setFieldSearch(value)}
         allowClear
@@ -203,7 +217,9 @@ export function LogDetailPage() {
         })}
         {fieldEntries.length === 0 && (
           <div className={styles.fieldRow}>
-            <span className={styles.surfaceSubtitle}>No fields match &ldquo;{fieldSearch}&rdquo;.</span>
+            <span className={styles.surfaceSubtitle}>
+              {t('observability.logDetail.noMatchingFields', { query: fieldSearch }, 'No fields match “{query}”.')}
+            </span>
           </div>
         )}
       </div>
@@ -225,8 +241,8 @@ export function LogDetailPage() {
             <span className={styles.logId}>{log.id ?? id}</span>
           </div>
           <div className={styles.topActions}>
-            <UICopyButton value={window.location.href} size="small" label="Copy link" />
-            <UICopyButton value={jsonString} size="small" label="Copy JSON" />
+            <UICopyButton value={window.location.href} size="small" label={t('observability.logDetail.copyLink', undefined, 'Copy link')} />
+            <UICopyButton value={jsonString} size="small" label={t('observability.logDetail.copyJson', undefined, 'Copy JSON')} />
           </div>
         </header>
 
@@ -238,7 +254,7 @@ export function LogDetailPage() {
               {levelLabel}
             </span>
             <span className={styles.timestamp}>{formatDateTime(log.time)}</span>
-            <span className={styles.relative}>({formatRelativeTime(log.time)})</span>
+            <span className={styles.relative}>({formatRelativeTimeLocalized(log.time)})</span>
             {serviceId && serviceId !== pluginId && (
               <span className={styles.serviceBadge}>{serviceId}</span>
             )}
@@ -246,7 +262,7 @@ export function LogDetailPage() {
             {reasonCode && <span className={styles.reasonBadge}>{reasonCode}</span>}
           </div>
 
-          <h1 className={styles.message}>{String(log.msg ?? '(no message)')}</h1>
+          <h1 className={styles.message}>{String(log.msg ?? t('observability.logDetail.noMessage', undefined, '(no message)'))}</h1>
 
           {errorDetails && (
             <div className={styles.errorBlock}>
@@ -258,7 +274,9 @@ export function LogDetailPage() {
                 {errorDetails.stack && (
                   <div style={{ display: 'inline-flex', gap: 6 }}>
                     <UIButton size="small" variant="text" onClick={() => setStackOpen((v) => !v)}>
-                      {stackOpen ? 'Hide stack' : 'Show stack'}
+                      {stackOpen
+                        ? t('observability.logDetail.hideStack', undefined, 'Hide stack')
+                        : t('observability.logDetail.showStack', undefined, 'Show stack')}
                     </UIButton>
                     <UICopyButton value={errorDetails.stack} size="small" />
                   </div>
@@ -284,7 +302,9 @@ export function LogDetailPage() {
                         <span className={styles.corrValue} title={strVal}>{strVal}</span>
                       </div>
                       <div className={styles.corrActions}>
-                        <Link to={filterUrl} className={styles.filterLink}>Filter</Link>
+                        <Link to={filterUrl} className={styles.filterLink}>
+                          {t('observability.logDetail.filter', undefined, 'Filter')}
+                        </Link>
                         <UICopyButton value={strVal} size="small" />
                       </div>
                     </div>
@@ -300,11 +320,13 @@ export function LogDetailPage() {
           <section className={styles.surface}>
             <div className={styles.surfaceHeader}>
               <div className={styles.surfaceTitleGroup}>
-                <h2 className={styles.surfaceTitle}>Related logs</h2>
+                <h2 className={styles.surfaceTitle}>{t('observability.logDetail.relatedLogs', undefined, 'Related logs')}</h2>
                 <span className={styles.surfaceCount}>{relatedLogs.length}</span>
               </div>
               <span className={styles.surfaceSubtitle}>
-                {hasTraceCorrelation ? 'Same correlation ID' : '±1 min around this entry'}
+                {hasTraceCorrelation
+                  ? t('observability.logDetail.sameCorrelationId', undefined, 'Same correlation ID')
+                  : t('observability.logDetail.aroundThisEntry', undefined, '±1 min around this entry')}
               </span>
             </div>
 
@@ -328,7 +350,7 @@ export function LogDetailPage() {
                     )}
                     {rlPlugin && <span className={styles.pluginBadge}>[{rlPlugin}]</span>}
                     <span className={`${styles.relatedMsg} ${rlQuiet ? styles.relatedMsgMuted : ''}`}>
-                      {String(rl.msg ?? '(no message)')}
+                      {String(rl.msg ?? t('observability.logDetail.noMessage', undefined, '(no message)'))}
                     </span>
                   </>
                 );
@@ -358,8 +380,12 @@ export function LogDetailPage() {
         <section className={styles.surface}>
           <UITabs
             items={[
-              { key: 'fields', label: `Fields (${Object.keys(log).length})`, children: fieldsTab },
-              { key: 'raw', label: 'Raw JSON', children: rawTab },
+              {
+                key: 'fields',
+                label: t('observability.logDetail.tabFields', { count: Object.keys(log).length }, 'Fields ({count})'),
+                children: fieldsTab,
+              },
+              { key: 'raw', label: t('observability.logDetail.tabRaw', undefined, 'Raw JSON'), children: rawTab },
             ]}
           />
         </section>

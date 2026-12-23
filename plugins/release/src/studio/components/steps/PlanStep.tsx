@@ -18,8 +18,10 @@ import {
   UIIcon,
   UIAlert,
   useAsyncAction,
+  useData,
+  useMutateData,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
-import { useData, useMutateData } from '@kb-labs/sdk/studio';
 import type {
   StatusResponse,
   PlanResponse,
@@ -37,6 +39,7 @@ interface PlanStepProps {
 const INITIAL_COMMITS_COUNT = 5;
 
 export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: PlanStepProps) {
+  const { t } = usePluginI18n('@kb-labs/release');
   const [useLLM, setUseLLM] = React.useState(true);
   const [showAllCommits, setShowAllCommits] = React.useState(false);
 
@@ -63,11 +66,27 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
     {
       successMessage: (result) => {
         const confidencePercent = result.confidence ? Math.round(result.confidence * 100) : 0;
-        const tokensInfo = result.tokensUsed ? `, ${result.tokensUsed} tokens` : '';
-        const method = useLLM ? 'AI-powered' : 'Simple';
-        return `${method} plan generated (${confidencePercent}% confidence${tokensInfo})`;
+        const method = useLLM
+          ? t('plan.method.ai', undefined, 'AI-powered')
+          : t('plan.method.simple', undefined, 'Simple');
+        if (result.tokensUsed) {
+          return t(
+            'plan.generatedSuccessWithTokens',
+            { method, confidence: confidencePercent, tokens: result.tokensUsed },
+            '{method} plan generated ({confidence}% confidence, {tokens, plural, one {# token} other {# tokens}})',
+          );
+        }
+        return t(
+          'plan.generatedSuccess',
+          { method, confidence: confidencePercent },
+          '{method} plan generated ({confidence}% confidence)',
+        );
       },
-      errorMessage: (error) => `Failed to generate plan: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      errorMessage: (error) => t(
+        'plan.generatedError',
+        { error: error instanceof Error ? error.message : t('common.unknownError', undefined, 'Unknown error') },
+        'Failed to generate plan: {error}',
+      ),
       onSuccess: () => {
         void refetchStatus();
         void refetchPlan();
@@ -89,7 +108,11 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
       return (
         <UICard>
           <UIEmptyState
-            description={`No unreleased changes since ${gitTimelineData?.lastTag ?? 'last release'}`}
+            description={t(
+              'plan.noUnreleasedSince',
+              { tag: gitTimelineData?.lastTag ?? t('plan.lastReleaseTag', undefined, 'last release') },
+              'No unreleased changes since {tag}',
+            )}
             image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
           />
         </UICard>
@@ -98,12 +121,12 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
     return (
       <UICard>
         <UIEmptyState
-          description="No release plan generated yet"
+          description={t('plan.empty', undefined, 'No release plan generated yet')}
           image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
         >
           <UISpace direction="vertical" size="middle" style={{ display: 'flex', alignItems: 'center' }}>
             <UICheckbox checked={useLLM} onChange={(checked) => setUseLLM(checked)}>
-              Use AI-powered analysis (requires LLM)
+              {t('plan.useAiLong', undefined, 'Use AI-powered analysis (requires LLM)')}
             </UICheckbox>
             <UIButton
               variant="primary"
@@ -112,12 +135,12 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
               loading={generateLoading}
               size="large"
             >
-              Generate Release Plan
+              {t('plan.generate', undefined, 'Generate Release Plan')}
             </UIButton>
             <UITypographyText type="secondary" style={{ fontSize: 12 }}>
               {useLLM
-                ? 'AI will analyze git history and provide intelligent reasoning for version bumps'
-                : 'Generate plan using conventional commits analysis'}
+                ? t('plan.hint.ai', undefined, 'AI will analyze git history and provide intelligent reasoning for version bumps')
+                : t('plan.hint.simple', undefined, 'Generate plan using conventional commits analysis')}
             </UITypographyText>
           </UISpace>
         </UIEmptyState>
@@ -135,15 +158,15 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
     return (
       <UICard>
         <UIEmptyState
-          description="Plan exists but contains no packages"
+          description={t('plan.emptyPackages', undefined, 'Plan exists but contains no packages')}
           image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
         >
           <UISpace direction="vertical" size="middle" style={{ display: 'flex', alignItems: 'center' }}>
             <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-              This may happen if there are no changes to release or the scope has no packages.
+              {t('plan.emptyPackagesHint', undefined, 'This may happen if there are no changes to release or the scope has no packages.')}
             </UITypographyText>
             <UICheckbox checked={useLLM} onChange={(checked) => setUseLLM(checked)}>
-              Use AI-powered analysis
+              {t('plan.useAiShort', undefined, 'Use AI-powered analysis')}
             </UICheckbox>
             <UIButton
               variant="primary"
@@ -151,7 +174,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
               onClick={() => void handleGenerate()}
               loading={generateLoading}
             >
-              Regenerate Plan
+              {t('plan.regeneratePlan', undefined, 'Regenerate Plan')}
             </UIButton>
           </UISpace>
         </UIEmptyState>
@@ -161,7 +184,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
 
   const columns = [
     {
-      title: 'Package',
+      title: t('common.package', undefined, 'Package'),
       dataIndex: 'name',
       key: 'name',
       width: 280,
@@ -171,7 +194,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
       ),
     },
     {
-      title: 'Current',
+      title: t('common.current', undefined, 'Current'),
       dataIndex: 'currentVersion',
       key: 'currentVersion',
       width: 180,
@@ -183,7 +206,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
       ) : '-',
     },
     {
-      title: 'Next',
+      title: t('common.next', undefined, 'Next'),
       dataIndex: 'nextVersion',
       key: 'nextVersion',
       width: 180,
@@ -195,7 +218,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
       ) : '-',
     },
     {
-      title: 'Bump',
+      title: t('common.bump', undefined, 'Bump'),
       dataIndex: 'bump',
       key: 'bump',
       width: 80,
@@ -206,7 +229,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
       },
     },
     {
-      title: 'Reason',
+      title: t('common.reason', undefined, 'Reason'),
       dataIndex: 'reason',
       key: 'reason',
       ellipsis: true,
@@ -220,20 +243,20 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
     <UICard
       title={
         <UISpace>
-          <span>Release Plan Ready</span>
-          <UITag variant="info">{plan.packages.length} package(s)</UITag>
+          <span>{t('plan.readyTitle', undefined, 'Release Plan Ready')}</span>
+          <UITag variant="info">{t('plan.packageCount', { count: plan.packages.length }, '{count, plural, =0 {0 packages} one {# package} other {# packages}}')}</UITag>
         </UISpace>
       }
       extra={
         <UISpace>
-          <UICheckbox checked={useLLM} onChange={(checked) => setUseLLM(checked)}>Use AI</UICheckbox>
+          <UICheckbox checked={useLLM} onChange={(checked) => setUseLLM(checked)}>{t('common.useAi', undefined, 'Use AI')}</UICheckbox>
           <UIButton
             icon={<UIIcon name="ThunderboltOutlined" />}
             onClick={() => void handleGenerate()}
             loading={generateLoading}
             size="small"
           >
-            Regenerate
+            {t('common.regenerate', undefined, 'Regenerate')}
           </UIButton>
         </UISpace>
       }
@@ -246,8 +269,8 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
           items={[
             {
               key: 'timeline',
-              label: 'Git Timeline',
-              extra: <UISpace><UITag>{gitTimelineData.unreleased} commits</UITag></UISpace>,
+              label: t('plan.gitTimeline', undefined, 'Git Timeline'),
+              extra: <UISpace><UITag>{t('plan.commitsCount', { count: gitTimelineData.unreleased }, '{count, plural, =0 {0 commits} one {# commit} other {# commits}}')}</UITag></UISpace>,
               children: (
                 <>
                   {gitTimelineData.suggestedVersion && (
@@ -298,7 +321,9 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
                       onClick={() => setShowAllCommits(!showAllCommits)}
                       style={{ padding: 0 }}
                     >
-                      {showAllCommits ? 'Show less' : `Show ${(gitTimelineData.commits?.length ?? 0) - INITIAL_COMMITS_COUNT} more`}
+                      {showAllCommits
+                        ? t('plan.showLess', undefined, 'Show less')
+                        : t('plan.showMore', { count: (gitTimelineData.commits?.length ?? 0) - INITIAL_COMMITS_COUNT }, 'Show {count} more')}
                     </UIButton>
                   )}
                 </>

@@ -14,6 +14,7 @@ import { UIText } from '../primitives/UIText';
 import { UIFlex } from '../primitives/UIFlex';
 import { UIButton } from '../core/UIButton';
 import { spacing } from '@kb-labs/studio-ui-core';
+import { useUIKitLocale } from '../i18n/locale-context';
 import styles from './UIErrorState.module.css';
 
 const { useToken } = theme;
@@ -56,14 +57,14 @@ export interface UIErrorStateProps {
 export function UIErrorState({
   layout = 'centered',
   icon,
-  title = 'Something went wrong',
+  title,
   description,
   hint,
   code,
   correlationId,
   details,
   showRetry = false,
-  retryText = 'Try again',
+  retryText,
   onRetry,
   action,
   secondaryAction,
@@ -71,11 +72,14 @@ export function UIErrorState({
   style: customStyle,
 }: UIErrorStateProps) {
   const { token } = useToken();
+  const { messages } = useUIKitLocale();
+  const resolvedTitle = title ?? messages.errorState.title;
+  const resolvedRetry = retryText ?? messages.errorState.retry;
 
   if (layout === 'panel') {
     const primaryAction = action || (showRetry ? (
       <UIButton variant="primary" onClick={onRetry}>
-        {retryText}
+        {resolvedRetry}
       </UIButton>
     ) : null);
 
@@ -87,15 +91,15 @@ export function UIErrorState({
       >
         <div className={styles.panelHead}>
           {icon && <span className={styles.panelIcon} aria-hidden="true">{icon}</span>}
-          <h2 className={styles.panelTitle}>{title}</h2>
+          <h2 className={styles.panelTitle}>{resolvedTitle}</h2>
         </div>
         {description && <p className={styles.panelMessage}>{description}</p>}
         {hint && <p className={styles.panelHint}>{hint}</p>}
         {details && <pre className={styles.panelDetails}>{details}</pre>}
         {(code || correlationId) && (
           <div className={styles.panelMeta}>
-            {code && <span>{`Code: ${code}`}</span>}
-            {correlationId && <span>{`Correlation ID: ${correlationId}`}</span>}
+            {code && <span>{`${messages.errorState.codeLabel}: ${code}`}</span>}
+            {correlationId && <span>{`${messages.errorState.correlationIdLabel}: ${correlationId}`}</span>}
           </div>
         )}
         {(primaryAction || secondaryAction) && (
@@ -124,7 +128,7 @@ export function UIErrorState({
         )}
 
         <UIText size="lg" weight="semibold" color="error">
-          {title}
+          {resolvedTitle}
         </UIText>
 
         {description && (
@@ -157,8 +161,8 @@ export function UIErrorState({
 
         {(code || correlationId) && (
           <div className={styles.panelMeta}>
-            {code && <span>{`Code: ${code}`}</span>}
-            {correlationId && <span>{`Correlation ID: ${correlationId}`}</span>}
+            {code && <span>{`${messages.errorState.codeLabel}: ${code}`}</span>}
+            {correlationId && <span>{`${messages.errorState.correlationIdLabel}: ${correlationId}`}</span>}
           </div>
         )}
 
@@ -167,7 +171,7 @@ export function UIErrorState({
             <div className={styles.panelActions}>
               {action || (showRetry && (
                 <UIButton variant="primary" onClick={onRetry}>
-                  {retryText}
+                  {resolvedRetry}
                 </UIButton>
               ))}
               {secondaryAction}

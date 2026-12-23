@@ -2,8 +2,19 @@ import { createElement } from 'react';
 import { AVAILABLE_ICONS } from '@/components/ui';
 import { Link, useNavigate } from 'react-router-dom';
 import { UIButton, UIDropdown, UIIcon, UISwitch } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { getKindDescriptor, type PackageKind } from '../model/marketplace-catalog';
 import styles from './marketplace.module.css';
+
+const SOURCE_KEYS: Record<string, { key: string; fallback: string }> = {
+  gateway: { key: 'plugins.source.gateway', fallback: 'Gateway' },
+  registry: { key: 'plugins.source.registry', fallback: 'Registry' },
+  local: { key: 'plugins.source.local', fallback: 'Local' },
+  workspace: { key: 'plugins.source.workspace', fallback: 'Workspace' },
+  marketplace: { key: 'plugins.source.marketplace', fallback: 'Marketplace' },
+  npm: { key: 'plugins.source.npm', fallback: 'npm' },
+  direct: { key: 'plugins.source.direct', fallback: 'direct' },
+};
 
 export function resolvePackageIcon(...candidates: (string | undefined)[]): string | undefined {
   return candidates.find(candidate => candidate !== undefined && Boolean(AVAILABLE_ICONS[candidate]));
@@ -32,32 +43,42 @@ export function PackageRow({ kind, name, identity, version, source, scope, icon,
   onToggle?: (enabled: boolean) => void;
   onRemove?: () => void;
 }) {
+  const { t } = useLocale();
   const navigate = useNavigate();
-  const scopeLabel = scope ?? getKindDescriptor(kind).scope;
-  const sourceLabel = source ? source.charAt(0).toUpperCase() + source.slice(1) : '';
+  const rawScope = scope ?? getKindDescriptor(kind).scope;
+  const scopeLabel = rawScope === 'Platform'
+    ? t('plugins.scope.platform', undefined, 'Platform')
+    : t('plugins.scope.project', undefined, 'Project');
+  const sourceKey = source.trim().toLowerCase();
+  const knownSource = Object.hasOwn(SOURCE_KEYS, sourceKey) ? SOURCE_KEYS[sourceKey] : undefined;
+  const sourceLabel = knownSource
+    ? t(knownSource.key, undefined, knownSource.fallback)
+    : source
+      ? source.charAt(0).toUpperCase() + source.slice(1)
+      : '';
   return (
     <article className={styles.row}>
       <PackageMark kind={kind} name={name} {...(icon ? { icon } : {})} />
       <div className={styles.rowIdentity}>
         <div className={styles.rowTitle}>
           <Link className={styles.name} to={detailPath} title={identity}>{name}</Link>
-          <span className={styles.version}>{version ? `v${version}` : 'Version unavailable'}</span>
+          <span className={styles.version}>{version ? `v${version}` : t('plugins.common.versionUnavailable', undefined, 'Version unavailable')}</span>
         </div>
         {description && <p className={styles.description}>{description}</p>}
       </div>
       <div className={styles.rowMeta}>
         <span>{scopeLabel}</span>
-        {sourceLabel && sourceLabel.toLowerCase() !== scopeLabel.toLowerCase() && <span className={styles.rowSource}>{sourceLabel}</span>}
+        {sourceLabel && sourceKey !== rawScope.toLowerCase() && <span className={styles.rowSource}>{sourceLabel}</span>}
       </div>
       <div className={styles.rowActions}>
-        {onToggle && <UISwitch aria-label={`Enable ${name}`} checked={enabled} loading={pending} onChange={onToggle} />}
+        {onToggle && <UISwitch aria-label={t('plugins.installed.enableAria', { name }, 'Enable {name}')} checked={enabled} loading={pending} onChange={onToggle} />}
         {openPath && <UIButton variant="default" size="sm" onClick={() => navigate(openPath)}>
-          Open <UIIcon name="arrow-right" size="xs" />
+          {t('plugins.common.open', undefined, 'Open')} <UIIcon name="arrow-right" size="xs" />
         </UIButton>}
         {onRemove && <UIDropdown trigger={['click']} menu={{
-          items: [{ key: 'remove', label: 'Remove', danger: true, disabled: pending, onClick: onRemove }],
+          items: [{ key: 'remove', label: t('plugins.common.remove', undefined, 'Remove'), danger: true, disabled: pending, onClick: onRemove }],
         }}>
-          <UIButton variant="text" aria-label={`More actions for ${name}`} icon={<UIIcon name="more-horizontal" />} />
+          <UIButton variant="text" aria-label={t('plugins.installed.moreActionsAria', { name }, 'More actions for {name}')} icon={<UIIcon name="more-horizontal" />} />
         </UIDropdown>}
       </div>
     </article>

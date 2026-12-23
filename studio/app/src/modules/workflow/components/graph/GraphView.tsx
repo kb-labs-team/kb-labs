@@ -8,6 +8,7 @@
  */
 
 import { useState, useMemo } from 'react'
+import { useLocale } from '@kb-labs/studio-hooks';
 import ReactFlow, { Background, BackgroundVariant, Controls, type NodeMouseHandler } from 'reactflow'
 import 'reactflow/dist/style.css'
 import type { WorkflowRun, StepRun } from '@kb-labs/workflow-contracts'
@@ -29,6 +30,7 @@ interface GraphViewProps {
 }
 
 export function GraphView({ run, events, onApprove }: GraphViewProps) {
+  const { t } = useLocale()
   const [selectedJobId, setSelectedJobId] = useState(run.jobs?.[0]?.id ?? '')
   const jobIndex = Math.max(0, run.jobs?.findIndex(job => job.id === selectedJobId) ?? 0)
   const job = run.jobs?.[jobIndex]
@@ -58,7 +60,7 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
   )
 
   if (!job?.steps.length) {
-    return <div style={{ padding: '24px 0', color: 'var(--text-tertiary)', fontSize: 14 }}>No execution data yet.</div>
+    return <div style={{ padding: '24px 0', color: 'var(--text-tertiary)', fontSize: 14 }}>{t('workflow.runDetail.noExecutionData', undefined, 'No execution data yet.')}</div>
   }
 
   const stepIdFromNode = (nodeId: string) => nodeId.replace(/^step:/, '')
@@ -93,15 +95,15 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
         }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
             <span style={{ width: 16, height: 0, borderTop: '1.5px solid var(--border-primary)' }} />
-            normal path
+            {t('workflow.graph.normalPath', undefined, 'normal path')}
           </span>
           <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
             <span style={{ width: 16, height: 0, borderTop: '2px dashed var(--warning)' }} />
-            ↩ rework loop (hover the gate)
+            {t('workflow.graph.reworkLoop', undefined, '↩ rework loop (hover the gate)')}
           </span>
           <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
             <span style={{ width: 16, height: 0, borderTop: '1.5px dotted var(--text-tertiary)' }} />
-            ⇥ forward skip (hover the gate)
+            {t('workflow.graph.forwardSkip', undefined, '⇥ forward skip (hover the gate)')}
           </span>
         </div>
       )}
@@ -109,7 +111,7 @@ export function GraphView({ run, events, onApprove }: GraphViewProps) {
         key={job.id}
         className={styles.canvas}
         role="region"
-        aria-label={`Execution graph for ${job.jobName}`}
+        aria-label={t('workflow.graph.regionAria', { jobName: job.jobName }, `Execution graph for ${job.jobName}`)}
         tabIndex={0}
         onKeyDownCapture={event => {
           if (event.key !== 'Enter' && event.key !== ' ') return

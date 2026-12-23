@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePlatformAdapters, useProjectPlugins } from '@kb-labs/studio-data-client';
 import { UIAlert, UIButton } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
+import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
 import { useRegistryV2 } from '@/providers/registry-v2-provider';
@@ -16,9 +18,11 @@ import { PackageMark, resolvePackageIcon } from './marketplace-package-row';
 import styles from './marketplace.module.css';
 
 function SourceError({ name, retry }: { name: string; retry: () => void }) {
+  const { t } = useLocale();
   return (
     <div className={styles.sourceError} role="alert">
-      <span>{name} unavailable</span><UIButton size="small" variant="text" onClick={retry}>Retry</UIButton>
+      <span>{t('plugins.discover.sourceUnavailable', { name }, '{name} unavailable')}</span>
+      <UIButton size="small" variant="text" onClick={retry}>{t('plugins.common.retry', undefined, 'Retry')}</UIButton>
     </div>
   );
 }
@@ -26,11 +30,13 @@ function SourceError({ name, retry }: { name: string; retry: () => void }) {
 export function MarketplaceDiscover({ query, kind, source, returnTo }: {
   query: string; kind: KindFilter; source: SourceFilter; returnTo: string;
 }) {
+  const { locale, t } = useLocale();
   const sources = useDataSources();
   const auth = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useProjectContext();
+  const manifestI18n = useManifestI18nBundle(projectId, locale);
   const { registry: studioRegistry } = useRegistryV2();
   const installedPlugins = useProjectPlugins(sources.projectPlugins, projectId);
   const installedAdapters = usePlatformAdapters(sources.marketplaceInventory);
@@ -57,10 +63,25 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
   const [request, setRequest] = useState<MarketplaceInstallRequest | null>(null);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
-  const items = filterCatalogItems([
+  const localizeItem = (item: CatalogItem): CatalogItem => {
+    if (locale === 'en' || item.kind !== 'plugin') {
+      return item;
+    }
+    const overlay = manifestI18n[item.identity]?.manifest?.display;
+    if (!overlay?.name && !overlay?.description) {
+      return item;
+    }
+    return {
+      ...item,
+      ...(overlay.name ? { name: overlay.name } : {}),
+      ...(overlay.description ? { description: overlay.description } : {}),
+    };
+  };
+  const rawItems = [
     ...(source !== 'registry' ? gatewayCatalogItems(gateway.data?.manifests ?? []) : []),
     ...(source !== 'gateway' ? registryCatalogItems(registry.data ?? []) : []),
-  ], query, kind, source);
+  ].map(localizeItem);
+  const items = filterCatalogItems(rawItems, query, kind, source);
   const loading = (source !== 'registry' && gateway.isLoading) || (source !== 'gateway' && registry.isLoading);
   const trusted = status.data?.trustedInstallAvailable === true;
 
@@ -93,7 +114,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
           ...(pkg.meta.permissions ? { permissions: pkg.meta.permissions } : {}),
         });
       } catch {
-        setReviewError('Could not load package details for installation review.');
+        setReviewError(t('plugins.discover.reviewLoadError', undefined, 'Could not load package details for installation review.'));
       } finally {
         setReviewing(null);
       }
@@ -106,23 +127,35 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
   }
 
   return (
-    <section className={styles.section} aria-label="Discover packages">
-      {source !== 'registry' && gateway.isError && <SourceError name="Gateway" retry={() => { void gateway.refetch(); }} />}
-      {source !== 'gateway' && registry.isError && <SourceError name="Registry" retry={() => { void registry.refetch(); }} />}
+    <section className={styles.section} aria-label={t('plugins.discover.regionAria', undefined, 'Discover packages')}>
+      {source !== 'registry' && gateway.isError && <SourceError name={t('plugins.source.gateway', undefined, 'Gateway')} retry={() => { void gateway.refetch(); }} />}
+      {source !== 'gateway' && registry.isError && <SourceError name={t('plugins.source.registry', undefined, 'Registry')} retry={() => { void registry.refetch(); }} />}
       {source !== 'gateway' && registry.isSuccess && !status.isLoading && !trusted && (
-        <p className={styles.notice}>Registry installation requires a trusted Registry URL and signing key on this host.</p>
+        <p className={styles.notice}>{t('plugins.discover.registryTrustNotice', undefined, 'Registry installation requires a trusted Registry URL and signing key on this host.')}</p>
       )}
       {reviewError && <UIAlert variant="error" message={reviewError} showIcon />}
-      {loading && <p role="status">Loading packages…</p>}
+      {loading && <p role="status">{t('plugins.discover.loading', undefined, 'Loading packages…')}</p>}
       {!loading && items.length === 0 && (
         <div className={styles.empty}>
-          {query ? 'No packages match your search.' : source === 'gateway' ? 'No Gateway packages found'
-            : source === 'registry' ? 'No Registry packages found'
-            : gateway.isSuccess && !registry.isSuccess ? 'No Gateway packages found' : 'No packages found'}
+          {query
+            ? t('plugins.discover.emptySearch', undefined, 'No packages match your search.')
+            : source === 'gateway'
+              ? t('plugins.discover.emptyGateway', undefined, 'No Gateway packages found')
+              : source === 'registry'
+                ? t('plugins.discover.emptyRegistry', undefined, 'No Registry packages found')
+                : gateway.isSuccess && !registry.isSuccess
+                  ? t('plugins.discover.emptyGateway', undefined, 'No Gateway packages found')
+                  : t('plugins.discover.emptyDefault', undefined, 'No packages found')}
         </div>
       )}
       {items.length > 0 && <div className={styles.grid}>{items.map(item => {
         const state = itemState(item);
+        const kindLabel = item.kind === 'plugin'
+          ? t('plugins.kind.plugin', undefined, 'Plugin')
+          : t('plugins.kind.adapter', undefined, 'Adapter');
+        const sourceLabel = item.source === 'gateway'
+          ? t('plugins.source.gateway', undefined, 'Gateway')
+          : t('plugins.source.registry', undefined, 'Registry');
         return <article className={styles.card} key={`${item.source}:${item.identity}`}>
           <div className={styles.cardHeader}>
             <PackageMark kind={item.kind} name={item.name} {...(state.icon ? { icon: state.icon } : {})} />
@@ -131,20 +164,20 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
               <code>{item.identity}</code>
             </div>
           </div>
-          <p className={styles.description}>{item.description || 'No description provided.'}</p>
+          <p className={styles.description}>{item.description || t('plugins.discover.noDescription', undefined, 'No description provided.')}</p>
           <div className={styles.cardFooter}>
             <div className={styles.meta}>
-              <span>{getKindDescriptor(item.kind).label}</span>
-              <span>v{item.version}</span><span>{item.source === 'gateway' ? 'Gateway' : 'Registry'}</span>
+              <span>{kindLabel}</span>
+              <span>v{item.version}</span><span>{sourceLabel}</span>
             </div>
             {state.entry ? (
               <div className={styles.actions}>
-                {state.page ? <UIButton size="small" onClick={() => navigate(state.page!.route)}>Open</UIButton> : <span>Installed</span>}
+                {state.page ? <UIButton size="small" onClick={() => navigate(state.page!.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton> : <span>{t('plugins.common.installed', undefined, 'Installed')}</span>}
               </div>
-            ) : !state.available ? <span className={styles.meta}>Installation status unavailable</span>
-              : <UIButton size="small" aria-label={`Install ${item.name}`}
+            ) : !state.available ? <span className={styles.meta}>{t('plugins.discover.statusUnavailable', undefined, 'Installation status unavailable')}</span>
+              : <UIButton size="small" aria-label={t('plugins.discover.installAria', { name: item.name }, 'Install {name}')}
                   disabled={!state.permitted || (getKindDescriptor(item.kind).targetScope === 'project' && !projectId) || (item.source === 'registry' && !trusted)}
-                  loading={reviewing === item.identity} onClick={() => { void install(item); }}>Install</UIButton>}
+                  loading={reviewing === item.identity} onClick={() => { void install(item); }}>{t('plugins.common.install', undefined, 'Install')}</UIButton>}
           </div>
         </article>;
       })}</div>}

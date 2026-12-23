@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UIModal, UIButton, UIAlert, UITypographyText, UITypographyParagraph, UITitle, UIInputTextArea } from '@kb-labs/studio-ui-kit';
 import type { StepRun } from '@kb-labs/workflow-contracts'
@@ -25,11 +26,12 @@ export function ApprovalModal({
   isLoading,
   error,
 }: ApprovalModalProps) {
+  const { t } = useLocale()
   const [comment, setComment] = useState('')
   const [pendingAction, setPendingAction] = useState<'approve' | 'reject' | null>(null)
 
   const context = (step?.spec?.with ?? {}) as Record<string, unknown>
-  const title = typeof context.title === 'string' ? context.title : step?.name ?? 'Approval Required'
+  const title = typeof context.title === 'string' ? context.title : step?.name ?? t('workflow.approval.defaultTitle', undefined, 'Approval Required')
   const instructions = typeof context.instructions === 'string' ? context.instructions : null
   const contextData = typeof context.context === 'object' && context.context !== null
     ? context.context as Record<string, unknown>
@@ -63,7 +65,7 @@ export function ApprovalModal({
 
       {contextData && Object.keys(contextData).length > 0 && (
         <div style={{ marginBottom: 16 }}>
-          <Title level={5} style={{ marginBottom: 8 }}>Context</Title>
+          <Title level={5} style={{ marginBottom: 8 }}>{t('workflow.approval.context', undefined, 'Context')}</Title>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {Object.entries(contextData).map(([key, value]) => (
               <div key={key} style={{ display: 'flex', gap: 8 }}>
@@ -87,10 +89,10 @@ export function ApprovalModal({
       )}
 
       <div style={{ marginBottom: 16 }}>
-        <Title level={5} style={{ marginBottom: 8 }}>Comment (optional)</Title>
+        <Title level={5} style={{ marginBottom: 8 }}>{t('workflow.approval.commentLabel', undefined, 'Comment (optional)')}</Title>
         <TextArea
           rows={3}
-          placeholder="Add a comment for the record..."
+          placeholder={t('workflow.approval.commentPlaceholder', undefined, 'Add a comment for the record...')}
           value={comment}
           onChange={(e) => setComment(e.target.value)}
           disabled={isLoading}
@@ -102,7 +104,7 @@ export function ApprovalModal({
           onClick={onClose}
           disabled={isLoading}
         >
-          Cancel
+          {t('workflow.actions.cancel', undefined, 'Cancel')}
         </UIButton>
         <UIButton
           danger
@@ -110,7 +112,7 @@ export function ApprovalModal({
           loading={isLoading && pendingAction === 'reject'}
           disabled={isLoading && pendingAction !== 'reject'}
         >
-          Reject
+          {t('workflow.actions.reject', undefined, 'Reject')}
         </UIButton>
         <UIButton
           variant="primary"
@@ -118,7 +120,7 @@ export function ApprovalModal({
           loading={isLoading && pendingAction === 'approve'}
           disabled={isLoading && pendingAction !== 'approve'}
         >
-          Approve
+          {t('workflow.actions.approve', undefined, 'Approve')}
         </UIButton>
       </div>
     </UIModal>

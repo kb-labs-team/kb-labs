@@ -1,5 +1,5 @@
 /**
- * `kb release train resume` — idempotently resume a train from its checkpoint.
+ * `kb release train resume run` — idempotently resume a train from its checkpoint.
  */
 
 import {

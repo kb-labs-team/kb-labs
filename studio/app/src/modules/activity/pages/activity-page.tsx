@@ -1,11 +1,11 @@
 import { requestReferences, resolveActivityHref } from '../request-reference'
 import { useActivityNavigation } from '../use-activity-navigation'
 import { controlReceiptState } from '../control-receipt'
-import { useShellBack } from '@kb-labs/studio-hooks';
+import { useFormatters, useLocale, useShellBack } from '@kb-labs/studio-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Bell, BellOff, ChevronDown, ChevronRight, Clock3, FileText } from 'lucide-react'
-import { formatRelativeTime, UIBadge, UIButton, UIInput, UIPage, UIPageHeader, UIProgress, UISelect, UITabs } from '@kb-labs/studio-ui-kit'
+import { UIBadge, UIButton, UIInput, UIPage, UIPageHeader, UIProgress, UISelect, UITabs } from '@kb-labs/studio-ui-kit'
 import type { ActivityRecord, ActivityInteraction, ActivityActionDescriptor } from '@kb-labs/core-platform'
 import type { ActivityFilters, ActivityItem, ActivitySource, ActivityView, ActivityReference, ActivityNotification } from '@kb-labs/studio-data-client'
 import { useDataSources } from '@/providers/data-sources-provider'
@@ -14,12 +14,7 @@ import { useActivityFeed } from './use-activity-feed'
 import styles from './activity-page.module.css'
 
 const key = () => globalThis.crypto.randomUUID()
-const message = (error: unknown) => error instanceof Error ? error.message : 'The operation is unavailable.'
-const date = (value: string) => {
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
-}
-const relative = (value: string) => formatRelativeTime(value)
+const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback
 const label = (item: ActivityItem) => item.recordType === 'activity' ? item.title
   : item.recordType === 'interaction' ? item.prompt : item.summary
 const timestamp = (item: ActivityItem) => item.recordType === 'activity' ? item.updatedAt
@@ -27,10 +22,14 @@ const timestamp = (item: ActivityItem) => item.recordType === 'activity' ? item.
 const stateLabel = (item: ActivityItem) => item.recordType === 'event' ? 'Event' : item.status
 
 function Status({ item }: { item: ActivityItem }) {
-  const status = stateLabel(item)
-  const variant = status === 'completed' ? 'success' : status === 'failed' ? 'error'
-    : status === 'waiting' || status === 'open' ? 'warning' : status === 'running' ? 'info' : 'default'
-  return <UIBadge variant={variant}>{status}</UIBadge>
+  const { t } = useLocale()
+  const raw = stateLabel(item)
+  const variant = raw === 'completed' ? 'success' : raw === 'failed' ? 'error'
+    : raw === 'waiting' || raw === 'open' ? 'warning' : raw === 'running' ? 'info' : 'default'
+  const text = item.recordType === 'event'
+    ? t('activity.status.event', undefined, 'Event')
+    : t(`activity.status.${raw}`, undefined, raw)
+  return <UIBadge variant={variant}>{text}</UIBadge>
 }
 
 function matchesActivityView(item: ActivityRecord, view?: ActivityView, filters?: ActivityFilters) {
@@ -49,21 +48,25 @@ function ActivityRow({ item, selected, onSelect, depth = 0, source, revision, vi
   item: ActivityItem; selected?: string; onSelect: (item: ActivityItem) => void; depth?: number
   source: ActivitySource; revision: number; view?: ActivityView; filters?: ActivityFilters
 }) {
+  const { t } = useLocale()
+  const { formatDate, formatRelativeTime } = useFormatters()
+  const formatDateValue = (value: string) => formatDate(value, { dateStyle: 'short', timeStyle: 'medium' })
   const [expanded, setExpanded] = useState(false)
   const [children, setChildren] = useState<ActivityRecord[]>([])
   const [token, setToken] = useState<string>()
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(false)
   const [count, setCount] = useState<number>()
+  const unavailableText = t('activity.page.operationUnavailable', undefined, 'The operation is unavailable.')
   useEffect(() => {
     if (!expanded || item.recordType !== 'activity') { return }
     let valid = true
     setLoading(true)
     void source.children(item.id).then(result => {
       if (valid) { setChildren(result.records); setCount(result.count); setToken(result.nextPageToken); setError(undefined) }
-    }).catch(err => { if (valid) { setError(message(err)) } }).finally(() => { if (valid) { setLoading(false) } })
+    }).catch(err => { if (valid) { setError(message(err, unavailableText)) } }).finally(() => { if (valid) { setLoading(false) } })
     return () => { valid = false }
-  }, [expanded, item.id, item.recordType, source, revision])
+  }, [expanded, item.id, item.recordType, source, revision, unavailableText])
   const visibleChildren = children.filter(child => matchesActivityView(child, view, filters))
   const more = async () => {
     if (!token) { return }
@@ -71,19 +74,22 @@ function ActivityRow({ item, selected, onSelect, depth = 0, source, revision, vi
       const result = await source.children(item.id, token)
       setChildren(previous => [...previous, ...result.records.filter(child => !previous.some(old => old.id === child.id))])
       setToken(result.nextPageToken)
-    } catch (err) { setError(message(err)) }
+    } catch (err) { setError(message(err, unavailableText)) }
   }
   return <div>
     <div className={styles.row} data-selected={selected === item.id} style={{ paddingInlineStart: depth * 18 }}>
       {item.recordType === 'activity'
-        ? <UIButton variant="text" size="small" aria-label={(expanded ? 'Collapse ' : 'Expand ') + item.title}
+        ? <UIButton variant="text" size="small"
+            aria-label={expanded
+              ? t('activity.row.collapse', { title: item.title }, `Collapse ${item.title}`)
+              : t('activity.row.expand', { title: item.title }, `Expand ${item.title}`)}
             aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
             icon={expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />} />
         : <span className={styles.expand}>{item.recordType === 'event' ? <Clock3 size={15} /> : <Bell size={15} />}</span>}
       <button className={styles.rowButton} data-selected={selected === item.id} onClick={() => onSelect(item)}>
         <span className={styles.rowTitle}>{label(item)}</span>
-        <span className={styles.rowMeta} title={timestamp(item) ? date(timestamp(item)!) : undefined}>
-          {item.recordType !== 'interaction' && item.source}{timestamp(item) && ' · ' + relative(timestamp(item)!)}
+        <span className={styles.rowMeta} title={timestamp(item) ? formatDateValue(timestamp(item)!) : undefined}>
+          {item.recordType !== 'interaction' && item.source}{timestamp(item) && ' · ' + formatRelativeTime(timestamp(item)!)}
           {item.recordType === 'activity' && item.progress?.message && ' · ' + item.progress.message}
         </span>
       </button>
@@ -91,22 +97,23 @@ function ActivityRow({ item, selected, onSelect, depth = 0, source, revision, vi
     </div>
     {expanded && <div>
       {!loading && count !== undefined && count > 0 && <div className={styles.childSummary}>
-        {count} {count === 1 ? 'child' : 'children'} · {Object.entries(visibleChildren.reduce<Record<string, number>>((totals, child) => {
+        {t('activity.row.childCount', { count }, `${count} ${count === 1 ? 'child' : 'children'}`)} · {Object.entries(visibleChildren.reduce<Record<string, number>>((totals, child) => {
           totals[child.status] = (totals[child.status] ?? 0) + 1
           return totals
-        }, {})).map(([status, amount]) => amount + ' ' + status).join(' · ')}{token ? ' (loaded)' : ''}
+        }, {})).map(([status, amount]) => `${amount} ${t(`activity.status.${status}`, undefined, status)}`).join(' · ')}{token ? t('activity.row.loadedSuffix', undefined, ' (loaded)') : ''}
       </div>}
-      {loading && <div className={styles.childNote}>Loading children…</div>}
+      {loading && <div className={styles.childNote}>{t('activity.row.loadingChildren', undefined, 'Loading children…')}</div>}
       {error && <div role="alert" className={styles.childNote}>{error}</div>}
-      {!loading && !error && !children.length && <div className={styles.childNote}>No child activities</div>}
+      {!loading && !error && !children.length && <div className={styles.childNote}>{t('activity.row.noChildren', undefined, 'No child activities')}</div>}
       {visibleChildren.map(child => <ActivityRow key={child.id} item={child} selected={selected} onSelect={onSelect} depth={depth + 1} source={source} revision={revision} view={view} filters={filters} />)}
-      {token && <UIButton variant="text" onClick={() => { void more() }}>More children</UIButton>}
+      {token && <UIButton variant="text" onClick={() => { void more() }}>{t('activity.row.moreChildren', undefined, 'More children')}</UIButton>}
     </div>}
   </div>
 }
 
 type Schema = { type?: string; properties?: Record<string, { type?: string; title?: string; enum?: unknown[] }>; required?: string[] }
 function InteractionForm({ item, onAccepted }: { item: ActivityInteraction; onAccepted: () => void }) {
+  const { t } = useLocale()
   const { activity: source } = useDataSources()
   const [value, setValue] = useState('')
   const [fields, setFields] = useState<Record<string, string>>({})
@@ -122,14 +129,20 @@ function InteractionForm({ item, onAccepted }: { item: ActivityInteraction; onAc
       await source.answer({ id: item.id, expectedVersion: item.version, answer, requestKey: pending.current.key })
       pending.current = undefined
       onAccepted()
-    } catch (err) { setError(message(err)) } finally { setBusy(false) }
+    } catch (err) { setError(message(err, t('activity.page.operationUnavailable', undefined, 'The operation is unavailable.'))) } finally { setBusy(false) }
   }
-  if (item.status !== 'open') { return <p>Request is {item.status}.</p> }
+  if (item.status !== 'open') {
+    const statusText = t(`activity.status.${item.status}`, undefined, item.status)
+    return <p>{t('activity.interaction.requestStatus', { status: statusText }, `Request is ${item.status}.`)}</p>
+  }
   return <form className={styles.form} onSubmit={event => {
     event.preventDefault()
     if (item.kind === 'form') {
       const missing = (schema.required ?? []).find(field => !fields[field]?.trim())
-      if (missing) { setError('Required field: ' + missing); return }
+      if (missing) {
+        setError(t('activity.interaction.requiredField', { field: missing }, `Required field: ${missing}`))
+        return
+      }
       const answer = Object.fromEntries(Object.entries(fields).map(([field, val]) => {
         const definition = schema.properties?.[field]
         const type = definition?.type
@@ -141,28 +154,31 @@ function InteractionForm({ item, onAccepted }: { item: ActivityInteraction; onAc
   }}>
     {item.kind === 'choice' ? <div className={styles.actions}>{(item.choices ?? []).map((choice, index) =>
       <UIButton key={index} disabled={busy} onClick={() => { void submit(choice) }}>{typeof choice === 'string' ? choice : JSON.stringify(choice)}</UIButton>)}</div>
-      : item.kind === 'acknowledgement' ? <UIButton variant="primary" loading={busy} onClick={() => { void submit(true) }}>Acknowledge</UIButton>
+      : item.kind === 'acknowledgement' ? <UIButton variant="primary" loading={busy} onClick={() => { void submit(true) }}>{t('activity.interaction.acknowledge', undefined, 'Acknowledge')}</UIButton>
       : item.kind === 'form' ? <>
         {Object.entries(schema.properties ?? {}).map(([field, definition]) => <label key={field}>
           {definition.title ?? field}{schema.required?.includes(field) && ' *'}
           {definition.enum || definition.type === 'boolean'
-            ? <UISelect aria-label={definition.title ?? field} value={fields[field] || undefined} placeholder="Select an option"
+            ? <UISelect aria-label={definition.title ?? field} value={fields[field] || undefined} placeholder={t('activity.interaction.selectOption', undefined, 'Select an option')}
                 options={definition.enum
                   ? definition.enum.map((option, index) => ({ value: String(index), label: typeof option === 'string' ? option : JSON.stringify(option) }))
                   : ['true', 'false'].map(option => ({ value: option, label: option }))}
                 onChange={val => setFields(previous => ({ ...previous, [field]: String(val) }))} />
             : <UIInput value={fields[field] ?? ''} onChange={val => setFields(previous => ({ ...previous, [field]: val }))} />}
         </label>)}
-        <UIButton variant="primary" htmlType="submit" loading={busy}>Submit answer</UIButton>
+        <UIButton variant="primary" htmlType="submit" loading={busy}>{t('activity.interaction.submitAnswer', undefined, 'Submit answer')}</UIButton>
       </> : item.kind === 'text' ? <>
-        <label>Answer<UIInput value={value} onChange={setValue} /></label>
-        <UIButton variant="primary" htmlType="submit" loading={busy}>Submit answer</UIButton>
-      </> : <p>This request type is not supported.</p>}
+        <label>{t('activity.interaction.answerLabel', undefined, 'Answer')}<UIInput value={value} onChange={setValue} /></label>
+        <UIButton variant="primary" htmlType="submit" loading={busy}>{t('activity.interaction.submitAnswer', undefined, 'Submit answer')}</UIButton>
+      </> : <p>{t('activity.interaction.unsupportedType', undefined, 'This request type is not supported.')}</p>}
     {error && <p role="alert">{error}</p>}
   </form>
 }
 
 function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item: ActivityItem; source: ActivitySource; onRefresh: () => void; revision: number; onUnavailable: () => void }) {
+  const { t } = useLocale()
+  const { formatDate } = useFormatters()
+  const formatDateValue = (value: string) => formatDate(value, { dateStyle: 'short', timeStyle: 'medium' })
   const navigate = useNavigate()
   const [record, setRecord] = useState<ActivityItem>(item)
   const [actions, setActions] = useState<ActivityActionDescriptor[]>([])
@@ -215,47 +231,61 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
         setRecord(result.record)
         setActions(result.actions)
         setPendingControl(undefined)
-        setNotice(state === 'rejected' ? 'The owner could not apply the command.' : 'The owner applied the command.')
+        setNotice(state === 'rejected'
+          ? t('activity.inspector.controlRejected', undefined, 'The owner could not apply the command.')
+          : t('activity.inspector.controlApplied', undefined, 'The owner applied the command.'))
       }).catch(() => {})
     }
     check()
     const timer = setInterval(check, 3000)
     return () => { valid = false; clearInterval(timer) }
-  }, [pendingControl, item.id, source])
+  }, [pendingControl, item.id, source, t])
   const run = async (operation: () => Promise<unknown>, success: string) => {
     setBusy(true); setNotice(undefined)
-    try { await operation(); setNotice(success || undefined); onRefresh() } catch (err) { setNotice(message(err)) } finally { setBusy(false) }
+    try { await operation(); setNotice(success || undefined); onRefresh() }
+    catch (err) { setNotice(message(err, t('activity.page.operationUnavailable', undefined, 'The operation is unavailable.'))) }
+    finally { setBusy(false) }
   }
   const resolve = async (reference: ActivityReference) => {
     try {
       const destination = await resolveActivityHref(source, reference, window.location.origin)
       openDestination(destination)
-    } catch (err) { setNotice(message(err)) }
+    } catch (err) { setNotice(message(err, t('activity.page.operationUnavailable', undefined, 'The operation is unavailable.'))) }
   }
   const references = record.recordType === 'interaction' ? parentReferences : record.references
-  return <aside className={styles.inspector} aria-label="Activity details">
+  return <aside className={styles.inspector} aria-label={t('activity.inspector.ariaLabel', undefined, 'Activity details')}>
     {dialog}
-    <div className={styles.eyebrow}>Details</div>
+    <div className={styles.eyebrow}>{t('activity.inspector.eyebrow', undefined, 'Details')}</div>
     <h2>{label(record)}</h2>
     <Status item={record} />
     {record.recordType === 'activity' && <>
-      {record.stale && <p role="status">Updates are overdue. Last known state shown.</p>}
+      {record.stale && <p role="status">{t('activity.inspector.staleNotice', undefined, 'Updates are overdue. Last known state shown.')}</p>}
       {record.summary && <p>{record.summary}</p>}
-      {record.outcome && <p>Outcome · {typeof record.outcome === 'string' ? record.outcome : JSON.stringify(record.outcome)}</p>}
+      {record.outcome && <p>{t('activity.inspector.outcomePrefix', { outcome: typeof record.outcome === 'string' ? record.outcome : JSON.stringify(record.outcome) }, `Outcome · ${typeof record.outcome === 'string' ? record.outcome : JSON.stringify(record.outcome)}`)}</p>}
       {record.progress && <div className={styles.detailBlock}>
-        <h3>Progress</h3>
+        <h3>{t('activity.inspector.progress', undefined, 'Progress')}</h3>
         {record.progress.message && <p>{record.progress.message}</p>}
-        {record.progress.completed !== undefined && <p>{record.progress.completed}{record.progress.total !== undefined ? ' / ' + record.progress.total : ''} {record.progress.unit ?? 'completed'}</p>}
+        {record.progress.completed !== undefined && <p>{record.progress.completed}{record.progress.total !== undefined ? ' / ' + record.progress.total : ''} {record.progress.unit ?? t('activity.inspector.completedUnit', undefined, 'completed')}</p>}
         {record.progress.total !== undefined && record.progress.total > 0 && record.progress.completed !== undefined &&
-          <UIProgress aria-label="Progress" showInfo={false}
+          <UIProgress aria-label={t('activity.inspector.progress', undefined, 'Progress')} showInfo={false}
             percent={Math.min(100, Math.max(0, record.progress.completed / record.progress.total * 100))} />}
       </div>}
       <div className={styles.detailBlock}>
-        <h3>Actions</h3>
+        <h3>{t('activity.inspector.actions', undefined, 'Actions')}</h3>
         <div className={styles.actions}>
           <UIButton disabled={busy} icon={subscribed ? <BellOff size={15} /> : <Bell size={15} />}
-            onClick={() => { void run(async () => { if (subscribed) { await source.unsubscribe(record.id, key()) } else { await source.subscribe(record.id, key()) } setSubscribed(!subscribed) }, subscribed ? 'Unsubscribed.' : 'Subscribed.') }}>
-            {subscribed ? 'Unsubscribe' : 'Subscribe'}
+            onClick={() => {
+              void run(async () => {
+                if (subscribed) { await source.unsubscribe(record.id, key()) }
+                else { await source.subscribe(record.id, key()) }
+                setSubscribed(!subscribed)
+              }, subscribed
+                ? t('activity.inspector.unsubscribedNotice', undefined, 'Unsubscribed.')
+                : t('activity.inspector.subscribedNotice', undefined, 'Subscribed.'))
+            }}>
+            {subscribed
+              ? t('activity.inspector.unsubscribe', undefined, 'Unsubscribe')
+              : t('activity.inspector.subscribe', undefined, 'Subscribe')}
           </UIButton>
           {actions.map(action => <UIButton key={action.action} disabled={busy || !action.enabled || !!pendingControl} title={action.reason}
             onClick={() => {
@@ -265,7 +295,7 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
               void run(async () => {
                 const receipt = await source.control({ id: record.id, action: action.action, expectedVersion: record.version, requestKey })
                 if (!receipt || typeof receipt !== 'object' || !('id' in receipt) || typeof receipt.id !== 'string') {
-                  throw new Error('The control receipt is unavailable.')
+                  throw new Error(t('activity.inspector.controlReceiptUnavailable', undefined, 'The control receipt is unavailable.'))
                 }
                 commandKeys.current.delete(operation)
                 setPendingControl({ action: action.action, id: receipt.id })
@@ -274,7 +304,7 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
             {action.action}
           </UIButton>)}
         </div>
-        {pendingControl && <p role="status">{pendingControl.action} accepted. Waiting for the owner.</p>}
+        {pendingControl && <p role="status">{t('activity.inspector.controlAccepted', { action: pendingControl.action }, `${pendingControl.action} accepted. Waiting for the owner.`)}</p>}
         {actions.filter(action => !action.enabled && action.reason).map(action => <p key={action.action}>{action.action} · {action.reason}</p>)}
       </div>
     </>}
@@ -282,20 +312,20 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
     {record.recordType === 'interaction' && record.status === 'open' && (interactionAction?.enabled
       ? <InteractionForm key={record.id + ':' + record.version} item={record} onAccepted={() => {
           setRecord({ ...record, status: 'accepted' })
-          setNotice('Answer accepted. Waiting for the owner.')
+          setNotice(t('activity.inspector.answerAccepted', undefined, 'Answer accepted. Waiting for the owner.'))
           onRefresh()
         }} />
-      : <p>{interactionAction?.reason ?? 'Answering is unavailable until permission is verified.'}</p>)}
+      : <p>{interactionAction?.reason ?? t('activity.inspector.answerUnavailable', undefined, 'Answering is unavailable until permission is verified.')}</p>)}
     <dl className={styles.metadata}>
-      <dt>Record ID</dt><dd>{record.id}</dd>
-      {record.recordType !== 'interaction' && <><dt>Source</dt><dd>{record.source}</dd></>}
-      {timestamp(record) && <><dt>Updated</dt><dd>{date(timestamp(record)!)}</dd></>}
-      {record.recordType === 'activity' && record.parentId && <><dt>Parent</dt><dd><UIButton variant="link" size="small" onClick={() => navigate('/p/activity?record=' + encodeURIComponent(record.parentId!))}>Parent activity</UIButton></dd></>}
-      {record.recordType === 'interaction' && <><dt>Activity</dt><dd><Link to={'/p/activity?record=' + encodeURIComponent(record.activityId)}>Parent activity</Link></dd></>}
-      {record.recordType === 'interaction' && record.expiresAt && <><dt>Expires</dt><dd>{date(record.expiresAt)}</dd></>}
+      <dt>{t('activity.inspector.recordId', undefined, 'Record ID')}</dt><dd>{record.id}</dd>
+      {record.recordType !== 'interaction' && <><dt>{t('activity.inspector.source', undefined, 'Source')}</dt><dd>{record.source}</dd></>}
+      {timestamp(record) && <><dt>{t('activity.inspector.updated', undefined, 'Updated')}</dt><dd>{formatDateValue(timestamp(record)!)}</dd></>}
+      {record.recordType === 'activity' && record.parentId && <><dt>{t('activity.inspector.parent', undefined, 'Parent')}</dt><dd><UIButton variant="link" size="small" onClick={() => navigate('/p/activity?record=' + encodeURIComponent(record.parentId!))}>{t('activity.inspector.parentActivity', undefined, 'Parent activity')}</UIButton></dd></>}
+      {record.recordType === 'interaction' && <><dt>{t('activity.inspector.activity', undefined, 'Activity')}</dt><dd><Link to={'/p/activity?record=' + encodeURIComponent(record.activityId)}>{t('activity.inspector.parentActivity', undefined, 'Parent activity')}</Link></dd></>}
+      {record.recordType === 'interaction' && record.expiresAt && <><dt>{t('activity.inspector.expires', undefined, 'Expires')}</dt><dd>{formatDateValue(record.expiresAt)}</dd></>}
     </dl>
     {references.length > 0 && <div className={styles.detailBlock}>
-      <h3>References</h3>
+      <h3>{t('activity.inspector.references', undefined, 'References')}</h3>
       {references.map((reference, index) => <UIButton key={index} variant="text" icon={<FileText size={15} />}
         onClick={() => { void resolve(reference) }}>{reference.label}</UIButton>)}
     </div>}
@@ -304,47 +334,61 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
 }
 
 function ActivityViewPanel({ view, filters, source }: { view: ActivityView; filters: ActivityFilters; source: ActivitySource }) {
+  const { t } = useLocale()
+  const { formatDate } = useFormatters()
+  const formatDateValue = (value: string) => formatDate(value, { dateStyle: 'short', timeStyle: 'medium' })
   const feed = useActivityFeed(source, view, filters)
   const [selected, setSelected] = useState<ActivityItem>()
   const [notifications, setNotifications] = useState<ActivityNotification[]>([])
   const [notificationError, setNotificationError] = useState<string>()
+  const unavailableText = t('activity.page.operationUnavailable', undefined, 'The operation is unavailable.')
   useEffect(() => {
     if (view !== 'inbox') { return }
     let valid = true
     void source.notifications().then(result => { if (valid) { setNotifications(result.records); setNotificationError(undefined) } })
-      .catch(err => { if (valid) { setNotificationError(message(err)) } })
+      .catch(err => { if (valid) { setNotificationError(message(err, unavailableText)) } })
     return () => { valid = false }
-  }, [source, view, feed.revision])
+  }, [source, view, feed.revision, unavailableText])
   const markRead = async (notification: ActivityNotification) => {
     try {
       const updated = await source.markRead(notification.id, key())
       setNotifications(previous => previous.map(item => item.id === updated.id ? updated : item))
-    } catch (err) { setNotificationError(message(err)) }
+    } catch (err) { setNotificationError(message(err, unavailableText)) }
   }
   const activityIds = new Set(feed.records.filter(item => item.recordType === 'activity').map(item => item.id))
   const records = feed.records.filter(item => item.recordType !== 'activity' || !item.parentId || !activityIds.has(item.parentId))
   const clearSelection = useMemo(() => () => setSelected(undefined), [])
   const current = selected && (feed.records.find(item => item.id === selected.id) ?? selected)
+  const listAria = view === 'inbox'
+    ? t('activity.views.inboxAria', undefined, 'Requests')
+    : view === 'live'
+      ? t('activity.views.liveAria', undefined, 'Live activity')
+      : t('activity.views.historyAria', undefined, 'Activity history')
+  const listHeading = view === 'inbox'
+    ? t('activity.views.inboxHeading', undefined, 'Pending requests')
+    : view === 'live'
+      ? t('activity.views.liveHeading', undefined, 'Current work')
+      : t('activity.views.historyHeading', undefined, 'Recent history')
   return <>
     {view === 'inbox' && notifications.some(notification => !notification.readAt) && <section className={styles.notifications}>
-      <h2>Notifications</h2>
+      <h2>{t('activity.notifications.heading', undefined, 'Notifications')}</h2>
       {notifications.filter(notification => !notification.readAt).map(notification => <div key={notification.id} className={styles.notification}>
         <UIButton variant="text" onClick={() => {
           void source.read(notification.interactionId ?? notification.activityId).then(result => setSelected(result.record))
-            .catch(err => setNotificationError(message(err)))
-        }}>{notification.type} · {date(notification.createdAt)}</UIButton>
-        <UIButton variant="text" onClick={() => { void markRead(notification) }}>Mark notification read</UIButton>
+            .catch(err => setNotificationError(message(err, unavailableText)))
+        }}>{notification.type} · {formatDateValue(notification.createdAt)}</UIButton>
+        <UIButton variant="text" onClick={() => { void markRead(notification) }}>{t('activity.notifications.markRead', undefined, 'Mark notification read')}</UIButton>
       </div>)}
     </section>}
     {notificationError && <p role="alert">{notificationError}</p>}
     <div className={styles.workspace}>
-      <section className={styles.list} aria-label={view === 'inbox' ? 'Requests' : view === 'live' ? 'Live activity' : 'Activity history'}>
-        <div className={styles.listHeading}>{view === 'inbox' ? 'Pending requests' : view === 'live' ? 'Current work' : 'Recent history'}</div>
-        {feed.loading && <p className={styles.empty}>Loading activity…</p>}
-        {feed.error && <div className={styles.empty} role="alert">{feed.error} <UIButton onClick={feed.reload}>Retry</UIButton></div>}
-        {!feed.loading && !feed.error && !records.length && <p className={styles.empty}>{view === 'inbox' ? 'No pending requests.' : 'No activity to show.'}</p>}
+      <section className={styles.list} aria-label={listAria}>
+        <div className={styles.listHeading}>{listHeading}</div>
+        {feed.loading && <p className={styles.empty}>{t('activity.page.loading', undefined, 'Loading activity…')}</p>}
+        {feed.error && <div className={styles.empty} role="alert">{feed.error} <UIButton onClick={feed.reload}>{t('activity.views.retry', undefined, 'Retry')}</UIButton></div>}
+        {!feed.loading && !feed.error && !records.length && <p className={styles.empty}>{view === 'inbox' ? t('activity.views.inboxEmpty', undefined, 'No pending requests.') : t('activity.views.empty', undefined, 'No activity to show.')}</p>}
         {records.map(item => <ActivityRow key={item.id} item={item} selected={selected?.id} onSelect={setSelected} source={source} revision={feed.revision} view={view} filters={filters} />)}
-        {feed.nextPageToken && <UIButton variant="text" onClick={() => { void feed.loadMore() }}>Load more</UIButton>}
+        {feed.nextPageToken && <UIButton variant="text" onClick={() => { void feed.loadMore() }}>{t('activity.views.loadMore', undefined, 'Load more')}</UIButton>}
       </section>
       {current && <Inspector key={current.id} item={current} source={source} onRefresh={feed.reload} revision={feed.revision} onUnavailable={clearSelection} />}
     </div>
@@ -355,6 +399,7 @@ function ProjectActivity({ source, headerProps }: {
   source: ActivitySource
   headerProps: { title: string; description: string }
 }) {
+  const { t } = useLocale()
   const [params, setParams] = useSearchParams()
   const sourceFilter = params.get('source') ?? ''
   const outcome = params.get('outcome') ?? ''
@@ -373,17 +418,23 @@ function ProjectActivity({ source, headerProps }: {
   }), [sourceFilter, outcome, time])
   const emptyFilters = useMemo<ActivityFilters>(() => ({}), [])
   const tabs = <UITabs syncUrl items={([
-    ['inbox', 'For you'], ['live', 'Live'], ['history', 'History'],
+    ['inbox', t('activity.tabs.inbox', undefined, 'For you')],
+    ['live', t('activity.tabs.live', undefined, 'Live')],
+    ['history', t('activity.tabs.history', undefined, 'History')],
   ] as const).map(([view, title]) => ({
     key: view, label: title,
     children: <>
       {view === 'history' && <div className={styles.filters}>
-        <UIInput aria-label="Source" placeholder="Filter by source" value={sourceFilter} onChange={value => setFilter('source', value)} allowClear />
-        <UISelect aria-label="Time range" value={time} onChange={value => setFilter('time', String(value))} options={[
-          { value: '', label: 'All time' }, { value: '24', label: 'Last 24 hours' }, { value: '168', label: 'Last 7 days' }, { value: '720', label: 'Last 30 days' },
+        <UIInput aria-label={t('activity.filters.sourceLabel', undefined, 'Source')} placeholder={t('activity.filters.sourcePlaceholder', undefined, 'Filter by source')} value={sourceFilter} onChange={value => setFilter('source', value)} allowClear />
+        <UISelect aria-label={t('activity.filters.timeRangeLabel', undefined, 'Time range')} value={time} onChange={value => setFilter('time', String(value))} options={[
+          { value: '', label: t('activity.filters.allTime', undefined, 'All time') },
+          { value: '24', label: t('activity.filters.last24h', undefined, 'Last 24 hours') },
+          { value: '168', label: t('activity.filters.last7d', undefined, 'Last 7 days') },
+          { value: '720', label: t('activity.filters.last30d', undefined, 'Last 30 days') },
         ]} />
-        <UISelect aria-label="Outcome" value={outcome} onChange={value => setFilter('outcome', String(value))} options={[
-          { value: '', label: 'All outcomes' }, ...['completed', 'failed', 'cancelled'].map(value => ({ value, label: value })),
+        <UISelect aria-label={t('activity.filters.outcomeLabel', undefined, 'Outcome')} value={outcome} onChange={value => setFilter('outcome', String(value))} options={[
+          { value: '', label: t('activity.filters.allOutcomes', undefined, 'All outcomes') },
+          ...['completed', 'failed', 'cancelled'].map(value => ({ value, label: t(`activity.status.${value}`, undefined, value) })),
         ]} />
       </div>}
       <ActivityViewPanel key={view} view={view} filters={view === 'history' ? filters : emptyFilters} source={source} />
@@ -393,6 +444,7 @@ function ProjectActivity({ source, headerProps }: {
 }
 
 export function ActivityPage() {
+  const { t } = useLocale()
   const { projectId } = useProjectContext()
   const { activity } = useDataSources()
   const [params, setParams] = useSearchParams()
@@ -409,8 +461,8 @@ export function ActivityPage() {
   }, [projectId, setParams])
   const recordId = params.get('record') ?? params.get('activityId')
   const headerProps = {
-    title: 'Activity',
-    description: 'Live runs, pending approvals, and workspace history',
+    title: t('activity.page.title', undefined, 'Activity'),
+    description: t('activity.page.description', undefined, 'Live runs, pending approvals, and workspace history'),
   }
   return <UIPage>
     {projectId ? recordId ? (
@@ -423,34 +475,36 @@ export function ActivityPage() {
     ) : (
       <>
         <UIPageHeader {...headerProps} />
-        <p>Select a project to view activity.</p>
+        <p>{t('activity.page.selectProject', undefined, 'Select a project to view activity.')}</p>
       </>
     )}
   </UIPage>
 }
 
 function ActivityRecordPage({ id, source }: { id: string; source: ActivitySource }) {
-  useShellBack({ to: '/p/activity', label: 'Back to Activity' })
+  const { t } = useLocale()
+  useShellBack({ to: '/p/activity', label: t('activity.page.backToActivity', undefined, 'Back to Activity') })
   const navigate = useNavigate()
   const [item, setItem] = useState<ActivityItem>()
   const [error, setError] = useState<string>()
   const [revision, setRevision] = useState(0)
+  const unavailableText = t('activity.page.operationUnavailable', undefined, 'The operation is unavailable.')
   useEffect(() => {
     let valid = true
     void source.read(id).then(result => { if (valid) { setItem(result.record) } })
-      .catch(err => { if (valid) { setError(message(err)); setItem(undefined) } })
+      .catch(err => { if (valid) { setError(message(err, unavailableText)); setItem(undefined) } })
     return () => { valid = false }
-  }, [id, source, revision])
-  const clear = useMemo(() => () => { setItem(undefined); setError('Activity is unavailable.') }, [])
+  }, [id, source, revision, unavailableText])
+  const clear = useMemo(() => () => { setItem(undefined); setError(t('activity.page.unavailable', undefined, 'Activity is unavailable.')) }, [t])
   return <>
     {error ? <p role="alert">{error}</p> : item
       ? <div className={styles.workspace}>
-          {item.recordType === 'activity' && <section className={styles.list} aria-label="Activity tree">
+          {item.recordType === 'activity' && <section className={styles.list} aria-label={t('activity.page.treeAria', undefined, 'Activity tree')}>
             <ActivityRow item={item} selected={id} source={source} revision={revision}
               onSelect={child => navigate('/p/activity?record=' + encodeURIComponent(child.id))} />
           </section>}
           <Inspector item={item} source={source} revision={revision} onRefresh={() => setRevision(n => n + 1)} onUnavailable={clear} />
         </div>
-      : <p>Loading activity…</p>}
+      : <p>{t('activity.page.loading', undefined, 'Loading activity…')}</p>}
   </>
 }

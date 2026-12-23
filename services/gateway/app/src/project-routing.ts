@@ -640,7 +640,8 @@ function resolvePluginSurfaceRequiredPermissions(
         entry.manifest.studio &&
         (restMatch.subPath === "/remoteEntry.js" ||
           restMatch.subPath.startsWith("/widgets/") ||
-          restMatch.subPath.startsWith("/assets/"))
+          restMatch.subPath.startsWith("/assets/") ||
+          restMatch.subPath.startsWith("/locales/"))
       ) {
         matched = true;
       }

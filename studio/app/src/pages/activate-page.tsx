@@ -11,11 +11,13 @@
 
 import * as React from 'react';
 import { useParams } from 'react-router-dom';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UIAlert, UIAuthShell, UIButton, UIInputPassword } from '@kb-labs/studio-ui-kit';
 import { normalizeStudioFailure } from '@kb-labs/studio-federation';
 import styles from './account-pages.module.css';
 
 export function ActivatePage() {
+  const { t } = useLocale();
   const { token } = useParams<{ token: string }>();
 
   const [password, setPassword] = React.useState('');
@@ -43,7 +45,7 @@ export function ActivatePage() {
     setError(null);
 
     if (password !== confirm) {
-      setError('Passwords do not match');
+      setError(t('auth.activate.passwordsDoNotMatch', undefined, 'Passwords do not match'));
       return;
     }
 
@@ -59,7 +61,7 @@ export function ActivatePage() {
       if (!res.ok) {
         const failure = normalizeStudioFailure(await res.json());
         if (failure.code === 'KB_AUTH_INVALID_INVITE') {
-          setError('This invite link is invalid or expired');
+          setError(t('auth.activate.invalidOrExpiredInvite', undefined, 'This invite link is invalid or expired'));
         } else {
           setError(failure.message);
         }
@@ -68,7 +70,7 @@ export function ActivatePage() {
 
       window.location.replace('/');
     } catch {
-      setError('Activation failed. Please try again.');
+      setError(t('auth.activate.failed', undefined, 'Activation failed. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -76,18 +78,18 @@ export function ActivatePage() {
 
   return (
     <UIAuthShell
-      title="Set your password"
-      description="Choose a password to activate your account."
+      title={t('auth.activate.title', undefined, 'Set your password')}
+      description={t('auth.activate.description', undefined, 'Choose a password to activate your account.')}
       maxWidth={400}
     >
       <form
-        aria-label="activate form"
+        aria-label={t('auth.activate.formAriaLabel', undefined, 'activate form')}
         onSubmit={(e) => { void handleSubmit(e); }}
         noValidate
       >
         <div className={styles.field}>
           <label htmlFor="activate-password" className={styles.label}>
-            Password
+            {t('auth.activate.password', undefined, 'Password')}
           </label>
           <UIInputPassword
             id="activate-password"
@@ -100,7 +102,7 @@ export function ActivatePage() {
 
         <div className={styles.field}>
           <label htmlFor="activate-confirm" className={styles.label}>
-            Confirm password
+            {t('auth.activate.confirmPassword', undefined, 'Confirm password')}
           </label>
           <UIInputPassword
             id="activate-confirm"
@@ -124,7 +126,9 @@ export function ActivatePage() {
           disabled={loading}
           className={styles.submit}
         >
-          {loading ? 'Activating…' : 'Activate account'}
+          {loading
+            ? t('auth.activate.activating', undefined, 'Activating…')
+            : t('auth.activate.submit', undefined, 'Activate account')}
         </UIButton>
       </form>
     </UIAuthShell>

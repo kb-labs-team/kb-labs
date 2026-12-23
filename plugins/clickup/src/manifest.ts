@@ -19,6 +19,10 @@ export const manifest = {
     tags: ['clickup', 'tasks', 'productivity'],
   },
 
+  i18n: {
+    locales: ['en', 'ru'],
+  },
+
   permissions,
 
   cli: {

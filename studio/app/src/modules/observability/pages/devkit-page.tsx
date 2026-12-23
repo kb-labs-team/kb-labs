@@ -1,3 +1,4 @@
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UITable,
   UICard,
@@ -29,6 +30,7 @@ function formatIssueLabel(key: string): string {
  * DevKit Health Observability Page
  */
 export function DevKitPage() {
+  const { t } = useLocale();
   const sources = useDataSources();
   const { data, isLoading, error, isError } = useDevKitHealth(sources.observability);
 
@@ -36,12 +38,16 @@ export function DevKitPage() {
     return (
       <UIPage>
         <UIPageHeader
-          title="DevKit Health"
-          description="Monorepo health and quality metrics"
+          title={t('observability.devkit.title', undefined, 'DevKit Health')}
+          description={t('observability.devkit.description', undefined, 'Monorepo health and quality metrics')}
         />
         <UIAlert
-          message="Failed to load DevKit health"
-          description={error instanceof Error ? error.message : 'Unknown error. Make sure DevKit is installed and executable.'}
+          message={t('observability.devkit.loadErrorTitle', undefined, 'Failed to load DevKit health')}
+          description={
+            error instanceof Error
+              ? error.message
+              : t('observability.devkit.loadErrorFallback', undefined, 'Unknown error. Make sure DevKit is installed and executable.')
+          }
           variant="error"
           showIcon
         />
@@ -53,8 +59,8 @@ export function DevKitPage() {
     return (
       <UIPage>
         <UIPageHeader
-          title="DevKit Health"
-          description="Monorepo health and quality metrics"
+          title={t('observability.devkit.title', undefined, 'DevKit Health')}
+          description={t('observability.devkit.description', undefined, 'Monorepo health and quality metrics')}
         />
         <UISkeleton active lines={8} />
       </UIPage>
@@ -71,29 +77,29 @@ export function DevKitPage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="DevKit Health"
-        description="Monorepo health and quality metrics"
+        title={t('observability.devkit.title', undefined, 'DevKit Health')}
+        description={t('observability.devkit.description', undefined, 'Monorepo health and quality metrics')}
       />
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <AnalyticsSummaryStrip
           metrics={[
-            { label: 'Health score', value: `${data.healthScore}/100`, valueColor: scoreColor },
-            { label: 'Grade', value: data.grade, valueColor: scoreColor },
-            { label: 'Packages', value: data.packages },
+            { label: t('observability.devkit.healthScore', undefined, 'Health score'), value: `${data.healthScore}/100`, valueColor: scoreColor },
+            { label: t('observability.devkit.grade', undefined, 'Grade'), value: data.grade, valueColor: scoreColor },
+            { label: t('observability.devkit.packages', undefined, 'Packages'), value: data.packages },
             {
-              label: 'Issues',
+              label: t('observability.devkit.issues', undefined, 'Issues'),
               value: totalIssues,
               valueColor: totalIssues > 100 ? 'var(--error-text)' : totalIssues > 0 ? 'var(--warning-text)' : undefined,
             },
             ...(data.avgTypeCoverage !== undefined
-              ? [{ label: 'Type coverage', value: `${Math.round(data.avgTypeCoverage)}%` }]
+              ? [{ label: t('observability.devkit.typeCoverage', undefined, 'Type coverage'), value: `${Math.round(data.avgTypeCoverage)}%` }]
               : []),
           ]}
         />
 
         {data.avgTypeCoverage !== undefined && (
-          <UICard title="TypeScript type coverage">
+          <UICard title={t('observability.devkit.tsTypeCoverage', undefined, 'TypeScript type coverage')}>
             <UIProgress
               percent={Math.round(data.avgTypeCoverage)}
               status={data.avgTypeCoverage >= 90 ? 'success' : data.avgTypeCoverage >= 70 ? 'normal' : 'exception'}
@@ -103,10 +109,10 @@ export function DevKitPage() {
         )}
 
         <UICard
-          title="Issues breakdown"
+          title={t('observability.devkit.issuesBreakdown', undefined, 'Issues breakdown')}
           extra={
             <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-              Score {data.healthScore}/100
+              {t('observability.devkit.scoreExtra', { score: data.healthScore }, 'Score {score}/100')}
             </span>
           }
           styles={{ body: { padding: 0 } }}
@@ -135,13 +141,13 @@ export function DevKitPage() {
               .sort((a, b) => b.count - a.count)}
             columns={[
               {
-                title: 'Issue type',
+                title: t('observability.devkit.colIssueType', undefined, 'Issue type'),
                 dataIndex: 'issue',
                 key: 'issue',
                 render: (issue: string) => <span style={{ fontWeight: 500 }}>{issue}</span>,
               },
               {
-                title: 'Count',
+                title: t('observability.devkit.colCount', undefined, 'Count'),
                 dataIndex: 'count',
                 key: 'count',
                 align: 'right' as const,
@@ -157,17 +163,17 @@ export function DevKitPage() {
                 ),
               },
               {
-                title: 'Severity',
+                title: t('observability.devkit.colSeverity', undefined, 'Severity'),
                 dataIndex: 'severity',
                 key: 'severity',
                 align: 'right' as const,
                 width: 120,
                 render: (severity: string) => {
                   const config = {
-                    high: { variant: 'error' as const, label: 'High' },
-                    medium: { variant: 'warning' as const, label: 'Medium' },
-                    low: { variant: 'success' as const, label: 'Low' },
-                  }[severity] || { variant: 'default' as const, label: 'Unknown' };
+                    high: { variant: 'error' as const, label: t('observability.devkit.severityHigh', undefined, 'High') },
+                    medium: { variant: 'warning' as const, label: t('observability.devkit.severityMedium', undefined, 'Medium') },
+                    low: { variant: 'success' as const, label: t('observability.devkit.severityLow', undefined, 'Low') },
+                  }[severity] || { variant: 'default' as const, label: t('observability.devkit.severityUnknown', undefined, 'Unknown') };
 
                   return <UITag variant={config.variant}>{config.label}</UITag>;
                 },

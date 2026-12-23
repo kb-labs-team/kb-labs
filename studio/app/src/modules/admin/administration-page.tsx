@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link, Navigate } from 'react-router-dom';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UIIcon, UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import type { Permission } from '@kb-labs/core-contracts';
 import { useAuth } from '../../auth/auth-provider';
@@ -9,9 +10,10 @@ import { PLATFORM_ADMIN_PATHS } from './platform-paths';
 import styles from './administration-page.module.css';
 
 function WorkspaceLink() {
+  const { t } = useLocale();
   return (
     <Link className={styles.backLink} to="/">
-      <UIIcon name="arrow-left" size="sm" /> Back to workspace
+      <UIIcon name="arrow-left" size="sm" /> {t('admin.guard.backToWorkspace', undefined, 'Back to workspace')}
     </Link>
   );
 }
@@ -34,13 +36,20 @@ export function AdministrationPage() {
 }
 
 function HumanAccountRequired({ account = false, local = false }: { account?: boolean; local?: boolean }) {
-  const subject = account ? 'Account management' : 'User management';
+  const { t } = useLocale();
+  const title = account
+    ? t('admin.guard.accountTitle', undefined, 'Account settings')
+    : t('admin.guard.userTitle', undefined, 'User management');
+  const description = account
+    ? local
+      ? t('admin.guard.accountSecuredMode', undefined, 'Account management requires secured mode.')
+      : t('admin.guard.accountHumanAccount', undefined, 'Account management requires a human account.')
+    : local
+      ? t('admin.guard.userSecuredMode', undefined, 'User management requires secured mode.')
+      : t('admin.guard.userHumanAccount', undefined, 'User management requires a human account.');
   return (
     <UIPage>
-      <UIPageHeader
-        title={account ? 'Account settings' : 'User management'}
-        description={local ? `${subject} requires secured mode.` : `${subject} requires a human account.`}
-      />
+      <UIPageHeader title={title} description={description} />
       <WorkspaceLink />
     </UIPage>
   );

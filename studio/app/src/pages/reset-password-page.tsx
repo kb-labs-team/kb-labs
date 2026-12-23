@@ -1,10 +1,12 @@
 import * as React from 'react';
 import { useParams } from 'react-router-dom';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UIAlert, UIAuthShell, UIButton, UIInputPassword } from '@kb-labs/studio-ui-kit';
 import { normalizeStudioFailure } from '@kb-labs/studio-federation';
 import styles from './account-pages.module.css';
 
 export function ResetPasswordPage() {
+  const { t } = useLocale();
   const { token } = useParams<{ token: string }>();
   const [password, setPassword] = React.useState('');
   const [confirm, setConfirm] = React.useState('');
@@ -21,7 +23,10 @@ export function ResetPasswordPage() {
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (password !== confirm) { setError('Passwords do not match'); return; }
+    if (password !== confirm) {
+      setError(t('auth.resetPassword.passwordsDoNotMatch', undefined, 'Passwords do not match'));
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -38,7 +43,7 @@ export function ResetPasswordPage() {
       }
       window.location.replace('/login?password-reset=success');
     } catch {
-      setError('Could not reach the Gateway. Check your connection and try again.');
+      setError(t('auth.resetPassword.gatewayUnreachable', undefined, 'Could not reach the Gateway. Check your connection and try again.'));
     } finally {
       setLoading(false);
     }
@@ -46,14 +51,14 @@ export function ResetPasswordPage() {
 
   return (
     <UIAuthShell
-      title="Reset your password"
-      description="Choose a new password for your account."
+      title={t('auth.resetPassword.title', undefined, 'Reset your password')}
+      description={t('auth.resetPassword.description', undefined, 'Choose a new password for your account.')}
       maxWidth={400}
     >
       <form onSubmit={(event) => { void submit(event); }}>
         <div className={styles.field}>
           <label htmlFor="reset-password" className={styles.label}>
-            New password
+            {t('auth.resetPassword.newPassword', undefined, 'New password')}
           </label>
           <UIInputPassword
             id="reset-password"
@@ -66,7 +71,7 @@ export function ResetPasswordPage() {
 
         <div className={styles.field}>
           <label htmlFor="reset-confirm" className={styles.label}>
-            Confirm password
+            {t('auth.resetPassword.confirmPassword', undefined, 'Confirm password')}
           </label>
           <UIInputPassword
             id="reset-confirm"
@@ -90,7 +95,9 @@ export function ResetPasswordPage() {
           disabled={loading}
           className={styles.submit}
         >
-          {loading ? 'Saving…' : 'Set new password'}
+          {loading
+            ? t('auth.resetPassword.saving', undefined, 'Saving…')
+            : t('auth.resetPassword.submit', undefined, 'Set new password')}
         </UIButton>
       </form>
     </UIAuthShell>

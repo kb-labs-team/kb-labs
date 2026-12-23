@@ -11,6 +11,7 @@ import {
   UIIcon,
   UIButton,
   useNotification,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type { UITableColumn, UITagVariant } from '@kb-labs/sdk/studio';
 import type { HistoryResponse, QualitySnapshot } from '../../contracts/index.js';
@@ -27,67 +28,69 @@ function deltaCell(value: number, lowerIsBetter = true): React.ReactNode {
   return <span style={{ color }}>{arrow} {Math.abs(value)}</span>;
 }
 
-const columns: UITableColumn<QualitySnapshot>[] = [
-  { title: 'Date', dataIndex: 'timestamp', key: 'timestamp', width: 170,
-    render: (ts: string) => new Date(ts).toLocaleString() },
-  { title: 'Score', dataIndex: 'score', key: 'score', width: 80,
-    sorter: (a, b) => a.score - b.score },
-  { title: 'Grade', dataIndex: 'grade', key: 'grade', width: 70,
-    render: (g: string) => <UITag variant={gradeVariant(g)}>{g}</UITag> },
-  { title: 'Architecture', key: 'arch', width: 110,
-    render: (_, r) => (
-      <UISpace size={4}>
-        <UITag variant={gradeVariant(r.dimensions.architecture.grade)} style={{ fontSize: 11 }}>
-          {r.dimensions.architecture.grade}
-        </UITag>
-        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.dimensions.architecture.score}</span>
-      </UISpace>
-    ) },
-  { title: 'TypeScript', key: 'ts', width: 110,
-    render: (_, r) => (
-      <UISpace size={4}>
-        <UITag variant={gradeVariant(r.dimensions.typescript.grade)} style={{ fontSize: 11 }}>
-          {r.dimensions.typescript.grade}
-        </UITag>
-        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.dimensions.typescript.score}</span>
-      </UISpace>
-    ) },
-  { title: 'Dead Code', key: 'dc', width: 110,
-    render: (_, r) => (
-      <UISpace size={4}>
-        <UITag variant={gradeVariant(r.dimensions.deadCode.grade)} style={{ fontSize: 11 }}>
-          {r.dimensions.deadCode.grade}
-        </UITag>
-        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.dimensions.deadCode.score}</span>
-      </UISpace>
-    ) },
-  { title: 'Violations', key: 'violations', width: 95,
-    render: (_, r) => (
-      <span style={{ color: r.counters.layeringViolations > 0 ? 'var(--error-text)' : 'var(--success-text)' }}>
-        {r.counters.layeringViolations}
-      </span>
-    ) },
-  { title: 'Any', key: 'any', width: 70, render: (_, r) => r.counters.anyCount },
-  { title: 'Unused', key: 'unused', width: 80, render: (_, r) => r.counters.unusedFiles },
-  { title: 'Branch', key: 'branch', width: 120, ellipsis: true,
-    render: (_, r) => <code style={{ fontSize: 11 }}>{r.git.branch || '—'}</code> },
-  { title: 'Commit', key: 'commit', width: 90,
-    render: (_, r) => <code style={{ fontSize: 11 }}>{r.git.commit ? r.git.commit.slice(0, 7) : '—'}</code> },
-];
-
 export function HistoryTab() {
+  const { t } = usePluginI18n('@kb-labs/quality');
   const { data, isLoading, refetch } = useData<HistoryResponse>('/v1/plugins/quality/history');
   const saveSnapshot = useMutateData<Record<string, never>, QualitySnapshot>('/v1/plugins/quality/snapshot');
   const notify = useNotification();
 
+  const columns = React.useMemo<UITableColumn<QualitySnapshot>[]>(() => [
+    { title: t('history.col.date', undefined, 'Date'), dataIndex: 'timestamp', key: 'timestamp', width: 170,
+      render: (ts: string) => new Date(ts).toLocaleString() },
+    { title: t('history.col.score', undefined, 'Score'), dataIndex: 'score', key: 'score', width: 80,
+      sorter: (a, b) => a.score - b.score },
+    { title: t('history.col.grade', undefined, 'Grade'), dataIndex: 'grade', key: 'grade', width: 70,
+      render: (g: string) => <UITag variant={gradeVariant(g)}>{g}</UITag> },
+    { title: t('dimensions.architecture', undefined, 'Architecture'), key: 'arch', width: 110,
+      render: (_, r) => (
+        <UISpace size={4}>
+          <UITag variant={gradeVariant(r.dimensions.architecture.grade)} style={{ fontSize: 11 }}>
+            {r.dimensions.architecture.grade}
+          </UITag>
+          <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.dimensions.architecture.score}</span>
+        </UISpace>
+      ) },
+    { title: t('dimensions.typescript', undefined, 'TypeScript'), key: 'ts', width: 110,
+      render: (_, r) => (
+        <UISpace size={4}>
+          <UITag variant={gradeVariant(r.dimensions.typescript.grade)} style={{ fontSize: 11 }}>
+            {r.dimensions.typescript.grade}
+          </UITag>
+          <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.dimensions.typescript.score}</span>
+        </UISpace>
+      ) },
+    { title: t('dimensions.deadCode', undefined, 'Dead Code'), key: 'dc', width: 110,
+      render: (_, r) => (
+        <UISpace size={4}>
+          <UITag variant={gradeVariant(r.dimensions.deadCode.grade)} style={{ fontSize: 11 }}>
+            {r.dimensions.deadCode.grade}
+          </UITag>
+          <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.dimensions.deadCode.score}</span>
+        </UISpace>
+      ) },
+    { title: t('history.col.violations', undefined, 'Violations'), key: 'violations', width: 95,
+      render: (_, r) => (
+        <span style={{ color: r.counters.layeringViolations > 0 ? 'var(--error-text)' : 'var(--success-text)' }}>
+          {r.counters.layeringViolations}
+        </span>
+      ) },
+    { title: t('history.col.any', undefined, 'Any'), key: 'any', width: 70, render: (_, r) => r.counters.anyCount },
+    { title: t('history.col.unused', undefined, 'Unused'), key: 'unused', width: 80, render: (_, r) => r.counters.unusedFiles },
+    { title: t('history.col.branch', undefined, 'Branch'), key: 'branch', width: 120, ellipsis: true,
+      render: (_, r) => <code style={{ fontSize: 11 }}>{r.git.branch || '—'}</code> },
+    { title: t('history.col.commit', undefined, 'Commit'), key: 'commit', width: 90,
+      render: (_, r) => <code style={{ fontSize: 11 }}>{r.git.commit ? r.git.commit.slice(0, 7) : '—'}</code> },
+  ], [t]);
+
   function handleSnapshot() {
     saveSnapshot.mutate({}, {
       onSuccess: () => {
-        notify.success('Snapshot saved');
+        notify.success(t('history.snapshotSaved', undefined, 'Snapshot saved'));
         void refetch();
       },
       onError: (err: unknown) => {
-        notify.error(`Failed: ${err instanceof Error ? err.message : String(err)}`);
+        const error = err instanceof Error ? err.message : String(err);
+        notify.error(t('history.snapshotFailed', { error }, `Failed: ${error}`));
       },
     });
   }
@@ -103,36 +106,42 @@ export function HistoryTab() {
   return (
     <div>
       {delta && (
-        <UICard title="Changes since last snapshot" style={{ marginBottom: 24 }}>
+        <UICard title={t('overview.changesSinceLastSnapshot', undefined, 'Changes since last snapshot')} style={{ marginBottom: 24 }}>
           {!hasAnyDelta ? (
-            <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>No changes since last snapshot</span>
+            <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
+              {t('history.noChanges', undefined, 'No changes since last snapshot')}
+            </span>
           ) : (
             <div style={{ display: 'flex', gap: 32, flexWrap: 'wrap' }}>
-              <div><span style={{ color: 'var(--text-secondary)' }}>Score </span>{deltaCell(delta.score, false)}</div>
-              <div><span style={{ color: 'var(--text-secondary)' }}>Violations </span>{deltaCell(delta.layeringViolations)}</div>
-              <div><span style={{ color: 'var(--text-secondary)' }}>Any count </span>{deltaCell(delta.anyCount)}</div>
-              <div><span style={{ color: 'var(--text-secondary)' }}>Ts-ignore </span>{deltaCell(delta.tsIgnoreCount)}</div>
-              <div><span style={{ color: 'var(--text-secondary)' }}>Unused files </span>{deltaCell(delta.unusedFiles)}</div>
-              <div><span style={{ color: 'var(--text-secondary)' }}>Unused deps </span>{deltaCell(delta.unusedDeps)}</div>
-              <div><span style={{ color: 'var(--text-secondary)' }}>Avg instability </span>{deltaCell(parseFloat(delta.avgInstability.toFixed(2)))}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>{t('history.delta.score', undefined, 'Score')} </span>{deltaCell(delta.score, false)}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>{t('history.delta.violations', undefined, 'Violations')} </span>{deltaCell(delta.layeringViolations)}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>{t('metrics.anyCount', undefined, 'Any count')} </span>{deltaCell(delta.anyCount)}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>{t('history.delta.tsIgnore', undefined, 'Ts-ignore')} </span>{deltaCell(delta.tsIgnoreCount)}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>{t('metrics.unusedFiles', undefined, 'Unused files')} </span>{deltaCell(delta.unusedFiles)}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>{t('metrics.unusedDeps', undefined, 'Unused deps')} </span>{deltaCell(delta.unusedDeps)}</div>
+              <div><span style={{ color: 'var(--text-secondary)' }}>{t('metrics.avgInstability', undefined, 'Avg instability')} </span>{deltaCell(parseFloat(delta.avgInstability.toFixed(2)))}</div>
             </div>
           )}
         </UICard>
       )}
 
       <UICard
-        title={`Snapshot History (${snapshots.length})`}
+        title={t('history.title', { count: snapshots.length }, `Snapshot History (${snapshots.length})`)}
         extra={
           <UIButton size="small" icon={<UIIcon name="CameraOutlined" />}
             loading={saveSnapshot.isLoading} onClick={handleSnapshot}>
-            Save Snapshot
+            {t('history.saveSnapshot', undefined, 'Save Snapshot')}
           </UIButton>
         }
       >
         {snapshots.length === 0 ? (
           <UIAlert variant="info" showIcon icon={<UIIcon name="InfoCircleOutlined" />}
-            message="No snapshots yet"
-            description='Run "kb quality snapshot create" or click "Save Snapshot" to start tracking trends.' />
+            message={t('history.emptyTitle', undefined, 'No snapshots yet')}
+            description={t(
+              'history.emptyDescription',
+              undefined,
+              'Run "kb quality snapshot create" or click "Save Snapshot" to start tracking trends.',
+            )} />
         ) : (
           <UITable<QualitySnapshot>
             dataSource={snapshots.slice().reverse()}
@@ -153,11 +162,11 @@ export function HistoryTab() {
                   </div>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
-                  <span>Arch: {r.dimensions.architecture.grade} ({r.dimensions.architecture.score})</span>
-                  <span>TS: {r.dimensions.typescript.grade} ({r.dimensions.typescript.score})</span>
-                  <span>Dead: {r.dimensions.deadCode.grade} ({r.dimensions.deadCode.score})</span>
-                  <span>Deps: {r.dimensions.depHygiene.grade} ({r.dimensions.depHygiene.score})</span>
-                  <span>Tests: {r.dimensions.testCoverage.grade} ({r.dimensions.testCoverage.score})</span>
+                  <span>{t('history.mobile.arch', undefined, 'Arch')}: {r.dimensions.architecture.grade} ({r.dimensions.architecture.score})</span>
+                  <span>{t('history.mobile.ts', undefined, 'TS')}: {r.dimensions.typescript.grade} ({r.dimensions.typescript.score})</span>
+                  <span>{t('history.mobile.dead', undefined, 'Dead')}: {r.dimensions.deadCode.grade} ({r.dimensions.deadCode.score})</span>
+                  <span>{t('history.mobile.deps', undefined, 'Deps')}: {r.dimensions.depHygiene.grade} ({r.dimensions.depHygiene.score})</span>
+                  <span>{t('history.mobile.tests', undefined, 'Tests')}: {r.dimensions.testCoverage.grade} ({r.dimensions.testCoverage.score})</span>
                 </div>
               </div>
             )}

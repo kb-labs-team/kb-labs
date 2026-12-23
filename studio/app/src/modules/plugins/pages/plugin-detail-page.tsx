@@ -19,6 +19,8 @@ import { useAuth } from '@/auth/auth-provider';
 import { canManagePackage } from '../model/marketplace-access';
 import { MarketplaceInstallDialog, type MarketplaceInstallRequest } from '../components/marketplace-install-dialog';
 import { MarketplaceBackLink, permissionLabels } from '../components/marketplace-detail-helpers';
+import { useLocale } from '@kb-labs/studio-hooks';
+import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
 import { useProjectContext } from '@/providers/project-context-provider';
 import { useMarketplaceVisit } from '../model/marketplace-recent';
 import { PluginAIAssistantModal } from '../components/plugin-ai-assistant-modal';
@@ -30,11 +32,13 @@ import { RawManifestDrawer } from '../components/plugin-detail/raw-manifest-draw
 import styles from '../components/marketplace-detail.module.css';
 
 export function PluginDetailPage() {
+  const { locale, t } = useLocale();
   const { pluginId: encodedPluginId, tab } = useParams();
   const { search } = useLocation();
   const navigate = useNavigate();
   const { plugins: pluginsSource, projectPlugins } = useDataSources();
   const { projectId } = useProjectContext();
+  const manifestI18n = useManifestI18nBundle(projectId, locale);
   const { registry } = useRegistryV2();
   const canInstall = canManagePackage(useAuth(), 'plugin');
   const { data: installedPlugins, isLoading: installedPluginsLoading, isError: inventoryError, refetch } = useProjectPlugins(projectPlugins, projectId);
@@ -61,7 +65,10 @@ export function PluginDetailPage() {
     retry: false,
   });
   const visitedPlugin = plugin?.pluginId === pluginId ? plugin : null;
-  useMarketplaceVisit(visitedPlugin?.manifest.display?.name || visitedPlugin?.manifest.id,
+  const visitedLocalizedName = visitedPlugin && locale !== 'en'
+    ? manifestI18n[visitedPlugin.pluginId]?.manifest?.display?.name
+    : undefined;
+  useMarketplaceVisit(visitedLocalizedName || visitedPlugin?.manifest.display?.name || visitedPlugin?.manifest.id,
     visitedPlugin ? 'plugin:' + visitedPlugin.pluginId : undefined,
     visitedPlugin?.manifest.display?.icon ?? registry.plugins.find(item => item.pluginId === visitedPlugin?.pluginId)?.menus?.find(menu => !menu.parentId)?.icon);
 
@@ -93,7 +100,7 @@ export function PluginDetailPage() {
         setReadmeContent(content);
       })
       .catch((err) => {
-        setReadmeError(err instanceof Error ? err.message : 'Failed to load README');
+        setReadmeError(err instanceof Error ? err.message : t('plugins.detail.readmeLoadError', undefined, 'Failed to load README'));
       })
       .finally(() => {
         setReadmeLoaded(true);
@@ -113,11 +120,11 @@ export function PluginDetailPage() {
   if (!plugin) {
     return (
       <UIPage>
-        <UIPageHeader title="Plugin Not Found" />
-        <UIEmptyState description="Plugin not found in registry" />
+        <UIPageHeader title={t('plugins.detail.notFoundTitle', undefined, 'Plugin Not Found')} />
+        <UIEmptyState description={t('plugins.detail.notFoundDesc', undefined, 'Plugin not found in registry')} />
         <div style={{ textAlign: 'center', marginTop: 24 }}>
           <UIButton variant="primary" onClick={() => navigate('/marketplace')}>
-            Back to Plugins
+            {t('plugins.detail.backToPlugins', undefined, 'Back to Plugins')}
           </UIButton>
         </div>
       </UIPage>
@@ -126,6 +133,7 @@ export function PluginDetailPage() {
 
   const { manifest } = plugin;
   const display = manifest.display;
+  const localizedDisplay = locale !== 'en' ? manifestI18n[plugin.pluginId]?.manifest?.display : undefined;
 
   const cliCommands = manifest.cli?.commands || [];
   const restRoutes = manifest.rest?.routes || [];
@@ -133,7 +141,8 @@ export function PluginDetailPage() {
   const jobs = manifest.jobs?.handlers || [];
   const permissions = manifest.permissions;
   const hasCapabilities = cliCommands.length > 0 || restRoutes.length > 0 || workflowHandlers.length > 0 || jobs.length > 0;
-  const displayName = display?.name || manifest.id;
+  const displayName = localizedDisplay?.name || display?.name || manifest.id;
+  const displayDescription = localizedDisplay?.description || display?.description;
   const installed = installedPlugins?.some((entry) => entry.id === plugin.pluginId) ?? false;
 
   const installedEntry = installedPlugins?.find((entry) => entry.id === plugin.pluginId);
@@ -144,7 +153,7 @@ export function PluginDetailPage() {
   const tabItems: UITabItem[] = [
     {
       key: 'overview',
-      label: 'Overview',
+      label: t('plugins.common.overview', undefined, 'Overview'),
       children: (
         <OverviewTab
           plugin={plugin}
@@ -162,7 +171,7 @@ export function PluginDetailPage() {
     },
     ...(hasCapabilities ? [{
       key: 'capabilities',
-      label: 'Capabilities',
+      label: t('plugins.common.capabilities', undefined, 'Capabilities'),
       children: (
         <CapabilitiesTab
           cliCommands={cliCommands}
@@ -176,12 +185,12 @@ export function PluginDetailPage() {
     }] : []),
     ...(permissions ? [{
       key: 'permissions',
-      label: 'Permissions',
+      label: t('plugins.common.permissions', undefined, 'Permissions'),
       children: <PermissionsView permissions={permissions} />,
     }] : []),
     {
       key: 'changelog',
-      label: 'Changelog',
+      label: t('plugins.common.changelog', undefined, 'Changelog'),
       children: (
         <ChangelogTab
           content={changelogQuery.data ?? null}
@@ -195,7 +204,7 @@ export function PluginDetailPage() {
 
   const handleAskAI = async (question: string) => {
     if (!pluginId) {
-      throw new Error('Plugin ID is required');
+      throw new Error(t('plugins.detail.pluginIdRequired', undefined, 'Plugin ID is required'));
     }
     return pluginsSource.askAboutPlugin(pluginId, { question });
   };
@@ -203,14 +212,14 @@ export function PluginDetailPage() {
   return (
     <UIPage className={styles.page}>
       <UIPageHeader
-        title={display?.name || manifest.id}
-        description={display?.description}
+        title={displayName}
+        description={displayDescription}
         actions={
           <>
             {inventoryError ? (
-              <UIButton onClick={() => { void refetch(); }}>Retry inventory</UIButton>
+              <UIButton onClick={() => { void refetch(); }}>{t('plugins.detail.retryInventory', undefined, 'Retry inventory')}</UIButton>
             ) : page ? (
-              <UIButton variant="primary" onClick={() => navigate(page.route)}>Open</UIButton>
+              <UIButton variant="primary" onClick={() => navigate(page.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton>
             ) : !installed ? (
               <UIButton
                 variant="primary"
@@ -224,14 +233,14 @@ export function PluginDetailPage() {
                   source: 'gateway',
                 })}
               >
-                {`Install ${displayName}`}
+                {t('plugins.detail.installName', { name: displayName }, 'Install {name}')}
               </UIButton>
             ) : null}
             <UIButton
               icon={<UIIcon name="QuestionCircleOutlined" />}
               onClick={() => setAiModalOpen(true)}
             >
-              AI Assistant
+              {t('plugins.common.aiAssistant', undefined, 'AI Assistant')}
             </UIButton>
           </>
         }
@@ -260,7 +269,7 @@ export function PluginDetailPage() {
         open={aiModalOpen}
         onClose={() => setAiModalOpen(false)}
         pluginId={pluginId}
-        pluginName={display?.name || manifest.id}
+        pluginName={displayName}
         onAsk={handleAskAI}
       />
     </UIPage>

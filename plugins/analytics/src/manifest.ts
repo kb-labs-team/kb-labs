@@ -28,6 +28,9 @@ export const manifest = {
     description: 'Project analytics and AI spending reports',
     tags: ['analytics', 'llm', 'embeddings', 'usage'],
   },
+  i18n: {
+    locales: ['en', 'ru'],
+  },
   platform: { requires: [], optional: [] },
   cli: {
     groupMeta: [{ path: 'analytics', describe: 'Project analytics reports' }],

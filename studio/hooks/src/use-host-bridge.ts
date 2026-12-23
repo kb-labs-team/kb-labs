@@ -1,3 +1,5 @@
+import type { SupportedStudioLocale } from '@kb-labs/plugin-contracts/i18n';
+
 export type StudioHostPlatform = 'web' | 'macos' | 'ios' | 'windows' | 'linux';
 
 export interface StudioHostNotification {
@@ -10,6 +12,10 @@ export interface StudioHostBridge {
   isNative: boolean;
   /** Preferred primary shortcut modifier for the host platform. */
   modKey?: 'meta' | 'ctrl';
+  /** System locale hint reported by a native shell (e.g. `ru-RU`, `en-US`). */
+  locale?: string;
+  /** Optional native menu localization hook. Receives only an allowlisted locale ID. */
+  setLocale?: (locale: SupportedStudioLocale) => Promise<void> | void;
   openExternal: (url: string) => Promise<void> | void;
   copyText: (text: string) => Promise<boolean>;
   notify?: (options: StudioHostNotification) => Promise<void> | void;

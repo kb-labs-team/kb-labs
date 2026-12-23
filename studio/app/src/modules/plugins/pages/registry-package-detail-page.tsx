@@ -5,6 +5,8 @@ import { useQuery } from '@tanstack/react-query';
 import { UIAlert, UIButton, UICard, UIEmptyState, UIIcon, UIPage, UIPageHeader, UISkeleton, UITabs } from '@kb-labs/studio-ui-kit';
 import { useProjectPlugins } from '@kb-labs/studio-data-client';
 import { useDataSources } from '@/providers/data-sources-provider';
+import { useLocale } from '@kb-labs/studio-hooks';
+import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
 import { useProjectContext } from '@/providers/project-context-provider';
 import { useMarketplaceVisit } from '../model/marketplace-recent';
 import { useRegistryV2 } from '@/providers/registry-v2-provider';
@@ -16,10 +18,12 @@ import { canManagePackage } from '../model/marketplace-access';
 import { getPackageKind } from '../model/marketplace-catalog';
 
 export function RegistryPackageDetailPage() {
+  const { locale, t } = useLocale();
   const { handle = '', name = '' } = useParams();
   const navigate = useNavigate();
   const { marketplaceRegistry, marketplaceInventory, projectPlugins } = useDataSources();
   const { projectId } = useProjectContext();
+  const manifestI18n = useManifestI18nBundle(projectId, locale);
   const { registry } = useRegistryV2();
   const auth = useAuth();
   const canInstallAdapter = canManagePackage(auth, 'adapter');
@@ -33,54 +37,75 @@ export function RegistryPackageDetailPage() {
     enabled: pkg.data?.primaryKind === 'adapter',
   });
 
-  useMarketplaceVisit(pkg.data?.meta.name, pkg.data ? pkg.data.primaryKind + ':' + pkg.data.meta.identity : undefined,
+  const pkgKind = pkg.data ? getPackageKind(pkg.data.primaryKind) : null;
+  const localizedDisplay = pkg.data && pkgKind === 'plugin' && locale !== 'en'
+    ? manifestI18n[pkg.data.meta.identity]?.manifest?.display
+    : undefined;
+  useMarketplaceVisit(localizedDisplay?.name || pkg.data?.meta.name, pkg.data ? pkg.data.primaryKind + ':' + pkg.data.meta.identity : undefined,
     registry.plugins.find(item => item.pluginId === pkg.data?.meta.identity)?.menus?.find(menu => !menu.parentId)?.icon);
 
   if (pkg.isLoading) return <UIPage className={styles.page}><UISkeleton active avatar lines={5} /></UIPage>;
-  if (pkg.isError || !pkg.data) return <UIPage className={styles.page}><UIEmptyState title="Package unavailable" description={pkg.error?.message ?? 'Registry package not found.'} /><UIButton onClick={() => { void pkg.refetch(); }}>Retry</UIButton><MarketplaceBackLink /></UIPage>;
+  if (pkg.isError || !pkg.data) return <UIPage className={styles.page}><UIEmptyState title={t('plugins.detail.packageUnavailable', undefined, 'Package unavailable')} description={pkg.error?.message ?? t('plugins.detail.registryNotFound', undefined, 'Registry package not found.')} /><UIButton onClick={() => { void pkg.refetch(); }}>{t('plugins.common.retry', undefined, 'Retry')}</UIButton><MarketplaceBackLink /></UIPage>;
 
   const item = pkg.data;
   const kind = getPackageKind(item.primaryKind);
+  const displayName = localizedDisplay?.name || item.meta.name;
+  const displayDescription = localizedDisplay?.description || item.meta.description;
   const installed = kind === 'plugin' ? plugins.data?.find((entry) => entry.id === item.meta.identity)
     : adapters.data?.find((entry) => entry.id === item.meta.identity);
   const page = kind === 'plugin' && installed?.enabled
     ? registry.plugins.find((entry) => entry.pluginId === item.meta.identity)?.pages.find((entry) => !entry.route.includes(':'))
     : undefined;
   const inventoryReady = kind === 'plugin' ? !!projectId && !plugins.isLoading && !plugins.isError : !adapters.isLoading && !adapters.isError;
+  const kindLabel = kind === 'plugin'
+    ? t('plugins.kind.plugin', undefined, 'Plugin')
+    : kind === 'adapter'
+      ? t('plugins.kind.adapter', undefined, 'Adapter')
+      : item.primaryKind;
+  const installKindLabel = kind === 'plugin'
+    ? 'plugin'
+    : kind === 'adapter'
+      ? 'adapter'
+      : 'package';
+  const localizedInstallKind = kind === 'plugin'
+    ? t('plugins.kind.plugin', undefined, 'plugin').toLowerCase()
+    : kind === 'adapter'
+      ? t('plugins.kind.adapter', undefined, 'adapter').toLowerCase()
+      : t('plugins.kind.package', undefined, 'package');
 
   return (
     <UIPage className={styles.page}>
       <MarketplaceBackLink />
-      <UIPageHeader title={item.meta.name} description={item.meta.description}
-        actions={page ? <UIButton variant="primary" onClick={() => navigate(page.route)}>Open</UIButton> : (
+      <UIPageHeader title={displayName} description={displayDescription}
+        actions={page ? <UIButton variant="primary" onClick={() => navigate(page.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton> : (
           <UIButton variant="primary" disabled={!kind || !!installed || !inventoryReady || !trust.data?.trustedInstallAvailable || !canManagePackage(auth, kind)}
-            onClick={() => { if (kind) setRequest({ kind, identity: item.meta.identity, name: item.meta.name, version: item.meta.version,
+            onClick={() => { if (kind) setRequest({ kind, identity: item.meta.identity, name: displayName, version: item.meta.version,
               permissions: item.meta.permissions, source: 'registry', trusted: trust.data?.trustedInstallAvailable }); }}>
-            {installed ? 'Installed' : `Install ${kind ?? 'package'}`}
+            {installed ? t('plugins.common.installed', undefined, 'Installed') : t('plugins.detail.installKind', { kind: locale === 'en' ? installKindLabel : localizedInstallKind }, 'Install {kind}')}
           </UIButton>
         )}
         tabs={<UITabs items={[
-          { key: 'overview', label: 'Overview', children: <MarketplacePackageOverview facts={[
-            { label: 'Package identity', value: <code>{item.meta.identity}</code> },
-            { label: 'Publisher', value: item.authorHandle },
-            { label: 'Version', value: item.meta.version },
-            { label: 'Kind', value: kind ?? item.primaryKind },
+          { key: 'overview', label: t('plugins.common.overview', undefined, 'Overview'), children: <MarketplacePackageOverview facts={[
+            { label: t('plugins.detail.packageIdentity', undefined, 'Package identity'), value: <code>{item.meta.identity}</code> },
+            { label: t('plugins.common.publisher', undefined, 'Publisher'), value: item.authorHandle },
+            { label: t('plugins.common.version', undefined, 'Version'), value: item.meta.version },
+            { label: t('plugins.common.kind', undefined, 'Kind'), value: kindLabel },
           ]}>
-            <PluginMarkdownContent plain stripHeader={{ title: item.meta.name, id: item.meta.identity }} content={item.meta.readme ?? null} loading={false} error={null} emptyText="No README supplied." />
+            <PluginMarkdownContent plain stripHeader={{ title: item.meta.name, id: item.meta.identity }} content={item.meta.readme ?? null} loading={false} error={null} emptyText={t('plugins.detail.noReadme', undefined, 'No README supplied.')} />
           </MarketplacePackageOverview> },
-          { key: 'permissions', label: 'Permissions', children: <UICard title="Declared permissions">
-            {item.meta.permissions?.length ? <ul>{item.meta.permissions.map((permission) => <li key={permission}>{permission}</li>)}</ul> : 'No permissions declared.'}
+          { key: 'permissions', label: t('plugins.common.permissions', undefined, 'Permissions'), children: <UICard title={t('plugins.detail.declaredPermissions', undefined, 'Declared permissions')}>
+            {item.meta.permissions?.length ? <ul>{item.meta.permissions.map((permission) => <li key={permission}>{permission}</li>)}</ul> : t('plugins.detail.noPermissionsDeclared', undefined, 'No permissions declared.')}
           </UICard> },
-          { key: 'versions', label: 'Versions', children: <UICard title="Published versions">
-            {item.versions.length ? <ul>{item.versions.map((version) => <li key={version.version}>{version.version} · {version.publishedAt}</li>)}</ul> : 'No version history supplied.'}
+          { key: 'versions', label: t('plugins.common.versions', undefined, 'Versions'), children: <UICard title={t('plugins.detail.publishedVersions', undefined, 'Published versions')}>
+            {item.versions.length ? <ul>{item.versions.map((version) => <li key={version.version}>{version.version} · {version.publishedAt}</li>)}</ul> : t('plugins.detail.noVersionHistory', undefined, 'No version history supplied.')}
           </UICard> },
         ]} />}>
-        {trust.data?.trustedInstallAvailable === false && <UIAlert variant="warning" message="Installation unavailable" description="A trusted Registry URL and signing key are required." showIcon />}
-        {trust.isError && <UIAlert variant="warning" message="Installation unavailable" description="The host could not verify its trusted Registry configuration." showIcon />}
-        {kind === 'adapter' && !canInstallAdapter && <UIAlert variant="warning" message="Platform write permission is required to install adapters." showIcon />}
-        {kind === 'plugin' && !canManagePackage(auth, kind) && <UIAlert variant="warning" message="Plugin write permission is required to install plugins." showIcon />}
-        {(plugins.isError || adapters.isError) && <UIAlert variant="error" message="Installed inventory unavailable" description="Retry before installing." showIcon />}
-        {(plugins.isError || adapters.isError) && <UIButton onClick={() => { void (kind === 'plugin' ? plugins.refetch() : adapters.refetch()); }}>Retry</UIButton>}
+        {trust.data?.trustedInstallAvailable === false && <UIAlert variant="warning" message={t('plugins.detail.installUnavailable', undefined, 'Installation unavailable')} description={t('plugins.detail.trustedRegistryRequired', undefined, 'A trusted Registry URL and signing key are required.')} showIcon />}
+        {trust.isError && <UIAlert variant="warning" message={t('plugins.detail.installUnavailable', undefined, 'Installation unavailable')} description={t('plugins.detail.trustedRegistryVerifyFailed', undefined, 'The host could not verify its trusted Registry configuration.')} showIcon />}
+        {kind === 'adapter' && !canInstallAdapter && <UIAlert variant="warning" message={t('plugins.detail.platformWriteRequired', undefined, 'Platform write permission is required to install adapters.')} showIcon />}
+        {kind === 'plugin' && !canManagePackage(auth, kind) && <UIAlert variant="warning" message={t('plugins.detail.pluginWriteRequired', undefined, 'Plugin write permission is required to install plugins.')} showIcon />}
+        {(plugins.isError || adapters.isError) && <UIAlert variant="error" message={t('plugins.detail.installedUnavailable', undefined, 'Installed inventory unavailable')} description={t('plugins.detail.retryBeforeInstalling', undefined, 'Retry before installing.')} showIcon />}
+        {(plugins.isError || adapters.isError) && <UIButton onClick={() => { void (kind === 'plugin' ? plugins.refetch() : adapters.refetch()); }}>{t('plugins.common.retry', undefined, 'Retry')}</UIButton>}
       </UIPageHeader>
       {request && <MarketplaceInstallDialog request={request} onClose={() => setRequest(null)} />}
     </UIPage>

@@ -14,6 +14,7 @@ import {
   UITag,
   UIText,
   useData,
+  usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import {
   formatBytes,
@@ -30,6 +31,7 @@ import {
 } from './ui-primitives';
 
 export default function BackupsPage() {
+  const { t, locale } = usePluginI18n('@kb-labs/ops');
   const { data, isLoading, error, refetch } = useData<BackupsPayload>('/v1/plugins/ops/backups', { retry: false });
 
   const bucketCount = data?.buckets.length ?? 0;
@@ -38,13 +40,19 @@ export default function BackupsPage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="Backups & S3"
+        title={t('backups.title', undefined, 'Backups & S3')}
         description={
-          data ? `${bucketCount} bucket${bucketCount === 1 ? '' : 's'} · ${hostCount} backup service${hostCount === 1 ? '' : 's'}` : undefined
+          data
+            ? t(
+                'backups.summary',
+                { buckets: bucketCount, hosts: hostCount },
+                '{buckets, plural, one {# bucket} other {# buckets}} · {hosts, plural, one {# backup service} other {# backup services}}',
+              )
+            : undefined
         }
         actions={
           <UIButton icon={<UIIcon name="ReloadOutlined" />} onClick={() => void refetch()}>
-            Refresh
+            {t('common.refresh', undefined, 'Refresh')}
           </UIButton>
         }
       />
@@ -53,14 +61,17 @@ export default function BackupsPage() {
       ) : error || !data ? (
         <UIAlert
           variant="error"
-          message="Backup data unavailable"
+          message={t('backups.unavailable', undefined, 'Backup data unavailable')}
           description={error?.message}
-          action={<UIButton onClick={() => void refetch()}>Retry</UIButton>}
+          action={<UIButton onClick={() => void refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>}
         />
       ) : (
         <UIStack spacing={5} align="stretch">
           {data.buckets.length === 0 ? (
-            <UIEmptyState title="No S3 buckets recorded" description="Configure ops.buckets and run kb ops run --mode slow." />
+            <UIEmptyState
+              title={t('backups.emptyTitle', undefined, 'No S3 buckets recorded')}
+              description={t('backups.emptyDescription', undefined, 'Configure ops.buckets and run kb ops run --mode slow.')}
+            />
           ) : (
             data.buckets.map((bucket) => {
               const tone: StatusTone =
@@ -69,6 +80,11 @@ export default function BackupsPage() {
                   : bucket.thresholdState === 'warn'
                     ? 'warn'
                     : 'ok';
+              const thresholdLabel = bucket.thresholdState === 'critical'
+                ? t('severity.critical', undefined, 'critical')
+                : bucket.thresholdState === 'warn'
+                  ? t('status.warn', undefined, 'warn')
+                  : t('status.ok', undefined, 'ok');
               return (
                 <Surface
                   key={bucket.bucketId}
@@ -76,14 +92,14 @@ export default function BackupsPage() {
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                       <span>{bucket.label ?? bucket.bucketId}</span>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 400, color: tone === 'ok' ? 'var(--text-secondary)' : tone === 'error' ? 'var(--error)' : 'var(--warning)' }}>
-                        <StatusDot tone={tone} label={bucket.thresholdState} />
-                        {bucket.thresholdState}
+                        <StatusDot tone={tone} label={thresholdLabel} />
+                        {thresholdLabel}
                       </span>
                     </span>
                   }
                   extra={
                     <span title={bucket.collectedAt} style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
-                      Updated {formatRelativeTime(bucket.collectedAt)}
+                      {t('common.updatedAt', { time: formatRelativeTime(bucket.collectedAt, t) }, 'Updated {time}')}
                     </span>
                   }
                 >
@@ -92,44 +108,46 @@ export default function BackupsPage() {
                       items={[
                         {
                           key: 'used',
-                          label: 'Used storage',
+                          label: t('backups.metric.usedStorage', undefined, 'Used storage'),
                           value: formatBytes(bucket.usedBytes),
-                          sub: bucket.quotaPct !== undefined ? `${bucket.quotaPct.toFixed(1)}% of quota` : undefined,
+                          sub: bucket.quotaPct !== undefined
+                            ? t('backups.metric.pctOfQuota', { pct: bucket.quotaPct.toFixed(1) }, '{pct}% of quota')
+                            : undefined,
                           tone: bucket.thresholdState === 'critical' ? 'error' : bucket.thresholdState === 'warn' ? 'warn' : 'normal',
                         },
                         {
                           key: 'quota',
-                          label: 'Quota',
+                          label: t('backups.metric.quota', undefined, 'Quota'),
                           value: bucket.quotaBytes ? formatBytes(bucket.quotaBytes) : '—',
                         },
                         {
                           key: 'objects',
-                          label: 'Objects',
+                          label: t('backups.metric.objects', undefined, 'Objects'),
                           value: String(bucket.objectCount),
                         },
                         {
                           key: 'multipart',
-                          label: 'Multipart',
+                          label: t('backups.metric.multipart', undefined, 'Multipart'),
                           value: String(bucket.multipartUploads),
                           sub: formatBytes(bucket.multipartBytes),
                           tone: bucket.multipartUploads > 0 ? 'warn' : 'normal',
                         },
                         {
                           key: 'versioning',
-                          label: 'Versioning',
+                          label: t('backups.metric.versioning', undefined, 'Versioning'),
                           value: bucket.versioning,
                         },
                         {
                           key: 'forecast',
-                          label: 'Days to quota',
+                          label: t('backups.metric.daysToQuota', undefined, 'Days to quota'),
                           value:
                             bucket.forecast?.daysToQuota !== null && bucket.forecast?.daysToQuota !== undefined
-                              ? `~${bucket.forecast.daysToQuota}d`
+                              ? `~${t('common.daysShort', { count: bucket.forecast.daysToQuota }, '{count}d')}`
                               : '—',
                           sub:
                             bucket.forecast?.mbPerDay !== undefined
-                              ? `${bucket.forecast.mbPerDay} MB/day`
-                              : 'Needs 2+ samples over 1h',
+                              ? t('common.mbPerDay', { value: bucket.forecast.mbPerDay }, '{value} MB/day')
+                              : t('backups.metric.forecastNeedSamples', undefined, 'Needs 2+ samples over 1h'),
                         },
                       ]}
                     />
@@ -196,35 +214,37 @@ export default function BackupsPage() {
                 }
               >
                 {!backup ? (
-                  <UIText color="secondary">No backup systemd unit configured or collected yet.</UIText>
+                  <UIText color="secondary">{t('backups.noService', undefined, 'No backup systemd unit configured or collected yet.')}</UIText>
                 ) : (
                   <UIStack spacing={4} align="stretch">
                     <MetricBand
                       items={[
                         {
                           key: 'state',
-                          label: 'Service state',
+                          label: t('backups.metric.serviceState', undefined, 'Service state'),
                           value: backup.activeState,
                           sub: backup.subState,
                         },
                         {
                           key: 'result',
-                          label: 'Last result',
+                          label: t('backups.metric.lastResult', undefined, 'Last result'),
                           value: backup.result ?? '—',
-                          sub: backup.exitCode !== undefined ? `exit code ${backup.exitCode}` : undefined,
+                          sub: backup.exitCode !== undefined
+                            ? t('backups.metric.exitCode', { code: backup.exitCode }, 'exit code {code}')
+                            : undefined,
                           tone: backup.result && backup.result !== 'success' ? 'error' : 'normal',
                         },
                         {
                           key: 'start',
-                          label: 'Last start',
-                          value: backup.lastStartAt ? formatShortDateTime(backup.lastStartAt) : '—',
-                          sub: backup.lastStartAt ? formatRelativeTime(backup.lastStartAt) : undefined,
+                          label: t('backups.metric.lastStart', undefined, 'Last start'),
+                          value: backup.lastStartAt ? formatShortDateTime(backup.lastStartAt, locale) : '—',
+                          sub: backup.lastStartAt ? formatRelativeTime(backup.lastStartAt, t) : undefined,
                         },
                         {
                           key: 'exit',
-                          label: 'Last exit',
-                          value: backup.lastExitAt ? formatShortDateTime(backup.lastExitAt) : '—',
-                          sub: backup.lastExitAt ? formatRelativeTime(backup.lastExitAt) : undefined,
+                          label: t('backups.metric.lastExit', undefined, 'Last exit'),
+                          value: backup.lastExitAt ? formatShortDateTime(backup.lastExitAt, locale) : '—',
+                          sub: backup.lastExitAt ? formatRelativeTime(backup.lastExitAt, t) : undefined,
                         },
                       ]}
                     />
@@ -232,17 +252,17 @@ export default function BackupsPage() {
                     {backup.resticSnapshots.length > 0 && (
                       <div style={{ borderTop: '1px solid var(--border-primary)', paddingTop: 14 }}>
                         <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)', marginBottom: 8 }}>
-                          Restic snapshots ({backup.resticSnapshots.length})
+                          {t('backups.resticSnapshots', { count: backup.resticSnapshots.length }, 'Restic snapshots ({count})')}
                         </div>
                         <UITable
-                          ariaLabel="Restic snapshots"
+                          ariaLabel={t('backups.resticAriaLabel', undefined, 'Restic snapshots')}
                           dataSource={backup.resticSnapshots}
                           rowKey="shortId"
                           pagination={backup.resticSnapshots.length > 10 ? { pageSize: 10 } : false}
                           columns={[
                             {
                               key: 'shortId',
-                              title: 'Snapshot',
+                              title: t('backups.colSnapshot', undefined, 'Snapshot'),
                               dataIndex: 'shortId',
                               width: 140,
                               render: (val: unknown) => (
@@ -253,21 +273,21 @@ export default function BackupsPage() {
                             },
                             {
                               key: 'time',
-                              title: 'Created',
+                              title: t('backups.colCreated', undefined, 'Created'),
                               dataIndex: 'time',
                               render: (val: unknown) => {
                                 const iso = String(val);
                                 return (
                                   <span title={iso} style={{ fontSize: 12.5, fontVariantNumeric: 'tabular-nums', color: 'var(--text-secondary)' }}>
-                                    {formatShortDateTime(iso)}{' '}
-                                    <span style={{ color: 'var(--text-tertiary)' }}>({formatRelativeTime(iso)})</span>
+                                    {formatShortDateTime(iso, locale)}{' '}
+                                    <span style={{ color: 'var(--text-tertiary)' }}>({formatRelativeTime(iso, t)})</span>
                                   </span>
                                 );
                               },
                             },
                             {
                               key: 'tags',
-                              title: 'Tags',
+                              title: t('backups.colTags', undefined, 'Tags'),
                               render: (_, row) =>
                                 row.tags && row.tags.length > 0 ? (
                                   <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap' }}>
@@ -288,9 +308,9 @@ export default function BackupsPage() {
                       <div style={{ borderTop: '1px solid var(--border-primary)', paddingTop: 14 }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                           <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
-                            Recent journal output
+                            {t('backups.journalTitle', undefined, 'Recent journal output')}
                           </span>
-                          <UICopyButton value={backup.journalTail.join('\n')} label="Copy" size="small" />
+                          <UICopyButton value={backup.journalTail.join('\n')} label={t('common.copy', undefined, 'Copy')} size="small" />
                         </div>
                         <pre
                           style={{

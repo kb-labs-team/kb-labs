@@ -1,4 +1,5 @@
 import { UISkeleton, UIAlert, UICard, UIEmptyState, UIMarkdownViewer } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 
 export interface PluginMarkdownHeaderContext {
   title?: string;
@@ -90,24 +91,26 @@ export function PluginMarkdownContent({
   content,
   loading,
   error,
-  emptyText = 'No content available',
+  emptyText,
   plain = false,
   stripHeader,
 }: PluginMarkdownContentProps) {
+  const { t } = useLocale();
+  const resolvedEmptyText = emptyText ?? t('plugins.detail.noContent', undefined, 'No content available');
   if (loading) {
     return (
       <UISkeleton active lines={6} />
     );
   }
   if (error) {
-    return <UIAlert variant="error" message="Failed to load content" description={error} showIcon />;
+    return <UIAlert variant="error" message={t('plugins.detail.failedToLoadContent', undefined, 'Failed to load content')} description={error} showIcon />;
   }
   if (content === null) {
-    return <UIEmptyState description={emptyText} />;
+    return <UIEmptyState description={resolvedEmptyText} />;
   }
   const renderedContent = stripHeader ? cleanPluginReadme(content, stripHeader) : content;
   if (!renderedContent.trim()) {
-    return <UIEmptyState description={emptyText} />;
+    return <UIEmptyState description={resolvedEmptyText} />;
   }
   if (plain) return <UIMarkdownViewer content={renderedContent} style={{ padding: 0 }} />;
   return (

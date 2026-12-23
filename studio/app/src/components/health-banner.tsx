@@ -1,4 +1,5 @@
 import { useDataSources } from '../providers/data-sources-provider';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { useHealthStatus, useReadyStatus } from '@kb-labs/studio-data-client';
 import { studioConfig } from '@/config/studio.config';
 import { RefreshCw, AlertCircle, AlertTriangle, Info } from 'lucide-react';
@@ -7,6 +8,7 @@ import type { HealthStatus } from '@kb-labs/studio-data-client';
 import styles from './health-banner.module.css';
 
 export function HealthBanner() {
+  const { t } = useLocale();
   const sources = useDataSources();
   const sseHealth = null as { status: string; ts?: string; ready: boolean; reason?: string } | null;
   const { data: healthRaw, error, refetch } = useHealthStatus(sources.system);
@@ -40,7 +42,10 @@ export function HealthBanner() {
 
   const impactedComponents = (healthSnapshot?.checks ?? [])
     .filter((check) => check.status !== 'ok')
-    .map((check) => ({ id: check.id, lastError: check.message ?? 'unknown issue' }));
+    .map((check) => ({
+      id: check.id,
+      lastError: check.message ?? t('shell.healthBanner.unknownIssue', undefined, 'unknown issue'),
+    }));
 
   const pluginMetrics = useMemo(() => {
     const meta = healthSnapshot?.meta as Record<string, unknown> | undefined;
@@ -80,20 +85,42 @@ export function HealthBanner() {
   const iconSize = 14;
 
   const message = isDown
-    ? isNotReady ? 'Gateway unavailable' : 'Gateway health details unavailable'
+    ? isNotReady
+      ? t('shell.healthBanner.gatewayUnavailable', undefined, 'Gateway unavailable')
+      : t('shell.healthBanner.detailsUnavailable', undefined, 'Gateway health details unavailable')
     : isDegraded
-    ? 'Gateway degraded'
-    : 'Mock mode';
+    ? t('shell.healthBanner.gatewayDegraded', undefined, 'Gateway degraded')
+    : t('shell.healthBanner.mockMode', undefined, 'Mock mode');
 
   const description = isDown
     ? isNotReady
-      ? `Source: gateway. Not ready at /api/ready${readyReason ? ` — ${readyReason}` : ''}. Run kb-create status --platform-root <platform-root> or kb-create doctor --platform-root <platform-root>.`
+      ? readyReason
+        ? t(
+            'shell.healthBanner.notReadyWithReason',
+            { reason: readyReason },
+            'Source: gateway. Not ready at /api/ready — {reason}. Run kb-create status --platform-root <platform-root> or kb-create doctor --platform-root <platform-root>.',
+          )
+        : t(
+            'shell.healthBanner.notReady',
+            undefined,
+            'Source: gateway. Not ready at /api/ready. Run kb-create status --platform-root <platform-root> or kb-create doctor --platform-root <platform-root>.',
+          )
       : isHealthUnavailable
-        ? 'Could not load health details from /api/observability/health. Retry the request or check Gateway logs.'
-        : 'Gateway health details are unavailable.'
+        ? t(
+            'shell.healthBanner.healthLoadFailed',
+            undefined,
+            'Could not load health details from /api/observability/health. Retry the request or check Gateway logs.',
+          )
+        : t('shell.healthBanner.healthDetailsUnavailable', undefined, 'Gateway health details are unavailable.')
     : isDegraded
-    ? `Some services may be unavailable${pluginMetrics?.failed ? ` · ${pluginMetrics.failed} plugin mount(s) failed` : ''}`
-    : 'Using mock data for development';
+    ? pluginMetrics?.failed
+      ? t(
+          'shell.healthBanner.someServicesUnavailableWithMounts',
+          { count: pluginMetrics.failed },
+          'Some services may be unavailable · {count} plugin mount(s) failed',
+        )
+      : t('shell.healthBanner.someServicesUnavailable', undefined, 'Some services may be unavailable')
+    : t('shell.healthBanner.mockDescription', undefined, 'Using mock data for development');
 
   const hasDetails = isDegraded && impactedComponents.length > 0;
 
@@ -111,14 +138,16 @@ export function HealthBanner() {
             className={styles.detailsBtn}
             onClick={() => setShowDetails((v) => !v)}
           >
-            {showDetails ? 'Hide details' : 'Details'}
+            {showDetails
+              ? t('common.hideDetails', undefined, 'Hide details')
+              : t('common.details', undefined, 'Details')}
           </button>
         )}
         <button
           type="button"
           className={styles.retryBtn}
           onClick={() => refetch()}
-          title="Retry"
+          title={t('common.retry', undefined, 'Retry')}
         >
           <RefreshCw size={13} />
         </button>

@@ -3,7 +3,7 @@
  */
 
 import { useState } from 'react';
-import { useData, useMutateData, useNotification, useTheme, useAsyncAction, UICard, UIButton, UIEmptyState, UISkeleton, UIAlert, UITag, UIBadge, UIIcon, UITypographyText, UIDiffViewer } from '@kb-labs/sdk/studio';
+import { useData, useMutateData, useNotification, usePluginI18n, useTheme, useAsyncAction, UICard, UIButton, UIEmptyState, UISkeleton, UIAlert, UITag, UIBadge, UIIcon, UITypographyText, UIDiffViewer } from '@kb-labs/sdk/studio';
 
 const Text = UITypographyText;
 
@@ -26,6 +26,7 @@ interface StatusGroup {
 }
 
 export function CommitFilesTab({ scope }: CommitFilesTabProps) {
+  const { t } = usePluginI18n('@kb-labs/commit');
   const notify = useNotification();
   const { semantic } = useTheme();
 
@@ -46,8 +47,8 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
   const summarizeAllAction = useAsyncAction(
     async () => summarize.mutateAsync({ scope }),
     {
-      successMessage: 'Summary generated',
-      errorMessage: 'Failed to generate summary',
+      successMessage: t('files.summaryGenerated', undefined, 'Summary generated'),
+      errorMessage: t('files.summaryFailed', undefined, 'Failed to generate summary'),
       onSuccess: (result) => setOverallSummary(result.summary),
     },
   );
@@ -62,13 +63,13 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
       }
     },
     {
-      errorMessage: (_, file) => `Failed to summarize ${file}`,
+      errorMessage: (_, file) => t('files.summarizeFileFailed', { file }, 'Failed to summarize {file}'),
       onSuccess: (result, file) => setFileSummaries((prev) => ({ ...prev, [file]: result.summary })),
     },
   );
 
   // Guards
-  if (!scope) {return <UIEmptyState description="Select a scope to continue" />;}
+  if (!scope) {return <UIEmptyState description={t('files.selectScope', undefined, 'Select a scope to continue')} />;}
   if (isLoading) {return <UICard><UISkeleton active lines={5} /></UICard>;}
 
   const rawFiles = gitStatus?.rows ?? gitStatus?.summaries ?? [];
@@ -80,7 +81,7 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
     return (
       <UICard style={{ textAlign: 'center', padding: '48px 0' }}>
         <UIIcon name="FileOutlined" style={{ fontSize: 48, color: semantic.disabled, display: 'block', marginBottom: 16 }} />
-        <Text type="secondary">No files changed</Text>
+        <Text type="secondary">{t('files.noFiles', undefined, 'No files changed')}</Text>
       </UICard>
     );
   }
@@ -92,9 +93,9 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
   }
 
   const groups: StatusGroup[] = [
-    { key: 'staged', label: 'Staged', color: semantic.success, tagColor: 'green', iconName: 'CheckCircleOutlined', files: grouped['staged'] ?? [] },
-    { key: 'modified', label: 'Modified', color: semantic.warning, tagColor: 'orange', iconName: 'EditOutlined', files: grouped['modified'] ?? [] },
-    { key: 'untracked', label: 'Untracked', color: semantic.disabled, tagColor: 'default', iconName: 'PlusOutlined', files: grouped['untracked'] ?? [] },
+    { key: 'staged', label: t('files.group.staged', undefined, 'Staged'), color: semantic.success, tagColor: 'green', iconName: 'CheckCircleOutlined', files: grouped['staged'] ?? [] },
+    { key: 'modified', label: t('files.group.modified', undefined, 'Modified'), color: semantic.warning, tagColor: 'orange', iconName: 'EditOutlined', files: grouped['modified'] ?? [] },
+    { key: 'untracked', label: t('files.group.untracked', undefined, 'Untracked'), color: semantic.disabled, tagColor: 'default', iconName: 'PlusOutlined', files: grouped['untracked'] ?? [] },
   ].filter((g) => g.files.length > 0);
 
   const toggle = <T,>(set: Set<T>, item: T) => {
@@ -113,8 +114,8 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
       <UICard size="small" style={{ marginBottom: 16 }} styles={{ body: { padding: '8px 14px' } }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div style={{ display: 'flex', gap: '6px 10px', alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
-            <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
-              <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>{files.length}</Text> file{files.length !== 1 ? 's' : ''} changed
+            <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+              {t('files.changedCount', { count: files.length }, '{count, plural, one {# file changed} other {# files changed}}')}
             </Text>
             <span style={{ fontSize: 13, color: semantic.textTertiary }}>&middot;</span>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -124,7 +125,7 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
             </div>
           </div>
           <UIButton size="small" icon={<UIIcon name="RobotOutlined" />} onClick={handleSummarizeAll} loading={summarizeAllAction.isPending}>
-            Summarize All
+            {t('files.summarizeAll', undefined, 'Summarize All')}
           </UIButton>
         </div>
       </UICard>
@@ -132,7 +133,7 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
       {/* Overall summary */}
       {overallSummary && (
         <UIAlert
-          message="AI Summary"
+          message={t('files.aiSummaryTitle', undefined, 'AI Summary')}
           description={overallSummary}
           variant="info"
           closable
@@ -176,7 +177,7 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
                     <Text style={{ flex: 1, fontFamily: 'monospace', fontSize: 13 }} ellipsis>{file.path}</Text>
                     <div style={{ display: 'flex', gap: 4 }} onClick={(e) => e.stopPropagation()}>
                       <UIButton variant="text" size="small" icon={<UIIcon name="CopyOutlined" />}
-                        onClick={() => { navigator.clipboard.writeText(file.path); notify.success('Copied'); }}
+                        onClick={() => { navigator.clipboard.writeText(file.path); notify.success(t('files.copied', undefined, 'Copied')); }}
                       />
                       <UIButton variant="text" size="small" icon={<UIIcon name="RobotOutlined" />}
                         onClick={() => handleSummarizeFile(file.path)} loading={isSummarizing}
@@ -188,7 +189,7 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
                     <div style={{ borderBottom: `1px solid ${semantic.borderPrimary}` }}>
                       {fileSummary && (
                         <UIAlert
-                          message="AI Summary"
+                          message={t('files.aiSummaryTitle', undefined, 'AI Summary')}
                           description={fileSummary}
                           variant="success"
                           closable
@@ -197,7 +198,7 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
                           icon={<UIIcon name="RobotOutlined" />}
                         />
                       )}
-                      <FileDiff scope={scope} file={file.path} status={file.status} />
+                      <FileDiff scope={scope} file={file.path} status={file.status} t={t} />
                     </div>
                   )}
                 </div>
@@ -213,20 +214,30 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
 /**
  * Inline file diff viewer — fetches diff for a single file.
  */
-function FileDiff({ scope, file, status }: { scope: string; file: string; status: string }) {
+function FileDiff({
+  scope,
+  file,
+  status,
+  t,
+}: {
+  scope: string;
+  file: string;
+  status: string;
+  t: (key: string, params?: Record<string, string | number>, fallback?: string) => string;
+}) {
   const { data: diffData, isLoading } = useData<{ diff: string }>(
     '/v1/plugins/commit/diff', { params: { scope, file }, enabled: !!scope && !!file },
   );
 
   if (isLoading) {return <div style={{ padding: 16 }}><UISkeleton active lines={8} /></div>;}
-  if (!diffData?.diff) {return <div style={{ padding: 16 }}><Text type="secondary">No changes to display</Text></div>;}
+  if (!diffData?.diff) {return <div style={{ padding: 16 }}><Text type="secondary">{t('files.noDiff', undefined, 'No changes to display')}</Text></div>;}
 
   const isNew = status === 'untracked' || status === 'added';
 
   if (isNew) {
     return (
       <div style={{ padding: 16 }}>
-        <Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>New file content</Text>
+        <Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>{t('files.newFileContent', undefined, 'New file content')}</Text>
         <pre style={{
           margin: 0, maxHeight: 700, overflow: 'auto',
           fontFamily: 'Monaco, Menlo, monospace', fontSize: 12, lineHeight: 1.5,

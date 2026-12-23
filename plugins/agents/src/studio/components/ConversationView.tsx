@@ -8,6 +8,7 @@ import {
   useUITheme,
   useMutateData,
   useData,
+  usePluginI18n,
   UISpin,
   UISkeleton,
   UIMarkdownViewer,
@@ -26,6 +27,19 @@ import {
 } from '@kb-labs/sdk/studio';
 
 type Token = ReturnType<typeof useUITheme>['token'];
+type TranslateFn = ReturnType<typeof usePluginI18n>['t'];
+
+function localizeMcpLabel(t: TranslateFn, text: string): string {
+  switch (text) {
+    case 'Tool Search': return t('conversation.mcpToolSearch', undefined, 'Tool Search');
+    case 'Search tools': return t('conversation.mcpSearchTools', undefined, 'Search tools');
+    case 'Call tool': return t('conversation.mcpCallTool', undefined, 'Call tool');
+    case 'Operation failed': return t('conversation.mcpOperationFailed', undefined, 'Operation failed');
+    case 'No results': return t('conversation.mcpNoResults', undefined, 'No results');
+    case 'No matching tools': return t('conversation.mcpNoMatchingTools', undefined, 'No matching tools');
+    default: return text;
+  }
+}
 
 interface ConversationViewProps {
   turns: Turn[];
@@ -38,6 +52,7 @@ interface ConversationViewProps {
 
 export function ConversationView({ turns, isLoading, isError, onRetry, sessionId, onBranch }: ConversationViewProps) {
   const { token } = useUITheme();
+  const { t, locale } = usePluginI18n('@kb-labs/agents');
 
   if (isLoading) {
     return (
@@ -49,22 +64,22 @@ export function ConversationView({ turns, isLoading, isError, onRetry, sessionId
     return (
       <div style={{ minHeight: 240, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
         <UIIcon name="DisconnectOutlined" style={{ fontSize: 24, color: token.colorTextTertiary }} />
-        <UITypographyText type="secondary">Failed to load history</UITypographyText>
-        {onRetry && <UIButton size="small" onClick={onRetry}>Retry</UIButton>}
+        <UITypographyText type="secondary">{t('conversation.loadError', undefined, 'Failed to load history')}</UITypographyText>
+        {onRetry && <UIButton size="small" onClick={onRetry}>{t('common.retry', undefined, 'Retry')}</UIButton>}
       </div>
     );
   }
 
   if (turns.length === 0) {
     return <div style={{ padding: '24px 20px' }}>
-      <UITypographyText type="secondary">No messages in this chat yet.</UITypographyText>
+      <UITypographyText type="secondary">{t('conversation.empty', undefined, 'No messages in this chat yet.')}</UITypographyText>
     </div>;
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', padding: '12px 20px 24px', gap: 24 }}>
       {turns.map((turn) => (
-        <TurnView key={turn.id} turn={turn} sessionId={sessionId} token={token} onBranch={onBranch} />
+        <TurnView key={turn.id} turn={turn} sessionId={sessionId} token={token} t={t} locale={locale} onBranch={onBranch} />
       ))}
     </div>
   );
@@ -72,8 +87,8 @@ export function ConversationView({ turns, isLoading, isError, onRetry, sessionId
 
 // ---------- TurnView ----------
 
-const TurnView = React.memo(function TurnView({ turn, sessionId, token, onBranch }: {
-  turn: Turn; sessionId?: string | null; token: Token; onBranch?: (id: string) => void;
+const TurnView = React.memo(function TurnView({ turn, sessionId, token, t, locale, onBranch }: {
+  turn: Turn; sessionId?: string | null; token: Token; t: TranslateFn; locale: string; onBranch?: (id: string) => void;
 }) {
   const isUser = turn.type === 'user';
   const isStreaming = turn.status === 'streaming';
@@ -123,7 +138,7 @@ const TurnView = React.memo(function TurnView({ turn, sessionId, token, onBranch
         }}>{message}</div>
       ) : (
         <>
-          {actionSteps.length > 0 && <ToolGroup steps={actionSteps} isStreaming={isStreaming} token={token} />}
+          {actionSteps.length > 0 && <ToolGroup steps={actionSteps} isStreaming={isStreaming} token={token} t={t} />}
           {showFailure && <div role="alert" style={{
             display: 'flex', alignItems: 'flex-start', gap: 8, padding: '10px 12px',
             color: token.colorText, background: token.colorErrorBg,
@@ -131,7 +146,7 @@ const TurnView = React.memo(function TurnView({ turn, sessionId, token, onBranch
           }}>
             <UIIcon name="ExclamationCircleOutlined" style={{ fontSize: 15, marginTop: 3, color: token.colorError }} />
             <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-              <strong>Response failed</strong>
+              <strong>{t('conversation.responseFailed', undefined, 'Response failed')}</strong>
               {failureMessage && <div>{failureMessage}</div>}
             </div>
           </div>}
@@ -141,16 +156,16 @@ const TurnView = React.memo(function TurnView({ turn, sessionId, token, onBranch
             </div>
           ))}
           {answer && <div style={sectionStyle}><LiveMarkdown content={answer} streaming={isStreaming} /></div>}
-          {isStreaming && !turn.metadata?.toolConfirmations?.length && <ThinkingRow token={token} activity={textActivity} startedAt={turn.startedAt}
+          {isStreaming && !turn.metadata?.toolConfirmations?.length && <ThinkingRow token={token} t={t} activity={textActivity} startedAt={turn.startedAt}
             lastActivity={lastActivity} pendingActivity={pendingActivity} completedActions={completedActions} />}
           {showFileChanges && <FileChangesBlock sessionId={sessionId!} runId={runId!}
-            turnId={turn.id} fileChanges={fileChanges!} token={token} />}
+            turnId={turn.id} fileChanges={fileChanges!} token={token} t={t} />}
         </>
       )}
       {!isStreaming && (message || (!isUser && turn.metadata?.model) || (sessionId && onBranch)) && (
-        <div role="group" aria-label="Message actions" style={{ display: 'flex', alignItems: 'center', gap: 2, color: token.colorTextSecondary }}>
-          {copyMessage && <CopyMessage message={copyMessage} />}
-          {!isUser && turn.metadata?.model && <ResponseDetails turn={turn} />}
+        <div role="group" aria-label={t('conversation.messageActionsAria', undefined, 'Message actions')} style={{ display: 'flex', alignItems: 'center', gap: 2, color: token.colorTextSecondary }}>
+          {copyMessage && <CopyMessage message={copyMessage} t={t} />}
+          {!isUser && turn.metadata?.model && <ResponseDetails turn={turn} t={t} locale={locale} />}
           {sessionId && onBranch && <BranchTurn sessionId={sessionId} turnId={turn.id} onBranch={onBranch} />}
         </div>
       )}
@@ -162,7 +177,7 @@ const LiveMarkdown = React.memo(function LiveMarkdown({ content }: { content: st
   return <UIMarkdownViewer content={content} style={{ padding: 0 }} />;
 });
 
-function CopyMessage({ message }: { message: string }) {
+function CopyMessage({ message, t }: { message: string; t: TranslateFn }) {
   const [feedback, setFeedback] = useState<'copied' | 'failed' | null>(null);
   useEffect(() => {
     if (!feedback) { return; }
@@ -175,47 +190,50 @@ function CopyMessage({ message }: { message: string }) {
       setFeedback('copied');
     } catch { setFeedback('failed'); }
   };
+  const label = t('conversation.copyMessage', undefined, 'Copy message');
   return <>
-    <UITooltip title="Copy message" trigger={['hover', 'focus']}>
-      <UIButton size="small" variant="text" aria-label="Copy message"
+    <UITooltip title={label} trigger={['hover', 'focus']}>
+      <UIButton size="small" variant="text" aria-label={label}
         icon={<UIIcon name={feedback === 'copied' ? 'CheckOutlined' : 'CopyOutlined'} />}
         onClick={() => void copy()} />
     </UITooltip>
-    <span role="status" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }}>{feedback === 'copied' ? 'Copied' : feedback === 'failed' ? 'Could not copy' : ''}</span>
+    <span role="status" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }}>{feedback === 'copied' ? t('conversation.copied', undefined, 'Copied') : feedback === 'failed' ? t('conversation.copyFailed', undefined, 'Could not copy') : ''}</span>
   </>;
 }
 
-function ResponseDetails({ turn }: { turn: Turn }) {
+function ResponseDetails({ turn, t, locale }: { turn: Turn; t: TranslateFn; locale: string }) {
   const [open, setOpen] = useState(false);
   const model = turn.metadata.model;
   if (!model) { return null; }
   const date = new Date(turn.startedAt);
-  return <UIPopover trigger="click" placement="topLeft" title="Response details" destroyTooltipOnHide open={open} onOpenChange={setOpen}
+  const title = t('conversation.responseDetails', undefined, 'Response details');
+  return <UIPopover trigger="click" placement="topLeft" title={title} destroyTooltipOnHide open={open} onOpenChange={setOpen}
     content={<dl style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '6px 12px', margin: 0, fontSize: 13 }}>
-      <dt>Model</dt><dd style={{ margin: 0 }}>{model.model ?? model.tier}</dd>
-      <dt>Effort</dt><dd style={{ margin: 0 }}>{model.effort}</dd>
-      <dt>Routing reason</dt><dd style={{ margin: 0 }}>{model.reason}</dd>
-      {!Number.isNaN(date.getTime()) && <><dt>Started</dt><dd style={{ margin: 0 }}>{date.toLocaleString()}</dd></>}
+      <dt>{t('conversation.model', undefined, 'Model')}</dt><dd style={{ margin: 0 }}>{model.model ?? model.tier}</dd>
+      <dt>{t('conversation.effort', undefined, 'Effort')}</dt><dd style={{ margin: 0 }}>{model.effort}</dd>
+      <dt>{t('conversation.routingReason', undefined, 'Routing reason')}</dt><dd style={{ margin: 0 }}>{model.reason}</dd>
+      {!Number.isNaN(date.getTime()) && <><dt>{t('conversation.started', undefined, 'Started')}</dt><dd style={{ margin: 0 }}>{date.toLocaleString(locale)}</dd></>}
     </dl>}>
-    <UIButton size="small" variant="text" aria-label="Response details" onKeyDown={event => { if (event.key === 'Escape') { setOpen(false); } }} icon={<UIIcon name="InfoCircleOutlined" />} />
+    <UIButton size="small" variant="text" aria-label={title} onKeyDown={event => { if (event.key === 'Escape') { setOpen(false); } }} icon={<UIIcon name="InfoCircleOutlined" />} />
   </UIPopover>;
 }
 
 // ---------- ToolGroup ----------
 
-function summarizeTools(steps: TurnStep[]): Record<string, number> {
+function summarizeTools(steps: TurnStep[], t: TranslateFn): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const s of steps) {
     if (s.type === 'tool_use') {
       const mcp = mcpPresentation(s);
-      const name = mcp?.server ? mcp.server + ' / ' + mcp.action : mcp?.action ?? formatToolName(s.toolName);
+      const mcpAction = mcp ? localizeMcpLabel(t, mcp.action) : undefined;
+      const name = mcp?.server ? mcp.server + ' / ' + mcpAction : mcpAction ?? formatToolName(s.toolName, t);
       counts[name] = (counts[name] ?? 0) + 1;
     }
   }
   return counts;
 }
 
-function ToolGroup({ steps, isStreaming, token }: { steps: TurnStep[]; isStreaming: boolean; token: Token }) {
+function ToolGroup({ steps, isStreaming, token, t }: { steps: TurnStep[]; isStreaming: boolean; token: Token; t: TranslateFn }) {
   const [open, setOpen] = useState(false);
   const visible = steps.filter((step) => step.type !== 'thinking' || !isNoisyThinking(step.content));
   const actions = visible.filter((step) => step.type === 'tool_use' || step.type === 'subagent');
@@ -228,7 +246,7 @@ function ToolGroup({ steps, isStreaming, token }: { steps: TurnStep[]; isStreami
   const expanded = open;
   const errors = visible.flatMap(step => step.type === 'tool_use' && step.status === 'error' && step.error ? [step.error] : []);
   if (!visible.length) { return null; }
-  const summaryParts = Object.entries(summarizeTools(visible)).map(([name, count]) => count > 1 ? `${name} ×${count}` : name);
+  const summaryParts = Object.entries(summarizeTools(visible, t)).map(([name, count]) => count > 1 ? `${name} ×${count}` : name);
   const totalDurationMs = visible.reduce(
     (sum, step) => sum + (step.type === 'tool_use' ? (step.durationMs ?? 0) : 0), 0,
   );
@@ -238,50 +256,81 @@ function ToolGroup({ steps, isStreaming, token }: { steps: TurnStep[]; isStreami
       onClick={() => setOpen(value => !value)}
       style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: token.colorTextSecondary, paddingInline: 4, height: 'auto', minHeight: 28, whiteSpace: 'normal', textAlign: 'left' }}>
       <UIIcon name={expanded ? 'DownOutlined' : 'RightOutlined'} style={{ fontSize: 10 }} />
-      <span>{actions.length ? `${actions.length} ${actions.length === 1 ? 'action' : 'actions'}` : 'Activity'}</span>
+      <span>{actions.length ? t('conversation.actionsCount', { count: actions.length }, '{count, plural, one {# action} other {# actions}}') : t('conversation.activity', undefined, 'Activity')}</span>
       {!compact && !expanded && summaryParts.length > 0 && <span style={{ color: token.colorTextTertiary }}>· {summaryParts.join(' · ')}</span>}
-      {!compact && !expanded && totalDurationMs > 0 && <span style={{ color: token.colorTextTertiary }}>· {(totalDurationMs / 1000).toFixed(1)}s</span>}
+      {!compact && !expanded && totalDurationMs > 0 && <span style={{ color: token.colorTextTertiary }}>· {t('conversation.durationSeconds', { seconds: (totalDurationMs / 1000).toFixed(1) }, `${(totalDurationMs / 1000).toFixed(1)}s`)}</span>}
       {!compact && (runningCount > 0 || failedCount > 0) && <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
         <span aria-hidden="true">·</span>
-        {runningCount > 0 && <span>{runningCount} running</span>}
+        {runningCount > 0 && <span>{t('conversation.runningCount', { count: runningCount }, `${runningCount} running`)}</span>}
         {runningCount > 0 && failedCount > 0 && <span>·</span>}
-        {failedCount > 0 && <span style={{ color: token.colorError }}>{failedCount} failed</span>}
+        {failedCount > 0 && <span style={{ color: token.colorError }}>{t('conversation.failedCount', { count: failedCount }, `${failedCount} failed`)}</span>}
       </span>}
     </UIButton>
     {!expanded && errors.map((error, index) => <div key={index} style={{ color: token.colorError, fontSize: 13, paddingLeft: 8, overflowWrap: 'anywhere', maxHeight: 80, overflow: 'auto' }}>{error}</div>)}
     {expanded && <div style={{ display: 'flex', flexDirection: 'column', gap: 8, margin: '4px 0 4px 8px', paddingLeft: 12, borderLeft: `1px solid ${token.colorBorderSecondary}` }}>
       {visible.map((step, index) => <StepRow key={step.id} step={step} isLast={index === visible.length - 1}
-        isStreaming={isStreaming && index === visible.length - 1} token={token} />)}
+        isStreaming={isStreaming && index === visible.length - 1} token={token} t={t} />)}
     </div>}
   </div>;
 }
 
 // ---------- ThinkingRow ----------
 
-function actionLabel(step: TurnStep): string {
-  if (step.type === 'subagent') { return 'Waiting for agent…'; }
-  if (step.type !== 'tool_use') { return 'Thinking…'; }
-  const mcp = mcpPresentation(step);
-  if (mcp) { return [mcp.action, mcp.server].filter(Boolean).join(' · ') + '…'; }
-  const name = step.toolName.trim().toLowerCase().replace(/[: -]/g, '_');
-  if (['fs_read', 'read_file'].includes(name)) {
-    const input = step.input as Record<string, unknown> | null | undefined;
-    const path = input?.path ?? input?.filePath ?? input?.file_path ?? input?.file;
-    const basename = typeof path === 'string' ? path.split(/[\\/]/).pop() : undefined;
-    // Only display ordinary filenames. Avoid paths, shell syntax and sensitive files.
-    const safe = basename && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(basename)
-      && !/secret|token|password|credential|private|key|env/i.test(basename);
-    return safe ? `Reading ${basename}` : 'Reading files…';
-  }
-  if (['grep_search', 'glob_search', 'fs_list', 'list_files'].includes(name)) { return 'Searching files…'; }
-  if (['bash', 'shell', 'shell_exec', 'exec_command', 'run_command'].includes(name)) { return 'Running command…'; }
-  if (['fs_write', 'fs_patch', 'fs_replace', 'edit_file', 'write_file'].includes(name)) { return 'Editing files…'; }
-  if (['thread_send', 'agent_wait', 'delegate'].includes(name)) { return 'Waiting for agent…'; }
-  return 'Running tool…';
+function safeFileBasename(step: ToolUseStep): string | undefined {
+  const input = step.input as Record<string, unknown> | null | undefined;
+  const path = input?.path ?? input?.filePath ?? input?.file_path ?? input?.file;
+  const basename = typeof path === 'string' ? path.split(/[\\/]/).pop() : undefined;
+  // Only display ordinary filenames. Avoid paths, shell syntax and sensitive files.
+  const safe = basename && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(basename)
+    && !/secret|token|password|credential|private|key|env/i.test(basename);
+  return safe ? basename : undefined;
 }
 
-function ThinkingRow({ token, activity, startedAt, lastActivity, pendingActivity, completedActions }: {
-  token: Token; activity: string; startedAt: string; lastActivity?: TurnStep; pendingActivity?: TurnStep; completedActions: number;
+function actionLabel(step: TurnStep, t: TranslateFn, completed = false): string {
+  if (step.type === 'subagent') { return t('conversation.waitingAgent', undefined, 'Waiting for agent…'); }
+  if (step.type !== 'tool_use') { return t('conversation.thinking', undefined, 'Thinking…'); }
+  const mcp = mcpPresentation(step);
+  if (mcp) {
+    const label = [localizeMcpLabel(t, mcp.action), mcp.server].filter(Boolean).join(' · ');
+    return completed ? label : label + '…';
+  }
+  const name = step.toolName.trim().toLowerCase().replace(/[: -]/g, '_');
+  if (['fs_read', 'read_file'].includes(name)) {
+    const basename = safeFileBasename(step);
+    if (completed) {
+      return basename
+        ? t('conversation.readFile', { name: basename }, `Read ${basename}`)
+        : t('conversation.readFiles', undefined, 'Read files');
+    }
+    return basename
+      ? t('conversation.readingFile', { name: basename }, `Reading ${basename}`)
+      : t('conversation.readingFiles', undefined, 'Reading files…');
+  }
+  if (['grep_search', 'glob_search', 'fs_list', 'list_files'].includes(name)) {
+    return completed
+      ? t('conversation.searchedFiles', undefined, 'Searched files')
+      : t('conversation.searchingFiles', undefined, 'Searching files…');
+  }
+  if (['bash', 'shell', 'shell_exec', 'exec_command', 'run_command'].includes(name)) {
+    return completed
+      ? t('conversation.ranCommand', undefined, 'Ran command')
+      : t('conversation.runningCommand', undefined, 'Running command…');
+  }
+  if (['fs_write', 'fs_patch', 'fs_replace', 'edit_file', 'write_file'].includes(name)) {
+    return completed
+      ? t('conversation.editedFiles', undefined, 'Edited files')
+      : t('conversation.editingFiles', undefined, 'Editing files…');
+  }
+  if (['thread_send', 'agent_wait', 'delegate'].includes(name)) {
+    return t('conversation.waitingAgent', undefined, 'Waiting for agent…');
+  }
+  return completed
+    ? t('conversation.ranTool', undefined, 'Ran tool')
+    : t('conversation.runningTool', undefined, 'Running tool…');
+}
+
+function ThinkingRow({ token, t, activity, startedAt, lastActivity, pendingActivity, completedActions }: {
+  token: Token; t: TranslateFn; activity: string; startedAt: string; lastActivity?: TurnStep; pendingActivity?: TurnStep; completedActions: number;
 }) {
   const fallbackStart = useRef(Date.now());
   const parsedStart = Date.parse(startedAt);
@@ -300,23 +349,28 @@ function ThinkingRow({ token, activity, startedAt, lastActivity, pendingActivity
   const elapsed = Math.max(0, Math.floor((now - start) / 1000));
   if (activity && pausedActivity !== activity) { return null; }
   const completedLabel = lastActivity?.type === 'tool_use' && lastActivity.status === 'done' && lastActivity.success !== false
-    ? actionLabel(lastActivity).replace(/^Reading /, 'Read ').replace(/^Searching /, 'Searched ')
-      .replace(/^Running /, 'Ran ').replace(/^Editing /, 'Edited ').replace(/…$/, '')
+    ? actionLabel(lastActivity, t, true)
     : undefined;
-  const label = activity ? 'Continuing…' : pendingActivity ? actionLabel(pendingActivity)
-    : lastActivity?.type === 'tool_use' && (lastActivity.status === 'error' || lastActivity.success === false) ? 'Tool failed · Continuing…'
-    : completedLabel ? `${completedLabel} · Continuing…` : completedActions ? 'Continuing…' : 'Thinking…';
+  const label = activity ? t('conversation.continuing', undefined, 'Continuing…')
+    : pendingActivity ? actionLabel(pendingActivity, t)
+    : lastActivity?.type === 'tool_use' && (lastActivity.status === 'error' || lastActivity.success === false)
+      ? t('conversation.toolFailedContinuing', undefined, 'Tool failed · Continuing…')
+    : completedLabel ? t('conversation.completedContinuing', { label: completedLabel }, `${completedLabel} · Continuing…`)
+    : completedActions ? t('conversation.continuing', undefined, 'Continuing…')
+    : t('conversation.thinking', undefined, 'Thinking…');
   return <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: token.colorTextSecondary }}>
     <span role="status">
       <UIShimmerText color={token.colorTextSecondary} highlight={token.colorText}>{label}</UIShimmerText>
     </span>
-    {elapsed >= 2 && <span aria-hidden="true" style={{ color: token.colorTextTertiary }}>· {elapsed < 60 ? `${elapsed}s` : `${Math.floor(elapsed / 60)}m ${String(elapsed % 60).padStart(2, '0')}s`}</span>}
+    {elapsed >= 2 && <span aria-hidden="true" style={{ color: token.colorTextTertiary }}>· {elapsed < 60
+      ? t('conversation.durationSeconds', { seconds: elapsed }, `${elapsed}s`)
+      : t('conversation.durationMinutes', { minutes: Math.floor(elapsed / 60), seconds: String(elapsed % 60).padStart(2, '0') }, `${Math.floor(elapsed / 60)}m ${String(elapsed % 60).padStart(2, '0')}s`)}</span>}
   </div>;
 }
 
 // ---------- StepRow ----------
 
-function StepRow({ step, isStreaming, token }: { step: TurnStep; isLast: boolean; isStreaming: boolean; token: Token }) {
+function StepRow({ step, isStreaming, token, t }: { step: TurnStep; isLast: boolean; isStreaming: boolean; token: Token; t: TranslateFn }) {
   switch (step.type) {
     case 'thinking': {
       const content = step.content?.trim() ?? '';
@@ -327,7 +381,7 @@ function StepRow({ step, isStreaming, token }: { step: TurnStep; isLast: boolean
     }
 
     case 'tool_use':
-      return <ToolRow step={step} isStreaming={isStreaming} token={token} />;
+      return <ToolRow step={step} isStreaming={isStreaming} token={token} t={t} />;
 
     case 'tool_result':
       return (
@@ -338,7 +392,7 @@ function StepRow({ step, isStreaming, token }: { step: TurnStep; isLast: boolean
           />
           <div style={{ flex: 1 }}>
             <span style={{ fontSize: 13, color: token.colorTextSecondary }}>
-              <span style={{ fontWeight: 500, color: token.colorText }}>{formatToolName(step.toolName)}</span>
+              <span style={{ fontWeight: 500, color: token.colorText }}>{formatToolName(step.toolName, t)}</span>
               {typeof step.durationMs === 'number' && (
                 <span style={{ marginLeft: 6, fontSize: 11, color: token.colorTextTertiary }}>{step.durationMs}ms</span>
               )}
@@ -355,7 +409,7 @@ function StepRow({ step, isStreaming, token }: { step: TurnStep; isLast: boolean
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
           <UIIcon name="RobotOutlined" style={{ fontSize: 13, marginTop: 2, color: token.colorPrimary }} />
           <span style={{ fontSize: 13, color: token.colorTextSecondary }}>
-            <span style={{ fontWeight: 500, color: token.colorText }}>Agent: {step.agentName}</span>
+            <span style={{ fontWeight: 500, color: token.colorText }}>{t('conversation.agentLabel', { name: step.agentName }, `Agent: ${step.agentName}`)}</span>
             <span style={{ marginLeft: 6 }}>— {step.task?.slice(0, 60)}{(step.task?.length ?? 0) > 60 ? '...' : ''}</span>
           </span>
         </div>
@@ -379,7 +433,7 @@ function StepRow({ step, isStreaming, token }: { step: TurnStep; isLast: boolean
 
 // ---------- ToolRow ----------
 
-function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming: boolean; token: Token }) {
+function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreaming: boolean; token: Token; t: TranslateFn }) {
   const [open, setOpen] = useState(false);
   const mcp = mcpPresentation(step);
 
@@ -390,7 +444,7 @@ function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming:
 
   const failure = isFailed && !mcp ? shellFailure(step.toolName, step.output, step.metadata) : undefined;
   const preview = mcp && (open || isFailed) ? mcpPreview(step, mcp) : undefined;
-  const meta: ToolMeta = mcp ? {} : getToolMeta(step);
+  const meta: ToolMeta = mcp ? {} : getToolMeta(step, t);
   const hasDiff = isDone && !!step.metadata?.diff;
   const hasOutput = isDone && (step.output != null || !!failure);
   const input = step.input as Record<string, unknown> | null | undefined;
@@ -429,7 +483,7 @@ function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming:
             height: 'auto',
           }}
         >
-          <span style={{ fontWeight: 500 }}>{mcp?.action ?? formatToolName(step.toolName)}</span>
+          <span style={{ fontWeight: 500 }}>{mcp ? localizeMcpLabel(t, mcp.action) : formatToolName(step.toolName, t)}</span>
           {mcp?.server && <UITag>{mcp.server}</UITag>}
           {meta.badge && (
             <span style={{ fontSize: 11, color: token.colorTextSecondary, background: token.colorFillSecondary, borderRadius: token.borderRadiusSM, padding: '0 5px' }}>
@@ -438,12 +492,12 @@ function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming:
           )}
           {isDone && typeof m?.resultCount === 'number' && Number.isFinite(m.resultCount) && (
             <span style={{ fontSize: 11, color: token.colorTextSecondary, background: token.colorFillSecondary, borderRadius: token.borderRadiusSM, padding: '0 5px' }}>
-              {m.resultCount} results
+              {t('conversation.resultCount', { count: m.resultCount }, '{count, plural, one {# result} other {# results}}')}
             </span>
           )}
           {isDone && typeof exitCode === 'number' && Number.isFinite(exitCode) && exitCode !== 0 && (
             <span style={{ fontSize: 11, color: token.colorError, background: token.colorErrorBg, borderRadius: token.borderRadiusSM, padding: '0 5px' }}>
-              exit {exitCode}
+              {t('conversation.exitCode', { code: exitCode }, `exit ${exitCode}`)}
             </span>
           )}
           {isDone && ((m?.linesAdded ?? 0) > 0 || (m?.linesRemoved ?? 0) > 0) && (
@@ -452,7 +506,7 @@ function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming:
               {m?.linesRemoved != null && m.linesRemoved > 0 ? ` -${m.linesRemoved}` : ''}
             </span>
           )}
-          {isPending && <span style={{ fontSize: 11, color: token.colorTextSecondary }}>{isStreaming ? 'Running' : 'Pending'}</span>}
+          {isPending && <span style={{ fontSize: 11, color: token.colorTextSecondary }}>{isStreaming ? t('conversation.running', undefined, 'Running') : t('conversation.pending', undefined, 'Pending')}</span>}
           {!isPending && typeof step.durationMs === 'number' && (
             <span style={{ fontSize: 11, color: token.colorTextTertiary }}>{step.durationMs}ms</span>
           )}
@@ -464,7 +518,7 @@ function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming:
         {meta.summary && (
           <p style={{ margin: '2px 0 0', fontSize: 12, color: token.colorTextSecondary }}>
             {meta.filePath
-              ? <CopyPath path={meta.filePath} label={meta.summary} token={token} />
+              ? <CopyPath path={meta.filePath} label={meta.summary} token={token} t={t} />
               : meta.summary}
           </p>
         )}
@@ -475,14 +529,14 @@ function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming:
           <p style={{ margin: '4px 0 0', fontSize: 12, color: token.colorError }}>{step.error}</p>
         )}
         {isFailed && (!open || mcp) && hasOutput && (
-          <p style={{ margin: '4px 0 0', fontSize: 12, color: token.colorError, overflowWrap: 'anywhere' }}>{preview?.failure ?? failure?.summary ?? String(step.output)}</p>
+          <p style={{ margin: '4px 0 0', fontSize: 12, color: token.colorError, overflowWrap: 'anywhere' }}>{preview ? localizeMcpLabel(t, preview.failure) : failure?.summary ?? String(step.output)}</p>
         )}
 
         {open && preview ? (
           <UIStack spacing={1} style={{ marginTop: 4, overflowWrap: 'anywhere' }}>
             {mcp?.query && preview.rows[0]?.name !== mcp.query &&
               <UITypographyText type="secondary">{mcp.query}</UITypographyText>}
-            {!isFailed && preview.text && <UITypographyText>{preview.text}</UITypographyText>}
+            {!isFailed && preview.text && <UITypographyText>{localizeMcpLabel(t, preview.text)}</UITypographyText>}
             {!isFailed && !!preview.rows.length && <UIList size="small" split={false} dataSource={preview.rows} renderItem={item => (
               <UIListItem style={{ padding: '2px 0' }}>
                 <UIStack spacing={0}>
@@ -494,8 +548,8 @@ function ToolRow({ step, isStreaming, token }: { step: ToolUseStep; isStreaming:
                 </UIStack>
               </UIListItem>
             )} />}
-            {preview.more > 0 && <UITypographyText type="secondary">+{preview.more} more results</UITypographyText>}
-            <UIAccordion size="small" ghost items={[{ key: 'details', label: 'Technical details',
+            {preview.more > 0 && <UITypographyText type="secondary">{t('conversation.moreResults', { count: preview.more }, '{count, plural, one {+# more result} other {+# more results}}')}</UITypographyText>}
+            <UIAccordion size="small" ghost items={[{ key: 'details', label: t('conversation.technicalDetails', undefined, 'Technical details'),
               children: <UIJsonViewer data={preview.details} wrapLines style={{ maxHeight: 280 }} /> }]} />
           </UIStack>
         ) : open && (
@@ -601,7 +655,7 @@ function DiffView({ diff, token }: { diff: string; token: Token }) {
 
 // ---------- CopyPath ----------
 
-function CopyPath({ path, label, token }: { path: string; label: string; token: Token }) {
+function CopyPath({ path, label, token, t }: { path: string; label: string; token: Token; t: TranslateFn }) {
   const [feedback, setFeedback] = useState<'copied' | 'failed' | null>(null);
   useEffect(() => {
     if (!feedback) { return; }
@@ -609,13 +663,13 @@ function CopyPath({ path, label, token }: { path: string; label: string; token: 
     return () => clearTimeout(timer);
   }, [feedback]);
   return <span>
-    <UIButton size="small" variant="text" aria-label={`Copy path ${path}`} title={path}
+    <UIButton size="small" variant="text" aria-label={t('conversation.copyPathAria', { path }, `Copy path ${path}`)} title={path}
       style={{ fontFamily: token.fontFamilyCode, color: token.colorTextSecondary, paddingInline: 0 }}
       onClick={async () => {
         try { await navigator.clipboard.writeText(path); setFeedback('copied'); }
         catch { setFeedback('failed'); }
       }}>{path || label}</UIButton>
-    <span role="status" style={{ fontSize: 12 }}>{feedback === 'copied' ? 'Copied' : feedback === 'failed' ? 'Could not copy' : ''}</span>
+    <span role="status" style={{ fontSize: 12 }}>{feedback === 'copied' ? t('conversation.copied', undefined, 'Copied') : feedback === 'failed' ? t('conversation.copyFailed', undefined, 'Could not copy') : ''}</span>
   </span>;
 }
 
@@ -627,9 +681,10 @@ interface FileChangesBlockProps {
   turnId: string;
   fileChanges: FileChangeSummary[];
   token: Token;
+  t: TranslateFn;
 }
 
-function FileChangesBlock({ sessionId, runId, turnId, fileChanges, token }: FileChangesBlockProps) {
+function FileChangesBlock({ sessionId, runId, turnId, fileChanges, token, t }: FileChangesBlockProps) {
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const rollback = useMutateData<{ runId?: string; changeIds?: string[] }, { rolledBack: number; skipped: number; conflicts: unknown[] }>(
     `/v1/plugins/agents/sessions/${sessionId}/rollback`, 'POST',
@@ -643,11 +698,11 @@ function FileChangesBlock({ sessionId, runId, turnId, fileChanges, token }: File
 
   const handleRollback = () => {
     UIModalConfirm({
-      title: 'Rollback changes?',
-      content: `This will revert ${visible.length} ${pluralFiles(visible.length)} to the state before the agent run.`,
-      okText: 'Rollback',
+      title: t('conversation.rollbackTitle', undefined, 'Rollback changes?'),
+      content: t('conversation.rollbackContent', { count: visible.length }, '{count, plural, one {This will revert # file to the state before the agent run.} other {This will revert # files to the state before the agent run.}}'),
+      okText: t('conversation.rollbackOk', undefined, 'Rollback'),
       okButtonProps: { danger: true },
-      cancelText: 'Cancel',
+      cancelText: t('common.cancel', undefined, 'Cancel'),
       onOk: async () => {
         try {
           const result = await rollback.mutateAsync({ runId });
@@ -671,19 +726,22 @@ function FileChangesBlock({ sessionId, runId, turnId, fileChanges, token }: File
     }
   };
 
+  const approveAllLabel = t('conversation.approveAll', undefined, 'Approve all');
+  const rollbackAllLabel = t('conversation.rollbackAll', undefined, 'Rollback all');
+
   return (
     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
       <UIIcon name="FileOutlined" style={{ fontSize: 13, marginTop: 2, color: token.colorSuccess }} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
           <UITypographyText style={{ fontSize: 13, fontWeight: 500 }}>
-            {visible.length} {pluralFiles(visible.length)} changed
+            {t('conversation.filesChanged', { count: visible.length }, '{count, plural, one {# file changed} other {# files changed}}')}
           </UITypographyText>
           <UIFlex gap={4}>
-            <UIButton size="small" variant="text" aria-label="Approve all" title="Approve all"
+            <UIButton size="small" variant="text" aria-label={approveAllLabel} title={approveAllLabel}
               onClick={() => void handleApprove()} disabled={approve.isLoading || rollback.isLoading}
               icon={<UIIcon name="CheckOutlined" color="success" />} />
-            <UIButton size="small" variant="text" danger aria-label="Rollback all" title="Rollback all"
+            <UIButton size="small" variant="text" danger aria-label={rollbackAllLabel} title={rollbackAllLabel}
               onClick={handleRollback} disabled={rollback.isLoading || approve.isLoading}
               icon={<UIIcon name="CloseOutlined" />} />
           </UIFlex>
@@ -696,6 +754,7 @@ function FileChangesBlock({ sessionId, runId, turnId, fileChanges, token }: File
               turnId={turnId}
               onDismiss={() => setDismissed((prev) => new Set([...prev, change.changeId]))}
               token={token}
+              t={t}
             />
           )} />
       </div>
@@ -711,9 +770,10 @@ interface FileChangeRowProps {
   turnId: string;
   onDismiss: () => void;
   token: Token;
+  t: TranslateFn;
 }
 
-function FileChangeRow({ change, sessionId, turnId, onDismiss, token }: FileChangeRowProps) {
+function FileChangeRow({ change, sessionId, turnId, onDismiss, token, t }: FileChangeRowProps) {
   const [open, setOpen] = useState(false);
   const rollback = useMutateData<{ changeIds: string[] }, { rolledBack: number; skipped: number; conflicts: unknown[] }>(
     `/v1/plugins/agents/sessions/${sessionId}/rollback`, 'POST',
@@ -728,11 +788,11 @@ function FileChangeRow({ change, sessionId, turnId, onDismiss, token }: FileChan
   const handleRollback = (e: React.MouseEvent) => {
     e.stopPropagation();
     UIModalConfirm({
-      title: 'Rollback file?',
+      title: t('conversation.rollbackFileTitle', undefined, 'Rollback file?'),
       content: change.filePath,
-      okText: 'Rollback',
+      okText: t('conversation.rollbackOk', undefined, 'Rollback'),
       okButtonProps: { danger: true },
-      cancelText: 'Cancel',
+      cancelText: t('common.cancel', undefined, 'Cancel'),
       onOk: async () => {
         try {
           await rollback.mutateAsync({ changeIds: [change.changeId] });
@@ -752,10 +812,13 @@ function FileChangeRow({ change, sessionId, turnId, onDismiss, token }: FileChan
   };
 
   const opTag = change.isNew
-    ? <UITag variant="success">new</UITag>
+    ? <UITag variant="success">{t('conversation.tagNew', undefined, 'new')}</UITag>
     : change.operation === 'delete'
-    ? <UITag variant="error">del</UITag>
-    : <UITag variant="info">mod</UITag>;
+    ? <UITag variant="error">{t('conversation.tagDel', undefined, 'del')}</UITag>
+    : <UITag variant="info">{t('conversation.tagMod', undefined, 'mod')}</UITag>;
+
+  const approveLabel = t('conversation.approve', undefined, 'Approve');
+  const rollbackLabel = t('conversation.rollback', undefined, 'Rollback');
 
   return (
     <UIListItem style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', padding: '2px 0' }}>
@@ -767,7 +830,7 @@ function FileChangeRow({ change, sessionId, turnId, onDismiss, token }: FileChan
           background: open ? token.colorFillSecondary : 'transparent',
         }}
       >
-        <UIButton variant="text" size="small" aria-expanded={open} aria-label={`View diff for ${change.filePath}`}
+        <UIButton variant="text" size="small" aria-expanded={open} aria-label={t('conversation.viewDiffAria', { path: change.filePath }, `View diff for ${change.filePath}`)}
           onClick={() => setOpen(value => !value)}
           style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0, paddingInline: 0, textAlign: 'left', height: 'auto' }}>
         {opTag}
@@ -781,9 +844,9 @@ function FileChangeRow({ change, sessionId, turnId, onDismiss, token }: FileChan
         {!change.approved && (
           <div style={{ display: 'flex', gap: 4 }} onClick={(e: React.MouseEvent) => e.stopPropagation()}>
             <UIButton size="small" variant="text" onClick={handleApprove} disabled={approve.isLoading}
-              aria-label="Approve" title="Approve" icon={<UIIcon name="CheckOutlined" color="success" />} />
+              aria-label={approveLabel} title={approveLabel} icon={<UIIcon name="CheckOutlined" color="success" />} />
             <UIButton size="small" variant="text" danger onClick={handleRollback} disabled={rollback.isLoading}
-              aria-label="Rollback" title="Rollback" icon={<UIIcon name="CloseOutlined" />} />
+              aria-label={rollbackLabel} title={rollbackLabel} icon={<UIIcon name="CloseOutlined" />} />
           </div>
         )}
       </div>
@@ -791,7 +854,7 @@ function FileChangeRow({ change, sessionId, turnId, onDismiss, token }: FileChan
         <div style={{ marginTop: 4, marginLeft: 4 }}>
           {diffLoading && <UISpin size="small" />}
           {diffData?.diff && <DiffView diff={diffData.diff} token={token} />}
-          {diffError && <span style={{ color: token.colorError, fontSize: 12 }}>Failed to load diff <UIButton size="small" onClick={() => void refetchDiff()}>Retry diff</UIButton></span>}
+          {diffError && <span style={{ color: token.colorError, fontSize: 12 }}>{t('conversation.diffLoadError', undefined, 'Failed to load diff')} <UIButton size="small" onClick={() => void refetchDiff()}>{t('conversation.retryDiff', undefined, 'Retry diff')}</UIButton></span>}
         </div>
       )}
     </UIListItem>
@@ -869,7 +932,7 @@ function toolIconName(toolName: string): string {
   return 'ApiOutlined';
 }
 
-function getToolMeta(step: ToolUseStep): ToolMeta {
+function getToolMeta(step: ToolUseStep, t: TranslateFn): ToolMeta {
   const input = step.input as Record<string, unknown> | null | undefined;
   if (!input) { return {}; }
 
@@ -885,7 +948,7 @@ function getToolMeta(step: ToolUseStep): ToolMeta {
       const offset = input.offset ?? input.startLine ?? input.start_line;
       const limit = input.limit ?? input.endLine ?? input.end_line;
       if (offset !== undefined && limit !== undefined) { badge = `${offset}-${Number(offset) + Number(limit)}`; }
-      else if (limit !== undefined) { badge = `${limit} lines`; }
+      else if (limit !== undefined) { badge = t('conversation.linesBadge', { count: Number(limit) }, '{count, plural, one {# line} other {# lines}}'); }
     }
     return { summary: fileName, filePath: String(path), badge };
   }
@@ -904,18 +967,18 @@ function getToolMeta(step: ToolUseStep): ToolMeta {
   return {};
 }
 
-function formatToolName(name: string): string {
+function formatToolName(name: string, t: TranslateFn): string {
   const normalized = name.trim().toLowerCase().replace(/[_-]/g, ' ');
-  if (normalized.includes('fs read') || normalized.includes('read file')) { return 'Read'; }
-  if (normalized.includes('fs write') || normalized.includes('write file')) { return 'Write'; }
-  if (normalized.includes('fs patch') || normalized.includes('patch file')) { return 'Edit'; }
-  if (normalized.includes('fs edit') || normalized.includes('edit file')) { return 'Edit'; }
-  if (normalized.includes('fs delete') || normalized.includes('delete file') || normalized.includes('remove file')) { return 'Delete'; }
-  if (normalized.includes('fs list') || normalized.includes('list files') || normalized.includes('glob')) { return 'Glob'; }
-  if (normalized.includes('grep') || normalized.includes('search content')) { return 'Grep'; }
-  if (normalized.includes('bash') || normalized.includes('exec') || normalized.includes('shell') || normalized.includes('run command')) { return 'Bash'; }
-  if (normalized.includes('rag') || normalized.includes('mind')) { return 'Mind'; }
-  if (normalized.includes('todo')) { return 'TodoWrite'; }
+  if (normalized.includes('fs read') || normalized.includes('read file')) { return t('conversation.tool.read', undefined, 'Read'); }
+  if (normalized.includes('fs write') || normalized.includes('write file')) { return t('conversation.tool.write', undefined, 'Write'); }
+  if (normalized.includes('fs patch') || normalized.includes('patch file')) { return t('conversation.tool.edit', undefined, 'Edit'); }
+  if (normalized.includes('fs edit') || normalized.includes('edit file')) { return t('conversation.tool.edit', undefined, 'Edit'); }
+  if (normalized.includes('fs delete') || normalized.includes('delete file') || normalized.includes('remove file')) { return t('conversation.tool.delete', undefined, 'Delete'); }
+  if (normalized.includes('fs list') || normalized.includes('list files') || normalized.includes('glob')) { return t('conversation.tool.glob', undefined, 'Glob'); }
+  if (normalized.includes('grep') || normalized.includes('search content')) { return t('conversation.tool.grep', undefined, 'Grep'); }
+  if (normalized.includes('bash') || normalized.includes('exec') || normalized.includes('shell') || normalized.includes('run command')) { return t('conversation.tool.bash', undefined, 'Bash'); }
+  if (normalized.includes('rag') || normalized.includes('mind')) { return t('conversation.tool.mind', undefined, 'Mind'); }
+  if (normalized.includes('todo')) { return t('conversation.tool.todo', undefined, 'TodoWrite'); }
 
   const colonIdx = name.indexOf(':');
   const base = colonIdx >= 0 ? name.slice(colonIdx + 1) : name;
@@ -936,10 +999,6 @@ function isNoisyThinking(content: string): boolean {
 
 function isInternalProgressText(content: string): boolean {
   return isNoisyThinking(content);
-}
-
-function pluralFiles(n: number): string {
-  return n === 1 ? 'file' : 'files';
 }
 
 function formatOutput(output: unknown): string {

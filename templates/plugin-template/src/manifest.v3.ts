@@ -54,6 +54,10 @@ export const manifest = {
     tags: ['template', 'hello', 'v3', 'sample'],
   },
 
+  i18n: {
+    locales: ['en', 'ru'],
+  },
+
   cli: {
     commands: [
       {

@@ -1,3 +1,4 @@
+import { useLocale } from '@kb-labs/studio-hooks';
 import { UISegmented } from '@kb-labs/studio-ui-kit';
 
 /**
@@ -20,11 +21,12 @@ export function ViewModeSelector<T extends string>({
   current,
   onChange,
 }: ViewModeSelectorProps<T>) {
+  const { t } = useLocale()
   const entries = Object.entries(views) as [T, ViewDef][]
 
   return (
     <UISegmented
-      aria-label="View mode"
+      aria-label={t('workflow.views.viewMode', undefined, 'View mode')}
       options={entries.map(([key, def]) => ({ label: def.label, value: key }))}
       value={current}
       onChange={(value) => onChange(value as T)}

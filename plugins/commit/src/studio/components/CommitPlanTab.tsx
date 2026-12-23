@@ -4,7 +4,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import {
-  useData, useMutateData, useNotification, useTheme, useElapsedTimer, useAsyncAction,
+  useData, useMutateData, useNotification, usePluginI18n, useTheme, useElapsedTimer, useAsyncAction,
   UICard, UIButton, UIEmptyState, UISpin, UISkeleton, UIAlert, UITag,
   UITooltip, UIIcon, UISpace, UICheckbox, UIInput, UIDropdown,
   UIConfirmModal, UITypographyText, UIModalConfirm, UIModalError, UIFlex,
@@ -48,14 +48,15 @@ const TYPE_COLOR_MAP: Record<string, string> = {
   ci: 'blue', build: 'geekblue',
 };
 
-const GENERATE_PHRASES = [
-  'Analyzing changed files…',
-  'Grouping into logical commits…',
-  'Writing commit messages…',
-  'Checking for secrets…',
-];
+const GENERATE_PHRASE_ENTRIES = [
+  { key: 'plan.generating.analyzing', fallback: 'Analyzing changed files…' },
+  { key: 'plan.generating.grouping', fallback: 'Grouping into logical commits…' },
+  { key: 'plan.generating.writing', fallback: 'Writing commit messages…' },
+  { key: 'plan.generating.secrets', fallback: 'Checking for secrets…' },
+] as const;
 
 export function CommitPlanTab({ scope }: CommitPlanTabProps) {
+  const { t } = usePluginI18n('@kb-labs/commit');
   const { antdToken: token } = useTheme();
   const { semantic } = useTheme();
   const notify = useNotification();
@@ -103,7 +104,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
     }
     setGenStartedAt((prev) => prev ?? new Date().toISOString());
     setPhraseIdx(0);
-    const id = setInterval(() => setPhraseIdx((i) => (i + 1) % GENERATE_PHRASES.length), 3800);
+    const id = setInterval(() => setPhraseIdx((i) => (i + 1) % GENERATE_PHRASE_ENTRIES.length), 3800);
     return () => clearInterval(id);
   }, [isGenerating]);
 
@@ -118,10 +119,10 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
     if (allowSecrets) {
       pendingSecretConfirm.current?.destroy();
       pendingSecretConfirm.current = UIModalConfirm({
-        title: 'Allow Secrets?',
+        title: t('plan.allowSecretsTitle', undefined, 'Allow Secrets?'),
         icon: <UIIcon name="ExclamationCircleOutlined" />,
-        content: 'Files may contain secrets. This bypasses security checks.',
-        okText: 'Proceed',
+        content: t('plan.allowSecretsContent', undefined, 'Files may contain secrets. This bypasses security checks.'),
+        okText: t('plan.allowSecretsProceed', undefined, 'Proceed'),
         okType: 'danger',
         onOk: () => {
           pendingSecretConfirm.current = null;
@@ -135,12 +136,18 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
           refetchAll();
           if (data.secretsDetected && data.secrets) {
             UIModalError({
-              title: 'Secrets Detected',
+              title: t('plan.secretsDetectedTitle', undefined, 'Secrets Detected'),
               width: 600,
               content: (
                 <div>
                   <UIAlert message={data.message} variant="error" showIcon style={{ marginBottom: 16 }} />
-                  <Text strong>{data.secrets.length} potential secret(s) found.</Text>
+                  <Text strong>
+                    {t(
+                      'plan.secretsDetectedCount',
+                      { count: data.secrets.length },
+                      '{count, plural, one {# potential secret found.} other {# potential secrets found.}}',
+                    )}
+                  </Text>
                   <div style={{ maxHeight: 300, overflow: 'auto', marginTop: 8 }}>
                     {data.secrets.map((s: any, i: number) => (
                       <UICard key={i} size="small" style={{ marginBottom: 8 }}>
@@ -160,7 +167,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
             setLlmAdapterMissing(true);
             return;
           }
-          notify.error(`Plan generation failed: ${error.message}`);
+          notify.error(t('plan.generateError', { error: error.message }, 'Plan generation failed: {error}'));
         },
       });
     }
@@ -174,16 +181,24 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
         const applied = result?.appliedCommits?.length ?? 0;
         const errors: string[] = result?.errors ?? [];
         if (result?.success) {
-          notify.success(`${applied} commit(s) applied`);
+          notify.success(
+            t('plan.applySuccess', { count: applied }, '{count, plural, one {# commit applied} other {# commits applied}}'),
+          );
           setSelected(new Set());
         } else if (applied > 0 && errors.length > 0) {
-          notify.warning(`${applied} commit(s) applied, ${errors.length} failed: ${errors[0]}`);
+          notify.warning(
+            t(
+              'plan.applyPartial',
+              { applied, failed: errors.length, error: errors[0] ?? '' },
+              '{applied, plural, one {# commit applied} other {# commits applied}}, {failed, plural, one {# failed} other {# failed}}: {error}',
+            ),
+          );
           setSelected(new Set());
         } else {
-          notify.error(errors[0] ?? 'Apply failed');
+          notify.error(errors[0] ?? t('plan.applyFailed', undefined, 'Apply failed'));
         }
       },
-      onError: (e: Error) => notify.error(`Apply failed: ${e.message}`),
+      onError: (e: Error) => notify.error(t('plan.applyError', { error: e.message }, 'Apply failed: {error}')),
     });
   };
 
@@ -192,14 +207,20 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
       onSuccess: (data: any) => {
         refetchAll();
         if (data.result?.success) {
-          notify.success(`Pushed ${data.result.commitsPushed} commit(s) to ${data.result.remote}/${data.result.branch}`);
+          notify.success(
+            t(
+              'plan.pushSuccess',
+              { count: data.result.commitsPushed, remote: data.result.remote, branch: data.result.branch },
+              '{count, plural, one {Pushed # commit to {remote}/{branch}} other {Pushed # commits to {remote}/{branch}}}',
+            ),
+          );
           setSelected(new Set());
           setExpanded(new Set());
         } else {
-          notify.error(data.result?.error ?? 'Push failed');
+          notify.error(data.result?.error ?? t('plan.pushFailed', undefined, 'Push failed'));
         }
       },
-      onError: (e: Error) => notify.error(`Push failed: ${e.message}`),
+      onError: (e: Error) => notify.error(t('plan.pushError', { error: e.message }, 'Push failed: {error}')),
     });
   };
 
@@ -208,8 +229,13 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
       await reset.mutateAsync({ scope });
     },
     {
-      successMessage: 'Plan reset',
-      errorMessage: (e) => `Reset failed: ${e instanceof Error ? e.message : 'Unknown error'}`,
+      successMessage: t('plan.resetSuccess', undefined, 'Plan reset'),
+      errorMessage: (e) =>
+        t(
+          'plan.resetError',
+          { error: e instanceof Error ? e.message : t('plan.unknownError', undefined, 'Unknown error') },
+          'Reset failed: {error}',
+        ),
       onSuccess: () => {
         setResetConfirmOpen(false);
         refetchAll();
@@ -225,16 +251,27 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
 
   const handleSaveEdit = (commitId: string) => {
     patch.mutate({ scope, commitId, message: editMsg }, {
-      onSuccess: () => { refetchPlan(); setEditingId(null); notify.success('Message updated'); },
-      onError: (e: Error) => notify.error(`Update failed: ${e.message}`),
+      onSuccess: () => {
+        refetchPlan();
+        setEditingId(null);
+        notify.success(t('plan.updateSuccess', undefined, 'Message updated'));
+      },
+      onError: (e: Error) => notify.error(t('plan.updateError', { error: e.message }, 'Update failed: {error}')),
     });
   };
 
   const handleRegenerate = (commitId: string) => {
     setRegeneratingId(commitId);
     regenerate.mutate({ scope, commitId }, {
-      onSuccess: () => { refetchPlan(); setRegeneratingId(null); notify.success('Commit regenerated'); },
-      onError: (e: Error) => { setRegeneratingId(null); notify.error(`Regenerate failed: ${e.message}`); },
+      onSuccess: () => {
+        refetchPlan();
+        setRegeneratingId(null);
+        notify.success(t('plan.regenerateSuccess', undefined, 'Commit regenerated'));
+      },
+      onError: (e: Error) => {
+        setRegeneratingId(null);
+        notify.error(t('plan.regenerateError', { error: e.message }, 'Regenerate failed: {error}'));
+      },
     });
   };
 
@@ -245,7 +282,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
   };
 
   if (!scope) {
-    return <UIEmptyState description="Select a repository to continue" />;
+    return <UIEmptyState description={t('plan.selectRepo', undefined, 'Select a repository to continue')} />;
   }
   if (statusLoading) {
     return <UISkeleton active lines={6} />;
@@ -258,12 +295,15 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
     pushed: semantic.success,
   };
   const statusLabel: Record<string, string> = {
-    idle: 'No plan', ready: 'Ready to apply', applied: 'Applied', pushed: 'Pushed',
+    idle: t('plan.status.idle', undefined, 'No plan'),
+    ready: t('plan.status.ready', undefined, 'Ready to apply'),
+    applied: t('plan.status.applied', undefined, 'Applied'),
+    pushed: t('plan.status.pushed', undefined, 'Pushed'),
   };
 
   const isStale = hasPlan && !!statusData?.planStale;
   const pillColor = isStale ? semantic.warning : (statusDot[planStatus] ?? semantic.disabled);
-  const pillLabel = isStale ? 'Outdated' : (statusLabel[planStatus] ?? statusLabel.idle);
+  const pillLabel = isStale ? t('plan.status.outdated', undefined, 'Outdated') : (statusLabel[planStatus] ?? statusLabel.idle);
   const pill = (
     <span
       style={{
@@ -280,6 +320,8 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
     </span>
   );
 
+  const currentPhrase = GENERATE_PHRASE_ENTRIES[phraseIdx] ?? GENERATE_PHRASE_ENTRIES[0];
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: token.marginSM }}>
       {/* Toolbar */}
@@ -287,17 +329,17 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
         <UIFlex justify="between" align="center" wrap="wrap" gap={12}>
           <UIFlex align="center" wrap="wrap" gap={10} style={{ minWidth: 0, flex: '1 1 220px' }}>
             {isStale ? (
-              <UITooltip title={statusData?.planStaleReason ?? 'Plan no longer matches the current changes'}>
+              <UITooltip title={statusData?.planStaleReason ?? t('plan.staleReasonFallback', undefined, 'Plan no longer matches the current changes')}>
                 {pill}
               </UITooltip>
             ) : pill}
             {hasPlan && (
-              <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
-                <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>{commits.length}</Text> commit{commits.length !== 1 ? 's' : ''}
+              <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                {t('plan.commitsCount', { count: commits.length }, '{count, plural, one {# commit} other {# commits}}')}
               </Text>
             )}
-            <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
-              <Text strong style={{ fontVariantNumeric: 'tabular-nums' }}>{filesChanged}</Text> file{filesChanged !== 1 ? 's' : ''} changed
+            <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+              {t('plan.filesChangedCount', { count: filesChanged }, '{count, plural, one {# file changed} other {# files changed}}')}
             </Text>
             {statusData?.branch && (
               <UITooltip title={statusData.branch}>
@@ -327,33 +369,33 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
             {!hasPlan && (
               <>
                 <UICheckbox checked={allowSecrets} onChange={(v) => setAllowSecrets(v)}>
-                  <Text type="secondary" style={{ fontSize: 13 }}>Allow secrets</Text>
+                  <Text type="secondary" style={{ fontSize: 13 }}>{t('plan.allowSecrets', undefined, 'Allow secrets')}</Text>
                 </UICheckbox>
                 <UIButton variant="primary" size="small" icon={<UIIcon name="ThunderboltOutlined" />} onClick={handleGenerate} loading={generate.isLoading} disabled={filesChanged === 0}>
-                  Generate plan
+                  {t('plan.generate', undefined, 'Generate plan')}
                 </UIButton>
               </>
             )}
             {hasPlan && planStatus === 'ready' && (
               selected.size > 0 ? (
                 <UIButton variant="primary" size="small" onClick={() => handleApply([...selected])} loading={apply.isLoading} disabled={isAnyLoading}>
-                  Apply Selected ({selected.size})
+                  {t('plan.applySelected', { count: selected.size }, 'Apply Selected ({count})')}
                 </UIButton>
               ) : (
                 <UIButton variant="primary" size="small" onClick={() => handleApply()} loading={apply.isLoading} disabled={isAnyLoading}>
-                  Apply All
+                  {t('plan.applyAll', undefined, 'Apply All')}
                 </UIButton>
               )
             )}
             {hasPlan && (planStatus === 'applied' || planStatus === 'pushed') && (
               <UIButton size="small" icon={<UIIcon name="CloudUploadOutlined" />} onClick={handlePush} loading={push.isLoading} disabled={isAnyLoading}>
-                Push
+                {t('plan.push', undefined, 'Push')}
               </UIButton>
             )}
             {hasPlan && (
               <>
                 <UIButton variant={isStale ? 'primary' : undefined} size="small" icon={<UIIcon name="ReloadOutlined" />} onClick={handleGenerate} loading={generate.isLoading} disabled={isAnyLoading}>
-                  Regenerate
+                  {t('plan.regenerate', undefined, 'Regenerate')}
                 </UIButton>
                 <UIButton
                   size="small"
@@ -363,14 +405,14 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
                   disabled={isAnyLoading}
                   onClick={() => setResetConfirmOpen(true)}
                 >
-                  Reset
+                  {t('plan.reset', undefined, 'Reset')}
                 </UIButton>
                 <UIConfirmModal
                   open={resetConfirmOpen}
                   danger
-                  title="Reset commit plan?"
-                  description="This deletes the current plan."
-                  confirmLabel="Reset"
+                  title={t('plan.resetConfirmTitle', undefined, 'Reset commit plan?')}
+                  description={t('plan.resetConfirmDescription', undefined, 'This deletes the current plan.')}
+                  confirmLabel={t('plan.reset', undefined, 'Reset')}
                   loading={reset.isLoading || resetAction.isPending}
                   onConfirm={() => void resetAction.run()}
                   onCancel={() => setResetConfirmOpen(false)}
@@ -386,17 +428,23 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
         <UIAlert
           variant="error"
           showIcon
-          message="LLM adapter required"
-          description="Commit plan generation needs an LLM adapter. Install and bind one with: kb marketplace install @kb-labs/adapters-openai --scope platform; kb adapter bind llm @kb-labs/adapters-openai"
+          message={t('plan.llmRequiredTitle', undefined, 'LLM adapter required')}
+          description={t(
+            'plan.llmRequiredDescription',
+            undefined,
+            'Commit plan generation needs an LLM adapter. Install and bind one with: kb marketplace install @kb-labs/adapters-openai --scope platform; kb adapter bind llm @kb-labs/adapters-openai',
+          )}
         />
       )}
       {generate.isLoading && (
         <UICard style={{ padding: '20px 24px' }}>
           <UISkeletonText width={['100%', '85%', '65%']} height="16px" gap={12} />
           <div style={{ textAlign: 'center', paddingTop: 18 }}>
-            <UIShimmerText duration="1.8s">{GENERATE_PHRASES[phraseIdx]}</UIShimmerText>
+            <UIShimmerText duration="1.8s">{t(currentPhrase.key, undefined, currentPhrase.fallback)}</UIShimmerText>
             {elapsed && (
-              <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 6 }}>{elapsed} elapsed</div>
+              <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 6 }}>
+                {t('plan.generating.elapsed', { elapsed }, '{elapsed} elapsed')}
+              </div>
             )}
           </div>
         </UICard>
@@ -405,7 +453,9 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
       {/* Empty state — quiet placeholder, actions already live in the toolbar */}
       {!hasPlan && commits.length === 0 && !generate.isLoading && (
         <div style={{ textAlign: 'center', padding: '28px 0', color: token.colorTextTertiary, fontSize: 13 }}>
-          {filesChanged > 0 ? 'No commit plan yet — generate one from the toolbar above.' : 'No changes to commit.'}
+          {filesChanged > 0
+            ? t('plan.emptyWithChanges', undefined, 'No commit plan yet — generate one from the toolbar above.')
+            : t('plan.emptyNoChanges', undefined, 'No changes to commit.')}
         </div>
       )}
 
@@ -451,12 +501,14 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
 
               {commit.breaking && <UITag variant="error" style={{ margin: 0 }}>BREAKING</UITag>}
 
-              <UITooltip title={`${commit.files?.length ?? 0} files`}>
-                <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{commit.files?.length ?? 0} files</Text>
+              <UITooltip title={t('plan.filesCount', { count: commit.files?.length ?? 0 }, '{count, plural, one {# file} other {# files}}')}>
+                <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                  {t('plan.filesCount', { count: commit.files?.length ?? 0 }, '{count, plural, one {# file} other {# files}}')}
+                </Text>
               </UITooltip>
 
               {commit.reasoning?.confidence !== undefined && (
-                <UITooltip title="AI confidence">
+                <UITooltip title={t('plan.aiConfidence', undefined, 'AI confidence')}>
                   <Text type="secondary" style={{ fontSize: 12 }}>{(commit.reasoning.confidence * 100).toFixed(0)}%</Text>
                 </UITooltip>
               )}
@@ -464,8 +516,8 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
               {planStatus === 'ready' && !isEditing && (
                 <UIDropdown trigger={['click']} menu={{
                   items: [
-                    { key: 'edit', label: 'Edit message', icon: <UIIcon name="EditOutlined" />, onClick: () => { setEditingId(commit.id); setEditMsg(commit.message); } },
-                    { key: 'regen', label: 'Regenerate', icon: <UIIcon name="ReloadOutlined" />, onClick: () => handleRegenerate(commit.id) },
+                    { key: 'edit', label: t('plan.editMessage', undefined, 'Edit message'), icon: <UIIcon name="EditOutlined" />, onClick: () => { setEditingId(commit.id); setEditMsg(commit.message); } },
+                    { key: 'regen', label: t('plan.regenerate', undefined, 'Regenerate'), icon: <UIIcon name="ReloadOutlined" />, onClick: () => handleRegenerate(commit.id) },
                   ],
                 }}>
                   <UIButton variant="text" size="small" icon={<UIIcon name="MoreOutlined" />} onClick={(e) => e.stopPropagation()} />
@@ -478,7 +530,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
                 {isRegenerating && (
                   <UIFlex justify="center" style={{ padding: token.paddingSM }}>
                     <UISpin size="small" />
-                    <Text type="secondary" style={{ marginLeft: 8, fontSize: 13 }}>Regenerating...</Text>
+                    <Text type="secondary" style={{ marginLeft: 8, fontSize: 13 }}>{t('plan.regenerating', undefined, 'Regenerating...')}</Text>
                   </UIFlex>
                 )}
                 {commit.body && (
@@ -489,7 +541,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
                 {commit.files && commit.files.length > 0 && (
                   <div style={{ marginBottom: 10 }}>
                     <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>
-                      {commit.files.length} file{commit.files.length !== 1 ? 's' : ''}
+                      {t('plan.filesCount', { count: commit.files.length }, '{count, plural, one {# file} other {# files}}')}
                     </Text>
                     <div style={{ background: token.colorFillAlter, borderRadius: token.borderRadiusSM, padding: '6px 10px' }}>
                       {commit.files.map((file, i) => (
@@ -503,7 +555,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
                     <Text type="secondary" style={{ fontSize: 12, lineHeight: 1.6 }}>
                       {commit.reasoning.explanation}
                       {commit.reasoning.confidence !== undefined && (
-                        <> &middot; {(commit.reasoning.confidence * 100).toFixed(0)}% confidence</>
+                        <> &middot; {t('plan.reasoningConfidence', { pct: (commit.reasoning.confidence * 100).toFixed(0) }, '{pct}% confidence')}</>
                       )}
                     </Text>
                   </div>

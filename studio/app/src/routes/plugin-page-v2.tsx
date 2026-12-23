@@ -76,6 +76,8 @@ export function PluginPageV2() {
                     remoteEntryUrl={plugin.remoteEntryUrl}
                     pageId={page.id}
                     pluginId={plugin.pluginId}
+                    pluginVersion={plugin.pluginVersion}
+                    i18n={plugin.i18n}
                     permissions={livePermissions}
                     projectId={projectId}
                   />

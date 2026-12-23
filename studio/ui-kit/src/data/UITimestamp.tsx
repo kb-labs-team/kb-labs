@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { UITooltip } from '../overlay/UITooltip';
+import { useUIKitLocale } from '../i18n/locale-context';
 import {
   formatCompactDateTime,
   formatFullDateTime,
@@ -26,6 +27,7 @@ export function UITimestamp({
   className,
   style,
 }: UITimestampProps) {
+  const { locale } = useUIKitLocale();
   if (value === null || value === undefined || value === '') {
     return <span className={className} style={style}>{fallback}</span>;
   }
@@ -35,12 +37,12 @@ export function UITimestamp({
   }
 
   const label = mode === 'relative'
-    ? formatRelativeTime(date)
+    ? formatRelativeTime(date, Date.now(), locale)
     : mode === 'datetime'
-      ? formatFullDateTime(date, timeZone)
-      : formatCompactDateTime(date, timeZone);
+      ? formatFullDateTime(date, timeZone, locale)
+      : formatCompactDateTime(date, timeZone, locale);
 
-  const tooltip = formatFullDateTime(date, timeZone);
+  const tooltip = formatFullDateTime(date, timeZone, locale);
 
   return (
     <UITooltip title={tooltip}>

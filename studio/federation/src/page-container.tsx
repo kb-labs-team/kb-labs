@@ -1,12 +1,17 @@
-import { useState, useEffect, useCallback, useMemo, type ComponentType } from 'react';
-import { ConfigProvider } from 'antd';
+import { useState, useEffect, useCallback, type ComponentType } from 'react';
 import { UICard, UISkeleton } from '@kb-labs/studio-ui-kit';
+import type { StudioPluginI18nV2 } from '@kb-labs/plugin-contracts';
 import { loadPageComponent } from './widget-loader.js';
 import { PageErrorBoundary } from './page-error-boundary.js';
 import { PluginErrorUI } from './plugin-error-ui.js';
 import { normalizeStudioFailure, recordStudioFailure, type StudioFailure } from './error-contract.js';
-import { PageContextProvider, ProjectScopeProvider, type PageContext, createStudioTheme } from '@kb-labs/studio-hooks';
-import { EventBusProvider } from '@kb-labs/studio-event-bus';
+import {
+  PageContextProvider,
+  PluginScopeProvider,
+  ProjectScopeProvider,
+  useLocale,
+  type PageContext,
+} from '@kb-labs/studio-hooks';
 
 export interface PageContainerProps {
   remoteName: string;
@@ -15,22 +20,20 @@ export interface PageContainerProps {
   remoteEntryUrl?: string;
   pageId: string;
   pluginId: string;
+  pluginVersion?: string;
+  i18n?: StudioPluginI18nV2;
   config?: Record<string, unknown>;
   permissions?: string[];
   projectId?: string | null;
 }
 
 /**
- * Loads an MF remote page component and wraps it with providers.
+ * Loads an MF remote page component and wraps it with shared scope providers.
  *
- * Lifecycle:
- * 1. Shows the shared Studio page skeleton
- * 2. Loads remote via Module Federation (retries built-in)
- * 3. On load failure → PluginErrorUI (load variant) with retry
- * 4. On runtime crash → PageErrorBoundary catches → PluginErrorUI (crash variant)
- *
- * ConfigProvider is injected here so that plugin pages receive the same
- * Ant Design theme tokens as the studio host (CSS-variable-based theming).
+ * Intentionally does NOT mount a nested Ant Design `ConfigProvider` or `EventBusProvider`:
+ * MF remotes share both singletons with Studio host so theme, AntD locale,
+ * `UIKitLocaleProvider`, `StudioLocaleProvider`, and event bus stay consistent
+ * across live language switches with zero page remounts.
  */
 export function PageContainer({
   remoteName,
@@ -38,17 +41,18 @@ export function PageContainer({
   remoteEntryUrl,
   pageId,
   pluginId,
+  pluginVersion,
+  i18n,
   config = {},
   permissions = [],
   projectId = null,
 }: PageContainerProps) {
+  const { t } = useLocale();
   const [PageComponent, setPageComponent] = useState<ComponentType<unknown> | null>(null);
   const [loadError, setLoadError] = useState<Error | null>(null);
   const [loadFailure, setLoadFailure] = useState<StudioFailure | null>(null);
   const [loading, setLoading] = useState(true);
   const [retryKey, setRetryKey] = useState(0);
-
-  const themeConfig = useMemo(createStudioTheme, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -85,7 +89,7 @@ export function PageContainer({
     return (
       <div
         role="status"
-        aria-label={`Loading ${pluginId} page`}
+        aria-label={t('shell.loadingPlugin', { pluginId }, `Loading ${pluginId} page`)}
         style={{ padding: 24, maxWidth: 1440, width: '100%', margin: '0 auto', boxSizing: 'border-box' }}
       >
         <div style={{ marginBottom: 24 }}>
@@ -123,15 +127,13 @@ export function PageContainer({
 
   return (
     <ProjectScopeProvider projectId={projectId} key={projectId ?? 'no-active-project'}>
-      <PageErrorBoundary pageId={pageId} pluginId={pluginId} key={retryKey}>
-        <ConfigProvider theme={themeConfig}>
-          <EventBusProvider>
-            <PageContextProvider value={pageContext}>
-              <PageComponent />
-            </PageContextProvider>
-          </EventBusProvider>
-        </ConfigProvider>
-      </PageErrorBoundary>
+      <PluginScopeProvider value={{ pluginId, pluginVersion, projectId, i18n }}>
+        <PageErrorBoundary pageId={pageId} pluginId={pluginId} key={retryKey}>
+          <PageContextProvider value={pageContext}>
+            <PageComponent />
+          </PageContextProvider>
+        </PageErrorBoundary>
+      </PluginScopeProvider>
     </ProjectScopeProvider>
   );
 }

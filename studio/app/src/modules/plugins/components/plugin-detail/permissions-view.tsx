@@ -1,4 +1,5 @@
 import { UISpace, UIEmptyState, UICard } from '@kb-labs/studio-ui-kit';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { FilesystemPermissions } from './permissions/filesystem-permissions';
 import { NetworkPermissions } from './permissions/network-permissions';
 import { EnvPermissions } from './permissions/env-permissions';
@@ -11,10 +12,11 @@ interface PermissionsViewProps {
 }
 
 export function PermissionsView({ permissions }: PermissionsViewProps) {
+  const { t } = useLocale();
   if (!permissions) {
     return (
       <UICard>
-        <UIEmptyState description="No permissions specified for this plugin" />
+        <UIEmptyState description={t('plugins.permissions.empty', undefined, 'No permissions specified for this plugin')} />
       </UICard>
     );
   }

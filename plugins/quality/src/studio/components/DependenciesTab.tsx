@@ -3,7 +3,7 @@
  */
 
 import * as React from 'react';
-import { useData, UICard, UITable, UITag, UISkeleton, UIAlert } from '@kb-labs/sdk/studio';
+import { useData, UICard, UITable, UITag, UISkeleton, UIAlert, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { UITableColumn } from '@kb-labs/sdk/studio';
 import type {
   DependenciesResponse,
@@ -14,6 +14,7 @@ import type {
 } from '../../contracts/index.js';
 
 export function DependenciesTab() {
+  const { t } = usePluginI18n('@kb-labs/quality');
   const { data, isLoading, isError } = useData<DependenciesResponse>(
     '/v1/plugins/quality/dependencies',
   );
@@ -23,18 +24,18 @@ export function DependenciesTab() {
   }
 
   if (isError) {
-    return <UIAlert message="Failed to load dependencies" variant="error" showIcon />;
+    return <UIAlert message={t('dependencies.loadError', undefined, 'Failed to load dependencies')} variant="error" showIcon />;
   }
 
   const duplicatesColumns: UITableColumn<DuplicateDependency>[] = [
     {
-      title: 'Dependency',
+      title: t('dependencies.col.dependency', undefined, 'Dependency'),
       dataIndex: 'name',
       key: 'name',
       sorter: (a, b) => a.name.localeCompare(b.name),
     },
     {
-      title: 'Versions',
+      title: t('dependencies.col.versions', undefined, 'Versions'),
       dataIndex: 'versions',
       key: 'versions',
       render: (versions: VersionInfo[]) => (
@@ -48,7 +49,7 @@ export function DependenciesTab() {
       ),
     },
     {
-      title: 'Total Packages',
+      title: t('dependencies.col.totalPackages', undefined, 'Total Packages'),
       dataIndex: 'totalPackages',
       key: 'totalPackages',
       sorter: (a, b) => a.totalPackages - b.totalPackages,
@@ -57,13 +58,13 @@ export function DependenciesTab() {
 
   const unusedColumns: UITableColumn<UnusedDependency>[] = [
     {
-      title: 'Dependency',
+      title: t('dependencies.col.dependency', undefined, 'Dependency'),
       dataIndex: 'name',
       key: 'name',
       sorter: (a, b) => a.name.localeCompare(b.name),
     },
     {
-      title: 'Packages',
+      title: t('dependencies.col.packages', undefined, 'Packages'),
       dataIndex: 'packages',
       key: 'packages',
       render: (packages: string[]) => packages.join(', '),
@@ -72,31 +73,39 @@ export function DependenciesTab() {
 
   const missingColumns: UITableColumn<MissingDependency>[] = [
     {
-      title: 'Dependency',
+      title: t('dependencies.col.dependency', undefined, 'Dependency'),
       dataIndex: 'name',
       key: 'name',
       sorter: (a, b) => a.name.localeCompare(b.name),
     },
     {
-      title: 'Packages',
+      title: t('dependencies.col.packages', undefined, 'Packages'),
       dataIndex: 'packages',
       key: 'packages',
       render: (packages: string[]) => packages.join(', '),
     },
     {
-      title: 'Imported In',
+      title: t('dependencies.col.importedIn', undefined, 'Imported In'),
       dataIndex: 'importedIn',
       key: 'importedIn',
       render: (files: string[]) => files.join(', '),
     },
   ];
 
+  const dupCount = data?.duplicates?.length ?? 0;
+  const unusedCount = data?.unused?.length ?? 0;
+  const missingCount = data?.missing?.length ?? 0;
+
   return (
     <div>
       {data && data.totalIssues === 0 && (
         <UIAlert
-          message="No dependency issues found!"
-          description="Your monorepo has no duplicate, unused, or missing dependencies."
+          message={t('dependencies.noIssuesTitle', undefined, 'No dependency issues found!')}
+          description={t(
+            'dependencies.noIssuesDesc',
+            undefined,
+            'Your monorepo has no duplicate, unused, or missing dependencies.',
+          )}
           variant="success"
           showIcon
           style={{ marginBottom: 24 }}
@@ -105,7 +114,7 @@ export function DependenciesTab() {
 
       {/* Duplicates */}
       <UICard
-        title={`Duplicate Dependencies (${data?.duplicates?.length ?? 0})`}
+        title={t('dependencies.duplicatesTitle', { count: dupCount }, `Duplicate Dependencies (${dupCount})`)}
         style={{ marginBottom: 24 }}
       >
         <UITable
@@ -118,7 +127,7 @@ export function DependenciesTab() {
 
       {/* Unused */}
       <UICard
-        title={`Unused Dependencies (${data?.unused?.length ?? 0})`}
+        title={t('dependencies.unusedTitle', { count: unusedCount }, `Unused Dependencies (${unusedCount})`)}
         style={{ marginBottom: 24 }}
       >
         <UITable
@@ -130,7 +139,7 @@ export function DependenciesTab() {
       </UICard>
 
       {/* Missing */}
-      <UICard title={`Missing Dependencies (${data?.missing?.length ?? 0})`}>
+      <UICard title={t('dependencies.missingTitle', { count: missingCount }, `Missing Dependencies (${missingCount})`)}>
         <UITable
           dataSource={data?.missing ?? []}
           columns={missingColumns}

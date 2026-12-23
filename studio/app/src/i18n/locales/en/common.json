@@ -1,0 +1,38 @@
+{
+  "common": {
+    "retry": "Retry",
+    "copied": "Copied",
+    "copyDiagnostics": "Copy diagnostics",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "clear": "Clear",
+    "save": "Save",
+    "reset": "Reset",
+    "close": "Close",
+    "loading": "Loading…",
+    "back": "Back",
+    "search": "Search",
+    "unknown": "Unknown",
+    "delete": "Delete",
+    "details": "Details",
+    "hideDetails": "Hide details",
+    "all": "All",
+    "emptyStateAria": "{kind} state"
+  },
+  "error": {
+    "code": "Code",
+    "correlationId": "Correlation ID",
+    "unexpectedMessage": "The operation failed unexpectedly.",
+    "unexpectedHint": "Copy diagnostics and contact support.",
+    "routeTitle": "Studio could not open this page",
+    "goToDashboard": "Go to dashboard",
+    "widgetFailed": "Widget failed",
+    "forbiddenTitle": "403 — Forbidden",
+    "forbiddenMessage": "You do not have permission to view this page."
+  },
+  "plugin": {
+    "unavailable": "Plugin unavailable",
+    "failed": "Plugin failed",
+    "retryPanel": "Retry panel"
+  }
+}

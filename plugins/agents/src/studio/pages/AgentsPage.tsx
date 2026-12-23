@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, useReducer, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  useData, useMutateData, useWebSocket,
+  useData, useMutateData, useWebSocket, usePluginI18n,
   UIInput, UIInputTextArea, UIDropzone, UIButton, UIMenu, UIDropdown, UIPopover, UIModal, useUIMessage, useProjectScope,
   UISegmented, UISwitch, UITypographyText, UIIcon, UITooltip, useUITheme,
 } from '@kb-labs/sdk/studio';
@@ -65,6 +65,7 @@ function ConnectionBadge({
   onReconnect: () => void;
 }) {
   const { token } = useUITheme();
+  const { t } = usePluginI18n('@kb-labs/agents');
   if (!sessionId) { return null; }
   if (status === 'connected') { return null; }
 
@@ -72,7 +73,7 @@ function ConnectionBadge({
     return (
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
         <UIIcon name="LoadingOutlined" style={{ fontSize: 12, color: token.colorTextTertiary }} />
-        <UITypographyText type="secondary" style={{ fontSize: 12 }}>Connecting...</UITypographyText>
+        <UITypographyText type="secondary" style={{ fontSize: 12 }}>{t('page.connecting', undefined, 'Connecting...')}</UITypographyText>
       </span>
     );
   }
@@ -86,7 +87,7 @@ function ConnectionBadge({
         style={{ padding: 0, fontSize: 12, height: 'auto' }}
         onClick={onReconnect}
       >
-        Reconnect
+        {t('page.reconnect', undefined, 'Reconnect')}
       </UIButton>
     </span>
   );
@@ -109,30 +110,33 @@ function ComposerSettings({
   disabled: boolean;
   token: ReturnType<typeof useUITheme>['token'];
 }) {
+  const { t } = usePluginI18n('@kb-labs/agents');
+  const responseLabel = t('page.responseLabel', undefined, 'Response');
+  const autoEscalateLabel = t('page.autoEscalate', undefined, 'Auto escalate');
   return (
     <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 8,
       borderTop: `1px solid ${token.colorBorderSecondary}`, paddingTop: 8 }}>
       <div>
-        <UITypographyText type="secondary" style={{ fontSize: 12, fontWeight: 600 }}>Response</UITypographyText>
+        <UITypographyText type="secondary" style={{ fontSize: 12, fontWeight: 600 }}>{responseLabel}</UITypographyText>
         <UISegmented
           block
           size="small"
-          aria-label="Response"
+          aria-label={responseLabel}
           value={responseMode}
           onChange={(v) => setResponseMode(v as AgentResponseMode)}
           disabled={disabled}
           style={{ marginTop: 6 }}
           options={[
-            { value: 'auto', label: 'Auto' },
-            { value: 'brief', label: 'Brief' },
-            { value: 'deep', label: 'Deep' },
+            { value: 'auto', label: t('page.responseAuto', undefined, 'Auto') },
+            { value: 'brief', label: t('page.responseBrief', undefined, 'Brief') },
+            { value: 'deep', label: t('page.responseDeep', undefined, 'Deep') },
           ]}
         />
       </div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <UITypographyText style={{ fontSize: 13 }}>Auto escalate</UITypographyText>
+        <UITypographyText style={{ fontSize: 13 }}>{autoEscalateLabel}</UITypographyText>
         <UISwitch
-          aria-label="Auto escalate"
+          aria-label={autoEscalateLabel}
           checked={enableEscalation}
           onChange={setEnableEscalation}
           disabled={disabled}
@@ -148,27 +152,32 @@ function ComposerSettings({
 function BranchPicker({ sessionId, turns, onClose, onBranch }: {
   sessionId: string; turns: Turn[]; onClose: () => void; onBranch: (id: string) => void;
 }) {
+  const { t } = usePluginI18n('@kb-labs/agents');
   const branch = useMutateData<{ turnId: string }, { session: { id: string } }>(
     `/v1/plugins/agents/sessions/${sessionId}/branch`, 'POST');
   const [messageApi, holder] = useUIMessage();
   const candidates = turns.filter(turn => turn.status === 'completed' && !turn.id.startsWith('optimistic-'));
-  return <>{holder}<UIModal open title="Branch conversation" footer={null} onCancel={onClose}>
+  return <>{holder}<UIModal open title={t('page.branchTitle', undefined, 'Branch conversation')} footer={null} onCancel={onClose}>
     <div style={{ display: 'grid', gap: 8 }}>
-      <UITypographyText type="secondary">Choose a completed turn to branch from.</UITypographyText>
-      {!candidates.length && <UITypographyText>No completed turns available.</UITypographyText>}
-      {candidates.map(turn => <UIButton key={turn.id} disabled={branch.isLoading} style={{ textAlign: 'start', height: 'auto', whiteSpace: 'normal' }}
-        onClick={async () => {
-          try { const result = await branch.mutateAsync({ turnId: turn.id }); onBranch(result.session.id); }
-          catch (error) { messageApi.error(error instanceof Error ? error.message : 'Could not branch conversation'); }
-        }}>
-        {turn.type === 'user' ? 'You' : 'Assistant'} · Turn {turn.sequence}
-      </UIButton>)}
+      <UITypographyText type="secondary">{t('page.branchHint', undefined, 'Choose a completed turn to branch from.')}</UITypographyText>
+      {!candidates.length && <UITypographyText>{t('page.branchEmpty', undefined, 'No completed turns available.')}</UITypographyText>}
+      {candidates.map(turn => {
+        const role = turn.type === 'user' ? t('page.roleYou', undefined, 'You') : t('page.roleAssistant', undefined, 'Assistant');
+        return <UIButton key={turn.id} disabled={branch.isLoading} style={{ textAlign: 'start', height: 'auto', whiteSpace: 'normal' }}
+          onClick={async () => {
+            try { const result = await branch.mutateAsync({ turnId: turn.id }); onBranch(result.session.id); }
+            catch (error) { messageApi.error(error instanceof Error ? error.message : t('context.branchError', undefined, 'Could not branch conversation')); }
+          }}>
+          {t('page.branchTurnItem', { role, sequence: turn.sequence }, `${role} · Turn ${turn.sequence}`)}
+        </UIButton>;
+      })}
     </div>
   </UIModal></>;
 }
 
 function AgentsPage() {
   const { token } = useUITheme();
+  const { t } = usePluginI18n('@kb-labs/agents');
   const [messageApi, contextHolder] = useUIMessage();
   const projectId = useProjectScope();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -258,12 +267,12 @@ function AgentsPage() {
     else if (name === 'model') { setModelOpen(true); }
     else if (name === 'skills') { openSettings('skills'); }
     else if (name === 'context' || name === 'compact') {
-      if (name === 'compact' && isRunning) { messageApi.info('Wait for the run to finish before compacting context'); return; }
+      if (name === 'compact' && isRunning) { messageApi.info(t('page.msg.waitCompact', undefined, 'Wait for the run to finish before compacting context')); return; }
       if (currentSessionId) { setContextRequest({ mode: name, instructions: args, id: Date.now() }); }
-      else { messageApi.info('Start a chat to inspect or compact its context'); }
+      else { messageApi.info(t('page.msg.startChatContext', undefined, 'Start a chat to inspect or compact its context')); }
     } else if (name === 'branch') {
       if (currentSessionId) { setBranchOpen(true); }
-      else { messageApi.info('Start a chat before branching'); }
+      else { messageApi.info(t('page.msg.startChatBranch', undefined, 'Start a chat before branching')); }
     }
   }
   function selectCommand(name: string) {
@@ -287,7 +296,7 @@ function AgentsPage() {
     if (parseSlashCommand(task)) {
       const resolved = resolveSlashCommand(task, commands);
       if (resolved) { setTask(''); invokeCommand(resolved.name, resolved.args); }
-      else { messageApi.info('Unknown command. Type / to view available commands.'); }
+      else { messageApi.info(t('page.msg.unknownCommand', undefined, 'Unknown command. Type / to view available commands.')); }
       return;
     }
     void handleStart();
@@ -367,7 +376,7 @@ function AgentsPage() {
   const { data: chatList } = useData<{ sessions: AgentSessionInfo[] }>(
     '/v1/plugins/agents/sessions?limit=1000', { enabled: !!currentSessionId });
   const selectedChat = chatList?.sessions.find(chat => chat.id === currentSessionId);
-  const chatTitle = selectedChat?.name || selectedChat?.task || 'Conversation';
+  const chatTitle = selectedChat?.name || selectedChat?.task || t('page.defaultChatTitle', undefined, 'Conversation');
   const startWith = (prompt: string) => {
     setTask(previous => previous.trim() ? previous + '\n' + prompt : prompt);
     composerRef.current?.querySelector('textarea')?.focus();
@@ -470,7 +479,7 @@ function AgentsPage() {
         }
         case 'error': {
           const { code, message } = data.payload;
-          messageApi.error(`Agent error [${code}]: ${message}`);
+          messageApi.error(t('page.msg.agentError', { code, message }, `Agent error [${code}]: ${message}`));
           break;
         }
       }
@@ -538,10 +547,10 @@ function AgentsPage() {
   const handleStart = useCallback(async () => {
     if (!task.trim() && !attachments.length) { return; }
     if (attachments.some(file => attachmentKind(file.mimeType) !== 'text')) {
-      messageApi.error('Image input is unavailable for this model. Remove the image before sending.');
+      messageApi.error(t('page.imageUnavailableSend', undefined, 'Image input is unavailable for this model. Remove the image before sending.'));
       return;
     }
-    const userMessage = task.trim() || 'Review attached files';
+    const userMessage = task.trim() || t('page.reviewAttachedFiles', undefined, 'Review attached files');
     jumpToLatest();
     const originalDraft = { text: task, attachments };
     setTask('');
@@ -614,11 +623,11 @@ function AgentsPage() {
       setTask(prev => prev || originalDraft.text);
       setAttachments(prev => prev.length ? prev : originalDraft.attachments);
       dispatchRun({ type: 'start-failed', sessionId: currentSessionId });
-      messageApi.error(`Failed to start: ${error instanceof Error ? error.message : String(error)}`);
+      messageApi.error(t('page.msg.failedStart', { message: error instanceof Error ? error.message : String(error) }, `Failed to start: ${error instanceof Error ? error.message : String(error)}`));
     }
   }, [
     task, agentId, currentSessionId, tier, modelSettings.effort, workspace, toolAccess, enableEscalation,
-    responseMode, agentMode, setSearchParams, startRunMutation, messageApi, attachments, jumpToLatest,
+    responseMode, agentMode, setSearchParams, startRunMutation, messageApi, attachments, jumpToLatest, t,
   ]);
 
   const handleStop = useCallback(async () => {
@@ -628,27 +637,27 @@ function AgentsPage() {
       const result = await stopMutation.mutateAsync({ reason: 'Stopped by user' });
       if (version !== selectionVersion.current) { return; }
       if (result.runId !== currentRunId) {
-        messageApi.error('Stop response did not match the selected run');
+        messageApi.error(t('page.msg.stopMismatch', undefined, 'Stop response did not match the selected run'));
         return;
       }
       if (!result.stopped && result.finalStatus === 'stopping') {
-        messageApi.error('Stop was not confirmed');
+        messageApi.error(t('page.msg.stopUnconfirmed', undefined, 'Stop was not confirmed'));
         return;
       }
       dispatchRun({ type: 'stop-result', sessionId: currentSessionId, runId: currentRunId, outcome: result.finalStatus });
-      if (result.finalStatus === 'not_found') { messageApi.error('Run was not found'); }
-      else if (result.finalStatus !== 'stopping') { messageApi.info('Run already finished'); }
+      if (result.finalStatus === 'not_found') { messageApi.error(t('page.msg.runNotFound', undefined, 'Run was not found')); }
+      else if (result.finalStatus !== 'stopping') { messageApi.info(t('page.msg.runAlreadyFinished', undefined, 'Run already finished')); }
     } catch (error) {
       if (version !== selectionVersion.current) { return; }
-      messageApi.error(`Failed to stop: ${error instanceof Error ? error.message : String(error)}`);
+      messageApi.error(t('page.msg.failedStop', { message: error instanceof Error ? error.message : String(error) }, `Failed to stop: ${error instanceof Error ? error.message : String(error)}`));
     }
-  }, [currentRunId, currentSessionId, stopMutation, messageApi]);
+  }, [currentRunId, currentSessionId, stopMutation, messageApi, t]);
 
   const applyQueueResult = (sessionId: string, result: QueueMutationResult) => {
     setQueue(prev => updateQueue(prev, { sessionId, ...result }));
-    if (result.outcome === 'dispatching') { messageApi.info('Message has already started'); }
-    if (result.outcome === 'not_found') { messageApi.error('Pending message was not found'); }
-    if (result.outcome === 'unavailable') { messageApi.error('Queue is unavailable'); }
+    if (result.outcome === 'dispatching') { messageApi.info(t('page.msg.alreadyStarted', undefined, 'Message has already started')); }
+    if (result.outcome === 'not_found') { messageApi.error(t('page.msg.pendingNotFound', undefined, 'Pending message was not found')); }
+    if (result.outcome === 'unavailable') { messageApi.error(t('page.msg.queueUnavailable', undefined, 'Queue is unavailable')); }
   };
 
   const addFiles = async (files: FileList | File[]) => {
@@ -656,11 +665,11 @@ function AgentsPage() {
     const accepted: DraftAttachment[] = [];
     for (const file of Array.from(files)) {
       if (attachmentKind(file.type) === 'unsupported' || file.size > 1024 * 1024) {
-        messageApi.error(`${file.name}: only text or image files up to 1 MB can be attached`);
+        messageApi.error(t('page.msg.fileTooLarge', { name: file.name }, `${file.name}: only text or image files up to 1 MB can be attached`));
         continue;
       }
       try { accepted.push(await readAttachment(file)); }
-      catch { messageApi.error(`Could not read ${file.name}`); }
+      catch { messageApi.error(t('page.msg.fileReadError', { name: file.name }, `Could not read ${file.name}`)); }
     }
     if (version === selectionVersion.current) {
       setAttachments(prev => [...prev, ...accepted].slice(0, 5));
@@ -670,7 +679,7 @@ function AgentsPage() {
   const handleCorrection = async () => {
     if (submittingControl.current) { return; }
     if (parseSlashCommand(task)) { handleSend(); return; }
-    if (attachments.length) { messageApi.error('Remove attachments before sending a correction'); return; }
+    if (attachments.length) { messageApi.error(t('page.msg.removeAttachmentsCorrection', undefined, 'Remove attachments before sending a correction')); return; }
     if (!currentRunId || !currentSessionId || !task.trim()) { return; }
     const version = selectionVersion.current;
     const message = task.trim();
@@ -679,20 +688,20 @@ function AgentsPage() {
       const result = await correctMutation.mutateAsync({ message });
       if (version !== selectionVersion.current) { return; }
       if (!result.correctionId || (!result.applied && !result.routedTo.length)) {
-        messageApi.error(result.reason || 'Correction could not be applied');
+        messageApi.error(result.reason || t('page.msg.correctionFailed', undefined, 'Correction could not be applied'));
         return;
       }
       setCorrection(prev => updateCorrection(prev, { correctionId: result.correctionId, status: result.applied ? 'applied' : 'routed' }));
       setTask(prev => prev.trim() === message ? '' : prev);
     } catch (error) {
-      if (version === selectionVersion.current) { messageApi.error(`Failed to correct: ${error instanceof Error ? error.message : String(error)}`); }
+      if (version === selectionVersion.current) { messageApi.error(t('page.msg.failedCorrect', { message: error instanceof Error ? error.message : String(error) }, `Failed to correct: ${error instanceof Error ? error.message : String(error)}`)); }
     } finally { submittingControl.current = false; }
   };
 
   const handleQueue = async () => {
     if (submittingControl.current) { return; }
     if (parseSlashCommand(task)) { handleSend(); return; }
-    if (attachments.length) { messageApi.error('Remove attachments before queuing a message'); return; }
+    if (attachments.length) { messageApi.error(t('page.msg.removeAttachmentsQueue', undefined, 'Remove attachments before queuing a message')); return; }
     if (!currentSessionId || !task.trim()) { return; }
     const version = selectionVersion.current;
     const text = task.trim();
@@ -703,7 +712,7 @@ function AgentsPage() {
       applyQueueResult(currentSessionId, result);
       if (result.outcome === 'queued') { setTask(prev => prev.trim() === text ? '' : prev); }
     } catch (error) {
-      if (version === selectionVersion.current) { messageApi.error(`Failed to queue: ${error instanceof Error ? error.message : String(error)}`); }
+      if (version === selectionVersion.current) { messageApi.error(t('page.msg.failedQueue', { message: error instanceof Error ? error.message : String(error) }, `Failed to queue: ${error instanceof Error ? error.message : String(error)}`)); }
     } finally { submittingControl.current = false; }
   };
 
@@ -717,7 +726,7 @@ function AgentsPage() {
       applyQueueResult(currentSessionId, result);
       setEditingId(null);
     } catch (error) {
-      if (version === selectionVersion.current) { messageApi.error(`Failed to change pending message: ${error instanceof Error ? error.message : String(error)}`); }
+      if (version === selectionVersion.current) { messageApi.error(t('page.msg.failedEditQueue', { message: error instanceof Error ? error.message : String(error) }, `Failed to change pending message: ${error instanceof Error ? error.message : String(error)}`)); }
     }
   };
 
@@ -738,7 +747,7 @@ function AgentsPage() {
         const resolved = resolveSlashCommand(task, commands);
         if (resolved) {
           setTask(''); invokeCommand(resolved.name, resolved.args);
-        } else { messageApi.info('Unknown command. Type / to view available commands.'); }
+        } else { messageApi.info(t('page.msg.unknownCommand', undefined, 'Unknown command. Type / to view available commands.')); }
         return;
       }
       if (runStatus === 'running') { void handleQueue(); }
@@ -798,6 +807,16 @@ function AgentsPage() {
   const isLoading = isSwitchingSession || (turnsFetching && turns.length === 0 && !!currentSessionId);
   const canSend = (!!task.trim() || attachments.length > 0) && !startRunMutation.isLoading;
 
+  const slashDescription = (command: SlashCommandDescriptor) =>
+    t(`slash.${command.name}.description`, undefined, command.description);
+  const slashHint = (command: SlashCommandDescriptor) =>
+    command.argumentHint === '[focus]'
+      ? t('slash.compact.hint', undefined, '[focus]')
+      : command.argumentHint;
+  const commandsGroupLabel = t('page.groupCommands', undefined, 'Commands');
+  const skillsGroupLabel = t('page.groupSkills', undefined, 'Skills');
+  const jumpToLatestLabel = t('page.jumpToLatest', undefined, 'Jump to latest');
+
   return (
     <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--bg-primary)' }}>
       {contextHolder}
@@ -828,43 +847,43 @@ function AgentsPage() {
         </div>
         </div>
         {showJumpToLatest && <div style={{ position: 'absolute', bottom: 12, right: 20 }}>
-          <UITooltip title="Jump to latest">
-            <UIButton shape="circle" aria-label="Jump to latest" icon={<UIIcon name="ArrowDownOutlined" />} onClick={jumpToLatest} />
+          <UITooltip title={jumpToLatestLabel}>
+            <UIButton shape="circle" aria-label={jumpToLatestLabel} icon={<UIIcon name="ArrowDownOutlined" />} onClick={jumpToLatest} />
           </UITooltip>
         </div>}
-      </div> : <section aria-label="New conversation" style={{ width: '100%', maxWidth: 720,
+      </div> : <section aria-label={t('page.newConversationAria', undefined, 'New conversation')} style={{ width: '100%', maxWidth: 720,
         margin: '0 auto', padding: '24px 20px 16px', boxSizing: 'border-box', flexShrink: 0 }}>
         <div style={{ fontSize: 11, fontWeight: 600, lineHeight: '14px', letterSpacing: '0.06em',
           textTransform: 'uppercase', color: 'var(--text-tertiary)', marginBottom: 8 }}>
-          Agent workspace
+          {t('page.eyebrow', undefined, 'Agent workspace')}
         </div>
         <h1 style={{ margin: 0, color: 'var(--text-primary)', fontSize: 24, lineHeight: '30px', fontWeight: 600,
           letterSpacing: '-0.025em', fontFamily: 'var(--font-heading)' }}>
-          What are we working on?
+          {t('page.heroTitle', undefined, 'What are we working on?')}
         </h1>
         <p style={{ margin: '6px 0 0', fontSize: 13, lineHeight: '19px', color: 'var(--text-secondary)' }}>
-          Inspect code, plan changes, or run tasks in the selected project.
+          {t('page.heroSubtitle', undefined, 'Inspect code, plan changes, or run tasks in the selected project.')}
         </p>
       </section>}
 
       {queue.pendingMessages.length > 0 && (
-        <section aria-label="Pending messages" style={{ maxWidth: 860, margin: '0 auto', width: '100%', padding: '8px 20px' }}>
-          <UITypographyText type="secondary">Pending messages</UITypographyText>
+        <section aria-label={t('page.pendingMessages', undefined, 'Pending messages')} style={{ maxWidth: 860, margin: '0 auto', width: '100%', padding: '8px 20px' }}>
+          <UITypographyText type="secondary">{t('page.pendingMessages', undefined, 'Pending messages')}</UITypographyText>
           {queue.pendingMessages.map(item => (
             <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0' }}>
               {editingId === item.id ? (
                 <>
-                  <UIInput aria-label="Edit pending message" value={editingText} onChange={setEditingText} />
-                  <UIButton size="small" aria-label="Save pending message" disabled={!editingText.trim() || editQueueMutation.isLoading}
-                    onClick={() => void handleEditQueue(item.id, false)}>Save</UIButton>
-                  <UIButton size="small" onClick={() => setEditingId(null)}>Cancel</UIButton>
+                  <UIInput aria-label={t('page.editPendingAria', undefined, 'Edit pending message')} value={editingText} onChange={setEditingText} />
+                  <UIButton size="small" aria-label={t('page.savePendingAria', undefined, 'Save pending message')} disabled={!editingText.trim() || editQueueMutation.isLoading}
+                    onClick={() => void handleEditQueue(item.id, false)}>{t('common.save', undefined, 'Save')}</UIButton>
+                  <UIButton size="small" onClick={() => setEditingId(null)}>{t('common.cancel', undefined, 'Cancel')}</UIButton>
                 </>
               ) : (
                 <>
                   <UITypographyText style={{ flex: 1 }}>{item.text}</UITypographyText>
-                  <UIButton size="small" aria-label="Edit pending message" onClick={() => { setEditingId(item.id); setEditingText(item.text); }}>Edit</UIButton>
-                  <UIButton size="small" aria-label="Delete pending message" disabled={deleteQueueMutation.isLoading}
-                    onClick={() => void handleEditQueue(item.id, true)}>Delete</UIButton>
+                  <UIButton size="small" aria-label={t('page.editPendingAria', undefined, 'Edit pending message')} onClick={() => { setEditingId(item.id); setEditingText(item.text); }}>{t('common.edit', undefined, 'Edit')}</UIButton>
+                  <UIButton size="small" aria-label={t('page.deletePendingAria', undefined, 'Delete pending message')} disabled={deleteQueueMutation.isLoading}
+                    onClick={() => void handleEditQueue(item.id, true)}>{t('common.delete', undefined, 'Delete')}</UIButton>
                 </>
               )}
             </div>
@@ -872,18 +891,18 @@ function AgentsPage() {
         </section>
       )}
       <div role="status" style={{ maxWidth: 860, margin: '0 auto', width: '100%', padding: '0 20px' }}>
-        {runStatus === 'interrupted' && <UITypographyText type="secondary">Run interrupted</UITypographyText>}
-        {runStatus === 'stopping' && <UITypographyText type="secondary">Stopping after current work settles</UITypographyText>}
-        {runStatus === 'stopped' && <UITypographyText type="secondary">Run stopped</UITypographyText>}
+        {runStatus === 'interrupted' && <UITypographyText type="secondary">{t('page.runInterrupted', undefined, 'Run interrupted')}</UITypographyText>}
+        {runStatus === 'stopping' && <UITypographyText type="secondary">{t('page.runStopping', undefined, 'Stopping after current work settles')}</UITypographyText>}
+        {runStatus === 'stopped' && <UITypographyText type="secondary">{t('page.runStopped', undefined, 'Run stopped')}</UITypographyText>}
         {correction && <UITypographyText type="secondary">
-          {correction.status === 'applied' ? 'Correction applied' : correction.status === 'routed' ? 'Correction routed' : 'Correction was not applied'}
+          {correction.status === 'applied' ? t('page.correctionApplied', undefined, 'Correction applied') : correction.status === 'routed' ? t('page.correctionRouted', undefined, 'Correction routed') : t('page.correctionRejected', undefined, 'Correction was not applied')}
         </UITypographyText>}
       </div>
       <McpProposals sessionId={currentSessionId} />
-      <UIModal open={helpOpen} title="Composer commands" footer={null} onCancel={() => setHelpOpen(false)}>
+      <UIModal open={helpOpen} title={t('page.composerCommandsTitle', undefined, 'Composer commands')} footer={null} onCancel={() => setHelpOpen(false)}>
         <div style={{ display: 'grid', gap: 8 }}>
           {commands.filter(command => (command.target ?? command.name) !== 'worktree' || !currentSessionId).map(command =>
-            <div key={command.name}><strong>/{command.name}</strong> {command.argumentHint} · {command.description}</div>)}
+            <div key={command.name}><strong>/{command.name}</strong> {slashHint(command)} · {slashDescription(command)}</div>)}
         </div>
       </UIModal>
       {currentSessionId && branchOpen && <BranchPicker sessionId={currentSessionId} turns={turns}
@@ -892,7 +911,7 @@ function AgentsPage() {
       <div ref={composerRef} style={{ flexShrink: 0,
         padding: currentSessionId ? `0 clamp(12px, 2vw, 20px) ${compactViewport ? 52 : 18}px` : '0 clamp(12px, 2vw, 20px)' }}>
         <div style={{ maxWidth: currentSessionId ? 840 : 720, margin: '0 auto', width: '100%' }}>
-          <UIDropzone label="Drop files to attach" disabled={runStatus === 'stopping'}
+          <UIDropzone label={t('page.dropzoneLabel', undefined, 'Drop files to attach')} disabled={runStatus === 'stopping'}
             accept="text/plain,text/markdown,image/png,image/jpeg,image/webp" multiple
             onFiles={files => void addFiles(files)}>
           {({ openFilePicker }) => <div
@@ -912,17 +931,17 @@ function AgentsPage() {
                 turn.status === 'streaming' && turn.metadata.runId === currentRunId ? turn.metadata.toolConfirmations ?? [] : [])} />
             )}
             {attachments.length > 0 && (
-              <div aria-label="Draft attachments" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: 10 }}>
+              <div aria-label={t('page.draftAttachmentsAria', undefined, 'Draft attachments')} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: 10 }}>
                 {attachments.map(file => (
                   <div key={file.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     {attachmentKind(file.mimeType) === 'image' && <img src={file.dataUrl} alt="" style={{ width: 40, height: 32, objectFit: 'cover' }} />}
                     <UITypographyText>{file.name}</UITypographyText>
-                    <UIButton size="small" variant="text" aria-label={`Remove ${file.name}`}
-                      onClick={() => setAttachments(prev => prev.filter(item => item.id !== file.id))}>Remove</UIButton>
+                    <UIButton size="small" variant="text" aria-label={t('page.removeFileAria', { name: file.name }, `Remove ${file.name}`)}
+                      onClick={() => setAttachments(prev => prev.filter(item => item.id !== file.id))}>{t('page.remove', undefined, 'Remove')}</UIButton>
                   </div>
                 ))}
                 {attachments.some(file => attachmentKind(file.mimeType) === 'image') &&
-                  <UITypographyText type="secondary">Image input is unavailable for this model. Remove images before sending.</UITypographyText>}
+                  <UITypographyText type="secondary">{t('page.imageUnavailable', undefined, 'Image input is unavailable for this model. Remove images before sending.')}</UITypographyText>}
               </div>
             )}
             <UIInputTextArea
@@ -938,22 +957,22 @@ function AgentsPage() {
               aria-controls={suggestionsOpen ? 'agent-composer-options' : undefined}
               aria-activedescendant={suggestionsOpen ? 'agent-suggestion-' + (suggestionIndex % suggestionCount) : undefined}
               onKeyDown={handleKeyDown}
-              placeholder={runStatus === 'running' ? 'Message the agent... Enter to queue' : 'Message the agent...'}
+              placeholder={runStatus === 'running' ? t('page.placeholderRunning', undefined, 'Message the agent... Enter to queue') : t('page.placeholderIdle', undefined, 'Message the agent...')}
               autoSize={{ minRows: 1, maxRows: 8 }}
               disabled={runStatus === 'stopping'}
               variant="borderless"
               style={{ resize: 'none', padding: '14px 16px 6px', border: 'none', boxShadow: 'none', outline: 'none', fontSize: 14 }}
             />
-            {suggestionsOpen && <div role="listbox" id="agent-composer-options" aria-label="Composer suggestions"
+            {suggestionsOpen && <div role="listbox" id="agent-composer-options" aria-label={t('page.suggestionsAria', undefined, 'Composer suggestions')}
               style={{ margin: '0 10px 8px', maxHeight: 'min(240px, 35dvh)', overflowY: 'auto',
                 border: `1px solid ${token.colorBorderSecondary}`, borderRadius: 8, padding: 4 }}>
               {([
-                { label: 'Commands', items: commandChoices.map(item => ({ name: '/' + item.name, description: item.description })) },
-                { label: 'Skills', items: skillChoices.map(item => ({ name: '$' + item.name, description: item.description })) },
-              ]).map(group => group.items.length > 0 && <div key={group.label} role="group" aria-label={group.label}>
+                { key: 'commands', label: commandsGroupLabel, items: commandChoices.map(item => ({ name: '/' + item.name, description: slashDescription(item) })) },
+                { key: 'skills', label: skillsGroupLabel, items: skillChoices.map(item => ({ name: '$' + item.name, description: item.description })) },
+              ]).map(group => group.items.length > 0 && <div key={group.key} role="group" aria-label={group.label}>
                 <div style={{ padding: '5px 8px', fontSize: 11, fontWeight: 600, color: token.colorTextSecondary }}>{group.label}</div>
                 {group.items.map(item => {
-                  const index = group.label === 'Commands'
+                  const index = group.key === 'commands'
                     ? commandChoices.findIndex(command => '/' + command.name === item.name)
                     : commandChoices.length + skillChoices.findIndex(skill => '$' + skill.name === item.name);
                   return <div key={item.name} id={'agent-suggestion-' + index} role="option"
@@ -972,7 +991,7 @@ function AgentsPage() {
               <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4,
                 flex: '1 1 140px', minWidth: 0, maxWidth: '100%' }}>
                 <UIDropdown trigger={['click']} placement="topLeft" menu={{
-                  items: [{ key: 'attach', label: 'Attach files' }, { key: 'commands', label: 'Commands' }],
+                  items: [{ key: 'attach', label: t('page.attachFiles', undefined, 'Attach files') }, { key: 'commands', label: commandsGroupLabel }],
                   onClick: ({ key }) => {
                     if (key === 'attach') { openFilePicker(); }
                     else {
@@ -981,12 +1000,12 @@ function AgentsPage() {
                     }
                   },
                 }}>
-                  <UIButton size="small" shape="circle" variant="text" aria-label="Add to conversation"
+                  <UIButton size="small" shape="circle" variant="text" aria-label={t('page.addToConversationAria', undefined, 'Add to conversation')}
                     disabled={runStatus === 'stopping'} icon={<UIIcon name="PlusOutlined" size="sm" />} />
                 </UIDropdown>
-                {agentMode === 'plan' && <UIButton size="small" variant="text" aria-label="Remove plan mode"
+                {agentMode === 'plan' && <UIButton size="small" variant="text" aria-label={t('page.removePlanModeAria', undefined, 'Remove plan mode')}
                   onClick={() => setAgentMode('execute')} disabled={isRunning}
-                  icon={<UIIcon name="CloseOutlined" size="xs" />}>Plan</UIButton>}
+                  icon={<UIIcon name="CloseOutlined" size="xs" />}>{t('page.planBadge', undefined, 'Plan')}</UIButton>}
                 <WorkspaceControls access={toolAccess} onAccess={setToolAccess} disabled={isRunning}
                   accessOpen={accessOpen} onAccessOpenChange={setAccessOpen}
                   onPermissions={() => openSettings('commands')} />
@@ -1006,13 +1025,13 @@ function AgentsPage() {
                 justifyContent: 'flex-end', flex: '0 0 auto', maxWidth: '100%' }}>
                 {runStatus === 'running' && currentRunId && !!task.trim() && !attachments.length && (
                   <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
-                    <UIButton size="small" variant="primary" aria-label="Send correction" disabled={correctMutation.isLoading || enqueueMutation.isLoading}
-                      onClick={() => void handleCorrection()}>Correct</UIButton>
+                    <UIButton size="small" variant="primary" aria-label={t('page.sendCorrectionAria', undefined, 'Send correction')} disabled={correctMutation.isLoading || enqueueMutation.isLoading}
+                      onClick={() => void handleCorrection()}>{t('page.correct', undefined, 'Correct')}</UIButton>
                     <UIDropdown trigger={['click']} placement="topRight" menu={{
-                      items: [{ key: 'queue', label: <span>Queue message <span aria-hidden="true" style={{ opacity: 0.65 }}>· Enter</span></span> }],
+                      items: [{ key: 'queue', label: <span>{t('page.queueMessage', undefined, 'Queue message')} <span aria-hidden="true" style={{ opacity: 0.65 }}>· Enter</span></span> }],
                       onClick: () => void handleQueue(),
                     }}>
-                      <UIButton size="small" variant="text" aria-label="More message actions"
+                      <UIButton size="small" variant="text" aria-label={t('page.moreMessageActionsAria', undefined, 'More message actions')}
                         disabled={correctMutation.isLoading || enqueueMutation.isLoading}
                         icon={<UIIcon name="DownOutlined" size="sm" />} />
                     </UIDropdown>
@@ -1022,20 +1041,20 @@ function AgentsPage() {
                 {currentSessionId && <ContextInspector key={currentSessionId} sessionId={currentSessionId}
                   onBranch={handleSessionChange} refreshKey={runStatus} request={contextRequest} compactionDisabled={isRunning} />}
                 {isRunning ? (
-                  <UITooltip title="Stop">
+                  <UITooltip title={t('page.stop', undefined, 'Stop')}>
                     <span>
                       <UIButton size="small" shape="circle" variant="primary" danger
                         onClick={handleStop} loading={stopMutation.isLoading}
-                        disabled={runStatus === 'stopping' || !currentRunId} aria-label="Stop"
+                        disabled={runStatus === 'stopping' || !currentRunId} aria-label={t('page.stop', undefined, 'Stop')}
                         icon={<UIIcon name="StopOutlined" size="sm" />} />
                     </span>
                   </UITooltip>
                 ) : (
-                  <UITooltip title="Send · Enter">
+                  <UITooltip title={t('page.sendEnter', undefined, 'Send · Enter')}>
                     <span>
                       <UIButton size="small" shape="circle" variant="primary"
                         onClick={handleSend} disabled={!canSend} loading={startRunMutation.isLoading}
-                        aria-label="Send" icon={<UIIcon name="ArrowUpOutlined" size="sm" />}
+                        aria-label={t('page.send', undefined, 'Send')} icon={<UIIcon name="ArrowUpOutlined" size="sm" />}
                         style={canSend ? { background: token.colorText, color: token.colorBgContainer, borderColor: token.colorText } : undefined} />
                     </span>
                   </UITooltip>
@@ -1048,18 +1067,33 @@ function AgentsPage() {
           {!currentSessionId && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingTop: 12 }}>
             <WorkspaceChoice workspace={workspace} onWorkspace={setWorkspace} disabled={isRunning}
               open={workspaceOpen} onOpenChange={setWorkspaceOpen} />
-            <span style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>Enter to send · / commands · $ skills</span>
+            <span style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{t('page.composerHint', undefined, 'Enter to send · / commands · $ skills')}</span>
           </div>}
         </div>
       </div>
-      {!currentSessionId && turnsWithThinkingLoader.length === 0 && <section aria-label="Suggested starting prompts"
+      {!currentSessionId && turnsWithThinkingLoader.length === 0 && <section aria-label={t('page.starterPromptsAria', undefined, 'Suggested starting prompts')}
         style={{ width: '100%', maxWidth: 720, margin: '0 auto', padding: '14px 20px 24px', boxSizing: 'border-box' }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {([
-            { label: 'Review recent changes', icon: 'search', prompt: 'Review the recent changes in this project and identify any risks.' },
-            { label: 'Explain the codebase', icon: 'code', prompt: 'Explain the structure of this codebase and its main components.' },
-            { label: 'Investigate a failing test', icon: 'flask', prompt: 'Investigate a failing test in this project and suggest a fix.' },
-          ] as const).map(item => <UIButton key={item.label} variant="default" size="small"
+            {
+              key: 'review',
+              label: t('page.starter.review.label', undefined, 'Review recent changes'),
+              icon: 'search',
+              prompt: t('page.starter.review.prompt', undefined, 'Review the recent changes in this project and identify any risks.'),
+            },
+            {
+              key: 'explain',
+              label: t('page.starter.explain.label', undefined, 'Explain the codebase'),
+              icon: 'code',
+              prompt: t('page.starter.explain.prompt', undefined, 'Explain the structure of this codebase and its main components.'),
+            },
+            {
+              key: 'test',
+              label: t('page.starter.test.label', undefined, 'Investigate a failing test'),
+              icon: 'flask',
+              prompt: t('page.starter.test.prompt', undefined, 'Investigate a failing test in this project and suggest a fix.'),
+            },
+          ] as const).map(item => <UIButton key={item.key} variant="default" size="small"
             style={{
               height: 30,
               padding: '0 10px',

@@ -13,7 +13,7 @@ import { usePipelineModel } from '../../hooks/use-pipeline-graph'
 import type { PipelineStep, PipelinePhase } from '../../hooks/use-pipeline-graph'
 import { StepDetailDrawer } from './StepDetailDrawer'
 import { UIButton } from '@kb-labs/studio-ui-kit';
-import { useElapsedTimer } from '@kb-labs/studio-hooks';
+import { useLocale, useElapsedTimer } from '@kb-labs/studio-hooks';
 import { JobSelector } from '../shared/JobSelector'
 import styles from './pipeline.module.css'
 // ─── CSS ──────────────────────────────────────────────────────────────────────
@@ -65,6 +65,16 @@ const S_COLOR: Record<string, string> = {
   waiting_approval: 'var(--info)',
 }
 
+const S_LABEL_KEY: Record<string, string> = {
+  queued:           'workflow.status.queued',
+  running:          'workflow.status.running',
+  success:          'workflow.status.done',
+  failed:           'workflow.status.failed',
+  cancelled:        'workflow.status.cancelled',
+  skipped:          'workflow.status.skipped',
+  waiting_approval: 'workflow.status.review',
+}
+
 const S_LABEL: Record<string, string> = {
   queued:           'Queued',
   running:          'Running',
@@ -111,6 +121,13 @@ const PHASE_COLOR: Record<string, string> = {
   Delivery:       'var(--link)',
 }
 
+const PHASE_LABEL_KEY: Record<string, string> = {
+  Planning:       'workflow.phases.planning',
+  Implementation: 'workflow.phases.implementation',
+  Quality:        'workflow.phases.quality',
+  Delivery:       'workflow.phases.delivery',
+}
+
 // ─── Gate decision banner ─────────────────────────────────────────────────────
 
 interface GateOutputs {
@@ -123,6 +140,7 @@ interface GateOutputs {
 }
 
 function GateDecisionBanner({ stepRun, targetStepName }: { stepRun: StepRun; targetStepName?: string }) {
+  const { t } = useLocale()
   const outputs = stepRun.outputs as GateOutputs | undefined
   const error   = stepRun.error as Record<string, unknown> | undefined | null
 
@@ -157,7 +175,9 @@ function GateDecisionBanner({ stepRun, targetStepName }: { stepRun: StepRun; tar
       {/* Header line */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
         <span style={{ color, fontWeight: 600 }}>
-          {isRestart ? '↩ Returned for rework' : '✗ Gate failed'}
+          {isRestart
+            ? t('workflow.pipeline.returnedForRework', undefined, '↩ Returned for rework')
+            : t('workflow.pipeline.gateFailed', undefined, '✗ Gate failed')}
         </span>
         {iteration !== undefined && (
           <span style={{
@@ -165,7 +185,7 @@ function GateDecisionBanner({ stepRun, targetStepName }: { stepRun: StepRun; tar
             background: 'var(--bg-tertiary)',
             padding: '0 5px', borderRadius: 4, fontSize: 11,
           }}>
-            iteration {iteration + 1}
+            {t('workflow.pipeline.iteration', { number: iteration + 1 }, `iteration ${iteration + 1}`)}
           </span>
         )}
       </div>
@@ -173,7 +193,7 @@ function GateDecisionBanner({ stepRun, targetStepName }: { stepRun: StepRun; tar
       {/* Decision value */}
       {decision !== undefined && decision !== null && (
         <div style={{ color: 'var(--text-secondary)' }}>
-          <span style={{ color: 'var(--text-tertiary)' }}>Decision: </span>
+          <span style={{ color: 'var(--text-tertiary)' }}>{t('workflow.pipeline.decisionLabel', undefined, 'Decision: ')}</span>
           <code style={{
             fontSize: 11,
             background: 'var(--bg-tertiary)',
@@ -189,7 +209,7 @@ function GateDecisionBanner({ stepRun, targetStepName }: { stepRun: StepRun; tar
       {/* Restart target */}
       {isRestart && targetStepName && (
         <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>
-          <span style={{ color: 'var(--text-tertiary)' }}>Restarting from: </span>
+          <span style={{ color: 'var(--text-tertiary)' }}>{t('workflow.pipeline.restartingFromLabel', undefined, 'Restarting from: ')}</span>
           <span style={{ fontWeight: 500 }}>{targetStepName}</span>
         </div>
       )}
@@ -197,7 +217,7 @@ function GateDecisionBanner({ stepRun, targetStepName }: { stepRun: StepRun; tar
       {/* Max iterations reached */}
       {maxIterReached && (
         <div style={{ color: 'var(--error)', marginTop: 2 }}>
-          Max iterations reached — pipeline stopped
+          {t('workflow.pipeline.maxIterationsReached', undefined, 'Max iterations reached — pipeline stopped')}
         </div>
       )}
 
@@ -228,8 +248,11 @@ interface StepRowProps {
 }
 
 function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepName, onClick, rowRef, reducedMotion, selected, onDetails, events = [] }: StepRowProps) {
+  const { locale, t } = useLocale()
   const { stepRun, stepType, iteration } = step
   const status    = stepRun.status
+  const statusLabel = S_LABEL_KEY[status] ? t(S_LABEL_KEY[status], undefined, S_LABEL[status] ?? status) : status
+  const formattedDuration = formatDuration(stepRun.durationMs)
   const isWaiting = status === 'waiting_approval'
   const isFailed  = status === 'failed'
   const isRunning = status === 'running'
@@ -260,7 +283,11 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
         className={styles.stepRow}
         role="button"
         tabIndex={0}
-        aria-label={`${stepRun.name}, ${S_LABEL[status] ?? status}${formatDuration(stepRun.durationMs) ? `, ${formatDuration(stepRun.durationMs)}` : ''}`}
+        aria-label={t(
+          'workflow.pipeline.stepRowAria',
+          { name: stepRun.name, status: statusLabel, duration: formattedDuration ? `, ${formattedDuration}` : '' },
+          `${stepRun.name}, ${S_LABEL[status] ?? status}${formattedDuration ? `, ${formattedDuration}` : ''}`,
+        )}
         aria-pressed={selected}
         onKeyDown={event => {
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick() }
@@ -365,7 +392,7 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
               background: 'color-mix(in srgb, var(--info) 12%, transparent)',
               padding: '2px 9px', borderRadius: 8,
             }}>
-              Review
+              {t('workflow.status.review', undefined, 'Review')}
             </span>
           ) : (
             <span style={{
@@ -373,19 +400,19 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
               color: S_COLOR[status] ?? 'var(--text-tertiary)',
               minWidth: 44, textAlign: 'right',
             }}>
-              {S_LABEL[status] ?? status}
+              {statusLabel}
             </span>
           )}
         </div>
       </div>
 
       {selected && (
-        <div className={styles.inlineDetail} aria-label={`${stepRun.name} execution details`}>
+        <div className={styles.inlineDetail} aria-label={t('workflow.pipeline.inlineDetailAria', { name: stepRun.name }, `${stepRun.name} execution details`)}>
           <div className={styles.inlineMeta}>
-            <span>{S_LABEL[status] ?? status}</span>
-            {stepRun.startedAt && <span>Started {new Date(stepRun.startedAt).toLocaleString()}</span>}
-            {stepRun.finishedAt && <span>Finished {new Date(stepRun.finishedAt).toLocaleString()}</span>}
-            {formatDuration(stepRun.durationMs) && <span>{formatDuration(stepRun.durationMs)}</span>}
+            <span>{statusLabel}</span>
+            {stepRun.startedAt && <span>{t('workflow.runDetail.stepPanel.startedWithDate', { date: new Date(stepRun.startedAt).toLocaleString(locale) }, `Started ${new Date(stepRun.startedAt).toLocaleString()}`)}</span>}
+            {stepRun.finishedAt && <span>{t('workflow.runDetail.stepPanel.finishedWithDate', { date: new Date(stepRun.finishedAt).toLocaleString(locale) }, `Finished ${new Date(stepRun.finishedAt).toLocaleString()}`)}</span>}
+            {formattedDuration && <span>{formattedDuration}</span>}
           </div>
           {stepRun.error?.message && <div className={styles.inlineError}>{stepRun.error.message}</div>}
           {(() => {
@@ -401,9 +428,9 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
             const structured = Object.fromEntries(Object.entries(outputs).filter(([key]) => key !== 'stdout' && key !== 'stderr'))
             if (log) return <pre className={styles.inlineLog}>{log}</pre>
             if (Object.keys(structured).length) return <pre className={styles.inlineLog}>{JSON.stringify(outputs, null, 2)}</pre>
-            return <span className={styles.noOutput}>{status === 'queued' ? 'Not started yet' : 'No output captured'}</span>
+            return <span className={styles.noOutput}>{status === 'queued' ? t('workflow.runDetail.stepPanel.notStartedYet', undefined, 'Not started yet') : t('workflow.runDetail.stepPanel.noOutputCaptured', undefined, 'No output captured')}</span>
           })()}
-          {onDetails && <UIButton size="small" variant="link" onClick={onDetails}>Open step details</UIButton>}
+          {onDetails && <UIButton size="small" variant="link" onClick={onDetails}>{t('workflow.actions.openStepDetails', undefined, 'Open step details')}</UIButton>}
         </div>
       )}
 
@@ -487,7 +514,9 @@ function PhaseSection({
   onDetails,
   events,
 }: PhaseSectionProps) {
+  const { t } = useLocale()
   const color = PHASE_COLOR[phase.label] ?? 'var(--text-tertiary)'
+  const phaseLabel = PHASE_LABEL_KEY[phase.label] ? t(PHASE_LABEL_KEY[phase.label]!, undefined, phase.label) : phase.label
 
   const isAllDone = phase.steps.every(s => TERMINAL_STATUSES.has(s.stepRun.status))
   const isActive  = phase.steps.some(s => s.stepRun.status === 'running' || s.stepRun.status === 'waiting_approval')
@@ -545,7 +574,11 @@ function PhaseSection({
         role="button"
         tabIndex={0}
         aria-expanded={open}
-        aria-label={`${phase.label} phase, ${doneCount} of ${phase.steps.length} complete`}
+        aria-label={t(
+          'workflow.pipeline.phaseAria',
+          { label: phaseLabel, done: doneCount, total: phase.steps.length },
+          `${phase.label} phase, ${doneCount} of ${phase.steps.length} complete`,
+        )}
         onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle() } }}
         onClick={toggle}
         style={{
@@ -571,7 +604,7 @@ function PhaseSection({
           textTransform: 'uppercase', letterSpacing: '0.09em',
           color,
         }}>
-          {phase.label}
+          {phaseLabel}
         </span>
 
         {/* Step progress */}
@@ -656,6 +689,7 @@ interface PipelineViewProps {
 }
 
 export function PipelineView({ run, events, onApprove }: PipelineViewProps) {
+  const { t } = useLocale()
   const [searchParams] = useSearchParams()
   const requestedStep = searchParams.get('stepId')
   const [selectedJobId, setSelectedJobId] = useState(() =>
@@ -688,7 +722,7 @@ export function PipelineView({ run, events, onApprove }: PipelineViewProps) {
   const reducedMotion = useReducedMotion()
 
   if (!model.steps.length) {
-    return <div style={{ padding: '24px 0', color: 'var(--text-tertiary)', fontSize: 14 }}>No execution data yet.</div>
+    return <div style={{ padding: '24px 0', color: 'var(--text-tertiary)', fontSize: 14 }}>{t('workflow.runDetail.noExecutionData', undefined, 'No execution data yet.')}</div>
   }
 
   const { reworkLoop } = model

@@ -6,6 +6,7 @@
 
 import * as React from 'react';
 import { UIBadge, type UIBadgeProps, type UIBadgeVariant } from '../core/UIBadge';
+import { useUIKitLocale } from '../i18n/locale-context';
 
 export interface StatusPresentation {
   variant: UIBadgeVariant;
@@ -98,10 +99,14 @@ export function UIStatusBadge({
   className,
   ...rest
 }: UIStatusBadgeProps) {
+  const { messages } = useUIKitLocale();
   const resolved = resolveStatusPresentation(status, labels);
+  const key = status?.trim().toLowerCase() ?? 'unknown';
+  const hasCustom = Boolean(labels && status && (labels[status] || labels[key]));
+  const localizedLabel = label ?? (hasCustom ? resolved.label : (messages.status[key] ?? resolved.label));
   return (
     <UIBadge variant={variant ?? resolved.variant} className={className} {...rest}>
-      {label ?? resolved.label}
+      {localizedLabel}
     </UIBadge>
   );
 }

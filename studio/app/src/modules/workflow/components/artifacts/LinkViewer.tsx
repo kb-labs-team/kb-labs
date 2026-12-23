@@ -1,3 +1,5 @@
+import { useLocale } from '@kb-labs/studio-hooks';
+
 const UNSAFE_URL_CHARS = /[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069\\]/;
 const MAX_ARTIFACT_URL_LENGTH = 4096;
 
@@ -21,6 +23,7 @@ export function toSafeArtifactHref(raw: string): string | null {
 }
 
 export function LinkViewer({ data, label }: { data: unknown; label?: string }) {
+  const { t } = useLocale()
   const url = typeof data === 'string' ? data : null
 
   if (!url) {
@@ -48,7 +51,7 @@ export function LinkViewer({ data, label }: { data: unknown; label?: string }) {
         }}
       >
         {label ?? url}
-        <span style={{ fontSize: 11, opacity: 0.75 }}>(blocked unsafe URL scheme)</span>
+        <span style={{ fontSize: 11, opacity: 0.75 }}>{t('workflow.artifacts.blockedUnsafeUrl', undefined, '(blocked unsafe URL scheme)')}</span>
       </span>
     )
   }

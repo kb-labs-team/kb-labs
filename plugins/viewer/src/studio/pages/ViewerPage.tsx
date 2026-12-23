@@ -15,6 +15,7 @@ import {
   UISkeleton,
   UITag,
   useNotification,
+  usePluginI18n,
   useProjectScope,
   useTheme,
 } from '@kb-labs/sdk/studio';
@@ -37,6 +38,7 @@ import { sanitizeDiagramSvg, sanitizeDownloadFilename } from '../sanitize-svg.js
 import './ViewerPage.css';
 
 export default function ViewerPage() {
+  const { t } = usePluginI18n('@kb-labs/viewer');
   const projectId = useProjectScope();
   const { mode } = useTheme();
   const notify = useNotification();
@@ -137,7 +139,7 @@ export default function ViewerPage() {
         if (active) { setDiagramHtml(sanitizeDiagramSvg(svg)); }
       })
       .catch((reason: unknown) => {
-        if (active) { setError(reason instanceof Error ? reason.message : 'Unable to render diagram.'); }
+        if (active) { setError(reason instanceof Error ? reason.message : t('diagram.renderError', undefined, 'Unable to render diagram.')); }
       });
     return () => { active = false; };
   }, [file, selectedFile, mode]);
@@ -171,23 +173,34 @@ export default function ViewerPage() {
       URL.revokeObjectURL(url);
       if (result.excludedFiles > 0) {
         notify.info(
-          `Exported ${result.fileName}`,
-          `Included ${result.fileCount} files; excluded ${result.excludedFiles} hidden or sensitive files.`,
+          t('export.successTitle', { fileName: result.fileName }, 'Exported {fileName}'),
+          t(
+            'export.successExcluded',
+            { count: result.fileCount, excluded: result.excludedFiles },
+            '{count, plural, one {Included # file; } other {Included # files; }}{excluded, plural, one {excluded # hidden or sensitive file.} other {excluded # hidden or sensitive files.}}',
+          ),
         );
       } else {
-        notify.success(`Exported ${result.fileName}`, `Included ${result.fileCount} files.`);
+        notify.success(
+          t('export.successTitle', { fileName: result.fileName }, 'Exported {fileName}'),
+          t(
+            'export.successIncluded',
+            { count: result.fileCount },
+            '{count, plural, one {Included # file.} other {Included # files.}}',
+          ),
+        );
       }
     } catch (reason) {
-      notify.error('Failed to export package', errorText(reason));
+      notify.error(t('export.errorTitle', undefined, 'Failed to export package'), errorText(reason));
     }
   }
 
   async function importPackage(archive: File) {
     try {
       if (archive.size > 24 * 1024 * 1024) {
-        throw new Error('ZIP archive exceeds the 24 MB limit.');
+        throw new Error(t('import.sizeLimitError', undefined, 'ZIP archive exceeds the 24 MB limit.'));
       }
-      const encoded = await readAsBase64(archive);
+      const encoded = await readAsBase64(archive, t('import.readError', undefined, 'Failed to read ZIP archive.'));
       const imported = await postJson<{ id: string; title: string; fileCount: number; rejectedFiles: number }>(
         `${API}/import`,
         projectId,
@@ -195,15 +208,22 @@ export default function ViewerPage() {
       );
       updateParams({ source: imported.id });
       await refetchSources();
-      notify.success(`Imported "${imported.title}"`, `${imported.fileCount} files added.`);
+      notify.success(
+        t('import.successTitle', { title: imported.title }, 'Imported "{title}"'),
+        t('import.successDescription', { count: imported.fileCount }, '{count, plural, one {# file added.} other {# files added.}}'),
+      );
       if (imported.rejectedFiles > 0) {
         notify.info(
-          'Some files were skipped',
-          `Excluded ${imported.rejectedFiles} hidden or sensitive files.`,
+          t('import.skippedTitle', undefined, 'Some files were skipped'),
+          t(
+            'import.skippedDescription',
+            { count: imported.rejectedFiles },
+            '{count, plural, one {Excluded # hidden or sensitive file.} other {Excluded # hidden or sensitive files.}}',
+          ),
         );
       }
     } catch (reason) {
-      notify.error('Failed to import package', errorText(reason));
+      notify.error(t('import.errorTitle', undefined, 'Failed to import package'), errorText(reason));
     } finally {
       if (importInput.current) { importInput.current.value = ''; }
     }
@@ -239,12 +259,12 @@ export default function ViewerPage() {
   return (
     <UIPage>
       <UIPageHeader
-        title="Docs & architecture"
-        description="Architecture map and project documents"
+        title={t('page.title', undefined, 'Docs & architecture')}
+        description={t('page.description', undefined, 'Architecture map and project documents')}
         actions={(
           <div className="kb-viewer-toolbar-actions">
             <UISelect
-              aria-label="Document source"
+              aria-label={t('page.sourceAriaLabel', undefined, 'Document source')}
               className="kb-viewer-source-select"
               value={source}
               onChange={(value) => {
@@ -258,7 +278,7 @@ export default function ViewerPage() {
               icon={<UIIcon name="UploadOutlined" />}
               onClick={() => importInput.current?.click()}
             >
-              Import ZIP
+              {t('common.importZip', undefined, 'Import ZIP')}
             </UIButton>
             <input
               ref={importInput}
@@ -274,7 +294,7 @@ export default function ViewerPage() {
               icon={<UIIcon name="DownloadOutlined" />}
               onClick={() => void exportPackage()}
             >
-              Export folder
+              {t('common.exportFolder', undefined, 'Export folder')}
             </UIButton>
           </div>
         )}
@@ -287,26 +307,26 @@ export default function ViewerPage() {
           <UIErrorState
             layout="panel"
             icon={<UIIcon name="WarningOutlined" />}
-            title="Unable to load architecture package"
+            title={t('page.loadErrorTitle', undefined, 'Unable to load architecture package')}
             description={dataError.message}
             hint={dataError.hint}
             code={dataError.code}
             correlationId={dataError.correlationId}
             showRetry
-            retryText="Retry"
+            retryText={t('common.retry', undefined, 'Retry')}
             onRetry={() => void refetch()}
             secondaryAction={(
               <UIButton onClick={() => importInput.current?.click()}>
-                Import ZIP
+                {t('common.importZip', undefined, 'Import ZIP')}
               </UIButton>
             )}
           />
         </div>
       ) : data ? (
-        <section className="kb-viewer-main" aria-label="Document content">
+        <section className="kb-viewer-main" aria-label={t('page.contentAriaLabel', undefined, 'Document content')}>
           <div className="kb-viewer-node-header">
             <div className="kb-viewer-meta-row">
-              <nav className="kb-viewer-breadcrumbs" aria-label="Architecture breadcrumbs">
+              <nav className="kb-viewer-breadcrumbs" aria-label={t('page.breadcrumbsAriaLabel', undefined, 'Architecture breadcrumbs')}>
                 {breadcrumbs.map((item, index) => {
                   const isLast = index === breadcrumbs.length - 1;
                   return (
@@ -342,7 +362,7 @@ export default function ViewerPage() {
                 })}
               >
                 <UIIcon name="FolderOutlined" />
-                <span>{`Folder: ${folder || 'docs/architecture'}`}</span>
+                <span>{t('page.folderLabel', { folder: folder || 'docs/architecture' }, 'Folder: {folder}')}</span>
               </button>
             </div>
 
@@ -350,7 +370,7 @@ export default function ViewerPage() {
 
             {node?.caseRefs.length ? (
               <div className="kb-viewer-case-refs">
-                <span className="kb-viewer-case-refs-label">Related cases:</span>
+                <span className="kb-viewer-case-refs-label">{t('page.relatedCases', undefined, 'Related cases:')}</span>
                 {node.caseRefs.map((ref) => (
                   <UITag key={ref}>{ref}</UITag>
                 ))}
@@ -386,7 +406,7 @@ export default function ViewerPage() {
           <div className="kb-viewer-reading-surface">
             <div className="kb-viewer-reading-header">
               <h2 className={['kb-viewer-reading-title', selectedFile && 'kb-viewer-reading-path'].filter(Boolean).join(' ')}>
-                {selectedFile ?? node?.title ?? 'Document'}
+                {selectedFile ?? node?.title ?? t('page.defaultDocTitle', undefined, 'Document')}
               </h2>
             </div>
 
@@ -399,7 +419,9 @@ export default function ViewerPage() {
                   <>
                     <div>{fileError.hint}</div>
                     {fileError.correlationId && (
-                      <div className="kb-viewer-error-meta">{`Correlation ID: ${fileError.correlationId}`}</div>
+                      <div className="kb-viewer-error-meta">
+                        {t('page.correlationId', { id: fileError.correlationId }, 'Correlation ID: {id}')}
+                      </div>
                     )}
                   </>
                 )}
@@ -412,13 +434,13 @@ export default function ViewerPage() {
               {fileLoading ? (
                 <UISkeleton active lines={8} />
               ) : selectedFile ? (
-                renderSelected(selectedFile, file, converted, diagramHtml, convertOffice, selectDiagramNode)
+                renderSelected(selectedFile, file, converted, diagramHtml, convertOffice, selectDiagramNode, t)
               ) : (
                 <div className="kb-viewer-empty-pane">
                   <UIEmptyState
                     icon={<UIIcon name="FileTextOutlined" />}
-                    title="No document selected"
-                    description="Select a diagram or document from the sidebar"
+                    title={t('page.noDocSelectedTitle', undefined, 'No document selected')}
+                    description={t('page.noDocSelectedDescription', undefined, 'Select a diagram or document from the sidebar')}
                   />
                 </div>
               )}
@@ -429,15 +451,17 @@ export default function ViewerPage() {
         <div className="kb-viewer-empty-pane">
           <UIEmptyState
             icon={<UIIcon name="FolderOpenOutlined" />}
-            title="Architecture package not found"
-            description="No architecture.yaml found in the selected package."
-            action={<UIButton variant="primary" onClick={() => importInput.current?.click()}>Import ZIP</UIButton>}
+            title={t('page.packageNotFoundTitle', undefined, 'Architecture package not found')}
+            description={t('page.packageNotFoundDescription', undefined, 'No architecture.yaml found in the selected package.')}
+            action={<UIButton variant="primary" onClick={() => importInput.current?.click()}>{t('common.importZip', undefined, 'Import ZIP')}</UIButton>}
           />
         </div>
       )}
     </UIPage>
   );
 }
+
+type ViewerTranslateFn = (key: string, params?: Record<string, string | number>, fallback?: string) => string;
 
 function renderSelected(
   path: string,
@@ -446,23 +470,24 @@ function renderSelected(
   diagramHtml: string,
   convertOffice: () => void,
   selectDiagramNode: (event: MouseEvent<HTMLDivElement>) => void,
+  t: ViewerTranslateFn,
 ) {
   const kind = kindFromPath(path);
   if (kind === 'office') {
     return (
       <div className="kb-viewer-office-prompt">
         <p className="kb-viewer-office-text">
-          This document will be converted to PDF for preview. The original file remains unchanged.
+          {t('office.prompt', undefined, 'This document will be converted to PDF for preview. The original file remains unchanged.')}
         </p>
         <UIButton variant="primary" onClick={convertOffice}>
-          Convert &amp; open PDF
+          {t('office.convertButton', undefined, 'Convert & open PDF')}
         </UIButton>
-        {converted && <PdfPreview converted={converted} />}
+        {converted && <PdfPreview converted={converted} t={t} />}
       </div>
     );
   }
   if (kind === 'pdf') {
-    return converted ? <PdfPreview converted={converted} /> : <UISkeleton active lines={8} />;
+    return converted ? <PdfPreview converted={converted} t={t} /> : <UISkeleton active lines={8} />;
   }
   if (kind === 'markdown') {
     return file?.content ? <UIMarkdownViewer content={file.content} /> : <UISkeleton active lines={8} />;
@@ -485,14 +510,14 @@ function renderSelected(
     <div className="kb-viewer-empty-pane">
       <UIEmptyState
         icon={<UIIcon name="FileOutlined" />}
-        title="Preview unavailable"
-        description="This file format cannot be previewed yet. Open or download the source file directly."
+        title={t('preview.unavailableTitle', undefined, 'Preview unavailable')}
+        description={t('preview.unavailableDescription', undefined, 'This file format cannot be previewed yet. Open or download the source file directly.')}
       />
     </div>
   );
 }
 
-function PdfPreview({ converted }: { converted: ConvertedFile }) {
+function PdfPreview({ converted, t }: { converted: ConvertedFile; t: ViewerTranslateFn }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [pageNumber, setPageNumber] = useState(1);
@@ -533,7 +558,7 @@ function PdfPreview({ converted }: { converted: ConvertedFile }) {
     let cancelled = false;
     const context = canvas.getContext('2d');
     if (!context) {
-      setPdfError('This browser does not support canvas PDF rendering.');
+      setPdfError(t('pdf.canvasUnsupported', undefined, 'This browser does not support canvas PDF rendering.'));
       return;
     }
     let renderTask: RenderTask | undefined;
@@ -568,19 +593,19 @@ function PdfPreview({ converted }: { converted: ConvertedFile }) {
           disabled={!pdf || pageNumber <= 1}
           onClick={() => setPageNumber((value) => Math.max(1, value - 1))}
         >
-          Previous
+          {t('pdf.previous', undefined, 'Previous')}
         </UIButton>
-        <span className="kb-viewer-pdf-meta">{pdf ? `${pageNumber} / ${pdf.numPages}` : 'Loading…'}</span>
+        <span className="kb-viewer-pdf-meta">{pdf ? `${pageNumber} / ${pdf.numPages}` : t('pdf.loading', undefined, 'Loading…')}</span>
         <UIButton
           size="small"
           disabled={!pdf || pageNumber >= pdf.numPages}
           onClick={() => setPageNumber((value) => Math.min(pdf?.numPages ?? value, value + 1))}
         >
-          Next
+          {t('pdf.next', undefined, 'Next')}
         </UIButton>
         <UIButton
           size="small"
-          aria-label="Zoom out"
+          aria-label={t('pdf.zoomOutAria', undefined, 'Zoom out')}
           onClick={() => setScale((value) => Math.max(0.5, value - 0.15))}
         >
           −
@@ -588,7 +613,7 @@ function PdfPreview({ converted }: { converted: ConvertedFile }) {
         <span className="kb-viewer-pdf-meta">{`${Math.round(scale * 100)}%`}</span>
         <UIButton
           size="small"
-          aria-label="Zoom in"
+          aria-label={t('pdf.zoomInAria', undefined, 'Zoom in')}
           onClick={() => setScale((value) => Math.min(2.5, value + 0.15))}
         >
           +
@@ -599,14 +624,20 @@ function PdfPreview({ converted }: { converted: ConvertedFile }) {
           download={sanitizeDownloadFilename(converted.pdfName)}
           icon={<UIIcon name="DownloadOutlined" />}
         >
-          Download PDF
+          {t('pdf.download', undefined, 'Download PDF')}
         </UIButton>
       </div>
-      {pdfError && <UIAlert variant="error" showIcon message={`Unable to render PDF: ${pdfError}`} />}
+      {pdfError && (
+        <UIAlert
+          variant="error"
+          showIcon
+          message={t('pdf.renderError', { error: pdfError }, 'Unable to render PDF: {error}')}
+        />
+      )}
       <div className="kb-viewer-pdf-viewport">
         <canvas
           ref={canvasRef}
-          aria-label={`PDF page ${pageNumber}`}
+          aria-label={t('pdf.pageAria', { page: pageNumber }, 'PDF page {page}')}
           className="kb-viewer-pdf-canvas"
         />
       </div>
@@ -614,16 +645,16 @@ function PdfPreview({ converted }: { converted: ConvertedFile }) {
   );
 }
 
-function readAsBase64(file: File): Promise<string> {
+function readAsBase64(file: File, readErrorMessage: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const result = String(reader.result ?? '');
       const separator = result.indexOf(',');
-      if (separator < 0) { reject(new Error('Failed to read ZIP archive.')); }
+      if (separator < 0) { reject(new Error(readErrorMessage)); }
       else { resolve(result.slice(separator + 1)); }
     };
-    reader.onerror = () => reject(reader.error ?? new Error('Failed to read ZIP archive.'));
+    reader.onerror = () => reject(reader.error ?? new Error(readErrorMessage));
     reader.readAsDataURL(file);
   });
 }

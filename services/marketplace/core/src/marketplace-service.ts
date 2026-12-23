@@ -357,34 +357,47 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         candidateIds.add(candidate.id);
         candidatePackages.add(candidate.package);
       }
-      const prepared: Array<{ pin: typeof candidates[number]; source: MarketplaceSource; resolved: Awaited<ReturnType<MarketplaceSource['resolve']>>; signatureStatus: 'verified' | 'unsigned' }> = [];
+      const prepared: Array<{ pin: typeof candidates[number]; source: MarketplaceSource; resolved: Awaited<ReturnType<MarketplaceSource['resolve']>>; signatureStatus: 'verified' | 'unsigned'; preferCachedArchive: boolean; preservedSourceUrl?: string }> = [];
       for (const pin of candidates) {
-        const source = this.sources.find(candidate => candidate.kind === pin.sourceKind &&
+        const exactPreserved = isExactPreservedEntry(pin);
+        const exactSource = this.sources.find(candidate => candidate.kind === pin.sourceKind &&
           candidate.sourceUrl && normalizeBootstrapSourceUrl(candidate.sourceUrl) === normalizeBootstrapSourceUrl(pin.sourceUrl));
+        let source = exactSource;
+        let usedFallbackSource = false;
+        if ((!source || !source.verifyArtifact) && exactPreserved) {
+          source = this.sources.find(candidate => candidate.kind === pin.sourceKind && Boolean(candidate.verifyArtifact));
+          usedFallbackSource = Boolean(source);
+        }
         if (!source || !source.verifyArtifact) { throw bootstrapInputError('Configured source does not match the candidate pin.'); }
+        const preservedResolved = exactPreserved
+          ? buildPreservedResolvedPackage(pin, source.kind)
+          : undefined;
         let resolved: Awaited<ReturnType<PackageSource['resolve']>>;
+        let preferCachedArchive = false;
         if (request.pnpm.offline) {
-          const entry = pin.expectedEntry;
-          const archiveSha256 = entry && 'artifactSha256' in entry ? entry.artifactSha256 : undefined;
-          const exactPreserved = entry?.source === 'marketplace' && 'package' in entry && entry.package === pin.package &&
-            entry.version === pin.version && entry.integrity === pin.integrity && archiveSha256 === pin.sha256 &&
-            entry.marketplaceSource === pin.sourceKind && normalizeBootstrapSourceUrl(entry.marketplaceSourceUrl ?? '') === normalizeBootstrapSourceUrl(pin.sourceUrl);
           if (!exactPreserved && (pin.managedBy !== 'release-default' || pin.sourceKind === 'registry')) {
             throw bootstrapInputError(`Offline Marketplace archive for ${pin.id} is not backed by an exact preserved lock entry or an unsigned npm release pin.`);
           }
-          resolved = {
-            id: pin.package,
-            ...(entry && source.kind === 'registry' && 'marketplaceSignatureSubject' in entry && entry.marketplaceSignatureSubject
-              ? { signatureSubject: entry.marketplaceSignatureSubject }
-              : {}),
-            ...(source.kind === 'registry' ? { canonicalIdentity: pin.id } : {}),
-            version: pin.version,
-            integrity: pin.integrity,
-            source: 'marketplace',
-            primaryKind: pin.kind,
-            ...(entry && 'signature' in entry && entry.signature ? { signature: entry.signature } : {}),
-            ...(entry && 'marketplaceSignatureSubject' in entry && entry.marketplaceSignatureSubject ? { signatureSubject: entry.marketplaceSignatureSubject } : {}),
-          };
+          resolved = preservedResolved ?? buildPreservedResolvedPackage(pin, source.kind);
+        } else if (exactPreserved && preservedResolved) {
+          let cachedVerified = false;
+          try {
+            await source.verifyArtifact(preservedResolved, pin.sha256, { offline: true });
+            cachedVerified = true;
+          } catch {
+            cachedVerified = false;
+          }
+          if (cachedVerified) {
+            resolved = preservedResolved;
+            preferCachedArchive = true;
+          } else if (usedFallbackSource) {
+            throw bootstrapInputError(`Preserved Marketplace archive for ${pin.kind} ${pin.package}@${pin.version} is missing from the local cache and the configured source URL differs from ${pin.sourceUrl}.`);
+          } else {
+            const resolutionIdentity = source.kind === 'registry' ? pin.id : pin.package;
+            const resolution = await source.resolveIdentity(`${resolutionIdentity}@${pin.version}`);
+            if (resolution.status !== 'found') { throw bootstrapInputError(`Pinned package ${pin.package}@${pin.version} was not resolved by its configured source.`); }
+            resolved = { ...resolution.package, source: 'marketplace' as const };
+          }
         } else {
           const resolutionIdentity = source.kind === 'registry' ? pin.id : pin.package;
           const resolution = await source.resolveIdentity(`${resolutionIdentity}@${pin.version}`);
@@ -392,9 +405,14 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           resolved = { ...resolution.package, source: 'marketplace' as const };
         }
         const resolvedManifestId = resolved.canonicalIdentity ?? resolved.id;
-        if (resolved.id !== pin.package || (source.kind === 'registry' && resolvedManifestId !== pin.id) ||
-          resolved.version !== pin.version || resolved.integrity !== pin.integrity || resolved.primaryKind !== pin.kind) {
-          throw bootstrapInputError(`Resolved adapter metadata does not match the candidate pin for ${pin.package}@${pin.version}.`);
+        const mismatches: string[] = [];
+        if (resolved.id !== pin.package) { mismatches.push(`package: expected ${pin.package}, got ${resolved.id}`); }
+        if (source.kind === 'registry' && resolvedManifestId !== pin.id) { mismatches.push(`id: expected ${pin.id}, got ${resolvedManifestId}`); }
+        if (resolved.version !== pin.version) { mismatches.push(`version: expected ${pin.version}, got ${resolved.version}`); }
+        if (resolved.integrity !== pin.integrity) { mismatches.push(`integrity: expected ${pin.integrity}, got ${resolved.integrity}`); }
+        if (resolved.primaryKind !== pin.kind) { mismatches.push(`kind: expected ${pin.kind}, got ${resolved.primaryKind ?? 'unknown'}`); }
+        if (mismatches.length > 0) {
+          throw bootstrapInputError(`Resolved ${pin.kind} metadata does not match the candidate pin for ${pin.package}@${pin.version} (${mismatches.join(', ')}).`);
         }
         if (pin.sourceChannel && source.kind === 'registry' &&
           keyFingerprint(source.verificationKey) !== pin.sourceKeyFingerprint) {
@@ -404,8 +422,17 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         if (pin.signatureStatus && pin.signatureStatus !== verification.signatureStatus) {
           throw bootstrapInputError(`Marketplace signature status changed for preserved entry ${pin.id}.`);
         }
-        await source.verifyArtifact(resolved, pin.sha256, { offline: request.pnpm.offline });
-        prepared.push({ pin, source, resolved, signatureStatus: verification.signatureStatus });
+        if (!preferCachedArchive) {
+          await source.verifyArtifact(resolved, pin.sha256, { offline: request.pnpm.offline });
+        }
+        prepared.push({
+          pin,
+          source,
+          resolved,
+          signatureStatus: verification.signatureStatus,
+          preferCachedArchive,
+          ...(usedFallbackSource ? { preservedSourceUrl: pin.sourceUrl } : {}),
+        });
       }
 
       const lockPath = await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
@@ -462,6 +489,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
               enabled: item.pin.enabled,
               managedBy: item.pin.managedBy,
               deferCommit: true,
+              ...(item.preferCachedArchive ? { preferCachedArchive: true } : {}),
+              ...(item.preservedSourceUrl ? { preservedSourceUrl: item.preservedSourceUrl } : {}),
             },
           );
           stagedPackages.push({ pin: item.pin, install });
@@ -489,7 +518,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
       return {
         schema: 'kb.marketplace.bootstrap-result/v1',
-        installed: prepared.map(({ pin, source, signatureStatus }) => {
+        installed: prepared.map(({ pin, source, signatureStatus, preservedSourceUrl }) => {
           const entry = pin.kind === 'plugin' ? verifiedLock.plugins[pin.id] : verifiedLock.adapters?.[pin.id];
           if (!entry || entry.source !== 'marketplace') { throw bootstrapInputError(`Staged Marketplace entry ${pin.id} disappeared after verification.`); }
           return {
@@ -499,7 +528,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
             version: pin.version,
             sha256: pin.sha256,
             integrity: pin.integrity,
-            source: { kind: source.kind, url: normalizeBootstrapSourceUrl(source.sourceUrl ?? pin.sourceUrl) },
+            source: { kind: source.kind, url: normalizeBootstrapSourceUrl(preservedSourceUrl ?? source.sourceUrl ?? pin.sourceUrl) },
             signatureStatus,
             enabled: entry.enabled ?? true,
             ...(pin.kind === 'adapter' && 'managedBy' in entry && entry.managedBy === 'release-default'
@@ -709,7 +738,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     sourceChannel: 'ordered' | 'catalog' = 'ordered',
     updatePins?: Map<string, { id: string; entry: MarketplaceLock['plugins'][string] }>,
     resolvedLockPath?: string,
-    bootstrap?: { source: MarketplaceSource; resolved: Awaited<ReturnType<MarketplaceSource['resolve']>>; expectedId: string; sha256: string; pnpm: MarketplaceBootstrapRequest['pnpm']; platformRuntimeCacheRoot: string; sealedArtifacts: MarketplaceBootstrapRequest['sealedArtifacts']; platformRuntimeArtifacts: MarketplaceBootstrapRequest['platformRuntimeArtifacts']; runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[]; enabled: boolean; managedBy?: 'release-default'; deferCommit: boolean },
+    bootstrap?: { source: MarketplaceSource; resolved: Awaited<ReturnType<MarketplaceSource['resolve']>>; expectedId: string; sha256: string; pnpm: MarketplaceBootstrapRequest['pnpm']; platformRuntimeCacheRoot: string; sealedArtifacts: MarketplaceBootstrapRequest['sealedArtifacts']; platformRuntimeArtifacts: MarketplaceBootstrapRequest['platformRuntimeArtifacts']; runtimeDependencies?: MarketplaceBootstrapRuntimeDependency[]; enabled: boolean; managedBy?: 'release-default'; deferCommit: boolean; preferCachedArchive?: boolean; preservedSourceUrl?: string },
   ): Promise<InstallResult> {
     const installed: InstallResultEntry[] = [];
     const warnings: string[] = [];
@@ -847,7 +876,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           { scopeRoot, scope: ctx.scope, lockPath, lock },
         )
         : await source.install(resolved, scopeRoot, bootstrap ? {
-          bootstrap: { pnpm: bootstrap.pnpm, platformRuntimeCacheRoot: bootstrap.platformRuntimeCacheRoot, sealedArtifacts: bootstrap.sealedArtifacts, platformRuntimeArtifacts: bootstrap.platformRuntimeArtifacts, runtimeDependencies: bootstrap.runtimeDependencies, sha256: bootstrap.sha256 },
+          bootstrap: { pnpm: bootstrap.pnpm, platformRuntimeCacheRoot: bootstrap.platformRuntimeCacheRoot, sealedArtifacts: bootstrap.sealedArtifacts, platformRuntimeArtifacts: bootstrap.platformRuntimeArtifacts, runtimeDependencies: bootstrap.runtimeDependencies, sha256: bootstrap.sha256, ...(bootstrap.preferCachedArchive ? { preferCachedArchive: true } : {}) },
         } : opts);
       let verifiedArtifactSha256 = result.artifactSha256;
       let rehydratedStoreDigest = false;
@@ -860,7 +889,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         }
         try {
           verifiedArtifactSha256 = await source.rehydrateArtifactSha256(resolved, result.packageRoot, {
-            ...(bootstrap ? { expectedSha256: bootstrap.sha256, offline: bootstrap.pnpm.offline } : {}),
+            ...(bootstrap ? { expectedSha256: bootstrap.sha256, offline: bootstrap.pnpm.offline || Boolean(bootstrap.preferCachedArchive) } : {}),
           });
           rehydratedStoreDigest = true;
         } catch {
@@ -877,7 +906,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         }));
       }
       if (usesExtensionStore && verifiedArtifactSha256 && source.verifyArtifact) {
-        await source.verifyArtifact(resolved, bootstrap?.sha256 ?? verifiedArtifactSha256, { ...(bootstrap ? { offline: bootstrap.pnpm.offline } : {}) });
+        await source.verifyArtifact(resolved, bootstrap?.sha256 ?? verifiedArtifactSha256, { ...(bootstrap ? { offline: bootstrap.pnpm.offline || Boolean(bootstrap.preferCachedArchive) } : {}) });
       }
       if (usesExtensionStore && rehydratedStoreDigest && verifiedArtifactSha256) {
         if (!this.extensionStore?.backfillArtifactSha256 || !resolved.integrity) {
@@ -958,8 +987,10 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         signature: resolved.signature,
         marketplaceSignatureSubject: resolved.signatureSubject,
         marketplaceSource: source.kind,
-        marketplaceSourceUrl: source.sourceUrl || source.registrySourceUrl
-          ? normalizeBootstrapSourceUrl(source.sourceUrl ?? source.registrySourceUrl!) : undefined,
+        marketplaceSourceUrl: bootstrap?.preservedSourceUrl
+          ? normalizeBootstrapSourceUrl(bootstrap.preservedSourceUrl)
+          : source.sourceUrl || source.registrySourceUrl
+            ? normalizeBootstrapSourceUrl(source.sourceUrl ?? source.registrySourceUrl!) : undefined,
         marketplaceSourceChannel: source.kind === 'registry' ? sourceChannel : undefined,
         marketplaceSourceKeyFingerprint: source.kind === 'registry'
           ? keyFingerprint(source.verificationKey) : undefined,
@@ -3060,6 +3091,32 @@ interface BootstrapPreservedRecord {
   kind: 'plugin' | 'adapter';
   entry: MarketplaceEntry | MarketplaceAdapterEntry;
   candidate?: BootstrapCandidate;
+}
+
+function isExactPreservedEntry(pin: BootstrapCandidate): boolean {
+  const entry = pin.expectedEntry;
+  const archiveSha256 = entry && 'artifactSha256' in entry ? entry.artifactSha256 : undefined;
+  return entry?.source === 'marketplace' && 'package' in entry && entry.package === pin.package &&
+    entry.version === pin.version && entry.integrity === pin.integrity && archiveSha256 === pin.sha256 &&
+    entry.marketplaceSource === pin.sourceKind &&
+    normalizeBootstrapSourceUrl(entry.marketplaceSourceUrl ?? '') === normalizeBootstrapSourceUrl(pin.sourceUrl);
+}
+
+function buildPreservedResolvedPackage(pin: BootstrapCandidate, sourceKind: MarketplaceSourceKind): Awaited<ReturnType<PackageSource['resolve']>> {
+  const entry = pin.expectedEntry;
+  return {
+    id: pin.package,
+    ...(entry && sourceKind === 'registry' && 'marketplaceSignatureSubject' in entry && entry.marketplaceSignatureSubject
+      ? { signatureSubject: entry.marketplaceSignatureSubject }
+      : {}),
+    ...(sourceKind === 'registry' ? { canonicalIdentity: pin.id } : {}),
+    version: pin.version,
+    integrity: pin.integrity,
+    source: 'marketplace',
+    primaryKind: pin.kind,
+    ...(entry && 'signature' in entry && entry.signature ? { signature: entry.signature } : {}),
+    ...(entry && 'marketplaceSignatureSubject' in entry && entry.marketplaceSignatureSubject ? { signatureSubject: entry.marketplaceSignatureSubject } : {}),
+  };
 }
 
 function preservedPinMatches(pin: MarketplaceBootstrapAdapterPin, record: BootstrapPreservedRecord): boolean {

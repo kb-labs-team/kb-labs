@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Layout, type MenuProps } from 'antd';
-import { useHostBridge } from '@kb-labs/studio-hooks';
+import { useHostBridge, useLocale } from '@kb-labs/studio-hooks';
 import { UIDropdown, UIInput, UITooltip } from '@kb-labs/studio-ui-kit';
 import {
   AudioLines, Blocks, ChevronDown, ChevronRight, CircleGauge, CircleHelp,
@@ -191,7 +191,7 @@ export function filterApps(entries: NavigationItem[], rawQuery: string): Navigat
 
 export function KBSidebar({
   items, collapsed: controlledCollapsed, onCollapse, width = 261, collapsedWidth = 50,
-  currentPath, currentUrl, scope, onNavigate, onLogout, profileMenuItems, userAvatar, userName = 'User',
+  currentPath, currentUrl, scope, onNavigate, onLogout, profileMenuItems, userAvatar, userName: userNameProp,
   onOpenSearch, onOpenShortcuts, projectSelector, contextPanel, renderContextPanel, contextKey, overlayPanel = false,
   expandedKeys = [], onExpandedChange, panelFooter, filterThreshold = 8,
   notifications = [], pendingRequests,
@@ -204,6 +204,8 @@ export function KBSidebar({
   const [filterQuery, setFilterQuery] = React.useState('');
   const [openActionsKey, setOpenActionsKey] = React.useState<string>();
   const hostBridge = useHostBridge();
+  const { t } = useLocale();
+  const userName = userNameProp ?? t('shell.user', undefined, 'User');
   const collapsed = controlledCollapsed ?? internalCollapsed;
   const setCollapsed = (value: boolean) => {
     if (controlledCollapsed === undefined) { setInternalCollapsed(value); }
@@ -332,8 +334,8 @@ export function KBSidebar({
         <button
           type="button"
           className={[styles.rowActionsButton, isOpen && styles.rowActionsButtonOpen].filter(Boolean).join(' ')}
-          aria-label={`More actions for ${item.label}`}
-          title={`More actions for ${item.label}`}
+          aria-label={t('shell.moreActionsFor', { label: item.label }, 'More actions for {label}')}
+          title={t('shell.moreActionsFor', { label: item.label }, 'More actions for {label}')}
           onClick={(event) => event.stopPropagation()}
         >
           <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
@@ -413,8 +415,8 @@ export function KBSidebar({
   });
 
   const profileItems: MenuProps['items'] = profileMenuItems || [
-    { key: 'settings', label: 'Settings', onClick: () => onNavigate?.('/settings') },
-    ...(onLogout ? [{ key: 'logout', label: 'Logout', danger: true, onClick: onLogout }] : []),
+    { key: 'settings', label: t('nav.settings', undefined, 'Settings'), onClick: () => onNavigate?.('/settings') },
+    ...(onLogout ? [{ key: 'logout', label: t('shell.signOut', undefined, 'Logout'), danger: true, onClick: onLogout }] : []),
   ];
   const hasNotifications = onMarkNotificationAsRead && onMarkAllNotificationsAsRead &&
     onClearAllNotifications && onClearNotification;
@@ -428,16 +430,16 @@ export function KBSidebar({
     >
       <div className={styles.panelHeader}>
         <span>{panelTitle}</span>
-        <button type="button" className={styles.panelToggle} aria-label="Collapse sidebar"
-          title="Collapse sidebar" onClick={() => setCollapsed(true)}>
+        <button type="button" className={styles.panelToggle} aria-label={t('shell.collapsePanel', undefined, 'Collapse sidebar')}
+          title={t('shell.collapsePanel', undefined, 'Collapse sidebar')} onClick={() => setCollapsed(true)}>
           <PanelLeftClose size={16} strokeWidth={1.6} />
         </button>
       </div>
       {showFilter && (
         <div className={styles.panelFilter}>
           <UIInput
-            aria-label="Filter apps"
-            placeholder="Filter apps"
+            aria-label={t('shell.filterApps', undefined, 'Filter apps')}
+            placeholder={t('shell.filterApps', undefined, 'Filter apps')}
             size="small"
             allowClear
             prefix={<Search size={13} strokeWidth={1.6} aria-hidden="true" />}
@@ -456,7 +458,7 @@ export function KBSidebar({
         {(activeRailKey === contextKey ? resolvedContextPanel : undefined) ?? (
           <div role="menu" aria-label={panelTitle}>
             {normalizedFilter && panelEntries.length === 0
-              ? <div className={styles.emptyFilter}>No matching apps</div>
+              ? <div className={styles.emptyFilter}>{t('shell.noMatchingApps', undefined, 'No matching apps')}</div>
               : renderLinks(panelEntries)}
           </div>
         )}
@@ -468,11 +470,11 @@ export function KBSidebar({
         menu={{
           items: [
             ...(onOpenShortcuts
-              ? [{ key: 'shortcuts', label: 'Keyboard shortcuts (?)', onClick: () => onOpenShortcuts() }]
+              ? [{ key: 'shortcuts', label: t('shell.keyboardShortcutsWithHint', undefined, 'Keyboard shortcuts (?)'), onClick: () => onOpenShortcuts() }]
               : []),
             {
               key: 'docs',
-              label: 'Documentation',
+              label: t('shell.documentation', undefined, 'Documentation'),
               onClick: () => {
                 if (hostBridge.isNative) {
                   void hostBridge.openExternal('https://github.com/kb-labs');
@@ -485,7 +487,7 @@ export function KBSidebar({
         }}
       >
         <button type="button" className={styles.helpLink}>
-          <CircleHelp size={16} strokeWidth={1.6} aria-hidden="true" /> Help
+          <CircleHelp size={16} strokeWidth={1.6} aria-hidden="true" /> {t('shell.help', undefined, 'Help')}
         </button>
       </UIDropdown>
     </section>
@@ -525,14 +527,14 @@ export function KBSidebar({
                 </UITooltip>
               )}
             </div>
-            {collapsed && <UITooltip title="Expand sidebar" placement="right" trigger={['hover', 'focus']}>
-              <button type="button" className={styles.railButton} aria-label="Expand sidebar" onClick={() => setCollapsed(false)}>
+            {collapsed && <UITooltip title={t('shell.expandPanel', undefined, 'Expand sidebar')} placement="right" trigger={['hover', 'focus']}>
+              <button type="button" className={styles.railButton} aria-label={t('shell.expandPanel', undefined, 'Expand sidebar')} onClick={() => setCollapsed(false)}>
                 <PanelLeftOpen size={16} strokeWidth={1.6} />
               </button>
             </UITooltip>}
             <div className={styles.railDivider} />
-            <nav className={styles.railScroll} aria-label="Workspace navigation">
-              <div role="menu" aria-label="Workspace">{railItems.map(railButton)}</div>
+            <nav className={styles.railScroll} aria-label={t('shell.workspaceNavigation', undefined, 'Workspace navigation')}>
+              <div role="menu" aria-label={t('nav.workspace', undefined, 'Workspace')}>{railItems.map(railButton)}</div>
             </nav>
             <div className={styles.railFooter}>
               {hasNotifications && <div className={styles.bellWrap}>
@@ -541,11 +543,11 @@ export function KBSidebar({
                   onClearAll={onClearAllNotifications!} onClearNotification={onClearNotification!}
                   onNotificationClick={onNotificationClick} />
               </div>}
-              <div role="menu" aria-label="Administration and settings">{settingsItems.map(railButton)}</div>
+              <div role="menu" aria-label={t('shell.adminAndSettings', undefined, 'Administration and settings')}>{settingsItems.map(railButton)}</div>
               <UIDropdown menu={{ items: profileItems }} placement="topLeft" trigger={['click']}
                 open={profileOpen} onOpenChange={setProfileOpen}>
                 <UITooltip title={userName} placement="right" trigger={['hover', 'focus']} open={profileOpen ? false : undefined}>
-                  <button type="button" className={styles.avatarButton} aria-label={`Profile menu: ${userName}`}>
+                  <button type="button" className={styles.avatarButton} aria-label={t('shell.profileMenu', { userName }, 'Profile menu: {userName}')}>
                     {userAvatar ? <img src={userAvatar} alt="" /> : <span>{userName.charAt(0).toUpperCase()}</span>}
                   </button>
                 </UITooltip>

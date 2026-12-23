@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UICard,
   UITag,
@@ -14,12 +15,14 @@ import { usePlatformHealth } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 
 export function PlatformStatusWidget() {
+  const { t } = useLocale();
   const sources = useDataSources();
   const { data, isLoading } = usePlatformHealth(sources.system);
 
   const isHealthy = !data || data.status === 'healthy';
   const statusColor = isHealthy ? 'green' : 'orange';
-  const statusLabel = data?.status ?? 'unknown';
+  const rawStatus = data?.status ?? 'unknown';
+  const statusLabel = t(`dashboard.status.${rawStatus}`, undefined, rawStatus);
 
   const failedComponents = (data?.components ?? []).filter(c => c.lastError);
   const registry = data?.registry;
@@ -28,7 +31,7 @@ export function PlatformStatusWidget() {
   const title = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <UIIcon name="dashboard" />
-      <span>Platform Status</span>
+      <span>{t('dashboard.platformStatus.title', undefined, 'Platform Status')}</span>
       {data && (
         <UITag color={statusColor} style={{ marginLeft: 4 }}>
           {statusLabel}
@@ -44,7 +47,7 @@ export function PlatformStatusWidget() {
       ) : !data ? (
         <UIEmptyState
           image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
-          description="Platform health unavailable"
+          description={t('dashboard.platformStatus.empty', undefined, 'Platform health unavailable')}
         />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -52,21 +55,21 @@ export function PlatformStatusWidget() {
             <UIRow gutter={[16, 16]}>
               <UICol span={8}>
                 <UIStatistic
-                  title="Total Plugins"
+                  title={t('dashboard.platformStatus.totalPlugins', undefined, 'Total Plugins')}
                   value={registry.total}
                   valueStyle={{ fontSize: 20 }}
                 />
               </UICol>
               <UICol span={8}>
                 <UIStatistic
-                  title="With REST"
+                  title={t('dashboard.platformStatus.withRest', undefined, 'With REST')}
                   value={registry.withRest}
                   valueStyle={{ fontSize: 20 }}
                 />
               </UICol>
               <UICol span={8}>
                 <UIStatistic
-                  title="With Studio"
+                  title={t('dashboard.platformStatus.withStudio', undefined, 'With Studio')}
                   value={registry.withStudio}
                   valueStyle={{ fontSize: 20 }}
                 />
@@ -81,10 +84,10 @@ export function PlatformStatusWidget() {
               icon={<UIIcon name="alert-triangle" color="warning" />}
               message={
                 registry.stale
-                  ? 'Registry snapshot is stale'
-                  : 'Registry snapshot is partial'
+                  ? t('dashboard.platformStatus.registryStale', undefined, 'Registry snapshot is stale')
+                  : t('dashboard.platformStatus.registryPartial', undefined, 'Registry snapshot is partial')
               }
-              description="Some plugins may not be fully loaded. Restart kb-dev to refresh."
+              description={t('dashboard.platformStatus.registryDegradedHint', undefined, 'Some plugins may not be fully loaded. Restart kb-dev to refresh.')}
             />
           )}
 
@@ -92,7 +95,7 @@ export function PlatformStatusWidget() {
             <div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>
                 <UIIcon name="bug" style={{ marginRight: 4 }} />
-                Plugin load errors
+                {t('dashboard.platformStatus.loadErrors', undefined, 'Plugin load errors')}
               </div>
               {failedComponents.map(c => (
                 <div
@@ -128,7 +131,7 @@ export function PlatformStatusWidget() {
               }}
             >
               <UIIcon name="check-circle" color="success" />
-              <span>All systems operational</span>
+              <span>{t('dashboard.platformStatus.allOperational', undefined, 'All systems operational')}</span>
             </div>
           )}
         </div>

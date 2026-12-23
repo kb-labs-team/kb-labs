@@ -14,6 +14,7 @@
 import { type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { WILDCARD_PERMISSION, type Permission } from '@kb-labs/core-contracts';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { useAuth, type GrantedPermission } from './auth-provider.js';
 
 // Re-export so tests can inject mock auth state via <AuthContext.Provider>
@@ -23,10 +24,11 @@ export { AuthContext } from './auth-provider.js';
 // ── Forbidden page (403) ─────────────────────────────────────────────────────
 
 export function ForbiddenPage() {
+  const { t } = useLocale();
   return (
     <div data-testid="forbidden-page" style={{ padding: '2rem', textAlign: 'center' }}>
-      <h1>403 — Forbidden</h1>
-      <p>You do not have permission to view this page.</p>
+      <h1>{t('error.forbiddenTitle', undefined, '403 — Forbidden')}</h1>
+      <p>{t('error.forbiddenMessage', undefined, 'You do not have permission to view this page.')}</p>
     </div>
   );
 }

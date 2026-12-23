@@ -2,7 +2,7 @@ import * as React from 'react';
 import {
   UIAlert,
   UISkeleton, UIIcon,
-  useData, useTheme,
+  useData, useTheme, usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import { CheckDetailDrawer } from './CheckDetailDrawer';
 import { BaselineDiffCard } from './BaselineDiffCard';
@@ -19,6 +19,7 @@ type SummaryResponse = {
 
 export function OverviewTab() {
   const { antdToken: token } = useTheme();
+  const { t, locale } = usePluginI18n('@kb-labs/qa');
 
   const { data: summary, isLoading } = useData<SummaryResponse>(
     `${QA_BASE_PATH}${QA_ROUTES.SUMMARY}`,
@@ -35,8 +36,8 @@ export function OverviewTab() {
       <UIAlert
         variant="info"
         showIcon
-        message="No QA data"
-        description="Run 'kb qa run' to generate QA history."
+        message={t('overview.noData', undefined, 'No QA data')}
+        description={t('overview.noDataDesc', undefined, "Run 'kb qa run' to generate QA history.")}
         style={{ marginBottom: token.marginLG }}
       />
     );
@@ -95,11 +96,18 @@ export function OverviewTab() {
             }}
           />
           <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-primary)' }}>
-            {overallOk === true ? 'Passing' : overallOk === false ? 'Failing' : 'No data'}
+            {overallOk === true
+              ? t('overview.status.passing', undefined, 'Passing')
+              : overallOk === false
+                ? t('overview.status.failing', undefined, 'Failing')
+                : t('overview.status.noData', undefined, 'No data')}
           </span>
           {(grade || score !== null) && (
             <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
-              {[grade ? `Grade ${grade}` : '', score !== null ? `Score ${score}` : ''].filter(Boolean).join(' · ')}
+              {[
+                grade ? t('overview.grade', { grade }, `Grade ${grade}`) : '',
+                score !== null ? t('overview.score', { score }, `Score ${score}`) : '',
+              ].filter(Boolean).join(' · ')}
             </span>
           )}
         </div>
@@ -111,7 +119,7 @@ export function OverviewTab() {
                 {latestRun.git.branch} ({latestRun.git.commit.slice(0, 7)})
               </span>
             )}
-            <span>{new Date(latestRun.timestamp).toLocaleString()}</span>
+            <span>{new Date(latestRun.timestamp).toLocaleString(locale)}</span>
           </div>
         )}
       </div>
@@ -121,9 +129,13 @@ export function OverviewTab() {
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: token.marginLG }}>
           {[...taskGroups.entries()].map(([task, counts]) => {
             const hasFailed = counts.failed > 0;
-            const parts = [`${counts.passed} passed`];
-            if (counts.failed > 0) {parts.push(`${counts.failed} failed`);}
-            if (counts.cached > 0) {parts.push(`${counts.cached} cached`);}
+            const parts = [t('common.passedCount', { count: counts.passed }, `${counts.passed} passed`)];
+            if (counts.failed > 0) {
+              parts.push(t('common.failedCount', { count: counts.failed }, `${counts.failed} failed`));
+            }
+            if (counts.cached > 0) {
+              parts.push(t('common.cachedCount', { count: counts.cached }, `${counts.cached} cached`));
+            }
             return (
               <div
                 key={task}

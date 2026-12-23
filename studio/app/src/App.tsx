@@ -7,6 +7,7 @@ import { DataSourcesProvider } from './providers/data-sources-provider';
 // The old providers/auth-provider.tsx is kept for backward-compat during migration.
 import { AuthProvider } from './auth/auth-provider';
 import { SettingsProvider } from './providers/settings-provider';
+import { StudioAppLocaleProvider } from './providers/locale-provider';
 import { EventBusProvider } from '@kb-labs/studio-event-bus';
 import { router } from './router';
 import { DevToolsProvider } from './providers/devtools-provider';
@@ -24,24 +25,26 @@ const queryClient = new QueryClient({
 
 export function App() {
   return (
-    <KBConfigProvider defaultTheme="auto" storageKey="studio-ui-theme">
-      <SettingsProvider>
-        <AuthProvider>
-          <QueryClientProvider client={queryClient}>
-            <ProjectContextProvider>
-              <DataSourcesProvider>
-                <DevToolsProvider>
-                  <EventBusProvider>
-                    <RouterProvider router={router} />
-                    <ReactQueryDevtools initialIsOpen={false} />
-                  </EventBusProvider>
-                  <DevToolsPanel />
-                </DevToolsProvider>
-              </DataSourcesProvider>
-            </ProjectContextProvider>
-          </QueryClientProvider>
-        </AuthProvider>
-      </SettingsProvider>
-    </KBConfigProvider>
+    <SettingsProvider>
+      <StudioAppLocaleProvider>
+        <KBConfigProvider defaultTheme="auto" storageKey="studio-ui-theme">
+          <AuthProvider>
+            <QueryClientProvider client={queryClient}>
+              <ProjectContextProvider>
+                <DataSourcesProvider>
+                  <DevToolsProvider>
+                    <EventBusProvider>
+                      <RouterProvider router={router} />
+                      <ReactQueryDevtools initialIsOpen={false} />
+                    </EventBusProvider>
+                    <DevToolsPanel />
+                  </DevToolsProvider>
+                </DataSourcesProvider>
+              </ProjectContextProvider>
+            </QueryClientProvider>
+          </AuthProvider>
+        </KBConfigProvider>
+      </StudioAppLocaleProvider>
+    </SettingsProvider>
   );
 }

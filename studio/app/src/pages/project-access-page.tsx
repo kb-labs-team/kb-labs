@@ -15,6 +15,7 @@
 import * as React from 'react';
 import { useParams } from 'react-router-dom';
 import { WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
+import { useLocale } from '@kb-labs/studio-hooks';
 import { normalizeStudioFailure } from '@kb-labs/studio-federation';
 import {
   UIAlert,
@@ -102,6 +103,7 @@ function ProjectAccessContent() {
   const params = useParams<{ projectId?: string }>();
   const projectCtx = useProjectContext();
   const auth = useAuth();
+  const { t } = useLocale();
 
   const targetProjectId = params.projectId ?? projectCtx.projectId;
 
@@ -157,11 +159,11 @@ function ProjectAccessContent() {
         accessRes.roles && accessRes.roles.length > 0 ? accessRes.roles : externalRoles;
       setProjectRoles(combinedRoles.filter((r) => r.scope === 'project'));
     } catch (err) {
-      setError(extractErrorMessage(err, 'Failed to load project access policy'));
+      setError(extractErrorMessage(err, t('projects.access.loadError', undefined, 'Failed to load project access policy')));
     } finally {
       setLoading(false);
     }
-  }, [targetProjectId]);
+  }, [targetProjectId, t]);
 
   React.useEffect(() => {
     if (canViewProjectAccess) {
@@ -176,10 +178,14 @@ function ProjectAccessContent() {
   if (!targetProjectId) {
     return (
       <UIPage>
-        <UIPageHeader title="Project access" />
+        <UIPageHeader title={t('projects.access.title', undefined, 'Project access')} />
         <UIEmptyState
-          title="No active project selected"
-          description="Select a project from the project switcher to configure its access policy."
+          title={t('projects.access.noProjectTitle', undefined, 'No active project selected')}
+          description={t(
+            'projects.access.noProjectDescription',
+            undefined,
+            'Select a project from the project switcher to configure its access policy.',
+          )}
         />
       </UIPage>
     );
@@ -212,11 +218,15 @@ function ProjectAccessContent() {
       setVisibility(nextVisibility);
       await loadAccess();
       await syncCallerProjectPermissions();
+      const visLabel =
+        nextVisibility === 'private'
+          ? t('projects.access.visibilityPrivate', undefined, 'Private')
+          : t('projects.access.visibilityOrganization', undefined, 'Organization');
       setStatusMessage(
-        `Project visibility updated to ${nextVisibility === 'private' ? 'Private' : 'Organization'}.`,
+        t('projects.access.visibilityUpdated', { visibility: visLabel }, 'Project visibility updated to {visibility}.'),
       );
     } catch (err) {
-      setError(extractErrorMessage(err, 'Failed to update project visibility'));
+      setError(extractErrorMessage(err, t('projects.access.visibilityError', undefined, 'Failed to update project visibility')));
     } finally {
       setSavingKey(null);
     }
@@ -296,7 +306,7 @@ function ProjectAccessContent() {
       await syncCallerProjectPermissions();
       setStatusMessage(successText);
     } catch (err) {
-      setError(extractErrorMessage(err, 'Failed to update project member access'));
+      setError(extractErrorMessage(err, t('projects.access.memberUpdateError', undefined, 'Failed to update project member access')));
     } finally {
       setSavingKey(null);
     }
@@ -306,7 +316,7 @@ function ProjectAccessContent() {
     event.preventDefault();
     const userId = newUserId.trim();
     if (!userId || newRoleIds.length === 0) {
-      setError('Specify a user and at least one project role');
+      setError(t('projects.access.userAndRoleRequired', undefined, 'Specify a user and at least one project role'));
       return;
     }
     await submitMemberMutation(
@@ -317,16 +327,29 @@ function ProjectAccessContent() {
         roleIds: newRoleIds,
         blockIdpSync: false,
       },
-      `Granted project access to ${userId}.`,
+      t('projects.access.grantedNotice', { userId }, 'Granted project access to {userId}.'),
     );
     setNewUserId('');
+  };
+
+  const policyLabel = (member: ProjectAccessMember) => {
+    if (isExcludedMember(member)) {
+      return t('projects.access.policyExcluded', undefined, 'Excluded');
+    }
+    return member.mode === 'explicit'
+      ? t('projects.access.policyExplicit', undefined, 'Explicit')
+      : t('projects.access.policyInherited', undefined, 'Inherited');
   };
 
   return (
     <UIPage>
       <UIPageHeader
-        title="Project access"
-        description={`Visibility, explicit role overrides, and membership exclusions for ${targetProjectId}.`}
+        title={t('projects.access.title', undefined, 'Project access')}
+        description={t(
+          'projects.access.description',
+          { projectId: targetProjectId },
+          'Visibility, explicit role overrides, and membership exclusions for {projectId}.',
+        )}
       />
 
       {error && (
@@ -345,23 +368,33 @@ function ProjectAccessContent() {
       ) : (
         <>
           {/* Visibility section (S-401.2, S-401.5) */}
-          <section className={styles.sectionPanel} aria-label="Project visibility">
+          <section className={styles.sectionPanel} aria-label={t('projects.access.visibilityTitle', undefined, 'Project visibility')}>
             <div className={styles.visibilityRow}>
               <div>
-                <h2 className={styles.sectionTitle}>Project visibility</h2>
+                <h2 className={styles.sectionTitle}>{t('projects.access.visibilityTitle', undefined, 'Project visibility')}</h2>
                 <p className={styles.sectionDesc}>
                   {visibility === 'organization'
-                    ? `Organization members automatically inherit ${defaultProjectRoleId ?? 'the default project role'} unless explicitly overridden or excluded.`
-                    : 'Private project — only explicit project members and global administrators can discover or access this project.'}
+                    ? t(
+                        'projects.access.visibilityOrgDesc',
+                        {
+                          role: defaultProjectRoleId ?? t('projects.access.defaultProjectRole', undefined, 'the default project role'),
+                        },
+                        'Organization members automatically inherit {role} unless explicitly overridden or excluded.',
+                      )
+                    : t(
+                        'projects.access.visibilityPrivateDesc',
+                        undefined,
+                        'Private project — only explicit project members and global administrators can discover or access this project.',
+                      )}
                 </p>
               </div>
               <UISegmented
-                aria-label="Project visibility"
+                aria-label={t('projects.access.visibilityTitle', undefined, 'Project visibility')}
                 value={visibility}
                 disabled={!canManageMembers || savingKey === 'visibility'}
                 options={[
-                  { label: 'Organization', value: 'organization' },
-                  { label: 'Private', value: 'private' },
+                  { label: t('projects.access.visibilityOrganization', undefined, 'Organization'), value: 'organization' },
+                  { label: t('projects.access.visibilityPrivate', undefined, 'Private'), value: 'private' },
                 ]}
                 onChange={(val) => {
                   if (val === 'organization' || val === 'private') {
@@ -374,33 +407,33 @@ function ProjectAccessContent() {
 
           {/* Grant explicit member access (S-401.5) */}
           {canManageMembers && (
-            <section className={styles.sectionPanel} aria-label="Add project member">
-              <h2 className={styles.sectionTitle}>Grant explicit member access</h2>
+            <section className={styles.sectionPanel} aria-label={t('projects.access.addMemberAria', undefined, 'Add project member')}>
+              <h2 className={styles.sectionTitle}>{t('projects.access.grantSectionTitle', undefined, 'Grant explicit member access')}</h2>
               <form
-                aria-label="add project member form"
+                aria-label={t('projects.access.addMemberFormAria', undefined, 'add project member form')}
                 className={styles.addMemberForm}
                 onSubmit={(e) => {
                   void handleAddMember(e);
                 }}
               >
-                <UIField label="User ID or email" htmlFor="project-member-user">
+                <UIField label={t('projects.access.userIdOrEmailLabel', undefined, 'User ID or email')} htmlFor="project-member-user">
                   <UIInput
                     id="project-member-user"
-                    aria-label="Member user ID or email"
-                    placeholder="e.g. contractor-bob or bob@corp.test"
+                    aria-label={t('projects.access.memberUserAria', undefined, 'Member user ID or email')}
+                    placeholder={t('projects.access.memberUserPlaceholder', undefined, 'e.g. contractor-bob or bob@corp.test')}
                     value={newUserId}
                     disabled={savingKey !== null}
                     onChange={setNewUserId}
                   />
                 </UIField>
 
-                <UIField label="Project roles" htmlFor="project-member-roles">
+                <UIField label={t('projects.access.projectRolesLabel', undefined, 'Project roles')} htmlFor="project-member-roles">
                   <UISelect
                     id="project-member-roles"
                     mode="multiple"
                     fullWidth
-                    aria-label="Grant project roles"
-                    placeholder="Select one or more roles"
+                    aria-label={t('projects.access.grantRolesAria', undefined, 'Grant project roles')}
+                    placeholder={t('projects.access.selectRolesPlaceholder', undefined, 'Select one or more roles')}
                     value={newRoleIds}
                     disabled={savingKey !== null}
                     options={roleOptions}
@@ -418,7 +451,7 @@ function ProjectAccessContent() {
                   loading={savingKey?.startsWith('add:')}
                   disabled={savingKey !== null}
                 >
-                  Grant access
+                  {t('projects.access.grantAccess', undefined, 'Grant access')}
                 </UIButton>
               </form>
             </section>
@@ -427,16 +460,24 @@ function ProjectAccessContent() {
           {/* Members policy table (S-401.3, S-401.7) */}
           {members.length === 0 ? (
             <UIEmptyState
-              title="No explicit project member policies"
+              title={t('projects.access.emptyMembersTitle', undefined, 'No explicit project member policies')}
               description={
                 visibility === 'private'
-                  ? 'Grant explicit access above so team members can access this private project.'
-                  : 'All organization members currently inherit default organization access.'
+                  ? t(
+                      'projects.access.emptyPrivateDesc',
+                      undefined,
+                      'Grant explicit access above so team members can access this private project.',
+                    )
+                  : t(
+                      'projects.access.emptyOrgDesc',
+                      undefined,
+                      'All organization members currently inherit default organization access.',
+                    )
               }
             />
           ) : (
             <UITable<ProjectAccessMember>
-              ariaLabel="Project members"
+              ariaLabel={t('projects.access.membersTableAria', undefined, 'Project members')}
               dataSource={members}
               rowKey="userId"
               pagination={false}
@@ -450,14 +491,18 @@ function ProjectAccessContent() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                       <span className={styles.memberPrimary}>{label}</span>
                       <UITag variant={excluded ? 'error' : member.mode === 'explicit' ? 'info' : 'neutral'}>
-                        {excluded ? 'Excluded' : member.mode === 'explicit' ? 'Explicit' : 'Inherited'}
+                        {policyLabel(member)}
                       </UITag>
                     </div>
                     <UISelect
                       mode="multiple"
                       fullWidth
-                      aria-label={`Project roles for ${label}`}
-                      placeholder={excluded ? 'Excluded (zero roles)' : 'Inherited roles'}
+                      aria-label={t('projects.access.rolesForMemberAria', { member: label }, 'Project roles for {member}')}
+                      placeholder={
+                        excluded
+                          ? t('projects.access.excludedZeroRoles', undefined, 'Excluded (zero roles)')
+                          : t('projects.access.inheritedRolesPlaceholder', undefined, 'Inherited roles')
+                      }
                       value={member.roleIds}
                       disabled={!canManageMembers || Boolean(member.isOwner) || busy}
                       options={roleOptions}
@@ -472,7 +517,7 @@ function ProjectAccessContent() {
                               roleIds: nextRoleIds,
                               blockIdpSync: nextRoleIds.length === 0,
                             },
-                            `Updated project roles for ${label}.`,
+                            t('projects.access.updatedRolesNotice', { member: label }, 'Updated project roles for {member}.'),
                           );
                         }
                       }}
@@ -491,11 +536,15 @@ function ProjectAccessContent() {
                               roleIds: [],
                               blockIdpSync: true,
                             },
-                            `Excluded ${label} from ${targetProjectId}.`,
+                            t(
+                              'projects.access.excludedNotice',
+                              { member: label, projectId: targetProjectId },
+                              'Excluded {member} from {projectId}.',
+                            ),
                           );
                         }}
                       >
-                        Exclude from project
+                        {t('projects.access.excludeFromProject', undefined, 'Exclude from project')}
                       </UIButton>
                       <UIButton
                         size="small"
@@ -509,11 +558,11 @@ function ProjectAccessContent() {
                               roleIds: [],
                               blockIdpSync: false,
                             },
-                            `Restored inherited access for ${label}.`,
+                            t('projects.access.restoredNotice', { member: label }, 'Restored inherited access for {member}.'),
                           );
                         }}
                       >
-                        Restore inheritance
+                        {t('projects.access.restoreInheritance', undefined, 'Restore inheritance')}
                       </UIButton>
                     </UISpace>
                   </div>
@@ -522,7 +571,7 @@ function ProjectAccessContent() {
               columns={[
                 {
                   key: 'member',
-                  title: 'Member',
+                  title: t('projects.access.colMember', undefined, 'Member'),
                   render: (_value, member) => {
                     const label = getMemberDisplayLabel(member);
                     return (
@@ -537,14 +586,14 @@ function ProjectAccessContent() {
                 },
                 {
                   key: 'policy',
-                  title: 'Policy',
+                  title: t('projects.access.colPolicy', undefined, 'Policy'),
                   render: (_value, member) => {
                     const excluded = isExcludedMember(member);
                     return (
                       <UISpace size="small" wrap>
                         {member.isOwner && (
                           <UITag variant="info">
-                            <UIIcon name="lock" /> Owner
+                            <UIIcon name="lock" /> {t('projects.access.ownerBadge', undefined, 'Owner')}
                           </UITag>
                         )}
                         <UITag
@@ -552,16 +601,18 @@ function ProjectAccessContent() {
                             excluded ? 'error' : member.mode === 'explicit' ? 'info' : 'neutral'
                           }
                         >
-                          {excluded
-                            ? 'Excluded'
-                            : member.mode === 'explicit'
-                              ? 'Explicit'
-                              : 'Inherited'}
+                          {policyLabel(member)}
                         </UITag>
                         {member.idpRoleIds && member.idpRoleIds.length > 0 && (
                           <UITag variant="default">
-                            IdP: {member.idpRoleIds.join(', ')}
-                            {excluded || member.blockIdpSync ? ' (blocked)' : ''}
+                            {t(
+                              'projects.access.idpRolesTag',
+                              { roles: member.idpRoleIds.join(', ') },
+                              'IdP: {roles}',
+                            )}
+                            {excluded || member.blockIdpSync
+                              ? ` ${t('projects.access.blockedSuffix', undefined, '(blocked)')}`
+                              : ''}
                           </UITag>
                         )}
                       </UISpace>
@@ -570,7 +621,7 @@ function ProjectAccessContent() {
                 },
                 {
                   key: 'roles',
-                  title: 'Project roles',
+                  title: t('projects.access.colRoles', undefined, 'Project roles'),
                   render: (_value, member) => {
                     const label = getMemberDisplayLabel(member);
                     const excluded = isExcludedMember(member);
@@ -578,8 +629,12 @@ function ProjectAccessContent() {
                     return (
                       <UISelect
                         mode="multiple"
-                        aria-label={`Project roles for ${label}`}
-                        placeholder={excluded ? 'Excluded (zero roles)' : 'Inherited default'}
+                        aria-label={t('projects.access.rolesForMemberAria', { member: label }, 'Project roles for {member}')}
+                        placeholder={
+                          excluded
+                            ? t('projects.access.excludedZeroRoles', undefined, 'Excluded (zero roles)')
+                            : t('projects.access.inheritedDefaultPlaceholder', undefined, 'Inherited default')
+                        }
                         value={member.roleIds}
                         disabled={!canManageMembers || Boolean(member.isOwner) || busy}
                         style={{ minWidth: 220 }}
@@ -595,7 +650,7 @@ function ProjectAccessContent() {
                                 roleIds: nextRoleIds,
                                 blockIdpSync: nextRoleIds.length === 0,
                               },
-                              `Updated project roles for ${label}.`,
+                              t('projects.access.updatedRolesNotice', { member: label }, 'Updated project roles for {member}.'),
                             );
                           }
                         }}
@@ -605,7 +660,7 @@ function ProjectAccessContent() {
                 },
                 {
                   key: 'actions',
-                  title: 'Actions',
+                  title: t('projects.access.colActions', undefined, 'Actions'),
                   render: (_value, member) => {
                     const label = getMemberDisplayLabel(member);
                     const excluded = isExcludedMember(member);
@@ -627,11 +682,15 @@ function ProjectAccessContent() {
                                 roleIds: [],
                                 blockIdpSync: true,
                               },
-                              `Excluded ${label} from ${targetProjectId}.`,
+                              t(
+                                'projects.access.excludedNotice',
+                                { member: label, projectId: targetProjectId },
+                                'Excluded {member} from {projectId}.',
+                              ),
                             );
                           }}
                         >
-                          Exclude from project
+                          {t('projects.access.excludeFromProject', undefined, 'Exclude from project')}
                         </UIButton>
                         <UIButton
                           size="small"
@@ -650,11 +709,11 @@ function ProjectAccessContent() {
                                 roleIds: [],
                                 blockIdpSync: false,
                               },
-                              `Restored inherited access for ${label}.`,
+                              t('projects.access.restoredNotice', { member: label }, 'Restored inherited access for {member}.'),
                             );
                           }}
                         >
-                          Restore inheritance
+                          {t('projects.access.restoreInheritance', undefined, 'Restore inheritance')}
                         </UIButton>
                       </UISpace>
                     );

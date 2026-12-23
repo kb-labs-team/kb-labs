@@ -1,13 +1,15 @@
 import * as React from 'react';
 import { matchPath, useLocation, useNavigate } from 'react-router-dom';
-import { PageContextProvider, ProjectScopeProvider, type PageContext } from '@kb-labs/studio-hooks';
+import { PageContextProvider, resolveLocalizedText, useLocale, type PageContext } from '@kb-labs/studio-hooks';
 import { UIButton } from '@kb-labs/studio-ui-kit';
 import styles from './ui/kb-sidebar.module.css';
-import { loadPluginModule } from '@kb-labs/studio-federation';
+import {
+  PluginPanelContainer,
+  loadPluginModule,
+} from '@kb-labs/studio-federation';
 import type {
   StudioAttention,
   StudioAttentionModule,
-  StudioPanelProps,
   StudioPluginEntryV2,
 } from '@kb-labs/plugin-contracts';
 import { AuthContext } from '../auth/auth-provider';
@@ -15,21 +17,6 @@ import { canMountPluginPanel } from '../utils/plugin-access';
 import type { PluginNavModel } from '../utils/plugin-navigation';
 import { buildPanelDestinationUrl } from '../utils/plugin-panel-navigation';
 import { subscribePluginAttention } from '../utils/plugin-attention';
-
-type PanelComponent = React.ComponentType<StudioPanelProps>;
-
-class PanelBoundary extends React.Component<{
-  children: React.ReactNode;
-  fallback: React.ReactNode;
-}, { failed: boolean }> {
-  override state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  override render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
-  }
-}
 
 export function PluginContextPanel({
   plugin,
@@ -45,6 +32,7 @@ export function PluginContextPanel({
   permissions?: ReadonlySet<string>;
   onAfterNavigate?: () => void;
 }) {
+  const { t } = useLocale();
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const auth = React.useContext(AuthContext);
@@ -63,45 +51,6 @@ export function PluginContextPanel({
   );
 
   const [attempt, retry] = React.useReducer((n: number) => n + 1, 0);
-  const [loaded, setLoaded] = React.useState<{
-    key: string;
-    component?: PanelComponent;
-    failed?: boolean;
-  }>();
-  const loadKey = JSON.stringify([
-    plugin.remoteName,
-    plugin.remoteEntryUrl,
-    plugin.panel?.entry,
-    projectId,
-    attempt,
-  ]);
-
-  React.useEffect(() => {
-    let active = true;
-    if (plugin.panel && canMount) {
-      void loadPluginModule<{ default: PanelComponent }>(
-        plugin.remoteName,
-        plugin.panel.entry,
-        plugin.remoteEntryUrl,
-      )
-        .then((module) => {
-          if (!module.default) {
-            throw new Error('Panel has no default export');
-          }
-          if (active) {
-            setLoaded({ key: loadKey, component: module.default });
-          }
-        })
-        .catch(() => {
-          if (active) {
-            setLoaded({ key: loadKey, failed: true });
-          }
-        });
-    }
-    return () => {
-      active = false;
-    };
-  }, [plugin.remoteName, plugin.remoteEntryUrl, plugin.panel, loadKey, canMount]);
 
   const destinations = model.routes.map((route) => ({
     id: route.pageId,
@@ -127,19 +76,12 @@ export function PluginContextPanel({
           variant="text"
           className={styles.panelLink}
           role="menuitem"
-          aria-current={
-            matchPath({ path: destination.path, end: true }, pathname) ? 'page' : undefined
-          }
+          aria-current={matchPath({ path: destination.path, end: true }, pathname) ? 'page' : undefined}
           onClick={() => go(destination.id)}
         >
           {destination.label}
         </UIButton>
       ))}
-      {canMount && loaded?.key === loadKey && loaded.failed && (
-        <UIButton variant="text" onClick={retry}>
-          Retry panel
-        </UIButton>
-      )}
     </div>
   );
 
@@ -153,64 +95,89 @@ export function PluginContextPanel({
     [plugin.pluginId, effectivePermissionSet],
   );
 
-  if (!canMount || loaded?.key !== loadKey || !loaded.component) {
+  if (!canMount) {
     return fallback;
   }
 
-  const Component = loaded.component;
   const errorFallback = (
     <>
       {fallback}
       <UIButton variant="text" onClick={retry}>
-        Retry panel
+        {t('plugin.retryPanel', undefined, 'Retry panel')}
       </UIButton>
     </>
   );
 
   return (
-    <ProjectScopeProvider projectId={projectId}>
-      <PageContextProvider value={pageContextValue}>
-        <PanelBoundary key={loadKey} fallback={errorFallback}>
-          <Component
-            projectId={projectId}
-            pathname={pathname}
-            search={search}
-            destinations={destinations}
-            navigate={go}
-          />
-        </PanelBoundary>
-      </PageContextProvider>
-    </ProjectScopeProvider>
+    <PageContextProvider value={pageContextValue}>
+      <PluginPanelContainer
+        plugin={plugin}
+        projectId={projectId}
+        pathname={pathname}
+        search={search}
+        destinations={destinations}
+        navigate={go}
+        attempt={attempt}
+        fallback={fallback}
+        errorFallback={errorFallback}
+      />
+    </PageContextProvider>
   );
 }
 
-/** Subscribe independently of the selected panel so rail indicators stay current. */
+/**
+ * Subscribe independently of the selected panel so rail indicators stay current.
+ * Intentionally keeps `locale` OUT of the subscription scope key so switching
+ * languages re-formats `attention.localized` without tearing down subscriptions.
+ */
 export function usePluginAttention(
   plugins: readonly StudioPluginEntryV2[],
   projectId: string | null,
   identityScope: string,
 ): ReadonlyMap<string, string> {
+  const { locale, getCachedPluginDictionary } = useLocale();
   const scope = JSON.stringify([projectId, identityScope, plugins]);
-  const [state, setState] = React.useState<{ scope: string; labels: Map<string, string> }>();
+  const [state, setState] = React.useState<{ scope: string; entries: Map<string, StudioAttention> }>();
+
   React.useEffect(() => {
     const publish = (id: string, attention: StudioAttention | null) => {
       setState((previous) => {
-        const labels = new Map(previous?.scope === scope ? previous.labels : []);
+        const entries = new Map(previous?.scope === scope ? previous.entries : []);
         if (attention?.label) {
-          labels.set(id, attention.label);
+          entries.set(id, attention);
         } else {
-          labels.delete(id);
+          entries.delete(id);
         }
-        return { scope, labels };
+        return { scope, entries };
       });
     };
     return subscribePluginAttention(
       plugins,
       projectId,
-      (plugin, entry) =>
-        loadPluginModule<StudioAttentionModule>(plugin.remoteName, entry, plugin.remoteEntryUrl),
+      (plugin, entry) => loadPluginModule<StudioAttentionModule>(plugin.remoteName, entry, plugin.remoteEntryUrl),
       publish,
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope]);
-  return state?.scope === scope ? state.labels : new Map();
+
+  return React.useMemo(() => {
+    const labels = new Map<string, string>();
+    if (state?.scope !== scope) {
+      return labels;
+    }
+    const byId = new Map(plugins.map((p) => [p.pluginId, p]));
+    for (const [pluginId, attention] of state.entries.entries()) {
+      const plugin = byId.get(pluginId);
+      const pluginScope = plugin ? { pluginId: plugin.pluginId, pluginVersion: plugin.pluginVersion, projectId, i18n: plugin.i18n } : null;
+      const activeDict = pluginScope && plugin?.i18n ? getCachedPluginDictionary?.(pluginScope, locale) : undefined;
+      const enDict = pluginScope && plugin?.i18n && locale !== 'en'
+        ? getCachedPluginDictionary?.(pluginScope, 'en')
+        : activeDict;
+      labels.set(
+        pluginId,
+        resolveLocalizedText(attention.localized, attention.label, locale, activeDict, enDict),
+      );
+    }
+    return labels;
+  }, [state, scope, plugins, projectId, locale, getCachedPluginDictionary]);
 }

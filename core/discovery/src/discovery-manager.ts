@@ -391,14 +391,25 @@ export class DiscoveryManager {
     // Verify integrity for non-local packages. Local packages change frequently
     // (rebuilds, version bumps) — integrity is updated at install/sync time, not here.
     const expectedTreeIntegrity = entry
-      ? (entry as { treeIntegrity?: string }).treeIntegrity ?? (entry.integrity?.startsWith('sha256-') ? entry.integrity : undefined)
+      ? entry.treeIntegrity ?? (entry.integrity?.startsWith('sha256-') ? entry.integrity : undefined)
       : undefined;
+    const hasArchiveSha256 =
+      entry?.source === 'marketplace' &&
+      typeof entry.artifactSha256 === 'string' &&
+      /^[a-f0-9]{64}$/.test(entry.artifactSha256);
+    // Tarball sha512 SRI cannot be compared against the sha256 directory-tree hash.
+    const skipTarballSriTreeCheck =
+      hasArchiveSha256 &&
+      !expectedTreeIntegrity &&
+      Boolean(entry.integrity?.startsWith('sha512-'));
     if (this.verifyIntegrity && entry && entry.source !== 'local') {
       if (entry.resolvedPath && (expectedTreeIntegrity ?? entry.integrity)) {
-        const expected = expectedTreeIntegrity ?? entry.integrity!;
-        const ok = await this.checkIntegrity(packageRoot, expected, id, diag);
-        if (!ok) {
-          return fail('integrity', `Integrity mismatch for "${id}"`);
+        if (!skipTarballSriTreeCheck) {
+          const expected = expectedTreeIntegrity ?? entry.integrity!;
+          const ok = await this.checkIntegrity(packageRoot, expected, id, diag);
+          if (!ok) {
+            return fail('integrity', `Integrity mismatch for "${id}"`);
+          }
         }
       } else if (!entry.resolvedPath && expectedTreeIntegrity) {
         const ok = await this.checkIntegrity(packageRoot, expectedTreeIntegrity, id, diag);

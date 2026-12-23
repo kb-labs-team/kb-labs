@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react';
+import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UIAlert,
   UIButton,
@@ -40,20 +41,8 @@ interface InvitesResponse {
   invites: InviteRecord[];
 }
 
-function formatInviteRoleLabel(invite: InviteRecord): string {
-  if (invite.orgRoleIds && invite.orgRoleIds.length > 0) {
-    return invite.orgRoleIds.join(', ');
-  }
-  return invite.groupId === 'tenant-admin' ? 'Admin' : 'Member';
-}
-
-function formatInviteStatusLabel(invite: InviteRecord): string {
-  const roleLabel = formatInviteRoleLabel(invite);
-  const modePrefix = invite.authMode === 'sso-only' ? 'SSO · ' : '';
-  return `${modePrefix}${roleLabel} · ${invite.status}`;
-}
-
 function InvitesList() {
+  const { t } = useLocale();
   const [invites, setInvites] = React.useState<InviteRecord[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [email, setEmail] = React.useState('');
@@ -72,11 +61,11 @@ function InvitesList() {
       const data = await authClient.fetch<InvitesResponse>('/auth/invites');
       setInvites(data.invites);
     } catch {
-      setError('Failed to load invites');
+      setError(t('admin.invites.loadError', undefined, 'Failed to load invites'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   React.useEffect(() => {
     void loadInvites();
@@ -102,9 +91,15 @@ function InvitesList() {
       });
       if (data?.activationUrl) {
         await navigator.clipboard.writeText(data.activationUrl);
-        setCopyMessage('Activation URL copied to clipboard!');
+        setCopyMessage(t('admin.invites.copied', undefined, 'Activation URL copied to clipboard!'));
       } else {
-        setCopyMessage(`Passwordless SSO invite created for ${email}.`);
+        setCopyMessage(
+          t(
+            'admin.invites.ssoCreated',
+            { email },
+            'Passwordless SSO invite created for {email}.',
+          ),
+        );
       }
       setEmail('');
       await loadInvites();
@@ -115,7 +110,7 @@ function InvitesList() {
           ? body.error
           : typeof body?.error?.message === 'string'
             ? body.error.message
-            : 'Failed to create invite';
+            : t('admin.invites.createError', undefined, 'Failed to create invite');
       setError(errMsg);
     } finally {
       setCreating(false);
@@ -134,58 +129,67 @@ function InvitesList() {
       setRevokeTarget(null);
       await loadInvites();
     } catch {
-      setError('Failed to revoke invite');
+      setError(t('admin.invites.revokeError', undefined, 'Failed to revoke invite'));
     } finally {
       setRevoking(false);
     }
   };
 
+  const formatInviteStatus = (invite: InviteRecord) => {
+    const roleLabel = invite.orgRoleIds && invite.orgRoleIds.length > 0
+      ? invite.orgRoleIds.join(', ')
+      : invite.groupId === 'tenant-admin'
+        ? t('admin.invites.roleAdmin', undefined, 'Admin')
+        : t('admin.invites.roleMember', undefined, 'Member');
+    const modePrefix = invite.authMode === 'sso-only' ? 'SSO · ' : '';
+    const statusLabel = invite.status === 'active'
+      ? t('admin.invites.status.active', undefined, 'active')
+      : invite.status === 'used'
+        ? t('admin.invites.status.used', undefined, 'used')
+        : t('admin.invites.status.revoked', undefined, 'revoked');
+    return `${modePrefix}${roleLabel} · ${statusLabel}`;
+  };
+
   return (
     <>
-      <UIPageHeader title="Invites" />
+      <UIPageHeader title={t('admin.invites.title', undefined, 'Invites')} />
 
       {/* Create invite form */}
       <form
-        aria-label="create invite form"
-        onSubmit={(e) => {
-          void handleCreate(e);
-        }}
+        aria-label={t('admin.invites.formAriaLabel', undefined, 'create invite form')}
+        onSubmit={(e) => { void handleCreate(e); }}
         className={styles.inviteForm}
         noValidate
       >
         <UIInput
           id="invite-email"
           type="email"
-          placeholder="Email address"
+          placeholder={t('admin.invites.emailPlaceholder', undefined, 'Email address')}
           required
           value={email}
           onChange={setEmail}
-          aria-label="Invite email"
+          aria-label={t('admin.invites.emailAriaLabel', undefined, 'Invite email')}
           className={styles.inviteEmail}
         />
         <UISelect
           id="invite-role"
-          aria-label="Invite role"
+          aria-label={t('admin.invites.roleAriaLabel', undefined, 'Invite role')}
           value={role}
           options={[
-            { value: 'member', label: 'Member' },
-            { value: 'admin', label: 'Admin' },
+            { value: 'member', label: t('admin.invites.roleMember', undefined, 'Member') },
+            { value: 'admin', label: t('admin.invites.roleAdmin', undefined, 'Admin') },
           ]}
-          onChange={(value) => {
-            if (value === 'member' || value === 'admin') {
-              setRole(value);
-            }
-          }}
+          onChange={value => { if (value === 'member' || value === 'admin') { setRole(value); } }}
           className={styles.inviteRole}
         />
         <UISelect
           id="invite-auth-mode"
-          aria-label="Invite auth mode"
+          aria-label={t('admin.invites.authModeAriaLabel', undefined, 'Invite auth mode')}
           value={authMode}
           options={[
-            { value: 'password', label: 'Password link' },
-            { value: 'sso-only', label: 'SSO only (passwordless)' },
-            { value: 'any', label: 'Password or SSO' },
+            { value: 'password', label: t('admin.invites.authModePassword', undefined, 'Password link') },
+            { value: 'sso-only', label: t('admin.invites.authModeSsoOnly', undefined, 'SSO only (passwordless)') },
+            { value: 'any', label: t('admin.invites.authModeAny', undefined, 'Password or SSO') },
           ]}
           onChange={(value) => {
             if (value === 'password' || value === 'sso-only' || value === 'any') {
@@ -195,7 +199,9 @@ function InvitesList() {
           style={{ minWidth: 176 }}
         />
         <UIButton htmlType="submit" variant="primary" loading={creating} disabled={creating}>
-          {creating ? 'Inviting…' : 'Invite'}
+          {creating
+            ? t('admin.invites.inviting', undefined, 'Inviting…')
+            : t('admin.invites.invite', undefined, 'Invite')}
         </UIButton>
       </form>
 
@@ -214,7 +220,7 @@ function InvitesList() {
 
       {!loading && invites.length > 0 && (
         <UITable<InviteRecord>
-          ariaLabel="Tenant invites"
+          ariaLabel={t('admin.invites.tableAriaLabel', undefined, 'Tenant invites')}
           dataSource={invites}
           rowKey="inviteId"
           pagination={false}
@@ -226,71 +232,47 @@ function InvitesList() {
                   {invite.email}
                 </span>
                 <UIStatusMark
-                  tone={
-                    invite.status === 'active'
-                      ? 'success'
-                      : invite.status === 'revoked'
-                        ? 'error'
-                        : 'default'
-                  }
-                  label={formatInviteStatusLabel(invite)}
+                  tone={invite.status === 'active' ? 'success' : invite.status === 'revoked' ? 'error' : 'default'}
+                  label={formatInviteStatus(invite)}
                   muted={invite.status === 'used'}
                 />
               </div>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  fontSize: 12.5,
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                <span>
-                  Expires <UITimestamp value={invite.expiresAt} mode="compact" />
-                </span>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                <span>{t('admin.invites.expires', undefined, 'Expires')} <UITimestamp value={invite.expiresAt} mode="compact" /></span>
                 {invite.status === 'active' && (
                   <UIButton size="small" danger onClick={() => setRevokeTarget(invite)}>
-                    Revoke
+                    {t('admin.invites.revoke', undefined, 'Revoke')}
                   </UIButton>
                 )}
               </div>
             </div>
           )}
           columns={[
-            { key: 'email', title: 'Email', dataIndex: 'email' },
+            { key: 'email', title: t('admin.invites.colEmail', undefined, 'Email'), dataIndex: 'email' },
             {
               key: 'status',
-              title: 'Status',
+              title: t('admin.invites.colStatus', undefined, 'Status'),
               render: (_value, invite) => (
                 <UIStatusMark
-                  tone={
-                    invite.status === 'active'
-                      ? 'success'
-                      : invite.status === 'revoked'
-                        ? 'error'
-                        : 'default'
-                  }
-                  label={formatInviteStatusLabel(invite)}
+                  tone={invite.status === 'active' ? 'success' : invite.status === 'revoked' ? 'error' : 'default'}
+                  label={formatInviteStatus(invite)}
                   muted={invite.status === 'used'}
                 />
               ),
             },
             {
               key: 'expiresAt',
-              title: 'Expires',
+              title: t('admin.invites.colExpires', undefined, 'Expires'),
               render: (_value, invite) => <UITimestamp value={invite.expiresAt} mode="compact" />,
             },
             {
               key: 'actions',
-              title: 'Actions',
-              render: (_value, invite) =>
-                invite.status === 'active' ? (
-                  <UIButton size="small" danger onClick={() => setRevokeTarget(invite)}>
-                    Revoke
-                  </UIButton>
-                ) : null,
+              title: t('admin.invites.colActions', undefined, 'Actions'),
+              render: (_value, invite) => invite.status === 'active' ? (
+                <UIButton size="small" danger onClick={() => setRevokeTarget(invite)}>
+                  {t('admin.invites.revoke', undefined, 'Revoke')}
+                </UIButton>
+              ) : null,
             },
           ]}
         />
@@ -298,16 +280,18 @@ function InvitesList() {
 
       {!loading && invites.length === 0 && (
         <UIEmptyState
-          title="No pending invites"
-          description="Send an invite above to give a teammate access."
+          title={t('admin.invites.emptyTitle', undefined, 'No pending invites')}
+          description={t('admin.invites.emptyDescription', undefined, 'Send an invite above to give a teammate access.')}
         />
       )}
 
       <UIConfirmModal
         open={revokeTarget !== null}
-        title={revokeTarget ? `Revoke invite for ${revokeTarget.email}?` : 'Revoke invite?'}
-        description="The activation link will immediately stop working."
-        confirmLabel="Revoke"
+        title={revokeTarget
+          ? t('admin.invites.confirmRevokeTitle', { email: revokeTarget.email }, 'Revoke invite for {email}?')
+          : t('admin.invites.confirmRevokeFallbackTitle', undefined, 'Revoke invite?')}
+        description={t('admin.invites.confirmRevokeDescription', undefined, 'The activation link will immediately stop working.')}
+        confirmLabel={t('admin.invites.revoke', undefined, 'Revoke')}
         danger
         loading={revoking}
         onCancel={() => setRevokeTarget(null)}
@@ -318,17 +302,10 @@ function InvitesList() {
 }
 
 export function AdminInvitesPage({ embedded = false }: { embedded?: boolean }) {
+  const { t } = useLocale();
   return (
     <RequirePermission permission="invites:read">
-      {embedded ? (
-        <section aria-label="Invites">
-          <InvitesList />
-        </section>
-      ) : (
-        <UIPage>
-          <InvitesList />
-        </UIPage>
-      )}
+      {embedded ? <section aria-label={t('admin.invites.ariaLabel', undefined, 'Invites')}><InvitesList /></section> : <UIPage><InvitesList /></UIPage>}
     </RequirePermission>
   );
 }

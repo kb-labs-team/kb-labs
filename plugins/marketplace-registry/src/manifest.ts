@@ -23,6 +23,10 @@ export const manifest = {
     tags: ['marketplace', 'registry', 'publish'],
   },
 
+  i18n: {
+    locales: ['en', 'ru'],
+  },
+
   cli: {
     groupMeta: [
       { path: 'hub', describe: 'KB Labs Hub publishing (plugin author tools)' },

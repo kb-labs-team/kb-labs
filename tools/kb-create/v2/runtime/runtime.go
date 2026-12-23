@@ -258,12 +258,38 @@ func apply(ctx context.Context, plan contracts.ResolvedInstallPlan, deps Depende
 	return result, nil
 }
 
+func localizeMarketplaceNpmPins(pins []contracts.MarketplacePackagePin, npmURL string) []contracts.MarketplacePackagePin {
+	localized := make([]contracts.MarketplacePackagePin, len(pins))
+	for index, pin := range pins {
+		if npmURL != "" && pin.Source.Kind == "npm" {
+			pin.Source.URL = npmURL
+		}
+		if len(pin.RuntimeDependencies) > 0 {
+			deps := make([]contracts.RuntimeDependency, len(pin.RuntimeDependencies))
+			for depIndex, dep := range pin.RuntimeDependencies {
+				if dep.Source != nil {
+					source := *dep.Source
+					if npmURL != "" && dep.Owner == "marketplace" && source.Kind == "npm" {
+						source.URL = npmURL
+					}
+					dep.Source = &source
+				}
+				deps[depIndex] = dep
+			}
+			pin.RuntimeDependencies = deps
+		}
+		localized[index] = pin
+	}
+	return localized
+}
+
 func bootstrapMarketplaceDefaults(ctx context.Context, plan contracts.ResolvedInstallPlan, bootstrapper MarketplaceBootstrapper, preserved []marketplace.PreservedEntry) ([]contracts.MarketplaceInstallRecord, error) {
 	if len(plan.MarketplaceDefaults) == 0 && len(preserved) == 0 {
 		return nil, nil
 	}
-	managedCandidate := make(map[string]bool, len(plan.MarketplaceDefaults))
-	for _, pin := range plan.MarketplaceDefaults {
+	effectivePins := localizeMarketplaceNpmPins(plan.MarketplaceDefaults, plan.MarketplaceNpmURL)
+	managedCandidate := make(map[string]bool, len(effectivePins))
+	for _, pin := range effectivePins {
 		managedCandidate[pin.ID] = true
 	}
 	filtered := make([]marketplace.PreservedEntry, 0, len(preserved))
@@ -277,14 +303,14 @@ func bootstrapMarketplaceDefaults(ctx context.Context, plan contracts.ResolvedIn
 		filtered = append(filtered, entry)
 	}
 	preserved = filtered
-	if len(plan.MarketplaceDefaults) == 0 && len(preserved) == 0 {
+	if len(effectivePins) == 0 && len(preserved) == 0 {
 		return nil, nil
 	}
 	preservedByID := make(map[string]marketplace.PreservedEntry, len(preserved))
 	for _, entry := range preserved {
 		preservedByID[entry.ID] = entry
 	}
-	for _, pin := range plan.MarketplaceDefaults {
+	for _, pin := range effectivePins {
 		if old, exists := preservedByID[pin.ID]; exists {
 			entry := old.Entry
 			sameIdentity := old.Kind == "adapter" && old.Package == pin.Package && entry.Version == pin.Version && entry.Integrity == pin.Integrity && entry.MarketplaceSource == pin.Source.Kind && entry.MarketplaceSourceURL == pin.Source.URL && old.ArchiveSHA256() == pin.SHA256
@@ -309,7 +335,7 @@ func bootstrapMarketplaceDefaults(ctx context.Context, plan contracts.ResolvedIn
 		}
 		sealed = append(sealed, artifact)
 	}
-	installed, err := bootstrapper.Bootstrap(ctx, plan.Request.PlatformRoot, plan.MarketplaceDefaults, preserved, sealed, plan.PlatformRuntimeArtifacts)
+	installed, err := bootstrapper.Bootstrap(ctx, plan.Request.PlatformRoot, effectivePins, preserved, sealed, plan.PlatformRuntimeArtifacts)
 	if err != nil {
 		var busy *marketplace.MutationBusyError
 		if errors.As(err, &busy) {
@@ -321,8 +347,8 @@ func bootstrapMarketplaceDefaults(ctx context.Context, plan contracts.ResolvedIn
 		}
 		return nil, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "configured Marketplace sources", err)
 	}
-	if len(installed) != len(plan.MarketplaceDefaults) {
-		return nil, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "Marketplace bootstrap result", fmt.Errorf("Marketplace returned %d installed records for %d exact pins", len(installed), len(plan.MarketplaceDefaults)))
+	if len(installed) != len(effectivePins) {
+		return nil, contracts.MarketplaceInstallDiagnostic("the release-pinned default adapters", "Marketplace bootstrap result", fmt.Errorf("Marketplace returned %d installed records for %d exact pins", len(installed), len(effectivePins)))
 	}
 	installedByID := make(map[string]contracts.MarketplaceInstallRecord, len(installed))
 	for _, result := range installed {
@@ -334,7 +360,7 @@ func bootstrapMarketplaceDefaults(ctx context.Context, plan contracts.ResolvedIn
 		}
 		installedByID[result.ID] = result
 	}
-	for _, pin := range plan.MarketplaceDefaults {
+	for _, pin := range effectivePins {
 		result, exists := installedByID[pin.ID]
 		if !exists {
 			return nil, contracts.MarketplaceInstallDiagnostic(pin.Package+"@"+pin.Version, pin.Source.Kind, fmt.Errorf("Marketplace result omitted sealed package identity %q", pin.ID))
@@ -348,7 +374,7 @@ func bootstrapMarketplaceDefaults(ctx context.Context, plan contracts.ResolvedIn
 		installedByID[pin.ID] = result
 	}
 	installed = installed[:0]
-	for _, pin := range plan.MarketplaceDefaults {
+	for _, pin := range effectivePins {
 		installed = append(installed, installedByID[pin.ID])
 	}
 	byID := make(map[string]contracts.MarketplaceInstallRecord, len(preserved)+len(installed))
