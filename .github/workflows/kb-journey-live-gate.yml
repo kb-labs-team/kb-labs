@@ -647,7 +647,7 @@ jobs:
   macos_shards:
     name: macOS shard / ${{ matrix.shard }}
     needs: [prepare, base_snapshot_macos]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.mode == 'validate' || needs.base_snapshot_macos.result == 'success') && needs.prepare.outputs.macos_shards != '' && needs.prepare.outputs.macos_shards != '[]' }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.mode == 'live' && needs.base_snapshot_macos.result == 'success' && needs.prepare.outputs.macos_shards != '' && needs.prepare.outputs.macos_shards != '[]' }}
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:

@@ -1,0 +1,121 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "ru",
+  "manifest": {
+    "display": {
+      "name": "FinOps",
+      "description": "Учёт регулярных продлений инфраструктуры, история оплат и дорогие места в GitHub Actions."
+    },
+    "pages": {
+      "finops.overview": {
+        "title": "Обзор"
+      },
+      "finops.renewals": {
+        "title": "Продления"
+      },
+      "finops.ci": {
+        "title": "CI и Actions"
+      }
+    },
+    "menus": {
+      "finops": {
+        "label": "FinOps",
+        "shortLabel": "FinOps"
+      },
+      "finops.overview": {
+        "label": "Обзор"
+      },
+      "finops.renewals": {
+        "label": "Продления"
+      },
+      "finops.ci": {
+        "label": "CI и Actions"
+      }
+    }
+  },
+  "ui": {
+    "nav.ariaLabel": "Навигация FinOps",
+    "nav.overview": "Обзор",
+    "nav.renewals": "Продления",
+    "nav.ci": "CI и Actions",
+    "status.healthy": "В норме",
+    "status.warn": "Внимание",
+    "status.critical": "Критично",
+    "common.syncNow": "Обновить",
+    "common.syncing": "Обновление...",
+    "common.retry": "Повторить",
+    "common.cancel": "Отмена",
+    "common.markPaid": "Оплачено",
+    "common.openBilling": "Биллинг",
+    "common.viewAll": "Смотреть все",
+    "common.none": "Нет",
+    "overview.title": "FinOps",
+    "overview.subtitle": "Продления инфраструктуры, ежемесячный расход и дорогие места в GitHub Actions.",
+    "overview.unavailable": "Данные FinOps недоступны",
+    "overview.unavailableHint": "Настройте plugins.finops в kb.config.local.jsonc и выполните kb finops sync.",
+    "overview.metrics.monthlyBurn": "Расход в месяц",
+    "overview.metrics.dueNext14d": "К оплате за 14 дн",
+    "overview.metrics.ciBillable": "CI billable мин",
+    "overview.metrics.ciWasted": "Потери CI",
+    "overview.attentionTitle": "Требует внимания",
+    "overview.attentionEmpty": "Нет активных аномалий по расходам и продлениям.",
+    "overview.upcomingTitle": "Ближайшие оплаты",
+    "overview.upcomingEmpty": "Регулярные оплаты пока не настроены.",
+    "overview.hotspotsTitle": "Самые дорогие CI-джобы",
+    "overview.hotspotsEmpty": "Снапшоты GitHub Actions ещё не собраны.",
+    "overview.syncSuccess": "Телеметрия FinOps обновлена",
+    "overview.paidSuccess": "Оплата зафиксирована",
+    "renewals.title": "Продления и подписки",
+    "renewals.subtitle": "Регулярные оплаты VPS, доменов, облаков, AI и SaaS с локальной историей.",
+    "renewals.searchPlaceholder": "Поиск позиции или провайдера",
+    "renewals.filterAll": "Все",
+    "renewals.filterOverdue": "Просрочено",
+    "renewals.filterDueSoon": "Скоро",
+    "renewals.filterUpcoming": "Предстоящие",
+    "renewals.colName": "Позиция",
+    "renewals.colCategory": "Категория",
+    "renewals.colCost": "Сумма",
+    "renewals.colCycle": "Период",
+    "renewals.colDue": "Следующая оплата",
+    "renewals.colStatus": "Статус",
+    "renewals.colActions": "Действия",
+    "renewals.statusOverdue": "Просрочено",
+    "renewals.statusDueSoon": "Скоро",
+    "renewals.statusUpcoming": "Планово",
+    "renewals.statusDisabled": "На паузе",
+    "renewals.autoRenew": "Автопродление",
+    "renewals.manualRenew": "Вручную",
+    "renewals.modalTitle": "Зафиксировать оплату",
+    "renewals.modalDescription": "Сдвигает дату следующего продления и добавляет запись в локальную историю.",
+    "renewals.amountLabel": "Оплаченная сумма",
+    "renewals.noteLabel": "Заметка (необязательно)",
+    "renewals.notePlaceholder": "Номер счёта или подсказка по карте",
+    "renewals.historyTitle": "Последние оплаты",
+    "renewals.historyEmpty": "Оплаты ещё не фиксировались.",
+    "renewals.emptyTitle": "Нет подходящих продлений",
+    "renewals.emptyDescription": "Добавьте позиции в plugins.finops.items внутри .kb/kb.config.local.jsonc.",
+    "ci.title": "CI и GitHub Actions",
+    "ci.subtitle": "Эффективные минуты (1x/2x/10x), потери на фейлах, доля macOS и кэш Actions.",
+    "ci.metrics.billable": "Billable мин",
+    "ci.metrics.wasted": "Доля потерь",
+    "ci.metrics.macos": "Доля macOS 10x",
+    "ci.metrics.dailyHours": "Часы раннеров/день",
+    "ci.metrics.cache": "Кэш Actions",
+    "ci.chartTitle": "Workflow: billable vs потерянные минуты",
+    "ci.chartSubtitle": "Топ workflow по эффективным минутам",
+    "ci.workflowsTitle": "Workflow",
+    "ci.jobsTitle": "Самые дорогие джобы",
+    "ci.colWorkflow": "Workflow",
+    "ci.colJob": "Джоб",
+    "ci.colOs": "OS",
+    "ci.colRuns": "Запуски",
+    "ci.colBillable": "Billable",
+    "ci.colWasted": "Потери",
+    "ci.colMacos": "macOS %",
+    "ci.colFail": "Ошибки",
+    "ci.missingToken": "Нет токена",
+    "ci.sourceError": "Ошибка сбора",
+    "ci.emptyTitle": "Нет данных по CI",
+    "ci.emptyDescription": "Настройте plugins.finops.githubActions и нажмите Обновить."
+  }
+}

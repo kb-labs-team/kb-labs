@@ -35,6 +35,10 @@ test('kb-journey live gate enforces require_secured and dynamically discovers al
   const goSuitesStep = liveGate.jobs.go_suites.steps.find(step => step.name === 'Run registered Go suites and emit timing report');
   assert.match(goSuitesStep.run, /kb-journey" list-suites --json/);
 
+  for (const jobId of ['base_snapshot_macos', 'macos_shards', 'go_suites_macos']) {
+    assert.match(liveGate.jobs[jobId].if, /needs\.prepare\.outputs\.mode == 'live'/, `${jobId} must run only in live mode`);
+  }
+
   for (const jobId of ['linux_shards', 'macos_shards']) {
     const runStep = liveGate.jobs[jobId].steps.find(step => step.name === 'Run shard and emit timing report');
     assert.equal(runStep.env.KB_STUDIO_FIRST_TIER_JOURNEY, '1');

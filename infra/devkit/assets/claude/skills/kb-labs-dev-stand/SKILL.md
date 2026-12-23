@@ -116,6 +116,15 @@ copy, commit, or delete it as a troubleshooting shortcut. Startup diagnostics
 are designed to redact secret-like values; still review output before sharing
 it externally.
 
+Keep machine-specific overrides (private hosts, local plugin settings, personal
+billing/ops config) in `.kb/kb.config.local.jsonc` (gitignored, layered above
+`.kb/kb.config.jsonc` and below `.kb/kb.config.override.json`). When running
+`scripts/dev-stand.sh setup` or `start` from a linked Git worktree, any absent
+`.kb/kb.config.local.jsonc` or `.kb/kb.config.local.json` is copied from the
+main checkout automatically without overwriting an existing worktree file. Use
+`./kb config show --trace` (or `--overrides-only`, `--field <prefix>`) to
+inspect the exact layer stack and redacted override history.
+
 ## Use Studio
 
 Open the Studio URL printed by `setup` or `start`. Before adding a project,

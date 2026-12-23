@@ -7,7 +7,7 @@ on:
   pull_request:
     # A maintainer can request the expensive full regression by adding
     # `full-ci`; removing it returns the PR to the affected-only lane.
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
 
 permissions:
   # e2e-platform publishes flaky-history to the ci-data branch. Jobs below
@@ -66,7 +66,7 @@ jobs:
         run: pnpm deps:lint
       - name: Run CI workflow and affected-selection regression tests
         if: steps.draft-route.outputs.docs_only != 'true'
-        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs
+        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/nightly-schedule-gate.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs
 
   # Run release preflight only when changed inputs can affect packaging.
   affected-release-preflight:
@@ -383,7 +383,7 @@ jobs:
   advisory-test-plan:
     name: Advisory / Affected test plan
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [build-tools, e2e-test-plan]
     outputs:
       effective_base: ${{ needs.e2e-test-plan.outputs.effective_base }}
@@ -448,7 +448,7 @@ jobs:
   advisory-checks:
     name: Advisory / Affected checks (${{ matrix.lane }})
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.warm-build.outputs.build_available == 'true'
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.warm-build.outputs.build_available == 'true'
     needs: [build-tools, warm-build, advisory-test-plan]
     timeout-minutes: 45
     strategy:
@@ -548,7 +548,7 @@ jobs:
   advisory-feedback:
     name: Advisory / Feedback summary
     runs-on: ubuntu-latest
-    if: always() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+    if: always() && github.event_name == 'pull_request' && !github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [warm-build, advisory-test-plan, advisory-checks]
     permissions:
       contents: read
@@ -729,7 +729,7 @@ jobs:
     outputs:
       build_available: ${{ steps.identity.outputs.has_build }}
       artifact_name: ${{ steps.identity.outputs.key }}
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.preflight.outputs.docs_only != 'true' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && needs.preflight.outputs.docs_only != 'true' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [build-tools, preflight]
     permissions:
       contents: read
@@ -783,8 +783,9 @@ jobs:
       - uses: ./.github/actions/devkit-cas
         id: cas
         with:
-          mode: off
+          mode: read-only
           namespace: pr-warm-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-trusted-master: 'true'
       - name: Build affected packages
         if: steps.identity.outputs.has_build == 'true'
         run: ./tools/kb-devkit/kb-devkit run build --affected --diff-only

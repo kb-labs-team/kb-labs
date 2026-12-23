@@ -103,9 +103,13 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
   assert.ok(warm.steps.some(step => step.name === 'Integration test affected JSON selection with kb-devkit'
     && step.run.includes('affected-selection-cli.integration.test.mjs')));
   const warmCas = warm.steps.find(step => step.uses === './.github/actions/devkit-cas');
-  assert.equal(warmCas.with.mode, 'off');
-  assert.match(readFileSync(join(root, '.github/actions/devkit-cas/resolve-shared-root.sh'), 'utf8'), /mkdir -p "\$store_path"/,
-    'mode=off still resolves and creates the CAS directory needed by the producer');
+  assert.equal(warmCas.with.mode, 'read-only');
+  assert.equal(warmCas.with['restore-trusted-master'], 'true');
+  assert.doesNotMatch(JSON.stringify(warm), /KB_DEVKIT_REMOTE_CACHE_/);
+  assert.ok(ciPr.on.pull_request.types.includes('ready_for_review'), 'ready_for_review re-runs warm and advisory checks after draft exits');
+  for (const jobId of ['warm-build', 'advisory-test-plan', 'advisory-checks', 'advisory-feedback']) {
+    assert.match(ciPr.jobs[jobId].if, /!github\.event\.pull_request\.draft/, `${jobId} must skip on draft PRs`);
+  }
   for (const step of [...warm.steps, ...ciPr.jobs.build.steps].filter(step => typeof step.run === 'string'
     && step.run.includes('affected --changed-files-file'))) {
     assert.match(step.run, /changed-paths\.json/);
@@ -171,7 +175,7 @@ test('PR preflight runs the targeted CI workflow regression suite', () => {
   const preflight = ciPr.jobs.preflight;
   const regression = preflight.steps.find((step) => step.name === 'Run CI workflow and affected-selection regression tests');
   assert.equal(regression.run,
-    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
+    'node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/nightly-schedule-gate.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs');
   assert.ok(ciPr.jobs['affected-gate'].needs.includes('preflight'), 'the independent gate must require workflow validation');
 });
 

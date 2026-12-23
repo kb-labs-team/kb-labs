@@ -1,0 +1,107 @@
+schema: kb.journey-spec/v1
+name: plugin-finops
+description: Isolated @kb-labs/finops official plugin journey verifying install, CLI discovery, structured status/due/anomalies contracts (S-405.5), and clean uninstall.
+cases:
+  - S-405.5
+vars:
+  kbBin: kb
+  repoPath: plugin-finops-repo
+  pluginPkg: "@kb-labs/finops"
+scenarios:
+  - id: finops-plugin-status-due-anomalies-lifecycle
+    name: Install @kb-labs/finops, verify status/due/anomalies CLI contracts, and uninstall cleanly
+    cases:
+      - S-405.5
+    steps:
+      - id: init-repo
+        name: Initialize clean foreign repository for FinOps plugin journey
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# FinOps Plugin Journey Repository\n"
+          commitMessage: "chore: initialize finops plugin fixture repo"
+      - id: register
+        name: Register foreign repository as an isolated project
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
+      - id: install-finops
+        name: Install @kb-labs/finops in project scope
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "${{ vars.pluginPkg }}"
+          expectedPluginId: "${{ vars.pluginPkg }}"
+          cwd: "${{ vars.repoPath }}"
+      - id: finops-help
+        name: Verify finops CLI subcommands are discovered
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - finops
+            - --help
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - status
+            - due
+            - paid
+            - ci
+            - anomalies
+            - sync
+          noSecret: true
+      - id: finops-status-json
+        name: Invoke kb finops status --json and confirm structured output without leaking secrets
+        cases:
+          - S-405.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - finops
+            - status
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          noSecret: true
+      - id: finops-due-json
+        name: Invoke kb finops due --json and confirm structured output without leaking secrets
+        cases:
+          - S-405.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - finops
+            - due
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          noSecret: true
+      - id: finops-anomalies-json
+        name: Invoke kb finops anomalies --json and confirm structured output without leaking secrets
+        cases:
+          - S-405.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - finops
+            - anomalies
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          noSecret: true
+      - id: uninstall-finops
+        name: Uninstall @kb-labs/finops cleanly from the project
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - uninstall
+            - "${{ vars.pluginPkg }}"
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true

@@ -7,7 +7,7 @@
  */
 
 import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { noopUI, noopTraceContext } from '@kb-labs/plugin-contracts';
@@ -305,5 +305,127 @@ describe('config show', () => {
     // Non-sensitive sibling data inside the same array must survive redaction.
     expect(serialized).toContain('gpt-4o-mini');
     expect(serialized).toContain('@kb-labs/adapters-vibeproxy');
+  });
+
+  // case: S-404.1
+  // case: S-404.2
+  // case: S-404.3
+  it('supports --trace, --overrides-only, and --field with redacted history across platform/local/container', async () => {
+    const prevKbHome = process.env.KB_HOME;
+    process.env.KB_HOME = path.join(testRoot, 'kb-home');
+    try {
+      const kbDir = path.join(testRoot, '.kb');
+      await mkdir(kbDir, { recursive: true });
+      const platformFile = path.join(kbDir, 'kb.config.jsonc');
+      const localFile = path.join(kbDir, 'kb.config.local.jsonc');
+      const containerFile = path.join(kbDir, 'kb.config.override.json');
+
+      await writeFile(platformFile, JSON.stringify({
+        platform: {
+          adapterOptions: {
+            llm: { model: 'base-model', temperature: 0.2, apiKey: 'base-secret-value' },
+          },
+        },
+      }));
+      await writeFile(localFile, JSON.stringify({
+        platform: {
+          adapterOptions: {
+            llm: { model: 'local-model', apiKey: 'local-secret-value' },
+          },
+        },
+      }));
+      await writeFile(containerFile, JSON.stringify({
+        platform: {
+          adapterOptions: {
+            llm: { model: 'container-model' },
+          },
+        },
+      }));
+
+      sharedConfigMock.resolveConfigRoots.mockResolvedValue({
+        platformRoot: testRoot,
+        projectRoot: testRoot,
+        projectId: 'prj_trace_test',
+        sameLocation: true,
+      });
+      loadPlatformConfigMock.mockResolvedValue({
+        platformConfig: {
+          adapters: {},
+          adapterOptions: {
+            llm: { model: 'container-model', temperature: 0.2, apiKey: 'local-secret-value' },
+          },
+        },
+        platformRoot: testRoot,
+        projectRoot: testRoot,
+        sameLocation: true,
+        sources: {
+          platformDefaults: platformFile,
+          local: [localFile],
+          roots: {},
+          fields: { adapterOptions: 'platform' },
+        },
+      } as LoadPlatformConfigResult);
+
+      const configShow = await getConfigShow();
+      const jsonSpy = vi.fn();
+      const successSpy = vi.fn();
+      const ctx = makeCtx({ json: jsonSpy, success: successSpy });
+
+      const code = await configShow.run(ctx, [], {
+        json: true,
+        trace: true,
+        'overrides-only': true,
+        field: 'adapterOptions.llm',
+      });
+      expect(code).toBe(0);
+
+      const payload = readData<{
+        layers?: Array<{ layer: string; source: string }>;
+        fields: Array<{
+          field: string;
+          layer?: string;
+          value: unknown;
+          overridden?: boolean;
+          history?: Array<{ layer: string; source: string; action: string; value: unknown }>;
+        }>;
+      }>(jsonSpy);
+
+      expect(payload.layers).toEqual([
+        { layer: 'platform', source: platformFile },
+        { layer: 'local', source: localFile },
+        { layer: 'container', source: containerFile },
+      ]);
+      expect(payload.fields.map((r) => r.field)).toEqual([
+        'adapterOptions.llm.apiKey',
+        'adapterOptions.llm.model',
+      ]);
+
+      const modelRow = payload.fields.find((r) => r.field === 'adapterOptions.llm.model');
+      expect(modelRow?.layer).toBe('container');
+      expect(modelRow?.overridden).toBe(true);
+      expect(modelRow?.history?.map((h) => [h.layer, h.action, h.value])).toEqual([
+        ['platform', 'set', 'base-model'],
+        ['local', 'replace', 'local-model'],
+        ['container', 'replace', 'container-model'],
+      ]);
+
+      const apiKeyRow = payload.fields.find((r) => r.field === 'adapterOptions.llm.apiKey');
+      expect(apiKeyRow?.value).toBe('***REDACTED***');
+      const serialized = JSON.stringify(apiKeyRow);
+      expect(serialized).not.toContain('base-secret-value');
+      expect(serialized).not.toContain('local-secret-value');
+      expect(apiKeyRow?.history?.every((h) => h.value === '***REDACTED***')).toBe(true);
+
+      await configShow.run(ctx, [], { json: false, trace: true, field: 'adapterOptions.llm.model' });
+      const sections = successSpy.mock.calls[0]?.[1]?.sections as Array<{ header: string; items: string[] }>;
+      expect(sections.some((s) => s.header.includes('Layers'))).toBe(true);
+      expect(sections[0]?.items.some((line) => line.includes('container-model') && line.includes('local-model'))).toBe(true);
+    } finally {
+      if (prevKbHome === undefined) {
+        delete process.env.KB_HOME;
+      } else {
+        process.env.KB_HOME = prevKbHome;
+      }
+    }
   });
 });

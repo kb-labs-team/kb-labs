@@ -34,7 +34,10 @@ function inspectTar(archive, prefix = '') {
     ' members = [{"name":m.name, "kind":"directory" if m.isdir() else "file" if m.isfile() else "other"} for m in tar.getmembers()]',
     ' print(json.dumps(members))',
   ].join('\n');
-  const result = spawnSync('python3', ['-c', script, archive], { encoding: 'utf8' });
+  const result = spawnSync('python3', ['-c', script, archive], {
+    encoding: 'utf8',
+    maxBuffer: 128 * 1024 * 1024,
+  });
   if (result.status !== 0) throw new Error(`cannot inspect warm build archive: ${result.stderr || result.error?.message || result.status}`);
   validateTarMembers(JSON.parse(result.stdout), prefix);
 }

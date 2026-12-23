@@ -6,7 +6,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadEffectiveConfig } from '../api/effective-config.js';
 import { projectOverlaysPath, projectSettingsPath } from '../project-settings-store.js';
-import { buildProvenance, loadGeneratedLayer, resolveUserConfigFile } from '../user-config/layers.js';
+import {
+  buildConfigTrace,
+  buildProvenance,
+  loadGeneratedLayer,
+  loadPlatformLocalLayer,
+  resolveUserConfigFile,
+} from '../user-config/layers.js';
 
 let tmp: string;
 let platform: string;
@@ -216,5 +222,128 @@ describe('one writer per file: config set never touches generated files', () => 
   it('resolveUserConfigFile prefers an existing file over creating .jsonc', async () => {
     await write(project, '.kb/kb.config.json', '{}');
     expect(await resolveUserConfigFile(project)).toBe(path.join(project, '.kb', 'kb.config.json'));
+  });
+});
+
+describe('local layer precedence and full provenance tracing', () => {
+  // case: S-404.1
+  // case: S-404.3
+  it('orders generated < platform < local < container < project < overlay and records full trace history', async () => {
+    const generatedFile = await write(
+      platform,
+      '.kb/generated/topology.jsonc',
+      '{ "gateway": { "port": 4000 }, "platform": { "adapterOptions": { "llm": { "model": "gen-model", "temperature": 0.1 } } } }',
+    );
+    const platformFile = await write(
+      platform,
+      '.kb/kb.config.jsonc',
+      '{ "platform": { "adapterOptions": { "llm": { "model": "base-model" } } } }',
+    );
+    const localFile = await write(
+      platform,
+      '.kb/kb.config.local.jsonc',
+      '{ // local override\n "platform": { "adapterOptions": { "llm": { "model": "local-model", "apiKey": "local-secret" } } } }',
+    );
+    const containerFile = await write(
+      platform,
+      '.kb/kb.config.override.json',
+      '{ "platform": { "adapterOptions": { "llm": { "model": "container-model" } } } }',
+    );
+    const projectFile = await writeProjectSettings('{ "gateway": { "port": 4100 } }');
+    const overlayFile = await writeProjectOverlay('01.jsonc', '{ "gateway": { "port": 4200 } }');
+
+    const result = await loadConfig({ platformRoot: platform });
+    expect(result).not.toBeNull();
+    expect(result!.localConfigPaths).toEqual([localFile]);
+    expect(result!.layers.map((entry) => entry.layer)).toEqual([
+      'generated',
+      'platform',
+      'local',
+      'container',
+      'project',
+      'overlay',
+    ]);
+
+    const modelTrace = result!.trace['platform.adapterOptions.llm.model'];
+    expect(modelTrace).toEqual({
+      layer: 'container',
+      source: containerFile,
+      value: 'container-model',
+      overridden: true,
+      history: [
+        { layer: 'generated', source: generatedFile, action: 'set', value: 'gen-model' },
+        { layer: 'platform', source: platformFile, action: 'replace', value: 'base-model' },
+        { layer: 'local', source: localFile, action: 'replace', value: 'local-model' },
+        { layer: 'container', source: containerFile, action: 'replace', value: 'container-model' },
+      ],
+    });
+
+    const apiKeyTrace = result!.trace['platform.adapterOptions.llm.apiKey'];
+    expect(apiKeyTrace).toEqual({
+      layer: 'local',
+      source: localFile,
+      value: 'local-secret',
+      overridden: false,
+      history: [{ layer: 'local', source: localFile, action: 'set', value: 'local-secret' }],
+    });
+
+    const portTrace = result!.trace['gateway.port'];
+    expect(portTrace).toEqual({
+      layer: 'overlay',
+      source: overlayFile,
+      value: 4200,
+      overridden: true,
+      history: [
+        { layer: 'generated', source: generatedFile, action: 'set', value: 4000 },
+        { layer: 'project', source: projectFile, action: 'replace', value: 4100 },
+        { layer: 'overlay', source: overlayFile, action: 'replace', value: 4200 },
+      ],
+    });
+  });
+
+  // case: S-404.1
+  it('buildConfigTrace distinguishes set, replace, and kb:merge append actions', () => {
+    const trace = buildConfigTrace(
+      [
+        { layer: 'platform', path: '/p', data: { items: ['a'], mode: { nested: true } } },
+        { layer: 'local', path: '/l', data: { 'kb:merge': { items: 'append' }, items: ['b'], mode: 'flat' } },
+      ],
+      { items: ['a', 'b'], mode: 'flat' },
+    );
+
+    expect(trace.items).toEqual({
+      layer: 'local',
+      source: '/l',
+      value: ['a', 'b'],
+      overridden: true,
+      history: [
+        { layer: 'platform', source: '/p', action: 'set', value: ['a'] },
+        { layer: 'local', source: '/l', action: 'append', value: ['b'] },
+      ],
+    });
+    expect(trace.mode).toEqual({
+      layer: 'local',
+      source: '/l',
+      value: 'flat',
+      overridden: true,
+      history: [
+        { layer: 'platform', source: '/p', action: 'set', value: { nested: true } },
+        { layer: 'local', source: '/l', action: 'replace', value: 'flat' },
+      ],
+    });
+  });
+
+  // case: S-404.4
+  it('treats missing local config as optional and rejects malformed local JSONC', async () => {
+    const absent = await loadPlatformLocalLayer(platform);
+    expect(absent.files).toEqual([]);
+    expect(absent.diagnostics).toEqual([]);
+
+    const broken = await write(platform, '.kb/kb.config.local.jsonc', '{ broken');
+    await expect(loadConfig({ platformRoot: platform })).rejects.toMatchObject({
+      name: 'PlatformConfigError',
+      reason: 'parse',
+      configPath: broken,
+    });
   });
 });

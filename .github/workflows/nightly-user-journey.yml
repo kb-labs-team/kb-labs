@@ -11,6 +11,17 @@ on:
         type: choice
         options: [validate, live]
         default: live
+      os_filter:
+        description: Target OS filter for kb-journey live gate (all, linux, or macos)
+        required: false
+        type: choice
+        options: [all, linux, macos]
+        default: all
+      run_platform_e2e:
+        description: Run full Docker/Playwright platform E2E suite
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -20,9 +31,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  schedule-gate:
+    name: Decide nightly schedule tier
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      should_run: ${{ steps.plan.outputs.should_run }}
+      run_heavy_e2e: ${{ steps.plan.outputs.run_heavy_e2e }}
+      journey_mode: ${{ steps.plan.outputs.journey_mode }}
+      os_filter: ${{ steps.plan.outputs.os_filter }}
+      reason: ${{ steps.plan.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Evaluate commit freshness and schedule tier
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_JOURNEY_MODE: ${{ inputs.journey_mode }}
+          INPUT_OS_FILTER: ${{ inputs.os_filter }}
+          INPUT_RUN_PLATFORM_E2E: ${{ inputs.run_platform_e2e }}
+        run: |
+          HEAD_COMMIT_TS="$(git log -1 --format=%ct HEAD)"
+          export HEAD_COMMIT_TS
+          node scripts/ci/nightly-schedule-gate.mjs
+
   build-local-candidate:
     name: Build nightly local release candidate
-    if: ${{ (inputs.journey_mode || 'live') == 'live' }}
+    needs: [schedule-gate]
+    if: ${{ needs.schedule-gate.outputs.should_run == 'true' && needs.schedule-gate.outputs.journey_mode == 'live' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -58,20 +100,23 @@ jobs:
 
   installer:
     name: Fresh install journeys
-    needs: [build-local-candidate]
-    if: ${{ !cancelled() && ((inputs.journey_mode || 'live') == 'validate' || needs.build-local-candidate.result == 'success') }}
+    needs: [schedule-gate, build-local-candidate]
+    if: ${{ !cancelled() && needs.schedule-gate.outputs.should_run == 'true' && (needs.schedule-gate.outputs.journey_mode == 'validate' || needs.build-local-candidate.result == 'success') }}
     uses: ./.github/workflows/reusable-installer-journey.yml
     with:
       ref: ${{ github.sha }}
       require_secured: true
-      mode: ${{ inputs.journey_mode || 'live' }}
-      candidate_artifact: ${{ (inputs.journey_mode || 'live') == 'live' && format('release-candidate-nightly-{0}', github.run_id) || '' }}
-      marketplace_artifact: ${{ (inputs.journey_mode || 'live') == 'live' && format('marketplace-candidate-nightly-{0}', github.run_id) || '' }}
+      mode: ${{ needs.schedule-gate.outputs.journey_mode }}
+      os_filter: ${{ needs.schedule-gate.outputs.os_filter }}
+      candidate_artifact: ${{ needs.schedule-gate.outputs.journey_mode == 'live' && format('release-candidate-nightly-{0}', github.run_id) || '' }}
+      marketplace_artifact: ${{ needs.schedule-gate.outputs.journey_mode == 'live' && format('marketplace-candidate-nightly-{0}', github.run_id) || '' }}
     permissions:
       contents: read
 
   platform-e2e:
     name: Full platform E2E
+    needs: [schedule-gate]
+    if: ${{ needs.schedule-gate.outputs.should_run == 'true' && needs.schedule-gate.outputs.run_heavy_e2e == 'true' }}
     uses: ./.github/workflows/e2e-platform.yml
     with:
       checkout-ref: ${{ github.sha }}
@@ -80,6 +125,8 @@ jobs:
 
   master-ci:
     name: Full master CI checks
+    needs: [schedule-gate]
+    if: ${{ needs.schedule-gate.outputs.should_run == 'true' }}
     uses: ./.github/workflows/ci.yml
     with:
       checkout-ref: ${{ github.sha }}
@@ -89,6 +136,8 @@ jobs:
 
   master-smoke:
     name: Master installed smoke
+    needs: [schedule-gate]
+    if: ${{ needs.schedule-gate.outputs.should_run == 'true' }}
     uses: ./.github/workflows/master-smoke.yml
     with:
       checkout-ref: ${{ github.sha }}
@@ -97,8 +146,8 @@ jobs:
 
   report:
     name: Release Readiness Scorecard
-    if: always()
-    needs: [build-local-candidate, installer, platform-e2e, master-ci, master-smoke]
+    if: ${{ always() && needs.schedule-gate.outputs.should_run == 'true' }}
+    needs: [schedule-gate, build-local-candidate, installer, platform-e2e, master-ci, master-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -120,7 +169,8 @@ jobs:
       - name: Generate kb-journey audit and Release Readiness Scorecard
         env:
           SOURCE_SHA: ${{ github.sha }}
-          JOURNEY_MODE: ${{ inputs.journey_mode || 'live' }}
+          JOURNEY_MODE: ${{ needs.schedule-gate.outputs.journey_mode }}
+          PLATFORM_REQUIRED: ${{ needs.schedule-gate.outputs.run_heavy_e2e }}
           INSTALLER_RESULT: ${{ needs.installer.result }}
           PLATFORM_RESULT: ${{ needs.platform-e2e.result }}
           MASTER_CI_RESULT: ${{ needs.master-ci.result }}
@@ -151,7 +201,14 @@ jobs:
             masterCI: process.env.MASTER_CI_RESULT,
             masterSmoke: process.env.MASTER_SMOKE_RESULT,
           };
-          const allPassed = Object.values(jobs).every((v) => v === 'success');
+          const platformRequired = process.env.PLATFORM_REQUIRED === 'true';
+          const platformPassed = platformRequired
+            ? jobs.platformE2E === 'success'
+            : jobs.platformE2E === 'skipped';
+          const allPassed = jobs.installer === 'success'
+            && jobs.masterCI === 'success'
+            && jobs.masterSmoke === 'success'
+            && platformPassed;
           const liveRequired = process.env.JOURNEY_MODE === 'live';
           const livePassed = !liveRequired || (liveScorecard?.passed === true);
           const report = {
