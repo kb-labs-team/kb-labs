@@ -1,0 +1,121 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "en",
+  "manifest": {
+    "display": {
+      "name": "FinOps",
+      "description": "Track recurring infrastructure renewals, payment history, and GitHub Actions cost hotspots."
+    },
+    "pages": {
+      "finops.overview": {
+        "title": "Overview"
+      },
+      "finops.renewals": {
+        "title": "Renewals"
+      },
+      "finops.ci": {
+        "title": "CI & Actions"
+      }
+    },
+    "menus": {
+      "finops": {
+        "label": "FinOps",
+        "shortLabel": "FinOps"
+      },
+      "finops.overview": {
+        "label": "Overview"
+      },
+      "finops.renewals": {
+        "label": "Renewals"
+      },
+      "finops.ci": {
+        "label": "CI & Actions"
+      }
+    }
+  },
+  "ui": {
+    "nav.ariaLabel": "FinOps navigation",
+    "nav.overview": "Overview",
+    "nav.renewals": "Renewals",
+    "nav.ci": "CI & Actions",
+    "status.healthy": "Healthy",
+    "status.warn": "Attention",
+    "status.critical": "Critical",
+    "common.syncNow": "Sync now",
+    "common.syncing": "Syncing...",
+    "common.retry": "Retry",
+    "common.cancel": "Cancel",
+    "common.markPaid": "Mark paid",
+    "common.openBilling": "Billing",
+    "common.viewAll": "View all",
+    "common.none": "None",
+    "overview.title": "FinOps",
+    "overview.subtitle": "Infrastructure renewals, monthly burn rate, and GitHub Actions cost hotspots.",
+    "overview.unavailable": "FinOps data unavailable",
+    "overview.unavailableHint": "Configure plugins.finops in kb.config.local.jsonc and run kb finops sync.",
+    "overview.metrics.monthlyBurn": "Monthly burn",
+    "overview.metrics.dueNext14d": "Due next 14d",
+    "overview.metrics.ciBillable": "CI billable min",
+    "overview.metrics.ciWasted": "Wasted CI share",
+    "overview.attentionTitle": "Needs attention",
+    "overview.attentionEmpty": "No active cost or renewal anomalies.",
+    "overview.upcomingTitle": "Upcoming renewals",
+    "overview.upcomingEmpty": "No upcoming renewals configured.",
+    "overview.hotspotsTitle": "Top CI hotspots",
+    "overview.hotspotsEmpty": "No GitHub Actions snapshots collected yet.",
+    "overview.syncSuccess": "FinOps telemetry synced",
+    "overview.paidSuccess": "Payment recorded",
+    "renewals.title": "Renewals & subscriptions",
+    "renewals.subtitle": "Recurring VPS, domain, cloud, AI, and SaaS payments with local payment history.",
+    "renewals.searchPlaceholder": "Search item or provider",
+    "renewals.filterAll": "All",
+    "renewals.filterOverdue": "Overdue",
+    "renewals.filterDueSoon": "Due soon",
+    "renewals.filterUpcoming": "Upcoming",
+    "renewals.colName": "Item",
+    "renewals.colCategory": "Category",
+    "renewals.colCost": "Cost",
+    "renewals.colCycle": "Cycle",
+    "renewals.colDue": "Next due",
+    "renewals.colStatus": "Status",
+    "renewals.colActions": "Actions",
+    "renewals.statusOverdue": "Overdue",
+    "renewals.statusDueSoon": "Due soon",
+    "renewals.statusUpcoming": "Upcoming",
+    "renewals.statusDisabled": "Paused",
+    "renewals.autoRenew": "Auto-renew",
+    "renewals.manualRenew": "Manual",
+    "renewals.modalTitle": "Record payment",
+    "renewals.modalDescription": "Advances the next due date and appends a payment record to local storage.",
+    "renewals.amountLabel": "Amount paid",
+    "renewals.noteLabel": "Note (optional)",
+    "renewals.notePlaceholder": "Invoice ID or payment method hint",
+    "renewals.historyTitle": "Recent payments",
+    "renewals.historyEmpty": "No payments recorded yet.",
+    "renewals.emptyTitle": "No matching renewals",
+    "renewals.emptyDescription": "Add items under plugins.finops.items in .kb/kb.config.local.jsonc.",
+    "ci.title": "CI & GitHub Actions",
+    "ci.subtitle": "Effective billable minutes (1x/2x/10x), failure waste, macOS share, and cache storage.",
+    "ci.metrics.billable": "Billable min",
+    "ci.metrics.wasted": "Wasted share",
+    "ci.metrics.macos": "macOS 10x share",
+    "ci.metrics.dailyHours": "Daily runner hrs",
+    "ci.metrics.cache": "Actions cache",
+    "ci.chartTitle": "Workflow billable vs wasted minutes",
+    "ci.chartSubtitle": "Top workflows by effective billable minutes",
+    "ci.workflowsTitle": "Workflows",
+    "ci.jobsTitle": "Top expensive jobs",
+    "ci.colWorkflow": "Workflow",
+    "ci.colJob": "Job",
+    "ci.colOs": "OS",
+    "ci.colRuns": "Runs",
+    "ci.colBillable": "Billable",
+    "ci.colWasted": "Wasted",
+    "ci.colMacos": "macOS %",
+    "ci.colFail": "Fail",
+    "ci.missingToken": "Token missing",
+    "ci.sourceError": "Collection error",
+    "ci.emptyTitle": "No CI telemetry yet",
+    "ci.emptyDescription": "Configure plugins.finops.githubActions and click Sync now."
+  }
+}

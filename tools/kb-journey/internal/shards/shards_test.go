@@ -58,6 +58,7 @@ func TestRepoShardsManifestCoversEverySuiteExactlyOnce(t *testing.T) {
 		"plugin-release",
 		"plugin-analytics",
 		"plugin-ops",
+		"plugin-finops",
 	}
 	if got := m.Names(); !reflect.DeepEqual(got, wantNames) {
 		t.Fatalf("shard names mismatch: got %v, want %v", got, wantNames)
@@ -74,7 +75,7 @@ func TestRepoShardsManifestCoversEverySuiteExactlyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FilterByTier(plugin) failed: %v", err)
 	}
-	if len(pluginShards) != 7 || pluginShards[0].Name != "plugin-mind" || pluginShards[0].Plugin != "@kb-labs/mind" {
+	if len(pluginShards) != 8 || pluginShards[0].Name != "plugin-mind" || pluginShards[0].Plugin != "@kb-labs/mind" {
 		t.Fatalf("unexpected plugin shards: %+v", pluginShards)
 	}
 	if _, err := m.FilterByTier("unknown"); err == nil {
