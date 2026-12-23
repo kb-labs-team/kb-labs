@@ -177,7 +177,8 @@ jobs:
           - tools/kb-journey
           - infra/devkit/cmd/kb-devkit
           - e2e/delivery
-          - templates/go-binary
+          # templates/go-binary/go.mod uses Go template syntax ({{.ShortName}}),
+          # so it is not a valid Go module for govulncheck.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

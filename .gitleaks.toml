@@ -19,6 +19,47 @@ id = "generic-api-key"
     '''^services/project-runtime/app/src/__tests__/runtime\.test\.ts$''',
   ]
 
+  [[rules.allowlists]]
+  description = "Synthetic API keys, tokens, and internal secrets in unit/integration tests"
+  paths = [
+    '''^plugins/agents/src/__tests__/s384-secret-redaction\.test\.ts$''',
+    '''^plugins/ops/tests/collectors\.test\.ts$''',
+    '''^scripts/ci/public-canary-smoke\.test\.mjs$''',
+    '''^services/gateway/app/src/__tests__/local-operator-activity\.integration\.test\.ts$''',
+    '''^services/marketplace/api/src/routes/s381-auth\.spec\.ts$''',
+    '''^services/workflow/daemon/src/__tests__/activity-approvals\.integration\.test\.ts$''',
+    '''^services/workflow/daemon/src/__tests__/worker-secret-redaction\.test\.ts$''',
+    '''^services/workflow/entry/src/__tests__/cli/runs-view\.cli\.test\.ts$''',
+    '''^tools/kb-create/v2/cmd/kb-create-v2/config_test\.go$''',
+    '''^tools/kb-journey/cmd/kb-journey/primitives_adapter_test\.go$''',
+    '''^tools/kb-journey/internal/cases/cases_test\.go$''',
+    '''^tools/kb-journey/internal/diag/card_test\.go$''',
+    '''^tools/kb-journey/suites/projects/corruption_and_races_test\.go$''',
+  ]
+
+# These redaction tests use the public jwt.io example HS256 token
+# ({"alg":"HS256","typ":"JWT"}.{"sub":"1234567890"}) to verify redaction.
+[[rules]]
+id = "jwt"
+
+  [[rules.allowlists]]
+  description = "Public jwt.io example token in secret redaction unit tests"
+  paths = [
+    '''^core/sandbox/src/__tests__/s384-crash-reporter\.test\.ts$''',
+    '''^plugins/agents/src/__tests__/s384-secret-redaction\.test\.ts$''',
+  ]
+
+# This redaction test uses a truncated 49-byte non-base64 PEM stub to verify
+# private-key redaction; it cannot represent a real cryptographic key.
+[[rules]]
+id = "private-key"
+
+  [[rules.allowlists]]
+  description = "Truncated synthetic PEM stub in secret redaction unit test"
+  paths = [
+    '''^plugins/agents/src/__tests__/s384-secret-redaction\.test\.ts$''',
+  ]
+
 # This unit test uses an AWS-shaped sample to verify credential detection; it
 # does not contain a real AWS access key.
 [[rules]]
