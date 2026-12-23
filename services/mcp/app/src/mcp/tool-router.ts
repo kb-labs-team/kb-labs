@@ -79,26 +79,41 @@ function bindCallerToContainer(
   container: PlatformContainer,
   caller: PluginCallerDescriptor | undefined,
 ): PlatformContainer {
-  const backend = container.executionBackend;
-  if (!caller || !backend || typeof backend.execute !== 'function') {
+  if (!caller || ('hasExecutionBackend' in container && !container.hasExecutionBackend)) {
     return container;
   }
-  const wrappedBackend = Object.assign(Object.create(backend), {
-    execute: (
-      request: Parameters<typeof backend.execute>[0],
-      options?: Parameters<typeof backend.execute>[1],
-    ) =>
-      backend.execute(
-        request.descriptor && request.descriptor.caller === undefined
-          ? { ...request, descriptor: { ...request.descriptor, caller } }
-          : request,
-        options,
-      ),
-  }) as PlatformContainer['executionBackend'];
+  const backend = container.executionBackend;
+  if (!backend || typeof backend.execute !== 'function') {
+    return container;
+  }
+  const wrappedBackend = new Proxy(backend, {
+    get(target, prop, receiver) {
+      if (prop === 'execute') {
+        return (
+          request: Parameters<typeof backend.execute>[0],
+          options?: Parameters<typeof backend.execute>[1],
+        ) =>
+          target.execute(
+            request.descriptor && request.descriptor.caller === undefined
+              ? { ...request, descriptor: { ...request.descriptor, caller } }
+              : request,
+            options,
+          );
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
 
-  return Object.assign(Object.create(container), {
-    executionBackend: wrappedBackend,
-  }) as PlatformContainer;
+  return new Proxy(container, {
+    get(target, prop, receiver) {
+      if (prop === 'executionBackend') {
+        return wrappedBackend;
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
 }
 
 export async function callTool(

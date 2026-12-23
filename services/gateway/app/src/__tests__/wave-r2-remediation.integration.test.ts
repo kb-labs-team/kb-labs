@@ -759,11 +759,11 @@ describe('Wave R2 remediation integration tests', () => {
     const upstreamHttp = createHttpServer();
     const upstreamWss = new WebSocketServer({ server: upstreamHttp });
     upstreamWss.on('connection', (sock) => sock.send('hello'));
-    await new Promise<void>((resolve) => upstreamHttp.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => { upstreamHttp.listen(0, '127.0.0.1', resolve); });
     const upstreamAddr = upstreamHttp.address() as { port: number };
     cleanups.push(async () => {
       upstreamWss.close();
-      await new Promise<void>((resolve) => upstreamHttp.close(() => resolve()));
+      await new Promise<void>((resolve) => { upstreamHttp.close(() => { resolve(); }); });
     });
 
     const gatewayHttp = createHttpServer();
@@ -808,11 +808,11 @@ describe('Wave R2 remediation integration tests', () => {
       { pdp, internalSecret: INTERNAL_SECRET, eventBus, users, sessions, catalog: makeCatalog([{ pluginId: '@acme/release-pro', manifest: releaseProManifest }]) },
     );
     await app.ready();
-    await new Promise<void>((resolve) => gatewayHttp.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => { gatewayHttp.listen(0, '127.0.0.1', resolve); });
     const gatewayAddr = gatewayHttp.address() as { port: number };
     cleanups.push(async () => {
       await app.close();
-      await new Promise<void>((resolve) => gatewayHttp.close(() => resolve()));
+      await new Promise<void>((resolve) => { gatewayHttp.close(() => { resolve(); }); });
     });
 
     const wsUrl = `ws://127.0.0.1:${gatewayAddr.port}/api/v1/projects/proj-1/rest/ws/plugins/@acme/release-pro/force-stream`;
@@ -835,7 +835,7 @@ describe('Wave R2 remediation integration tests', () => {
 
     const closeCode = await Promise.race([
       closed,
-      new Promise<number>((_, reject) => setTimeout(() => reject(new Error('WS was not closed within 1s')), 1000)),
+      new Promise<number>((_, reject) => { setTimeout(() => reject(new Error('WS was not closed within 1s')), 1000); }),
     ]);
     expect(closeCode).toBe(1008);
     expect(Date.now() - revokeStart).toBeLessThanOrEqual(1000);

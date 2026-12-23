@@ -10,16 +10,16 @@ import type {
   PluginContextDescriptor,
   WSInputReference,
 } from '@kb-labs/plugin-contracts';
-import type { ExecutionBackend, ExecutionRequest } from '../types.js';
-import { mountRoutes } from '../http/route-mounter.js';
-import { mountEventStreams } from '../sse/channel-mounter.js';
-import { mountWebSocketChannels } from '../ws/channel-mounter.js';
+import type { ExecutionBackend, ExecutionRequest } from '../src/types.js';
+import { mountRoutes } from '../src/http/route-mounter.js';
+import { mountEventStreams } from '../src/sse/channel-mounter.js';
+import { mountWebSocketChannels } from '../src/ws/channel-mounter.js';
 import {
   decodeVerifiedForwardedHeaders,
   evaluatePluginSurfaceAccess,
   resolvePluginExecutionCaller,
   type StreamRevocationEvent,
-} from '../caller-authz.js';
+} from '../src/caller-authz.js';
 
 function createMockBackend(
   customImpl?: (req: ExecutionRequest) => Promise<{ ok: true; data: unknown; executionTimeMs: number }>,

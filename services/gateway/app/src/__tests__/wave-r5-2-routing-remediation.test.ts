@@ -152,7 +152,7 @@ describe('Wave R5-2 routing & host dispatch remediation (R2-H6, R2-H7)', () => {
     });
     const upstreamWss = new WebSocketServer({ server: upstream });
     upstreamWss.on('connection', (sock) => sock.close(1000));
-    await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+    await new Promise<void>((r) => { upstream.listen(0, '127.0.0.1', r); });
     const upstreamPort = (upstream.address() as { port: number }).port;
 
     await registerProjectRoutes(
@@ -266,7 +266,7 @@ describe('Wave R5-2 routing & host dispatch remediation (R2-H6, R2-H7)', () => {
     } finally {
       upstreamWss.close();
       upstream.closeAllConnections();
-      await new Promise<void>((r) => upstream.close(() => r()));
+      await new Promise<void>((r) => { upstream.close(() => { r(); }); });
       await app.close();
     }
   });
@@ -485,7 +485,7 @@ describe('Wave R5-2 routing & host dispatch remediation (R2-H6, R2-H7)', () => {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end('{"ok":true}');
     });
-    await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+    await new Promise<void>((r) => { upstream.listen(0, '127.0.0.1', r); });
     const upstreamPort = (upstream.address() as { port: number }).port;
 
     const app = Fastify({ logger: false });
@@ -549,7 +549,7 @@ describe('Wave R5-2 routing & host dispatch remediation (R2-H6, R2-H7)', () => {
       expect(postRes.json().error.code).toBe('KB_AUTH_FORBIDDEN');
     } finally {
       upstream.closeAllConnections();
-      await new Promise<void>((r) => upstream.close(() => r()));
+      await new Promise<void>((r) => { upstream.close(() => { r(); }); });
       await app.close();
     }
   });

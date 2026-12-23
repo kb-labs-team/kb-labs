@@ -496,7 +496,7 @@ function callerPermissionDenied(permission: string): Error & {
   httpStatus: 403;
   statusCode: 403;
   hint: string;
-  details?: Record<string, unknown>;
+  details: { readonly permission: string };
   envelope: ReturnType<typeof createErrorEnvelope>;
 } {
   const envelope = createErrorEnvelope('KB_AUTH_FORBIDDEN', {
@@ -508,7 +508,7 @@ function callerPermissionDenied(permission: string): Error & {
     httpStatus: 403 as const,
     statusCode: 403 as const,
     hint: envelope.hint,
-    details: envelope.details,
+    details: { permission },
     envelope,
   });
 }

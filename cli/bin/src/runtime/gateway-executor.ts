@@ -9,9 +9,8 @@
  * Ctrl+C → client.cancel(executionId) → Gateway aborts execution (CC2).
  */
 
-import type { ExecutionEvent } from '@kb-labs/core-contracts';
 import type { IGatewayClient, GatewayExecuteRequest, GatewayProjectCommandRequest } from '@kb-labs/sdk/gateway';
-import { HttpSseGatewayTransport, resolveTransport, TerminalEventRenderer } from '@kb-labs/cli-runtime/gateway';
+import { HttpSseGatewayTransport, resolveTransport, TerminalEventRenderer, type ExecutionEvent } from '@kb-labs/cli-runtime/gateway';
 import type { RegisteredCommand } from '@kb-labs/cli-commands';
 import { createErrorEnvelope, ErrorEnvelopeError } from '@kb-labs/core-platform';
 import type { CliResultWriter } from './result-serializer.js';

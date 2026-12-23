@@ -1,4 +1,3 @@
-// case: S-401.10
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -15,6 +14,7 @@ import { runExternalCheck } from '../lib/run-external-check.mjs';
 
 const checkerPath = fileURLToPath(new URL('../check-route-auth-scope.mjs', import.meta.url));
 
+// case: S-401.10
 test('validateRouteAuthScopes accepts all 6 canonical AuthorizationScope values and flags unclassified or invalid routes', () => {
   const validRoutes = VALID_AUTHORIZATION_SCOPES.map((scope, index) => ({
     method: 'GET',

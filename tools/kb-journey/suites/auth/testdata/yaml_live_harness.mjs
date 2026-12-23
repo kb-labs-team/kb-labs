@@ -1242,7 +1242,7 @@ async function main() {
 
   // Strict 404 for unmatched upstream routes (R4-H3)
   upstreamApp.all('/*', async (req, reply) =>
-    reply.code(404).send({ ok: false, error: { code: 'KB_UPSTREAM_ROUTE_NOT_FOUND', path: req.url } }),
+    reply.code(404).send({ ok: false, error: { code: 'KB_RUNTIME_RESOURCE_NOT_FOUND', path: req.url } }),
   );
 
   await upstreamApp.listen({ host: '127.0.0.1', port: 0 });

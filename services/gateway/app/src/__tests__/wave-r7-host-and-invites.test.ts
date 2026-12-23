@@ -355,7 +355,7 @@ describe('Wave R7-A: R4-H1, R4-H2, R4-M1 security regressions', () => {
 
         // 3. Disconnect alpha -> alpha must fail closed (never route to beta or unscoped)
         alphaSock1.emit('close');
-        await new Promise((r) => setTimeout(r, 15));
+        await new Promise((r) => { setTimeout(r, 15); });
         expect(
           globalDispatcher.firstHostForProject(ns, 'project-alpha', 'execution', {
             requireExplicitProjectMatch: true,

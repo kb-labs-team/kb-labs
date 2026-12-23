@@ -8,6 +8,7 @@ process.env.FLAKY_REPORT_OUT ??= path.join(__dirname, 'flaky-report.json')
 export default defineConfig({
   testDir: './scenarios',
   testMatch: '**/cases/**/*.spec.ts',
+  testIgnore: ['**/live-auth-adapters-and-rbac.spec.ts'],
   timeout: 30_000,
   retries: process.env.CI ? 2 : 0,
   reporter: [

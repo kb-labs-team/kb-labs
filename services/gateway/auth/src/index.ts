@@ -239,6 +239,7 @@ export {
 } from './rbac-errors.js';
 export type {
   GatewayAuthCatalogCode,
+  GatewayAuthErrorDetails,
   GatewayAuthErrorOptions,
 } from './rbac-errors.js';
 

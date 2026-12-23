@@ -947,7 +947,7 @@ describe('IAM Guards, Full-Impact Privilege Ceiling, Non-Guessing Migration, and
     expect(await migUsers.findOwnerByTenant('tenant-b')).toBeNull();
   });
 
-  // case: R3-C1
+  // regression: R3-C1
   it('R3-C1: persists owner-ambiguous state across disabling an admin until recoverOwner selects an Owner', async () => {
     const migDocs = createInMemoryDocumentDatabase();
     const migUsers = new UsersStore(migDocs);
@@ -1055,7 +1055,7 @@ describe('IAM Guards, Full-Impact Privilege Ceiling, Non-Guessing Migration, and
     });
   });
 
-  // case: R2-H1
+  // regression: R2-H1
   it('R2-H1: demoted migrated tenant-admin stays org-member across restart and never resurrects legacy tenant-admin', async () => {
     const migDocs = createInMemoryDocumentDatabase();
     const migUsers = new UsersStore(migDocs);

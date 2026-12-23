@@ -33,7 +33,6 @@ import fastifyCookie from '@fastify/cookie';
 import { createInMemoryDocumentDatabase, createInMemoryKVStore } from '@kb-labs/sdk/testing';
 import type { ILogger } from '@kb-labs/core-platform';
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
 import {
   UsersStore,
   CredentialsStore,

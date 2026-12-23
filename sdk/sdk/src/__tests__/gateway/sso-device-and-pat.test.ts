@@ -497,7 +497,7 @@ describe('ADR-0063 SDK Gateway Auth (PAT, Custom Provider, RFC 8252 SSO, RFC 862
     expect(failureJson).not.toContain(secretRecoveryCode);
   });
 
-  // case: S-398.12 (M1)
+  // case: S-398.12
   it('decodes device terminal status from error.details.deviceStatus through the canonical Gateway envelope', async () => {
     const owner = new AuthSessionOwner();
 

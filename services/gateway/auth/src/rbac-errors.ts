@@ -55,9 +55,43 @@ const HTTP_STATUS_BY_CODE: Readonly<Record<GatewayAuthCatalogCode, number>> = Ob
   KB_ADAPTER_SLOT_MISMATCH: 500,
 });
 
+export interface GatewayAuthErrorDetails {
+  readonly actualVersion?: string;
+  readonly adapterPkg?: string;
+  readonly configuredId?: string;
+  readonly dependency?: string;
+  readonly deviceStatus?: string;
+  readonly expectedRevision?: number;
+  readonly expectedVersion?: string;
+  readonly field?: string;
+  readonly forbiddenDependency?: string;
+  readonly maxBytes?: number;
+  readonly maxLength?: number;
+  readonly minimumAssurance?: string;
+  readonly missingKeys?: string;
+  readonly offendingPermission?: string;
+  readonly operation?: string;
+  readonly packageName?: string;
+  readonly permission?: string;
+  readonly principalKind?: string;
+  readonly projectId?: string;
+  readonly providerId?: string;
+  readonly providerNamespaceId?: string;
+  readonly reason?: string;
+  readonly retryAfterSec?: number;
+  readonly returnedId?: string;
+  readonly roleId?: string;
+  readonly scope?: string;
+  readonly scriptHook?: string;
+  readonly subdependency?: string;
+  readonly tenantCount?: number;
+  readonly tenantId?: string;
+  readonly version?: string;
+}
+
 export interface GatewayAuthErrorOptions {
   readonly httpStatus?: number;
-  readonly details?: Readonly<Record<string, unknown>>;
+  readonly details?: GatewayAuthErrorDetails;
   readonly hint?: string;
   readonly cause?: unknown;
 }
@@ -67,7 +101,7 @@ export class GatewayAuthError extends Error {
   public readonly code: GatewayAuthCatalogCode;
   public readonly httpStatus: number;
   public readonly statusCode: number;
-  public readonly details?: Readonly<Record<string, unknown>>;
+  public readonly details?: GatewayAuthErrorDetails;
   public readonly hint?: string;
 
   constructor(
@@ -120,9 +154,9 @@ export function redactSensitiveValue(
   return value;
 }
 
-export function redactSensitiveRecord(
-  record: Readonly<Record<string, unknown>>,
+export function redactSensitiveRecord<T extends object>(
+  record: Readonly<T>,
   extraSecretKeys?: ReadonlySet<string>,
-): Record<string, unknown> {
-  return redactSensitiveValue(record, extraSecretKeys, 0) as Record<string, unknown>;
+): T {
+  return redactSensitiveValue(record, extraSecretKeys, 0) as T;
 }
