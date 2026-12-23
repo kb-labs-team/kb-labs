@@ -430,6 +430,8 @@ func setTestFlagValues(t *testing.T, setup operationTestSetup, reader *commandFl
 			source = recoverValue.FieldByName("Email")
 		case "tenant":
 			source = recoverValue.FieldByName("Tenant")
+		case "select-owner":
+			source = recoverValue.FieldByName("SelectOwner")
 		case "password-stdin":
 			source = recoverValue.FieldByName("PasswordStdin")
 		case "generate":

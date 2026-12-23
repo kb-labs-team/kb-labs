@@ -13,6 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { computePackageIntegrity } from '@kb-labs/core-discovery';
 import { noopUI, noopTraceContext } from '@kb-labs/plugin-contracts';
 import type { PluginContextV3 } from '@kb-labs/plugin-contracts';
+import { createTestContext } from '@kb-labs/sdk';
 
 import { configGet } from '../../commands/system/config/get.js';
 import { configSet } from '../../commands/system/config/set.js';
@@ -59,6 +60,7 @@ function makeCtx(cwd: string): { ctx: PluginContextV3; out: Captured } {
     api: {} as never,
     hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
     trace: noopTraceContext,
+    caller: createTestContext({ pluginId: '@kb-labs/system', host: 'cli' }).caller,
   };
   return { ctx, out };
 }

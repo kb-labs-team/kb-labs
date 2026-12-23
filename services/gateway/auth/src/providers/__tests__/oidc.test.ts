@@ -57,6 +57,7 @@ interface IdTokenClaims {
   email_verified?: boolean;
   nonce?: string;
   expSeconds?: number; // seconds from now; negative = expired
+  auth_time?: number;
 }
 
 async function signIdToken(privateKey: KeyLike, claims: IdTokenClaims = {}): Promise<string> {
@@ -65,6 +66,7 @@ async function signIdToken(privateKey: KeyLike, claims: IdTokenClaims = {}): Pro
     email: claims.email ?? 'Alice@Example.com',
     email_verified: claims.email_verified ?? true,
     nonce: claims.nonce ?? NONCE,
+    ...(claims.auth_time !== undefined ? { auth_time: claims.auth_time } : {}),
   })
     .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
     .setIssuer(claims.iss ?? ISSUER)
@@ -191,17 +193,135 @@ describe('createOidcProvider — startAuthorization', () => {
     expect(url.searchParams.get('code_challenge')).toBeTruthy();
     expect((result.session as { codeVerifier?: string }).codeVerifier).toBeTruthy();
   });
+
+  it('R2-H2: advertises supportsFreshReauth and emits prompt=login & max_age when forceReauth/maxAuthAgeSec are set', async () => {
+    const { publicJwk } = await makeKeys();
+    const provider = createOidcProvider(baseConfig, makeDeps(makeFetch({ publicJwk })));
+    expect(provider.supportsFreshReauth).toBe(true);
+
+    const { ProviderRegistry } = await import('../../provider-registry.js');
+    const reg = new ProviderRegistry();
+    reg.register(provider);
+    expect(reg.listPublicDescriptors()).toEqual([
+      expect.objectContaining({ id: 'corp', kind: 'redirect', supportsFreshReauth: true }),
+    ]);
+
+    const result = await provider.startAuthorization({
+      state: 's-step-up',
+      redirectUri: REDIRECT_URI,
+      purpose: 'step-up',
+      forceReauth: true,
+      maxAuthAgeSec: 60,
+    });
+    const url = new URL(result.redirectUrl);
+    expect(url.searchParams.get('prompt')).toBe('login');
+    expect(url.searchParams.get('max_age')).toBe('60');
+  });
+
+  it('R2-H2: parses auth_time into authenticatedAt and evaluates reauthenticated freshness', async () => {
+    const { privateKey, publicJwk } = await makeKeys();
+    const freshAuthTime = Math.floor(Date.now() / 1000) - 5;
+    const freshToken = await signIdToken(privateKey, { auth_time: freshAuthTime });
+    const freshProvider = createOidcProvider(
+      baseConfig,
+      makeDeps(makeFetch({ publicJwk, idToken: freshToken })),
+    );
+    const freshRes = await freshProvider.authenticate({
+      code: 'auth-code',
+      state: 's',
+      redirectUri: REDIRECT_URI,
+      session: { nonce: NONCE, forceReauth: true, maxAuthAgeSec: 60, startedAt: Date.now() - 10_000 },
+    });
+    expect(freshRes).toEqual({
+      ok: true,
+      email: 'alice@example.com',
+      emailVerified: true,
+      externalId: SUB,
+      authenticatedAt: freshAuthTime * 1000,
+      reauthenticated: true,
+    });
+
+    const staleAuthTime = Math.floor(Date.now() / 1000) - 600;
+    const staleToken = await signIdToken(privateKey, { auth_time: staleAuthTime });
+    const staleProvider = createOidcProvider(
+      baseConfig,
+      makeDeps(makeFetch({ publicJwk, idToken: staleToken })),
+    );
+    const staleRes = await staleProvider.authenticate({
+      code: 'auth-code',
+      state: 's',
+      redirectUri: REDIRECT_URI,
+      session: { nonce: NONCE, forceReauth: true, maxAuthAgeSec: 60, startedAt: Date.now() - 10_000 },
+    });
+    expect(staleRes).toEqual({
+      ok: true,
+      email: 'alice@example.com',
+      emailVerified: true,
+      externalId: SUB,
+      authenticatedAt: staleAuthTime * 1000,
+      reauthenticated: false,
+    });
+
+    const { ProviderRegistry } = await import('../../provider-registry.js');
+    const reg = new ProviderRegistry();
+    reg.register(freshProvider);
+    const normRes = await reg.getAdapter('corp')!.authenticateRedirectCallback({
+      method: 'GET',
+      redirectUri: REDIRECT_URI,
+      state: 's',
+      query: { code: 'auth-code' },
+      session: { nonce: NONCE, forceReauth: true, maxAuthAgeSec: 60, startedAt: Date.now() - 10_000 },
+    });
+    expect(normRes.ok).toBe(true);
+    if (normRes.ok) {
+      expect(normRes.identity.authenticatedAt).toBe(freshAuthTime * 1000);
+      expect(normRes.identity.reauthenticated).toBe(true);
+    }
+  });
 });
 
 describe('createOidcProvider — authenticate (happy + verification)', () => {
   let keys: Keys;
   beforeEach(async () => { keys = await makeKeys(); });
 
-  it('valid token → ok:true with canonical email + externalId', async () => {
+  it('valid token → ok:true with canonical email, emailVerified, and externalId', async () => {
     const idToken = await signIdToken(keys.privateKey);
     const provider = createOidcProvider(baseConfig, makeDeps(makeFetch({ publicJwk: keys.publicJwk, idToken })));
     const res = await provider.authenticate(callbackInput());
-    expect(res).toEqual({ ok: true, email: 'alice@example.com', externalId: SUB });
+    expect(res).toEqual({ ok: true, email: 'alice@example.com', emailVerified: true, externalId: SUB });
+  });
+
+  it('R3-H2: rejects missing/empty sub and rejects future auth_time > 5s for reauthenticated', async () => {
+    const missingSubToken = await signIdToken(keys.privateKey, { sub: '   ' });
+    const missingSubProvider = createOidcProvider(
+      baseConfig,
+      makeDeps(makeFetch({ publicJwk: keys.publicJwk, idToken: missingSubToken })),
+    );
+    expect(await missingSubProvider.authenticate(callbackInput())).toEqual({
+      ok: false,
+      reason: 'invalid',
+    });
+
+    const futureAuthTime = Math.floor(Date.now() / 1000) + 10;
+    const futureToken = await signIdToken(keys.privateKey, { auth_time: futureAuthTime });
+    const futureProvider = createOidcProvider(
+      baseConfig,
+      makeDeps(makeFetch({ publicJwk: keys.publicJwk, idToken: futureToken })),
+    );
+    const futureRes = await futureProvider.authenticate({
+      code: 'auth-code',
+      state: 's',
+      redirectUri: REDIRECT_URI,
+      session: { nonce: NONCE, forceReauth: true, maxAuthAgeSec: 60, startedAt: Date.now() - 10_000 },
+    });
+    expect(futureRes).toEqual({
+      ok: true,
+      email: 'alice@example.com',
+      emailVerified: true,
+      externalId: SUB,
+      authenticatedAt: futureAuthTime * 1000,
+      reauthenticated: false,
+    });
   });
 
   it('aud != clientId → ok:false', async () => {

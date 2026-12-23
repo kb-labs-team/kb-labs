@@ -19,7 +19,7 @@
  */
 
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
+import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import type { AuthContext } from '@kb-labs/gateway-contracts';
 import { sendAuthError } from '../auth/error-response.js';
 import type { ICache, ILogger } from '@kb-labs/core-platform';
@@ -62,7 +62,7 @@ function requireWebhookAdminAuth(
     void sendAuthError(reply, 403, permission, `Credential source "${auth.source}" cannot manage webhooks.`);
     return false;
   }
-  if (!auth.permissions.includes(permission)) {
+  if (!permissionSetAllows(auth.permissions, permission)) {
     void sendAuthError(reply, 403, permission);
     return false;
   }

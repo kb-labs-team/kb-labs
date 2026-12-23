@@ -41,10 +41,50 @@ export interface SessionCredentials {
   refreshToken: string;
   /** Unix timestamp (ms) when accessToken expires */
   expiresAt: number;
-  /** Email of the logged-in user (from /auth/login/cli) */
+  /** Platform user ID (from /auth/me or login response) */
+  userId?: string;
+  /** Email of the logged-in user (from /auth/login/cli or /auth/me) */
   email?: string;
+  /** Username of the logged-in user (for directory/SSO accounts without email) */
+  username?: string;
+  /** Authentication provider ID used to establish the session */
+  providerId?: string;
   /** Tenant ID (from /auth/login/cli or /auth/me) */
   tenantId?: string;
+}
+
+export interface SsoLoopbackOptions {
+  /** Identity provider ID (e.g., 'corp-sso') */
+  providerId?: string;
+  /** Maximum wait time for browser loopback callback in ms. @default 180000 */
+  timeoutMs?: number;
+  /** Optional cancellation signal */
+  signal?: AbortSignal;
+  /** Optional callback notified with the verified authorizeUrl before browser launch */
+  onAuthorizeUrl?: (authorizeUrl: string) => void;
+  /** Injectable browser launcher (defaults to no-op so headless callers can print authorizeUrl) */
+  openBrowser?: (authorizeUrl: string) => void | Promise<void>;
+  /** Testing hook to verify RFC 8252 redirect URI validation on negative cases */
+  redirectUriOverride?: string;
+}
+
+export interface DeviceFlowPrompt {
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete?: string;
+  intervalSec: number;
+  expiresIn: number;
+}
+
+export interface DeviceFlowOptions {
+  /** Identity provider ID (e.g., 'corp-sso') */
+  providerId?: string;
+  /** Callback invoked with userCode and verificationUri before polling begins */
+  onPrompt?: (prompt: DeviceFlowPrompt) => void | Promise<void>;
+  /** Optional cancellation signal */
+  signal?: AbortSignal;
+  /** Injectable timer for deterministic polling tests */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 /**
@@ -86,6 +126,10 @@ export interface GatewayExecuteRequest {
   handlerRef: string;
   /** Export name from handler file */
   exportName?: string;
+  /** Canonical CLI command path when resolved from a command manifest */
+  commandPath?: string;
+  /** Authoritative project scope ID for project-bound command execution */
+  projectId?: string;
   /** Input data (argv, flags) */
   input: unknown;
   /** Timeout in ms */
@@ -168,8 +212,8 @@ export type ApiTokenMetadata = Omit<ApiTokenEntry, 'token'>;
  * Manages personal/CI API tokens stored per origin in ~/.kb/tokens.json.
  */
 export interface ITokensManager {
-  /** Load the token for the exact normalized Gateway/Registry origin. */
-  load(gatewayUrl: string): Promise<ApiTokenEntry | null>;
+  /** Load the token for the exact normalized Gateway/Registry origin, or the sole stored token when omitted. */
+  load(gatewayUrl?: string): Promise<ApiTokenEntry | null>;
   /** List metadata for all saved tokens (never includes raw token values). */
   list(): Promise<ApiTokenMetadata[]>;
   /** Save or replace the token for its normalized origin (chmod 600, atomic). */

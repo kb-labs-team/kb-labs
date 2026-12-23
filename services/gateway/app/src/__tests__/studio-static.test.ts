@@ -325,8 +325,11 @@ describe("studio hosting disabled (default): existing routes untouched", () => {
       expect((await app.inject({ method: "GET", url: "/projects/x" })).statusCode).not.toBe(200);
       expect((await app.inject({ method: "GET", url: "/favicon.ico" })).statusCode).not.toBe(200);
       expect((await app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
-      const unmatched = await app.inject({ method: "POST", url: "/api/auth/token", payload: {} });
-      expect(unmatched.statusCode).toBe(404); // no alias is registered when Studio hosting is disabled
+      // Headless Gateway always rewrites /api/auth/* so RFC 8252 / OAuth cookie paths stay canonical.
+      const aliasedAuth = await app.inject({ method: "POST", url: "/api/auth/token", payload: {} });
+      expect(aliasedAuth.statusCode).not.toBe(404);
+      const unmatched = await app.inject({ method: "GET", url: "/api/unregistered-path" });
+      expect(unmatched.statusCode).toBe(404);
       expect(unmatched.json()).toMatchObject({ ok: false, error: { code: "KB_RUNTIME_RESOURCE_NOT_FOUND" } });
       const token = await app.inject({
         method: "POST",

@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { noopUI, noopTraceContext } from '@kb-labs/plugin-contracts';
 import type { PluginContextV3 } from '@kb-labs/plugin-contracts';
+import { createTestContext } from '@kb-labs/sdk';
 import { projectAdd, projectList, projectRemove, projectShow } from '../../commands/system/project/index.js';
 
 let sandbox: string;
@@ -67,6 +68,7 @@ function makeCtx(): { ctx: PluginContextV3; json: Payload[]; text: string[] } {
     api: {} as never,
     hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
     trace: noopTraceContext,
+    caller: createTestContext({ pluginId: '@kb-labs/system', host: 'cli' }).caller,
   };
   return { ctx, json, text };
 }

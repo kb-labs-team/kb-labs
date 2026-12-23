@@ -1,6 +1,6 @@
 import { makeAssemblyHook } from "@kb-labs/plugin-runtime";
 import { resolvePolicy } from "@kb-labs/core-policy";
-import { noopUI } from "@kb-labs/plugin-contracts";
+import { noopUI, resolveServiceAuthMode } from "@kb-labs/plugin-contracts";
 import { requireProjectContext } from "@kb-labs/core-runtime";
 import { runService } from "@kb-labs/shared-daemon";
 import { callOutput } from "./mcp/output-capture.js";
@@ -28,7 +28,10 @@ export async function setupProjectMcp(
 ): Promise<() => Promise<void>> {
   const logger = ctx.logger.forComponent("mcp");
   const { policy } = await resolvePolicy({});
-  const authMode = process.env.KB_MCP_AUTH_MODE === "local" ? "local" : "secured";
+  const { mode: authMode, enforcePluginRbac } = resolveServiceAuthMode({
+    env: process.env,
+    modeEnvVar: "KB_MCP_AUTH_MODE",
+  });
   const server = new McpDaemonServer({
     port: ctx.port,
     host: ctx.host,
@@ -43,6 +46,7 @@ export async function setupProjectMcp(
     policy,
     endpointPath: "/",
     authMode,
+    enforcePluginRbac,
     serviceManifests,
     serviceOperations: options?.operations,
     serviceTransport: ctx.platform.getAdapter<IServiceTransport>("serviceTransport"),
@@ -96,6 +100,10 @@ export async function bootstrap(): Promise<void> {
 
       const { policy } = await resolvePolicy({});
 
+      const { mode: authMode, enforcePluginRbac } = resolveServiceAuthMode({
+        env: process.env,
+        modeEnvVar: "KB_MCP_AUTH_MODE",
+      });
       const server = new McpDaemonServer({
         port,
         host,
@@ -108,6 +116,8 @@ export async function bootstrap(): Promise<void> {
         projectId,
         platformRoot,
         policy,
+        authMode,
+        enforcePluginRbac,
       });
 
       const boundUrl = await server.start();

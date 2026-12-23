@@ -1,30 +1,45 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { usePageContext } from './page-context.js';
+import { browserPermissionSetAllows } from './permission-resolver.js';
 
 export interface UsePermissionsReturn {
-  /** Check if the current user has a specific permission */
+  /**
+   * Check if the current caller holds `permission` inside the active plugin surface.
+   *
+   * - Short capability slugs (e.g. `'force-push'`) expand automatically to `plugin:<pluginId>:<slug>`.
+   * - Canonical platform permissions (e.g. `'workflows:read'`) and own-plugin IDs work directly.
+   * - Wildcard `'*'` (in `local` mode or for `system:owner`) returns `true` for valid inputs.
+   * - Foreign `plugin:<otherPluginId>:*` or malformed checks throw `KB_RUNTIME_INPUT_INVALID`.
+   */
   hasPermission: (permission: string) => boolean;
-  /** All permissions available to this page */
+  /** All effective permissions available to this page/panel in the current project scope. */
   permissions: string[];
 }
 
 /**
- * Atomic permission checks inside a page.
- * Page-level permissions are enforced by the host before loading.
- * This hook is for fine-grained control within the page.
+ * Atomic permission checks inside a Studio plugin page or context panel (ADR-0063 §5.2).
+ *
+ * Page- and panel-level `requiredPermissions` are enforced by the Studio host before mounting.
+ * This hook provides fine-grained capability gating inside the rendered plugin UI.
  *
  * @example
  * ```tsx
  * const { hasPermission } = usePermissions();
- * if (!hasPermission('commit:write')) return <ReadOnlyView />;
+ * if (!hasPermission('force-push')) return null;
  * ```
  */
 export function usePermissions(): UsePermissionsReturn {
-  const { permissions } = usePageContext();
+  const { permissions, pluginId } = usePageContext();
+
+  const permissionSet = useMemo(() => new Set(permissions), [permissions]);
+  const selfPluginId = useMemo(() => {
+    const trimmed = typeof pluginId === 'string' ? pluginId.trim() : '';
+    return trimmed.length > 0 ? trimmed : undefined;
+  }, [pluginId]);
 
   const hasPermission = useCallback(
-    (permission: string) => permissions.includes(permission),
-    [permissions],
+    (permission: string) => browserPermissionSetAllows(permissionSet, permission, selfPluginId),
+    [permissionSet, selfPluginId],
   );
 
   return { hasPermission, permissions };

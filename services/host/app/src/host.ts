@@ -26,8 +26,10 @@ import {
   createConfiguredActivityService,
   resolveServiceListenAddress,
   toErrorEnvelope,
+  type IDocumentDatabase,
   type IServiceTransport,
 } from "@kb-labs/core-platform";
+import { createInMemoryDocumentDatabase } from "@kb-labs/core-platform/inmemory";
 import {
   createProjectRegistry,
   resolvePlatformDataRoot,
@@ -40,7 +42,10 @@ import {
   resolveGatewayConfigRoot,
   startGateway,
   type HostRoutes,
+  type UserAuthServerDeps,
 } from "@kb-labs/gateway-app";
+import type { UnifiedPolicyDecisionPoint } from "@kb-labs/gateway-auth";
+import type { AuthContext } from "@kb-labs/gateway-contracts";
 import { setup as setupMarketplace } from "@kb-labs/marketplace-app";
 import { setup as setupState } from "@kb-labs/core-state-daemon";
 import {
@@ -68,7 +73,7 @@ import {
 } from "./project-runtime/manager.js";
 import { createProjectRouting } from "./project-runtime/routing.js";
 import { findScheduledProjects } from "./project-runtime/workflow-schedules.js";
-import { createProjectsRoutes } from "./projects-routes.js";
+import { createProjectsRoutes, buildHostPrincipalFromRequest, type HostRbacDeps } from "./projects-routes.js";
 import { createPluginsRoutes } from "./plugins-routes.js";
 import { sendData, sendEnvelope } from "./envelope.js";
 import { startHostActiveWorkControl } from "./active-work-control.js";
@@ -674,6 +679,13 @@ export async function createHostConfig(
       // (internal modules run before "gateway" in `modules`); reach it on its
       // internal loopback address so `/api/v1/plugins` never opens a second
       // writer of `.kb/marketplace.lock`.
+      const authEnabled = settings.auth !== "off";
+      const sharedDocs =
+        ctx.platform.getAdapter<IDocumentDatabase>("documentDatabase") ??
+        createInMemoryDocumentDatabase();
+      let hostRbacDeps: HostRbacDeps | undefined;
+      const getRbac = () => hostRbacDeps;
+
       const marketplaceBaseUrl = isSelected(settings, "marketplace")
         ? internalBaseUrl(generated, "marketplace")
         : undefined;
@@ -686,6 +698,16 @@ export async function createHostConfig(
                 : undefined,
               registry,
               marketplace: new MarketplaceClient(marketplaceBaseUrl, process.env.GATEWAY_INTERNAL_SECRET),
+              authEnabled,
+              getRbac: () =>
+                hostRbacDeps
+                  ? {
+                      pdp: hostRbacDeps.pdp,
+                      rbacPluginCatalog: hostRbacDeps.rbacPluginCatalog,
+                      getCatalogManifests: () => ctx.runtime.catalog.snapshot().manifests,
+                      bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
+                    }
+                  : undefined,
             }),
           ]
         : [];
@@ -696,6 +718,50 @@ export async function createHostConfig(
           sendSuccess: sendData,
           sendFailure: (reply, error) =>
             sendEnvelope(reply, toErrorEnvelope(error)),
+          securedMode: authEnabled,
+          denyWidgetsInSecuredMode: authEnabled,
+          resolveCaller: async (request) => {
+            const reqAuth = (request as typeof request & { authContext?: AuthContext }).authContext;
+            if (!authEnabled) {
+              return {
+                authenticated: true,
+                mode: "local",
+                securedMode: false,
+                permissions: reqAuth?.permissions ?? ["*"],
+              };
+            }
+            if (!reqAuth) {
+              return {
+                authenticated: false,
+                mode: "secured",
+                securedMode: true,
+                permissions: [],
+              };
+            }
+            const rawQuery = request.query as Record<string, unknown> | undefined;
+            const queryProjectId =
+              typeof rawQuery?.projectId === "string"
+                ? rawQuery.projectId.trim()
+                : undefined;
+            if (hostRbacDeps && queryProjectId) {
+              const principal = buildHostPrincipalFromRequest(request, hostRbacDeps.bootstrapTenantId);
+              const scoped = await hostRbacDeps.pdp.enumerateScopedPermissions(principal, {
+                projectId: queryProjectId,
+              });
+              return {
+                authenticated: true,
+                mode: "secured",
+                securedMode: true,
+                permissions: scoped.permissions,
+              };
+            }
+            return {
+              authenticated: true,
+              mode: "secured",
+              securedMode: true,
+              permissions: reqAuth.permissions,
+            };
+          },
         });
       if (isSelected(settings, "marketplace") && !marketplaceBaseUrl) {
         ctx.logger.warn(
@@ -712,6 +778,36 @@ export async function createHostConfig(
         { ...ctx, logger: ctx.logger.forComponent("gateway") },
         {
           configScope: GATEWAY_CONFIG_SCOPE,
+          documentDatabase: sharedDocs,
+          projectExists: async (_tenantId, projectId) => {
+            try {
+              return Boolean(await registry.getById(projectId));
+            } catch {
+              return false;
+            }
+          },
+          onUserAuthReady: (userAuth: UserAuthServerDeps) => {
+            if (
+              userAuth.roles &&
+              userAuth.roleBindings &&
+              userAuth.projectMemberships &&
+              "enumerateScopedPermissions" in userAuth.pdp
+            ) {
+              hostRbacDeps = {
+                pdp: userAuth.pdp as UnifiedPolicyDecisionPoint,
+                docs: userAuth.docs,
+                users: userAuth.users,
+                roles: userAuth.roles,
+                roleBindings: userAuth.roleBindings,
+                projectMemberships: userAuth.projectMemberships,
+                automationGrants: userAuth.automationGrants,
+                rbacPluginCatalog: userAuth.rbacPluginCatalog,
+                policyRevisions: userAuth.policyRevisions,
+                securityAudit: userAuth.securityAudit,
+                bootstrapTenantId: userAuth.bootstrapTenantId,
+              };
+            }
+          },
           configure: (config) =>
             applyHostGatewayPolicy(
               {
@@ -731,7 +827,7 @@ export async function createHostConfig(
           projectServiceTransport:
             createProjectServiceTransport(projectRouting),
           hostRoutes: combineHostRoutes(
-            createProjectsRoutes({ registry, manager }),
+            createProjectsRoutes({ registry, manager, authEnabled, getRbac }),
             pluginRegistryRoutes,
             ...pluginsRoutes,
           ),

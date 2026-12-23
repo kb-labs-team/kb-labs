@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { noopUI, noopTraceContext } from '@kb-labs/plugin-contracts';
 import type { PluginContextV3 } from '@kb-labs/plugin-contracts';
+import { createTestContext } from '@kb-labs/sdk';
 import type { DetailedDiscovery } from '../../registry/discover.js';
 
 // ── Mocks ──────────────────────────────────────────────────────────────────────
@@ -97,6 +98,7 @@ function makeCtx(overrides: Partial<PluginContextV3['ui']> = {}): PluginContextV
       resolvePlatformVersion: async () => 'test',
     },
     trace: noopTraceContext,
+    caller: createTestContext({ pluginId: '@kb-labs/system', host: 'cli' }).caller,
   };
 }
 

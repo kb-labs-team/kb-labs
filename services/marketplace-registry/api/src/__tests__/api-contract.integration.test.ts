@@ -711,8 +711,9 @@ describe('Admin route', () => {
     await app.close();
   });
 
-  it('AC-51: POST /admin/.../feature with admin scope → 204', async () => {
-    const app = await buildApp({ namespaceId: 'ns-kirill', permissions: ['admin'] });
+  // case: S-401.10
+  it('AC-51: POST /admin/.../feature with canonical registry:admin scope → 204', async () => {
+    const app = await buildApp({ namespaceId: 'ns-kirill', permissions: ['registry:admin'] });
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/admin/packages/kirill/my-plugin/feature',
@@ -720,6 +721,27 @@ describe('Admin route', () => {
     });
     expect(res.statusCode).toBe(204);
     await app.close();
+  });
+
+  // case: S-401.10
+  it('AC-52: POST /admin/.../feature with platform-settings:write scope → 204, and legacy magic admin → 403', async () => {
+    const settingsAdminApp = await buildApp({ namespaceId: 'ns-kirill', permissions: ['platform-settings:write'] });
+    const okRes = await settingsAdminApp.inject({
+      method: 'POST',
+      url: '/api/v1/admin/packages/kirill/my-plugin/feature',
+      payload: { featured: true },
+    });
+    expect(okRes.statusCode).toBe(204);
+    await settingsAdminApp.close();
+
+    const legacyApp = await buildApp({ namespaceId: 'ns-kirill', permissions: ['admin'] });
+    const deniedRes = await legacyApp.inject({
+      method: 'POST',
+      url: '/api/v1/admin/packages/kirill/my-plugin/feature',
+      payload: { featured: true },
+    });
+    expect(deniedRes.statusCode).toBe(403);
+    await legacyApp.close();
   });
 });
 

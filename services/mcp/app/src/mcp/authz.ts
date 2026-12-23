@@ -1,16 +1,17 @@
 /**
  * MCP authorization — decides which tools an authenticated identity may see and
- * call. Routed through the platform Policy Decision Point (@kb-labs/core-policy).
- *
- * The platform does not yet issue granular per-tool scopes in JWTs, and the PDP
- * is a permit-all stub by default. This module is the single seam where that
- * changes: when the platform resolves a real policy and/or richer identities,
- * only the policy passed to createPermits and the identity mapping here need to
- * evolve — the tool-builder and server code stay unchanged.
+ * call, and constructs IPC-serializable `PluginCallerDescriptor` values for V3
+ * command execution (ADR-0063 §5).
  */
 
 import { can, type Policy, type Identity } from '@kb-labs/core-policy';
 import type { AuthContext } from '@kb-labs/gateway-contracts';
+import {
+  buildPluginCallerDescriptor,
+  derivePluginPrincipalId,
+  derivePluginPrincipalType,
+  type PluginCallerDescriptor,
+} from '@kb-labs/plugin-contracts';
 
 /**
  * Map the gateway-resolved AuthContext to the policy seam. Forwarded gateway
@@ -34,12 +35,59 @@ export function actionForOperation(operationType: string | undefined): string {
 export type Permits = (operationType: string | undefined, resource: string) => boolean;
 
 /**
- * Build a permits predicate bound to a resolved policy and identity. This is the
- * authorization seam — the policy is supplied by the daemon (permit-all stub
- * today, platform-resolved later).
+ * Build a permits predicate bound to a resolved policy and identity.
  */
 export function createPermits(policy: Policy, auth: AuthContext): Permits {
   const identity = toIdentity(auth);
   return (operationType, resource) =>
     can(policy, identity, actionForOperation(operationType), resource);
+}
+
+export function deriveMcpPrincipalType(
+  auth: AuthContext | null,
+  isLocalOperator: boolean,
+): PluginCallerDescriptor['principalType'] {
+  return derivePluginPrincipalType({
+    type: auth?.type,
+    source: auth?.source,
+    isLocalOperator,
+  });
+}
+
+export function deriveMcpPrincipalId(
+  auth: AuthContext | null,
+  principalType: PluginCallerDescriptor['principalType'],
+): string {
+  return derivePluginPrincipalId({
+    principalType,
+    userId: auth?.userId,
+    tokenId: auth?.tokenId,
+    appId: auth?.appId,
+    automationId: auth?.automationId,
+  });
+}
+
+/**
+ * Construct an IPC-serializable `PluginCallerDescriptor` for MCP command execution (`S-403.3`, `S-403.6`).
+ */
+export function buildMcpCallerDescriptor(input: {
+  readonly authCtx: AuthContext | null;
+  readonly authMode: 'local' | 'secured';
+  readonly projectId?: string;
+  readonly callerPermissions: readonly string[];
+  readonly localGatewayIdentity?: boolean;
+  /**
+   * When `true` (default), `callerPermissions: []` is preserved as an explicit
+   * zero-permission set instead of being promoted to `['*']` (`H12`, `S-403.5`).
+   */
+  readonly explicitPermissions?: boolean;
+}): PluginCallerDescriptor {
+  return buildPluginCallerDescriptor({
+    auth: input.authCtx,
+    mode: input.authMode,
+    projectId: input.projectId,
+    permissions: input.callerPermissions,
+    explicitPermissions: input.explicitPermissions ?? true,
+    isLocalOperator: input.localGatewayIdentity,
+  });
 }

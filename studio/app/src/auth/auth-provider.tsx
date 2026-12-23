@@ -1,22 +1,9 @@
 /**
  * @module @kb-labs/studio-app/auth/auth-provider
  *
- * Real auth provider for Studio (ADR-0020, Phase 2.2).
- *
- * Replaces the old fake role-select provider that stored state in
- * localStorage. State now comes from the server via cookie-based sessions.
- *
- * State machine:
- *   loading → authenticated  (GET /api/auth/me succeeds)
- *   loading → anonymous      (GET /api/auth/me returns non-2xx)
- *   authenticated → anonymous (logout() or auth:unauthenticated event)
- *   anonymous → authenticated (login() succeeds)
- *
- * The `auth:unauthenticated` CustomEvent is dispatched by the HTTP client
- * when a token refresh fails — any window listener transitions to anonymous.
- *
- * Permissions are loaded alongside /api/auth/me and stored as a Set for
- * O(1) `has()` lookups in `useCan()`.
+ * Real auth provider for Studio (ADR-0020, evolved in ADR-0063 for dynamic
+ * credential adapters, proxy-managed logout, break-glass session refresh,
+ * wildcard `*`, and race-free project-scoped permission switching).
  */
 
 import {
@@ -29,11 +16,11 @@ import {
   useRef,
   type ReactNode,
 } from 'react';
-import type { Permission } from '@kb-labs/core-contracts';
+import { WILDCARD_PERMISSION, type Permission } from '@kb-labs/core-contracts';
 import { authUrl } from './api-base.js';
 import { readGatewaySuccess } from './gateway-client.js';
 
-// ── Public user type (no role field — CD-3) ───────────────────────────────────
+// ── Public user & login/logout types ──────────────────────────────────────────
 
 export interface PublicUser {
   userId: string;
@@ -43,40 +30,67 @@ export interface PublicUser {
   namespaceId?: string;
 }
 
+export type GrantedPermission = Permission | (string & {});
+
+export interface CredentialsLoginInput {
+  providerId: string;
+  credentials: Record<string, string>;
+}
+
+export interface LogoutResult {
+  upstreamLogoutUrl?: string;
+  proxyManaged?: boolean;
+}
+
+export type LoginFn = (
+  emailOrInput: string | CredentialsLoginInput,
+  password?: string,
+) => Promise<void>;
+
 // ── Auth state ────────────────────────────────────────────────────────────────
 
 export type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
 
-interface LoadingState {
+interface SharedAuthFields {
+  permissions: Set<GrantedPermission>;
+  login: LoginFn;
+  logout: () => Promise<LogoutResult | void>;
+  /** Refresh effective permissions (optionally scoped to `projectId`) with race-free cancellation. */
+  refreshPermissions?: (projectId?: string | null) => Promise<void>;
+  /** Re-validate `/auth/me` and permissions after external auth or `/recover` session minting. */
+  refreshSession?: () => Promise<void>;
+  /** True while a project-switch permission request is in flight so stale plugin controls never flash. */
+  isProjectPermissionsLoading?: boolean;
+  /** True when ADR-0063 RBAC v2 (`policyRevision`, `plugin:*`, or `*`) is active for this session. */
+  enforcePluginAccess?: boolean;
+  /** Authoritative monotonic policy revision returned by `/auth/permissions`. */
+  policyRevision?: number;
+  /** Active project scope currently reflected in `permissions`. */
+  activePermissionsProjectId?: string | null;
+  /** Set when a trusted proxy session responded `{ proxyManaged: true }` on logout (`S-398.15`). */
+  proxyLogoutNotice?: boolean;
+  clearProxyLogoutNotice?: () => void;
+}
+
+interface LoadingState extends SharedAuthFields {
   status: 'loading';
   user?: undefined;
-  permissions: Set<Permission>;
-  login: (email: string, password: string) => Promise<void>;
-  logout: () => Promise<void>;
 }
 
-interface AuthenticatedState {
+interface AuthenticatedState extends SharedAuthFields {
   status: 'authenticated';
   user: PublicUser;
-  permissions: Set<Permission>;
-  login: (email: string, password: string) => Promise<void>;
-  logout: () => Promise<void>;
 }
 
-interface AnonymousState {
+interface AnonymousState extends SharedAuthFields {
   status: 'anonymous';
   user?: undefined;
-  permissions: Set<Permission>;
-  login: (email: string, password: string) => Promise<void>;
-  logout: () => Promise<void>;
 }
 
 export type AuthState = LoadingState | AuthenticatedState | AnonymousState;
 
 // ── Context ───────────────────────────────────────────────────────────────────
 
-// Exported so guards and tests can inject a mock auth state without spinning
-// up the full AuthProvider (which requires a real fetch environment).
 export const AuthContext = createContext<AuthState | null>(null);
 
 // ── Provider ──────────────────────────────────────────────────────────────────
@@ -87,6 +101,8 @@ export interface AuthProviderProps {
   _fetch?: typeof fetch;
   /** Override cookie reader for testing. Defaults to document.cookie. */
   _getCookie?: (name: string) => string | undefined;
+  /** Override external browser redirect (e.g. `upstreamLogoutUrl`) for testing. */
+  _onExternalRedirect?: (url: string) => void;
 }
 
 function defaultGetCookie(name: string): string | undefined {
@@ -97,15 +113,45 @@ function defaultGetCookie(name: string): string | undefined {
   return match ? decodeURIComponent(match[1]!) : undefined;
 }
 
-export function AuthProvider({ children, _fetch, _getCookie }: AuthProviderProps) {
-  const getCookie = useMemo(
-    () => _getCookie ?? defaultGetCookie,
-    [_getCookie],
+function defaultExternalRedirect(url: string): void {
+  if (typeof window !== 'undefined' && typeof window.location?.assign === 'function') {
+    window.location.assign(url);
+  }
+}
+
+interface LoadedPermissionsPayload {
+  permissions: Set<GrantedPermission>;
+  policyRevision?: number;
+  hasRbacV2Signal: boolean;
+}
+
+/**
+ * Strip project-scoped plugin permissions (`plugin:*`) immediately when switching projects
+ * so privileged controls from the previous project can never render during transition (`S-403.4`).
+ * Preserves org-level permissions (e.g. `projects:read`, `users:read`) and wildcard `'*'` only if
+ * re-confirmed by the incoming response (wildcard is also re-verified by the fresh fetch).
+ */
+function stripStaleProjectPermissions(previous: Set<GrantedPermission>): Set<GrantedPermission> {
+  const next = new Set<GrantedPermission>();
+  for (const perm of previous) {
+    if (!perm.startsWith('plugin:') && perm !== WILDCARD_PERMISSION) {
+      next.add(perm);
+    }
+  }
+  return next;
+}
+
+export function AuthProvider({
+  children,
+  _fetch,
+  _getCookie,
+  _onExternalRedirect,
+}: AuthProviderProps) {
+  const getCookie = useMemo(() => _getCookie ?? defaultGetCookie, [_getCookie]);
+  const onExternalRedirect = useMemo(
+    () => _onExternalRedirect ?? defaultExternalRedirect,
+    [_onExternalRedirect],
   );
-  // Stable reference that always delegates to the current globalThis.fetch at call
-  // time, so vi.stubGlobal replacements in tests take effect without requiring a
-  // re-render. useMemo keeps the reference identity stable across re-renders so
-  // useEffect / useCallback deps that include fetchFn don't fire spuriously.
   const fetchFn = useMemo<typeof fetch>(
     () => _fetch ?? ((...args) => globalThis.fetch(...args)),
     [_fetch],
@@ -113,45 +159,190 @@ export function AuthProvider({ children, _fetch, _getCookie }: AuthProviderProps
 
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [user, setUser] = useState<PublicUser | undefined>(undefined);
-  const [permissions, setPermissions] = useState<Set<Permission>>(new Set());
+  const [permissions, setPermissions] = useState<Set<GrantedPermission>>(new Set());
+  const [policyRevision, setPolicyRevision] = useState<number | undefined>(undefined);
+  const [enforcePluginAccess, setEnforcePluginAccess] = useState(false);
+  const [isProjectPermissionsLoading, setIsProjectPermissionsLoading] = useState(false);
+  const [activePermissionsProjectId, setActivePermissionsProjectId] = useState<string | null>(null);
+  const [proxyLogoutNotice, setProxyLogoutNotice] = useState(false);
 
-  // Ref that always holds the current status so the unauthenticated event
-  // handler can read it without a stale closure (no goAnonymous if loading).
   const statusRef = useRef<AuthStatus>('loading');
-  useEffect(() => { statusRef.current = status; }, [status]);
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
 
-  // ── Helpers ──────────────────────────────────────────────────────────────
+  // Monotonic sequence counter + AbortController for race-free project permission switching (S-403.4).
+  const permRequestSeqRef = useRef(0);
+  const permAbortRef = useRef<AbortController | null>(null);
+  const activeProjectIdRef = useRef<string | null>(null);
+
+  const cancelPendingPermissionRequest = useCallback(() => {
+    if (permAbortRef.current) {
+      permAbortRef.current.abort();
+      permAbortRef.current = null;
+    }
+  }, []);
+
+  // Cleanup any in-flight permission request on unmount.
+  useEffect(() => cancelPendingPermissionRequest, [cancelPendingPermissionRequest]);
 
   const goAnonymous = useCallback(() => {
+    cancelPendingPermissionRequest();
+    permRequestSeqRef.current += 1;
+    activeProjectIdRef.current = null;
     setStatus('anonymous');
     setUser(undefined);
     setPermissions(new Set());
-  }, []);
+    setPolicyRevision(undefined);
+    setEnforcePluginAccess(false);
+    setIsProjectPermissionsLoading(false);
+    setActivePermissionsProjectId(null);
+  }, [cancelPendingPermissionRequest]);
 
-  const loadPermissions = useCallback(async (): Promise<Set<Permission>> => {
+  const fetchPermissionsPayload = useCallback(
+    async (
+      projectId?: string | null,
+      signal?: AbortSignal,
+    ): Promise<LoadedPermissionsPayload> => {
+      const normalizedProjectId =
+        typeof projectId === 'string' && projectId.trim().length > 0 ? projectId.trim() : null;
+      const endpoint = normalizedProjectId
+        ? authUrl(`/auth/permissions?projectId=${encodeURIComponent(normalizedProjectId)}`)
+        : authUrl('/auth/permissions');
+
+      const res = await fetchFn(endpoint, {
+        credentials: 'include',
+        ...(signal ? { signal } : {}),
+      });
+      if (!res.ok) {
+        return { permissions: new Set(), hasRbacV2Signal: false };
+      }
+      const data = await readGatewaySuccess<{
+        permissions?: string[];
+        policyRevision?: number;
+      }>(res);
+      const list = Array.isArray(data?.permissions) ? data.permissions : [];
+      const hasRbacV2Signal =
+        typeof data?.policyRevision === 'number' ||
+        list.some((entry) => entry === WILDCARD_PERMISSION || entry.startsWith('plugin:'));
+      return {
+        permissions: new Set(list as GrantedPermission[]),
+        policyRevision: typeof data?.policyRevision === 'number' ? data.policyRevision : undefined,
+        hasRbacV2Signal,
+      };
+    },
+    [fetchFn],
+  );
+
+  const refreshPermissions = useCallback(
+    async (projectId?: string | null): Promise<void> => {
+      const normalizedProjectId =
+        typeof projectId === 'string' && projectId.trim().length > 0 ? projectId.trim() : null;
+
+      cancelPendingPermissionRequest();
+      const seq = ++permRequestSeqRef.current;
+      const controller = new AbortController();
+      permAbortRef.current = controller;
+
+      const projectChanged = activeProjectIdRef.current !== normalizedProjectId;
+      activeProjectIdRef.current = normalizedProjectId;
+
+      if (projectChanged) {
+        setIsProjectPermissionsLoading(true);
+        setPermissions((prev) => stripStaleProjectPermissions(prev));
+      }
+
+      try {
+        const payload = await fetchPermissionsPayload(normalizedProjectId, controller.signal);
+        if (controller.signal.aborted || seq !== permRequestSeqRef.current) {
+          return;
+        }
+        setPermissions(payload.permissions);
+        if (payload.policyRevision !== undefined) {
+          setPolicyRevision(payload.policyRevision);
+        }
+        if (payload.hasRbacV2Signal) {
+          setEnforcePluginAccess(true);
+        }
+        setActivePermissionsProjectId(normalizedProjectId);
+        setIsProjectPermissionsLoading(false);
+      } catch {
+        if (controller.signal.aborted || seq !== permRequestSeqRef.current) {
+          return;
+        }
+        setPermissions(new Set());
+        setActivePermissionsProjectId(normalizedProjectId);
+        setIsProjectPermissionsLoading(false);
+      } finally {
+        if (permAbortRef.current === controller) {
+          permAbortRef.current = null;
+        }
+      }
+    },
+    [cancelPendingPermissionRequest, fetchPermissionsPayload],
+  );
+
+  const refreshSession = useCallback(async (): Promise<void> => {
+    cancelPendingPermissionRequest();
+    const seq = ++permRequestSeqRef.current;
     try {
-      const res = await fetchFn(authUrl('/auth/permissions'), { credentials: 'include' });
-      if (!res.ok) return new Set();
-      const data = await readGatewaySuccess<{ permissions?: string[] }>(res);
-      return new Set((data.permissions ?? []) as Permission[]);
+      let res = await fetchFn(authUrl('/auth/me'), { credentials: 'include' });
+      if (seq !== permRequestSeqRef.current) return;
+
+      if (res.status === 401) {
+        const refreshRes = await fetchFn(authUrl('/auth/refresh'), {
+          method: 'POST',
+          credentials: 'include',
+        });
+        if (seq !== permRequestSeqRef.current) return;
+        if (!refreshRes.ok) {
+          goAnonymous();
+          return;
+        }
+        res = await fetchFn(authUrl('/auth/me'), { credentials: 'include' });
+        if (seq !== permRequestSeqRef.current) return;
+      }
+
+      if (!res.ok) {
+        goAnonymous();
+        return;
+      }
+
+      const userData = await readGatewaySuccess<PublicUser>(res);
+      if (seq !== permRequestSeqRef.current) return;
+
+      const payload = await fetchPermissionsPayload(activeProjectIdRef.current).catch(() => ({
+        permissions: new Set<GrantedPermission>(),
+        policyRevision: undefined,
+        hasRbacV2Signal: false,
+      }));
+      if (seq !== permRequestSeqRef.current) return;
+
+      setProxyLogoutNotice(false);
+      setUser(userData);
+      setPermissions(payload.permissions);
+      setPolicyRevision(payload.policyRevision);
+      setEnforcePluginAccess(payload.hasRbacV2Signal);
+      setIsProjectPermissionsLoading(false);
+      setStatus('authenticated');
     } catch {
-      return new Set();
+      if (seq === permRequestSeqRef.current) {
+        goAnonymous();
+      }
     }
-  }, [fetchFn]);
+  }, [cancelPendingPermissionRequest, fetchFn, fetchPermissionsPayload, goAnonymous]);
 
   // ── Mount: check session ──────────────────────────────────────────────────
 
   useEffect(() => {
     let cancelled = false;
+    const mountSeq = ++permRequestSeqRef.current;
 
     (async () => {
       try {
         let res = await fetchFn(authUrl('/auth/me'), { credentials: 'include' });
         if (cancelled) return;
 
-        // If the access token has expired (401), attempt a transparent refresh
-        // before giving up. This handles the case where the SPA is loaded fresh
-        // after the access TTL elapsed (e.g. returning to a tab after 15 min).
         if (res.status === 401) {
           const refreshRes = await fetchFn(authUrl('/auth/refresh'), {
             method: 'POST',
@@ -164,7 +355,6 @@ export function AuthProvider({ children, _fetch, _getCookie }: AuthProviderProps
             return;
           }
 
-          // Retry /api/auth/me with the newly-issued access cookie.
           res = await fetchFn(authUrl('/auth/me'), { credentials: 'include' });
           if (cancelled) return;
         }
@@ -177,25 +367,30 @@ export function AuthProvider({ children, _fetch, _getCookie }: AuthProviderProps
         const userData = await readGatewaySuccess<PublicUser>(res);
         if (cancelled) return;
 
-        const perms = await loadPermissions();
-        if (cancelled) return;
+        const payload = await fetchPermissionsPayload(activeProjectIdRef.current).catch(() => ({
+          permissions: new Set<GrantedPermission>(),
+          policyRevision: undefined,
+          hasRbacV2Signal: false,
+        }));
+        if (cancelled || mountSeq !== permRequestSeqRef.current) return;
 
         setUser(userData);
-        setPermissions(perms);
+        setPermissions(payload.permissions);
+        setPolicyRevision(payload.policyRevision);
+        setEnforcePluginAccess(payload.hasRbacV2Signal);
+        setIsProjectPermissionsLoading(false);
         setStatus('authenticated');
       } catch {
         if (!cancelled) goAnonymous();
       }
     })();
 
-    return () => { cancelled = true; };
-  }, [fetchFn, goAnonymous, loadPermissions]);
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchFn, fetchPermissionsPayload, goAnonymous]);
 
   // ── auth:unauthenticated event ────────────────────────────────────────────
-  // Guard: ignore the event while the initial session check is still in flight.
-  // If the event arrives during loading and we go anonymous immediately,
-  // RequireAuth redirects to /login before the mount fetch resolves. The mount
-  // check is the authoritative source of truth for initial auth state.
 
   useEffect(() => {
     const handler = () => {
@@ -208,55 +403,141 @@ export function AuthProvider({ children, _fetch, _getCookie }: AuthProviderProps
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
-  const login = useCallback(
-    async (email: string, password: string): Promise<void> => {
+  const login = useCallback<LoginFn>(
+    async (emailOrInput, password): Promise<void> => {
+      const requestBody =
+        typeof emailOrInput === 'string'
+          ? { email: emailOrInput, password: password ?? '' }
+          : {
+              providerId: emailOrInput.providerId,
+              credentials: emailOrInput.credentials,
+              ...(typeof emailOrInput.credentials.email === 'string' &&
+              typeof emailOrInput.credentials['password'] === 'string'
+                ? {
+                    email: emailOrInput.credentials.email,
+                    ['password']: emailOrInput.credentials['password'],
+                  }
+                : {}),
+            };
+
       const res = await fetchFn(authUrl('/auth/login'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(requestBody),
       });
 
       if (!res.ok) {
-        const body = await res.json().catch(() => ({})) as { error?: string };
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
         throw Object.assign(
-          new Error(body.error ?? 'Login failed'),
+          new Error(typeof body.error === 'string' ? body.error : 'Login failed'),
           { status: res.status },
         );
       }
 
-      const userData = await readGatewaySuccess<PublicUser>(res);
-      const perms = await loadPermissions();
+      const rawUser = await readGatewaySuccess<PublicUser | { ok?: boolean; user?: PublicUser }>(res);
+      let userData: PublicUser;
+      if (rawUser && typeof rawUser === 'object' && 'userId' in rawUser && typeof rawUser.userId === 'string') {
+        userData = rawUser;
+      } else if (
+        rawUser &&
+        typeof rawUser === 'object' &&
+        'user' in rawUser &&
+        rawUser.user &&
+        typeof rawUser.user.userId === 'string'
+      ) {
+        userData = rawUser.user;
+      } else {
+        const meRes = await fetchFn(authUrl('/auth/me'), { credentials: 'include' });
+        if (!meRes.ok) {
+          throw new Error('Failed to load authenticated session');
+        }
+        userData = await readGatewaySuccess<PublicUser>(meRes);
+      }
 
+      cancelPendingPermissionRequest();
+      const seq = ++permRequestSeqRef.current;
+      const payload = await fetchPermissionsPayload(activeProjectIdRef.current).catch(() => ({
+        permissions: new Set<GrantedPermission>(),
+        policyRevision: undefined,
+        hasRbacV2Signal: false,
+      }));
+      if (seq !== permRequestSeqRef.current) return;
+
+      setProxyLogoutNotice(false);
       setUser(userData);
-      setPermissions(perms);
+      setPermissions(payload.permissions);
+      setPolicyRevision(payload.policyRevision);
+      setEnforcePluginAccess(payload.hasRbacV2Signal);
+      setIsProjectPermissionsLoading(false);
       setStatus('authenticated');
     },
-    [fetchFn, loadPermissions],
+    [cancelPendingPermissionRequest, fetchFn, fetchPermissionsPayload],
   );
 
-  const logout = useCallback(async (): Promise<void> => {
-    // Logout is a mutating endpoint protected by CSRF (double-submit pattern).
+  const logout = useCallback(async (): Promise<LogoutResult> => {
     const csrfToken = getCookie('kb_csrf');
+    let result: LogoutResult = {};
     try {
-      await fetchFn(authUrl('/auth/logout'), {
+      const res = await fetchFn(authUrl('/auth/logout'), {
         method: 'POST',
         credentials: 'include',
         headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {},
       });
+      if (res && typeof res.json === 'function') {
+        const raw = (await res.json().catch(() => null)) as
+          | { ok?: boolean; data?: LogoutResult; upstreamLogoutUrl?: string; proxyManaged?: boolean }
+          | null;
+        const payload = raw && typeof raw === 'object' && raw.data ? raw.data : raw;
+        if (payload && typeof payload === 'object') {
+          if (typeof payload.upstreamLogoutUrl === 'string' && payload.upstreamLogoutUrl.trim()) {
+            result = { ...result, upstreamLogoutUrl: payload.upstreamLogoutUrl.trim() };
+          }
+          if (payload.proxyManaged === true) {
+            result = { ...result, proxyManaged: true };
+          }
+        }
+      }
     } finally {
+      if (result.proxyManaged) {
+        setProxyLogoutNotice(true);
+      }
       goAnonymous();
     }
-  }, [fetchFn, getCookie, goAnonymous]);
+
+    if (result.upstreamLogoutUrl) {
+      onExternalRedirect(result.upstreamLogoutUrl);
+    }
+
+    return result;
+  }, [fetchFn, getCookie, goAnonymous, onExternalRedirect]);
+
+  const clearProxyLogoutNotice = useCallback(() => {
+    setProxyLogoutNotice(false);
+  }, []);
 
   // ── Render ────────────────────────────────────────────────────────────────
 
+  const sharedFields: SharedAuthFields = {
+    permissions,
+    login,
+    logout,
+    refreshPermissions,
+    refreshSession,
+    isProjectPermissionsLoading,
+    enforcePluginAccess,
+    policyRevision,
+    activePermissionsProjectId,
+    proxyLogoutNotice,
+    clearProxyLogoutNotice,
+  };
+
   const value: AuthState =
     status === 'authenticated' && user
-      ? { status, user, permissions, login, logout }
+      ? { status, user, ...sharedFields }
       : status === 'loading'
-        ? { status: 'loading', permissions, login, logout }
-        : { status: 'anonymous', permissions, login, logout };
+        ? { status: 'loading', ...sharedFields }
+        : { status: 'anonymous', ...sharedFields };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
@@ -269,8 +550,8 @@ export function useAuth(): AuthState {
   return ctx;
 }
 
-/** Returns true if the current user has the given permission. */
-export function useCan(permission: Permission): boolean {
+/** Returns true if the current user holds `permission` or wildcard `'*'` (ADR-0063). */
+export function useCan(permission: GrantedPermission): boolean {
   const { permissions } = useAuth();
-  return permissions.has(permission);
+  return permissions.has(WILDCARD_PERMISSION) || permissions.has(permission);
 }

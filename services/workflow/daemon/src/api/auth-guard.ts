@@ -4,6 +4,10 @@
  */
 
 import type { FastifyReply } from 'fastify';
+import {
+  permissionSetAllows,
+  type InitiatingPrincipalRef,
+} from '@kb-labs/core-contracts';
 import { createErrorEnvelope } from '@kb-labs/core-platform';
 import {
   readForwardedIdentity,
@@ -45,4 +49,109 @@ export function requireWorkflowIdentity(
     return null;
   }
   return identity;
+}
+
+export function requireWorkflowPermission(
+  headers: ForwardedIdentityHeaders,
+  reply: FastifyReply,
+  requiredPermission: string,
+  options: { readonly projectId?: string } = {},
+): WorkflowRequestIdentity | null {
+  const identity = requireWorkflowIdentity(headers, reply);
+  if (!identity || identity.kind === 'local') {
+    return identity;
+  }
+  const enforceRbac =
+    Boolean(options.projectId) ||
+    Boolean(identity.auth.projectId) ||
+    process.env.KB_SECURED_MODE === 'true';
+  if (!enforceRbac) {
+    return identity;
+  }
+  if (
+    options.projectId &&
+    identity.auth.projectId &&
+    identity.auth.projectId !== options.projectId
+  ) {
+    reply.code(403).send({
+      ok: false,
+      error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+        details: { permission: requiredPermission },
+        message: `Forwarded identity is scoped to project "${identity.auth.projectId}", not "${options.projectId}".`,
+      }),
+    });
+    return null;
+  }
+  if (!permissionSetAllows(identity.auth.permissions, requiredPermission)) {
+    reply.code(403).send({
+      ok: false,
+      error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+        details: { permission: requiredPermission },
+        message: `Caller lacks required permission "${requiredPermission}".`,
+      }),
+    });
+    return null;
+  }
+  return identity;
+}
+
+/**
+ * Build a sanitized `InitiatingPrincipalRef` (`ADR-0063` §4.5, `S-403.7`) —
+ * NEVER stores raw bearer tokens, cookies, or secrets.
+ */
+export function buildInitiatingPrincipalRef(
+  identity: WorkflowRequestIdentity,
+  projectId?: string,
+): InitiatingPrincipalRef | undefined {
+  if (identity.kind !== 'identity') {
+    return undefined;
+  }
+  const auth = identity.auth;
+  const resolvedProjectId = projectId ?? auth.projectId;
+  if (!resolvedProjectId) {
+    return undefined;
+  }
+  if (auth.source === 'api-token') {
+    const tokenId = auth.tokenId ?? auth.userId;
+    return {
+      tenantId: auth.namespaceId,
+      projectId: resolvedProjectId,
+      principalKind: 'pat',
+      principalId: tokenId,
+      credentialId: tokenId,
+      initiatorUserId: auth.userId,
+      credentialConstraints: {
+        allowedProjectIds:
+          auth.patAllowedProjectIds !== undefined
+            ? [...auth.patAllowedProjectIds]
+            : [resolvedProjectId],
+        allowedPermissions:
+          auth.patAllowedPermissions !== undefined ? [...auth.patAllowedPermissions] : null,
+      },
+      submittedExecutionCeiling: [...auth.permissions],
+    };
+  }
+  if (auth.type === 'machine' && auth.userId === 'local-admin') {
+    return {
+      tenantId: auth.namespaceId,
+      projectId: resolvedProjectId,
+      principalKind: 'local',
+      principalId: 'local-admin',
+      credentialId: 'local-admin',
+      initiatorUserId: 'local-admin',
+      submittedExecutionCeiling: [...auth.permissions],
+    };
+  }
+  const credentialId =
+    auth.tokenId ??
+    (auth.source === 'proxy-session' ? `proxy:${auth.userId}` : `user:${auth.userId}`);
+  return {
+    tenantId: auth.namespaceId,
+    projectId: resolvedProjectId,
+    principalKind: 'human',
+    principalId: auth.userId,
+    credentialId,
+    initiatorUserId: auth.userId,
+    submittedExecutionCeiling: [...auth.permissions],
+  };
 }

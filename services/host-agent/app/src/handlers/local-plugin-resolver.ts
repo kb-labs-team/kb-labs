@@ -193,10 +193,41 @@ export class LocalPluginResolver {
   /**
    * Resolve pluginId + handlerRef → absolute paths.
    * Scans allowedPaths for manifests on first call (cached).
+   * When `projectId` is provided, verifies the resolved plugin belongs to the
+   * canonical project root matching `projectId` (`R2-H7`).
    */
-  async resolve(pluginId: string, handlerRef: string): Promise<ResolvedPlugin> {
+  async resolve(
+    pluginId: string,
+    handlerRef: string,
+    projectId?: string,
+  ): Promise<ResolvedPlugin> {
     if (!this.scanned) {
       await this.scan();
+    }
+
+    let expectedProjectRoot: string | undefined;
+    if (typeof projectId === 'string' && projectId.trim() !== '') {
+      const targetProjectId = projectId.trim();
+      const matchingRoots: string[] = [];
+      for (const configuredPath of this.allowedPaths) {
+        try {
+          const canonical = await canonicalizeProjectPath(configuredPath);
+          if (deriveProjectId(canonical) === targetProjectId) {
+            matchingRoots.push(canonical);
+          }
+        } catch {
+          // Stale or inaccessible workspace path cannot satisfy project binding.
+        }
+      }
+      const uniqueRoots = [...new Set(matchingRoots)];
+      if (uniqueRoots.length !== 1) {
+        throw new Error(
+          uniqueRoots.length === 0
+            ? `Project is not managed by this Host Agent: ${targetProjectId}`
+            : `Project binding is ambiguous on this Host Agent: ${targetProjectId}`,
+        );
+      }
+      expectedProjectRoot = uniqueRoots[0]!;
     }
 
     const entry = this.cache.get(pluginId);
@@ -225,6 +256,14 @@ export class LocalPluginResolver {
     const realRoot = await realpath(entry.root);
     if (!realHandler.startsWith(realRoot + sep) && realHandler !== realRoot) {
       throw new Error(`Handler path escapes plugin root: ${handlerPath}`);
+    }
+
+    if (expectedProjectRoot !== undefined) {
+      if (realRoot !== expectedProjectRoot && !realRoot.startsWith(expectedProjectRoot + sep)) {
+        throw new Error(
+          `Plugin "${pluginId}" is not bound to project "${projectId!.trim()}" on this Host Agent`,
+        );
+      }
     }
 
     return { pluginRoot: entry.root, handlerPath };

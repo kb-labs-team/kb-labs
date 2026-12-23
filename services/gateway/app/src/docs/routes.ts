@@ -8,7 +8,7 @@
 
 import type { FastifyInstance } from 'fastify';
 import { mergeOpenAPISpecs, type OpenAPISpec } from '@kb-labs/plugin-contracts';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
+import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import type { ICache, IServiceTransport } from '@kb-labs/core-platform';
 import type { GatewayConfig } from '@kb-labs/gateway-contracts';
 import { sendAuthError } from '../auth/error-response.js';
@@ -32,7 +32,7 @@ export function registerAggregatedDocsRoutes(
       if (!auth) {
         return sendAuthError(reply, 401);
       }
-      if (!auth.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_READ)) {
+      if (!permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_READ)) {
         return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_READ);
       }
     }

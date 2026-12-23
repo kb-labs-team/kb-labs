@@ -31,9 +31,13 @@ export class TokensManager implements ITokensManager {
     return this.filePath;
   }
 
-  async load(gatewayUrl: string): Promise<ApiTokenEntry | null> {
-    const origin = normalizeGatewayOrigin(gatewayUrl);
+  async load(gatewayUrl?: string): Promise<ApiTokenEntry | null> {
     const store = await this.readStore();
+    if (!gatewayUrl) {
+      const entries = Object.values(store.tokens);
+      return entries.length === 1 ? entries[0] ?? null : null;
+    }
+    const origin = normalizeGatewayOrigin(gatewayUrl);
     return Object.prototype.hasOwnProperty.call(store.tokens, origin)
       ? store.tokens[origin] ?? null
       : null;
@@ -103,7 +107,7 @@ export async function saveToken(entry: ApiTokenEntry, filePath?: string): Promis
   return new TokensManager(filePath).save(entry);
 }
 
-export async function loadToken(gatewayUrl: string, filePath?: string): Promise<ApiTokenEntry | null> {
+export async function loadToken(gatewayUrl?: string, filePath?: string): Promise<ApiTokenEntry | null> {
   return new TokensManager(filePath).load(gatewayUrl);
 }
 

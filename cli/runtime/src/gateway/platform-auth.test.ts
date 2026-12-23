@@ -212,4 +212,35 @@ describe('platform auth verification cache', () => {
       },
     });
   });
+
+  // case: S-398.5
+  it('authenticates platform requests via KB_API_TOKEN without requiring session.json and via saved TokensManager PAT', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    // 1. KB_API_TOKEN environment variable
+    vi.stubEnv('KB_API_TOKEN', 'kbl_pat_env_ci_token_1');
+    await expect(hasUsablePlatformAuth({ gatewayUrl: 'https://gateway.test' })).resolves.toEqual({
+      authenticated: true,
+    });
+    expect(fetchMock).toHaveBeenCalledWith('https://gateway.test/auth/me', {
+      headers: { Authorization: 'Bearer kbl_pat_env_ci_token_1' },
+    });
+
+    // 2. Saved PAT in TokensManager (~/.kb/tokens.json) after unsetting KB_API_TOKEN
+    vi.stubEnv('KB_API_TOKEN', '');
+    const { TokensManager } = await import('@kb-labs/sdk/gateway');
+    await new TokensManager().save({
+      gatewayUrl: 'https://gateway.test',
+      token: 'kbl_pat_saved_token_2',
+      createdAt: Date.now(),
+    });
+
+    await expect(hasUsablePlatformAuth({ gatewayUrl: 'https://gateway.test' })).resolves.toEqual({
+      authenticated: true,
+    });
+    expect(fetchMock).toHaveBeenLastCalledWith('https://gateway.test/auth/me', {
+      headers: { Authorization: 'Bearer kbl_pat_saved_token_2' },
+    });
+  });
 });

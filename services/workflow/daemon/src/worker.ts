@@ -12,7 +12,14 @@ import type { JobQueueEntry, WorkflowEngine } from "@kb-labs/workflow-engine";
 import type { WorkflowService } from "@kb-labs/workflow-engine";
 import { createMissingSecretError, redactSecretsDeep } from "@kb-labs/workflow-engine";
 import type { SecretProvider } from "@kb-labs/workflow-engine";
-import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
+import type { IEntityRegistry, PluginCallerDescriptor } from '@kb-labs/plugin-contracts';
+import {
+  permissionSetAllows,
+  pluginAccessPermissionId,
+  type AuthenticatedPrincipal,
+  type InitiatingPrincipalRef,
+} from '@kb-labs/core-contracts';
+import type { WorkflowDaemonRbacDeps } from './rbac-deps.js';
 import { isRetryableWorkflowAdmissionError } from './project-workflow-admission.js';
 import { logDiagnosticEvent } from "@kb-labs/core-platform";
 import { assertTransition, isTerminal } from "@kb-labs/workflow-constants";
@@ -139,6 +146,8 @@ export interface CreateWorkflowWorkerOptions {
    * Defaults to WORKFLOW_DEBUG env var. Pass true to force-enable.
    */
   debugMode?: boolean;
+  /** Optional ADR-0063 RBAC stores & PolicyPDP for step authority continuity (`S-402.7`, `S-403.7`). */
+  rbac?: Partial<WorkflowDaemonRbacDeps> & Pick<WorkflowDaemonRbacDeps, 'pdp' | 'users'>;
 }
 
 export function buildWorkflowStepEnvironment(input: {
@@ -193,6 +202,7 @@ export async function createWorkflowWorker(
     defaultTimeout,
     analytics,
     debugMode = process.env["WORKFLOW_DEBUG"] === "true",
+    rbac,
   } = options;
   const workerLogger = createContextLogger(logger, {
     applicationId: "workflow-daemon",
@@ -250,6 +260,182 @@ export async function createWorkflowWorker(
     defaultTimeout,
   });
 
+  const isCredentialStillActive = async (ref: InitiatingPrincipalRef): Promise<boolean> => {
+    if (!rbac) {
+      return true;
+    }
+    if (ref.principalKind === 'pat') {
+      if (!rbac.apiTokens) {
+        return false;
+      }
+      const token = await rbac.apiTokens.findActiveById(ref.credentialId, ref.tenantId);
+      if (!token) {
+        return false;
+      }
+      const owner = await rbac.users.getById(ref.initiatorUserId ?? token.userId);
+      return Boolean(owner && owner.status === 'active' && owner.tenantId === ref.tenantId);
+    }
+    if (ref.principalKind === 'human') {
+      const userId = ref.initiatorUserId ?? ref.principalId;
+      const user = await rbac.users.getById(userId);
+      if (!user || user.status !== 'active' || user.tenantId !== ref.tenantId) {
+        return false;
+      }
+      if (ref.credentialId.startsWith('proxy:') || ref.credentialId.startsWith('user:')) {
+        return true;
+      }
+      if (rbac.sessions) {
+        return rbac.sessions.hasActiveFamily(ref.credentialId, userId);
+      }
+      return true;
+    }
+    if (ref.principalKind === 'local') {
+      return process.env.KB_SECURED_MODE !== 'true' && !process.env.GATEWAY_INTERNAL_SECRET;
+    }
+    return false;
+  };
+
+  const evaluateRunStepAuthority = async (params: {
+    currentRun: WorkflowRun;
+    spec?: StepSpec;
+    effectiveTenantId?: string;
+  }): Promise<
+    | { readonly allow: true; readonly caller?: PluginCallerDescriptor; readonly effectivePermissions?: readonly string[] }
+    | { readonly allow: false; readonly code: string; readonly message: string }
+  > => {
+    const isSecured =
+      process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET);
+    if (!rbac || !isSecured) {
+      return { allow: true };
+    }
+
+    const stepTarget = params.spec ? runner.inspectStepRbacTarget(params.spec) : { kind: 'unresolved' as const };
+    const runMeta = (params.currentRun.metadata ?? {}) as Record<string, unknown>;
+    const initiatingRef = runMeta.initiatingPrincipal as InitiatingPrincipalRef | undefined;
+    const parentExecutionAuthority = Array.isArray(runMeta.parentExecutionAuthority)
+      ? (runMeta.parentExecutionAuthority as string[])
+      : undefined;
+
+    // 1. Interactive / child run carrying `InitiatingPrincipalRef` (`S-403.7`)
+    if (initiatingRef) {
+      const decision = await rbac.pdp.evaluateWorkflowStepAuthority(initiatingRef, {
+        projectId,
+        ...(stepTarget.kind === 'plugin'
+          ? {
+              pluginId: stepTarget.pluginId,
+              requiredPermissions: stepTarget.requiredPermissions,
+            }
+          : {}),
+        ...(parentExecutionAuthority ? { parentExecutionAuthority } : {}),
+        isCredentialActive: isCredentialStillActive,
+      });
+      if (!decision.allow) {
+        return {
+          allow: false,
+          code: decision.code ?? 'KB_AUTH_FORBIDDEN',
+          message: `Workflow step blocked by authority continuity check (${decision.reason}).`,
+        };
+      }
+      const caller: PluginCallerDescriptor = {
+        authenticated: true,
+        principalType: initiatingRef.principalKind === 'pat' ? 'pat' : 'user',
+        principalId: initiatingRef.principalId,
+        ...(initiatingRef.initiatorUserId ? { userId: initiatingRef.initiatorUserId } : {}),
+        tenantId: initiatingRef.tenantId,
+        projectId,
+        permissions: decision.effectivePermissions,
+        policyRevision: decision.policyRevision,
+      };
+      return {
+        allow: true,
+        caller,
+        effectivePermissions: decision.effectivePermissions,
+      };
+    }
+
+    // 2. Non-interactive `schedule`/`cron`/`webhook` run governed by `AutomationGrant` (`S-402.7`, `S-403.7`)
+    // `_system` NEVER grants `'*'`!
+    const triggerType = params.currentRun.trigger?.type;
+    const isAutomationTrigger =
+      triggerType === 'schedule' ||
+      triggerType === 'webhook' ||
+      runMeta.scheduledBy === 'cron' ||
+      typeof runMeta.cronId === 'string' ||
+      typeof runMeta.cronJobId === 'string';
+
+    if (isAutomationTrigger) {
+      const triggerKind: 'cron' | 'webhook' = triggerType === 'webhook' ? 'webhook' : 'cron';
+      const rawAutomationId =
+        runMeta.automationId ??
+        runMeta.cronId ??
+        runMeta.cronJobId ??
+        runMeta.workflowId ??
+        params.currentRun.name;
+      const automationId = String(rawAutomationId ?? 'unknown');
+      const tenantId = params.effectiveTenantId ?? rbac.defaultTenantId ?? 'default';
+
+      const automationPrincipal: AuthenticatedPrincipal = {
+        kind: 'automation',
+        automationId,
+        tenantId,
+        projectId,
+        trigger: triggerKind,
+        assurance: 'none',
+      };
+      const scoped = await rbac.pdp.enumerateScopedPermissions(automationPrincipal, { projectId });
+      let effective = scoped.permissions;
+      if (parentExecutionAuthority) {
+        const parentSet = new Set(parentExecutionAuthority);
+        effective = effective.filter((p) => parentSet.has(p));
+      }
+
+      if (stepTarget.kind === 'plugin') {
+        const accessPerm = pluginAccessPermissionId(stepTarget.pluginId);
+        if (!permissionSetAllows(effective, accessPerm)) {
+          return {
+            allow: false,
+            code: 'KB_AUTH_FORBIDDEN',
+            message: `Automation "${automationId}" lacks AutomationGrant permission "${accessPerm}" on project "${projectId}".`,
+          };
+        }
+        for (const reqPerm of stepTarget.requiredPermissions) {
+          if (!permissionSetAllows(effective, reqPerm)) {
+            return {
+              allow: false,
+              code: 'KB_AUTH_FORBIDDEN',
+              message: `Automation "${automationId}" lacks AutomationGrant permission "${reqPerm}" on project "${projectId}".`,
+            };
+          }
+        }
+      }
+
+      const caller: PluginCallerDescriptor = {
+        authenticated: true,
+        principalType: 'automation',
+        principalId: `automation:${projectId}:${automationId}`,
+        tenantId,
+        projectId,
+        permissions: effective,
+        policyRevision: scoped.policyRevision,
+      };
+      return {
+        allow: true,
+        caller,
+        effectivePermissions: effective,
+      };
+    }
+
+    // 3. Unverified provenance (e.g. `_system` without AutomationGrant or InitiatingPrincipalRef)
+    if (stepTarget.kind === 'plugin') {
+      return {
+        allow: false,
+        code: 'KB_AUTH_FORBIDDEN',
+        message: 'Workflow plugin step denied: missing verified InitiatingPrincipalRef or AutomationGrant.',
+      };
+    }
+    return { allow: true };
+  };
+
   async function invokeChildWorkflow(input: {
     parentRun: WorkflowRun;
     parentJob: JobRun;
@@ -281,6 +467,19 @@ export async function createWorkflowWorker(
       throw new Error(`Child workflow not found or is not executable: ${workflowId}`);
     }
 
+    const childAuthCheck = await evaluateRunStepAuthority({
+      currentRun: input.parentRun,
+      effectiveTenantId: input.parentRun.activityTenantId ?? input.parentRun.tenantId,
+    });
+    if (!childAuthCheck.allow) {
+      const deniedErr = Object.assign(new Error(childAuthCheck.message), {
+        code: childAuthCheck.code,
+      });
+      await engine.markStepFailed(input.parentRun.id, input.parentJob.id, input.parentStep.id, deniedErr);
+      throw deniedErr;
+    }
+
+    const parentMeta = (input.parentRun.metadata ?? {}) as Record<string, unknown>;
     const child = await engine.runFromSpec(spec, {
       ...(input.parentRun.activityTenantId ? { activityTenantId: input.parentRun.activityTenantId } : {}),
       ...(input.parentStep.activityId ? { activityParentId: input.parentStep.activityId } : {}),
@@ -303,6 +502,14 @@ export async function createWorkflowWorker(
         workflowDepth: parentDepth + 1,
         rootRunId: (input.parentRun.metadata?.rootRunId as string | undefined) ?? input.parentRun.id,
         workflowAncestors: [...ancestors, workflowId],
+        ...(parentMeta.initiatingPrincipal ? { initiatingPrincipal: parentMeta.initiatingPrincipal } : {}),
+        ...(parentMeta.automationId ? { automationId: parentMeta.automationId } : {}),
+        ...(parentMeta.cronId ? { cronId: parentMeta.cronId } : {}),
+        ...(parentMeta.cronJobId ? { cronJobId: parentMeta.cronJobId } : {}),
+        ...(parentMeta.scheduledBy ? { scheduledBy: parentMeta.scheduledBy } : {}),
+        ...(childAuthCheck.effectivePermissions
+          ? { parentExecutionAuthority: [...childAuthCheck.effectivePermissions] }
+          : {}),
         // A composed quality workflow must inspect and repair the exact change
         // prepared by its parent, not a fresh worktree at main. The owner keeps
         // lifecycle responsibility; children only borrow this binding.
@@ -1195,12 +1402,27 @@ export async function createWorkflowWorker(
               run.tenantId ??
               (!isSecuredMode ? 'local' : undefined);
             const activityStepId = activityRun?.jobs.find(item => item.id === job.id)?.steps.find(item => item.id === step.id)?.activityId;
+            const stepAuth = await evaluateRunStepAuthority({
+              currentRun: activityRun ?? freshRun ?? run,
+              spec: interpolatedSpec as StepSpec,
+              effectiveTenantId,
+            });
+            if (!stepAuth.allow) {
+              result = {
+                status: 'failed',
+                error: {
+                  code: stepAuth.code,
+                  message: stepAuth.message,
+                },
+              };
+            } else {
             result = await runner.execute({
               signal: execution?.signal,
               spec: interpolatedSpec as StepSpec,
               context: {
                 projectId,
                 mode: isSecuredMode ? 'secured' : 'local',
+                ...(stepAuth.caller ? { caller: stepAuth.caller } : {}),
                 ...(effectiveTenantId ? { tenantId: effectiveTenantId } : {}),
                 ...(activityStepId ? { activityId: activityStepId } : {}),
                 runId: run.id,
@@ -1260,6 +1482,7 @@ export async function createWorkflowWorker(
               workspace: workspaceRoot,
               target,
             });
+            }
             if (execution?.signal.aborted) {
               wasCancelled = true;
               break;

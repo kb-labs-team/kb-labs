@@ -18,6 +18,7 @@
 import type {
   BaseDocument,
   IDocumentDatabase,
+  IDocumentTransaction,
 } from '@kb-labs/core-platform/adapters';
 
 const COLLECTION = 'memberships';
@@ -58,7 +59,7 @@ export class MembershipsStore {
 
   constructor(private readonly docs: IDocumentDatabase) {}
 
-  private async ensureSchema(): Promise<void> {
+  async ensureSchema(): Promise<void> {
     if (!this.initialised) {
       this.initialised = (async () => {
         await this.docs.ensureCollection(COLLECTION, {
@@ -73,9 +74,15 @@ export class MembershipsStore {
     await this.initialised;
   }
 
-  async addMembership(input: AddMembershipInput): Promise<void> {
-    await this.ensureSchema();
-    await this.docs.insertOne<MembershipDoc>(COLLECTION, {
+  async addMembership(
+    input: AddMembershipInput,
+    options: { tx?: IDocumentTransaction } = {},
+  ): Promise<void> {
+    if (!options.tx) {
+      await this.ensureSchema();
+    }
+    const store = options.tx ?? this.docs;
+    await store.insertOne<MembershipDoc>(COLLECTION, {
       userId: input.userId,
       tenantId: input.tenantId,
       groupId: input.groupId,

@@ -4,6 +4,7 @@
  */
 
 import type { FastifyInstance } from 'fastify';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
 import type { ILogger } from '@kb-labs/core-platform';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import type {
@@ -12,7 +13,7 @@ import type {
 } from '@kb-labs/workflow-contracts';
 import { redactSecretsDeep } from '@kb-labs/workflow-engine';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
-import { requireWorkflowIdentity } from './auth-guard.js';
+import { buildInitiatingPrincipalRef, requireWorkflowPermission } from './auth-guard.js';
 import { fail, ok } from './response.js';
 
 export interface JobsAPIOptions {
@@ -20,13 +21,14 @@ export interface JobsAPIOptions {
   hostService: WorkflowHostService;
   logger: ILogger;
   observability: OperationObserver;
+  projectId?: string;
 }
 
 /**
  * Register Jobs API routes
  */
 export function registerJobsAPI(options: JobsAPIOptions): void {
-  const { server, hostService, logger, observability } = options;
+  const { server, hostService, logger, observability, projectId } = options;
 
   /**
    * Submit job
@@ -36,14 +38,19 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
     '/api/v1/jobs',
     { schema: { tags: ['Jobs'], summary: 'Submit a new job' } },
     async (request, reply) => {
-      const identity = requireWorkflowIdentity(request.headers, reply);
+      const identity = requireWorkflowPermission(request.headers, reply, PERMISSIONS.WORKFLOWS_WRITE, { projectId });
       if (!identity) { return; }
       const tenantId = identity.kind === 'identity'
         ? identity.auth.namespaceId
         : ((request.headers['x-tenant-id'] as string) ?? 'default');
+      const initiatingPrincipal = buildInitiatingPrincipalRef(identity, projectId);
 
       try {
-        const data = await observability.observeOperation('workflow.job.submit', () => hostService.submitJob(tenantId, request.body));
+        const data = await observability.observeOperation('workflow.job.submit', () =>
+          initiatingPrincipal !== undefined
+            ? hostService.submitJob(tenantId, request.body, initiatingPrincipal)
+            : hostService.submitJob(tenantId, request.body),
+        );
         return ok(data);
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Job submission failed';
@@ -65,7 +72,7 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
     '/api/v1/jobs/:jobId',
     { schema: { tags: ['Jobs'], summary: 'Get job status' } },
     async (request, reply) => {
-      const identity = requireWorkflowIdentity(request.headers, reply);
+      const identity = requireWorkflowPermission(request.headers, reply, PERMISSIONS.WORKFLOWS_READ, { projectId });
       if (!identity) { return; }
       const { jobId } = request.params;
       const tenantId = identity.kind === 'identity'
@@ -94,7 +101,7 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
     '/api/v1/jobs/:jobId/cancel',
     { schema: { tags: ['Jobs'], summary: 'Cancel a job' } },
     async (request, reply) => {
-      const identity = requireWorkflowIdentity(request.headers, reply);
+      const identity = requireWorkflowPermission(request.headers, reply, PERMISSIONS.WORKFLOWS_WRITE, { projectId });
       if (!identity) { return; }
       const { jobId } = request.params;
       const tenantId = identity.kind === 'identity'
@@ -119,7 +126,7 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
     '/api/v1/jobs',
     { schema: { tags: ['Jobs'], summary: 'List jobs' } },
     async (request, reply) => {
-      const identity = requireWorkflowIdentity(request.headers, reply);
+      const identity = requireWorkflowPermission(request.headers, reply, PERMISSIONS.WORKFLOWS_READ, { projectId });
       if (!identity) { return; }
       const tenantId = identity.kind === 'identity'
         ? identity.auth.namespaceId
@@ -139,7 +146,7 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
     '/api/v1/jobs/:jobId/steps',
     { schema: { tags: ['Jobs'], summary: 'Get job steps' } },
     async (request, reply) => {
-      const identity = requireWorkflowIdentity(request.headers, reply);
+      const identity = requireWorkflowPermission(request.headers, reply, PERMISSIONS.WORKFLOWS_READ, { projectId });
       if (!identity) { return; }
       const tenantId = identity.kind === 'identity'
         ? identity.auth.namespaceId
@@ -162,7 +169,7 @@ export function registerJobsAPI(options: JobsAPIOptions): void {
     '/api/v1/jobs/:jobId/logs',
     { schema: { tags: ['Jobs'], summary: 'Get job logs' } },
     async (request, reply) => {
-      const identity = requireWorkflowIdentity(request.headers, reply);
+      const identity = requireWorkflowPermission(request.headers, reply, PERMISSIONS.WORKFLOWS_READ, { projectId });
       if (!identity) { return; }
       const tenantId = identity.kind === 'identity'
         ? identity.auth.namespaceId

@@ -11,6 +11,8 @@ export const HostRegistrationSchema = z.object({
   capabilities: z.array(HostCapabilitySchema),
   workspacePaths: z.array(z.string()),
   hostType: HostTypeSchema.optional(),
+  projectId: z.string().optional(),
+  projectIds: z.array(z.string()).optional(),
 });
 
 export const HostStatusSchema = z.enum(['online', 'offline', 'degraded', 'reconnecting']);
@@ -25,6 +27,8 @@ export const HostDescriptorSchema = z.object({
   connections: z.array(z.string()),
   // Workspace Agent metadata (populated from hello message)
   hostType: HostTypeSchema.optional(),
+  projectId: z.string().optional(),
+  projectIds: z.array(z.string()).optional(),
   workspaces: z.array(WorkspaceInfoSchema).optional(),
   plugins: z.array(PluginInfoSchema).optional(),
   // Persistence metadata

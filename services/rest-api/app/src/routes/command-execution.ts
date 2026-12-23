@@ -5,9 +5,22 @@ import { realpath, stat } from 'node:fs/promises';
 import { resolveProjectRoot } from '@kb-labs/core-workspace';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
+import {
+  permissionSetAllows,
+  pluginAccessPermissionId,
+  resolvePluginPermissionId,
+} from '@kb-labs/core-contracts';
 import type { IEntityRegistry, ManifestV3, PluginContextDescriptor } from '@kb-labs/plugin-contracts';
-import { getHandlerPermissions, restrictActivityPermissions, restrictAnalyticsReadPermissions } from '@kb-labs/plugin-contracts';
-import { isLocalActivityMode, resolveActivityIdentity } from './activity-identity.js';
+import {
+  getHandlerPermissions,
+  getSurfaceRequiredPermissions,
+  restrictActivityPermissions,
+  restrictAnalyticsReadPermissions,
+} from '@kb-labs/plugin-contracts';
+import {
+  hasForwardedIdentityHeaders,
+  resolveRestPluginCallerFromPlatform,
+} from './activity-identity.js';
 import { createErrorEnvelope, withProcessSensitiveValues } from '@kb-labs/core-platform';
 import { matchesProjectCommandExecutionProof, PROJECT_COMMAND_EXECUTION_PROOF_HEADER, PROJECT_RUNTIME_TOKEN_ENV } from '@kb-labs/shared-daemon';
 import type { ExecutionRequest } from '@kb-labs/plugin-execution-factory';
@@ -170,6 +183,60 @@ export async function registerProjectCommandExecutionRoute(
     }
 
     const requestId = body.requestId;
+    const { callerIdentity, localMode, isExplicitSecured, simulatedPermissions } =
+      await resolveRestPluginCallerFromPlatform(platform, request.headers, options.projectId, {
+        treatForwardedHeadersAsSecured: true,
+      });
+
+    if (isExplicitSecured && !callerIdentity) {
+      return reply.code(401).send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_REQUIRED', {
+          correlationId: requestId,
+          details: {
+            gatewayUrl: process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL ?? '<url>',
+          },
+        }),
+      });
+    }
+
+    if (isExplicitSecured || simulatedPermissions !== undefined) {
+      const effectiveCallerPerms = callerIdentity?.permissions ?? [];
+      const accessPermission = pluginAccessPermissionId(body.pluginId);
+      if (!permissionSetAllows(effectiveCallerPerms, accessPermission)) {
+        return reply.code(403).send({
+          ok: false,
+          error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+            correlationId: requestId,
+            details: { permission: accessPermission },
+          }),
+        });
+      }
+      for (const rawRequired of getSurfaceRequiredPermissions(declared)) {
+        let canonicalRequired: string;
+        try {
+          canonicalRequired = resolvePluginPermissionId(body.pluginId, rawRequired);
+        } catch (err) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              message: err instanceof Error ? err.message : 'Invalid command permission requirement.',
+              correlationId: requestId,
+            }),
+          });
+        }
+        if (!permissionSetAllows(effectiveCallerPerms, canonicalRequired)) {
+          return reply.code(403).send({
+            ok: false,
+            error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+              correlationId: requestId,
+              details: { permission: canonicalRequired },
+            }),
+          });
+        }
+      }
+    }
+
     const executionId = `project-${randomUUID()}`;
     const startedAt = Date.now();
     const controller = new AbortController();
@@ -181,6 +248,7 @@ export async function registerProjectCommandExecutionRoute(
     const handlerParts = declared.handler.split('#');
     const declaredHandler = handlerParts[0] ?? '';
     if (!declaredHandler || path.isAbsolute(declaredHandler)) {
+      reply.raw.off('close', onResponseClose);
       return reply.code(400).send({ ok: false, error: createErrorEnvelope('KB_PLUGIN_CONTRACT_VIOLATION', { details: { command: body.commandPath, plugin: body.pluginId } }) });
     }
     const candidateHandler = declaredHandler.startsWith('dist/')
@@ -188,16 +256,27 @@ export async function registerProjectCommandExecutionRoute(
       : path.resolve(root, 'dist', declaredHandler.replace(/^\.\//, ''));
     let handlerPath: string;
     try { handlerPath = await realpath(candidateHandler); }
-    catch { return reply.code(404).send({ ok: false, error: createErrorEnvelope('KB_PLUGIN_CONTRACT_VIOLATION', { details: { command: body.commandPath, plugin: body.pluginId } }) }); }
+    catch {
+      reply.raw.off('close', onResponseClose);
+      return reply.code(404).send({ ok: false, error: createErrorEnvelope('KB_PLUGIN_CONTRACT_VIOLATION', { details: { command: body.commandPath, plugin: body.pluginId } }) });
+    }
     if (!containedPath(root, handlerPath)) {
+      reply.raw.off('close', onResponseClose);
       return reply.code(400).send({ ok: false, error: createErrorEnvelope('KB_PLUGIN_CONTRACT_VIOLATION', { details: { command: body.commandPath, plugin: body.pluginId } }) });
     }
 
     const declaredPermissions = getHandlerPermissions(entry.manifest as ManifestV3, 'cli', body.commandPath);
-    const localMode = isLocalActivityMode(await platform.config.getConfig('gateway'));
-    const identity = resolveActivityIdentity(request.headers, options.projectId, localMode, process.env.GATEWAY_INTERNAL_SECRET);
-    const tenantId = identity?.tenantId;
-    const permissions = restrictAnalyticsReadPermissions(restrictActivityPermissions(declaredPermissions, identity?.permissions), identity?.permissions);
+    const tenantId = callerIdentity?.tenantId;
+    const governanceGrants =
+      isExplicitSecured || simulatedPermissions !== undefined || hasForwardedIdentityHeaders(request.headers)
+        ? callerIdentity?.permissions
+        : localMode
+          ? callerIdentity?.permissions
+          : undefined;
+    const permissions = restrictAnalyticsReadPermissions(
+      restrictActivityPermissions(declaredPermissions, governanceGrants),
+      governanceGrants,
+    );
     const permissionTimeouts = [entry.manifest.permissions?.quotas?.timeoutMs, permissions.quotas?.timeoutMs]
       .filter((value): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0);
     const permissionTimeoutMs = Math.min(...permissionTimeouts, MAX_TIMEOUT_MS);
@@ -206,6 +285,9 @@ export async function registerProjectCommandExecutionRoute(
       pluginId: body.pluginId,
       projectId: options.projectId,
       ...(tenantId ? { tenantId } : {}),
+      ...(callerIdentity?.userId ? { userId: callerIdentity.userId } : {}),
+      ...(callerIdentity?.caller ? { caller: callerIdentity.caller } : {}),
+      mode: callerIdentity?.mode ?? (isExplicitSecured ? 'secured' : 'local'),
       pluginVersion: entry.manifest.version,
       configSection: entry.manifest.configSection,
       permissions,

@@ -20,11 +20,21 @@
  */
 
 import '../types.js';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { EntityKind } from '@kb-labs/plugin-contracts';
+import { adapterManifestProvidesSlot, type AdapterManifest } from '@kb-labs/core-platform';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
+import type { InstallResultEntry } from '@kb-labs/marketplace-contracts';
 import { RegistryCatalogClientError } from '@kb-labs/marketplace-npm';
-import { requireMarketplaceReadIdentity, requireMutatingScopeIdentity, requirePlatformSettingsWrite } from './auth-guard.js';
+import {
+  isOwnerReauthenticatedHeaders,
+  requireMarketplaceReadIdentity,
+  requireMutatingScopeIdentity,
+  requireOwnerReauthenticatedForAuthProvider,
+  requirePlatformSettingsWrite,
+} from './auth-guard.js';
 import {
   parseMutatingScope,
   parseQueryScope,
@@ -34,6 +44,168 @@ import {
 
 function isCatalogTransportError(error: unknown): error is RegistryCatalogClientError {
   return error instanceof RegistryCatalogClientError;
+}
+
+function extractPackageIdFromSpec(spec: string): string {
+  const trimmed = spec.trim();
+  if (trimmed.startsWith('@')) {
+    const slashIdx = trimmed.indexOf('/');
+    if (slashIdx > 0) {
+      const atIdx = trimmed.indexOf('@', slashIdx + 1);
+      return atIdx > 0 ? trimmed.slice(0, atIdx) : trimmed;
+    }
+  }
+  const atIdx = trimmed.indexOf('@');
+  return atIdx > 0 ? trimmed.slice(0, atIdx) : trimmed;
+}
+
+function manifestProvidesAuthProvider(manifest: unknown): boolean {
+  if (!manifest || typeof manifest !== 'object') {
+    return false;
+  }
+  try {
+    return adapterManifestProvidesSlot(manifest as AdapterManifest, 'authProvider');
+  } catch {
+    const impl = (manifest as { implements?: unknown }).implements;
+    if (typeof impl === 'string') {
+      return impl === 'IAuthAdapter' || impl === 'IIdentityProvider' || impl === 'authProvider';
+    }
+    if (Array.isArray(impl)) {
+      return impl.some(
+        (v) => v === 'IAuthAdapter' || v === 'IIdentityProvider' || v === 'authProvider',
+      );
+    }
+    return false;
+  }
+}
+
+const STATIC_ADAPTER_MANIFEST_FILES = [
+  'adapter-manifest.json',
+  'kb-adapter.json',
+  'kb.adapter.json',
+  'manifest.json',
+] as const;
+
+const STATIC_AUTH_ADAPTER_IMPLEMENTS_RE =
+  /\bimplements\s*:\s*(?:\[[^\]]*['"](?:IAuthAdapter|IIdentityProvider|authProvider)['"][^\]]*\]|['"](?:IAuthAdapter|IIdentityProvider|authProvider)['"])/;
+
+async function readJsonSafe(filePath: string): Promise<Record<string, unknown> | null> {
+  try {
+    const raw = await fs.readFile(filePath, 'utf8');
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function packageRootProvidesAuthProvider(
+  packageRoot: string | undefined,
+  _packageId?: string,
+): Promise<boolean> {
+  if (!packageRoot) {
+    return false;
+  }
+  const resolvedRoot = await fs.realpath(packageRoot).catch(() => path.resolve(packageRoot));
+
+  for (const filename of STATIC_ADAPTER_MANIFEST_FILES) {
+    const candidate = await readJsonSafe(path.join(resolvedRoot, filename));
+    if (manifestProvidesAuthProvider(candidate)) {
+      return true;
+    }
+  }
+
+  const pkg = await readJsonSafe(path.join(resolvedRoot, 'package.json'));
+  let declaredManifest: string | undefined;
+  if (pkg) {
+    const kbLabs =
+      pkg.kbLabs && typeof pkg.kbLabs === 'object'
+        ? (pkg.kbLabs as Record<string, unknown>)
+        : undefined;
+    if (kbLabs && manifestProvidesAuthProvider(kbLabs.adapterManifest)) {
+      return true;
+    }
+    const kb =
+      pkg.kb && typeof pkg.kb === 'object' ? (pkg.kb as Record<string, unknown>) : undefined;
+    if (kb && manifestProvidesAuthProvider(kb.adapterManifest)) {
+      return true;
+    }
+    if (kb && kb.adapter && typeof kb.adapter === 'object') {
+      const m = (kb.adapter as Record<string, unknown>).manifest;
+      if (typeof m === 'string' && m.length > 0) {
+        declaredManifest = m;
+      }
+    }
+  }
+
+  const jsCandidates = [
+    ...(declaredManifest ? [path.resolve(resolvedRoot, declaredManifest)] : []),
+    path.join(resolvedRoot, 'dist', 'index.js'),
+    path.join(resolvedRoot, 'dist', 'manifest.js'),
+    path.join(resolvedRoot, 'manifest.mjs'),
+  ];
+  for (const candidatePath of jsCandidates) {
+    const rel = path.relative(resolvedRoot, candidatePath);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      continue;
+    }
+    try {
+      const source = await fs.readFile(candidatePath, 'utf8');
+      if (STATIC_AUTH_ADAPTER_IMPLEMENTS_RE.test(source)) {
+        return true;
+      }
+    } catch {
+      // Ignore absent candidate files.
+    }
+  }
+
+  return false;
+}
+
+async function installEntryProvidesAuthProvider(entry: InstallResultEntry): Promise<boolean> {
+  if (
+    (entry.primaryKind as string) === 'authProvider' ||
+    (entry.provides as readonly string[] | undefined)?.includes('authProvider')
+  ) {
+    return true;
+  }
+  if (entry.primaryKind === 'adapter' || entry.provides?.includes('adapter')) {
+    return packageRootProvidesAuthProvider(entry.packageRoot, entry.id);
+  }
+  return false;
+}
+
+async function existingPlatformEntryProvidesAuthProvider(
+  app: FastifyInstance,
+  packageId: string,
+): Promise<boolean> {
+  const svc = app.marketplace as unknown as {
+    getEntry?: (ctx: { scope: 'platform' }, id: string) => Promise<Record<string, unknown> | null>;
+    roots?: { platformRoot?: string };
+  };
+  if (typeof svc.getEntry !== 'function') {
+    return false;
+  }
+  const entry = await svc.getEntry({ scope: 'platform' }, packageId).catch(() => null);
+  if (!entry) {
+    return false;
+  }
+  if (entry.primaryKind === 'authProvider') {
+    return true;
+  }
+  if (Array.isArray(entry.provides) && entry.provides.includes('authProvider')) {
+    return true;
+  }
+  if (entry.primaryKind === 'adapter' && typeof entry.resolvedPath === 'string') {
+    const baseRoot = svc.roots?.platformRoot;
+    const candidatePath = baseRoot
+      ? path.resolve(baseRoot, entry.resolvedPath)
+      : entry.resolvedPath;
+    return packageRootProvidesAuthProvider(candidatePath, packageId);
+  }
+  return false;
 }
 
 export function registerPackagesRoutes(app: FastifyInstance): void {
@@ -128,13 +300,40 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
       },
     },
   }, async (request, reply) => {
-    const body = request.body as { specs: string[]; dev?: boolean; token?: string } & Record<string, unknown>;
+    const body = request.body as { specs: string[]; dev?: boolean; token?: string; kind?: string } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
     if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    if (body.kind === 'authProvider' && !requireOwnerReauthenticatedForAuthProvider(request.headers, reply)) {
+      return;
+    }
+    if (ctx.scope === 'platform' && !isOwnerReauthenticatedHeaders(request.headers)) {
+      for (const spec of body.specs ?? []) {
+        const pkgId = extractPackageIdFromSpec(spec);
+        if (await existingPlatformEntryProvidesAuthProvider(app, pkgId)) {
+          requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
+          return;
+        }
+      }
+    }
     const result = await app.observability.observeOperation(
       'marketplace.install',
       () => app.marketplace.install(ctx, body.specs, { dev: body.dev, shareToken: body.token }),
     );
+    if (!isOwnerReauthenticatedHeaders(request.headers) && Array.isArray(result?.installed)) {
+      const authEntries: string[] = [];
+      for (const entry of result.installed) {
+        if (await installEntryProvidesAuthProvider(entry)) {
+          authEntries.push(entry.id);
+        }
+      }
+      if (authEntries.length > 0) {
+        if (typeof app.marketplace.uninstall === 'function') {
+          await app.marketplace.uninstall(ctx, authEntries).catch(() => undefined);
+        }
+        requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
+        return;
+      }
+    }
     return reply.code(201).send(result);
   });
 
@@ -152,10 +351,32 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     if (!requirePlatformSettingsWrite(request.headers, reply)) { return; }
     const body = request.body as { spec: string };
+    if (!isOwnerReauthenticatedHeaders(request.headers)) {
+      const pkgId = extractPackageIdFromSpec(body.spec);
+      if (await existingPlatformEntryProvidesAuthProvider(app, pkgId)) {
+        requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
+        return;
+      }
+    }
     const result = await app.observability.observeOperation(
       'marketplace.install.adapter',
       () => app.marketplace.installAdapter(body.spec),
     );
+    if (!isOwnerReauthenticatedHeaders(request.headers) && Array.isArray(result?.installed)) {
+      const authEntries: string[] = [];
+      for (const entry of result.installed) {
+        if (await installEntryProvidesAuthProvider(entry)) {
+          authEntries.push(entry.id);
+        }
+      }
+      if (authEntries.length > 0) {
+        if (typeof app.marketplace.uninstall === 'function') {
+          await app.marketplace.uninstall({ scope: 'platform' }, authEntries).catch(() => undefined);
+        }
+        requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
+        return;
+      }
+    }
     return reply.code(201).send({ ok: true, data: result });
   });
 
@@ -177,6 +398,14 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     const body = request.body as { packageIds: string[] } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
     if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    if (ctx.scope === 'platform' && !isOwnerReauthenticatedHeaders(request.headers)) {
+      for (const pkgId of body.packageIds ?? []) {
+        if (await existingPlatformEntryProvidesAuthProvider(app, pkgId)) {
+          requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
+          return;
+        }
+      }
+    }
     await app.observability.observeOperation(
       'marketplace.uninstall',
       () => app.marketplace.uninstall(ctx, body.packageIds),
@@ -251,6 +480,14 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     const body = (request.body ?? {}) as { packageIds?: string[] } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
     if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    if (ctx.scope === 'platform' && !isOwnerReauthenticatedHeaders(request.headers)) {
+      for (const pkgId of body.packageIds ?? []) {
+        if (await existingPlatformEntryProvidesAuthProvider(app, pkgId)) {
+          requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
+          return;
+        }
+      }
+    }
     const result = await app.observability.observeOperation(
       'marketplace.update',
       () => app.marketplace.update(ctx, body.packageIds),
@@ -277,6 +514,13 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     const body = request.body as { path: string; manifest?: unknown } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
     if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    if (
+      !isOwnerReauthenticatedHeaders(request.headers) &&
+      (manifestProvidesAuthProvider(body.manifest) || await packageRootProvidesAuthProvider(body.path))
+    ) {
+      requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
+      return;
+    }
     const result = await app.observability.observeOperation(
       'marketplace.link',
       () => app.marketplace.link(ctx, body.path, body.manifest),
@@ -302,6 +546,14 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     const body = request.body as { packageId: string } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
     if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    if (
+      ctx.scope === 'platform' &&
+      !isOwnerReauthenticatedHeaders(request.headers) &&
+      await existingPlatformEntryProvidesAuthProvider(app, body.packageId)
+    ) {
+      requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
+      return;
+    }
     await app.observability.observeOperation(
       'marketplace.unlink',
       () => app.marketplace.unlink(ctx, body.packageId),

@@ -24,6 +24,11 @@
 import { realpath } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
+  PERMISSIONS,
+  permissionSetAllows,
+  type AuthenticatedPrincipal,
+} from "@kb-labs/core-contracts";
+import {
   createErrorEnvelope,
   isErrorEnvelope,
   normalizeHttpFailure,
@@ -32,6 +37,12 @@ import {
   type ActivityService,
   type ErrorEnvelope,
 } from "@kb-labs/core-platform";
+import type {
+  PluginDeclaredCapabilityInput,
+  PluginDefaultGrantTier,
+  RbacPluginCatalogStore,
+  UnifiedPolicyDecisionPoint,
+} from "@kb-labs/gateway-auth";
 import { activityIdentity, type AuthContext } from "@kb-labs/gateway-contracts";
 import { projectErrorEnvelope, resolveProjectExecutionContext } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
@@ -39,12 +50,36 @@ import type { HostRoutes } from "@kb-labs/gateway-app";
 import { invalidBody, sendData, sendEnvelope } from "./envelope.js";
 import { MarketplaceClientError, type MarketplaceClient } from "./marketplace-client.js";
 import { trackMarketplaceInstall } from "./marketplace-install-activity.js";
+import { buildHostPrincipalFromRequest } from "./projects-routes.js";
+
+export interface PluginsRbacDeps {
+  readonly pdp?: UnifiedPolicyDecisionPoint;
+  readonly rbacPluginCatalog?: RbacPluginCatalogStore;
+  readonly getCatalogManifests?: () => ReadonlyArray<{
+    readonly pluginId: string;
+    readonly manifest: {
+      readonly version?: string;
+      readonly display?: { readonly name?: string };
+      readonly rbac?: {
+        readonly permissions?: ReadonlyArray<{
+          readonly id?: string;
+          readonly title?: string;
+          readonly description?: string;
+          readonly defaultGrant?: PluginDefaultGrantTier;
+        }>;
+      };
+    };
+  }>;
+  readonly bootstrapTenantId?: string;
+}
 
 export interface PluginsRoutesOptions {
   platformRoot?: string;
   activity?: ActivityService;
   registry: IProjectRegistry;
   marketplace: MarketplaceClient;
+  authEnabled?: boolean;
+  getRbac?: () => PluginsRbacDeps | undefined;
 }
 
 interface EnableDisableBody {
@@ -152,16 +187,189 @@ function requireString(
   return true;
 }
 
+function requireProjectScope(
+  reply: FastifyReply,
+  value: unknown,
+  authEnabled: boolean,
+): value is string {
+  if (typeof value !== "string" || value.trim() === "") {
+    if (authEnabled) {
+      sendEnvelope(
+        reply,
+        createErrorEnvelope("KB_AUTH_PROJECT_SCOPE_REQUIRED", {
+          message: "projectId is required for plugin operations in secured mode.",
+        }),
+      );
+      return false;
+    }
+    sendEnvelope(reply, invalidBody("projectId", "must be a non-empty string"));
+    return false;
+  }
+  return true;
+}
+
+function installResultContainsAuthProvider(result: unknown): boolean {
+  if (!result || typeof result !== "object") {
+    return false;
+  }
+  const installed = (result as { installed?: unknown }).installed;
+  if (!Array.isArray(installed)) {
+    return false;
+  }
+  return installed.some((entry) => {
+    if (!entry || typeof entry !== "object") {
+      return false;
+    }
+    const rec = entry as { primaryKind?: unknown; provides?: unknown };
+    return (
+      rec.primaryKind === "authProvider" ||
+      (Array.isArray(rec.provides) && rec.provides.includes("authProvider"))
+    );
+  });
+}
+
 /**
  * Builds the `/api/v1/plugins` Fastify plugin. The gateway mounts it as
  * {@link HostRoutes} via `GatewayEmbedOptions.hostRoutes`.
  */
 export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
   const { registry, marketplace, activity } = options;
+  const authEnabled = options.authEnabled === true;
 
   function installContext(request: FastifyRequest & { authContext?: Parameters<typeof activityIdentity>[0] }, projectId: string) {
     if (!request.authContext) { return undefined; }
     return activityIdentity(request.authContext, projectId);
+  }
+
+  async function syncRbacCatalogIfAvailable(tenantId: string): Promise<void> {
+    const rbac = options.getRbac?.();
+    if (!rbac?.rbacPluginCatalog || !rbac.getCatalogManifests) {
+      return;
+    }
+    try {
+      const plugins = rbac.getCatalogManifests().map((entry) => {
+        const rbacPermissions: PluginDeclaredCapabilityInput[] = [];
+        for (const decl of entry.manifest.rbac?.permissions ?? []) {
+          if (decl && typeof decl.id === "string" && typeof decl.title === "string") {
+            rbacPermissions.push({
+              id: decl.id,
+              title: decl.title,
+              ...(typeof decl.description === "string" ? { description: decl.description } : {}),
+              ...(decl.defaultGrant !== undefined ? { defaultGrant: decl.defaultGrant } : {}),
+            });
+          }
+        }
+        return {
+          pluginId: entry.pluginId,
+          ...(entry.manifest.display?.name ? { title: entry.manifest.display.name } : {}),
+          ...(entry.manifest.version ? { version: entry.manifest.version } : {}),
+          rbacPermissions,
+        };
+      });
+      if (plugins.length > 0) {
+        await rbac.rbacPluginCatalog.syncInstalledPlugins(tenantId, plugins);
+      }
+      rbac.pdp?.clearCaches();
+    } catch {
+      // Non-fatal catalog sync
+    }
+  }
+
+  async function authorizeProjectPlugins(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    projectId: string,
+    requiredPermission: string,
+  ): Promise<{ allowed: true; auth?: AuthContext; principal?: AuthenticatedPrincipal } | { allowed: false }> {
+    const rawAuth = requestAuthContext(request);
+    const rbac = options.getRbac?.();
+    if (!authEnabled && !rbac?.pdp) {
+      return { allowed: true, auth: rawAuth };
+    }
+    const tenantId = rawAuth?.namespaceId ?? rbac?.bootstrapTenantId ?? "default";
+    const principal = buildHostPrincipalFromRequest(request, tenantId);
+    if (rbac?.pdp) {
+      const projectsReadDecision = await rbac.pdp.authorize({
+        principal,
+        action: PERMISSIONS.PROJECTS_READ,
+        resource: { type: "project", projectId, scope: "project" },
+      });
+      if (!projectsReadDecision.allow) {
+        sendEnvelope(
+          reply,
+          createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+            details: { permission: PERMISSIONS.PROJECTS_READ },
+            message: `Caller cannot access project "${projectId}".`,
+          }),
+        );
+        return { allowed: false };
+      }
+      const decision = await rbac.pdp.authorize({
+        principal,
+        action: requiredPermission,
+        resource: { type: "plugin", projectId, scope: "project" },
+      });
+      if (!decision.allow) {
+        sendEnvelope(
+          reply,
+          createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+            details: { permission: requiredPermission },
+            message: `Caller lacks "${requiredPermission}" on project "${projectId}".`,
+          }),
+        );
+        return { allowed: false };
+      }
+      const scoped = await rbac.pdp.enumerateScopedPermissions(principal, { projectId });
+      const scopedAuth: AuthContext | undefined = rawAuth
+        ? {
+            ...rawAuth,
+            projectId,
+            permissions: [...scoped.permissions],
+            policyRevision: scoped.policyRevision,
+            ...(scoped.authorityValidUntil !== undefined
+              ? { authorityValidUntil: scoped.authorityValidUntil }
+              : {}),
+          }
+        : undefined;
+      return { allowed: true, auth: scopedAuth, principal };
+    }
+    if (!rawAuth) {
+      sendEnvelope(
+        reply,
+        createErrorEnvelope("KB_AUTH_REQUIRED", {
+          details: { gatewayUrl: request.url },
+          message: "Authenticated project identity is required.",
+        }),
+      );
+      return { allowed: false };
+    }
+    if (!permissionSetAllows(rawAuth.permissions, requiredPermission)) {
+      sendEnvelope(
+        reply,
+        createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+          details: { permission: requiredPermission },
+          message: `Caller lacks "${requiredPermission}" on project "${projectId}".`,
+        }),
+      );
+      return { allowed: false };
+    }
+    return { allowed: true, auth: rawAuth, principal };
+  }
+
+  function isCallerOwnerReauthenticated(
+    auth: AuthContext | undefined,
+    principal: AuthenticatedPrincipal | undefined,
+  ): boolean {
+    if (!authEnabled) {
+      return true;
+    }
+    if (principal?.kind === "local") {
+      return true;
+    }
+    if (principal?.kind === "human" && principal.assurance === "owner-reauthenticated") {
+      return true;
+    }
+    return auth?.assurance === "owner-reauthenticated";
   }
 
   async function setEnabled(
@@ -170,14 +378,19 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
     enabled: boolean,
   ) {
     const { projectId, packageId } = request.body ?? {};
-    if (!requireString(reply, projectId, "projectId") || !requireString(reply, packageId, "packageId")) {
+    if (!requireProjectScope(reply, projectId, authEnabled) || !requireString(reply, packageId, "packageId")) {
+      return reply;
+    }
+    const authz = await authorizeProjectPlugins(request, reply, projectId, PERMISSIONS.PLUGINS_WRITE);
+    if (!authz.allowed) {
       return reply;
     }
     try {
       const projectRoot = await resolveProjectRoot(registry, projectId);
-      const auth = requestAuthContext(request);
+      const auth = authz.auth;
       const params = { packageId, scope: "project" as const, projectRoot };
       await (auth ? marketplace.setEnabled(params, enabled, auth) : marketplace.setEnabled(params, enabled));
+      await syncRbacCatalogIfAvailable(auth?.namespaceId ?? options.getRbac?.()?.bootstrapTenantId ?? "default");
       return sendData(reply, { id: packageId, enabled, scope: "project" });
     } catch (error) {
       if (error instanceof MarketplaceClientError) {
@@ -192,7 +405,11 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
       "/api/v1/plugins",
       async (request, reply) => {
         const { projectId } = request.query;
-        if (!requireString(reply, projectId, "projectId")) {
+        if (!requireProjectScope(reply, projectId, authEnabled)) {
+          return reply;
+        }
+        const authz = await authorizeProjectPlugins(request, reply, projectId, PERMISSIONS.PLUGINS_READ);
+        if (!authz.allowed) {
           return reply;
         }
         try {
@@ -203,7 +420,7 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
           const params = shared
             ? { kind: "plugin", scope: "platform" as const }
             : { kind: "plugin", scope: "project" as const, projectRoot };
-          const auth = requestAuthContext(request);
+          const auth = authz.auth;
           const data = await (auth
             ? marketplace.listPackages(params, auth)
             : marketplace.listPackages(params));
@@ -227,17 +444,40 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
       (request, reply) => setEnabled(request, reply, false),
     );
 
-    app.post<{ Body: InstallBody }>("/api/v1/plugins/install", async (request, reply) => {
-      const { projectId, spec } = request.body ?? {};
-      if (!requireString(reply, projectId, "projectId") || !requireString(reply, spec, "spec")) {
+    app.post<{ Body: InstallBody & { kind?: unknown } }>("/api/v1/plugins/install", async (request, reply) => {
+      const { projectId, spec, kind } = request.body ?? {};
+      if (!requireProjectScope(reply, projectId, authEnabled) || !requireString(reply, spec, "spec")) {
         return reply;
+      }
+      const authz = await authorizeProjectPlugins(request, reply, projectId, PERMISSIONS.PLUGINS_WRITE);
+      if (!authz.allowed) {
+        return reply;
+      }
+      if (kind === "authProvider" && !isCallerOwnerReauthenticated(authz.auth, authz.principal)) {
+        return sendEnvelope(
+          reply,
+          createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+            details: { permission: "owner-reauthenticated" },
+            message: "Installing or replacing an authProvider adapter requires an owner-reauthenticated session.",
+          }),
+        );
       }
       try {
         const projectRoot = await resolveProjectRoot(registry, projectId);
-        const auth = requestAuthContext(request);
+        const auth = authz.auth;
         const params = { specs: [spec], scope: "project" as const, projectRoot };
         const result = await trackMarketplaceInstall(activity, installContext(request, projectId), spec,
           () => (auth ? marketplace.installPackages(params, auth) : marketplace.installPackages(params)));
+        if (installResultContainsAuthProvider(result) && !isCallerOwnerReauthenticated(auth, authz.principal)) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: "owner-reauthenticated" },
+              message: "Installing or replacing an authProvider adapter requires an owner-reauthenticated session.",
+            }),
+          );
+        }
+        await syncRbacCatalogIfAvailable(auth?.namespaceId ?? options.getRbac?.()?.bootstrapTenantId ?? "default");
         return sendData(reply, result, 201);
       } catch (error) {
         if (error instanceof MarketplaceClientError) {
@@ -247,15 +487,40 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
       }
     });
 
-    app.post<{ Body: InstallRegistryBody }>("/api/v1/plugins/install-from-registry", async (request, reply) => {
-      const { projectId, spec } = request.body ?? {};
-      if (!requireString(reply, projectId, "projectId") || !requireString(reply, spec, "spec")) {
+    app.post<{ Body: InstallRegistryBody & { kind?: unknown } }>("/api/v1/plugins/install-from-registry", async (request, reply) => {
+      const { projectId, spec, kind } = request.body ?? {};
+      if (!requireProjectScope(reply, projectId, authEnabled) || !requireString(reply, spec, "spec")) {
         return reply;
+      }
+      const authz = await authorizeProjectPlugins(request, reply, projectId, PERMISSIONS.PLUGINS_WRITE);
+      if (!authz.allowed) {
+        return reply;
+      }
+      if (kind === "authProvider" && !isCallerOwnerReauthenticated(authz.auth, authz.principal)) {
+        return sendEnvelope(
+          reply,
+          createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+            details: { permission: "owner-reauthenticated" },
+            message: "Installing or replacing an authProvider adapter requires an owner-reauthenticated session.",
+          }),
+        );
       }
       try {
         const projectRoot = await resolveProjectRoot(registry, projectId);
+        const auth = authz.auth;
+        const params = { spec, scope: "project" as const, projectRoot };
         const result = await trackMarketplaceInstall(activity, installContext(request, projectId), spec,
-          () => marketplace.installRegistryPackage({ spec, scope: "project", projectRoot }));
+          () => (auth ? marketplace.installRegistryPackage(params, auth) : marketplace.installRegistryPackage(params)));
+        if (installResultContainsAuthProvider(result) && !isCallerOwnerReauthenticated(auth, authz.principal)) {
+          return sendEnvelope(
+            reply,
+            createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: "owner-reauthenticated" },
+              message: "Installing or replacing an authProvider adapter requires an owner-reauthenticated session.",
+            }),
+          );
+        }
+        await syncRbacCatalogIfAvailable(auth?.namespaceId ?? options.getRbac?.()?.bootstrapTenantId ?? "default");
         return sendData(reply, result, 201);
       } catch (error) {
         if (error instanceof MarketplaceClientError) {
@@ -267,14 +532,19 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
 
     app.post<{ Body: EnableDisableBody }>("/api/v1/plugins/uninstall", async (request, reply) => {
       const { projectId, packageId } = request.body ?? {};
-      if (!requireString(reply, projectId, "projectId") || !requireString(reply, packageId, "packageId")) {
+      if (!requireProjectScope(reply, projectId, authEnabled) || !requireString(reply, packageId, "packageId")) {
+        return reply;
+      }
+      const authz = await authorizeProjectPlugins(request, reply, projectId, PERMISSIONS.PLUGINS_WRITE);
+      if (!authz.allowed) {
         return reply;
       }
       try {
         const projectRoot = await resolveProjectRoot(registry, projectId);
-        const auth = requestAuthContext(request);
+        const auth = authz.auth;
         const params = { packageIds: [packageId], scope: "project" as const, projectRoot };
         await (auth ? marketplace.uninstallPackages(params, auth) : marketplace.uninstallPackages(params));
+        await syncRbacCatalogIfAvailable(auth?.namespaceId ?? options.getRbac?.()?.bootstrapTenantId ?? "default");
         return sendData(reply, { id: packageId, removed: true });
       } catch (error) {
         if (error instanceof MarketplaceClientError) {

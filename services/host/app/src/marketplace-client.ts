@@ -124,13 +124,16 @@ export class MarketplaceClient {
     });
   }
 
-  async installRegistryPackage(params: InstallRegistryPackageParams): Promise<unknown> {
+  async installRegistryPackage(
+    params: InstallRegistryPackageParams,
+    auth?: AuthContext,
+  ): Promise<unknown> {
     const url = this.endpoint("/packages/registry/install");
     return this.request<unknown>(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...forwardedIdentityHeaders(undefined, this.internalSecret),
+        ...forwardedIdentityHeaders(auth, this.internalSecret),
       },
       body: JSON.stringify(params),
     });

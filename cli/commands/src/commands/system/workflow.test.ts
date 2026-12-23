@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createErrorEnvelope } from '@kb-labs/core-platform';
 import type { PluginContextV3 } from '@kb-labs/plugin-contracts';
 import { noopTraceContext, noopUI } from '@kb-labs/plugin-contracts';
+import { createTestContext } from '@kb-labs/sdk';
 import { registry } from '../../registry/service.js';
 import { registerBuiltinSystemCommands } from '../../utils/register.js';
 import { workflowCommands, workflowServiceCommands } from '@kb-labs/workflow-entry';
@@ -67,6 +68,7 @@ describe('built-in workflow commands', () => {
       api: {} as PluginContextV3['api'],
       hostContext: { host: 'cli', binaryName: 'kb', argv: [], flags: {} },
       trace: noopTraceContext,
+      caller: createTestContext({ pluginId: '@kb-labs/system', host: 'cli' }).caller,
     };
 
     const exitCode = await route.cmd.run(ctx, [], { json: true, path: workflowFile });

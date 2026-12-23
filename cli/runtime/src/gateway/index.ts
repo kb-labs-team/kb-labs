@@ -14,3 +14,4 @@ export { resolveTransport } from './transport-resolver.js';
 export { hasUsablePlatformAuth } from './platform-auth.js';
 export { resolveActiveGateway, resolveActiveGatewayAddress } from './active-gateway.js';
 export type { ResolveActiveGatewayOptions } from './active-gateway.js';
+export type { ExecutionEvent } from '@kb-labs/core-contracts';

@@ -69,3 +69,30 @@ describe('list', () => {
     expect((sorted[0] as unknown as Record<string, unknown>).authenticate).toBeUndefined();
   });
 });
+
+describe('R3-M1: legacyResultToAdapterResult externalId policy', () => {
+  it('returns malformed for redirect adapters missing externalId even when email is present', async () => {
+    const reg = new ProviderRegistry();
+    reg.register(makeProvider('corp-redirect', 'redirect'));
+    const res = await reg.getAdapter('corp-redirect')!.authenticateRedirectCallback({
+      method: 'GET',
+      redirectUri: 'https://app.test/cb',
+      state: 's1',
+      query: { code: 'abc' },
+    });
+    expect(res).toEqual({ ok: false, reason: 'malformed' });
+  });
+
+  it('allows email fallback for legacy password adapters missing externalId', async () => {
+    const reg = new ProviderRegistry();
+    reg.register(makeProvider('email-password', 'password'));
+    const res = await reg.getAdapter('email-password')!.authenticateCredentials({
+      email: 'x@y.z',
+      password: 'secret',
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.identity.externalId).toBe('x@y.z');
+    }
+  });
+});

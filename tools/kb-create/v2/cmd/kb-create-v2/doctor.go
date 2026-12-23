@@ -31,6 +31,7 @@ import (
 type recoverRequest struct {
 	Enabled       bool
 	Email, Tenant string
+	SelectOwner   string
 	PasswordStdin bool
 	Generate      bool
 	Yes           bool
@@ -39,11 +40,14 @@ type recoverRequest struct {
 
 func (r recoverRequest) args() []string {
 	var args []string
-	if r.Email != "" {
-		args = append(args, "--email", r.Email)
+	if email := strings.TrimSpace(r.Email); email != "" {
+		args = append(args, "--email", email)
 	}
-	if r.Tenant != "" {
-		args = append(args, "--tenant", r.Tenant)
+	if tenant := strings.TrimSpace(r.Tenant); tenant != "" {
+		args = append(args, "--tenant", tenant)
+	}
+	if selectOwner := strings.TrimSpace(r.SelectOwner); selectOwner != "" {
+		args = append(args, "--select-owner", selectOwner)
 	}
 	for _, flag := range []struct {
 		name string

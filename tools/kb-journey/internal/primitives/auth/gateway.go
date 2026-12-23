@@ -187,9 +187,21 @@ func (c *GatewayClient) loginCLI(ctx context.Context, origin, email, password st
 		RefreshToken string `json:"refreshToken"`
 		ExpiresIn    int64  `json:"expiresIn"`
 		TenantID     string `json:"tenantId"`
+		Data         struct {
+			AccessToken  string `json:"accessToken"`
+			RefreshToken string `json:"refreshToken"`
+			ExpiresIn    int64  `json:"expiresIn"`
+			TenantID     string `json:"tenantId"`
+		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, fmt.Errorf("decode gateway CLI login response: %s", c.redactErr(err, password))
+	}
+	if parsed.AccessToken == "" && parsed.Data.AccessToken != "" {
+		parsed.AccessToken = parsed.Data.AccessToken
+		parsed.RefreshToken = parsed.Data.RefreshToken
+		parsed.ExpiresIn = parsed.Data.ExpiresIn
+		parsed.TenantID = parsed.Data.TenantID
 	}
 	if parsed.AccessToken == "" {
 		return nil, errors.New("gateway CLI login response missing accessToken")

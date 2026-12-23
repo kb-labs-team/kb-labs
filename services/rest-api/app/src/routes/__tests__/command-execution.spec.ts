@@ -5,15 +5,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IEntityRegistry, ManifestV3 } from '@kb-labs/plugin-contracts';
+import { forwardedIdentityHeaders } from '@kb-labs/gateway-contracts';
 import { createProjectCommandExecutionProof, PROJECT_COMMAND_EXECUTION_PROOF_HEADER, PROJECT_RUNTIME_TOKEN_ENV } from '@kb-labs/shared-daemon';
 import { createProjectRegistry } from '@kb-labs/core-project-registry';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { registerProjectCommandExecutionRoute } from '../command-execution.js';
 
-const { execute } = vi.hoisted(() => ({ execute: vi.fn() }));
+const { execute, getConfigMock } = vi.hoisted(() => ({
+  execute: vi.fn(),
+  getConfigMock: vi.fn<(_section: string) => Promise<unknown>>(async () => undefined),
+}));
 vi.mock('@kb-labs/core-runtime', () => ({
-  platform: { config: { getConfig: async () => undefined }, executionBackend: { executionMode: 'worker-pool', execute } },
+  platform: { config: { getConfig: getConfigMock }, executionBackend: { executionMode: 'worker-pool', execute } },
 }));
 
 const roots: string[] = [];
@@ -47,6 +51,8 @@ function trustedHeaders(projectId = 'prj_fixture') {
 beforeEach(() => {
   execute.mockReset();
   execute.mockResolvedValue({ ok: true, data: { output: 'preview' } });
+  getConfigMock.mockReset();
+  getConfigMock.mockResolvedValue(undefined);
 });
 afterEach(async () => {
   await app?.close();
@@ -264,5 +270,239 @@ describe('project runtime command execution', () => {
     const response = await app.inject({ method: 'POST', url: '/api/v1/commands/execute', headers: trustedHeaders('prj_other'), payload: { requestId: 'request-other', pluginId: '@kb-labs/fixture', commandPath: 'commit preview', input: { argv: [], flags: {} } } });
     expect(response.statusCode).toBe(403);
     expect(execute).not.toHaveBeenCalled();
+  });
+
+  // case: S-402.4
+  // case: S-403.2
+  // case: S-403.3
+  // case: S-403.5
+  it('enforces Tier-1 plugin:<id>:access + Tier-2 requiredPermissions and propagates caller descriptor into remote CLI commands', async () => {
+    const internalSecret = 'cmd-exec-internal-secret';
+    vi.stubEnv('GATEWAY_INTERNAL_SECRET', internalSecret);
+    try {
+      app = Fastify();
+      pluginRoot = await mkdtemp(path.join(os.tmpdir(), 'project-command-rbac-'));
+      roots.push(pluginRoot);
+      await mkdir(path.join(pluginRoot, 'dist', 'commands'), { recursive: true });
+      await writeFile(path.join(pluginRoot, 'dist', 'commands', 'plan.js'), 'export default {}');
+      await writeFile(path.join(pluginRoot, 'dist', 'commands', 'approve.js'), 'export default {}');
+
+      const rbacManifest: ManifestV3 = {
+        schema: 'kb.plugin/3',
+        id: '@acme/release-pro',
+        version: '2.0.0',
+        rbac: {
+          permissions: [
+            { id: 'approve-prod', title: 'Approve Prod', defaultGrant: 'admin' },
+            { id: 'force-push', title: 'Force Push', defaultGrant: 'admin' },
+          ],
+        },
+        cli: {
+          commands: [
+            { path: 'release-pro plan', describe: 'Plan release', handler: './commands/plan.js#default' },
+            {
+              path: 'release-pro approve',
+              describe: 'Approve prod',
+              handler: './commands/approve.js#default',
+              requiredPermissions: ['approve-prod'],
+            },
+          ],
+        },
+      };
+
+      registry = {
+        snapshot: () => ({
+          partial: false,
+          stale: false,
+          manifests: [{ pluginId: '@acme/release-pro', manifest: rbacManifest, pluginRoot }],
+        }),
+      } as unknown as IEntityRegistry;
+
+      await registerProjectCommandExecutionRoute(app, {
+        registry,
+        projectId: 'project-alpha',
+        projectRoot: pluginRoot,
+        platformRoot: pluginRoot,
+        runtimeToken,
+      });
+      await app.ready();
+
+      // Missing plugin:@acme/release-pro:access is rejected with 403 KB_AUTH_FORBIDDEN and zero handler executions
+      const noPluginAccess = await app.inject({
+        method: 'POST',
+        url: '/api/v1/commands/execute',
+        headers: {
+          ...trustedHeaders('project-alpha'),
+          ...forwardedIdentityHeaders(
+            {
+              type: 'user',
+              source: 'cli-session',
+              assurance: 'human-session',
+              userId: 'dev-alice',
+              namespaceId: 'acme',
+              projectId: 'project-alpha',
+              tier: 'pro',
+              policyRevision: 3,
+              permissions: ['workflows:write'],
+            },
+            internalSecret,
+          ),
+        },
+        payload: {
+          requestId: 'req-no-access',
+          pluginId: '@acme/release-pro',
+          commandPath: 'release-pro plan',
+          input: { argv: [], flags: {} },
+        },
+      });
+      expect(noPluginAccess.statusCode).toBe(403);
+      expect(noPluginAccess.json()).toMatchObject({
+        ok: false,
+        error: {
+          code: 'KB_AUTH_FORBIDDEN',
+          details: { permission: 'plugin:@acme/release-pro:access' },
+        },
+      });
+      expect(execute).not.toHaveBeenCalled();
+
+      // dev-alice with Tier-1 access can run release-pro plan, but fails 403 on release-pro approve
+      const aliceHeaders = forwardedIdentityHeaders(
+        {
+          type: 'user',
+          source: 'cli-session',
+          assurance: 'human-session',
+          userId: 'dev-alice',
+          namespaceId: 'acme',
+          projectId: 'project-alpha',
+          tier: 'pro',
+          policyRevision: 4,
+          permissions: ['plugin:@acme/release-pro:access'],
+        },
+        internalSecret,
+      );
+
+      const alicePlan = await app.inject({
+        method: 'POST',
+        url: '/api/v1/commands/execute',
+        headers: { ...trustedHeaders('project-alpha'), ...aliceHeaders },
+        payload: {
+          requestId: 'req-alice-plan',
+          pluginId: '@acme/release-pro',
+          commandPath: 'release-pro plan',
+          input: { argv: [], flags: {} },
+        },
+      });
+      expect(alicePlan.statusCode).toBe(200);
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(execute.mock.calls[0]?.[0].descriptor).toMatchObject({
+        userId: 'dev-alice',
+        mode: 'secured',
+        caller: {
+          authenticated: true,
+          principalId: 'dev-alice',
+          principalType: 'user',
+          source: 'cli-session',
+          assurance: 'human-session',
+          tenantId: 'acme',
+          projectId: 'project-alpha',
+          userId: 'dev-alice',
+          policyRevision: 4,
+          permissions: ['plugin:@acme/release-pro:access'],
+        },
+      });
+
+      const aliceApprove = await app.inject({
+        method: 'POST',
+        url: '/api/v1/commands/execute',
+        headers: { ...trustedHeaders('project-alpha'), ...aliceHeaders },
+        payload: {
+          requestId: 'req-alice-approve',
+          pluginId: '@acme/release-pro',
+          commandPath: 'release-pro approve',
+          input: { argv: [], flags: {} },
+        },
+      });
+      expect(aliceApprove.statusCode).toBe(403);
+      expect(aliceApprove.json()).toMatchObject({
+        ok: false,
+        error: {
+          code: 'KB_AUTH_FORBIDDEN',
+          details: { permission: 'plugin:@acme/release-pro:approve-prod' },
+        },
+      });
+      expect(execute).toHaveBeenCalledTimes(1);
+
+      // lead-dana with approve-prod succeeds
+      const danaApprove = await app.inject({
+        method: 'POST',
+        url: '/api/v1/commands/execute',
+        headers: {
+          ...trustedHeaders('project-alpha'),
+          ...forwardedIdentityHeaders(
+            {
+              type: 'user',
+              source: 'api-token',
+              tokenId: 'pat_dana_release',
+              userId: 'lead-dana',
+              namespaceId: 'acme',
+              projectId: 'project-alpha',
+              tier: 'enterprise',
+              policyRevision: 5,
+              permissions: [
+                'plugin:@acme/release-pro:access',
+                'plugin:@acme/release-pro:approve-prod',
+              ],
+            },
+            internalSecret,
+          ),
+        },
+        payload: {
+          requestId: 'req-dana-approve',
+          pluginId: '@acme/release-pro',
+          commandPath: 'release-pro approve',
+          input: { argv: [], flags: {} },
+        },
+      });
+      expect(danaApprove.statusCode).toBe(200);
+      expect(execute).toHaveBeenCalledTimes(2);
+      expect(execute.mock.calls[1]?.[0].descriptor.caller).toMatchObject({
+        principalId: 'pat_dana_release',
+        principalType: 'pat',
+        userId: 'lead-dana',
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    // Local mode with policy.localSimulatePermissions restricts capabilities (S-403.5)
+    getConfigMock.mockImplementation(async (section: string) => {
+      if (section === 'gateway') {
+        return { access: { mode: 'local' } };
+      }
+      if (section === 'policy') {
+        return { localSimulatePermissions: ['plugin:@acme/release-pro:access'] };
+      }
+      return undefined;
+    });
+
+    const localSimDenied = await app.inject({
+      method: 'POST',
+      url: '/api/v1/commands/execute',
+      headers: trustedHeaders('project-alpha'),
+      payload: {
+        requestId: 'req-local-sim-denied',
+        pluginId: '@acme/release-pro',
+        commandPath: 'release-pro approve',
+        input: { argv: [], flags: {} },
+      },
+    });
+    expect(localSimDenied.statusCode).toBe(403);
+    expect(localSimDenied.json()).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_AUTH_FORBIDDEN',
+        details: { permission: 'plugin:@acme/release-pro:approve-prod' },
+      },
+    });
   });
 });
