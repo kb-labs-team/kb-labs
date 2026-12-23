@@ -133,6 +133,7 @@ jobs:
       ref: ${{ inputs.commit_sha }}
     permissions:
       contents: read
+      actions: read
 
   unit-test-gate:
     name: Workspace unit verification

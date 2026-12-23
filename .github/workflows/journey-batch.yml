@@ -37,6 +37,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   kb-journey-gate:
@@ -55,3 +56,4 @@ jobs:
       os_filter: ${{ inputs.os_filter || 'all' }}
     permissions:
       contents: read
+      actions: read

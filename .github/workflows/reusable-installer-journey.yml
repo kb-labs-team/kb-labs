@@ -54,6 +54,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   kb-journey-gate:
@@ -77,3 +78,4 @@ jobs:
       require_release_green: ${{ inputs.require_release_green }}
     permissions:
       contents: read
+      actions: read

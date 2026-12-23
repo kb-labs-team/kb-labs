@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -69,6 +70,7 @@ jobs:
       marketplace_artifact: ${{ (inputs.journey_mode || 'live') == 'live' && format('marketplace-candidate-nightly-{0}', github.run_id) || '' }}
     permissions:
       contents: read
+      actions: read
 
   platform-e2e:
     name: Full platform E2E

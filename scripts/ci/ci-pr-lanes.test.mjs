@@ -512,7 +512,7 @@ test('verification-branch nightly creates evidence without writing GitHub issues
 
   assert.ok(scorecard, 'report generation still runs for a verification branch');
   assert.doesNotMatch(scorecard.run, /sync_issues|GITHUB_TOKEN/);
-  assert.deepEqual(nightly.permissions, { contents: 'read' });
+  assert.deepEqual(nightly.permissions, { contents: 'read', actions: 'read' });
 });
 
 // case: S-262.25
