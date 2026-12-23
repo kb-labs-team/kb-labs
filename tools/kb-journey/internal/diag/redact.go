@@ -26,8 +26,11 @@ var (
 	secretAssignRe       = regexp.MustCompile(`(?i)(\b[A-Z0-9_]*(?:PASSWORD|TOKEN|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY)[A-Z0-9_]*\s*=\s*)[^\s&]+`)
 	secretJSONValueRe    = regexp.MustCompile(`(?i)(["']?(?:password|token|secret|apiKey|key)["']?\s*:\s*)("(?:\\.|[^"\\])*"|'[^']*'|[^,}\]\s]+)`)
 	secretJSONKeyRe      = regexp.MustCompile(`(?i)(password|token|secret|apiKey|key)`)
-	oneTimeAuthPathRe    = regexp.MustCompile(`(?i)(/(?:activate|reset-password)/)[^/?#\s"'<>]+`)
-	bearerTokenRe        = regexp.MustCompile(`(?i)(\bBearer\s+)[^\s"',;]+`)
+	oneTimeAuthPathRe     = regexp.MustCompile(`(?i)(/(?:activate|reset-password)/)[^/?#\s"'<>]+`)
+	bearerTokenRe         = regexp.MustCompile(`(?i)(\bBearer\s+)[^\s"',;]+`)
+	pemPrivateKeyBlockRe  = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	pemPrivateKeyHeaderRe = regexp.MustCompile(`-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----`)
+	skAPIKeyRe            = regexp.MustCompile(`\bsk-(?:ant-|proj-|svcacct-|live-|test-)[A-Za-z0-9_-]{16,}\b|\bsk-[A-Za-z0-9]{32,}\b`)
 )
 
 // IsSecretKey reports whether an environment key carries a secret value.
@@ -82,7 +85,10 @@ func RedactText(value string, env map[string]string, extraSecrets ...string) str
 	// while avoiding swallowing subsequent URL query parameters after '&').
 	out = applyClikitRedact(out)
 	// Layer 3: e2e/journey/redaction.py parity (flags, assignments, JSON,
-	// one-time auth path tokens, and forward-scan URL userinfo).
+	// PEM private keys, sk-* API keys, one-time auth path tokens, and forward-scan URL userinfo).
+	out = pemPrivateKeyBlockRe.ReplaceAllString(out, "[REDACTED PRIVATE KEY]")
+	out = pemPrivateKeyHeaderRe.ReplaceAllString(out, "[REDACTED PRIVATE KEY]")
+	out = skAPIKeyRe.ReplaceAllString(out, Redacted)
 	out = secretAssignRe.ReplaceAllString(out, "${1}"+Redacted)
 	out = secretJSONValueRe.ReplaceAllString(out, `${1}"`+Redacted+`"`)
 	out = secretArgTextRe.ReplaceAllString(out, "${1}"+Redacted)
