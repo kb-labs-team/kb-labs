@@ -10,9 +10,10 @@
  *   0. Plugin manifest settings defaults.
  *   1. `<platformRoot>/.kb/generated/*.json|jsonc` — generated platform config.
  *   2. Platform user config candidates, in shared precedence order.
- *   3. `<platformRoot>/.kb/kb.config.override.json` — container topology layer.
- *   4. `$KB_HOME/state/<projectId>/config.jsonc` — project settings.
- *   5. `$KB_HOME/state/<projectId>/overlays/*.jsonc` — scenario overlays.
+ *   3. `<platformRoot>/.kb/kb.config.local.*` — machine-local layer (gitignored).
+ *   4. `<platformRoot>/.kb/kb.config.override.json` — container topology layer.
+ *   5. `$KB_HOME/state/<projectId>/config.jsonc` — project settings.
+ *   6. `$KB_HOME/state/<projectId>/overlays/*.jsonc` — scenario overlays.
  *
  * Higher layers replace arrays and scalar values; objects deep-merge.
  * Repository `.kb` files are never read.
@@ -34,12 +35,15 @@ import { mergeOverlay } from '../overlay/merge.js';
 import { projectOverlaysPath, projectSettingsPath, readProjectSettings } from '../project-settings-store.js';
 import { JsoncSyntaxError } from '../user-config/jsonc-edit.js';
 import {
+  buildConfigTrace,
   buildProvenance,
   loadGeneratedLayer,
   loadPlatformUserLayerFiles,
+  loadPlatformLocalLayer,
   loadPlatformContainerLayer,
   type ConfigLayerFile,
   type ValueProvenance,
+  type ValueTrace,
 } from '../user-config/layers.js';
 
 export interface EffectiveConfigResult {
@@ -51,6 +55,8 @@ export interface EffectiveConfigResult {
    * `platformRoot` was not provided / equals `projectRoot`).
    */
   platformConfigPaths: string[];
+  /** Absolute paths of machine-local platform config files actually loaded, in merge order. */
+  localConfigPaths: string[];
   /** Absolute paths of project-root config files actually loaded, in merge order. */
   projectConfigPaths: string[];
   /**
@@ -75,6 +81,8 @@ export interface EffectiveConfigResult {
    * (arrays are leaves; see `ValueProvenance.contributors`).
    */
   provenance: Record<string, ValueProvenance>;
+  /** Full low-to-high override history for every leaf of `data`. */
+  trace: Record<string, ValueTrace>;
   /** Non-error diagnostics. Error diagnostics reject the load as PlatformConfigError. */
   diagnostics: Diagnostic[];
 }
@@ -132,10 +140,13 @@ export async function loadEffectiveConfig(
   const platformLayer = platformRoot
     ? await loadPlatformUserLayerFiles(platformRoot)
     : { paths: [] as string[], data: {} as Record<string, unknown>, files: [], diagnostics: [] };
+  const localLayer = platformRoot
+    ? await loadPlatformLocalLayer(platformRoot)
+    : { paths: [] as string[], data: {} as Record<string, unknown>, files: [], diagnostics: [] };
   const containerLayer = platformRoot
     ? await loadPlatformContainerLayer(platformRoot)
     : { paths: [] as string[], data: {} as Record<string, unknown>, files: [], diagnostics: [] };
-  diagnostics.push(...platformLayer.diagnostics, ...containerLayer.diagnostics);
+  diagnostics.push(...platformLayer.diagnostics, ...localLayer.diagnostics, ...containerLayer.diagnostics);
   const projectSettingsFile = options.projectId
     ? projectSettingsPath({ projectId: options.projectId, root: options.storeRoot })
     : undefined;
@@ -188,6 +199,7 @@ export async function loadEffectiveConfig(
     (options.pluginDefaults?.length ?? 0) === 0 &&
     generatedLayer.files.length === 0 &&
     platformLayer.paths.length === 0 &&
+    localLayer.paths.length === 0 &&
     containerLayer.paths.length === 0 &&
     projectLayer.paths.length === 0 &&
     overlayResult.overlays.length === 0 &&
@@ -201,6 +213,7 @@ export async function loadEffectiveConfig(
     ...(options.pluginDefaults ?? []),
     ...generatedLayer.files,
     ...platformLayer.files,
+    ...localLayer.files,
     ...containerLayer.files,
     ...projectLayer.files,
   ]) {
@@ -220,6 +233,7 @@ export async function loadEffectiveConfig(
     ...(options.pluginDefaults ?? []),
     ...generatedLayer.files,
     ...platformLayer.files,
+    ...localLayer.files,
     ...containerLayer.files,
     ...projectLayer.files,
     ...overlayFiles,
@@ -228,6 +242,7 @@ export async function loadEffectiveConfig(
   return {
     data: merged,
     platformConfigPaths: platformLayer.paths,
+    localConfigPaths: localLayer.paths,
     projectConfigPaths: projectLayer.paths,
     platformConfigPath:
       platformLayer.paths[platformLayer.paths.length - 1],
@@ -236,6 +251,7 @@ export async function loadEffectiveConfig(
     generatedConfigPaths: generatedLayer.files.map((file) => file.path),
     layers,
     provenance: buildProvenance(layers, merged),
+    trace: buildConfigTrace(layers, merged),
     diagnostics,
   };
 }

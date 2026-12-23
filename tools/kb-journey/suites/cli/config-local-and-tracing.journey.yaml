@@ -1,0 +1,189 @@
+schema: kb.journey-spec/v1
+name: config-local-and-tracing
+description: Linear declarative journeys covering platform local config layer precedence (.kb/kb.config.local.jsonc), full provenance tracing with secret redaction, container override precedence, and fail-closed parse errors (S-404).
+cases:
+  - S-404.1
+  - S-404.2
+  - S-404.3
+  - S-404.4
+vars:
+  kbBin: kb
+  platformRoot: "${{ env.KB_PLATFORM_ROOT }}"
+  localConfigPath: "${{ env.KB_PLATFORM_ROOT }}/.kb/kb.config.local.jsonc"
+  overrideConfigPath: "${{ env.KB_PLATFORM_ROOT }}/.kb/kb.config.override.json"
+  localSecretSentinel: "journey-local-secret-value-not-for-output"
+  localModelValue: "journey-local-model"
+  containerModelValue: "journey-container-model"
+scenarios:
+  - id: local-config-layer-and-provenance-tracing
+    name: Verify local config override precedence, redacted trace history, container override order, and malformed local config rejection
+    cases:
+      - S-404.1
+      - S-404.2
+      - S-404.3
+      - S-404.4
+    steps:
+      - id: write-local-config-override
+        name: Write platform local config overriding model and apiKey
+        cases:
+          - S-404.1
+          - S-404.2
+        fs:
+          action: write
+          path: "${{ vars.localConfigPath }}"
+          content: |
+            {
+              // Local machine override
+              "platform": {
+                "adapterOptions": {
+                  "llm": {
+                    "model": "${{ vars.localModelValue }}",
+                    "apiKey": "${{ vars.localSecretSentinel }}"
+                  }
+                }
+              }
+            }
+      - id: config-show-trace-local
+        name: Verify kb config show --trace --json reports local layer and history
+        cases:
+          - S-404.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - show
+            - --trace
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"layer": "local"'
+            - "${{ vars.localModelValue }}"
+            - '"history"'
+            - '"overridden": true'
+            - '"layers"'
+          notContains:
+            - "${{ vars.localSecretSentinel }}"
+          noSecret: true
+      - id: config-get-trace-local
+        name: Verify kb config get --trace --json reports local winner and override history
+        cases:
+          - S-404.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - get
+            - platform.adapterOptions.llm.model
+            - --trace
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"layer": "local"'
+            - "${{ vars.localModelValue }}"
+            - '"overridden": true'
+            - '"action": "replace"'
+          noSecret: true
+      - id: config-show-overrides-only-redacted
+        name: Verify kb config show --overrides-only --field redacts secrets in value and history
+        cases:
+          - S-404.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - show
+            - --overrides-only
+            - --field
+            - adapterOptions.llm
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          contains:
+            - adapterOptions.llm.model
+            - "***REDACTED***"
+          notContains:
+            - "${{ vars.localSecretSentinel }}"
+          noSecret: true
+      - id: write-container-override
+        name: Write container override layer beating local config
+        cases:
+          - S-404.3
+        fs:
+          action: write
+          path: "${{ vars.overrideConfigPath }}"
+          content: |
+            {
+              "platform": {
+                "adapterOptions": {
+                  "llm": {
+                    "model": "${{ vars.containerModelValue }}"
+                  }
+                }
+              }
+            }
+      - id: config-show-container-beats-local
+        name: Verify container layer wins over local and platform in trace history
+        cases:
+          - S-404.3
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - show
+            - --trace
+            - --field
+            - adapterOptions.llm.model
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"layer": "container"'
+            - "${{ vars.containerModelValue }}"
+            - "${{ vars.localModelValue }}"
+            - '"platform"'
+            - '"local"'
+            - '"container"'
+          noSecret: true
+      - id: write-malformed-local-config
+        name: Write malformed JSONC to local config file
+        cases:
+          - S-404.4
+        fs:
+          action: write
+          path: "${{ vars.localConfigPath }}"
+          content: "{ broken jsonc\n"
+      - id: config-show-rejects-malformed-local
+        name: Verify malformed local config fails closed with KB_CONFIG_INVALID
+        cases:
+          - S-404.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - show
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 1
+          contains:
+            - KB_CONFIG_INVALID
+            - kb.config.local.jsonc
+          noSecret: true
+      - id: cleanup-local-config
+        name: Reset local config file to empty object after test
+        fs:
+          action: write
+          path: "${{ vars.localConfigPath }}"
+          content: "{}\n"
+      - id: cleanup-container-override
+        name: Reset container override file to empty object after test
+        fs:
+          action: write
+          path: "${{ vars.overrideConfigPath }}"
+          content: "{}\n"

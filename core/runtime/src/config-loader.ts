@@ -43,6 +43,7 @@ import {
   mergeWithFieldPolicy,
   loadGeneratedLayer,
   loadPlatformUserLayerFiles,
+  loadPlatformLocalLayer,
   loadPlatformContainerLayer,
   loadOverlays,
   mergeOverlay,
@@ -171,6 +172,8 @@ interface LoadPlatformConfigResultBase {
   sources: {
     /** Absolute path to platform defaults file, if one was loaded. */
     platformDefaults?: string;
+    /** Absolute paths of machine-local platform config files (`.kb/kb.config.local.*`), in merge order. */
+    local?: string[];
     /** Absolute path to project config file, if one was loaded. */
     projectConfig?: string;
     /**
@@ -467,9 +470,11 @@ export async function loadPlatformConfig(
   // Read every candidate using the same order as the raw effective-config
   // loader, then fold each source file exactly once in precedence order.
   const platformUserLayer = await loadPlatformUserLayerFiles(roots.platformRoot);
+  const platformLocalLayer = await loadPlatformLocalLayer(roots.platformRoot);
   const containerLayer = await loadPlatformContainerLayer(roots.platformRoot);
   const generatedLayer = await loadGeneratedLayer([roots.platformRoot]);
   throwFirstConfigError(platformUserLayer.diagnostics, roots.platformRoot);
+  throwFirstConfigError(platformLocalLayer.diagnostics, roots.platformRoot);
   throwFirstConfigError(containerLayer.diagnostics, roots.platformRoot);
   throwFirstConfigError(generatedLayer.diagnostics, roots.platformRoot);
 
@@ -496,6 +501,7 @@ export async function loadPlatformConfig(
   const platformSourceFiles = [
     ...generatedLayer.files,
     ...platformUserLayer.files,
+    ...platformLocalLayer.files,
     ...containerLayer.files,
   ];
   let platformDefaults: PlatformConfig | undefined;
@@ -605,6 +611,7 @@ export async function loadPlatformConfig(
   for (const file of [
     ...generatedLayer.files,
     ...platformUserLayer.files,
+    ...platformLocalLayer.files,
     ...containerLayer.files,
   ]) {
     effectiveConfig = mergeOverlay(effectiveConfig, file.data);
@@ -686,6 +693,10 @@ export async function loadPlatformConfig(
     sameLocation,
     sources: {
       platformDefaults: platformDefaultsSource,
+      local:
+        platformLocalLayer.paths.length > 0
+          ? platformLocalLayer.paths
+          : undefined,
       projectConfig: projectConfigSource,
       generated:
         generatedLayer.files.length > 0

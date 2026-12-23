@@ -226,3 +226,43 @@ test('CLI prints deterministic comma-separated package list', (t) => {
     '@kb-labs/adapters-zeta,@kb-labs/beta,@kb-labs/cli-bin,@kb-labs/host-app,@kb-labs/studio-app\n',
   );
 });
+
+// case: S-404.1
+test('merges adapters declared in .kb/kb.config.local.jsonc over base config', (t) => {
+  const root = makeFixtureRoot(t);
+  createMinimalWorkspace(root);
+  writePackage(root, 'adapters/base', '@kb-labs/adapters-base');
+  writePackage(root, 'adapters/local', '@kb-labs/adapters-local');
+
+  writeFile(
+    root,
+    '.kb/kb.config.jsonc',
+    JSON.stringify({
+      platform: {
+        adapters: {
+          storage: '@kb-labs/adapters-base',
+        },
+      },
+    }),
+  );
+  writeFile(
+    root,
+    '.kb/kb.config.local.jsonc',
+    `{
+      // Local adapter override
+      "platform": {
+        "adapters": {
+          "llm": "@kb-labs/adapters-local",
+        },
+      },
+    }`,
+  );
+
+  assert.deepEqual(resolveDevStandPackages(root), [
+    '@kb-labs/adapters-base',
+    '@kb-labs/adapters-local',
+    '@kb-labs/cli-bin',
+    '@kb-labs/host-app',
+    '@kb-labs/studio-app',
+  ]);
+});

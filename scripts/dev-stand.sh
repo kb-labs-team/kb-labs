@@ -118,6 +118,29 @@ if [[ "$ACTION" == "kb" ]]; then
   exec node "$CLI" "${ARGS[@]}"
 fi
 
+sync_local_config_from_main_worktree() {
+  local git_dir common_dir main_root rel
+  git_dir="$(git -C "$ROOT" rev-parse --git-dir 2>/dev/null || true)"
+  common_dir="$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null || true)"
+  if [[ -z "$git_dir" || -z "$common_dir" ]]; then
+    return 0
+  fi
+  local abs_git_dir abs_common_dir
+  abs_git_dir="$(cd "$ROOT" && cd "$git_dir" && pwd)"
+  abs_common_dir="$(cd "$ROOT" && cd "$common_dir" && pwd)"
+  if [[ "$abs_git_dir" == "$abs_common_dir" ]]; then
+    return 0
+  fi
+  main_root="$(cd "$abs_common_dir/.." && pwd)"
+  for rel in .kb/kb.config.local.jsonc .kb/kb.config.local.json; do
+    if [[ ! -f "$ROOT/$rel" && -f "$main_root/$rel" ]]; then
+      mkdir -p "$(dirname "$ROOT/$rel")"
+      cp "$main_root/$rel" "$ROOT/$rel"
+      echo "dev-stand: copied $rel from main checkout"
+    fi
+  done
+}
+
 cd "$ROOT"
 case "$ACTION" in
   setup)
@@ -125,6 +148,7 @@ case "$ACTION" in
       echo "dev-stand: setup does not accept additional argument(s): ${ARGS[*]}" >&2
       exit 2
     fi
+    sync_local_config_from_main_worktree
     corepack pnpm install --frozen-lockfile
     ./bootstrap.sh
     if ((FULL_BUILD == 1)); then
@@ -140,6 +164,9 @@ case "$ACTION" in
     ./tools/kb-dev/kb-dev start --config "$CONFIG" --net-offset "$OFFSET"
     ;;
   start|restart|stop|status|logs)
+    if [[ "$ACTION" == "start" ]]; then
+      sync_local_config_from_main_worktree
+    fi
     if ((${#ARGS[@]} > 0)); then
       ./tools/kb-dev/kb-dev "$ACTION" --config "$CONFIG" --net-offset "$OFFSET" "${ARGS[@]}"
     else

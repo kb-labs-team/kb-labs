@@ -9,6 +9,7 @@
 
 import {
   ConfigWriteError,
+  buildConfigTrace,
   buildProvenance,
   configErrorEnvelope,
   loadEffectiveConfig,
@@ -19,6 +20,7 @@ import {
   redactValue,
   resolveKeyPath,
   type ConfigLayerName,
+  type ConfigTraceStep,
   type ValueProvenance,
 } from '@kb-labs/core-config';
 import { loadPlatformConfig, PlatformUserConfigSchema } from '@kb-labs/core-runtime';
@@ -42,6 +44,7 @@ import {
 
 type Flags = {
   scope: { type: 'string'; description?: string; choices: readonly string[] };
+  trace: { type: 'boolean'; description?: string };
   json: { type: 'boolean'; description?: string };
 };
 
@@ -57,6 +60,10 @@ export type ConfigGetResult = CommandResult & {
   source?: string;
   /** Layers that contributed items to an array value (arrays concatenate), highest first. */
   contributors?: ValueProvenance['contributors'];
+  /** True when more than one layer contributed or replaced this key. */
+  overridden?: boolean;
+  /** Ordered low-to-high history (redacted). */
+  history?: ConfigTraceStep[];
 };
 
 /** Provenance of a key or of the closest leaf beneath / above it. */
@@ -70,7 +77,7 @@ function provenanceFor(
     return exact;
   }
   // A container: report the highest-precedence layer among the leaves beneath it.
-  const order: ConfigLayerName[] = ['overlay', 'project', 'platform', 'generated', 'manifest'];
+  const order: ConfigLayerName[] = ['overlay', 'project', 'container', 'local', 'platform', 'generated', 'manifest'];
   const beneath = Object.entries(provenance).filter(([key]) => key.startsWith(`${dotted}.`));
   for (const layer of order) {
     const hit = beneath.find(([, value]) => value.layer === layer);
@@ -102,6 +109,7 @@ export const configGet = defineSystemCommand<Flags, ConfigGetResult>({
       description: 'Read only this scope (platform | project). Default: the effective merged value',
       choices: CONFIG_SCOPES,
     },
+    trace: { type: 'boolean', description: 'Show layer override history for this key' },
     json: { type: 'boolean', description: 'Output machine-readable JSON' },
   },
   analytics: { command: 'config.get', startEvent: 'CONFIG_GET_STARTED', finishEvent: 'CONFIG_GET_FINISHED' },
@@ -187,8 +195,12 @@ export const configGet = defineSystemCommand<Flags, ConfigGetResult>({
         ? [...platformLayers, { layer: 'project' as const, path: projectFile, data: projectSettings }]
         : platformLayers;
       const origin = provenanceFor(buildProvenance(layers, merged), segments);
+      const traced = buildConfigTrace(layers, merged)[key];
+      const history = traced?.history.map((step) => ({
+        ...step,
+        value: redactValue(segments, step.value),
+      }));
       return {
-
         key,
         scope: 'effective',
         found: true,
@@ -196,6 +208,7 @@ export const configGet = defineSystemCommand<Flags, ConfigGetResult>({
         layer: origin?.layer,
         source: origin?.source,
         contributors: origin?.contributors,
+        ...(traced ? { overridden: traced.overridden, history } : {}),
       };
     } catch (error) {
       const envelope = configErrorEnvelope(error);
@@ -210,6 +223,12 @@ export const configGet = defineSystemCommand<Flags, ConfigGetResult>({
     const printed = typeof result.value === 'string' ? result.value : JSON.stringify(result.value);
     // Value only, so `$(kb config get key)` stays usable; provenance is in --json and `config show`.
     ctx.ui.write(`${printed}\n`);
+    if (flags.trace && result.history && result.history.length > 0) {
+      for (const step of result.history) {
+        const stepValue = typeof step.value === 'string' ? step.value : JSON.stringify(step.value);
+        ctx.ui.write(`  ${step.action} [${step.layer}] ${stepValue} (${step.source})\n`);
+      }
+    }
     ctx.ui.debug?.(`layer: ${layerLabel(result.layer)}${result.source ? ` (${result.source})` : ''}`);
   },
 });

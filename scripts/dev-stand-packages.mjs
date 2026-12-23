@@ -359,14 +359,26 @@ export function discoverWorkspacePackages(rootDir) {
   return names;
 }
 
+function mergeConfigObjects(base, overlay) {
+  if (overlay === null || typeof overlay !== 'object' || Array.isArray(overlay)) {
+    return overlay === undefined ? base : overlay;
+  }
+  const result = (base !== null && typeof base === 'object' && !Array.isArray(base)) ? { ...base } : {};
+  for (const [key, value] of Object.entries(overlay)) {
+    result[key] = mergeConfigObjects(result[key], value);
+  }
+  return result;
+}
+
 function readConfig(rootDir) {
-  for (const relPath of ['.kb/kb.config.jsonc', '.kb/kb.config.json']) {
+  let merged = {};
+  for (const relPath of ['.kb/kb.config.json', '.kb/kb.config.jsonc', '.kb/kb.config.local.json', '.kb/kb.config.local.jsonc']) {
     const fullPath = join(rootDir, relPath);
     if (existsSync(fullPath)) {
-      return parseJsonc(readFileSync(fullPath, 'utf8'));
+      merged = mergeConfigObjects(merged, parseJsonc(readFileSync(fullPath, 'utf8')));
     }
   }
-  return {};
+  return merged;
 }
 
 function readMarketplaceLock(rootDir) {
