@@ -470,8 +470,8 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
       typeof request.headers['sec-fetch-site'] === 'string'
         ? request.headers['sec-fetch-site']
         : undefined;
-    let sameOriginOk = true;
-    if (originHeader !== undefined) {
+    let sameOriginOk: boolean;
+    if (originHeader) {
       if (typeof hostHeader === 'string') {
         try {
           const expected = new URL(`${request.protocol}://${hostHeader}`).origin;
@@ -482,6 +482,11 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
       } else {
         sameOriginOk = false;
       }
+    } else if (isSafeMethod) {
+      sameOriginOk = true;
+    } else {
+      // H1: for unsafe browser mutations with absent Origin, require explicit Sec-Fetch-Site: same-origin.
+      sameOriginOk = secFetchSite === 'same-origin';
     }
     if (sameOriginOk && secFetchSite !== undefined && !isSafeMethod) {
       sameOriginOk = secFetchSite === 'same-origin';

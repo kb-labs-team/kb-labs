@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -560,10 +561,31 @@ func writeRecoveryProvenanceSidecar(ctx *cases.Context, prov, recoverBinJS strin
 	if err != nil {
 		return
 	}
-	p := filepath.Join(evDir, "recovery-build-provenance.json")
-	if err := os.WriteFile(p, append(raw, '\n'), 0o600); err == nil {
-		_ = ctx.RecordSidecarFile("build-provenance", p)
+	data := append(raw, '\n')
+	sum := sha256.Sum256(data)
+	p := filepath.Join(evDir, fmt.Sprintf("recovery-build-provenance-%x.json", sum[:6]))
+	if _, statErr := os.Stat(p); os.IsNotExist(statErr) {
+		tmp, err := os.CreateTemp(evDir, "recovery-build-provenance-*.tmp")
+		if err != nil {
+			return
+		}
+		tmpPath := tmp.Name()
+		if _, wErr := tmp.Write(data); wErr != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+			return
+		}
+		_ = tmp.Chmod(0o600)
+		if cErr := tmp.Close(); cErr != nil {
+			_ = os.Remove(tmpPath)
+			return
+		}
+		if rErr := os.Rename(tmpPath, p); rErr != nil {
+			_ = os.Remove(tmpPath)
+			return
+		}
 	}
+	_ = ctx.RecordSidecarFile("build-provenance", p)
 }
 
 func runKBCreateRecover(ctx *cases.Context, cfg AuthTransactionsRecoveryAndStreamsConfig, homeDir string, args ...string) (authCLIResult, error) {
