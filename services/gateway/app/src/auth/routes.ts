@@ -18,7 +18,7 @@ import {
   TokenRequestSchema,
   RefreshRequestSchema,
 } from '@kb-labs/gateway-contracts';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
+import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import { sendAuthError } from './error-response.js';
 import { COOKIE_REFRESH } from './user-cookies.js';
 import { authRejectionEnvelope, gatewayRequestUrl } from './tokens.js';
@@ -75,7 +75,7 @@ export function registerAuthRoutes(
         return sendAuthError(reply, 403, PERMISSIONS.MACHINE_REGISTER, `Credential source "${machineCtx.source}" cannot register machine credentials.`);
       }
       // Bearer-authenticated machine — check permissions embedded in JWT.
-      if (!machineCtx.permissions.includes(PERMISSIONS.MACHINE_REGISTER)) {
+      if (!permissionSetAllows(machineCtx.permissions, PERMISSIONS.MACHINE_REGISTER)) {
         return sendAuthError(reply, 403, PERMISSIONS.MACHINE_REGISTER);
       }
     } else {

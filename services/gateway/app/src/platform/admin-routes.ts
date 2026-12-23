@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
+import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import { sendAuthError } from '../auth/error-response.js';
 
 interface AdminRouteOptions {
@@ -66,7 +66,7 @@ function configSnapshot(config: Record<string, unknown> | undefined, executionMo
 
 function authorize(request: FastifyRequest, reply: FastifyReply) {
   if (!request.authContext) { return sendAuthError(reply, 401); }
-  if (!request.authContext.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_READ)) {
+  if (!permissionSetAllows(request.authContext.permissions, PERMISSIONS.PLATFORM_SETTINGS_READ)) {
     return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_READ);
   }
   return undefined;

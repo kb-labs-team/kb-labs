@@ -1,5 +1,10 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import type { BaseDocument, IDocumentDatabase } from '@kb-labs/core-platform/adapters';
+import type {
+  BaseDocument,
+  IDocumentDatabase,
+  IDocumentTransaction,
+} from '@kb-labs/core-platform/adapters';
+import type { DocumentWriteTarget } from './tx-runner.js';
 
 const COLLECTION = 'user_api_tokens';
 const TOKEN_PREFIX = 'kbl_pat_';
@@ -12,6 +17,17 @@ export interface ApiTokenRecord {
   issuedAt: number;
   expiresAt?: number;
   revokedAt?: number;
+  allowedProjectIds?: string[] | null;
+  allowedPermissions?: string[] | null;
+}
+
+export interface CreateApiTokenInput {
+  userId: string;
+  tenantId: string;
+  name: string;
+  ttlMs?: number;
+  allowedProjectIds?: readonly string[] | null;
+  allowedPermissions?: readonly string[] | null;
 }
 
 interface ApiTokenDoc extends BaseDocument, ApiTokenRecord {
@@ -20,12 +36,34 @@ interface ApiTokenDoc extends BaseDocument, ApiTokenRecord {
 
 const hash = (token: string): string => createHash('sha256').update(token).digest('hex');
 
+const toPublicRecord = (doc: ApiTokenDoc): ApiTokenRecord => {
+  const { tokenHash: _hash, ...record } = doc;
+  return {
+    ...record,
+    ...(record.allowedProjectIds !== undefined
+      ? {
+          allowedProjectIds:
+            record.allowedProjectIds === null ? null : [...record.allowedProjectIds],
+        }
+      : {}),
+    ...(record.allowedPermissions !== undefined
+      ? {
+          allowedPermissions:
+            record.allowedPermissions === null ? null : [...record.allowedPermissions],
+        }
+      : {}),
+  };
+};
+
 export class ApiTokensStore {
   private initialised: Promise<void> | null = null;
 
-  constructor(private readonly docs: IDocumentDatabase, private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly docs: IDocumentDatabase,
+    private readonly now: () => number = Date.now,
+  ) {}
 
-  private async ensureSchema(): Promise<void> {
+  async ensureSchema(): Promise<void> {
     if (!this.initialised) {
       this.initialised = this.docs.ensureCollection(COLLECTION, {
         indexes: [
@@ -39,8 +77,18 @@ export class ApiTokensStore {
     await this.initialised;
   }
 
-  async create(input: { userId: string; tenantId: string; name: string; ttlMs?: number }): Promise<{ record: ApiTokenRecord; token: string }> {
-    await this.ensureSchema();
+  private target(tx?: IDocumentTransaction): DocumentWriteTarget {
+    return tx ?? this.docs;
+  }
+
+  async create(
+    input: CreateApiTokenInput,
+    options: { tx?: IDocumentTransaction } = {},
+  ): Promise<{ record: ApiTokenRecord; token: string }> {
+    if (!options.tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(options.tx);
     const now = this.now();
     const token = `${TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
     const record: ApiTokenRecord = {
@@ -50,31 +98,133 @@ export class ApiTokensStore {
       name: input.name,
       issuedAt: now,
       ...(input.ttlMs === undefined ? {} : { expiresAt: now + input.ttlMs }),
+      ...(input.allowedProjectIds === undefined
+        ? {}
+        : {
+            allowedProjectIds:
+              input.allowedProjectIds === null ? null : [...input.allowedProjectIds],
+          }),
+      ...(input.allowedPermissions === undefined
+        ? {}
+        : {
+            allowedPermissions:
+              input.allowedPermissions === null ? null : [...input.allowedPermissions],
+          }),
     };
-    await this.docs.insertOne<ApiTokenDoc>(COLLECTION, { ...record, tokenHash: hash(token) });
+    await store.insertOne<ApiTokenDoc>(COLLECTION, { ...record, tokenHash: hash(token) });
     return { record, token };
   }
 
-  async findActive(token: string): Promise<ApiTokenRecord | null> {
-    if (!token.startsWith(TOKEN_PREFIX)) {return null;}
-    await this.ensureSchema();
-    const [record] = await this.docs.find<ApiTokenDoc>(COLLECTION, { tokenHash: { $eq: hash(token) } }, { limit: 1 });
-    if (!record || record.revokedAt !== undefined || (record.expiresAt !== undefined && record.expiresAt <= this.now())) {return null;}
-    const { tokenHash: _hash, ...publicRecord } = record;
-    return publicRecord;
+  async findActive(token: string, tx?: IDocumentTransaction): Promise<ApiTokenRecord | null> {
+    if (!token.startsWith(TOKEN_PREFIX)) {
+      return null;
+    }
+    if (!tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(tx);
+    const [record] = await store.find<ApiTokenDoc>(
+      COLLECTION,
+      { tokenHash: { $eq: hash(token) } },
+      { limit: 1 },
+    );
+    if (
+      !record ||
+      record.revokedAt !== undefined ||
+      (record.expiresAt !== undefined && record.expiresAt <= this.now())
+    ) {
+      return null;
+    }
+    return toPublicRecord(record);
   }
 
-  async listByUser(userId: string): Promise<ApiTokenRecord[]> {
-    await this.ensureSchema();
-    const records = await this.docs.find<ApiTokenDoc>(COLLECTION, { userId: { $eq: userId } }, { sort: { issuedAt: -1 } });
-    return records.map(({ tokenHash: _hash, ...record }) => record);
+  async getById(tokenId: string, tx?: IDocumentTransaction): Promise<ApiTokenRecord | null> {
+    if (!tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(tx);
+    const [record] = await store.find<ApiTokenDoc>(
+      COLLECTION,
+      { tokenId: { $eq: tokenId } },
+      { limit: 1 },
+    );
+    return record ? toPublicRecord(record) : null;
   }
 
-  async revokeByUser(tokenId: string, userId: string): Promise<boolean> {
-    await this.ensureSchema();
-    const result = await this.docs.updateMany<ApiTokenDoc>(COLLECTION,
-      { $and: [{ tokenId: { $eq: tokenId } }, { userId: { $eq: userId } }, { revokedAt: { $exists: false } }] },
-      { $set: { revokedAt: this.now() } });
+  async findActiveById(
+    tokenId: string,
+    tenantId?: string,
+    tx?: IDocumentTransaction,
+  ): Promise<ApiTokenRecord | null> {
+    const record = await this.getById(tokenId, tx);
+    if (!record) {
+      return null;
+    }
+    if (tenantId !== undefined && record.tenantId !== tenantId) {
+      return null;
+    }
+    if (
+      record.revokedAt !== undefined ||
+      (record.expiresAt !== undefined && record.expiresAt <= this.now())
+    ) {
+      return null;
+    }
+    return record;
+  }
+
+  async listByUser(userId: string, tx?: IDocumentTransaction): Promise<ApiTokenRecord[]> {
+    if (!tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(tx);
+    const records = await store.find<ApiTokenDoc>(
+      COLLECTION,
+      { userId: { $eq: userId } },
+      { sort: { issuedAt: -1 } },
+    );
+    return records.map(toPublicRecord);
+  }
+
+  async revokeByUser(
+    tokenId: string,
+    userId: string,
+    options: { tx?: IDocumentTransaction } = {},
+  ): Promise<boolean> {
+    if (!options.tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(options.tx);
+    const result = await store.updateMany<ApiTokenDoc>(
+      COLLECTION,
+      {
+        $and: [
+          { tokenId: { $eq: tokenId } },
+          { userId: { $eq: userId } },
+          { revokedAt: { $exists: false } },
+        ],
+      },
+      { $set: { revokedAt: this.now() } },
+    );
     return result > 0;
+  }
+
+  async revokeAllForUser(
+    userId: string,
+    options: { tx?: IDocumentTransaction } = {},
+  ): Promise<number> {
+    if (!options.tx) {
+      await this.ensureSchema();
+    }
+    const store = this.target(options.tx);
+    return store.updateMany<ApiTokenDoc>(
+      COLLECTION,
+      {
+        $and: [
+          { userId: { $eq: userId } },
+          { revokedAt: { $exists: false } },
+        ],
+      },
+      { $set: { revokedAt: this.now() } },
+    );
   }
 }

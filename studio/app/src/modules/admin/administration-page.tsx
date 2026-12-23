@@ -23,8 +23,13 @@ export function AdministrationPage() {
   if (auth.status === 'loading') return null;
   if (!access.canAdminister) return <ForbiddenPage />;
 
-  const destination = access.canViewPlatform ? PLATFORM_ADMIN_PATHS.OVERVIEW
-    : access.canViewUsers ? '/admin/users' : '/admin/invites';
+  const destination = access.canViewPlatform
+    ? PLATFORM_ADMIN_PATHS.OVERVIEW
+    : access.canViewUsers
+      ? '/admin/users'
+      : access.canViewRoles
+        ? '/admin/roles'
+        : '/admin/invites';
   return <Navigate to={destination} replace />;
 }
 
@@ -46,19 +51,46 @@ export function UserAdministrationGuard({
   permission = 'users:read',
 }: {
   children: ReactNode;
-  permission?: Extract<Permission, 'users:read' | 'invites:read'>;
+  permission?: Extract<Permission, 'users:read' | 'invites:read' | 'iam:roles:manage' | 'project:members:manage'>;
 }) {
   const auth = useAuth();
   const access = getStudioAccess(auth);
-  if (access.isMachine) return <HumanAccountRequired local={auth.status === 'authenticated' && auth.user.namespaceId === 'local'} />;
+  if (access.isMachine) {
+    return (
+      <HumanAccountRequired
+        local={auth.status === 'authenticated' && auth.user.namespaceId === 'local'}
+      />
+    );
+  }
 
   return <RequirePermission permission={permission}>{children}</RequirePermission>;
+}
+
+export function HumanOnlyGuard({ children }: { children: ReactNode }) {
+  const auth = useAuth();
+  const access = getStudioAccess(auth);
+  if (access.isMachine) {
+    return (
+      <HumanAccountRequired
+        local={auth.status === 'authenticated' && auth.user.namespaceId === 'local'}
+      />
+    );
+  }
+
+  return <RequireAuth>{children}</RequireAuth>;
 }
 
 export function AccountGuard({ children }: { children: ReactNode }) {
   const auth = useAuth();
   const access = getStudioAccess(auth);
-  if (access.isMachine) return <HumanAccountRequired account local={auth.status === 'authenticated' && auth.user.namespaceId === 'local'} />;
+  if (access.isMachine) {
+    return (
+      <HumanAccountRequired
+        account
+        local={auth.status === 'authenticated' && auth.user.namespaceId === 'local'}
+      />
+    );
+  }
 
   return <RequireAuth>{children}</RequireAuth>;
 }

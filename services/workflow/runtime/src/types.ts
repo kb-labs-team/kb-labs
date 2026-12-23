@@ -6,6 +6,7 @@ import type { ILogger } from '@kb-labs/core-platform'
 import type { ClassifiedFailure } from '@kb-labs/core-contracts'
 import type {
   PluginContextV3 as PluginContext,
+  PluginCallerDescriptor,
   ExecutionTarget,
 } from '@kb-labs/plugin-contracts'
 
@@ -34,6 +35,8 @@ export interface StepContext {
   tenantId?: string
   /** Runtime execution mode propagated to plugin ExecutionScope governance. */
   mode?: 'local' | 'secured'
+  /** IPC-serializable caller RBAC identity and effective permissions (ADR-0063 §5.2). */
+  caller?: PluginCallerDescriptor
   /** Explicit owning workflow activity, propagated to the execution host. */
   activityId?: string
   runId: string

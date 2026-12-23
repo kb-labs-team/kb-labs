@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { noopTraceContext, noopUI } from '@kb-labs/plugin-contracts';
 import type { PluginContextV3 } from '@kb-labs/plugin-contracts';
+import { createTestContext } from '@kb-labs/sdk';
 import { ADAPTER_DEFAULTS } from '@kb-labs/core-platform';
 import { createProjectRegistry, resolveRuntimeStatePath } from '@kb-labs/core-project-registry';
 import { writeMarketplaceLock, createInstallOwnedRelativePath } from '@kb-labs/core-discovery';
@@ -79,6 +80,7 @@ function context(cwd = projectRoot) {
     api: {} as never,
     hostContext: { host: 'cli', binaryName: 'kb', argv: [], flags: {} },
     trace: noopTraceContext,
+    caller: createTestContext({ pluginId: '@kb-labs/system', host: 'cli' }).caller,
   };
   return { ctx, outputs, errors, hints };
 }

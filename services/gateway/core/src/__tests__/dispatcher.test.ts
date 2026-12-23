@@ -212,4 +212,108 @@ describe('HostCallDispatcher', () => {
       ).not.toThrow();
     });
   });
+
+  describe('firstHostForProject (R2-H7)', () => {
+    it('routes to the matching project-scoped host', () => {
+      const { socket: sA } = makeMockSocket();
+      const { socket: sB } = makeMockSocket();
+      dispatcher.registerConnection('host-a', 'ns-1', sA, ['execution'], {
+        projectId: 'project-alpha',
+      });
+      dispatcher.registerConnection('host-b', 'ns-1', sB, ['execution'], {
+        projectId: 'project-beta',
+      });
+
+      expect(dispatcher.firstHostForProject('ns-1', 'project-alpha', 'execution')).toEqual({
+        ok: true,
+        hostId: 'host-a',
+      });
+      expect(dispatcher.firstHostForProject('ns-1', 'project-beta', 'execution')).toEqual({
+        ok: true,
+        hostId: 'host-b',
+      });
+    });
+
+    it('fails closed with no_project_host when any host declares a projectId and none matches (never leaks across projects)', () => {
+      const { socket: sUnscoped } = makeMockSocket();
+      const { socket: sBeta } = makeMockSocket();
+      dispatcher.registerConnection('host-unscoped', 'ns-1', sUnscoped, ['execution']);
+      dispatcher.registerConnection('host-beta', 'ns-1', sBeta, ['execution'], {
+        projectId: 'project-beta',
+      });
+
+      expect(dispatcher.firstHostForProject('ns-1', 'project-alpha', 'execution')).toEqual({
+        ok: false,
+        reason: 'no_project_host',
+      });
+      expect(dispatcher.firstHostForProject('ns-1', 'project-gamma', 'execution')).toEqual({
+        ok: false,
+        reason: 'no_project_host',
+      });
+      expect(dispatcher.firstHostForProject('ns-1', 'project-beta', 'execution')).toEqual({
+        ok: true,
+        hostId: 'host-beta',
+      });
+    });
+
+    it('falls back to an unscoped host only when no connected host with the capability declares a projectId', () => {
+      const { socket: sUnscoped } = makeMockSocket();
+      dispatcher.registerConnection('host-shared', 'ns-1', sUnscoped, ['execution']);
+
+      expect(dispatcher.firstHostForProject('ns-1', 'project-alpha', 'execution')).toEqual({
+        ok: true,
+        hostId: 'host-shared',
+      });
+    });
+
+    it('returns no_project_host when project host disconnects or capability is missing', () => {
+      const { socket } = makeMockSocket();
+      dispatcher.registerConnection('host-a', 'ns-1', socket, ['execution'], {
+        projectId: 'project-alpha',
+      });
+      expect(dispatcher.firstHostForProject('ns-1', 'project-alpha', 'filesystem')).toEqual({
+        ok: false,
+        reason: 'no_project_host',
+      });
+      dispatcher.removeConnection('host-a', 'ns-1');
+      expect(dispatcher.firstHostForProject('ns-1', 'project-alpha', 'execution')).toEqual({
+        ok: false,
+        reason: 'no_project_host',
+      });
+    });
+
+    it('R3-H4: matches multi-project projectIds hosts and fails closed when 2+ unscoped hosts are connected', () => {
+      const { socket: sMulti } = makeMockSocket();
+      dispatcher.registerConnection('host-multi', 'ns-1', sMulti, ['execution'], {
+        projectId: 'project-alpha',
+        projectIds: ['project-beta', 'project-gamma'],
+      });
+      expect(dispatcher.firstHostForProject('ns-1', 'project-alpha', 'execution')).toEqual({
+        ok: true,
+        hostId: 'host-multi',
+      });
+      expect(dispatcher.firstHostForProject('ns-1', 'project-beta', 'execution')).toEqual({
+        ok: true,
+        hostId: 'host-multi',
+      });
+      expect(dispatcher.firstHostForProject('ns-1', 'project-delta', 'execution')).toEqual({
+        ok: false,
+        reason: 'no_project_host',
+      });
+
+      const d2 = new HostCallDispatcher();
+      const { socket: s1 } = makeMockSocket();
+      const { socket: s2 } = makeMockSocket();
+      d2.registerConnection('unscoped-1', 'ns-2', s1, ['execution']);
+      expect(d2.firstHostForProject('ns-2', 'project-alpha', 'execution')).toEqual({
+        ok: true,
+        hostId: 'unscoped-1',
+      });
+      d2.registerConnection('unscoped-2', 'ns-2', s2, ['execution']);
+      expect(d2.firstHostForProject('ns-2', 'project-alpha', 'execution')).toEqual({
+        ok: false,
+        reason: 'no_project_host',
+      });
+    });
+  });
 });

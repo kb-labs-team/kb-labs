@@ -8,7 +8,7 @@
  */
 
 // Context
-export type { PluginContextV3, PluginCommandContextV3, ExtractConfig } from "./context.js";
+export type { PluginContextV3, PluginCommandContextV3, PluginCallerContext, ExtractConfig } from "./context.js";
 
 // Host Context
 export type {
@@ -44,6 +44,14 @@ export { getLoggerMetadataFromHost } from "./logger-metadata.js";
 export type { PermissionSpec } from "./permissions.js";
 export { DEFAULT_PERMISSIONS, restrictActivityPermissions, restrictAnalyticsReadPermissions } from "./permissions.js";
 export { matchesPermissionPattern } from "./permission-pattern.js";
+export {
+  WILDCARD_PERMISSION,
+  pluginAccessPermissionId,
+  pluginCapabilityPermissionId,
+  isPlatformPermissionId,
+  resolvePluginPermissionId,
+  permissionSetAllows,
+} from "@kb-labs/core-contracts";
 
 // CLI manifest declarations
 export { CliCommandDeclSchema, CliFlagDeclSchema } from './cli-schema.js';
@@ -54,7 +62,26 @@ export type { ExecutionMeta, RunResult } from "./execution.js";
 export type { ExecutionTarget } from "./execution-target.js";
 
 // Plugin Context Descriptor
-export type { PluginContextDescriptor } from "./descriptor.js";
+export type { PluginContextDescriptor, PluginCallerDescriptor } from "./descriptor.js";
+
+// Caller Identity & Service Auth Mode
+export type {
+  ServiceAuthMode,
+  ResolvedServiceAuthMode,
+  ResolveServiceAuthModeOptions,
+  PluginPrincipalIdentityInput,
+  BuildPluginCallerDescriptorInput,
+} from "./caller.js";
+export {
+  isLocalGatewayPrincipal,
+  derivePluginPrincipalType,
+  derivePluginPrincipalId,
+  buildPluginCallerDescriptor,
+  isLocalGatewayConfig,
+  isSecuredGatewayConfig,
+  extractLocalSimulatePermissions,
+  resolveServiceAuthMode,
+} from "./caller.js";
 
 // UI
 export type {
@@ -300,6 +327,10 @@ export type {
   JobDecl,
   SetupSpec,
   ErrorSpec,
+  PluginRbacDefaultGrant,
+  PluginRbacPermissionDecl,
+  PluginRbacConfig,
+  ManifestRbacValidationResult,
 } from "./manifest.js";
 export { normalizeServiceCommandInput } from './service-command-invocation.js';
 export type { ServiceCommandInputSources, ServiceCommandInputResult } from './service-command-invocation.js';
@@ -313,6 +344,8 @@ export {
   isServiceManifest,
   getHandlerPath,
   getHandlerPermissions,
+  getSurfaceRequiredPermissions,
+  validateManifestRbacDeclarations,
   resolvePluginBasePath,
 } from "./manifest.js";
 export type { PluginBasePathManifest, PluginRouteSurface } from "./manifest.js";

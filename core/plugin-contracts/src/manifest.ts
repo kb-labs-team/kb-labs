@@ -9,6 +9,12 @@ import type { PermissionSpec } from "./permissions.js";
 import type { HostType } from "./host-context.js";
 import type { PluginServices } from "./platform.js";
 import type { CliFlagDecl } from './cli-schema.js';
+import {
+  WILDCARD_PERMISSION,
+  isPlatformPermissionId,
+  pluginAccessPermissionId,
+  resolvePluginPermissionId,
+} from "@kb-labs/core-contracts";
 
 // ─── Studio V2 (Module Federation Pages) ───────────────────────────
 
@@ -45,6 +51,8 @@ export interface StudioConfig {
 export interface StudioPanelEntry {
   entry: string;
   attentionEntry?: string;
+  /** Required caller RBAC capabilities (short slugs or canonical permission IDs). */
+  requiredPermissions?: readonly string[];
 }
 
 /**
@@ -64,6 +72,8 @@ export interface StudioPageEntry {
   entry: string;
   /** Required permissions to access this page */
   permissions?: string[];
+  /** Required caller RBAC capabilities (short slugs or canonical permission IDs). */
+  requiredPermissions?: readonly string[];
   /** Query parameters accepted by panel navigation to this page. */
   queryKeys?: string[];
   /** Render order in navigation */
@@ -88,6 +98,8 @@ export interface StudioMenuEntry {
   parentId?: string;
   /** Required permissions */
   permissions?: string[];
+  /** Required caller RBAC capabilities (short slugs or canonical permission IDs). */
+  requiredPermissions?: readonly string[];
   /** Badge text */
   badge?: string;
 }
@@ -176,6 +188,8 @@ export interface CliCommandDecl {
   handler: string;
   /** Command-specific permissions (overrides plugin defaults) */
   permissions?: PermissionSpec;
+  /** Required caller RBAC capabilities (short slugs or canonical permission IDs). */
+  requiredPermissions?: readonly string[];
   /** Require an authenticated platform session before this command is dispatched. */
   /** Display-only category label (does not affect routing) */
   category?: string;
@@ -246,6 +260,8 @@ export interface RestRouteDecl {
   security?: ("none" | "user" | "token" | "oauth")[];
   /** Route-specific permissions (overrides plugin defaults) */
   permissions?: PermissionSpec;
+  /** Required caller RBAC capabilities (short slugs or canonical permission IDs). */
+  requiredPermissions?: readonly string[];
 }
 
 /** Declarative server-sent event stream implemented by a plugin. */
@@ -259,6 +275,8 @@ export interface SseStreamDecl {
   /** Security requirements, matching ordinary REST route declarations. */
   security?: ("none" | "user" | "token" | "oauth")[];
   permissions?: PermissionSpec;
+  /** Required caller RBAC capabilities (short slugs or canonical permission IDs). */
+  requiredPermissions?: readonly string[];
 }
 
 /**
@@ -318,6 +336,9 @@ export interface WebSocketChannelDecl {
 
   /** Channel-specific permissions (overrides plugin defaults) */
   permissions?: PermissionSpec;
+
+  /** Required caller RBAC capabilities (short slugs or canonical permission IDs). */
+  requiredPermissions?: readonly string[];
 
   /** Connection timeout in milliseconds */
   timeoutMs?: number;
@@ -651,6 +672,32 @@ export interface SetupSpec {
   permissions: PermissionSpec;
 }
 
+/** Built-in role tier seeded once on first discovery (`defaultGrantApplied`, ADR-0063 §5). */
+export type PluginRbacDefaultGrant = "admin" | "developer" | "member" | "none";
+
+/** Opt-in Tier-2 granular plugin RBAC capability declaration (`ManifestV3.rbac.permissions`). */
+export interface PluginRbacPermissionDecl {
+  /** Capability slug (e.g. 'approve-prod', 'force-push') or `plugin:<selfId>:<slug>`. */
+  id: string;
+  /** Human-readable title displayed in Studio Role Matrix. */
+  title: string;
+  /** Optional description for administrators. */
+  description?: string;
+  /** Built-in role default grant seeded once on first sight. Defaults to `'admin'` or `'none'` per catalog policy. */
+  defaultGrant?: PluginRbacDefaultGrant;
+}
+
+/** Plugin-level caller RBAC capability declarations (Axis B, orthogonal to Axis A `PermissionSpec`). */
+export interface PluginRbacConfig {
+  readonly permissions?: readonly PluginRbacPermissionDecl[];
+}
+
+export interface ManifestRbacValidationResult {
+  readonly valid: boolean;
+  readonly errors: string[];
+  readonly canonicalPermissions: string[];
+}
+
 /**
  * Plugin Manifest V3
  *
@@ -723,6 +770,9 @@ export interface ManifestV3 {
 
   /** Plugin-wide permission defaults */
   permissions?: PermissionSpec;
+
+  /** Opt-in Tier-2 caller RBAC capabilities (`plugin:<id>:<slug>`, ADR-0063 §5). */
+  rbac?: PluginRbacConfig;
 
   /** Plugin dependencies */
   dependencies?: PluginDependency[];
@@ -925,6 +975,134 @@ export function getHandlerPermissions(
   return {
     ...manifest.permissions,
     ...handlerPerms,
+  };
+}
+
+/**
+ * Normalize declarative caller RBAC capability requirements for any manifest surface.
+ *
+ * Merges `requiredPermissions` with legacy string-array `permissions` (used on `StudioPageEntry`
+ * and `StudioMenuEntry`) while ignoring object `PermissionSpec` governance blocks on backend
+ * handlers (`CliCommandDecl`, `RestRouteDecl`, `SseStreamDecl`, `WebSocketChannelDecl`).
+ */
+export function getSurfaceRequiredPermissions(surface: {
+  requiredPermissions?: readonly string[];
+  permissions?: unknown;
+}): readonly string[] {
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  const collect = (items: readonly unknown[]): void => {
+    for (const item of items) {
+      if (typeof item !== "string") {continue;}
+      const trimmed = item.trim();
+      if (!trimmed || seen.has(trimmed)) {continue;}
+      seen.add(trimmed);
+      normalized.push(trimmed);
+    }
+  };
+  if (Array.isArray(surface.requiredPermissions)) {
+    collect(surface.requiredPermissions);
+  }
+  if (Array.isArray(surface.permissions)) {
+    collect(surface.permissions);
+  }
+  return normalized;
+}
+
+const VALID_DEFAULT_GRANTS = new Set<string>(["admin", "developer", "member", "none"]);
+
+/**
+ * Validate `ManifestV3.rbac` declarations (`S-403.1`, ADR-0063 §5.2).
+ *
+ * Rejects wildcard `'*'`, reserved platform permissions (e.g. `'users:write'`), unprefixed
+ * namespaces, reserved Tier-1 `'access'`, duplicate capability IDs, and foreign `plugin:<other>:*`
+ * prefixes.
+ */
+export function validateManifestRbacDeclarations(
+  manifest: Pick<ManifestV3, "id" | "rbac">,
+): ManifestRbacValidationResult {
+  const errors: string[] = [];
+  const canonicalPermissions: string[] = [];
+  const rbac = manifest.rbac;
+  if (!rbac || rbac.permissions === undefined) {
+    return { valid: true, errors, canonicalPermissions };
+  }
+
+  if (typeof manifest.id !== "string" || manifest.id.trim() === "" || manifest.id.includes(":")) {
+    errors.push("Manifest id must be a valid non-empty plugin identifier to declare rbac.permissions");
+    return { valid: false, errors, canonicalPermissions };
+  }
+
+  if (!Array.isArray(rbac.permissions)) {
+    errors.push("manifest.rbac.permissions must be an array");
+    return { valid: false, errors, canonicalPermissions };
+  }
+
+  const tier1AccessId = pluginAccessPermissionId(manifest.id);
+  const seenCanonical = new Set<string>();
+
+  rbac.permissions.forEach((decl, index) => {
+    if (!decl || typeof decl !== "object") {
+      errors.push(`rbac.permissions[${index}] must be an object`);
+      return;
+    }
+    if (typeof decl.title !== "string" || decl.title.trim() === "") {
+      errors.push(`rbac.permissions[${index}] missing non-empty title`);
+    }
+    if (decl.defaultGrant !== undefined && !VALID_DEFAULT_GRANTS.has(decl.defaultGrant)) {
+      errors.push(
+        `rbac.permissions[${index}] has invalid defaultGrant "${String(decl.defaultGrant)}" (expected admin, developer, member, or none)`,
+      );
+    }
+    if (typeof decl.id !== "string" || decl.id.trim() === "" || decl.id !== decl.id.trim()) {
+      errors.push(`rbac.permissions[${index}] must declare a non-empty trimmed id`);
+      return;
+    }
+    if (decl.id === WILDCARD_PERMISSION) {
+      errors.push(`rbac.permissions[${index}] cannot register wildcard permission "*"`);
+      return;
+    }
+    if (isPlatformPermissionId(decl.id)) {
+      errors.push(
+        `rbac.permissions[${index}] cannot register reserved platform permission "${decl.id}"`,
+      );
+      return;
+    }
+    if (!decl.id.startsWith("plugin:") && decl.id.includes(":")) {
+      errors.push(
+        `rbac.permissions[${index}] cannot register unprefixed namespace permission "${decl.id}"`,
+      );
+      return;
+    }
+
+    let canonicalId: string;
+    try {
+      canonicalId = resolvePluginPermissionId(manifest.id, decl.id);
+    } catch (error) {
+      errors.push(
+        `rbac.permissions[${index}] invalid permission "${decl.id}": ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return;
+    }
+
+    if (canonicalId === tier1AccessId) {
+      errors.push(
+        `rbac.permissions[${index}] cannot redeclare reserved Tier-1 access permission "${tier1AccessId}"`,
+      );
+      return;
+    }
+    if (seenCanonical.has(canonicalId)) {
+      errors.push(`rbac.permissions[${index}] duplicates capability "${canonicalId}"`);
+      return;
+    }
+    seenCanonical.add(canonicalId);
+    canonicalPermissions.push(canonicalId);
+  });
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    canonicalPermissions,
   };
 }
 

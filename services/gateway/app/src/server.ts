@@ -19,26 +19,42 @@ import {
   type ILogger,
   type IServiceTransport,
 } from "@kb-labs/core-platform";
-import { PERMISSIONS } from "@kb-labs/core-contracts";
+import type { IDocumentDatabase, IDocumentTransaction, IEventBus, IKVStore } from "@kb-labs/core-platform/adapters";
+import { PERMISSIONS, permissionSetAllows, type IdentityProviderDeps } from "@kb-labs/core-contracts";
 import type { GatewayConfig } from "@kb-labs/gateway-contracts";
 import { resolveGatewayPressureConfig } from "@kb-labs/gateway-contracts";
-import type { ProjectServiceDeclaration } from "@kb-labs/plugin-contracts";
+import type { IEntityRegistry, ProjectServiceDeclaration } from "@kb-labs/plugin-contracts";
 import { HostDescriptorSchema, HostListResponseSchema, HostRegistrationSchema } from "@kb-labs/gateway-contracts";
 import {
   AuthService,
-  type JwtConfig,
-  type UsersStore,
-  type MembershipsStore,
-  type SessionsStore,
+  type AccountProvisioningConfig,
+  type AccountResolver,
+  type AdapterPackagePolicyOptions,
   type ApiTokensStore,
-  type PlatformAppsStore,
-  type InvitesStore,
-  type ProviderRegistry,
-  type IPolicyDecisionPoint,
-  type TenantResolver,
-  type RateLimiter,
-  type OAuthStateStore,
+  type AuthProviderInstancesStore,
   type AuthReadiness,
+  type AuthTransactionStore,
+  type AutomationGrantsStore,
+  type IPolicyDecisionPoint,
+  type IdpGroupMappingsStore,
+  type InvitesStore,
+  type JwtConfig,
+  type MembershipsStore,
+  type OAuthStateStore,
+  type PlatformAppsStore,
+  type PolicyRevisionsStore,
+  type ProjectMembershipsStore,
+  type ProviderRegistry,
+  type RateLimiter,
+  type RbacPluginCatalogStore,
+  type RecoveryTokensStore,
+  type RoleBindingsStore,
+  type RolesStore,
+  type SecurityAuditStore,
+  type SessionsStore,
+  type TenantResolver,
+  type UserIdentitiesStore,
+  type UsersStore,
 } from "@kb-labs/gateway-auth";
 import { resolveAccess } from "./access.js";
 import { createAuthMiddleware } from "./auth/middleware.js";
@@ -108,6 +124,9 @@ export interface UserAuthServerDeps {
   invites: InvitesStore;
   authAudit: PlatformAuditStore;
   providers: ProviderRegistry;
+  getProviders?: () => ProviderRegistry;
+  setProviders?: (next: ProviderRegistry) => void;
+  providerDeps?: IdentityProviderDeps;
   pdp: IPolicyDecisionPoint;
   tenantResolver: TenantResolver;
   /** Tenant to use when the Host header resolves no tenant and the request body carries
@@ -130,6 +149,33 @@ export interface UserAuthServerDeps {
   oauthCallbackPerIpPerMinute?: number;
   /** Evaluates auth readiness (admin present, secret sane). Enables `GET /health/auth`. */
   authReadiness?: () => Promise<AuthReadiness>;
+  // ADR-0063 stores & context
+  docs?: IDocumentDatabase;
+  kv?: IKVStore;
+  eventBus?: IEventBus;
+  platformRoot?: string;
+  catalog?: IEntityRegistry;
+  policyRevisions?: PolicyRevisionsStore;
+  securityAudit?: SecurityAuditStore;
+  roles?: RolesStore;
+  roleBindings?: RoleBindingsStore;
+  projectMemberships?: ProjectMembershipsStore;
+  idpGroupMappings?: IdpGroupMappingsStore;
+  automationGrants?: AutomationGrantsStore;
+  rbacPluginCatalog?: RbacPluginCatalogStore;
+  authProviderInstances?: AuthProviderInstancesStore;
+  userIdentities?: UserIdentitiesStore;
+  authTransactions?: AuthTransactionStore;
+  recoveryTokens?: RecoveryTokensStore;
+  accountResolver?: AccountResolver;
+  trustedProxyCidrs?: readonly string[];
+  provisioning?: AccountProvisioningConfig;
+  adapterPackagePolicy?: AdapterPackagePolicyOptions;
+  projectExists?: (
+    tenantId: string,
+    projectId: string,
+    tx?: IDocumentTransaction,
+  ) => Promise<boolean>;
 }
 
 /**
@@ -201,13 +247,10 @@ export async function createServer(
     ajv: { customOptions: { removeAdditional: false } },
     // CD-10: gateway sits behind loopback nginx by default; override via GATEWAY_TRUST_PROXY when needed.
     trustProxy: resolveTrustProxy(process.env.GATEWAY_TRUST_PROXY),
-    // Studio calls auth under /api/auth/*; route it to the gateway's /auth/*.
-    ...(studioEnabled
-      ? {
-          rewriteUrl: ((rewrite) => (req: { url?: string }) =>
-            rewrite(req.url ?? "/"))(createStudioUrlRewriter(config)),
-        }
-      : {}),
+    // Studio and RFC 8252/OAuth cookie-scoped flows call auth under /api/auth/*;
+    // always rewrite gateway-native /api/* aliases to /auth/* even when Studio is disabled.
+    rewriteUrl: ((rewrite) => (req: { url?: string }) =>
+      rewrite(req.url ?? "/"))(createStudioUrlRewriter(config)),
   });
   registerProjectWsRejectionCleanup(app);
   registerGatewayUxBoundary(app, gatewayLogger, { bodyLimitBytes });
@@ -230,6 +273,18 @@ export async function createServer(
     studioEnabled,
     internalSecret: process.env.GATEWAY_INTERNAL_SECRET,
     webhookManifests,
+    localSimulatePermissions: config.policy?.localSimulatePermissions,
+    ...(userAuth?.projectMemberships ? {
+      getLocalSimulatePermissions: async () => {
+        if (config.policy?.localSimulatePermissions !== undefined) {
+          return config.policy.localSimulatePermissions;
+        }
+        const tenantSettings = await userAuth.projectMemberships!.getTenantSettings(
+          userAuth.bootstrapTenantId,
+        );
+        return tenantSettings.localSimulatePermissions;
+      },
+    } : {}),
     ...(studioStatic ? { studioPublicAsset: studioStatic.isPublicAsset } : {}),
     ...(userAuth ? { userAuth: {
       users: userAuth.users,
@@ -238,7 +293,16 @@ export async function createServer(
       platformApps: userAuth.platformApps,
       pdp: userAuth.pdp,
       tenantResolver: userAuth.tenantResolver,
+      bootstrapTenantId: userAuth.bootstrapTenantId,
       jwtConfig,
+      kv: userAuth.kv,
+      getProviders: userAuth.getProviders ?? (() => userAuth.providers),
+      providers: userAuth.providers,
+      accountResolver: userAuth.accountResolver,
+      authProviderInstances: userAuth.authProviderInstances,
+      trustedProxyCidrs: userAuth.trustedProxyCidrs ?? config.auth?.trustedProxyCidrs,
+      provisioning: userAuth.provisioning ?? config.auth?.provisioning,
+      cookieSecure: userAuth.cookieSecure,
     } } : {}),
   }));
 
@@ -414,6 +478,19 @@ export async function createServer(
       config.projectRequestTimeoutMs ?? 30_000,
       { publicUrl: process.env.GATEWAY_PUBLIC_URL, authEnabled: access.authEnabled },
       projectWsServer,
+      userAuth
+        ? {
+            pdp: userAuth.pdp,
+            internalSecret: process.env.GATEWAY_INTERNAL_SECRET,
+            eventBus: userAuth.eventBus,
+            users: userAuth.users,
+            sessions: userAuth.sessions,
+            apiTokens: userAuth.apiTokens,
+            catalog: userAuth.catalog,
+            getManifests:
+              !userAuth.catalog && webhookManifests?.length ? () => webhookManifests : undefined,
+          }
+        : undefined,
     );
     gatewayLogger.info(
       "Project routing enabled: /api/v1/projects/{projectId}/{serviceId}/*",
@@ -459,6 +536,9 @@ export async function createServer(
           userRefreshFn: createUserRefreshFn({
             userAuthService: userAuth.userAuthService,
             cookieOpts: { cookieSecure: userAuth.cookieSecure },
+            sessions: userAuth.sessions,
+            jwtConfig,
+            accessTtlSec: userAuth.accessTtlSec,
           }),
           userLogoutFn: (refreshToken) => userAuth.userAuthService.logout(refreshToken),
           pdp: userAuth.pdp,
@@ -484,6 +564,9 @@ export async function createServer(
           invites: userAuth.invites,
           authAudit: userAuth.authAudit,
           providers: userAuth.providers,
+          getProviders: userAuth.getProviders,
+          setProviders: userAuth.setProviders,
+          providerDeps: userAuth.providerDeps,
           pdp: userAuth.pdp,
           tenantResolver: userAuth.tenantResolver,
           bootstrapTenantId: userAuth.bootstrapTenantId,
@@ -496,6 +579,25 @@ export async function createServer(
           authRateLimit: userAuth.authRateLimit,
           oauthState: userAuth.oauthState,
           oauthCallbackPerIpPerMinute: userAuth.oauthCallbackPerIpPerMinute,
+          docs: userAuth.docs,
+          kv: userAuth.kv,
+          platformRoot: userAuth.platformRoot,
+          authTransactions: userAuth.authTransactions,
+          accountResolver: userAuth.accountResolver,
+          provisioning: userAuth.provisioning ?? config.auth?.provisioning,
+          adapterPackagePolicy: userAuth.adapterPackagePolicy ?? config.auth?.adapterPackagePolicy,
+          roles: userAuth.roles,
+          roleBindings: userAuth.roleBindings,
+          projectMemberships: userAuth.projectMemberships,
+          policyRevisions: userAuth.policyRevisions,
+          idpGroupMappings: userAuth.idpGroupMappings,
+          rbacPluginCatalog: userAuth.rbacPluginCatalog,
+          authProviderInstances: userAuth.authProviderInstances,
+          userIdentities: userAuth.userIdentities,
+          recoveryTokens: userAuth.recoveryTokens,
+          securityAudit: userAuth.securityAudit,
+          catalog: userAuth.catalog,
+          projectExists: userAuth.projectExists,
         },
       );
     }
@@ -795,7 +897,7 @@ export async function createServer(
           if (!auth) {
             return sendAuthError(reply, 401);
           }
-          if (!auth.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_READ)) {
+          if (!permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_READ)) {
             return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_READ);
           }
         }
@@ -911,7 +1013,7 @@ export async function createServer(
             }),
           });
         }
-        if (!auth.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+        if (!permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
           return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
         }
         const parsed = parseHostEnrollmentBody(request.body);
@@ -981,8 +1083,8 @@ export async function createServer(
             : PERMISSIONS.PLATFORM_SETTINGS_WRITE;
           if (
             access.authEnabled &&
-            !request.authContext.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_WRITE) &&
-            !request.authContext.permissions.includes(requiredPerm)
+            !permissionSetAllows(request.authContext.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE) &&
+            !permissionSetAllows(request.authContext.permissions, requiredPerm)
           ) {
             return sendAuthError(reply, 403, requiredPerm);
           }
@@ -1087,7 +1189,7 @@ export async function createServer(
               }),
             });
           }
-          if (!auth.permissions.includes(PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+          if (!permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
             return sendAuthError(reply, 403, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
           }
         }
@@ -1103,6 +1205,13 @@ export async function createServer(
     registerExecuteRoutes(
       scope as unknown as Parameters<typeof registerExecuteRoutes>[0],
       logger,
+      {
+        authEnabled: access.authEnabled,
+        pdp: userAuth?.pdp,
+        catalog: userAuth?.catalog,
+        getManifests:
+          !userAuth?.catalog && webhookManifests?.length ? () => webhookManifests : undefined,
+      },
     );
 
     const sharedLlmBudgetGuard = access.authEnabled
@@ -1249,6 +1358,15 @@ export async function createServer(
           apiTokens: userAuth.apiTokens,
           pdp: userAuth.pdp,
           tenantResolver: userAuth.tenantResolver,
+          bootstrapTenantId: userAuth.bootstrapTenantId,
+          kv: userAuth.kv,
+          eventBus: userAuth.eventBus,
+          getProviders: userAuth.getProviders ?? (() => userAuth.providers),
+          providers: userAuth.providers,
+          accountResolver: userAuth.accountResolver,
+          authProviderInstances: userAuth.authProviderInstances,
+          trustedProxyCidrs: userAuth.trustedProxyCidrs ?? config.auth?.trustedProxyCidrs,
+          provisioning: userAuth.provisioning ?? config.auth?.provisioning,
         },
       } : {}),
     },

@@ -3,19 +3,45 @@ import { z } from 'zod';
 export const TokenTypeSchema = z.enum(['user_access', 'user_refresh', 'machine_access', 'machine_refresh']);
 export const AuthContextTypeSchema = z.enum(['user', 'cli', 'machine']);
 
+export const AuthContextSourceSchema = z.enum([
+  'browser-session',
+  'local-studio',
+  'api-token',
+  'platform-app',
+  'host-runner',
+  'cli-session',
+  'proxy-session',
+  'recovery-session',
+  'automation',
+]);
+
+export const HumanAssuranceSchema = z.enum([
+  'none',
+  'human-session',
+  'browser-operator',
+  'owner-reauthenticated',
+]);
+
 export const AuthContextSchema = z.object({
   type: AuthContextTypeSchema,
   userId: z.string(),
   tokenId: z.string().min(1).optional(),
-  source: z.enum(['browser-session', 'local-studio', 'api-token', 'platform-app', 'host-runner']).optional(),
+  source: AuthContextSourceSchema.optional(),
+  assurance: HumanAssuranceSchema.optional(),
   namespaceId: z.string(),
   projectId: z.string().min(1).optional(),
   appId: z.string().min(1).optional(),
+  automationId: z.string().min(1).optional(),
   tier: z.enum(['free', 'pro', 'enterprise']),
   permissions: z.array(z.string()),
+  policyRevision: z.number().int().nonnegative().optional(),
+  authorityValidUntil: z.number().nonnegative().optional(),
+  patAllowedProjectIds: z.array(z.string()).optional(),
+  patAllowedPermissions: z.array(z.string()).optional(),
 });
 
 export type TokenType = z.infer<typeof TokenTypeSchema>;
+export type AuthContextSource = z.infer<typeof AuthContextSourceSchema>;
 export type AuthContext = z.infer<typeof AuthContextSchema>;
 
 // ── JWT / Auth service contracts ─────────────────────────────────────────────

@@ -1,0 +1,1230 @@
+schema: kb.journey-spec/v1
+name: auth-delegated-iam-and-project-rbac
+description: Linear declarative journeys covering root Owner lifecycle protection, delegated IAM Privilege Ceiling, and human-assurance tiers (S-400), plus custom roles, explicit project exclusions overriding IdP sync, private projects, scoped PAT isolation, plugin route scopes, and static route-auth-scope checks (S-401).
+cases:
+  - S-400.1
+  - S-400.2
+  - S-400.3
+  - S-400.4
+  - S-400.8
+  - S-400.9
+  - S-400.10
+  - S-400.11
+  - S-401.1
+  - S-401.2
+  - S-401.3
+  - S-401.4
+  - S-401.6
+  - S-401.7
+  - S-401.9
+  - S-401.10
+vars:
+  baseUrl: "http://127.0.0.1:5050"
+  ownerEmail: "owner@kb-labs.local"
+  ownerPasswordEnv: KB_JOURNEY_OWNER_PASSWORD
+  orgAdminEmail: "org-admin@kb-labs.local"
+  orgAdminPasswordEnv: KB_JOURNEY_ORG_ADMIN_PASSWORD
+  projectLeadEmail: "project-lead@kb-labs.local"
+  projectLeadPasswordEnv: KB_JOURNEY_PROJECT_LEAD_PASSWORD
+  roleManagerEmail: "role-manager@kb-labs.local"
+  roleManagerPasswordEnv: KB_JOURNEY_ROLE_MANAGER_PASSWORD
+  devAliceEmail: "alice@kb-labs.local"
+  devAlicePasswordEnv: KB_JOURNEY_DEV_ALICE_PASSWORD
+  contractorBobEmail: "bob@kb-labs.local"
+  contractorBobPasswordEnv: KB_JOURNEY_CONTRACTOR_BOB_PASSWORD
+  ownerUserId: "${{ env.KB_JOURNEY_OWNER_USER_ID }}"
+  ownerIdentityId: "${{ env.KB_JOURNEY_OWNER_IDENTITY_ID }}"
+  devAliceUserId: "${{ env.KB_JOURNEY_DEV_ALICE_USER_ID }}"
+  viewerUserId: "${{ env.KB_JOURNEY_VIEWER_USER_ID }}"
+  idpAdminUserId: "${{ env.KB_JOURNEY_IDP_ADMIN_USER_ID }}"
+  ownerPatToken: "${{ env.KB_JOURNEY_OWNER_PAT_TOKEN }}"
+  appToken: "${{ env.KB_JOURNEY_APP_TOKEN }}"
+  hostToken: "${{ env.KB_JOURNEY_HOST_TOKEN }}"
+  automationToken: "${{ env.KB_JOURNEY_AUTOMATION_TOKEN }}"
+  proxyUserEmail: "${{ env.KB_JOURNEY_PROXY_USER_EMAIL }}"
+  cliSessionToken: "${{ env.KB_JOURNEY_CLI_SESSION_TOKEN }}"
+  controlUrl: "${{ env.KB_JOURNEY_CONTROL_URL }}"
+  providerNamespaceCorp: "${{ env.KB_JOURNEY_PROVIDER_NAMESPACE_CORP }}"
+  projectAlphaId: project-alpha
+  projectBetaId: project-beta
+  projectOpenAId: project-open-a
+  projectOpenBId: project-open-b
+  projectSecretId: project-secret
+  sharedRoleId: "${{ env.KB_JOURNEY_SHARED_ROLE_ID }}"
+  workflowId: wf-smoke
+  ssoGroupsAdminCode: "${{ env.KB_JOURNEY_SSO_GROUPS_ADMIN_CODE }}"
+  unclassifiedRouteFixture: "${{ env.KB_JOURNEY_UNCLASSIFIED_ROUTE_FIXTURE }}"
+scenarios:
+  - id: owner-protection-and-assurance-matrix
+    name: Protect root Owner from direct and indirect takeover and enforce human-assurance matrix across IAM mutations
+    cases:
+      - S-400.1
+      - S-400.4
+      - S-400.8
+    auth:
+      role: admin
+      mode: cookie
+    steps:
+      - id: verify-health
+        name: Confirm secured gateway health before Owner protection checks
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: org-admin-login
+        name: Authenticate secondary org-admin browser-operator session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.orgAdminEmail }}"
+          passwordEnv: "${{ vars.orgAdminPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: deny-disable-owner
+        name: Reject disabling root Owner by secondary org-admin with 409 KB_AUTH_OWNER_PROTECTED
+        cases:
+          - S-400.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.ownerUserId }}/disable"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+        expect:
+          status: 409
+          contains:
+            - KB_AUTH_OWNER_PROTECTED
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_OWNER_PROTECTED
+          noSecret: true
+      - id: deny-delete-owner
+        name: Reject deleting root Owner by secondary org-admin with 409 KB_AUTH_OWNER_PROTECTED
+        cases:
+          - S-400.1
+        http:
+          method: DELETE
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.ownerUserId }}"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+        expect:
+          status: 409
+          contains:
+            - KB_AUTH_OWNER_PROTECTED
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_OWNER_PROTECTED
+          noSecret: true
+      - id: verify-owner-still-active
+        name: Confirm root Owner remains active after rejected disable and delete mutations
+        cases:
+          - S-400.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/users"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - "${{ vars.ownerUserId }}"
+            - active
+          noSecret: true
+      - id: deny-edit-system-owner-role
+        name: Reject editing system:owner role by secondary org-admin with 409 KB_AUTH_OWNER_PROTECTED
+        cases:
+          - S-400.1
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/auth/roles/system:owner"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+          json:
+            title: "Hijacked Owner"
+            permissions:
+              - "projects:read"
+        expect:
+          status: 409
+          contains:
+            - KB_AUTH_OWNER_PROTECTED
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_OWNER_PROTECTED
+          noSecret: true
+      - id: verify-system-owner-role-unchanged
+        name: Confirm system:owner role remains unmodified after rejected edit
+        cases:
+          - S-400.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/roles"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - "system:owner"
+          notContains:
+            - "Hijacked Owner"
+          noSecret: true
+      - id: deny-owner-password-reset-link
+        name: Reject issuing password reset link for root Owner
+        cases:
+          - S-400.8
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.ownerUserId }}/password-reset-link"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+        expect:
+          status: 409
+          contains:
+            - KB_AUTH_OWNER_PROTECTED
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_OWNER_PROTECTED
+          noSecret: true
+      - id: deny-owner-identity-link
+        name: Reject linking external identity to root Owner
+        cases:
+          - S-400.8
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.ownerUserId }}/identities"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+          json:
+            providerNamespaceId: "${{ vars.providerNamespaceCorp }}"
+            externalId: "attacker-ext-id"
+        expect:
+          status: 409
+          contains:
+            - KB_AUTH_OWNER_PROTECTED
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_OWNER_PROTECTED
+          noSecret: true
+      - id: deny-owner-identity-unlink
+        name: Reject unlinking external identity from root Owner
+        cases:
+          - S-400.8
+        http:
+          method: DELETE
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.ownerUserId }}/identities/${{ vars.ownerIdentityId }}"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+        expect:
+          status: 409
+          contains:
+            - KB_AUTH_OWNER_PROTECTED
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_OWNER_PROTECTED
+          noSecret: true
+      - id: verify-owner-identities-unchanged
+        name: Confirm root Owner external identities remain unchanged after rejected link and unlink
+        cases:
+          - S-400.8
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.ownerUserId }}/identities"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - "${{ vars.ownerIdentityId }}"
+          notContains:
+            - "attacker-ext-id"
+          noSecret: true
+      - id: verify-assurance-matrix-principals
+        name: Verify every assurance-matrix credential resolves its real principal kind, source, and assurance
+        cases:
+          - S-400.4
+        http:
+          method: GET
+          url: "${{ vars.controlUrl }}/verify/assurance-matrix"
+          useAuth: false
+        expect:
+          status: 200
+          jsonPath:
+            ok: true
+            patKind: pat
+            appKind: platform-app
+            hostKind: host-runner
+            proxyKind: proxy-session
+            cliSource: cli-session
+          noSecret: true
+      - id: deny-pat-role-mutation
+        name: Deny Owner-minted PAT on IAM role mutation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/roles"
+          headers:
+            Authorization: "Bearer ${{ vars.ownerPatToken }}"
+          json:
+            slug: pat-denied-role
+            title: "PAT Denied"
+            scope: project
+            permissions:
+              - "projects:read"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-app-role-mutation
+        name: Deny platform app token on IAM role mutation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/roles"
+          headers:
+            Authorization: "Bearer ${{ vars.appToken }}"
+          json:
+            slug: app-denied-role
+            title: "App Denied"
+            scope: project
+            permissions:
+              - "projects:read"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-host-role-mutation
+        name: Deny host token on IAM role mutation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/roles"
+          headers:
+            Authorization: "Bearer ${{ vars.hostToken }}"
+          json:
+            slug: host-denied-role
+            title: "Host Denied"
+            scope: project
+            permissions:
+              - "projects:read"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-automation-role-mutation
+        name: Deny automation principal on IAM role mutation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/roles"
+          headers:
+            Authorization: "Bearer ${{ vars.automationToken }}"
+          json:
+            slug: auto-denied-role
+            title: "Auto Denied"
+            scope: project
+            permissions:
+              - "projects:read"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-proxy-role-mutation
+        name: Deny ambient trusted-proxy request without step-up on IAM role mutation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/roles"
+          useAuth: false
+          headers:
+            x-corp-proxy-user: "${{ vars.proxyUserEmail }}"
+          json:
+            slug: proxy-denied-role
+            title: "Proxy Denied"
+            scope: project
+            permissions:
+              - "projects:read"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-cli-session-iam-mutation
+        name: Deny interactive cli-session on browser-only IAM role mutation
+        cases:
+          - S-400.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/roles"
+          headers:
+            Authorization: "Bearer ${{ vars.cliSessionToken }}"
+          json:
+            slug: cli-denied-role
+            title: "CLI Denied"
+            scope: project
+            permissions:
+              - "projects:read"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: verify-assurance-matrix-roles-absent
+        name: Confirm none of the rejected non-browser IAM role mutations persisted
+        cases:
+          - S-400.4
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/roles"
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          notContains:
+            - pat-denied-role
+            - app-denied-role
+            - host-denied-role
+            - auto-denied-role
+            - proxy-denied-role
+            - cli-denied-role
+          noSecret: true
+
+  - id: delegated-iam-privilege-ceiling
+    name: Enforce pre/post effectiveAdded and effectiveRemoved Privilege Ceiling across member grants, exclusions, shared roles, visibility, and automation grants
+    cases:
+      - S-400.2
+      - S-400.3
+      - S-400.9
+      - S-400.10
+      - S-400.11
+    auth:
+      role: member
+      mode: cookie
+    steps:
+      - id: lead-login
+        name: Authenticate project-lead browser-operator session on project-alpha
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.projectLeadEmail }}"
+          passwordEnv: "${{ vars.projectLeadPasswordEnv }}"
+          role: member
+          mode: cookie
+      - id: allow-within-ceiling-grant
+        name: Allow project-lead to promote viewer to developer within ceiling on project-alpha
+        cases:
+          - S-400.2
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/access/members"
+          headers:
+            Cookie: "${{ steps.lead-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.lead-login.out.csrfToken }}"
+          json:
+            userId: "${{ vars.viewerUserId }}"
+            mode: explicit
+            roleIds:
+              - developer
+        expect:
+          status: 200
+          noSecret: true
+      - id: dev-login
+        name: Authenticate regular developer lacking project:members:manage
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.devAliceEmail }}"
+          passwordEnv: "${{ vars.devAlicePasswordEnv }}"
+          role: member
+          mode: cookie
+      - id: deny-developer-without-manage-perm
+        name: Reject developer granting viewer despite holding permission superset
+        cases:
+          - S-400.3
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/access/members"
+          headers:
+            Cookie: "${{ steps.dev-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.dev-login.out.csrfToken }}"
+          json:
+            userId: "${{ vars.viewerUserId }}"
+            mode: explicit
+            roleIds:
+              - viewer
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-lead-above-ceiling-grant
+        name: Reject project-lead granting project-admin above ceiling on project-alpha
+        cases:
+          - S-400.3
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/access/members"
+          headers:
+            Cookie: "${{ steps.lead-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.lead-login.out.csrfToken }}"
+          json:
+            userId: "${{ vars.viewerUserId }}"
+            mode: explicit
+            roleIds:
+              - project-admin
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_PRIVILEGE_ESCALATION
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_PRIVILEGE_ESCALATION
+          noSecret: true
+      - id: deny-lead-other-project
+        name: Reject project-lead mutating memberships on project-beta
+        cases:
+          - S-400.3
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectBetaId }}/access/members"
+          headers:
+            Cookie: "${{ steps.lead-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.lead-login.out.csrfToken }}"
+          json:
+            userId: "${{ vars.viewerUserId }}"
+            mode: explicit
+            roleIds:
+              - viewer
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: verify-alpha-members-unchanged
+        name: Confirm project-alpha viewer role stayed developer after rejected ceiling mutations
+        cases:
+          - S-400.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/access?userId=${{ vars.viewerUserId }}"
+          headers:
+            Cookie: "${{ steps.lead-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - "${{ vars.viewerUserId }}"
+            - developer
+          noSecret: true
+      - id: deny-lead-exclude-idp-admin
+        name: Reject excluding user holding project-admin via idp-sync because effectiveRemoved exceeds ceiling
+        cases:
+          - S-400.9
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/access/members/${{ vars.idpAdminUserId }}/exclude"
+          headers:
+            Cookie: "${{ steps.lead-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.lead-login.out.csrfToken }}"
+          json: {}
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_PRIVILEGE_ESCALATION
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_PRIVILEGE_ESCALATION
+          noSecret: true
+      - id: verify-idp-admin-still-present
+        name: Confirm idp-sync project-admin remains on project-alpha after rejected exclude
+        cases:
+          - S-400.9
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/access"
+          headers:
+            Cookie: "${{ steps.lead-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - "${{ vars.idpAdminUserId }}"
+          noSecret: true
+      - id: role-manager-login
+        name: Authenticate delegated role manager lacking force-push on project-beta
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.roleManagerEmail }}"
+          passwordEnv: "${{ vars.roleManagerPasswordEnv }}"
+          role: member
+          mode: cookie
+      - id: deny-unbound-role-above-ceiling
+        name: Reject creating unbound custom role containing permissions above caller ceiling
+        cases:
+          - S-400.10
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/roles"
+          headers:
+            Cookie: "${{ steps.role-manager-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.role-manager-login.out.csrfToken }}"
+          json:
+            slug: rogue-unbound
+            title: "Rogue Unbound"
+            scope: project
+            permissions:
+              - "plugin:@acme/release-pro:force-push"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_PRIVILEGE_ESCALATION
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_PRIVILEGE_ESCALATION
+          noSecret: true
+      - id: deny-shared-role-edit-above-ceiling
+        name: Reject editing tenant-wide shared role affecting project-beta where caller lacks ceiling
+        cases:
+          - S-400.10
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/auth/roles/${{ vars.sharedRoleId }}"
+          headers:
+            Cookie: "${{ steps.role-manager-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.role-manager-login.out.csrfToken }}"
+          json:
+            permissions:
+              - "projects:read"
+              - "plugin:@acme/release-pro:force-push"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_PRIVILEGE_ESCALATION
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_PRIVILEGE_ESCALATION
+          noSecret: true
+      - id: verify-roles-unchanged-after-ceiling-rejections
+        name: Confirm rogue-unbound was not created and shared role was not escalated
+        cases:
+          - S-400.10
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/roles"
+          headers:
+            Cookie: "${{ steps.role-manager-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          notContains:
+            - rogue-unbound
+          noSecret: true
+      - id: deny-restore-inheritance-expanding-perms
+        name: Reject resetting viewer to inherit when defaultProjectRole adds workflows:write above ceiling
+        cases:
+          - S-400.11
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenAId }}/access/members/${{ vars.viewerUserId }}/restore-inheritance"
+          headers:
+            Cookie: "${{ steps.lead-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.lead-login.out.csrfToken }}"
+          json: {}
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_PRIVILEGE_ESCALATION
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_PRIVILEGE_ESCALATION
+          noSecret: true
+      - id: deny-visibility-expansion-above-ceiling
+        name: Reject flipping private project visibility to organization above caller ceiling
+        cases:
+          - S-400.11
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectSecretId }}/access"
+          headers:
+            Cookie: "${{ steps.lead-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.lead-login.out.csrfToken }}"
+          json:
+            visibility: organization
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_PRIVILEGE_ESCALATION
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_PRIVILEGE_ESCALATION
+          noSecret: true
+      - id: deny-automation-grant-above-ceiling
+        name: Reject configuring AutomationGrant containing workflows:write above caller ceiling
+        cases:
+          - S-400.11
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenAId }}/automations/grants"
+          headers:
+            Cookie: "${{ steps.lead-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.lead-login.out.csrfToken }}"
+          json:
+            automationId: cron-smoke
+            trigger: cron
+            allowedPluginIds:
+              - "@kb-labs/demo-plain"
+            allowedPermissions:
+              - "workflows:write"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_PRIVILEGE_ESCALATION
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_PRIVILEGE_ESCALATION
+          noSecret: true
+      - id: verify-automation-grants-unchanged
+        name: Confirm cron-smoke automation grant was not persisted after rejected upsert
+        cases:
+          - S-400.11
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenAId }}/automations/grants"
+          headers:
+            Cookie: "${{ steps.lead-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          notContains:
+            - cron-smoke
+          noSecret: true
+
+  - id: custom-roles-project-exclusion-and-pat-scopes
+    name: Enforce custom roles, inherit vs explicit exclusion overriding IdP sync, private project isolation, plugin route scoping, and static route-auth-scope check
+    cases:
+      - S-401.1
+      - S-401.2
+      - S-401.3
+      - S-401.4
+      - S-401.6
+      - S-401.7
+      - S-401.9
+      - S-401.10
+    auth:
+      role: admin
+      mode: cookie
+    steps:
+      - id: owner-login-rbac
+        name: Authenticate Owner session for custom role and project policy management
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.ownerEmail }}"
+          passwordEnv: "${{ vars.ownerPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: create-qa-observer-role
+        name: Create custom project role qa-observer
+        cases:
+          - S-401.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/roles"
+          headers:
+            Cookie: "${{ steps.owner-login-rbac.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-rbac.out.csrfToken }}"
+          json:
+            slug: qa-observer
+            title: "QA Observer"
+            scope: project
+            permissions:
+              - "projects:read"
+              - "workflows:read"
+        expect:
+          status: 201
+          contains:
+            - qa-observer
+          noSecret: true
+      - id: create-release-duty-role
+        name: Create custom project role release-duty
+        cases:
+          - S-401.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/roles"
+          headers:
+            Cookie: "${{ steps.owner-login-rbac.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-rbac.out.csrfToken }}"
+          json:
+            slug: release-duty
+            title: "Release Duty"
+            scope: project
+            permissions:
+              - "plugin:@kb-labs/release:access"
+              - "workflows:write"
+        expect:
+          status: 201
+          contains:
+            - release-duty
+          noSecret: true
+      - id: alice-login
+        name: Authenticate dev-alice org-member session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.devAliceEmail }}"
+          passwordEnv: "${{ vars.devAlicePasswordEnv }}"
+          role: member
+          mode: secured
+      - id: alice-lists-org-projects-only
+        name: Confirm dev-alice lists organization projects and omits private project-secret
+        cases:
+          - S-401.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - "${{ vars.projectOpenAId }}"
+            - "${{ vars.projectOpenBId }}"
+          notContains:
+            - "${{ vars.projectSecretId }}"
+          noSecret: true
+      - id: bob-login
+        name: Authenticate contractor-bob guest session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.contractorBobEmail }}"
+          passwordEnv: "${{ vars.contractorBobPasswordEnv }}"
+          role: viewer
+          mode: secured
+      - id: bob-lists-zero-projects
+        name: Confirm guest contractor-bob lists zero projects
+        cases:
+          - S-401.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects"
+          headers:
+            Authorization: "Bearer ${{ steps.bob-login.out.token }}"
+        expect:
+          status: 200
+          notContains:
+            - "${{ vars.projectOpenAId }}"
+            - "${{ vars.projectOpenBId }}"
+            - "${{ vars.projectSecretId }}"
+          noSecret: true
+      - id: set-alice-additive-open-a
+        name: Set dev-alice explicit additive roles developer and release-duty on project-open-a
+        cases:
+          - S-401.3
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenAId }}/access/members"
+          headers:
+            Cookie: "${{ steps.owner-login-rbac.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-rbac.out.csrfToken }}"
+          json:
+            userId: "${{ vars.devAliceUserId }}"
+            mode: explicit
+            roleIds:
+              - developer
+              - release-duty
+        expect:
+          status: 200
+          noSecret: true
+      - id: set-alice-narrow-open-b
+        name: Set dev-alice explicit narrowed role qa-observer on project-open-b
+        cases:
+          - S-401.3
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenBId }}/access/members"
+          headers:
+            Cookie: "${{ steps.owner-login-rbac.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-rbac.out.csrfToken }}"
+          json:
+            userId: "${{ vars.devAliceUserId }}"
+            mode: explicit
+            roleIds:
+              - qa-observer
+        expect:
+          status: 200
+          noSecret: true
+      - id: verify-alice-open-b-narrowed-perms
+        name: Confirm qa-observer on project-open-b excludes workflows:write and projects:write
+        cases:
+          - S-401.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/permissions?projectId=${{ vars.projectOpenBId }}"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - "workflows:read"
+          notContains:
+            - "workflows:write"
+            - "projects:write"
+          noSecret: true
+      - id: deny-alice-workflow-run-open-b
+        name: Confirm dev-alice workflow run trigger on project-open-b fails with 403 KB_AUTH_FORBIDDEN
+        cases:
+          - S-401.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenBId }}/workflow/workflows/${{ vars.workflowId }}/runs"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+          json: {}
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-alice-private-project-mcp
+        name: Confirm MCP access targeting private project-secret fails closed without metadata leak
+        cases:
+          - S-401.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectSecretId }}/mcp"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+          json:
+            jsonrpc: "2.0"
+            id: 1
+            method: tools/list
+            params: {}
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: mint-pat-a
+        name: Mint constrained PAT_A scoped to project-open-a with workflows:read only
+        cases:
+          - S-401.6
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/tokens"
+          headers:
+            Cookie: "${{ steps.owner-login-rbac.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-rbac.out.csrfToken }}"
+          json:
+            name: "pat-a-open-a-workflows-read"
+            allowedProjectIds:
+              - "${{ vars.projectOpenAId }}"
+            allowedPermissions:
+              - "workflows:read"
+        expect:
+          status: 201
+          contains:
+            - "workflows:read"
+            - "${{ vars.projectOpenAId }}"
+          noSecret: true
+      - id: pat-a-allow-read-open-a
+        name: Allow PAT_A GET workflow runs on project-open-a with workflows:read
+        cases:
+          - S-401.6
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenAId }}/workflow/workflows/${{ vars.workflowId }}/runs"
+          headers:
+            Authorization: "Bearer ${{ steps.mint-pat-a.out.token }}"
+        expect:
+          status: 200
+          noSecret: true
+      - id: pat-a-deny-write-open-a
+        name: Deny PAT_A POST workflow run on project-open-a lacking workflows:write
+        cases:
+          - S-401.6
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenAId }}/workflow/workflows/${{ vars.workflowId }}/runs"
+          headers:
+            Authorization: "Bearer ${{ steps.mint-pat-a.out.token }}"
+          json: {}
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: pat-a-deny-open-b
+        name: Deny PAT_A reading project-open-b outside allowedProjectIds
+        cases:
+          - S-401.6
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenBId }}/workflow/workflows/${{ vars.workflowId }}/runs"
+          headers:
+            Authorization: "Bearer ${{ steps.mint-pat-a.out.token }}"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: pat-a-deny-org-users
+        name: Deny project-constrained PAT_A calling org-level GET /auth/users
+        cases:
+          - S-401.6
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/users"
+          headers:
+            Authorization: "Bearer ${{ steps.mint-pat-a.out.token }}"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: exclude-alice-from-open-a
+        name: Explicitly exclude dev-alice from organization-visible project-open-a overriding IdP sync
+        cases:
+          - S-401.7
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenAId }}/access/members/${{ vars.devAliceUserId }}/exclude"
+          headers:
+            Cookie: "${{ steps.owner-login-rbac.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-rbac.out.csrfToken }}"
+          json: {}
+        expect:
+          status: 200
+          noSecret: true
+      - id: start-resync-idp-after-exclude
+        name: Start OAuth transaction for dev-alice SSO re-sync with mapped admin group still asserted
+        cases:
+          - S-401.7
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/start"
+          useAuth: false
+          followRedirects: false
+        expect:
+          status: 302
+          noSecret: true
+      - id: resync-idp-after-exclude
+        name: Complete SSO callback carrying kb_auth_tx and state with mapped admin group still asserted
+        cases:
+          - S-401.7
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/oauth/corp-sso/callback?state=${{ steps.start-resync-idp-after-exclude.out.redirectQuery.state }}&code=${{ vars.ssoGroupsAdminCode }}"
+          useAuth: false
+          followRedirects: false
+          headers:
+            Cookie: "kb_auth_tx=${{ steps.start-resync-idp-after-exclude.out.cookies.kb_auth_tx }}"
+        expect:
+          status: 302
+          notContains:
+            - "/login?error=oauth"
+          noSecret: true
+      - id: verify-alice-still-excluded
+        name: Confirm project-open-a remains hidden and forbidden after IdP re-sync
+        cases:
+          - S-401.7
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          status: 200
+          notContains:
+            - "${{ vars.projectOpenAId }}"
+          noSecret: true
+      - id: restore-alice-inheritance
+        name: Restore inheritance for dev-alice on project-open-a
+        cases:
+          - S-401.7
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenAId }}/access/members/${{ vars.devAliceUserId }}/restore-inheritance"
+          headers:
+            Cookie: "${{ steps.owner-login-rbac.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.owner-login-rbac.out.csrfToken }}"
+          json: {}
+        expect:
+          status: 200
+          noSecret: true
+      - id: verify-alice-restored
+        name: Confirm project-open-a is visible again after Restore inheritance
+        cases:
+          - S-401.7
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          status: 200
+          contains:
+            - "${{ vars.projectOpenAId }}"
+          noSecret: true
+      - id: deny-plugins-missing-project-scope
+        name: Reject GET /api/v1/plugins without projectId in secured mode
+        cases:
+          - S-401.9
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/plugins"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          status: 400
+          contains:
+            - KB_AUTH_PROJECT_SCOPE_REQUIRED
+          noSecret: true
+      - id: deny-plugins-write-open-b
+        name: Reject plugin enable mutation on project-open-b lacking plugins:write
+        cases:
+          - S-401.9
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/plugins/enable"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+          json:
+            projectId: "${{ vars.projectOpenBId }}"
+            packageId: "@kb-labs/demo-plain"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-plugins-secret-project
+        name: Reject GET /api/v1/plugins targeting inaccessible private project-secret
+        cases:
+          - S-401.9
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/plugins?projectId=${{ vars.projectSecretId }}"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: deny-cross-project-state-daemon
+        name: Reject cross-project State Daemon call targeting inaccessible project-secret
+        cases:
+          - S-401.10
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/state/keys?projectId=${{ vars.projectSecretId }}"
+          headers:
+            Authorization: "Bearer ${{ steps.alice-login.out.token }}"
+        expect:
+          status: 403
+          contains:
+            - KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: verify-static-route-auth-scope-rail
+        name: Confirm static check-route-auth-scope rail rejects unclassified route fixture
+        cases:
+          - S-401.10
+        cli:
+          allowNonZero: true
+          command: node
+          args:
+            - scripts/checks/check-route-auth-scope.mjs
+            - --fixture
+            - "${{ vars.unclassifiedRouteFixture }}"
+        expect:
+          contains:
+            - AuthorizationScope
+          noSecret: true

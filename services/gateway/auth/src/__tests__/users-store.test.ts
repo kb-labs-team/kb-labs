@@ -13,7 +13,10 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { createInMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
 import type { IDocumentDatabase } from '@kb-labs/core-platform/adapters';
-import { UsersStore } from '../users-store.js';
+import { UsersStore, disableUserAtomically, deleteUserAtomically } from '../users-store.js';
+import { ApiTokensStore } from '../api-tokens-store.js';
+import { PolicyRevisionsStore } from '../policy-revisions-store.js';
+import { SessionsStore } from '../sessions-store.js';
 
 const t1 = 'tenant-a';
 const t2 = 'tenant-b';
@@ -45,6 +48,104 @@ describe('UsersStore.create + getById', () => {
 
   it('returns null for unknown userId', async () => {
     expect(await users.getById('nope')).toBeNull();
+  });
+
+  // case: S-399.6
+  it('rejects empty or whitespace userId with KB_RUNTIME_INPUT_INVALID (H4)', async () => {
+    await expect(
+      users.create({ userId: '', tenantId: t1, email: 'empty@example.com', status: 'active' }),
+    ).rejects.toMatchObject({ code: 'KB_RUNTIME_INPUT_INVALID' });
+    await expect(
+      users.create({ userId: '   ', tenantId: t1, email: 'space@example.com', status: 'active' }),
+    ).rejects.toMatchObject({ code: 'KB_RUNTIME_INPUT_INVALID' });
+  });
+});
+
+describe('atomic user disable / delete with sessions, PATs, and policyRevision (H4)', () => {
+  // case: S-399.6
+  // case: S-399.15
+  it('rolls back status/deletion, sessions, PATs, and policyRevision when a mid-transaction failure occurs', async () => {
+    const sessions = new SessionsStore(docs, { refreshTtlMs: 60_000, graceWindowMs: 5_000 });
+    const apiTokens = new ApiTokensStore(docs);
+    const policyRevisions = new PolicyRevisionsStore(docs);
+
+    await users.create({ userId: 'u-atom', tenantId: t1, email: 'atom@example.com', status: 'active' });
+    const sess = await sessions.createSession({ userId: 'u-atom', tenantId: t1, deviceCtx: {} });
+    const pat = await apiTokens.create({ userId: 'u-atom', tenantId: t1, name: 'ci' });
+    const initialRev = await policyRevisions.ensureRevision(t1);
+
+    // Mid-tx failure during disableUserAtomically -> ZERO partial commits
+    await expect(
+      disableUserAtomically({
+        docs,
+        users,
+        sessions,
+        apiTokens,
+        policyRevisions,
+        tenantId: t1,
+        userId: 'u-atom',
+        onBeforeCommitTx: async () => {
+          throw new Error('simulated mid-transaction failure');
+        },
+      }),
+    ).rejects.toThrow('simulated mid-transaction failure');
+
+    expect((await users.getById('u-atom'))?.status).toBe('active');
+    expect(await sessions.hasActiveFamily(sess.familyId, 'u-atom')).toBe(true);
+    expect(await apiTokens.findActive(pat.token)).not.toBeNull();
+    expect(await policyRevisions.getRevision(t1)).toBe(initialRev);
+
+    // Mid-tx failure during deleteUserAtomically -> ZERO partial commits
+    await expect(
+      deleteUserAtomically({
+        docs,
+        users,
+        sessions,
+        apiTokens,
+        policyRevisions,
+        tenantId: t1,
+        userId: 'u-atom',
+        onBeforeCommitTx: async () => {
+          throw new Error('simulated delete failure');
+        },
+      }),
+    ).rejects.toThrow('simulated delete failure');
+
+    expect((await users.getById('u-atom'))?.status).toBe('active');
+    expect(await sessions.hasActiveFamily(sess.familyId, 'u-atom')).toBe(true);
+    expect(await apiTokens.findActive(pat.token)).not.toBeNull();
+    expect(await policyRevisions.getRevision(t1)).toBe(initialRev);
+
+    // Happy path disableUserAtomically commits everything together
+    const disabled = await disableUserAtomically({
+      docs,
+      users,
+      sessions,
+      apiTokens,
+      policyRevisions,
+      tenantId: t1,
+      userId: 'u-atom',
+    });
+    expect(disabled.revokedPatCount).toBe(1);
+    expect(disabled.policyRevision).toBe(initialRev + 1);
+    expect((await users.getById('u-atom'))?.status).toBe('disabled');
+    expect(await sessions.hasActiveFamily(sess.familyId, 'u-atom')).toBe(false);
+    expect(await apiTokens.findActive(pat.token)).toBeNull();
+    expect(await policyRevisions.getRevision(t1)).toBe(initialRev + 1);
+
+    // Happy path deleteUserAtomically removes user and bumps revision
+    const deleted = await deleteUserAtomically({
+      docs,
+      users,
+      sessions,
+      apiTokens,
+      policyRevisions,
+      tenantId: t1,
+      userId: 'u-atom',
+    });
+    expect(deleted.policyRevision).toBe(initialRev + 2);
+    expect(await users.getById('u-atom')).toBeNull();
+    expect(await policyRevisions.getRevision(t1)).toBe(initialRev + 2);
   });
 });
 

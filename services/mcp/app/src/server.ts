@@ -39,13 +39,31 @@ import type { IEntityRegistry, RegisteredServiceCommandOperation, ServiceManifes
 import { createDaemonServer, getListenOptions, type ObservabilityCollectorLike } from '@kb-labs/shared-http';
 import { createSurfaceActivityService } from '@kb-labs/shared-daemon';
 import { activityIdentity, activityInputSchema, localActivityIdentity, readForwardedIdentity } from '@kb-labs/gateway-contracts';
-import { toIdentity, actionForOperation, type Permits } from './mcp/authz.js';
-import { buildServiceTools, validateManifests, validateServiceOperations, type McpServiceTool } from './mcp/tool-builder.js';
+import { toIdentity, actionForOperation, buildMcpCallerDescriptor, type Permits } from './mcp/authz.js';
+import {
+  assertNoMcpToolCollisions,
+  buildAllTools,
+  buildServiceTools,
+  validateManifests,
+  validateServiceOperations,
+  type McpServiceTool,
+  type ToolBuildDiagnostic,
+} from './mcp/tool-builder.js';
 import { callRegisteredServiceOperation, callServiceTool } from './mcp/service-tool-router.js';
 import { type PlatformResolver } from './mcp/tool-router.js';
-import { resolveVisibleTools, executeToolCall, invalidMcpToolArguments, mcpToolError, mcpToolErrorEnvelope, mcpToolSuccess, mcpToolSuccessValue, unexpectedMcpResult, validateToolArguments } from './mcp/request-handler.js';
+import {
+  buildMcpIdentityCacheKey,
+  resolveVisibleTools,
+  executeToolCall,
+  invalidMcpToolArguments,
+  mcpToolError,
+  mcpToolErrorEnvelope,
+  mcpToolSuccess,
+  mcpToolSuccessValue,
+  unexpectedMcpResult,
+  validateToolArguments,
+} from './mcp/request-handler.js';
 import { McpObservabilityCollector } from './observability/collector.js';
-import type { ToolBuildDiagnostic } from './mcp/tool-builder.js';
 import { isMcpCorsPreflight, mcpCorsPreflightResponse, mcpUnauthenticatedResponse, rejectsUnauthenticatedRequest, type McpAuthMode } from './mcp/auth-mode.js';
 import { executeAuthTokenToolCall, extractCallerAuthHeaders, isAuthTokenToolName, listAuthTokenTools } from './mcp/auth-tokens.js';
 
@@ -88,6 +106,10 @@ export interface McpDaemonServerOptions {
   endpointPath?: string;
   /** Local gateway mode has no login; secured mode requires a valid gateway token. */
   authMode?: McpAuthMode;
+  /** Enforce Tier-1 `plugin:<id>:access` + Tier-2 `requiredPermissions` across `tools/list` and `tools/call`. */
+  enforcePluginRbac?: boolean;
+  /** Simulated restricted permissions in `local` mode (`policy.localSimulatePermissions`). */
+  localSimulatePermissions?: readonly string[];
   /** Public Gateway URL included in catalogued authentication hints when known. */
   gatewayUrl?: string;
   serviceManifests?: readonly ServiceManifest[];
@@ -130,6 +152,7 @@ export class McpDaemonServer {
     this.registry = this.opts.catalog;
     this.serviceTools = buildServiceTools(this.opts.serviceManifests ?? []);
     validateServiceOperations(this.opts.serviceManifests ?? [], this.opts.serviceOperations ?? []);
+    assertNoMcpToolCollisions(this.registry.snapshot(), this.serviceTools);
 
     // Structural manifest validation runs ONCE here, independent of any
     // identity's permissions — so broken manifests are visible in logs and
@@ -208,13 +231,20 @@ export class McpDaemonServer {
       const authHeader = request.headers.authorization;
       const forwardedIdentity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
       const authCtx = forwardedIdentity.kind === 'identity' ? forwardedIdentity.auth : null;
+      const effectiveAuthMode: 'local' | 'secured' = (this.opts.authMode ?? 'secured') === 'local' ? 'local' : 'secured';
+      const authorityExpired =
+        effectiveAuthMode === 'secured' &&
+        authCtx?.authorityValidUntil !== undefined &&
+        Date.now() >= authCtx.authorityValidUntil;
       const localGatewayIdentity = authCtx?.type === 'machine' && authCtx.userId === 'local-admin'
         && authCtx.namespaceId === 'local' && !authCtx.tokenId;
-      const securedTokenIdentity = (this.opts.authMode ?? 'secured') === 'local' || Boolean(authCtx?.tokenId) || localGatewayIdentity;
-      if (rejectsUnauthenticatedRequest(this.opts.authMode ?? 'secured', securedTokenIdentity)) {
+      const securedTokenIdentity =
+        effectiveAuthMode === 'local' ||
+        (!authorityExpired && (Boolean(authCtx?.tokenId) || localGatewayIdentity));
+      if (rejectsUnauthenticatedRequest(effectiveAuthMode, securedTokenIdentity)) {
         const unauthenticated = mcpUnauthenticatedResponse(
           this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL ?? '<url>',
-          authCtx ? 'unsupported-credential' : 'missing-identity',
+          authCtx && !authorityExpired ? 'unsupported-credential' : 'missing-identity',
         );
         return reply.code(unauthenticated.statusCode).send(unauthenticated.body);
       }
@@ -225,33 +255,73 @@ export class McpDaemonServer {
       }
       const tenantId = authCtx?.namespaceId ?? 'anonymous';
 
+      // Check dynamic `policy.localSimulatePermissions` in local mode (`S-403.5`).
+      let simulatedPermissions = this.opts.localSimulatePermissions;
+      if (effectiveAuthMode === 'local' && simulatedPermissions === undefined && this.opts.platform.config?.getConfig) {
+        const policyCfg = await Promise.resolve(this.opts.platform.config.getConfig('policy')).catch(() => undefined);
+        if (policyCfg && typeof policyCfg === 'object' && 'localSimulatePermissions' in policyCfg) {
+          const rawSim = (policyCfg as { localSimulatePermissions?: unknown }).localSimulatePermissions;
+          if (Array.isArray(rawSim)) {
+            simulatedPermissions = rawSim.filter((item): item is string => typeof item === 'string');
+          }
+        }
+      }
+
       // Bind the authorization predicate to the identity once per request.
-      // Local mode uses the local operator identity; secured requests use the
-      // identity from the gateway token.
       const permits = authCtx
         ? this.permitsFor(toIdentity(authCtx))
-        : this.opts.authMode === 'local'
+        : effectiveAuthMode === 'local'
           ? () => true
           : null;
 
-      const callerPermissions = localGatewayIdentity || (!authCtx && this.opts.authMode === 'local')
-        ? ['*'] : authCtx?.permissions ?? [];
+      const callerPermissions =
+        effectiveAuthMode === 'local' && simulatedPermissions !== undefined
+          ? [...simulatedPermissions]
+          : localGatewayIdentity || (!authCtx && effectiveAuthMode === 'local')
+            ? ['*']
+            : authCtx?.permissions ?? [];
 
-      // 2. Resolve the visible tool list (cached per identity). The cache is a
-      //    listing optimization ONLY — executeToolCall re-checks the live policy.
+      const enforcePluginRbac =
+        this.opts.enforcePluginRbac ??
+        (effectiveAuthMode === 'local'
+          ? simulatedPermissions !== undefined
+          : Boolean(
+              authCtx &&
+                (authCtx.policyRevision !== undefined ||
+                  authCtx.permissions.some((perm) => perm === '*' || perm.includes(':'))),
+            ));
+
+      const callerDescriptor = buildMcpCallerDescriptor({
+        authCtx,
+        authMode: effectiveAuthMode,
+        projectId: this.opts.projectId,
+        callerPermissions,
+        localGatewayIdentity,
+      });
+
+      const effectiveProjectId = this.opts.projectId ?? authCtx?.projectId;
+      const identityCacheKey =
+        authCtx || effectiveAuthMode === 'local'
+          ? buildMcpIdentityCacheKey({
+              tenantId: callerDescriptor.tenantId,
+              principalType: callerDescriptor.principalType,
+              source: callerDescriptor.source,
+              userId: callerDescriptor.userId,
+              tokenId: authCtx?.tokenId,
+              projectId: effectiveProjectId,
+              policyRevision: authCtx?.policyRevision,
+              permissions: callerPermissions,
+            })
+          : undefined;
+
+      // 2. Resolve the visible tool list (cached per credential/policyRevision/project).
       const visibleTools = await resolveVisibleTools({
         permits,
         callerPermissions,
+        enforcePluginRbac,
+        authorityValidUntil: authCtx?.authorityValidUntil,
         authHeader,
-        identityCacheKey: authCtx
-          ? JSON.stringify({
-              t: authCtx.namespaceId,
-              u: authCtx.userId,
-              ty: authCtx.type,
-              s: authCtx.source ?? '',
-              p: [...callerPermissions].sort(),
-            })
-          : (this.opts.authMode === 'local' ? 'local-operator' : undefined),
+        identityCacheKey,
         cacheScope: this.opts.projectRoot,
         registry: this.registry!,
         cache,
@@ -386,22 +456,31 @@ export class McpDaemonServer {
                     : await callServiceTool(serviceTool, args, this.opts.serviceTransport, reqLogger, authCtx);
                 }
               }
-            } else {result = await executeToolCall({
-              name: params.name,
-              args: (params.arguments ?? {}) as Record<string, unknown>,
-              visibleTools,
-              permits,
-              callerPermissions,
-              projectId: this.opts.projectId,
-              tenantId: this.opts.authMode === 'local' && !authCtx ? 'local' : tenantId,
-              mode: (this.opts.authMode ?? 'secured') === 'local' ? 'local' : 'secured',
-              userId: authCtx?.userId ?? (this.opts.authMode === 'local' ? 'local-admin' : undefined),
-              resolvePlatform: this.resolvePlatform,
-              analytics: this.opts.platform.analytics,
-              collector: this.collector,
-              logger: reqLogger,
-              gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
-            });}
+            } else {
+              const allTools = visibleTools.some((candidate) => candidate.name === params.name)
+                ? undefined
+                : buildAllTools(this.registry!.snapshot());
+              result = await executeToolCall({
+                name: params.name,
+                args: (params.arguments ?? {}) as Record<string, unknown>,
+                visibleTools,
+                allTools,
+                permits,
+                callerPermissions,
+                enforcePluginRbac,
+                authorityValidUntil: authCtx?.authorityValidUntil,
+                projectId: effectiveProjectId,
+                tenantId: effectiveAuthMode === 'local' && !authCtx ? 'local' : tenantId,
+                mode: effectiveAuthMode,
+                userId: callerDescriptor.userId,
+                caller: callerDescriptor,
+                resolvePlatform: this.resolvePlatform,
+                analytics: this.opts.platform.analytics,
+                collector: this.collector,
+                logger: reqLogger,
+                gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL,
+              });
+            }
           }
         } catch (error) {
           result = unexpectedMcpResult(error, reqLogger);

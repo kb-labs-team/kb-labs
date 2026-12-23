@@ -259,4 +259,25 @@ describe('GatewayClient capability handler errors', () => {
     expect(ws.lastSent()).toMatchObject({ type: 'error', error: failure });
     client.stop();
   });
+
+  it('R3-H4: advertises projectId and deduplicated projectIds in hello payload on open', () => {
+    const ws = new MockWebSocket();
+    const client = new GatewayClient({
+      gatewayUrl: 'ws://localhost:4000',
+      agentVersion: '0.1.0',
+      getAccessToken: () => 'test-token',
+      capabilities: ['execution'],
+      projectId: ' project-alpha ',
+      projectIds: ['project-beta', 'project-beta', '  ', 'project-gamma'],
+    });
+    (client as unknown as { ws: MockWebSocket }).ws = ws;
+    (client as unknown as { onOpen(): void }).onOpen();
+
+    expect(ws.lastSent()).toMatchObject({
+      type: 'hello',
+      projectId: 'project-alpha',
+      projectIds: ['project-beta', 'project-gamma'],
+    });
+    client.stop();
+  });
 });

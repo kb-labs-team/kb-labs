@@ -24,14 +24,23 @@ import { randomBytes } from "node:crypto";
 import { parseArgs } from "node:util";
 import type { IDocumentDatabase } from "@kb-labs/core-platform";
 import {
+  ApiTokensStore,
   CredentialsStore,
+  GatewayAuthError,
   MembershipsStore,
+  PolicyRevisionsStore,
+  RecoveryTokensStore,
   ResetAdminError,
+  RoleBindingsStore,
+  RolesStore,
+  SecurityAuditStore,
   SessionsStore,
   UsersStore,
   canonicalizeEmail,
   createPasswordPolicy,
+  recoverOwner,
   resetAdmin,
+  type RecoverOwnerResult,
   type ResetAdminRepair,
   type User,
 } from "@kb-labs/gateway-auth";
@@ -47,6 +56,9 @@ export interface RecoverArgs {
   generate: boolean;
   yes: boolean;
   json: boolean;
+  selectOwner?: string;
+  platformRoot?: string;
+  ownerCode?: boolean;
 }
 
 /** A command line the tool cannot act on (wrong flags); exit status 2. */
@@ -68,6 +80,9 @@ export function parseRecoverArgs(argv: readonly string[]): RecoverArgs {
         tenant: { type: "string" },
         "password-stdin": { type: "boolean", default: false },
         generate: { type: "boolean", default: false },
+        "select-owner": { type: "string" },
+        "platform-root": { type: "string" },
+        "owner-code": { type: "boolean", default: false },
         yes: { type: "boolean", default: false },
         json: { type: "boolean", default: false },
       },
@@ -79,6 +94,9 @@ export function parseRecoverArgs(argv: readonly string[]): RecoverArgs {
       generate: values.generate ?? false,
       yes: values.yes ?? false,
       json: values.json ?? false,
+      ...(values["select-owner"] !== undefined ? { selectOwner: values["select-owner"] } : {}),
+      ...(values["platform-root"] !== undefined ? { platformRoot: values["platform-root"] } : {}),
+      ...(values["owner-code"] ? { ownerCode: true } : {}),
     };
   } catch (error) {
     throw new RecoverUsageError(error instanceof Error ? error.message : String(error));
@@ -112,6 +130,10 @@ export interface RecoverContext {
   gateway: GatewayAuthSlice;
   /** Undefined when no persistent documentDatabase is configured. */
   documentDatabase: IDocumentDatabase | undefined;
+  /** Platform root directory where `.kb/recovery/owner-recovery.code` is written (`INV-08`). */
+  platformRoot?: string;
+  /** Optional installation ID from active receipt. */
+  installationId?: string;
   env: NodeJS.ProcessEnv;
   readStdin(): Promise<string>;
   isPortListening(host: string, port: number): Promise<boolean>;
@@ -130,6 +152,8 @@ export interface RecoverResult {
   repairs?: ResetAdminRepair[];
   /** Present only with --generate on a real run. Shown once. */
   generatedPassword?: string;
+  /** Zero-secret break-glass Owner recovery metadata (`INV-08`: never includes the raw code!). */
+  ownerRecovery?: RecoverOwnerResult;
   error?: { code: string; message: string; hint: string };
 }
 
@@ -157,12 +181,27 @@ async function planRepairs(
   return repairs;
 }
 
+function isOwnerCodeMode(args: RecoverArgs, platformRoot?: string): boolean {
+  if (args.ownerCode === true || args.selectOwner !== undefined) {
+    return true;
+  }
+  return Boolean(
+    !args.passwordStdin &&
+      !args.generate &&
+      !args.email &&
+      (args.platformRoot || platformRoot),
+  );
+}
+
 /** The flag combinations that cannot be acted on, as a message. */
-function flagProblem(args: RecoverArgs): string | undefined {
+function flagProblem(args: RecoverArgs, platformRoot?: string): string | undefined {
   if (args.passwordStdin && args.generate) {
     return "Use either --password-stdin or --generate, not both.";
   }
-  if (args.yes && !args.passwordStdin && !args.generate) {
+  if ((args.ownerCode || args.selectOwner !== undefined) && (args.passwordStdin || args.generate)) {
+    return "--owner-code / --select-owner cannot be combined with --password-stdin or --generate.";
+  }
+  if (args.yes && !args.passwordStdin && !args.generate && !isOwnerCodeMode(args, platformRoot)) {
     return "A password source is required to apply: pass --password-stdin or --generate.";
   }
   return undefined;
@@ -267,9 +306,117 @@ export async function runRecover(args: RecoverArgs, context: RecoverContext): Pr
     return 1;
   };
 
-  const problem = flagProblem(args);
+  const effectivePlatformRoot = args.platformRoot ?? context.platformRoot;
+  const problem = flagProblem(args, effectivePlatformRoot);
   if (problem) {
     return fail(problem, 'Run "kb-create doctor --platform-root <platform-root> --recover --email <email> --tenant <tenant> --password-stdin --yes" with one password source.');
+  }
+
+  if (isOwnerCodeMode(args, effectivePlatformRoot)) {
+    if (!effectivePlatformRoot) {
+      return fail(
+        "Platform root directory is required for break-glass Owner recovery.",
+        'Pass --platform-root <dir> to "kb-recover".',
+      );
+    }
+    const docs = context.documentDatabase;
+    if (!docs) {
+      return fail(
+        "No persistent documentDatabase is configured for this project, so there is no admin account on disk to recover. " +
+          "Check `platform.adapters.documentDatabase` in the platform config.",
+        'Run "kb-create doctor --platform-root <platform-root>" to inspect the platform config.',
+      );
+    }
+    const host = gateway.host ?? DEFAULT_GATEWAY_HOST;
+    const port = gateway.port ?? DEFAULT_GATEWAY_PORT;
+    if (await context.isPortListening(host, port)) {
+      return fail(
+        `Something is listening on ${host}:${port}, so the host may be running and writing to the database. ` +
+          'Run "kb-create stop" first.',
+        'Run "kb-create stop --platform-root <platform-root>", then retry recovery.',
+      );
+    }
+    const tenantId =
+      args.tenant ??
+      gateway.auth?.bootstrap?.tenantId ??
+      context.env.GATEWAY_BOOTSTRAP_TENANT_ID ??
+      DEFAULT_TENANT;
+    if (!args.yes) {
+      if (args.json) {
+        out.json({
+          ok: true,
+          dryRun: true,
+          tenantId,
+          ...(args.selectOwner ? { userId: args.selectOwner } : {}),
+        } satisfies RecoverResult);
+      } else {
+        out.write(
+          `Dry run — nothing changed.\n  Tenant: ${tenantId}\n` +
+            `  Would:  restore Owner, revoke sessions/PATs, and write 0600 .kb/recovery/owner-recovery.code\n` +
+            "Re-run with --yes to apply.\n",
+        );
+      }
+      return 0;
+    }
+
+    const policyRevisions = new PolicyRevisionsStore(docs);
+    const securityAudit = new SecurityAuditStore(docs);
+    const users = new UsersStore(docs);
+    const roles = new RolesStore(docs, { policyRevisions });
+    const memberships = new MembershipsStore(docs);
+    const roleBindings = new RoleBindingsStore(docs, {
+      policyRevisions,
+      legacyMemberships: memberships,
+    });
+    const sessions = new SessionsStore(docs, { refreshTtlMs: 0, graceWindowMs: 0 });
+    const apiTokens = new ApiTokensStore(docs);
+    const recoveryTokens = new RecoveryTokensStore(docs);
+
+    try {
+      const recovered = await recoverOwner({
+        platformRoot: effectivePlatformRoot,
+        ...(context.installationId ? { installationId: context.installationId } : {}),
+        tenantId,
+        ...(args.selectOwner ? { selectOwnerUserId: args.selectOwner } : {}),
+        docs,
+        users,
+        roles,
+        roleBindings,
+        sessions,
+        apiTokens,
+        recoveryTokens,
+        policyRevisions,
+        audit: securityAudit,
+      });
+
+      // INV-08: NEVER print raw secret bytes to stdout, JSON, or logs!
+      if (args.json) {
+        out.json({
+          ok: true,
+          dryRun: false,
+          tenantId: recovered.tenantId,
+          userId: recovered.ownerUserId,
+          outcome: "reset",
+          ownerRecovery: recovered,
+        } satisfies RecoverResult);
+      } else {
+        out.write(
+          `Owner recovery code written for user ${recovered.ownerUserId} (tenant ${recovered.tenantId}).\n` +
+            `  File:    ${recovered.recoveryFilePath} (mode 0600, expires ${new Date(recovered.expiresAt).toISOString()})\n` +
+            `  Changes: ${recovered.repairs.join(", ")}\n` +
+            "  Exchange the code via Studio /recover or POST /api/auth/recover after starting the host.\n",
+        );
+      }
+      return 0;
+    } catch (err) {
+      if (err instanceof GatewayAuthError) {
+        return fail(
+          err.message,
+          err.hint ?? "Pass --select-owner <userId> if multiple candidate administrators exist.",
+        );
+      }
+      throw err;
+    }
   }
   const identity = resolveIdentity(args, context);
   if (typeof identity === "string") {

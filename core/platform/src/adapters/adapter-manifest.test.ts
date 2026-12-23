@@ -7,13 +7,14 @@
  */
 
 import { describe, it, expect } from "vitest";
-import type {
-  AdapterManifest,
-  AdapterType,
-  AdapterDependency,
-  AdapterExtension,
-  AdapterCapabilities,
-  AdapterFactory,
+import {
+  adapterManifestProvidesSlot,
+  type AdapterManifest,
+  type AdapterType,
+  type AdapterDependency,
+  type AdapterExtension,
+  type AdapterCapabilities,
+  type AdapterFactory,
 } from "./adapter-manifest.js";
 
 describe("AdapterManifest", () => {
@@ -475,6 +476,35 @@ describe("AdapterManifest", () => {
       };
 
       expect(manifest).toBeDefined();
+    });
+
+    // case: S-398.10
+    it("recognizes authProvider slot for IAuthAdapter and legacy IIdentityProvider manifests", () => {
+      const authAdapterManifest: AdapterManifest = {
+        schema: "kb.adapter/1",
+        manifestVersion: "1.0.0",
+        id: "corp-saml",
+        name: "Corporate SAML Auth Adapter",
+        version: "1.0.0",
+        type: "core",
+        implements: "IAuthAdapter",
+        networkRequired: true,
+        configSchema: {},
+      };
+      const legacyIdentityManifest: AdapterManifest = {
+        ...authAdapterManifest,
+        id: "legacy-oidc",
+        implements: ["IIdentityProvider"],
+      };
+      const unrelatedManifest: AdapterManifest = {
+        ...authAdapterManifest,
+        id: "pino-logger",
+        implements: "ILogger",
+      };
+
+      expect(adapterManifestProvidesSlot(authAdapterManifest, "authProvider")).toBe(true);
+      expect(adapterManifestProvidesSlot(legacyIdentityManifest, "authProvider")).toBe(true);
+      expect(adapterManifestProvidesSlot(unrelatedManifest, "authProvider")).toBe(false);
     });
   });
 });

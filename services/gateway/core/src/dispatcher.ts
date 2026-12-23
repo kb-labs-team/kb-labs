@@ -20,6 +20,21 @@ export interface IAgentSocket {
   send(data: string): void;
 }
 
+export interface RegisterConnectionOptions {
+  /** Optional single project binding for project-scoped execution routing (`R2-H7`). */
+  readonly projectId?: string;
+  /** Optional multi-project bindings for project-scoped execution routing (`R3-H4`). */
+  readonly projectIds?: readonly string[];
+}
+
+export type ProjectHostLookupResult =
+  | { readonly ok: true; readonly hostId: string }
+  | { readonly ok: false; readonly reason: 'no_project_host' };
+
+interface HostConnectionMetadata {
+  readonly projectIds: ReadonlySet<string>;
+}
+
 interface PendingCall {
   chunks: unknown[];
   resolve: (data: unknown) => void;
@@ -32,16 +47,40 @@ const CALL_TIMEOUT_MS = 30_000;
 export class HostCallDispatcher {
   /** namespaceId → hostId → socket */
   private connections = new Map<string, Map<string, IAgentSocket>>();
+  /** namespaceId → hostId → metadata (e.g. optional projectId binding) */
+  private hostMetadata = new Map<string, Map<string, HostConnectionMetadata>>();
   /** namespaceId → capability → Set<hostId> */
   private capabilityIndex = new Map<string, Map<string, Set<string>>>();
   /** requestId → pending call */
   private pending = new Map<string, PendingCall>();
 
-  registerConnection(hostId: string, namespaceId: string, ws: IAgentSocket, capabilities: string[] = []): void {
+  registerConnection(
+    hostId: string,
+    namespaceId: string,
+    ws: IAgentSocket,
+    capabilities: string[] = [],
+    options?: RegisterConnectionOptions,
+  ): void {
     if (!this.connections.has(namespaceId)) {
       this.connections.set(namespaceId, new Map());
     }
     this.connections.get(namespaceId)!.set(hostId, ws);
+
+    if (!this.hostMetadata.has(namespaceId)) {
+      this.hostMetadata.set(namespaceId, new Map());
+    }
+    const projectIds = new Set<string>();
+    if (typeof options?.projectId === 'string' && options.projectId.trim() !== '') {
+      projectIds.add(options.projectId.trim());
+    }
+    if (Array.isArray(options?.projectIds)) {
+      for (const id of options.projectIds) {
+        if (typeof id === 'string' && id.trim() !== '') {
+          projectIds.add(id.trim());
+        }
+      }
+    }
+    this.hostMetadata.get(namespaceId)!.set(hostId, { projectIds });
 
     // Index capabilities for routing
     if (capabilities.length > 0) {
@@ -58,6 +97,7 @@ export class HostCallDispatcher {
 
   removeConnection(hostId: string, namespaceId: string): void {
     this.connections.get(namespaceId)?.delete(hostId);
+    this.hostMetadata.get(namespaceId)?.delete(hostId);
 
     // Clean up capability index
     const nsIdx = this.capabilityIndex.get(namespaceId);
@@ -167,6 +207,60 @@ export class HostCallDispatcher {
       }
     }
     return undefined;
+  }
+
+  /**
+   * Resolve a connected host for `(namespaceId, projectId, capability)` fail-closed (`R2-H7`).
+   *
+   * - Prefers a connected host declaring the exact matching `projectId`.
+   * - If ANY connected host in `namespaceId` with `capability` declares a `projectId`
+   *   and none matches `projectId`, returns `{ ok: false, reason: 'no_project_host' }`
+   *   (never routes project A onto project B's host).
+   * - Falls back to an unscoped host only when no host in `namespaceId` with `capability`
+   *   declares a `projectId` restriction.
+   */
+  firstHostForProject(
+    namespaceId: string,
+    projectId: string,
+    capability: string,
+  ): ProjectHostLookupResult {
+    const normalizedProjectId = projectId.trim();
+    if (!normalizedProjectId) {
+      return { ok: false, reason: 'no_project_host' };
+    }
+    const nsIdx = this.capabilityIndex.get(namespaceId);
+    const nsConns = this.connections.get(namespaceId);
+    if (!nsIdx || !nsConns) {
+      return { ok: false, reason: 'no_project_host' };
+    }
+    const hosts = nsIdx.get(capability);
+    if (!hosts) {
+      return { ok: false, reason: 'no_project_host' };
+    }
+
+    const nsMeta = this.hostMetadata.get(namespaceId);
+    let hasProjectScopedHost = false;
+    const unscopedHosts: string[] = [];
+
+    for (const hostId of hosts) {
+      if (!nsConns.has(hostId)) {
+        continue;
+      }
+      const meta = nsMeta?.get(hostId);
+      if (meta && meta.projectIds.size > 0) {
+        hasProjectScopedHost = true;
+        if (meta.projectIds.has(normalizedProjectId)) {
+          return { ok: true, hostId };
+        }
+      } else {
+        unscopedHosts.push(hostId);
+      }
+    }
+
+    if (hasProjectScopedHost || unscopedHosts.length !== 1) {
+      return { ok: false, reason: 'no_project_host' };
+    }
+    return { ok: true, hostId: unscopedHosts[0]! };
   }
 }
 

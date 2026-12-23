@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
 import type { ILogger } from '@kb-labs/core-platform';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
 import { CronMutationRefusedError } from '../cron-discovery.js';
-import { requireWorkflowIdentity } from './auth-guard.js';
+import { requireWorkflowPermission } from './auth-guard.js';
 import { fail, ok } from './response.js';
 
 interface CronIdParams { id: string }
@@ -13,13 +14,14 @@ export interface CronAPIOptions {
   hostService: WorkflowHostService;
   logger: ILogger;
   observability: OperationObserver;
+  projectId?: string;
 }
 
 export function registerCronAPI(options: CronAPIOptions): void {
-  const { server, hostService, logger, observability } = options;
+  const { server, hostService, logger, observability, projectId } = options;
 
   server.get('/api/v1/crons', { schema: { tags: ['Cron'], summary: 'List project and plugin crons' } }, async (request, reply) => {
-    const identity = requireWorkflowIdentity(request.headers, reply);
+    const identity = requireWorkflowPermission(request.headers, reply, PERMISSIONS.WORKFLOWS_READ, { projectId });
     if (!identity) { return; }
     const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
@@ -39,7 +41,7 @@ export function registerCronAPI(options: CronAPIOptions): void {
       `/api/v1/crons/:id/${action}`,
       { schema: { tags: ['Cron'], summary: `${action} a project cron` } },
       async (request, reply) => {
-        const identity = requireWorkflowIdentity(request.headers, reply);
+        const identity = requireWorkflowPermission(request.headers, reply, PERMISSIONS.WORKFLOWS_WRITE, { projectId });
         if (!identity) { return; }
         const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
         try {

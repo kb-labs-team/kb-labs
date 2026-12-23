@@ -9,7 +9,8 @@
  * Ctrl+C → client.cancel(executionId) → Gateway aborts execution (CC2).
  */
 
-import type { IGatewayClient, GatewayExecuteRequest } from '@kb-labs/sdk/gateway';
+import type { ExecutionEvent } from '@kb-labs/core-contracts';
+import type { IGatewayClient, GatewayExecuteRequest, GatewayProjectCommandRequest } from '@kb-labs/sdk/gateway';
 import { HttpSseGatewayTransport, resolveTransport, TerminalEventRenderer } from '@kb-labs/cli-runtime/gateway';
 import type { RegisteredCommand } from '@kb-labs/cli-commands';
 import { createErrorEnvelope, ErrorEnvelopeError } from '@kb-labs/core-platform';
@@ -19,6 +20,12 @@ import { randomUUID } from 'node:crypto';
 export interface GatewayExecutionOptions {
   commandId: string;
   projectId?: string;
+  /**
+   * When true (or omitted while `client.executeProject` exists), routes to the
+   * installed host project runtime (`/api/v1/projects/:id/rest/commands/execute`).
+   * When false, dispatches via `/api/v1/execute` carrying `projectId` and `commandPath`.
+   */
+  useProjectRuntime?: boolean;
   cwd?: string;
   argv: string[];
   flags: Record<string, unknown>;
@@ -47,6 +54,79 @@ export function resolveProjectRuntimeGateway(gatewayUrl: string): IGatewayClient
   return new HttpSseGatewayTransport({ gatewayUrl, credentialKind: 'either' });
 }
 
+function buildGatewayExecutionRequests(
+  manifestCmd: RegisteredCommand,
+  options: GatewayExecutionOptions,
+): { request: GatewayExecuteRequest; projectRequest: GatewayProjectCommandRequest } {
+  const v3Manifest = manifestCmd.manifest.v3Manifest;
+  const pluginId = v3Manifest?.id || manifestCmd.manifest.id;
+  const commandPath = manifestCmd.manifest.segments.join(' ');
+  const cliCommand = v3Manifest?.cli?.commands?.find((c) => c.path === commandPath);
+  const handlerParts = cliCommand?.handler?.split('#') ?? [];
+  const handlerRef = handlerParts[0] ?? '';
+  const exportName = handlerParts[1] ?? 'default';
+
+  const request: GatewayExecuteRequest = {
+    pluginId,
+    handlerRef,
+    exportName,
+    ...(commandPath ? { commandPath } : {}),
+    ...(options.projectId ? { projectId: options.projectId } : {}),
+    input: { argv: options.argv, flags: options.flags },
+  };
+  const projectRequest: GatewayProjectCommandRequest = {
+    requestId: randomUUID(),
+    pluginId,
+    commandPath,
+    ...(options.cwd ? { cwd: options.cwd } : {}),
+    input: { argv: options.argv, flags: options.flags },
+  };
+  return { request, projectRequest };
+}
+
+function shouldRouteThroughProjectRuntime(
+  client: IGatewayClient,
+  projectId: string | undefined,
+  explicitPreference: boolean | undefined,
+): boolean {
+  if (explicitPreference === true && projectId && !client.executeProject) {
+    throw new Error('The selected Gateway transport cannot execute through a project runtime.');
+  }
+  return Boolean(projectId) && (explicitPreference ?? Boolean(client.executeProject)) && Boolean(client.executeProject);
+}
+
+function renderAndCaptureEvent(
+  event: ExecutionEvent,
+  renderer: TerminalEventRenderer,
+  resultWriter: CliResultWriter,
+): number | undefined {
+  const jsonOutputMode = process.env.KB_OUTPUT_MODE === 'json';
+  if (jsonOutputMode && event.type === 'execution:output') {
+    process.stderr.write(event.data);
+  } else {
+    renderer.render(event);
+  }
+
+  if (event.type === 'execution:done') {
+    const exitCode = event.exitCode ?? 0;
+    if (jsonOutputMode && exitCode === 0) {
+      resultWriter({
+        ok: true,
+        data: event.metadata?.result ?? null,
+        ...(event.metadata?.executionOwner === 'project-runtime' ? {
+          meta: { execution: { owner: event.metadata.executionOwner, projectId: event.metadata.projectId, mode: event.metadata.executionMode } },
+        } : {}),
+      });
+    }
+    return exitCode;
+  }
+
+  if (event.type === 'execution:error' && jsonOutputMode) {
+    resultWriter({ ok: false, error: event.error });
+  }
+  return undefined;
+}
+
 /**
  * Execute a plugin command via Gateway (thin client mode).
  *
@@ -57,83 +137,39 @@ export async function executeViaGateway(
   client: IGatewayClient,
   options: GatewayExecutionOptions,
 ): Promise<number> {
-  const { commandId, argv, flags, manifestCmd, resultWriter } = options;
-
+  const { commandId, manifestCmd, resultWriter, projectId } = options;
   if (!manifestCmd) {
     throw pluginCommandUnavailable(commandId);
   }
 
-  // Build Gateway execute request from manifest command
-  const v3Manifest = manifestCmd.manifest.v3Manifest;
-  const pluginId = v3Manifest?.id || manifestCmd.manifest.id;
-  const commandPath = manifestCmd.manifest.segments.join(' ');
-  const cliCommand = v3Manifest?.cli?.commands?.find((c) => c.path === commandPath);
-  const handlerRef = cliCommand?.handler?.split('#')[0] ?? '';
-
-  const projectId = options.projectId;
-  const request: GatewayExecuteRequest = {
-    pluginId,
-    handlerRef,
-    exportName: cliCommand?.handler?.split('#')[1] ?? 'default',
-    input: { argv, flags },
-  };
-  const projectRequest = {
-    requestId: randomUUID(),
-    pluginId,
-    commandPath,
-    ...(options.cwd ? { cwd: options.cwd } : {}),
-    input: { argv, flags },
-  };
-
+  const { request, projectRequest } = buildGatewayExecutionRequests(manifestCmd, options);
+  const useProjectRuntime = shouldRouteThroughProjectRuntime(client, projectId, options.useProjectRuntime);
   const renderer = new TerminalEventRenderer();
   let exitCode = 1;
   let executionId: string | undefined;
   let cancelled = false;
 
-  // Ctrl+C handler — cancel remote execution via Gateway
   const onSigint = () => {
-    if (!cancelled && (projectId || executionId)) {
+    if (!cancelled && (useProjectRuntime || executionId)) {
       cancelled = true;
-      const cancellationId = projectId && !executionId ? projectRequest.requestId : executionId;
+      const cancellationId = useProjectRuntime && !executionId ? projectRequest.requestId : executionId;
       if (cancellationId) { void client.cancel(cancellationId, 'user'); }
     }
   };
   process.on('SIGINT', onSigint);
 
   try {
-    if (projectId && !client.executeProject) {
-      throw new Error('The selected Gateway transport cannot execute through a project runtime.');
-    }
-    const events = projectId
+    const events = useProjectRuntime && projectId
       ? client.executeProject!(projectId, projectRequest)
       : client.execute(request);
+
     for await (const event of events) {
-      // Track executionId from first event
       if (!executionId && 'executionId' in event) {
         executionId = event.executionId;
       }
-
-      if (process.env.KB_OUTPUT_MODE === 'json' && event.type === 'execution:output') {
-        // Gateway stdout/stderr are command diagnostics at the CLI boundary.
-        // Keep the single machine result on stdout, but do not discard these events.
-        process.stderr.write(event.data);
-      } else {
-        renderer.render(event);
-      }
-
-      if (event.type === 'execution:done') {
-        exitCode = event.exitCode ?? 0;
-        if (process.env.KB_OUTPUT_MODE === 'json' && exitCode === 0) {
-          resultWriter({
-            ok: true,
-            data: event.metadata?.result ?? null,
-            ...(event.metadata?.executionOwner === 'project-runtime' ? {
-              meta: { execution: { owner: event.metadata.executionOwner, projectId: event.metadata.projectId, mode: event.metadata.executionMode } },
-            } : {}),
-          });
-        }
-      } else if (event.type === 'execution:error' && process.env.KB_OUTPUT_MODE === 'json') {
-        resultWriter({ ok: false, error: event.error });
+      const doneCode = renderAndCaptureEvent(event, renderer, resultWriter);
+      if (doneCode !== undefined) {
+        exitCode = doneCode;
       }
     }
     if (cancelled) { exitCode = 130; }

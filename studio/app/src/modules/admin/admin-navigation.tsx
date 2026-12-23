@@ -1,4 +1,4 @@
-import { Activity, Boxes, CircleGauge, ClipboardList, FileJson, ListTree, Mail, Radio, Users } from 'lucide-react';
+import { Activity, Boxes, CircleGauge, ClipboardList, FileJson, ListTree, Mail, Radio, ShieldCheck, Users } from 'lucide-react';
 import type { getStudioAccess } from '@/auth/studio-access';
 import type { NavigationItem } from '@/components/ui';
 import { OBSERVABILITY_PATHS } from '../observability/paths';
@@ -24,6 +24,9 @@ export function adminNavigation(access: ReturnType<typeof getStudioAccess>): Nav
   }
   if (access.canViewUsers) {
     children.push({ key: 'admin-users', label: 'Users', path: '/admin/users', icon: <Users size={16} /> });
+  }
+  if (access.canViewRoles) {
+    children.push({ key: 'admin-roles', label: 'Roles', path: '/admin/roles', icon: <ShieldCheck size={16} /> });
   }
   if (access.canViewInvites) {
     children.push({ key: 'admin-invites', label: 'Invites', path: '/admin/invites', icon: <Mail size={16} /> });

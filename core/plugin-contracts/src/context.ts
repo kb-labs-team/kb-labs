@@ -2,7 +2,7 @@
  * Plugin Context V3 for V3 Plugin System
  *
  * The main interface that plugins receive when executed.
- * Combines all services: UI, platform, runtime, API.
+ * Combines all services: UI, platform, runtime, API, and caller RBAC context.
  */
 
 import type { HostContext, HostType } from './host-context.js';
@@ -12,6 +12,34 @@ import type { PluginServices } from './platform.js';
 import type { RuntimeAPI } from './runtime.js';
 import type { PluginAPI } from './api.js';
 import type { ProcessIdentity } from './process-identity.js';
+import type { PluginCallerDescriptor } from './descriptor.js';
+
+/**
+ * Frozen caller RBAC context available on `ctx.caller` inside plugin handlers (ADR-0063 §5.2).
+ */
+export interface PluginCallerContext {
+  readonly authenticated: boolean;
+  readonly principalId: string;
+  readonly principalType: PluginCallerDescriptor['principalType'];
+  readonly source?: string;
+  readonly assurance?: PluginCallerDescriptor['assurance'];
+  readonly tenantId: string;
+  readonly projectId?: string;
+  readonly userId?: string;
+  readonly permissions: ReadonlySet<string>;
+  readonly policyRevision?: number;
+  /**
+   * Check whether the caller holds `permissionId` (short capability slug like `'force-push'`,
+   * own-plugin `plugin:<selfId>:<slug>`, or canonical platform `PERMISSIONS`).
+   * Rejects foreign `plugin:<other>:*` checks with `KB_RUNTIME_INPUT_INVALID` (`S-403.3`).
+   */
+  hasPermission(permissionId: string): boolean;
+  /**
+   * Assert that the caller holds `permissionId`, throwing catalogued `KB_AUTH_FORBIDDEN` (`403`)
+   * when ungranted (`S-403.3`).
+   */
+  requirePermission(permissionId: string): void;
+}
 
 /**
  * Plugin Context V3
@@ -67,6 +95,11 @@ export interface PluginContextV3<TConfig = unknown> {
    * Plugin configuration (typed)
    */
   readonly config?: TConfig;
+
+  /**
+   * Frozen caller identity and RBAC capability evaluator (ADR-0063 §5.2).
+   */
+  readonly caller: PluginCallerContext;
 
   // ==========================================================================
   // Cancellation

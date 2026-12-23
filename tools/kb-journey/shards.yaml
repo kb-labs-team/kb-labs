@@ -16,6 +16,9 @@ shards:
     description: Authentication, access control, and invites
     specs:
       - suites/auth/access-and-invites.journey.yaml
+      - suites/auth/adapter-and-identity.journey.yaml
+      - suites/auth/delegated-iam-and-project-rbac.journey.yaml
+      - suites/auth/plugin-perimeter-and-capabilities.journey.yaml
   - name: marketplace
     description: Local plugin loop and project plugin isolation
     specs:

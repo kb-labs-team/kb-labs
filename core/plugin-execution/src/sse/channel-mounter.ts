@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import type { ILogger } from "@kb-labs/core-platform";
-import { ErrorEnvelopeError } from "@kb-labs/core-platform";
+import { createSseStream, type SseStream } from "@kb-labs/shared-http";
+import { createErrorEnvelope, ErrorEnvelopeError, type ILogger } from "@kb-labs/core-platform";
+import { createUxFailureResult } from "@kb-labs/core-platform/ux-result";
 import {
   DEFAULT_PERMISSIONS,
   restrictActivityPermissions,
@@ -10,9 +11,18 @@ import {
   type PluginContextDescriptor,
   type RestHostContext,
 } from "@kb-labs/plugin-contracts";
-import { createSseStream } from "@kb-labs/shared-http";
 import type { ExecutionBackend } from "../types.js";
 import { createExecutionId, normalizeHeaders } from "../utils.js";
+import {
+  createStreamRevocationWatcher,
+  evaluatePluginSurfaceAccess,
+  resolvePluginExecutionCaller,
+  stripInternalAuthHeaders,
+  type PluginMounterIdentity,
+  type StreamAuthorizer,
+  type StreamEventBusLike,
+  type StreamRevocationEvent,
+} from "../caller-authz.js";
 
 export interface MountEventStreamsOptions {
   backend: ExecutionBackend;
@@ -20,16 +30,17 @@ export interface MountEventStreamsOptions {
   serviceId: string;
   pluginRoot: string;
   workspaceRoot: string;
-  resolveIdentity?: (request: FastifyRequest) => {
-    projectId: string;
-    tenantId: string;
-    permissions: readonly string[];
-    canApprove?: boolean;
-    userId?: string;
-    mode?: 'local' | 'secured';
-    securedMode?: boolean;
-  } | undefined;
+  resolveIdentity?: (
+    request: FastifyRequest,
+  ) => PluginMounterIdentity | undefined | Promise<PluginMounterIdentity | undefined>;
   securedMode?: boolean;
+  internalSecret?: string;
+  enforcePluginAccess?: boolean;
+  localSimulatePermissions?: readonly string[];
+  streamAuthorizer?: StreamAuthorizer;
+  onRevocationSubscribe?: (listener: (event?: StreamRevocationEvent) => void) => () => void;
+  eventBus?: StreamEventBusLike;
+  revocationSweepIntervalMs?: number;
   basePath?: string;
   defaultTimeoutMs?: number;
   defaultKeepAliveMs?: number;
@@ -56,26 +67,52 @@ export async function mountEventStreams(
           typeof request.headers["x-trace-id"] === "string"
             ? request.headers["x-trace-id"]
             : createExecutionId();
-        const identity = options.resolveIdentity?.(request);
-        const isSecuredMode =
-          identity?.securedMode ??
-          (identity?.mode === 'secured' ? true : undefined) ??
-          options.securedMode ??
-          (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET));
-        if (isSecuredMode && !identity) {
-          return reply.code(401).send({ ok: false, error: { code: "KB_AUTH_REQUIRED", message: "Authentication required" } });
+        const resolvedIdentity = await options.resolveIdentity?.(request);
+        const callerResolution = resolvePluginExecutionCaller(
+          {
+            pluginId: manifest.id,
+            requestHeaders: request.headers,
+            resolvedIdentity,
+            hasIdentityResolver: Boolean(options.resolveIdentity),
+            securedMode: options.securedMode,
+            internalSecret: options.internalSecret,
+            localSimulatePermissions: options.localSimulatePermissions,
+            enforcePluginAccess: options.enforcePluginAccess,
+          },
+          requestId,
+        );
+        if (!callerResolution.ok) {
+          return reply
+            .code(callerResolution.statusCode)
+            .send(createUxFailureResult(callerResolution.envelope));
         }
-        const headers = normalizeHeaders(request.headers);
-        delete headers["x-internal-secret"];
+
+        const surfaceAccess = evaluatePluginSurfaceAccess({
+          pluginId: manifest.id,
+          surface: declaration,
+          effectivePermissions: callerResolution.effectivePermissions,
+          enforceTier1Access: callerResolution.enforceTier1Access,
+          enforceTier2Capabilities: callerResolution.enforceTier2Capabilities,
+          correlationId: requestId,
+        });
+        if (!surfaceAccess.allowed) {
+          return reply
+            .code(surfaceAccess.statusCode)
+            .send(createUxFailureResult(surfaceAccess.envelope));
+        }
+
+        const { identity, caller, isSecuredMode, mode, effectivePermissions } = callerResolution;
+        const headers = stripInternalAuthHeaders(normalizeHeaders(request.headers));
         const declared =
           declaration.permissions ??
           manifest.permissions ??
           DEFAULT_PERMISSIONS;
+        const governanceGrants = identity ? effectivePermissions : undefined;
         const permissions = restrictAnalyticsReadPermissions(
-          restrictActivityPermissions(declared, identity?.permissions),
-          identity?.permissions,
+          restrictActivityPermissions(declared, governanceGrants),
+          governanceGrants,
         );
-        const stream = createSseStream(request, reply, {
+        const rawStream = createSseStream(request, reply, {
           logger: options.logger.child({ pluginId: manifest.id }),
           serviceId: options.serviceId,
           requestId,
@@ -84,6 +121,60 @@ export async function mountEventStreams(
           keepAliveMs:
             declaration.keepAliveMs ?? options.defaultKeepAliveMs ?? 30_000,
         });
+
+        const watcher = createStreamRevocationWatcher({
+          context: {
+            pluginId: manifest.id,
+            surface: "sse",
+            path: declaration.path,
+            tenantId: caller.tenantId,
+            projectId: caller.projectId,
+            caller,
+            tokenId: callerResolution.tokenId,
+            initialAuthorityValidUntil: callerResolution.authorityValidUntil,
+            requiredPermissions: surfaceAccess.requiredPermissions,
+            headers: request.headers,
+          },
+          streamAuthorizer: options.streamAuthorizer,
+          onRevocationSubscribe: options.onRevocationSubscribe,
+          eventBus: options.eventBus,
+          revocationSweepIntervalMs: options.revocationSweepIntervalMs,
+          onRevoked: (_reason, missingPermission) => {
+            rawStream.send(
+              "error",
+              createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                correlationId: requestId,
+                details: {
+                  permission:
+                    missingPermission ??
+                    surfaceAccess.requiredPermissions[0] ??
+                    `plugin:${manifest.id}:access`,
+                },
+              }),
+            );
+            rawStream.close("permission_revoked");
+          },
+        });
+        rawStream.onCleanup(() => watcher.dispose());
+
+        const guardedStream: SseStream = {
+          ...rawStream,
+          send(event, data, id) {
+            if (watcher.isRevoked()) {
+              return false;
+            }
+            if (
+              callerResolution.authorityValidUntil !== undefined &&
+              !options.streamAuthorizer &&
+              Date.now() >= callerResolution.authorityValidUntil
+            ) {
+              void watcher.recheck();
+              return false;
+            }
+            return rawStream.send(event, data, id);
+          },
+        };
+
         const hostContext: RestHostContext = {
           host: "rest",
           ...(identity?.canApprove ? { canApprove: true } : {}),
@@ -104,10 +195,12 @@ export async function mountEventStreams(
           pluginVersion: manifest.version,
           requestId,
           ...(identity ? { projectId: identity.projectId, tenantId: identity.tenantId } : {}),
-          ...(identity?.userId ? { userId: identity.userId } : {}),
-          mode: identity?.mode ?? (isSecuredMode ? "secured" : "local"),
+          ...(caller.userId ? { userId: caller.userId } : {}),
+          caller,
+          mode,
           permissions,
           hostContext,
+          configSection: manifest.configSection,
         };
         const execute = async (input: EventStreamInput) => {
           const executionId = createExecutionId();
@@ -124,11 +217,11 @@ export async function mountEventStreams(
             throw new ErrorEnvelopeError(result.error.envelope);
           }
         };
-        stream.onError((error) => {
-          void execute({ event: "error", error, sender: stream }).catch(
+        rawStream.onError((error) => {
+          void execute({ event: "error", error, sender: guardedStream }).catch(
             (handlerError) => {
               if (handlerError instanceof ErrorEnvelopeError) {
-                stream.send("error", handlerError.envelope);
+                rawStream.send("error", handlerError.envelope);
               } else {
                 options.logger.error("SSE error handler transport failed", handlerError instanceof Error ? handlerError : new Error(String(handlerError)), { pluginId: manifest.id, path });
               }
@@ -136,19 +229,20 @@ export async function mountEventStreams(
           );
         });
         try {
-          await execute({ event: "connect", sender: stream });
+          await execute({ event: "connect", sender: guardedStream });
         } catch (error) {
+          watcher.dispose();
           if (!(error instanceof ErrorEnvelopeError)) {throw error;}
-          stream.send("error", error.envelope);
-          stream.close("handler_error");
+          rawStream.send("error", error.envelope);
+          rawStream.close("handler_error");
           return;
         }
-        stream.onCleanup(() => {
+        rawStream.onCleanup(() => {
           void execute({ event: "disconnect" }).catch((error) => {
             if (!(error instanceof ErrorEnvelopeError)) {options.logger.error("SSE disconnect transport failed", error instanceof Error ? error : new Error(String(error)), { pluginId: manifest.id, path });}
           });
         });
-        await stream.closed;
+        await rawStream.closed;
       });
       mounted += 1;
     } catch (error) {

@@ -8,13 +8,21 @@ import { bindPluginAnalytics } from '@kb-labs/core-platform';
 import type {
   PluginContextV3,
   PluginContextDescriptor,
+  PluginCallerContext,
+  PluginCallerDescriptor,
+  HostContext,
   PlatformServices,
   PluginServices,
   UIFacade,
   CleanupFn,
   ProcessIdentity,
 } from "@kb-labs/plugin-contracts";
-import { getLoggerMetadataFromHost } from "@kb-labs/plugin-contracts";
+import {
+  WILDCARD_PERMISSION,
+  getLoggerMetadataFromHost,
+  permissionSetAllows,
+  resolvePluginPermissionId,
+} from "@kb-labs/plugin-contracts";
 import { bindPluginActivity, createContextLogger, createErrorEnvelope } from "@kb-labs/core-platform";
 
 import { createId } from "../utils/index.js";
@@ -134,13 +142,16 @@ export function createPluginContextV3<TConfig = unknown>(
     adapterMiddlewares,
   } = options;
 
+  // Sanitize internal forwarded-auth headers before exposing hostContext to plugins or log metadata (S-403.3).
+  const sanitizedHostContext = sanitizeHostContext(descriptor.hostContext);
+
   // 1. Build stable correlation IDs.
   // Preserve incoming request/trace when available to keep cross-node correlation intact.
   const requestId = descriptor.requestId || createId();
   const hostTraceId =
-    "traceId" in descriptor.hostContext &&
-    typeof descriptor.hostContext.traceId === "string"
-      ? descriptor.hostContext.traceId
+    "traceId" in sanitizedHostContext &&
+    typeof sanitizedHostContext.traceId === "string"
+      ? sanitizedHostContext.traceId
       : undefined;
   const descriptorMeta = descriptor as unknown as Record<string, unknown>;
   const traceId =
@@ -198,8 +209,8 @@ export function createPluginContextV3<TConfig = unknown>(
     });
   }
   const hostSecured =
-    (descriptor.hostContext.host === 'rest' && descriptor.hostContext.securedMode === true) ||
-    (descriptor.hostContext.host === 'ws' && descriptor.hostContext.securedMode === true);
+    (sanitizedHostContext.host === 'rest' && sanitizedHostContext.securedMode === true) ||
+    (sanitizedHostContext.host === 'ws' && sanitizedHostContext.securedMode === true);
   const mode =
     descriptor.mode ??
     (hostSecured || process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET)
@@ -213,6 +224,12 @@ export function createPluginContextV3<TConfig = unknown>(
     actorType: 'plugin',
     principalId: descriptor.pluginId,
   });
+  const caller = materializeCallerContext({
+    pluginId: descriptor.pluginId,
+    mode,
+    caller: descriptor.caller,
+    executionScope,
+  });
   const governedPlatform = applyPluginGovernance(
     scopedPlatform,
     descriptor.permissions,
@@ -224,12 +241,12 @@ export function createPluginContextV3<TConfig = unknown>(
   );
 
   // 5.1. Enrich logger with host context (observability fields)
-  const loggerMeta = getLoggerMetadataFromHost(descriptor.hostContext);
+  const loggerMeta = getLoggerMetadataFromHost(sanitizedHostContext);
   const protectedLogger = createContextLogger(governedPlatform.logger, {
     applicationId: String(loggerMeta.applicationId ?? "plugin-runtime"),
     serviceId: String(loggerMeta.serviceId ?? "plugin-runtime"),
     instanceId: String(loggerMeta.instanceId ?? `${process.pid}`),
-    layer: String(loggerMeta.layer ?? descriptor.hostContext.host),
+    layer: String(loggerMeta.layer ?? sanitizedHostContext.host),
   })
     .with({
       ...loggerMeta,
@@ -348,6 +365,7 @@ export function createPluginContextV3<TConfig = unknown>(
     cwd,
     outdir: finalOutdir,
     config: undefined, // Config comes from platform.config, not descriptor
+    caller,
 
     // Cancellation
     signal,
@@ -361,7 +379,7 @@ export function createPluginContextV3<TConfig = unknown>(
     trace,
 
     // Host-specific
-    hostContext: descriptor.hostContext,
+    hostContext: sanitizedHostContext,
 
     // Services
     ui: finalUI,
@@ -377,6 +395,122 @@ export function createPluginContextV3<TConfig = unknown>(
     traceId,
     spanId,
   };
+}
+
+function isInternalForwardedHeaderName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower === 'x-internal-secret' || lower.startsWith('x-kb-auth-');
+}
+
+function sanitizeHostContext(hostContext: HostContext): HostContext {
+  if (!('headers' in hostContext) || !hostContext.headers || typeof hostContext.headers !== 'object') {
+    return hostContext;
+  }
+  const sanitizedHeaders: Record<string, string> = {};
+  for (const [key, value] of Object.entries(hostContext.headers)) {
+    if (!isInternalForwardedHeaderName(key)) {
+      sanitizedHeaders[key] = value;
+    }
+  }
+  return {
+    ...hostContext,
+    headers: sanitizedHeaders,
+  };
+}
+
+function createReadonlyPermissionSet(permissions: readonly string[]): ReadonlySet<string> {
+  const set = new Set<string>(permissions);
+  const denyMutation = (): never => {
+    throw new TypeError('PluginCallerContext.permissions is read-only.');
+  };
+  Object.defineProperties(set, {
+    add: { value: denyMutation, writable: false, configurable: false },
+    delete: { value: denyMutation, writable: false, configurable: false },
+    clear: { value: denyMutation, writable: false, configurable: false },
+  });
+  return Object.freeze(set);
+}
+
+export function materializeCallerContext(input: {
+  pluginId: string;
+  mode: 'local' | 'secured';
+  caller?: PluginCallerDescriptor;
+  executionScope: { tenantId: string; projectId?: string; userId?: string };
+}): PluginCallerContext {
+  const fallbackDescriptor: PluginCallerDescriptor =
+    input.mode === 'local'
+      ? {
+          authenticated: true,
+          principalId: 'local-admin',
+          principalType: 'local',
+          tenantId: input.executionScope.tenantId,
+          projectId: input.executionScope.projectId,
+          userId: input.executionScope.userId,
+          permissions: [WILDCARD_PERMISSION],
+        }
+      : {
+          authenticated: false,
+          principalId: 'anonymous',
+          principalType: 'user',
+          tenantId: input.executionScope.tenantId,
+          projectId: input.executionScope.projectId,
+          permissions: [],
+        };
+
+  const resolved = input.caller ?? fallbackDescriptor;
+  const backingSet = new Set<string>(resolved.permissions);
+  const readonlyPermissions = createReadonlyPermissionSet(resolved.permissions);
+  const projectId = resolved.projectId ?? input.executionScope.projectId;
+  const userId = resolved.userId ?? input.executionScope.userId;
+
+  const hasPermission = (permissionId: string): boolean =>
+    permissionSetAllows(backingSet, permissionId, input.pluginId);
+
+  const requirePermission = (permissionId: string): void => {
+    const canonicalPermission = resolvePluginPermissionId(input.pluginId, permissionId);
+    if (!permissionSetAllows(backingSet, canonicalPermission)) {
+      throw callerPermissionDenied(canonicalPermission);
+    }
+  };
+
+  const callerContext: PluginCallerContext = {
+    authenticated: Boolean(resolved.authenticated),
+    principalId: resolved.principalId,
+    principalType: resolved.principalType,
+    ...(resolved.source !== undefined ? { source: resolved.source } : {}),
+    ...(resolved.assurance !== undefined ? { assurance: resolved.assurance } : {}),
+    tenantId: resolved.tenantId || input.executionScope.tenantId,
+    ...(projectId !== undefined ? { projectId } : {}),
+    ...(userId !== undefined ? { userId } : {}),
+    permissions: readonlyPermissions,
+    ...(resolved.policyRevision !== undefined ? { policyRevision: resolved.policyRevision } : {}),
+    hasPermission,
+    requirePermission,
+  };
+
+  return Object.freeze(callerContext);
+}
+
+function callerPermissionDenied(permission: string): Error & {
+  code: 'KB_AUTH_FORBIDDEN';
+  httpStatus: 403;
+  statusCode: 403;
+  hint: string;
+  details?: Record<string, unknown>;
+  envelope: ReturnType<typeof createErrorEnvelope>;
+} {
+  const envelope = createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+    details: { permission },
+  });
+  return Object.assign(new Error(envelope.message), {
+    name: 'CallerPermissionError',
+    code: 'KB_AUTH_FORBIDDEN' as const,
+    httpStatus: 403 as const,
+    statusCode: 403 as const,
+    hint: envelope.hint,
+    details: envelope.details,
+    envelope,
+  });
 }
 
 function commandUIContractViolation(method: 'json' | 'error'): Error & { code: string; hint: string } {

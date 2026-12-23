@@ -37,6 +37,8 @@ export class HostAgentTransport implements IGatewayClient {
       command: `${request.pluginId}:${request.handlerRef}`,
       params: {
         exportName: request.exportName,
+        ...(request.commandPath ? { commandPath: request.commandPath } : {}),
+        ...(request.projectId ? { projectId: request.projectId } : {}),
         input: request.input,
         timeoutMs: request.timeoutMs,
       },

@@ -145,4 +145,57 @@ describe('secured project runtime command execution', () => {
     await expect(running).resolves.toBe(130);
     expect(cancel).toHaveBeenCalledTimes(1);
   });
+
+  // case: S-402.4, S-402.6
+  it('forwards projectId and commandPath in POST /api/v1/execute payload when useProjectRuntime is false', async () => {
+    const done = {
+      type: 'execution:done',
+      requestId: 'req-generic',
+      executionId: 'exec-generic',
+      exitCode: 0,
+      durationMs: 2,
+      metadata: { result: { ok: true } },
+    } as const;
+    const execute = vi.fn(async function* () { yield done; });
+    const executeProject = vi.fn(async function* () { yield done; });
+    const client = {
+      execute,
+      executeProject,
+      cancel: vi.fn(),
+      subscribe: vi.fn(),
+      ping: vi.fn(),
+      close: vi.fn(),
+    } as unknown as IGatewayClient;
+
+    const exitCode = await executeViaGateway(client, {
+      commandId: 'demo-plain:hello',
+      projectId: 'project-alpha',
+      useProjectRuntime: false,
+      argv: ['--verbose'],
+      flags: { verbose: true },
+      manifestCmd: {
+        manifest: {
+          id: '@kb-labs/demo-plain',
+          group: 'demo-plain',
+          segments: ['demo-plain', 'hello'],
+          v3Manifest: {
+            id: '@kb-labs/demo-plain',
+            cli: { commands: [{ path: 'demo-plain hello', handler: './dist/hello.js#run' }] },
+          },
+        },
+      } as never,
+      resultWriter: vi.fn(),
+    });
+
+    expect(exitCode).toBe(0);
+    expect(executeProject).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledWith({
+      pluginId: '@kb-labs/demo-plain',
+      handlerRef: './dist/hello.js',
+      exportName: 'run',
+      commandPath: 'demo-plain hello',
+      projectId: 'project-alpha',
+      input: { argv: ['--verbose'], flags: { verbose: true } },
+    });
+  });
 });

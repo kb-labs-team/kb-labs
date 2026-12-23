@@ -4,7 +4,7 @@ import { createBrowserRouter, matchPath, Navigate, Outlet, useLocation, useNavig
 import { useAuth } from './auth/auth-provider';
 import { RequireAuth, RequirePermission } from './auth/guards';
 import { getStudioAccess } from './auth/studio-access';
-import { AdministrationPage, UserAdministrationGuard, AccountGuard } from './modules/admin/administration-page';
+import { AdministrationPage, UserAdministrationGuard, HumanOnlyGuard, AccountGuard } from './modules/admin/administration-page';
 import { PlatformOverviewPage } from './modules/admin/platform-overview-page';
 import { ApiRoutesPage } from './modules/admin/api-routes-page';
 import { PLATFORM_ADMIN_PATHS } from './modules/admin/platform-paths';
@@ -23,6 +23,9 @@ import { ChangePasswordPage } from './pages/change-password-page';
 import { ApiTokensPage } from './pages/api-tokens-page';
 import { AdminUsersPage } from './pages/admin-users-page';
 import { AdminInvitesPage } from './pages/admin-invites-page';
+import { AdminRolesPage } from './pages/admin-roles-page';
+import { ProjectAccessPage } from './pages/project-access-page';
+import { RecoverOwnerPage } from './pages/recover-owner-page';
 import { ResetPasswordPage } from './pages/reset-password-page';
 import { PluginPageV2 } from './routes/plugin-page-v2';
 import { PageTransition } from './components/page-transition';
@@ -42,6 +45,7 @@ import { NavigationItemsProvider } from './providers/navigation-items-provider';
 import { buildAppsNavigation, getOrderedSections, resolveAppSection, type AppNavigationEntry } from './utils/build-apps-navigation';
 import { splitPinnedNavigation } from './utils/navigation-pins';
 import { buildPluginNavModel, type PluginNavModel } from './utils/plugin-navigation';
+import { canMountPluginPanel } from './utils/plugin-access';
 import { PluginContextPanel, usePluginAttention } from './components/plugin-context-panel';
 import { ProjectSwitchLoading } from './providers/project-switch-loading';
 import { MarketplacePanel } from './modules/plugins/components/marketplace-panel';
@@ -59,7 +63,7 @@ import { projectsRoutes, projectsNavigation } from './modules/projects/routes';
 import { pluginsRoutes, pluginsNavigation } from './modules/plugins/routes';
 import { observabilityRoutes, observabilityNavigation } from './modules/observability/routes';
 import { adminNavigation } from './modules/admin/admin-navigation';
-import { Palette, PanelsTopLeft, FlaskConical, Shield, ListTree, Folder, Activity, Check, EyeOff, Plus } from 'lucide-react';
+import { Palette, PanelsTopLeft, FlaskConical, Shield, ListTree, Folder, Activity, Check, EyeOff, KeyRound, Plus } from 'lucide-react';
 import { settingsRoutes, settingsNavigation } from './modules/settings/routes';
 import { workflowRoutes, workflowNavigation } from './modules/workflow/routes';
 import { getStudioEnv } from './config/env';
@@ -134,16 +138,33 @@ function LayoutContent() {
 
   const handleLogout = React.useCallback(async () => {
     logger.info('User logout initiated');
-    await auth.logout();
+    const result = await auth.logout();
+    if (result && typeof result === 'object' && result.upstreamLogoutUrl) {
+      return;
+    }
+    if (result && typeof result === 'object' && result.proxyManaged) {
+      navigate('/login?logout=proxy-managed');
+      return;
+    }
     navigate('/login');
   }, [auth, logger, navigate]);
 
   const hasData = registry.plugins.length > 0;
-  // Build plugin nav from V2 registry menus
+  // Build plugin nav from V2 registry menus (gated on live project permissions)
   const pluginNavModel = React.useMemo<PluginNavModel[]>(() => {
-    if (!hasData) {return [];}
-    return buildPluginNavModel(registry, auth.permissions);
-  }, [registry, hasData, auth.permissions]);
+    if (!hasData || auth.isProjectPermissionsLoading) {
+      return [];
+    }
+    return buildPluginNavModel(registry, auth.permissions, {
+      enforcePluginAccess: auth.enforcePluginAccess,
+    });
+  }, [
+    registry,
+    hasData,
+    auth.permissions,
+    auth.isProjectPermissionsLoading,
+    auth.enforcePluginAccess,
+  ]);
 
   const orderedSections = React.useMemo(
     () => getOrderedSections(settings.navigation),
@@ -398,8 +419,25 @@ function LayoutContent() {
       children: buildAppsNavigation(remainingEntries, settings.navigation),
     });
   }
-  if (access.canAdminister) allNavigationItems.push(adminNavigation(access));
-  allNavigationItems.push(settingsSection);
+  if (access.canAdminister) {
+    allNavigationItems.push(adminNavigation(access));
+  }
+  const canManageProjectAccess =
+    auth.status === 'authenticated' &&
+    !access.isMachine &&
+    (auth.permissions.has('*') ||
+      auth.permissions.has('project:members:manage') ||
+      auth.permissions.has('users:read'));
+  const effectiveSettingsSection: NavigationItem = canManageProjectAccess
+    ? {
+        ...settingsSection,
+        children: [
+          ...(settingsSection.children ?? []),
+          { key: 'project-access', path: '/settings/access', label: 'Project access', icon: <KeyRound size={16} /> },
+        ],
+      }
+    : settingsSection;
+  allNavigationItems.push(effectiveSettingsSection);
   const hiddenSet = new Set(settings.navigation.hidden);
   const annotateAttention = (items: NavigationItem[]): NavigationItem[] => items.map(item => ({
     ...item,
@@ -448,12 +486,21 @@ function LayoutContent() {
             : activePlugin ? `plugin-${activePlugin.pluginId}` : undefined,
           renderContextPanel: (closeOverlay) => marketplaceActive
             ? <MarketplacePanel key={projectId} onAfterNavigate={closeOverlay} />
-            : activePlugin && activeContribution?.panel
+            : activePlugin && activeContribution?.panel && !auth.isProjectPermissionsLoading &&
+              canMountPluginPanel(activeContribution, auth.permissions, { enforcePluginAccess: auth.enforcePluginAccess })
               ? <PluginContextPanel key={JSON.stringify([projectId, identityScope, activeContribution])}
                   plugin={activeContribution} model={activePlugin} projectId={projectId}
                   onAfterNavigate={closeOverlay} />
               : undefined,
-          hasContextPanel: Boolean(marketplaceActive || (activePlugin && activeContribution?.panel)),
+          hasContextPanel: Boolean(
+            marketplaceActive ||
+              (activePlugin &&
+                activeContribution?.panel &&
+                !auth.isProjectPermissionsLoading &&
+                canMountPluginPanel(activeContribution, auth.permissions, {
+                  enforcePluginAccess: auth.enforcePluginAccess,
+                })),
+          ),
           expandedKeys: settings.navigation.expanded,
           onExpandedChange: (expanded) => updateSettings({ navigation: { ...settings.navigation, expanded } }),
           onReorderPinned: (nextVisibleOrder) => {
@@ -524,6 +571,28 @@ function LayoutContent() {
 
 function Layout() {
   const { projectId } = useProjectContext();
+  const auth = useAuth();
+  const refreshPermissions = auth.refreshPermissions;
+
+  // Ensure initial restored projectId loads project-scoped permissions once authenticated.
+  React.useEffect(() => {
+    if (
+      auth.status === 'authenticated' &&
+      projectId &&
+      refreshPermissions &&
+      auth.activePermissionsProjectId !== projectId &&
+      !auth.isProjectPermissionsLoading
+    ) {
+      void refreshPermissions(projectId);
+    }
+  }, [
+    auth.status,
+    projectId,
+    refreshPermissions,
+    auth.activePermissionsProjectId,
+    auth.isProjectPermissionsLoading,
+  ]);
+
   if (!projectId) { return null; }
 
   return (
@@ -542,6 +611,11 @@ export const router = createBrowserRouter([
   {
     path: '/login',
     element: <LoginPage />,
+    errorElement: <ErrorBoundary />,
+  },
+  {
+    path: '/recover',
+    element: <RecoverOwnerPage />,
     errorElement: <ErrorBoundary />,
   },
   {
@@ -606,8 +680,23 @@ export const router = createBrowserRouter([
         errorElement: <ErrorBoundary />,
       },
       {
+        path: '/admin/roles',
+        element: <HumanOnlyGuard><AdminRolesPage /></HumanOnlyGuard>,
+        errorElement: <ErrorBoundary />,
+      },
+      {
         path: '/admin/invites',
         element: <UserAdministrationGuard permission="invites:read"><AdminInvitesPage /></UserAdministrationGuard>,
+        errorElement: <ErrorBoundary />,
+      },
+      {
+        path: '/projects/:projectId/access',
+        element: <HumanOnlyGuard><ProjectAccessPage /></HumanOnlyGuard>,
+        errorElement: <ErrorBoundary />,
+      },
+      {
+        path: '/settings/access',
+        element: <HumanOnlyGuard><ProjectAccessPage /></HumanOnlyGuard>,
         errorElement: <ErrorBoundary />,
       },
       {

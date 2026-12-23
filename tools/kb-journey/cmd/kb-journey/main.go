@@ -24,6 +24,7 @@ import (
 	"github.com/kb-labs/kb-journey/internal/registry"
 	"github.com/kb-labs/kb-journey/internal/shards"
 	"github.com/kb-labs/kb-journey/internal/spec"
+	authsuites "github.com/kb-labs/kb-journey/suites/auth"
 	"github.com/kb-labs/kb-journey/suites/installer"
 	"github.com/kb-labs/kb-journey/suites/mcp"
 	"github.com/kb-labs/kb-journey/suites/plugins"
@@ -165,14 +166,26 @@ func builtinSuites(cfg builtinSuiteConfig) map[string]*cases.Suite {
 		RepoRoot:     cfg.WorkspaceRoot,
 		Env:          cfg.Env,
 	})
+	authCLISSOAndProxySuite := authsuites.NewAuthCLISSOAndProxySuite(authsuites.AuthCLISSOAndProxyConfig{
+		RepoRoot:  cfg.WorkspaceRoot,
+		CLIScript: cfg.CLIBin,
+		Env:       cfg.Env,
+	})
+	authTxRecoveryAndStreamsSuite := authsuites.NewAuthTransactionsRecoveryAndStreamsSuite(authsuites.AuthTransactionsRecoveryAndStreamsConfig{
+		RepoRoot:  cfg.WorkspaceRoot,
+		CLIScript: cfg.CLIBin,
+		Env:       cfg.Env,
+	})
 
 	return map[string]*cases.Suite{
-		smoke.Name:                  smoke,
-		workflowsSuite.Name:         workflowsSuite,
-		mcpSuite.Name:               mcpSuite,
-		projectsSuite.Name:          projectsSuite,
-		pluginsSuite.Name:           pluginsSuite,
-		installerCorepackSuite.Name: installerCorepackSuite,
+		smoke.Name:                         smoke,
+		workflowsSuite.Name:                workflowsSuite,
+		mcpSuite.Name:                      mcpSuite,
+		projectsSuite.Name:                 projectsSuite,
+		pluginsSuite.Name:                  pluginsSuite,
+		installerCorepackSuite.Name:        installerCorepackSuite,
+		authCLISSOAndProxySuite.Name:       authCLISSOAndProxySuite,
+		authTxRecoveryAndStreamsSuite.Name: authTxRecoveryAndStreamsSuite,
 	}
 }
 
@@ -822,6 +835,15 @@ func executeLoadedSpec(ctx context.Context, loadedSpec *spec.JourneySpec, loaded
 			diag.WithHint("Pass one or more scenario IDs declared in the spec's scenarios list."))
 	}
 	var hostStateDir string
+	if len(opts.Env) == 0 {
+		envMap := make(map[string]string)
+		for _, entry := range os.Environ() {
+			if k, v, ok := strings.Cut(entry, "="); ok {
+				envMap[k] = v
+			}
+		}
+		opts.Env = envMap
+	}
 	gwClient := auth.NewGatewayClient(auth.GatewayConfig{
 		BaseURL: opts.BaseURL,
 		Env:     opts.Env,

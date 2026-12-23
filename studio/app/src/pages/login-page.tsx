@@ -1,30 +1,15 @@
 /**
  * @module @kb-labs/studio-app/pages/login-page
  *
- * Real login page for Studio (ADR-0020, Phase 2.4).
- *
- * Replaces the old fake role-select login placeholder.
- *
- * Behaviour:
- *   - On mount: GET /api/auth/providers to discover available providers.
- *   - For providers with kind='password': renders an email + password form.
- *   - For providers with kind='redirect' (OAuth/OIDC): renders a
- *     "Continue with {id}" link pointing at /api/auth/oauth/{id}/start.
- *     The link is a plain anchor — the gateway start endpoint replies with a
- *     302 to the upstream IdP, so a full-page navigation is exactly right
- *     (no JS, no fetch — the browser must follow cross-site redirects).
- *   - Submit: calls auth.login(email, password) from the AuthContext.
- *   - Success: navigates to /.
- *   - Failure: shows "Invalid credentials" (single message — never reveals
- *     which field was wrong, per CD-8).
- *   - Submit button is disabled while the request is in-flight.
- *   - No workspace/tenant field — tenant is resolved from the subdomain.
- *   - No role selector — roles are server-side only (CD-3).
+ * Dynamic Studio login page (ADR-0020, evolved in ADR-0063 §1.3 for schema-driven
+ * `credentials` adapters, multi-provider selection, OIDC/SAML `redirect` flows
+ * with `?returnTo=` preservation, and explicit proxy-managed logout notices).
  */
 
 import * as React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Building2, Lock } from 'lucide-react';
+import { Building2 } from 'lucide-react';
+import type { AuthCredentialFieldSchema, ProviderPublicDescriptor } from '@kb-labs/core-contracts';
 import { decodeUxSuccessResult } from '@kb-labs/core-platform/ux-result';
 import {
   UIAlert,
@@ -34,21 +19,83 @@ import {
   UIFormItem,
   UIInput,
   UIInputPassword,
+  UISegmented,
+  UISelect,
   useUIForm,
 } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '@/auth/auth-provider';
 import styles from './login-page.module.css';
 
-interface LoginFormValues {
-  email: string;
-  password: string;
+// ── Provider descriptor helpers ───────────────────────────────────────────────
+
+export interface StudioProviderDescriptor extends Omit<ProviderPublicDescriptor, 'kind'> {
+  readonly kind?: 'password' | 'credentials' | 'redirect' | 'request' | string;
+  readonly kinds?: readonly string[];
+  readonly displayName?: string;
 }
 
-// ── Provider types ────────────────────────────────────────────────────────────
+const DEFAULT_PASSWORD_FIELDS: readonly AuthCredentialFieldSchema[] = [
+  {
+    name: 'email',
+    label: 'Email',
+    type: 'email',
+    required: true,
+    secret: false,
+    autoComplete: 'email',
+  },
+  {
+    name: 'password',
+    label: 'Password',
+    type: 'password',
+    required: true,
+    secret: true,
+    autoComplete: 'current-password',
+  },
+];
 
-interface AuthProvider {
-  id: string;
-  kind: 'password' | string;
+const FALLBACK_EMAIL_PROVIDER: StudioProviderDescriptor = {
+  id: 'email-password',
+  kind: 'password',
+};
+
+function supportsCredentialsFlow(provider: StudioProviderDescriptor): boolean {
+  return (
+    provider.kind === 'password' ||
+    provider.kind === 'credentials' ||
+    Boolean(provider.flows?.includes('credentials')) ||
+    Boolean(provider.kinds?.includes('credentials')) ||
+    Boolean(provider.kinds?.includes('password'))
+  );
+}
+
+function supportsRedirectFlow(provider: StudioProviderDescriptor): boolean {
+  return (
+    provider.kind === 'redirect' ||
+    Boolean(provider.flows?.includes('redirect')) ||
+    Boolean(provider.kinds?.includes('redirect'))
+  );
+}
+
+function getProviderTitle(provider: StudioProviderDescriptor): string {
+  return provider.displayName ?? provider.label ?? provider.id;
+}
+
+function getProviderFields(provider: StudioProviderDescriptor): readonly AuthCredentialFieldSchema[] {
+  if (Array.isArray(provider.fields) && provider.fields.length > 0) {
+    return provider.fields;
+  }
+  return DEFAULT_PASSWORD_FIELDS;
+}
+
+function sanitizeReturnTo(candidate: string | null | undefined): string | null {
+  if (typeof candidate !== 'string') {
+    return null;
+  }
+  const trimmed = candidate.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return null;
+  }
+  return trimmed;
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -58,125 +105,315 @@ export function LoginPage() {
   const location = useLocation();
   const auth = useAuth();
 
-  // Destination after successful auth: the protected page that redirected here
-  // (passed via React Router state by RequireAuth), or '/' as fallback.
-  const from = (() => {
-    const target = (location.state as { from?: { pathname?: string; search?: string; hash?: string } } | null)?.from;
+  const searchParams = React.useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const queryReturnTo = React.useMemo(
+    () => sanitizeReturnTo(searchParams.get('returnTo')),
+    [searchParams],
+  );
+  const stateReturnTo = React.useMemo(() => {
+    const target = (
+      location.state as {
+        from?: { pathname?: string; search?: string; hash?: string };
+      } | null
+    )?.from;
     if (!target?.pathname) {
-      return '/';
+      return null;
     }
-    return `${target.pathname}${target.search ?? ''}${target.hash ?? ''}`;
-  })();
+    return sanitizeReturnTo(`${target.pathname}${target.search ?? ''}${target.hash ?? ''}`);
+  }, [location.state]);
+
+  const destination = queryReturnTo ?? stateReturnTo ?? '/';
+  const hasExplicitReturnTo = Boolean(queryReturnTo) || (stateReturnTo !== null && stateReturnTo !== '/');
+  const returnToQuery = hasExplicitReturnTo
+    ? `?returnTo=${encodeURIComponent(destination)}`
+    : '';
+
+  const isProxyManagedLogout =
+    searchParams.get('logout') === 'proxy-managed' || Boolean(auth.proxyLogoutNotice);
+  const oauthError = searchParams.get('error') === 'oauth';
 
   const { login } = auth;
-
-  const [form] = useUIForm<LoginFormValues>();
-  const [providers, setProviders] = React.useState<AuthProvider[]>([]);
+  const [form] = useUIForm<Record<string, string>>();
+  const [providers, setProviders] = React.useState<StudioProviderDescriptor[]>([]);
+  const [providersLoaded, setProvidersLoaded] = React.useState(false);
+  const [selectedProviderId, setSelectedProviderId] = React.useState<string>('email-password');
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
 
-  // Auto-navigate when auth resolves to authenticated (handles transparent
-  // token refresh: RequireAuth sends the user here while loading, auth-provider
-  // completes the refresh in the background, then we go back to `from`).
+  // Auto-navigate when auth resolves to authenticated, EXCEPT when displaying an
+  // explicit proxy-managed logout notice (S-398.15) where the upstream proxy may
+  // still assert ambient identity headers.
   React.useEffect(() => {
-    if (auth.status === 'authenticated') {
-      navigate(from, { replace: true });
+    if (auth.status === 'authenticated' && !isProxyManagedLogout) {
+      navigate(destination, { replace: true });
     }
-  }, [auth.status, navigate, from]);
+  }, [auth.status, navigate, destination, isProxyManagedLogout]);
 
   // Load available providers on mount.
   React.useEffect(() => {
+    let active = true;
     fetch('/api/auth/providers', { credentials: 'include' })
       .then((res) => (res.ok ? res.json() : Promise.resolve([])))
       .then((data: unknown) => {
-        // The gateway returns `{ providers: [...] }` (see gateway user-routes
-        // GET /auth/providers), wrapped by the Gateway success boundary. Keep
-        // accepting the unwrapped route shape for development servers.
-        const payload = data && typeof data === 'object' && (data as { ok?: unknown }).ok === true
-          ? decodeUxSuccessResult<unknown>(data)
-          : data;
+        if (!active) return;
+        const payload =
+          data && typeof data === 'object' && (data as { ok?: unknown }).ok === true
+            ? decodeUxSuccessResult<unknown>(data)
+            : data;
         const list = Array.isArray(payload)
           ? payload
           : Array.isArray((payload as { providers?: unknown })?.providers)
             ? (payload as { providers: unknown[] }).providers
             : [];
-        setProviders(list as AuthProvider[]);
+        const typed = list as StudioProviderDescriptor[];
+        setProviders(typed);
+        setProvidersLoaded(true);
       })
       .catch(() => {
-        // Providers endpoint is best-effort; default to showing password form.
-        setProviders([{ id: 'email-password', kind: 'password' }]);
+        if (!active) return;
+        setProviders([FALLBACK_EMAIL_PROVIDER]);
+        setProvidersLoaded(true);
       });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const handleSubmit = async (values: LoginFormValues) => {
+  const credentialProviders = React.useMemo(
+    () =>
+      providersLoaded
+        ? providers.filter(supportsCredentialsFlow)
+        : providers.length > 0
+          ? providers.filter(supportsCredentialsFlow)
+          : [FALLBACK_EMAIL_PROVIDER],
+    [providers, providersLoaded],
+  );
+
+  const redirectProviders = React.useMemo(
+    () => providers.filter(supportsRedirectFlow),
+    [providers],
+  );
+
+  // Ensure selectedProviderId points to an active credential provider whenever the list changes.
+  React.useEffect(() => {
+    if (credentialProviders.length === 0) {
+      return;
+    }
+    if (!credentialProviders.some((p) => p.id === selectedProviderId)) {
+      setSelectedProviderId(credentialProviders[0]!.id);
+    }
+  }, [credentialProviders, selectedProviderId]);
+
+  const selectedProvider = React.useMemo(
+    () =>
+      credentialProviders.find((p) => p.id === selectedProviderId) ?? credentialProviders[0],
+    [credentialProviders, selectedProviderId],
+  );
+
+  const activeFields = React.useMemo(
+    () => (selectedProvider ? getProviderFields(selectedProvider) : []),
+    [selectedProvider],
+  );
+
+  const handleSelectProvider = React.useCallback(
+    (nextId: string) => {
+      setSelectedProviderId(nextId);
+      setError(null);
+      form.resetFields();
+    },
+    [form],
+  );
+
+  const handleSubmit = async (values: Record<string, string>) => {
+    if (!selectedProvider) {
+      return;
+    }
     setError(null);
     setLoading(true);
     try {
-      await login(values.email, values.password);
-      navigate(from, { replace: true });
+      const credentials: Record<string, string> = {};
+      for (const field of activeFields) {
+        const raw = values[field.name];
+        if (typeof raw === 'string') {
+          const isOptional =
+            field.required === false || (field.required === undefined && field.type === 'otp');
+          if (!isOptional || raw.length > 0) {
+            credentials[field.name] = raw;
+          }
+        }
+      }
+
+      const isLegacyEmailPassword =
+        selectedProvider.id === 'email-password' &&
+        (!selectedProvider.fields || selectedProvider.fields.length === 0);
+
+      if (isLegacyEmailPassword) {
+        await login(credentials.email ?? '', credentials.password ?? '');
+      } else {
+        await login({
+          providerId: selectedProvider.id,
+          credentials,
+        });
+      }
+      auth.clearProxyLogoutNotice?.();
+      navigate(destination, { replace: true });
     } catch {
+      // Uniform failure message per CD-8 — never reveals which credential field failed.
       setError('Invalid credentials');
     } finally {
       setLoading(false);
     }
   };
 
-  // Show password form if any provider has kind='password', or if providers
-  // haven't loaded yet (default to password form so the page isn't blank).
-  const showPasswordForm =
-    providers.length === 0 || providers.some((p) => p.kind === 'password');
-
-  // Redirect (OAuth/OIDC) providers render as "Continue with {id}" links.
-  const redirectProviders = providers.filter((p) => p.kind === 'redirect');
+  const showCredentialForm = credentialProviders.length > 0 && Boolean(selectedProvider);
 
   return (
     <UIAuthShell
       title="Welcome back"
-      description="Access is invite-only — ask your workspace admin for credentials."
-      maxWidth={392}
+      description="Sign in with your workspace credentials or identity provider."
+      maxWidth={400}
     >
-      {/* Password form */}
-      {showPasswordForm && (
+      {/* Explicit proxy-managed session notice (S-398.15) */}
+      {isProxyManagedLogout && (
+        <div className={styles.notice} role="status" data-testid="proxy-logout-notice">
+          <UIAlert
+            variant="warning"
+            showIcon
+            message="Session managed by upstream authentication proxy"
+            description="Local Studio cookies were cleared, but your session is controlled by an upstream identity proxy. Sign out through your corporate proxy or close all browser windows to end access completely."
+          />
+        </div>
+      )}
+
+      {/* OAuth/SAML redirect callback failure notice (S-398.8 / S-399.3) */}
+      {oauthError && !error && (
+        <div className={styles.error}>
+          <UIAlert
+            variant="error"
+            showIcon
+            message="Single sign-on could not be completed. Verify your account access or try again."
+          />
+        </div>
+      )}
+
+      {/* Credential provider selector when multiple credential adapters are active (S-398.2) */}
+      {credentialProviders.length > 1 && selectedProvider && (
+        <div className={styles.providerSelector}>
+          {credentialProviders.length <= 3 ? (
+            <UISegmented
+              block
+              aria-label="Authentication provider"
+              value={selectedProvider.id}
+              options={credentialProviders.map((p) => ({
+                label: getProviderTitle(p),
+                value: p.id,
+              }))}
+              onChange={(val) => handleSelectProvider(String(val))}
+            />
+          ) : (
+            <UISelect
+              fullWidth
+              aria-label="Authentication provider"
+              value={selectedProvider.id}
+              options={credentialProviders.map((p) => ({
+                label: getProviderTitle(p),
+                value: p.id,
+              }))}
+              onChange={(val) => {
+                if (typeof val === 'string') {
+                  handleSelectProvider(val);
+                }
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Dynamic credentials form */}
+      {showCredentialForm && selectedProvider && (
         <UIForm
+          key={selectedProvider.id}
           aria-label="login form"
           form={form}
           layout="vertical"
           requiredMark={false}
-          onFinish={(values) => { void handleSubmit(values); }}
+          onFinish={(values) => {
+            void handleSubmit(values as Record<string, string>);
+          }}
         >
-          <div className={styles.fieldWrap}>
-            <UIFormItem
-              className={styles.field}
-              label="Email"
-              name="email"
-              rules={[
-                { required: true, message: 'Email is required' },
-                { type: 'email', message: 'Enter a valid email address' },
-              ]}
-            >
-              <UIInput id="email" type="email" autoComplete="email" size="middle" />
-            </UIFormItem>
-          </div>
+          {activeFields.map((field) => {
+            const isRequired =
+              field.required !== undefined ? field.required : field.type !== 'otp';
+            const rules: Array<Record<string, unknown>> = [];
+            if (isRequired) {
+              rules.push({ required: true, message: `${field.label} is required` });
+            }
+            if (field.type === 'email') {
+              rules.push({ type: 'email', message: 'Enter a valid email address' });
+            }
+            if (typeof field.maxLength === 'number' && field.maxLength > 0) {
+              rules.push({
+                max: field.maxLength,
+                message: `${field.label} must be at most ${field.maxLength} characters`,
+              });
+            }
 
-          <div className={styles.fieldWrap}>
-            <UIFormItem
-              className={styles.field}
-              label="Password"
-              name="password"
-              rules={[{ required: true, message: 'Password is required' }]}
-            >
-              <UIInputPassword id="password" autoComplete="current-password" size="middle" />
-            </UIFormItem>
-          </div>
+            return (
+              <div key={field.name} className={styles.fieldWrap}>
+                <UIFormItem
+                  className={styles.field}
+                  label={field.label}
+                  name={field.name}
+                  rules={rules}
+                >
+                  {field.type === 'password' ? (
+                    <UIInputPassword
+                      id={field.name}
+                      autoComplete={field.autoComplete ?? 'current-password'}
+                      maxLength={field.maxLength}
+                      placeholder={field.placeholder}
+                      size="middle"
+                    />
+                  ) : field.type === 'otp' ? (
+                    <UIInput
+                      id={field.name}
+                      type={field.secret ? 'password' : 'text'}
+                      inputMode="numeric"
+                      autoComplete={field.autoComplete ?? 'one-time-code'}
+                      maxLength={field.maxLength}
+                      placeholder={field.placeholder}
+                      size="middle"
+                    />
+                  ) : field.type === 'email' ? (
+                    <UIInput
+                      id={field.name}
+                      type="email"
+                      autoComplete={field.autoComplete ?? 'email'}
+                      maxLength={field.maxLength}
+                      placeholder={field.placeholder}
+                      size="middle"
+                    />
+                  ) : (
+                    <UIInput
+                      id={field.name}
+                      type="text"
+                      autoComplete={field.autoComplete ?? 'username'}
+                      maxLength={field.maxLength}
+                      placeholder={field.placeholder}
+                      size="middle"
+                    />
+                  )}
+                </UIFormItem>
+              </div>
+            );
+          })}
 
-          {/* Error message */}
           {error && (
             <div className={styles.error}>
               <UIAlert variant="error" message={error} showIcon />
             </div>
           )}
 
-          {/* Submit */}
           <UIButton
             htmlType="submit"
             variant="primary"
@@ -190,40 +427,24 @@ export function LoginPage() {
         </UIForm>
       )}
 
-      {/* Divider between password form and redirect providers */}
-      {showPasswordForm && (
+      {/* Divider when both credential form and redirect SSO providers exist */}
+      {showCredentialForm && redirectProviders.length > 0 && (
         <div aria-hidden="true" className={styles.divider}>
           or
         </div>
       )}
 
-      {/* Redirect (OAuth/OIDC) providers */}
-      {redirectProviders.map((p) => (
+      {/* Redirect (OIDC / OAuth2 / SAML 2.0) providers */}
+      {redirectProviders.map((provider) => (
         <a
-          key={p.id}
-          href={`/api/auth/oauth/${p.id}/start`}
+          key={provider.id}
+          href={`/api/auth/oauth/${encodeURIComponent(provider.id)}/start${returnToQuery}`}
           className={styles.providerLink}
         >
           <Building2 size={16} aria-hidden="true" />
-          Continue with {p.id}
+          Continue with {getProviderTitle(provider)}
         </a>
       ))}
-
-      {/* SSO — planned, not wired up yet: shown disabled to signal the
-          upcoming corporate-identity login path (Okta/Azure AD/etc). */}
-      <button
-        type="button"
-        disabled
-        className={styles.providerLinkDisabled}
-        title="Coming soon"
-      >
-        <Building2 size={16} aria-hidden="true" />
-        Continue with corporate SSO
-        <span className={styles.soonBadge}>
-          <Lock size={10} aria-hidden="true" />
-          Soon
-        </span>
-      </button>
     </UIAuthShell>
   );
 }

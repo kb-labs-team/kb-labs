@@ -54,6 +54,7 @@ export {
   buildStudioRegistry,
   manifestToStudioRegistryEntry,
   registerPluginRegistryRoutes,
+  type PluginRegistryCallerContext,
   type PluginRegistryManifestEntry,
   type PluginRegistryResponse,
   type PluginRegistryRoutesOptions,

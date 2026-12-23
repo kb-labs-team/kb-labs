@@ -25,13 +25,40 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import fastifyWebsocket from "@fastify/websocket";
 import WebSocket from "ws";
-import { FORWARDED_IDENTITY_HEADER_NAMES } from "@kb-labs/gateway-contracts";
+import {
+  FORWARDED_IDENTITY_HEADER_NAMES,
+  forwardedIdentityHeaders,
+  stripForwardedIdentityHeaders,
+  type AuthContext,
+} from "@kb-labs/gateway-contracts";
 import { pumpBidirectional } from "./ws/pump.js";
 import { createErrorEnvelope, getCatalogEntry, isErrorCode, isErrorEnvelope, normalizeHttpFailure, type ErrorEnvelope } from "@kb-labs/core-platform";
-import { PERMISSIONS } from "@kb-labs/core-contracts";
+import type { IEventBus } from "@kb-labs/core-platform/adapters";
+import {
+  PERMISSIONS,
+  permissionSetAllows,
+  pluginAccessPermissionId,
+  resolvePluginPermissionId,
+} from "@kb-labs/core-contracts";
+import {
+  RBAC_UPDATED_TOPIC,
+  type ApiTokensStore,
+  type IPolicyDecisionPoint,
+  type SessionsStore,
+  type UnifiedPolicyDecisionPoint,
+  type UsersStore,
+} from "@kb-labs/gateway-auth";
 import type { IServiceTransport, ProjectServiceConnectionInfo } from "@kb-labs/core-platform";
-import { validateProjectServiceDeclarations, type ProjectServiceDeclaration } from "@kb-labs/plugin-contracts";
+import {
+  getSurfaceRequiredPermissions,
+  resolvePluginBasePath,
+  validateProjectServiceDeclarations,
+  type IEntityRegistry,
+  type ManifestV3,
+  type ProjectServiceDeclaration,
+} from "@kb-labs/plugin-contracts";
 import { createUxFailureResult, createUxSuccessResult } from "@kb-labs/core-platform/ux-result";
+import { authContextToPrincipal } from "./auth/session-assurance.js";
 import { gatewayRequestUrl } from "./auth/tokens.js";
 import { isTrustedGatewayOrigin, type ProjectOriginTrustOptions } from "./project-origin.js";
 
@@ -283,7 +310,7 @@ export function attachStateDaemonSecretHeader(
       : PERMISSIONS.PLATFORM_SETTINGS_WRITE;
   const authorized =
     !options.authEnabled ||
-    Boolean(options.authContext?.permissions.includes(requiredPermission));
+    Boolean(options.authContext && permissionSetAllows(options.authContext.permissions, requiredPermission));
   if (!authorized) {
     return headers;
   }
@@ -377,6 +404,255 @@ function forward(
   });
 }
 
+export interface ProjectRoutingRbacOptions {
+  readonly pdp?: IPolicyDecisionPoint;
+  readonly internalSecret?: string;
+  readonly eventBus?: IEventBus;
+  readonly users?: Pick<UsersStore, "getById">;
+  readonly sessions?: Pick<SessionsStore, "hasActiveFamily">;
+  readonly apiTokens?: Pick<ApiTokensStore, "findActiveById">;
+  readonly catalog?: IEntityRegistry;
+  readonly getManifests?: () => readonly { pluginId: string; manifest: ManifestV3 }[];
+}
+
+function isUnifiedPdp(pdp?: IPolicyDecisionPoint): pdp is UnifiedPolicyDecisionPoint {
+  return Boolean(pdp && "enumerateScopedPermissions" in pdp && typeof pdp.enumerateScopedPermissions === "function");
+}
+
+function normalizeMountBasePath(basePath: string): string {
+  const withLeadingSlash = basePath.startsWith("/") ? basePath : `/${basePath}`;
+  const stripped = withLeadingSlash.replace(/^\/(?:api\/)?v1(?=\/|$)/, "");
+  const collapsed = stripped.replace(/\/+/g, "/").replace(/\/+$/, "");
+  return collapsed || "/";
+}
+
+function decodePathSegments(pathname: string): string {
+  const parts = pathname.split("/").filter(Boolean).map((seg) => {
+    try {
+      return decodeURIComponent(seg);
+    } catch {
+      return seg;
+    }
+  });
+  return parts.length > 0 ? `/${parts.join("/")}` : "/";
+}
+
+function isUnderMountBase(actualPath: string, mountBase: string): boolean {
+  if (mountBase === "/") {
+    return false;
+  }
+  return actualPath === mountBase || actualPath.startsWith(`${mountBase}/`);
+}
+
+interface MountedPluginRouteEntry {
+  readonly pluginId: string;
+  readonly manifest: ManifestV3;
+  readonly restBase: string;
+  readonly sseBase: string;
+  readonly wsBase: string;
+}
+
+function buildMountedPluginRouteIndex(
+  manifests: readonly { pluginId: string; manifest: ManifestV3 }[],
+): MountedPluginRouteEntry[] {
+  return manifests.map((entry) => ({
+    pluginId: entry.manifest.id || entry.pluginId,
+    manifest: entry.manifest,
+    restBase: normalizeMountBasePath(resolvePluginBasePath(entry.manifest, "rest", "/v1")),
+    sseBase: normalizeMountBasePath(resolvePluginBasePath(entry.manifest, "sse", "/v1")),
+    wsBase: normalizeMountBasePath(resolvePluginBasePath(entry.manifest, "ws", "/v1")),
+  }));
+}
+
+function matchMountedBase(
+  entries: readonly MountedPluginRouteEntry[],
+  actualPath: string,
+  pickBases: (entry: MountedPluginRouteEntry) => readonly string[],
+): { entry: MountedPluginRouteEntry; base: string; subPath: string } | undefined {
+  let best: { entry: MountedPluginRouteEntry; base: string; subPath: string } | undefined;
+  for (const entry of entries) {
+    for (const rawBase of pickBases(entry)) {
+      const base = normalizeMountBasePath(rawBase);
+      if (!isUnderMountBase(actualPath, base)) {
+        continue;
+      }
+      if (!best || base.length > best.base.length) {
+        const sub = actualPath.slice(base.length);
+        best = { entry, base, subPath: sub ? (sub.startsWith("/") ? sub : `/${sub}`) : "/" };
+      }
+    }
+  }
+  return best;
+}
+
+function extractProjectPluginIdFromSuffix(
+  suffixPath: string,
+  manifests?: readonly { pluginId: string; manifest: ManifestV3 }[],
+  kind: "ws" | "sse" = "sse",
+): string | undefined {
+  const actualPath = decodePathSegments(suffixPath);
+  if (manifests && manifests.length > 0) {
+    const index = buildMountedPluginRouteIndex(manifests);
+    const matched = matchMountedBase(
+      index,
+      actualPath,
+      kind === "ws"
+        ? (entry) => [entry.wsBase]
+        : (entry) => [entry.restBase, entry.sseBase],
+    );
+    if (matched) {
+      return matched.entry.pluginId;
+    }
+  }
+  const parts = suffixPath.split("/").filter(Boolean);
+  if ((parts[0] === "plugins" || (parts[0] === "ws" && parts[1] === "plugins"))) {
+    const startIdx = parts[0] === "ws" ? 2 : 1;
+    const first = parts[startIdx];
+    if (!first) {return undefined;}
+    if (first.startsWith("@") && parts[startIdx + 1]) {
+      return `${decodeURIComponent(first)}/${decodeURIComponent(parts[startIdx + 1]!)}`;
+    }
+    return decodeURIComponent(first);
+  }
+  return undefined;
+}
+
+function matchManifestPathPattern(pattern: string, actualPath: string): boolean {
+  const normPattern = "/" + pattern.replace(/^\/+|\/+$/g, "");
+  const normActual = "/" + actualPath.replace(/^\/+|\/+$/g, "");
+  if (normPattern === normActual) {return true;}
+  const pParts = normPattern.split("/");
+  const aParts = normActual.split("/");
+  if (pParts.length !== aParts.length) {return false;}
+  for (let i = 0; i < pParts.length; i += 1) {
+    const p = pParts[i]!;
+    if (p.startsWith(":")) {continue;}
+    if (p !== aParts[i]) {return false;}
+  }
+  return true;
+}
+
+type ManifestResolution =
+  | { readonly ok: true; readonly manifests: readonly { pluginId: string; manifest: ManifestV3 }[] }
+  | { readonly ok: false; readonly reason: "catalog_unavailable" };
+
+function resolvePluginSurfaceRequiredPermissions(
+  manifestResolution: ManifestResolution,
+  pluginId: string | undefined,
+  suffixPath: string,
+  kind: "ws" | "sse",
+  enforceCatalog: boolean,
+  method = "GET",
+):
+  | { ok: true; pluginId?: string; requiredPermissions: string[] }
+  | { ok: false; status: 403 | 503; permission?: string; reason: "catalog_unavailable" | "surface_not_found" } {
+  if (!enforceCatalog) {
+    return { ok: true, ...(pluginId ? { pluginId } : {}), requiredPermissions: [] };
+  }
+  if (!manifestResolution.ok) {
+    if (!pluginId) {
+      return { ok: true, requiredPermissions: [] };
+    }
+    return { ok: false, status: 503, reason: "catalog_unavailable" };
+  }
+
+  const actualPath = decodePathSegments(suffixPath);
+  const index = buildMountedPluginRouteIndex(manifestResolution.manifests);
+  const wsMatch = kind === "ws"
+    ? matchMountedBase(index, actualPath, (entry) => [entry.wsBase])
+    : undefined;
+  const sseMatch = kind === "sse"
+    ? matchMountedBase(index, actualPath, (entry) => [entry.sseBase])
+    : undefined;
+  const restMatch = kind === "sse"
+    ? matchMountedBase(index, actualPath, (entry) => [entry.restBase])
+    : undefined;
+  const primaryMatch = wsMatch ?? restMatch ?? sseMatch;
+  const resolvedPluginId = primaryMatch?.entry.pluginId ?? pluginId;
+
+  if (!resolvedPluginId) {
+    return { ok: true, requiredPermissions: [] };
+  }
+
+  const tier1 = pluginAccessPermissionId(resolvedPluginId);
+  const entry = primaryMatch?.entry ?? index.find(
+    (m) => m.pluginId === resolvedPluginId || m.manifest.id === resolvedPluginId,
+  );
+  if (!entry) {
+    return { ok: false, status: 403, permission: tier1, reason: "surface_not_found" };
+  }
+
+  const required = new Set<string>([tier1]);
+  let matched = false;
+  const normalizedMethod = method.toUpperCase() === "HEAD" ? "GET" : method.toUpperCase();
+
+  if (kind === "ws") {
+    const subPath = wsMatch
+      ? wsMatch.subPath
+      : (() => {
+          const parts = suffixPath.split("/").filter(Boolean);
+          const startIdx = parts[0] === "ws" ? 2 : 1;
+          const pluginSegments = parts[startIdx]?.startsWith("@") ? 2 : 1;
+          return decodePathSegments(parts.slice(startIdx + pluginSegments).join("/"));
+        })();
+    const channels = entry.manifest.ws?.channels ?? [];
+    for (const ch of channels) {
+      const chPath = ch.path.startsWith("/") ? ch.path : `/${ch.path}`;
+      const fullWithBase = `${entry.wsBase}${chPath}`;
+      if (matchManifestPathPattern(chPath, subPath) || matchManifestPathPattern(fullWithBase, actualPath)) {
+        matched = true;
+        for (const perm of getSurfaceRequiredPermissions(ch)) {
+          required.add(resolvePluginPermissionId(entry.manifest.id, perm));
+        }
+      }
+    }
+  } else {
+    if (sseMatch && (normalizedMethod === "GET" || normalizedMethod === "HEAD")) {
+      const streams = entry.manifest.sse?.streams ?? [];
+      for (const st of streams) {
+        const stPath = st.path.startsWith("/") ? st.path : `/${st.path}`;
+        if (matchManifestPathPattern(stPath, sseMatch.subPath)) {
+          matched = true;
+          for (const perm of getSurfaceRequiredPermissions(st)) {
+            required.add(resolvePluginPermissionId(entry.manifest.id, perm));
+          }
+        }
+      }
+    }
+    if (restMatch) {
+      const routes = entry.manifest.rest?.routes ?? [];
+      for (const rt of routes) {
+        const rtMethod = rt.method.toUpperCase();
+        if (rtMethod !== normalizedMethod) {
+          continue;
+        }
+        const rtPath = rt.path.startsWith("/") ? rt.path : `/${rt.path}`;
+        if (matchManifestPathPattern(rtPath, restMatch.subPath)) {
+          matched = true;
+          for (const perm of getSurfaceRequiredPermissions(rt)) {
+            required.add(resolvePluginPermissionId(entry.manifest.id, perm));
+          }
+        }
+      }
+      if (
+        !matched &&
+        (normalizedMethod === "GET" || normalizedMethod === "HEAD") &&
+        entry.manifest.studio &&
+        (restMatch.subPath === "/remoteEntry.js" ||
+          restMatch.subPath.startsWith("/widgets/") ||
+          restMatch.subPath.startsWith("/assets/"))
+      ) {
+        matched = true;
+      }
+    }
+  }
+
+  if (!matched) {
+    return { ok: false, status: 403, permission: tier1, reason: "surface_not_found" };
+  }
+  return { ok: true, pluginId: entry.pluginId, requiredPermissions: [...required] };
+}
+
 /**
  * Registers `ALL /api/v1/projects/:projectId/:serviceId/*`. The service id is
  * checked before resolving its project-specific connection.
@@ -389,10 +665,14 @@ export async function registerProjectRoutes(
   timeoutMs = 30_000,
   originTrust: ProjectOriginTrustOptions = { publicUrl: process.env.GATEWAY_PUBLIC_URL, authEnabled: true },
   websocketServer?: Server,
+  rbacOptions?: ProjectRoutingRbacOptions,
 ): Promise<void> {
   validateProjectServiceDeclarations(services);
   await app.register(async function projectRoutes(scope) {
-    const pendingWebSocketLeases = new WeakMap<FastifyRequest, { upstream: ProjectServiceConnectionInfo; release(): void }>();
+    const pendingWebSocketLeases = new WeakMap<
+      FastifyRequest,
+      { upstream: ProjectServiceConnectionInfo; release(): void; requiredPermissions: string[] }
+    >();
     if (websocketServer) {
       await scope.register(fastifyWebsocket, {
         options: {
@@ -421,6 +701,205 @@ export async function registerProjectRoutes(
       done(null, payload);
     });
 
+    const resolveManifests = (): ManifestResolution => {
+      if (rbacOptions?.getManifests) {
+        try {
+          return { ok: true, manifests: rbacOptions.getManifests() };
+        } catch {
+          return { ok: false, reason: "catalog_unavailable" };
+        }
+      }
+      if (rbacOptions?.catalog) {
+        try {
+          return { ok: true, manifests: rbacOptions.catalog.snapshot().manifests };
+        } catch {
+          return { ok: false, reason: "catalog_unavailable" };
+        }
+      }
+      return { ok: false, reason: "catalog_unavailable" };
+    };
+    const enforcePluginCatalog = originTrust.authEnabled !== false && isUnifiedPdp(rbacOptions?.pdp);
+
+    const authorizeAndStampProjectIdentity = async (
+      request: FastifyRequest<{ Params: { projectId: string; serviceId: string } }>,
+      projectId: string,
+      serviceId: string,
+      targetPluginId?: string,
+      extraRequiredPermissions: readonly string[] = [],
+    ): Promise<{ ok: true; requiredPermissions: string[] } | { ok: false; permission: string }> => {
+      if (originTrust.authEnabled === false || !isUnifiedPdp(rbacOptions?.pdp)) {
+        if (originTrust.authEnabled === false && request.authContext && rbacOptions?.internalSecret) {
+          const localAuth: AuthContext = {
+            ...request.authContext,
+            projectId,
+          };
+          request.authContext = localAuth;
+          stripForwardedIdentityHeaders(request.headers);
+          Object.assign(
+            request.headers,
+            forwardedIdentityHeaders(localAuth, rbacOptions.internalSecret),
+          );
+        }
+        return { ok: true, requiredPermissions: [] };
+      }
+      const auth = request.authContext;
+      if (!auth) {
+        return { ok: false, permission: PERMISSIONS.PROJECTS_READ };
+      }
+      if (
+        serviceId === "mcp" &&
+        (auth.source === "host-runner" ||
+          (auth.type === "machine" &&
+            auth.source !== "platform-app" &&
+            auth.source !== "automation" &&
+            (!auth.projectId || auth.projectId === projectId)))
+      ) {
+        return { ok: true, requiredPermissions: [] };
+      }
+
+      const principal = request.principal ?? authContextToPrincipal(auth, {
+        sessionFamilyId: request.userAuthContext?.familyId,
+      });
+
+      // H5: Enforce explicit PAT project-scope constraint BEFORE service forwarding.
+      if (
+        principal.kind === "pat" &&
+        principal.allowedProjectIds !== null &&
+        !principal.allowedProjectIds.includes(projectId)
+      ) {
+        return { ok: false, permission: PERMISSIONS.PROJECTS_READ };
+      }
+
+      // Separate project-scope eligibility (not excluded, visible/accessible, within PAT scope)
+      // from `projects:read` metadata permission so a constrained PAT holding ONLY `workflows:read`
+      // on `project-open-a` (`S-401.6`) reaches Workflow for canonical permission enforcement.
+      const scoped = await rbacOptions.pdp.enumerateScopedPermissions(principal, { projectId });
+      if (scoped.permissions.length === 0) {
+        return { ok: false, permission: PERMISSIONS.PROJECTS_READ };
+      }
+
+      const requiredSet = new Set<string>(extraRequiredPermissions);
+      if (targetPluginId) {
+        requiredSet.add(pluginAccessPermissionId(targetPluginId));
+      }
+      const requiredPermissions = [...requiredSet];
+      for (const perm of requiredPermissions) {
+        if (!permissionSetAllows(scoped.permissions, perm)) {
+          return { ok: false, permission: perm };
+        }
+      }
+
+      const projectAuth: AuthContext = {
+        ...auth,
+        projectId,
+        permissions: scoped.permissions,
+        policyRevision: scoped.policyRevision,
+        ...(scoped.authorityValidUntil !== undefined
+          ? { authorityValidUntil: scoped.authorityValidUntil }
+          : {}),
+      };
+      request.authContext = projectAuth;
+      if (rbacOptions.internalSecret) {
+        const forwardedAuth: AuthContext =
+          principal.kind === "human" && principal.sessionFamilyId
+            ? { ...projectAuth, tokenId: principal.sessionFamilyId }
+            : projectAuth;
+        stripForwardedIdentityHeaders(request.headers);
+        Object.assign(
+          request.headers,
+          forwardedIdentityHeaders(forwardedAuth, rbacOptions.internalSecret),
+        );
+      }
+      return { ok: true, requiredPermissions };
+    };
+
+    const attachLiveRevocationWatcher = (
+      request: FastifyRequest,
+      projectId: string,
+      targetPluginId: string | undefined,
+      requiredPermissions: readonly string[],
+      onRevoked: () => void,
+    ): (() => void) | undefined => {
+      if (originTrust.authEnabled === false || !isUnifiedPdp(rbacOptions?.pdp) || !request.authContext) {
+        return undefined;
+      }
+      const authSnapshot = request.authContext;
+      const userSnap = request.userAuthContext;
+      const principal = request.principal ?? authContextToPrincipal(authSnapshot, {
+        sessionFamilyId: userSnap?.familyId,
+      });
+      const immutableRequired = new Set<string>(requiredPermissions);
+      if (targetPluginId) {
+        immutableRequired.add(pluginAccessPermissionId(targetPluginId));
+      }
+      let terminated = false;
+
+      const recheck = async () => {
+        if (terminated) {return;}
+        if (authSnapshot.type === "user" && rbacOptions.users) {
+          const liveUser = await rbacOptions.users.getById(authSnapshot.userId);
+          if (!liveUser || liveUser.status !== "active") {
+            terminated = true;
+            onRevoked();
+            return;
+          }
+          if (
+            userSnap &&
+            (userSnap.source === "cookie" || userSnap.source === "bearer") &&
+            rbacOptions.sessions &&
+            !(await rbacOptions.sessions.hasActiveFamily(userSnap.familyId, authSnapshot.userId))
+          ) {
+            terminated = true;
+            onRevoked();
+            return;
+          }
+          if (
+            userSnap?.source === "api-token" &&
+            rbacOptions.apiTokens &&
+            !(await rbacOptions.apiTokens.findActiveById(userSnap.familyId))
+          ) {
+            terminated = true;
+            onRevoked();
+            return;
+          }
+        }
+        if (!isUnifiedPdp(rbacOptions.pdp)) {return;}
+        const scoped = await rbacOptions.pdp.enumerateScopedPermissions(principal, { projectId });
+        if (scoped.permissions.length === 0) {
+          terminated = true;
+          onRevoked();
+          return;
+        }
+        // H7: Re-verify ALL immutable required permissions (Tier-1 + Tier-2 capabilities!).
+        for (const reqPerm of immutableRequired) {
+          if (!permissionSetAllows(scoped.permissions, reqPerm)) {
+            terminated = true;
+            onRevoked();
+            return;
+          }
+        }
+      };
+
+      const unsub = rbacOptions.eventBus?.subscribe<{ tenantId?: string }>(
+        RBAC_UPDATED_TOPIC,
+        async (evt) => {
+          if (!evt?.tenantId || evt.tenantId === authSnapshot.namespaceId) {
+            await recheck();
+          }
+        },
+      );
+      const timer = setInterval(() => {
+        void recheck();
+      }, 500);
+      timer.unref?.();
+
+      return () => {
+        terminated = true;
+        clearInterval(timer);
+        unsub?.();
+      };
+    };
+
     const projectHandler = async (request: FastifyRequest<{ Params: { projectId: string; serviceId: string } }>, reply: FastifyReply) => {
         const { projectId, serviceId } = request.params;
         if (!projectId.trim()) {
@@ -430,6 +909,55 @@ export async function registerProjectRoutes(
             correlationId: String(request.id),
           });
           return reply.code(400).send(createUxFailureResult(error));
+        }
+
+        const rawUrlForAuth = request.raw.url ?? request.url;
+        const pathnameForAuth = rawUrlForAuth.split("?", 1)[0] ?? rawUrlForAuth;
+        const suffixForAuth = pathnameForAuth.split("/").slice(6).join("/");
+        const manifestResolutionForAuth = resolveManifests();
+        const fallbackPluginId = extractProjectPluginIdFromSuffix(
+          suffixForAuth,
+          manifestResolutionForAuth.ok ? manifestResolutionForAuth.manifests : undefined,
+          "sse",
+        );
+        const sseSurfacePerms = resolvePluginSurfaceRequiredPermissions(
+          manifestResolutionForAuth,
+          fallbackPluginId,
+          suffixForAuth,
+          "sse",
+          enforcePluginCatalog,
+          request.method,
+        );
+        if (!sseSurfacePerms.ok) {
+          if (sseSurfacePerms.status === 503) {
+            const error = createErrorEnvelope("KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE", {
+              message: "Plugin catalog is unavailable; cannot authorize plugin route.",
+              correlationId: String(request.id),
+            });
+            return reply.code(503).send(createUxFailureResult(error));
+          }
+          const error = createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+            details: { permission: sseSurfacePerms.permission ?? pluginAccessPermissionId(fallbackPluginId ?? "") },
+            message: `Plugin surface "${suffixForAuth}" is not registered in the plugin catalog.`,
+            correlationId: String(request.id),
+          });
+          return reply.code(403).send(createUxFailureResult(error));
+        }
+        const targetPluginId = sseSurfacePerms.pluginId ?? fallbackPluginId;
+        const authz = await authorizeAndStampProjectIdentity(
+          request,
+          projectId,
+          serviceId,
+          targetPluginId,
+          sseSurfacePerms.requiredPermissions,
+        );
+        if (!authz.ok) {
+          const error = createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+            details: { permission: authz.permission },
+            message: `Caller lacks required permission "${authz.permission}" on project "${projectId}".`,
+            correlationId: String(request.id),
+          });
+          return reply.code(403).send(createUxFailureResult(error));
         }
         const suppressTrustedOrigin = isTrustedGatewayOrigin({
           origin: typeof request.headers.origin === "string" ? request.headers.origin : undefined,
@@ -650,6 +1178,27 @@ export async function registerProjectRoutes(
             reply.header(name, value);
           }
         }
+        const upstreamContentType = String(response.headers["content-type"] ?? "").toLowerCase();
+        if (upstreamContentType.includes("text/event-stream")) {
+          const stopWatch = attachLiveRevocationWatcher(
+            request,
+            projectId,
+            targetPluginId,
+            authz.requiredPermissions,
+            () => {
+              abortController.abort();
+              response.destroy();
+              if (!reply.raw.writableEnded) {
+                reply.raw.end();
+              }
+            },
+          );
+          if (stopWatch) {
+            response.once("close", stopWatch);
+            response.once("end", stopWatch);
+            reply.raw.once("close", stopWatch);
+          }
+        }
         return reply.code(response.statusCode ?? 502).send(response);
       };
 
@@ -672,8 +1221,60 @@ export async function registerProjectRoutes(
               return reply.code(403).send({ ok: false, error: { code: "KB_AUTH_FORBIDDEN", message: "Credential source cannot open project WebSocket connections." } });
             }
             const rawUrl = request.raw.url ?? request.url;
-            if (!projectPluginWebSocketPath(rawUrl, request.params.projectId, request.params.serviceId)) {
+            const wsRoute = projectPluginWebSocketPath(rawUrl, request.params.projectId, request.params.serviceId);
+            if (!wsRoute) {
               return reply.code(404).send({ ok: false, error: { code: "KB_PROJECT_SERVICE_NOT_FOUND", message: "Project WebSocket route was not found." } });
+            }
+            const wsSuffix = wsRoute.path.replace(/^\/+/, "");
+            const wsManifestResolution = resolveManifests();
+            const fallbackWsPluginId = extractProjectPluginIdFromSuffix(
+              wsSuffix,
+              wsManifestResolution.ok ? wsManifestResolution.manifests : undefined,
+              "ws",
+            );
+            const wsSurfacePerms = resolvePluginSurfaceRequiredPermissions(
+              wsManifestResolution,
+              fallbackWsPluginId,
+              wsSuffix,
+              "ws",
+              enforcePluginCatalog,
+              "GET",
+            );
+            if (!wsSurfacePerms.ok) {
+              if (wsSurfacePerms.status === 503) {
+                return reply.code(503).send({
+                  ok: false,
+                  error: createErrorEnvelope("KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE", {
+                    message: "Plugin catalog is unavailable; cannot authorize plugin WebSocket.",
+                    correlationId: String(request.id),
+                  }),
+                });
+              }
+              return reply.code(403).send({
+                ok: false,
+                error: createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                  details: { permission: wsSurfacePerms.permission ?? pluginAccessPermissionId(fallbackWsPluginId ?? "") },
+                  message: `Plugin WebSocket surface "${wsSuffix}" is not registered in the plugin catalog.`,
+                  correlationId: String(request.id),
+                }),
+              });
+            }
+            const wsPluginId = wsSurfacePerms.pluginId ?? fallbackWsPluginId;
+            const wsAuthz = await authorizeAndStampProjectIdentity(
+              request,
+              request.params.projectId,
+              request.params.serviceId,
+              wsPluginId,
+              wsSurfacePerms.requiredPermissions,
+            );
+            if (!wsAuthz.ok) {
+              return reply.code(403).send({
+                ok: false,
+                error: createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+                  details: { permission: wsAuthz.permission },
+                  correlationId: String(request.id),
+                }),
+              });
             }
             const origin = typeof request.headers.origin === "string" ? request.headers.origin : undefined;
             if (request.userAuthContext?.source === "cookie" && !origin) {
@@ -713,7 +1314,11 @@ export async function registerProjectRoutes(
               release();
               return;
             }
-            pendingWebSocketLeases.set(request, { upstream, release });
+            pendingWebSocketLeases.set(request, {
+              upstream,
+              release,
+              requiredPermissions: wsAuthz.requiredPermissions,
+            });
             request.raw.socket.once("close", () => {
               pendingWebSocketLeases.delete(request);
               release();
@@ -733,13 +1338,34 @@ export async function registerProjectRoutes(
             const release = pending.release;
             let projectWs: WebSocket | undefined;
             let clientClosed = false;
+            const wsManifests = resolveManifests();
+            const wsPluginId = extractProjectPluginIdFromSuffix(
+              route.path.replace(/^\/+/, ""),
+              wsManifests.ok ? wsManifests.manifests : undefined,
+              "ws",
+            );
+            const stopWsWatch = attachLiveRevocationWatcher(
+              request,
+              request.params.projectId,
+              wsPluginId,
+              pending.requiredPermissions,
+              () => {
+                if (clientSocket.readyState === WebSocket.OPEN) {
+                  clientSocket.close(1008, "Access revoked");
+                }
+                projectWs?.terminate();
+                release();
+              },
+            );
             clientSocket.once("close", () => {
               clientClosed = true;
+              stopWsWatch?.();
               projectWs?.terminate();
               release();
             });
             clientSocket.once("error", () => {
               clientClosed = true;
+              stopWsWatch?.();
               projectWs?.terminate();
               release();
             });

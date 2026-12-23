@@ -18,7 +18,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, screen, waitFor, cleanup } from '@testing-library/react';
 import React from 'react';
-import { AuthProvider, useAuth } from '../auth-provider.js';
+import { AuthProvider, useAuth, useCan } from '../auth-provider.js';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -455,5 +455,219 @@ describe('AuthProvider uses authUrl() (issue #246 regression)', () => {
 
     expect(authUrl).toHaveBeenCalledWith('/auth/me');
     expect(authUrl).toHaveBeenCalledWith('/auth/permissions');
+  });
+});
+
+describe('ADR-0063 race-free project permission switching, wildcard useCan, & proxy logout', () => {
+  // case: S-403.4
+  it('aborts and discards delayed permission responses from an earlier project when switching rapidly', async () => {
+    let resolveAlphaSlow!: (res: unknown) => void;
+    let resolveBetaFast!: (res: unknown) => void;
+    const signalsByProject = new Map<string, AbortSignal | undefined>();
+
+    const customFetch = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes('/auth/me')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve(success(ME_RESPONSE)),
+        });
+      }
+      if (url.includes('projectId=project-alpha')) {
+        signalsByProject.set('project-alpha', init?.signal ?? undefined);
+        return new Promise((resolve) => {
+          resolveAlphaSlow = resolve;
+        });
+      }
+      if (url.includes('projectId=project-beta')) {
+        signalsByProject.set('project-beta', init?.signal ?? undefined);
+        return new Promise((resolve) => {
+          resolveBetaFast = resolve;
+        });
+      }
+      // Initial unscoped /auth/permissions
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve(
+            success({
+              permissions: [
+                'projects:read',
+                'plugin:@acme/release-pro:access',
+                'plugin:@acme/release-pro:force-push',
+              ],
+              policyRevision: 1,
+            }),
+          ),
+      });
+    }) as unknown as typeof fetch;
+
+    let authRef: ReturnType<typeof useAuth> | null = null;
+    function Probe() {
+      authRef = useAuth();
+      const canForce = useCan('plugin:@acme/release-pro:force-push');
+      return (
+        <div>
+          <span data-testid="status">{authRef.status}</span>
+          <span data-testid="loading-proj">
+            {String(Boolean(authRef.isProjectPermissionsLoading))}
+          </span>
+          <span data-testid="can-force">{String(canForce)}</span>
+          <span data-testid="active-proj">{authRef.activePermissionsProjectId ?? 'none'}</span>
+        </div>
+      );
+    }
+
+    render(
+      <AuthProvider _fetch={customFetch}>
+        <Probe />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('status').textContent).toBe('authenticated'));
+    expect(screen.getByTestId('can-force').textContent).toBe('true');
+
+    // Start switching to project-alpha (delayed), then immediately switch to project-beta (restricted)
+    let pAlpha!: Promise<void>;
+    let pBeta!: Promise<void>;
+    act(() => {
+      pAlpha = authRef!.refreshPermissions!('project-alpha');
+    });
+    // Stale plugin:* permissions must be stripped immediately while loading!
+    expect(screen.getByTestId('loading-proj').textContent).toBe('true');
+    expect(screen.getByTestId('can-force').textContent).toBe('false');
+
+    act(() => {
+      pBeta = authRef!.refreshPermissions!('project-beta');
+    });
+    // Request for project-alpha must have been aborted via AbortController
+    expect(signalsByProject.get('project-alpha')?.aborted).toBe(true);
+
+    // Resolve project-beta FIRST (restricted: no force-push)
+    await act(async () => {
+      resolveBetaFast({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve(
+            success({
+              permissions: ['projects:read', 'plugin:@acme/release-pro:access'],
+              policyRevision: 2,
+            }),
+          ),
+      });
+      await pBeta;
+    });
+
+    expect(screen.getByTestId('loading-proj').textContent).toBe('false');
+    expect(screen.getByTestId('active-proj').textContent).toBe('project-beta');
+    expect(screen.getByTestId('can-force').textContent).toBe('false');
+
+    // Now resolve the late project-alpha response (which HAS force-push!) — must be discarded!
+    await act(async () => {
+      resolveAlphaSlow({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve(
+            success({
+              permissions: [
+                'projects:read',
+                'plugin:@acme/release-pro:access',
+                'plugin:@acme/release-pro:force-push',
+              ],
+              policyRevision: 1,
+            }),
+          ),
+      });
+      await pAlpha;
+    });
+
+    expect(screen.getByTestId('active-proj').textContent).toBe('project-beta');
+    expect(screen.getByTestId('can-force').textContent).toBe('false');
+  });
+
+  // case: S-403.5
+  it('honors wildcard "*" in useCan()', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch({
+        '/api/auth/me': { status: 200, body: success(ME_RESPONSE) },
+        '/api/auth/permissions': {
+          status: 200,
+          body: success({ permissions: ['*'], policyRevision: 1 }),
+        },
+      }),
+    );
+
+    function WildcardProbe() {
+      const canManageRoles = useCan('iam:roles:manage');
+      const canPluginForce = useCan('plugin:@acme/release-pro:force-push');
+      return (
+        <span data-testid="wildcard-ok">{String(canManageRoles && canPluginForce)}</span>
+      );
+    }
+
+    render(
+      <AuthProvider>
+        <WildcardProbe />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('wildcard-ok').textContent).toBe('true'));
+  });
+
+  // case: S-398.15
+  it('redirects to upstreamLogoutUrl or sets proxyLogoutNotice on proxy-managed logout', async () => {
+    const externalRedirect = vi.fn();
+    const proxyFetch = mockFetch({
+      '/api/auth/me': { status: 200, body: success(ME_RESPONSE) },
+      '/api/auth/permissions': { status: 200, body: success(PERMS_RESPONSE) },
+      '/api/auth/logout': {
+        status: 200,
+        body: success({ upstreamLogoutUrl: 'https://proxy.corp.test/logout' }),
+      },
+    }) as unknown as typeof fetch;
+
+    let authRef: ReturnType<typeof useAuth> | null = null;
+    function Grabber() {
+      authRef = useAuth();
+      return <span data-testid="notice">{String(Boolean(authRef.proxyLogoutNotice))}</span>;
+    }
+
+    const view = render(
+      <AuthProvider _fetch={proxyFetch} _onExternalRedirect={externalRedirect}>
+        <Grabber />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => expect(authRef?.status).toBe('authenticated'));
+    await act(async () => {
+      await authRef!.logout();
+    });
+    expect(externalRedirect).toHaveBeenCalledWith('https://proxy.corp.test/logout');
+    view.unmount();
+
+    // Now test proxyManaged: true without upstreamLogoutUrl
+    const managedFetch = mockFetch({
+      '/api/auth/me': { status: 200, body: success(ME_RESPONSE) },
+      '/api/auth/permissions': { status: 200, body: success(PERMS_RESPONSE) },
+      '/api/auth/logout': {
+        status: 200,
+        body: success({ proxyManaged: true }),
+      },
+    }) as unknown as typeof fetch;
+
+    render(
+      <AuthProvider _fetch={managedFetch} _onExternalRedirect={externalRedirect}>
+        <Grabber />
+      </AuthProvider>,
+    );
+    await waitFor(() => expect(authRef?.status).toBe('authenticated'));
+    await act(async () => {
+      await authRef!.logout();
+    });
+    expect(screen.getByTestId('notice').textContent).toBe('true');
   });
 });

@@ -1,81 +1,89 @@
 /**
  * @module @kb-labs/gateway-app/auth/user-routes
  *
- * HTTP route registrar for the user-auth flow (ADR-0020, Phase 1.16).
- *
- * Endpoints registered here:
- *   GET   /auth/me            (user cookie or machine Bearer)
- *   GET   /auth/providers
- *   POST  /auth/login
- *   POST  /auth/login/cli     (CLI-only: returns tokens in body, never sets cookies)
- *   POST  /auth/refresh/cli   (CLI-only: body refreshToken, returns tokens in body)
- *   POST  /auth/logout
- *   GET   /auth/permissions
- *   POST  /auth/activate
- *   POST  /auth/password/change
- *   GET   /auth/sessions
- *   POST  /auth/sessions/revoke-all   (before /:fam/revoke to avoid param capture)
- *   POST  /auth/sessions/:fam/revoke
- *   POST  /auth/invites
- *   POST  /auth/invites/:id/revoke
- *   GET   /auth/invites
- *   GET   /auth/users
- *   POST  /auth/users/:id/disable
- *   POST  /auth/users/:id/enable
- *
- * NOTE: POST /auth/refresh is NOT registered here. Instead,
- * createUserRefreshFn() returns a handler that registerAuthRoutes() wires
- * as its `userExt.userRefreshFn` option — avoiding duplicate route registration.
- *
- * Security invariants:
- *   - All state-mutating cookie-auth endpoints validate CSRF (double-submit).
- *   - Admin endpoints check PDP via PERMISSIONS enum (CD-7).
- *   - /auth/me never returns role/group fields.
- *   - /auth/login/cli and /auth/refresh/cli exist ONLY so a non-browser
- *     client (the CLI) can obtain a Bearer-usable user token — they must
- *     NEVER call setSessionCookies(). Mixing the two response shapes on one
- *     route was deliberately avoided (see /auth/login/cli below) so "does
- *     this route ever put a token in a JSON body" stays a static, greppable
- *     question instead of depending on request shape.
+ * HTTP route registrar for user authentication, SSO/SAML, CLI loopback/device,
+ * break-glass recovery, scoped PATs, and ADR-0063 RBAC administration.
  */
 
-import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import {
+  PERMISSIONS,
+  WILDCARD_PERMISSION,
+  permissionSetAllows,
+  type AuthenticatedPrincipal,
+  type IdentityProviderDeps,
+} from '@kb-labs/core-contracts';
+import { createErrorEnvelope, type PlatformAuditStore } from '@kb-labs/core-platform';
+import type { IDocumentDatabase, IDocumentTransaction, IKVStore } from '@kb-labs/core-platform/adapters';
+import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
 import {
   validateDatabaseGrants,
   type ManifestForGrantValidation,
   type PermissionSpec,
 } from '@kb-labs/plugin-runtime';
-import type {
-  UsersStore,
-  SessionsStore,
-  ApiTokensStore,
-  PlatformAppsStore,
-  PlatformAppPermissions,
-  InvitesStore,
-  MembershipsStore,
-  ProviderRegistry,
-  IPolicyDecisionPoint,
-  JwtConfig,
-  SessionResult,
-  RateLimiter,
-  TenantResolver,
-  OAuthStateStore,
+import {
+  AuthError,
+  GatewayAuthError,
+  LEGACY_PASSWORD_FIELDS,
+  assertIamImpactAllowed,
+  assertMinimumAssurance,
+  assertOwnerMutationAllowed,
+  buildInvitePermissionSnapshot,
+  canonicalizeEmail,
+  disableUserAtomically,
+  isValidInviteAuthMode,
+  isValidProjectId,
+  issueCsrfToken,
+  normalizeInviteRoles,
+  resolveProxyLogoutOutcome,
+  signUserAccessToken,
+  signUserRefreshToken,
+  validateCredentialsAgainstSchema,
+  verifyCsrfToken,
+  type AccountProvisioningConfig,
+  type AccountResolver,
+  type AdapterPackagePolicyOptions,
+  type ApiTokensStore,
+  type AuthProviderInstancesStore,
+  type AuthTransactionStore,
+  type IPolicyDecisionPoint,
+  type IdpGroupMappingsStore,
+  type InviteAuthMode,
+  type InvitesStore,
+  type JwtConfig,
+  type MembershipsStore,
+  type OAuthStateStore,
+  type PlatformAppPermissions,
+  type PlatformAppsStore,
+  type PolicyRevisionsStore,
+  type ProjectMembershipsStore,
+  type ProviderRegistry,
+  type RateLimiter,
+  type RbacPluginCatalogStore,
+  type RecoveryTokensStore,
+  type RoleBindingsStore,
+  type RolesStore,
+  type SecurityAuditStore,
+  type SessionResult,
+  type SessionsStore,
+  type TenantResolver,
+  type UnifiedPolicyDecisionPoint,
+  type UserIdentitiesStore,
+  type UsersStore,
 } from '@kb-labs/gateway-auth';
-import { isValidProjectId } from '@kb-labs/gateway-auth';
-import type { PlatformAuditStore } from '@kb-labs/core-platform';
-import { registerOAuthRoutes } from './oauth-routes.js';
+import { registerCliAndRecoveryRoutes } from './cli-and-recovery-routes.js';
 import { sendAuthError } from './error-response.js';
+import { registerOAuthRoutes } from './oauth-routes.js';
+import { registerRbacAdminRoutes } from './rbac-admin-routes.js';
+import { authContextToPrincipal, sendGatewayAuthError } from './session-assurance.js';
 import { authRejectionEnvelope, gatewayRequestUrl } from './tokens.js';
-import { AuthError, verifyCsrfToken } from '@kb-labs/gateway-auth';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
-import { createErrorEnvelope } from '@kb-labs/core-platform';
 import type { UserAuthContext } from './user-auth-middleware.js';
 import {
-  setSessionCookies,
-  clearSessionCookies,
   COOKIE_ACCESS,
-  COOKIE_REFRESH,
   COOKIE_CSRF,
+  COOKIE_REFRESH,
+  clearSessionCookies,
+  setSessionCookies,
   type CookieOptions,
 } from './user-cookies.js';
 
@@ -86,7 +94,9 @@ const tenantMutationTails = new Map<string, Promise<void>>();
 async function withTenantMutationLock<T>(tenantId: string, mutation: () => Promise<T>): Promise<T> {
   const previous = tenantMutationTails.get(tenantId) ?? Promise.resolve();
   let release!: () => void;
-  const current = new Promise<void>((resolve) => { release = resolve; });
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const queued = previous.then(() => current);
   tenantMutationTails.set(tenantId, queued);
   await previous;
@@ -100,16 +110,10 @@ async function withTenantMutationLock<T>(tenantId: string, mutation: () => Promi
   }
 }
 
-// ── Service interface (matches createUserAuthService return type) ──────────────
+function isUnifiedPdp(pdp: IPolicyDecisionPoint): pdp is UnifiedPolicyDecisionPoint {
+  return 'enumerateScopedPermissions' in pdp && typeof pdp.enumerateScopedPermissions === 'function';
+}
 
-/**
- * Minimal interface for the UserAuthService used by user-routes.
- *
- * Mirrors the actual return type of createUserAuthService from gateway-auth.
- * login() takes (input: LoginInput, tenantId, deviceCtx) — three separate args.
- * refresh() / logout() take the full refresh JWT string (service verifies internally).
- * activate() takes { activationToken, password, deviceCtx }.
- */
 export interface UserAuthServiceForRoutes {
   login(
     input: { providerId: string; input: unknown },
@@ -129,7 +133,12 @@ export interface UserAuthServiceForRoutes {
     password: string;
     deviceCtx: { ip?: string; userAgent?: string };
   }): Promise<SessionResult>;
-  issuePasswordReset(input: { userId: string; tenantId: string; createdBy: string; ttlMs: number }): Promise<{ resetId: string; token: string; expiresAt: number }>;
+  issuePasswordReset(input: {
+    userId: string;
+    tenantId: string;
+    createdBy: string;
+    ttlMs: number;
+  }): Promise<{ resetId: string; token: string; expiresAt: number }>;
   completePasswordReset(input: { token: string; newPassword: string }): Promise<void>;
 }
 
@@ -143,42 +152,54 @@ export interface UserAuthRouteDeps {
   invites: InvitesStore;
   authAudit: PlatformAuditStore;
   providers: ProviderRegistry;
+  getProviders?: () => ProviderRegistry;
+  setProviders?: (next: ProviderRegistry) => void;
+  providerDeps?: IdentityProviderDeps;
   pdp: IPolicyDecisionPoint;
-  /** Resolves the tenant from the Host header — used to prevent tenantId bypass via body. */
   tenantResolver: TenantResolver;
-  /** Final fallback when neither the Host header nor the request body resolve a tenant
-   *  (direct/local gateway access, no subdomain routing) — see bootstrapTenantId in
-   *  services/gateway/app/src/bootstrap.ts. Without this, login for the bootstrap admin
-   *  account looks up tenantId `''` and always 401s regardless of password correctness. */
   bootstrapTenantId: string;
   cookieOpts: CookieOptions;
   accessTtlSec: number;
   refreshTtlSec: number;
   inviteTtlMs: number;
   jwtConfig: JwtConfig;
-  /** Fixed-window rate limiter for login/activate endpoints. Optional — rate limiting
-   *  is silently skipped when absent (e.g. unit tests without IKVStore). */
   rateLimiter?: RateLimiter;
-  /** Rate limit thresholds (defaults applied when rateLimiter is present). */
   authRateLimit?: {
     loginPerIpPerMinute: number;
     loginPerEmailPerMinute: number;
   };
-  /** OAuth state store. When present, the redirect/OAuth routes are registered. */
   oauthState?: OAuthStateStore;
-  /** Per-IP callback rate-limit for the OAuth callback (defaults applied when set). */
   oauthCallbackPerIpPerMinute?: number;
+  // ADR-0063 stores & resolvers (all optional for isolated unit-test backward compatibility)
+  docs?: IDocumentDatabase;
+  kv?: IKVStore;
+  platformRoot?: string;
+  authTransactions?: AuthTransactionStore;
+  accountResolver?: AccountResolver;
+  provisioning?: AccountProvisioningConfig;
+  adapterPackagePolicy?: AdapterPackagePolicyOptions;
+  roles?: RolesStore;
+  roleBindings?: RoleBindingsStore;
+  projectMemberships?: ProjectMembershipsStore;
+  policyRevisions?: PolicyRevisionsStore;
+  idpGroupMappings?: IdpGroupMappingsStore;
+  rbacPluginCatalog?: RbacPluginCatalogStore;
+  authProviderInstances?: AuthProviderInstancesStore;
+  userIdentities?: UserIdentitiesStore;
+  recoveryTokens?: RecoveryTokensStore;
+  securityAudit?: SecurityAuditStore;
+  catalog?: IEntityRegistry;
+  projectExists?: (
+    tenantId: string,
+    projectId: string,
+    tx?: IDocumentTransaction,
+  ) => Promise<boolean>;
 }
-
-// ── Cookie helpers ────────────────────────────────────────────────────────────
 
 function getCookies(request: FastifyRequest): Record<string, string | undefined> {
   return (request as FastifyRequest & { cookies?: Record<string, string | undefined> }).cookies ?? {};
 }
 
-// ── Auth/CSRF helpers ─────────────────────────────────────────────────────────
-
-/** Returns the UserAuthContext or sends 401 and returns null. */
 function requireUser(request: FastifyRequest, reply: FastifyReply): UserAuthContext | null {
   const ctx = request.userAuthContext;
   if (!ctx) {
@@ -188,30 +209,32 @@ function requireUser(request: FastifyRequest, reply: FastifyReply): UserAuthCont
   return ctx;
 }
 
-/**
- * Requires a human user session (cookie or CLI bearer JWT) and rejects
- * delegated personal API tokens from managing tokens, sessions, or passwords.
- */
 function requireHumanSession(request: FastifyRequest, reply: FastifyReply): UserAuthContext | null {
-  if (request.authContext?.source === 'platform-app' || request.authContext?.source === 'host-runner') {
+  if (
+    request.authContext?.source === 'platform-app' ||
+    request.authContext?.source === 'host-runner' ||
+    request.authContext?.source === 'proxy-session'
+  ) {
     void reply.code(403).send({
       ok: false,
       error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
         details: { permission: 'human user session' },
-        cause: 'Machine credentials cannot manage account tokens, apps, sessions, or passwords.',
+        cause: 'Ambient or machine credentials cannot manage account tokens, apps, sessions, or passwords.',
         hint: 'Sign in with a human user session (Studio browser login or `kb auth login`) to perform this action.',
       }),
     });
     return null;
   }
   const ctx = requireUser(request, reply);
-  if (!ctx) {return null;}
-  if (ctx.source === 'api-token') {
+  if (!ctx) {
+    return null;
+  }
+  if (ctx.source === 'api-token' || ctx.source === 'proxy') {
     void reply.code(403).send({
       ok: false,
       error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
         details: { permission: 'human user session' },
-        cause: 'API tokens cannot manage account tokens, sessions, or passwords.',
+        cause: 'API tokens and ambient proxy sessions cannot manage account tokens, sessions, or passwords.',
         hint: 'Sign in with a human user session (Studio browser login or `kb auth login`) to manage API tokens, sessions, or passwords.',
       }),
     });
@@ -220,14 +243,10 @@ function requireHumanSession(request: FastifyRequest, reply: FastifyReply): User
   return ctx;
 }
 
-/**
- * Validates double-submit CSRF token.
- * Returns true if valid; sends 403 and returns false otherwise.
- */
 function checkCsrf(request: FastifyRequest, reply: FastifyReply): boolean {
-  // Bearer-authenticated CLI/API clients cannot be targeted by browser CSRF.
-  // Cookie-authenticated browser mutations still require the double-submit token.
-  if (!getCookies(request)[COOKIE_ACCESS]) {return true;}
+  if (!getCookies(request)[COOKIE_ACCESS]) {
+    return true;
+  }
   const cookieVal = getCookies(request)[COOKIE_CSRF];
   const headerVal = request.headers['x-csrf-token'];
   const headerStr = typeof headerVal === 'string' ? headerVal : undefined;
@@ -238,59 +257,125 @@ function checkCsrf(request: FastifyRequest, reply: FastifyReply): boolean {
   return true;
 }
 
-// ── Cookie TTL helpers ────────────────────────────────────────────────────────
-
-/** Derives MaxAge for access cookie from SessionResult. */
 function accessTtl(result: SessionResult): number {
   return result.access.expiresInSec;
 }
 
-/** Derives MaxAge for refresh cookie from SessionResult. */
 function refreshTtl(result: SessionResult): number {
   return result.refresh.expiresInSec;
 }
 
-// ── User refresh handler factory ──────────────────────────────────────────────
-
-/**
- * Creates the user-cookie refresh handler for POST /auth/refresh.
- *
- * Pass this as `userExt.userRefreshFn` to `registerAuthRoutes()`. Returns
- * true if the cookie was present and the response has been sent. Returns
- * false (no response sent) if there is no refresh cookie, letting the
- * machine body-refresh path take over.
- */
 export function createUserRefreshFn(
-  deps: Pick<UserAuthRouteDeps, 'userAuthService' | 'cookieOpts'>,
+  deps: Pick<UserAuthRouteDeps, 'userAuthService' | 'cookieOpts'> & {
+    readonly sessions?: SessionsStore;
+    readonly jwtConfig?: JwtConfig;
+    readonly accessTtlSec?: number;
+  },
 ): (request: FastifyRequest, reply: FastifyReply) => Promise<boolean> {
-  const { userAuthService, cookieOpts } = deps;
+  const { userAuthService, cookieOpts, sessions, jwtConfig, accessTtlSec } = deps;
 
   return async function userRefreshFn(
     request: FastifyRequest,
     reply: FastifyReply,
   ): Promise<boolean> {
     const refreshCookie = getCookies(request)[COOKIE_REFRESH];
-    if (!refreshCookie) {return false;}
+    if (!refreshCookie) {
+      return false;
+    }
 
     try {
       const result = await userAuthService.refresh(refreshCookie);
-      setSessionCookies(reply, {
-        accessToken: result.access.token,
-        accessTtlSec: accessTtl(result),
-        refreshToken: result.refresh.token,
-        refreshTtlSec: refreshTtl(result),
-        csrfToken: result.csrf,
-      }, cookieOpts);
+      let accessToken = result.access.token;
+      let accessExpiresInSec = accessTtl(result);
+      let refreshExpiresInSec = refreshTtl(result);
+      if (sessions && jwtConfig) {
+        const family = await sessions.getFamily(result.familyId);
+        const now = Date.now();
+        if (
+          typeof family?.absoluteExpiresAt === 'number' &&
+          family.absoluteExpiresAt <= now
+        ) {
+          clearSessionCookies(reply, cookieOpts);
+          void reply.code(401).send({
+            ok: false,
+            error: authRejectionEnvelope('expired', gatewayRequestUrl(request), String(request.id)),
+          });
+          return true;
+        }
+        // Never allow CLI or unclassified legacy refresh tokens to silently mint browser cookies (`H1`, `R2-M3`).
+        if (!family?.surface || family.surface === 'cli') {
+          clearSessionCookies(reply, cookieOpts);
+          void reply.code(401).send({
+            ok: false,
+            error: authRejectionEnvelope('invalid', gatewayRequestUrl(request), String(request.id)),
+          });
+          return true;
+        }
+        const remainingSec =
+          typeof family.absoluteExpiresAt === 'number'
+            ? Math.floor((family.absoluteExpiresAt - now) / 1000)
+            : undefined;
+        if (remainingSec !== undefined && remainingSec <= 0) {
+          clearSessionCookies(reply, cookieOpts);
+          void reply.code(401).send({
+            ok: false,
+            error: authRejectionEnvelope('expired', gatewayRequestUrl(request), String(request.id)),
+          });
+          return true;
+        }
+        const baseAccessTtl = accessTtlSec ?? accessExpiresInSec;
+        const ttlSec =
+          remainingSec !== undefined
+            ? Math.max(1, Math.min(baseAccessTtl, remainingSec))
+            : baseAccessTtl;
+        refreshExpiresInSec =
+          remainingSec !== undefined
+            ? Math.max(1, Math.min(refreshExpiresInSec, remainingSec))
+            : refreshExpiresInSec;
+        const reSigned = await signUserAccessToken(
+          {
+            userId: result.user.userId,
+            tenantId: result.user.tenantId,
+            familyId: result.familyId,
+            ttlSec,
+            surface: family.surface,
+          },
+          jwtConfig,
+        );
+        accessToken = reSigned.token;
+        accessExpiresInSec = ttlSec;
+      }
+      setSessionCookies(
+        reply,
+        {
+          accessToken,
+          accessTtlSec: accessExpiresInSec,
+          refreshToken: result.refresh.token,
+          refreshTtlSec: refreshExpiresInSec,
+          csrfToken: result.csrf,
+        },
+        cookieOpts,
+      );
       void reply.send({ ok: true });
       return true;
     } catch (err) {
       if (err instanceof AuthError) {
         clearSessionCookies(reply, cookieOpts);
-        const reason = err.reason === 'expired' || err.reason === 'revoked' || err.reason === 'inactive' || err.reason === 'unknown-issuer'
-          ? err.reason
-          : 'invalid';
-        request.log.warn({ event: 'gateway.auth.rejected', requestId: String(request.id), reason }, 'Gateway authentication rejected');
-        void reply.code(401).send({ ok: false, error: authRejectionEnvelope(reason, gatewayRequestUrl(request), String(request.id)) });
+        const reason =
+          err.reason === 'expired' ||
+          err.reason === 'revoked' ||
+          err.reason === 'inactive' ||
+          err.reason === 'unknown-issuer'
+            ? err.reason
+            : 'invalid';
+        request.log.warn(
+          { event: 'gateway.auth.rejected', requestId: String(request.id), reason },
+          'Gateway authentication rejected',
+        );
+        void reply.code(401).send({
+          ok: false,
+          error: authRejectionEnvelope(reason, gatewayRequestUrl(request), String(request.id)),
+        });
         return true;
       }
       throw err;
@@ -298,106 +383,229 @@ export function createUserRefreshFn(
   };
 }
 
-// ── Login rate-limit helpers (shared by /auth/login and /auth/login/cli) ──────
-//
-// The CLI login route deliberately reuses the exact same rate-limit keys
-// (rl:login:ip:*, rl:login:email:*) as the browser login route — both
-// represent the same brute-force surface against the same password store,
-// and an attacker must not be able to bypass one route's limit by switching
-// to the other.
-
 interface LoginRateLimitCfg {
   loginPerIpPerMinute: number;
   loginPerEmailPerMinute: number;
 }
 
-/** Peek (non-incrementing) gate, called before the bcrypt-cost login attempt. */
 async function peekLoginRateLimit(
   reply: FastifyReply,
   ip: string,
-  emailNorm: string,
+  subjectNorm: string,
   rateLimiter: RateLimiter,
   cfg: LoginRateLimitCfg,
 ): Promise<boolean> {
   const [ipPeek, emailPeek] = await Promise.all([
     rateLimiter.peek(`rl:login:ip:${ip}`, { max: cfg.loginPerIpPerMinute, windowMs: 60_000 }),
-    rateLimiter.peek(`rl:login:email:${emailNorm}`, { max: cfg.loginPerEmailPerMinute, windowMs: 60_000 }),
+    rateLimiter.peek(`rl:login:email:${subjectNorm}`, {
+      max: cfg.loginPerEmailPerMinute,
+      windowMs: 60_000,
+    }),
   ]);
   if (!ipPeek.allowed || !emailPeek.allowed) {
-    const retryAfter = !ipPeek.allowed ? ipPeek.retryAfterSec : (!emailPeek.allowed ? emailPeek.retryAfterSec : 60);
+    const retryAfter = !ipPeek.allowed
+      ? ipPeek.retryAfterSec
+      : !emailPeek.allowed
+        ? emailPeek.retryAfterSec
+        : 60;
     reply.header('Retry-After', String(retryAfter));
-    void reply.code(429).send({ error: 'Too Many Requests', message: 'Rate limit exceeded', retryAfterSec: retryAfter });
+    void reply
+      .code(429)
+      .send({ error: 'Too Many Requests', message: 'Rate limit exceeded', retryAfterSec: retryAfter });
     return false;
   }
   return true;
 }
 
-/** Increments the failure counters after a failed login attempt; returns false if this trips the limit (429 already sent). */
 async function recordLoginFailure(
   reply: FastifyReply,
   ip: string,
-  emailNorm: string,
+  subjectNorm: string,
   rateLimiter: RateLimiter,
   cfg: LoginRateLimitCfg,
 ): Promise<boolean> {
   const [ipResult, emailResult] = await Promise.all([
     rateLimiter.check(`rl:login:ip:${ip}`, { max: cfg.loginPerIpPerMinute, windowMs: 60_000 }),
-    rateLimiter.check(`rl:login:email:${emailNorm}`, { max: cfg.loginPerEmailPerMinute, windowMs: 60_000 }),
+    rateLimiter.check(`rl:login:email:${subjectNorm}`, {
+      max: cfg.loginPerEmailPerMinute,
+      windowMs: 60_000,
+    }),
   ]);
   if (!ipResult.allowed || !emailResult.allowed) {
-    const retryAfter = !ipResult.allowed ? ipResult.retryAfterSec : (!emailResult.allowed ? emailResult.retryAfterSec : 60);
+    const retryAfter = !ipResult.allowed
+      ? ipResult.retryAfterSec
+      : !emailResult.allowed
+        ? emailResult.retryAfterSec
+        : 60;
     reply.header('Retry-After', String(retryAfter));
-    void reply.code(429).send({ error: 'Too Many Requests', message: 'Rate limit exceeded', retryAfterSec: retryAfter });
+    void reply
+      .code(429)
+      .send({ error: 'Too Many Requests', message: 'Rate limit exceeded', retryAfterSec: retryAfter });
     return false;
   }
   return true;
 }
 
-// ── Route registrar ───────────────────────────────────────────────────────────
+const ALLOWED_LOGIN_BODY_KEYS = new Set([
+  'email',
+  'password',
+  'providerId',
+  'credentials',
+  'tenantId',
+]);
 
 export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRouteDeps): void {
-  const { userAuthService, users, memberships, sessions, invites, apiTokens, platformApps, authAudit, providers, pdp, tenantResolver, bootstrapTenantId, cookieOpts, inviteTtlMs, rateLimiter, authRateLimit, oauthState, oauthCallbackPerIpPerMinute } = deps;
-  // Apply config defaults so the rest of the handler can use them without null-checks.
+  const {
+    userAuthService,
+    users,
+    memberships,
+    sessions,
+    invites,
+    apiTokens,
+    platformApps,
+    authAudit,
+    pdp,
+    tenantResolver,
+    bootstrapTenantId,
+    cookieOpts,
+    accessTtlSec,
+    refreshTtlSec,
+    inviteTtlMs,
+    jwtConfig,
+    rateLimiter,
+    authRateLimit,
+    oauthState,
+    oauthCallbackPerIpPerMinute,
+    docs,
+    kv,
+    platformRoot,
+    authTransactions,
+    accountResolver,
+    provisioning,
+    adapterPackagePolicy,
+    roles,
+    roleBindings,
+    projectMemberships,
+    policyRevisions,
+    idpGroupMappings,
+    rbacPluginCatalog,
+    authProviderInstances,
+    userIdentities,
+    recoveryTokens,
+    securityAudit,
+    catalog,
+    projectExists,
+  } = deps;
+
+  const getProviders = deps.getProviders ?? (() => deps.providers);
   const authRateLimitCfg = { loginPerIpPerMinute: 10, loginPerEmailPerMinute: 5, ...authRateLimit };
 
-  // Redirect/OAuth routes are only registered when an OAuth state store is wired
-  // (DD-5). Without a (shared) KV-backed store there is nowhere to hold the
-  // per-attempt `state` binding, so the flow is simply unavailable.
-  if (oauthState) {
+  const resolveRequestPrincipal = async (request: FastifyRequest): Promise<AuthenticatedPrincipal | null> => {
+    if (request.principal) {
+      return request.principal;
+    }
+    if (!request.authContext) {
+      return null;
+    }
+    const liveUser =
+      request.authContext.type === 'user' ? await users.getById(request.authContext.userId) : null;
+    return authContextToPrincipal(request.authContext, {
+      isOwner: liveUser?.isOwner,
+      sessionFamilyId: request.userAuthContext?.familyId,
+    });
+  };
+
+  if (oauthState || authTransactions) {
     registerOAuthRoutes(app, {
       userAuthService,
-      providers,
+      getProviders,
       tenantResolver,
+      bootstrapTenantId,
       oauthState,
+      authTransactions,
+      accountResolver,
+      authProviderInstances,
+      provisioning,
+      sessions,
+      users,
+      userIdentities,
+      jwtConfig,
+      accessTtlSec,
+      refreshTtlSec,
+      kv,
+      securityAudit,
       cookieOpts,
       rateLimiter,
       oauthCallbackPerIpPerMinute,
     });
   }
 
+  registerCliAndRecoveryRoutes(app, {
+    kv,
+    users,
+    userIdentities,
+    sessions,
+    getProviders,
+    authTransactions,
+    authProviderInstances,
+    recoveryTokens,
+    securityAudit,
+    tenantResolver,
+    bootstrapTenantId,
+    platformRoot,
+    cookieOpts,
+    accessTtlSec,
+    refreshTtlSec,
+    jwtConfig,
+    rateLimiter,
+  });
+
+  if (isUnifiedPdp(pdp)) {
+    registerRbacAdminRoutes(app, {
+      docs,
+      kv,
+      users,
+      memberships,
+      sessions,
+      apiTokens,
+      roles,
+      roleBindings,
+      projectMemberships,
+      policyRevisions,
+      idpGroupMappings,
+      rbacPluginCatalog,
+      authProviderInstances,
+      userIdentities,
+      securityAudit,
+      pdp,
+      getProviders,
+      setProviders: deps.setProviders,
+      providerDeps: deps.providerDeps,
+      platformRoot,
+      adapterPackagePolicy,
+      catalog,
+    });
+  }
+
   // ── GET /auth/me ────────────────────────────────────────────────────────────
-  // Handles both user cookie auth and machine Bearer auth. User takes precedence.
-  // NOTE: Removed from registerAuthRoutes to avoid duplicate route registration.
   app.get('/auth/me', {
     schema: { tags: ['Auth'], summary: 'Get profile for the authenticated caller' },
   }, async (request, reply) => {
-    // User cookie auth (takes precedence)
     if (request.userAuthContext) {
       const { userId, tenantId } = request.userAuthContext;
       const user = await users.getById(userId);
       if (!user) {
         return reply.code(404).send({ error: 'Not found', message: 'User record not found' });
       }
-      // Never expose role/group fields — return minimal public fields only.
-      return reply.send({ userId: user.userId, email: user.email, tenantId });
+      return reply.send({
+        userId: user.userId,
+        email: user.email || user.username || user.userId,
+        ...(user.username ? { username: user.username } : {}),
+        ...(user.displayName ? { displayName: user.displayName } : {}),
+        tenantId,
+      });
     }
 
-    // Machine Bearer auth (includes LOCAL_ADMIN, injected when auth.enabled=false —
-    // see B-023). Studio's PublicUser type (studio/app/src/auth/auth-provider.tsx)
-    // requires `email`/`tenantId`; a machine context has neither concept, so we
-    // derive Studio-displayable stand-ins from userId/namespaceId rather than
-    // omitting the fields — omitting them broke Studio's header/status bar under
-    // `--local` installs, where every request runs as this machine context.
     const auth = request.authContext;
     if (!auth) {
       return sendAuthError(reply, 401, undefined, 'Not authenticated');
@@ -410,188 +618,352 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     });
   });
 
-  // ── GET /auth/providers ─────────────────────────────────────────────────────
-  // Public (in PUBLIC_ROUTES in middleware.ts).
+  // ── GET /auth/providers (`S-398.1`) ─────────────────────────────────────────
   app.get('/auth/providers', {
-    schema: { tags: ['Auth'], summary: 'List registered identity providers' },
-  }, async (_request, reply) => {
-    return reply.send({ providers: providers.list() });
+    schema: { tags: ['Auth'], summary: 'List public zero-secret descriptors of registered identity providers' },
+  }, async (request, reply) => {
+    const host = typeof request.headers.host === 'string' ? request.headers.host : '';
+    const tenantId = tenantResolver.resolve(host) ?? bootstrapTenantId;
+    return reply.send({ providers: getProviders().listPublicDescriptors({ tenantId }) });
   });
 
-  // ── Login bcrypt burst guard (in-flight counter before bcrypt.compare) ──────
+  // ── Login bcrypt burst guard & schema-driven credential authentication (`S-398.2`, `S-398.16`, `S-398.17`) ──
   const inFlightByIp = new Map<string, number>();
-  const inFlightByEmail = new Map<string, number>();
+  const inFlightBySubject = new Map<string, number>();
   const MAX_CONCURRENT_LOGIN_PER_IP = Math.max(2, Math.min(authRateLimitCfg.loginPerIpPerMinute, 10));
-  const MAX_CONCURRENT_LOGIN_PER_EMAIL = Math.max(1, Math.min(authRateLimitCfg.loginPerEmailPerMinute, 5));
+  const MAX_CONCURRENT_LOGIN_PER_EMAIL = Math.max(
+    1,
+    Math.min(authRateLimitCfg.loginPerEmailPerMinute, 5),
+  );
 
   async function withLoginConcurrencyGuard<T>(
     reply: FastifyReply,
     ip: string,
-    emailNorm: string,
+    subjectNorm: string,
     fn: () => Promise<T>,
   ): Promise<{ ok: true; value: T } | { ok: false }> {
     const ipCount = (inFlightByIp.get(ip) ?? 0) + 1;
-    const emailCount = (inFlightByEmail.get(emailNorm) ?? 0) + 1;
+    const emailCount = (inFlightBySubject.get(subjectNorm) ?? 0) + 1;
     if (ipCount > MAX_CONCURRENT_LOGIN_PER_IP || emailCount > MAX_CONCURRENT_LOGIN_PER_EMAIL) {
       reply.header('Retry-After', '1');
-      void reply.code(429).send({ error: 'Too Many Requests', message: 'Too many concurrent login attempts', retryAfterSec: 1 });
+      void reply.code(429).send({
+        error: 'Too Many Requests',
+        message: 'Too many concurrent login attempts',
+        retryAfterSec: 1,
+      });
       return { ok: false };
     }
     inFlightByIp.set(ip, ipCount);
-    inFlightByEmail.set(emailNorm, emailCount);
+    inFlightBySubject.set(subjectNorm, emailCount);
     try {
       return { ok: true, value: await fn() };
     } finally {
       const nextIp = (inFlightByIp.get(ip) ?? 1) - 1;
-      if (nextIp <= 0) { inFlightByIp.delete(ip); } else { inFlightByIp.set(ip, nextIp); }
-      const nextEmail = (inFlightByEmail.get(emailNorm) ?? 1) - 1;
-      if (nextEmail <= 0) { inFlightByEmail.delete(emailNorm); } else { inFlightByEmail.set(emailNorm, nextEmail); }
+      if (nextIp <= 0) {
+        inFlightByIp.delete(ip);
+      } else {
+        inFlightByIp.set(ip, nextIp);
+      }
+      const nextEmail = (inFlightBySubject.get(subjectNorm) ?? 1) - 1;
+      if (nextEmail <= 0) {
+        inFlightBySubject.delete(subjectNorm);
+      } else {
+        inFlightBySubject.set(subjectNorm, nextEmail);
+      }
     }
   }
 
-  // ── POST /auth/login ────────────────────────────────────────────────────────
-  // Public (in PUBLIC_ROUTES). Rate-limited per-IP + per-email via fixed-window counter.
-  app.post<{ Body: { email?: string; password?: string; providerId?: string; tenantId?: string } }>('/auth/login', {
-    schema: { tags: ['Auth'], summary: 'Login with email/password (sets session cookies)' },
-  }, async (request, reply) => {
-    const { email, password, providerId, tenantId: bodyTenantId } = request.body ?? {};
-    if (typeof email !== 'string' || !email) {
-      return reply.code(400).send({ error: 'Bad Request', message: 'email is required' });
+  const executeDirectLogin = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    surface: 'browser' | 'cli',
+  ) => {
+    const rawBody = request.body;
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return reply.code(400).send({ error: 'Bad Request', message: 'Request body must be a JSON object' });
     }
-    if (typeof password !== 'string' || !password) {
-      return reply.code(400).send({ error: 'Bad Request', message: 'password is required' });
+    const body = rawBody as Record<string, unknown>;
+    for (const key of Object.keys(body)) {
+      if (!ALLOWED_LOGIN_BODY_KEYS.has(key)) {
+        return reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            details: { field: key },
+            message: `Unknown login request field "${key}".`,
+            correlationId: String(request.id),
+          }),
+        });
+      }
     }
 
-    // Derive tenantId — Host header is authoritative (set by nginx in production).
-    // bodyTenantId is accepted only as a fallback when the Host doesn't resolve to
-    // a valid tenant (e.g. direct gateway access: localhost:4000, CI without nginx).
-    // This prevents tenant isolation bypass via body in subdomain deployments.
-    // bootstrapTenantId is the final fallback for direct/local access with no body
-    // tenantId either — without it, this looks up tenantId '' and the bootstrap
-    // admin account (seeded under bootstrapTenantId) can never log in.
+    const effectiveProviderId =
+      typeof body.providerId === 'string' && body.providerId.trim() !== ''
+        ? body.providerId.trim()
+        : 'email-password';
+    const bodyTenantId = typeof body.tenantId === 'string' ? body.tenantId : undefined;
+    const hasCredentialsObj = body.credentials !== undefined;
+
+    const adapter = getProviders().getAdapter(effectiveProviderId);
+
+    // Legacy missing-field validation when `credentials` object is omitted
+    if (!hasCredentialsObj) {
+      if (typeof body.email !== 'string' || !body.email) {
+        return reply.code(400).send({ error: 'Bad Request', message: 'email is required' });
+      }
+      if (typeof body.password !== 'string' || !body.password) {
+        return reply.code(400).send({ error: 'Bad Request', message: 'password is required' });
+      }
+    }
+
+    const rawCreds = hasCredentialsObj
+      ? body.credentials
+      : { email: body.email, password: body.password };
+
+    let validatedCreds: Record<string, string>;
+    try {
+      const schemaFields = adapter?.fields ?? LEGACY_PASSWORD_FIELDS;
+      validatedCreds = validateCredentialsAgainstSchema(schemaFields, rawCreds);
+    } catch (err) {
+      if (err instanceof GatewayAuthError) {
+        return sendGatewayAuthError(request, reply, err);
+      }
+      throw err;
+    }
+
     const host = typeof request.headers.host === 'string' ? request.headers.host : '';
     const hostTenant = tenantResolver.resolve(host);
     const tenantId = hostTenant ?? bodyTenantId ?? bootstrapTenantId;
 
-    // Rate-limit GATE (peek, non-incrementing) BEFORE invoking the provider,
-    // which runs a bcrypt compare (~300ms CPU at cost 12). Once the per-IP or
-    // per-email failure window is exhausted we reject here, so a flood of
-    // requests past the limit costs ~0 CPU instead of one bcrypt each. The
-    // counter is only INCREMENTED on an actual auth failure (catch block
-    // below) — successful logins never count, so legitimate users are never
-    // throttled.
-    const emailNorm = email.toLowerCase().trim();
+    const subjectKey = (
+      validatedCreds.email ??
+      validatedCreds.username ??
+      validatedCreds.uid ??
+      effectiveProviderId
+    )
+      .toLowerCase()
+      .trim();
+
     if (rateLimiter) {
-      if (!(await peekLoginRateLimit(reply, request.ip, emailNorm, rateLimiter, authRateLimitCfg))) {
+      if (!(await peekLoginRateLimit(reply, request.ip, subjectKey, rateLimiter, authRateLimitCfg))) {
         return;
       }
     }
 
-    try {
-      const guarded = await withLoginConcurrencyGuard(reply, request.ip, emailNorm, () =>
-        userAuthService.login(
-          { providerId: providerId ?? 'email-password', input: { email, password } },
+    const onFailedAttempt = async () => {
+      if (rateLimiter) {
+        if (
+          !(await recordLoginFailure(reply, request.ip, subjectKey, rateLimiter, authRateLimitCfg))
+        ) {
+          return;
+        }
+      }
+      return sendAuthError(reply, 401, undefined, undefined, 'KB_AUTH_INVALID_CREDENTIALS');
+    };
+
+    if (!adapter || !adapter.supportsCredentials) {
+      return onFailedAttempt();
+    }
+
+    const useExternalAccountResolver =
+      Boolean(accountResolver) && effectiveProviderId !== 'email-password';
+
+    if (useExternalAccountResolver && accountResolver) {
+      try {
+        const guarded = await withLoginConcurrencyGuard(reply, request.ip, subjectKey, () =>
+          adapter.authenticateCredentials(validatedCreds, {
+            tenantId,
+            request: {
+              tenantId,
+              remoteAddress: request.raw.socket?.remoteAddress,
+              method: request.method,
+              url: request.url,
+              headers: request.headers,
+            },
+          }),
+        );
+        if (!guarded.ok) {
+          return;
+        }
+        const verified = guarded.value;
+        if (!verified.ok) {
+          return onFailedAttempt();
+        }
+
+        const inst = authProviderInstances
+          ? await authProviderInstances.getByProviderId(tenantId, effectiveProviderId)
+          : null;
+        const providerNamespaceId =
+          inst?.providerNamespaceId ?? `${tenantId}:${effectiveProviderId}`;
+
+        const resolved = await accountResolver.resolve({
           tenantId,
-          { ip: request.ip, userAgent: request.headers['user-agent'] as string | undefined },
-        ),
+          providerId: effectiveProviderId,
+          providerNamespaceId,
+          identity: verified.identity,
+          provisioning,
+        });
+
+        const sess = await sessions.createSession({
+          userId: resolved.user.userId,
+          tenantId,
+          surface,
+          deviceCtx: {
+            ip: request.ip,
+            userAgent: request.headers['user-agent'] as string | undefined,
+          },
+        });
+        const signedAccess = await signUserAccessToken(
+          {
+            userId: resolved.user.userId,
+            tenantId,
+            familyId: sess.familyId,
+            ttlSec: accessTtlSec,
+            surface,
+          },
+          jwtConfig,
+        );
+        const signedRefresh = await signUserRefreshToken(
+          {
+            userId: resolved.user.userId,
+            tenantId,
+            familyId: sess.familyId,
+            ttlSec: refreshTtlSec,
+            jti: sess.refreshJti,
+          },
+          jwtConfig,
+        );
+
+        if (surface === 'cli') {
+          return reply.send({
+            accessToken: signedAccess.token,
+            refreshToken: signedRefresh,
+            expiresIn: accessTtlSec,
+            tenantId,
+          });
+        }
+
+        setSessionCookies(
+          reply,
+          {
+            accessToken: signedAccess.token,
+            accessTtlSec,
+            refreshToken: signedRefresh,
+            refreshTtlSec,
+            csrfToken: issueCsrfToken(),
+          },
+          cookieOpts,
+        );
+        return reply.send({ ok: true });
+      } catch (err) {
+        if (err instanceof AuthError || err instanceof GatewayAuthError) {
+          if (err instanceof GatewayAuthError && err.code === 'KB_AUTH_IDENTITY_CONFLICT') {
+            return sendGatewayAuthError(request, reply, err);
+          }
+          return onFailedAttempt();
+        }
+        throw err;
+      }
+    }
+
+    try {
+      const guarded = await withLoginConcurrencyGuard(reply, request.ip, subjectKey, () =>
+        adapter.authenticateCredentials(validatedCreds, {
+          tenantId,
+          request: {
+            tenantId,
+            remoteAddress: request.raw.socket?.remoteAddress,
+            method: request.method,
+            url: request.url,
+            headers: request.headers,
+          },
+        }),
       );
-      if (!guarded.ok) { return; }
-      const result = guarded.value;
+      if (!guarded.ok) {
+        return;
+      }
+      const verified = guarded.value;
+      if (!verified.ok) {
+        return onFailedAttempt();
+      }
+      const user = verified.identity.email
+        ? await users.findByEmailTenant(canonicalizeEmail(verified.identity.email), tenantId)
+        : verified.identity.externalId
+          ? await users.getById(verified.identity.externalId)
+          : null;
+      if (!user || user.tenantId !== tenantId || user.status !== 'active') {
+        return onFailedAttempt();
+      }
 
-      setSessionCookies(reply, {
-        accessToken: result.access.token,
-        accessTtlSec: accessTtl(result),
-        refreshToken: result.refresh.token,
-        refreshTtlSec: refreshTtl(result),
-        csrfToken: result.csrf,
-      }, cookieOpts);
+      const sess = await sessions.createSession({
+        userId: user.userId,
+        tenantId,
+        surface,
+        deviceCtx: {
+          ip: request.ip,
+          userAgent: request.headers['user-agent'] as string | undefined,
+        },
+      });
+      const signedAccess = await signUserAccessToken(
+        {
+          userId: user.userId,
+          tenantId,
+          familyId: sess.familyId,
+          ttlSec: accessTtlSec,
+          surface,
+        },
+        jwtConfig,
+      );
+      const signedRefresh = await signUserRefreshToken(
+        {
+          userId: user.userId,
+          tenantId,
+          familyId: sess.familyId,
+          ttlSec: refreshTtlSec,
+          jti: sess.refreshJti,
+        },
+        jwtConfig,
+      );
 
+      if (surface === 'cli') {
+        return reply.send({
+          accessToken: signedAccess.token,
+          refreshToken: signedRefresh,
+          expiresIn: accessTtlSec,
+          tenantId,
+        });
+      }
+
+      setSessionCookies(
+        reply,
+        {
+          accessToken: signedAccess.token,
+          accessTtlSec,
+          refreshToken: signedRefresh,
+          refreshTtlSec,
+          csrfToken: issueCsrfToken(),
+        },
+        cookieOpts,
+      );
       return reply.send({ ok: true });
     } catch (err) {
-      // CD-8: always return identical shape regardless of failure reason.
-      if (err instanceof AuthError) {
-        // Rate-limit only on failed authentication attempts. Counting only
-        // failures prevents false positives for legitimate users while still
-        // protecting against brute-force attacks.
-        if (rateLimiter) {
-          const emailNorm = email.toLowerCase().trim();
-          if (!(await recordLoginFailure(reply, request.ip, emailNorm, rateLimiter, authRateLimitCfg))) {
-            return;
-          }
-        }
-        return sendAuthError(reply, 401, undefined, undefined, 'KB_AUTH_INVALID_CREDENTIALS');
+      if (err instanceof AuthError || err instanceof GatewayAuthError) {
+        return onFailedAttempt();
       }
       throw err;
     }
-  });
+  };
+
+  // ── POST /auth/login ────────────────────────────────────────────────────────
+  app.post('/auth/login', {
+    schema: { tags: ['Auth'], summary: 'Login with provider credentials (sets SameSite=Strict session cookies)' },
+  }, async (request, reply) => executeDirectLogin(request, reply, 'browser'));
 
   // ── POST /auth/login/cli ────────────────────────────────────────────────────
-  // Public (in PUBLIC_ROUTES). CLI-only analogue of /auth/login: same
-  // credential check, same shared rate-limit keys, but returns the token
-  // pair in the JSON body instead of setting cookies — a CLI process has
-  // nowhere to store a cookie. Deliberately a separate route rather than a
-  // flag on /auth/login (see module docblock) so this route's shape is
-  // statically "always tokens in body, never cookies," not conditional.
-  app.post<{ Body: { email?: string; password?: string; providerId?: string; tenantId?: string } }>('/auth/login/cli', {
-    schema: { tags: ['Auth'], summary: 'Login with email/password (CLI: returns tokens in body)' },
-  }, async (request, reply) => {
-    const { email, password, providerId, tenantId: bodyTenantId } = request.body ?? {};
-    if (typeof email !== 'string' || !email) {
-      return reply.code(400).send({ error: 'Bad Request', message: 'email is required' });
-    }
-    if (typeof password !== 'string' || !password) {
-      return reply.code(400).send({ error: 'Bad Request', message: 'password is required' });
-    }
-
-    // See the /auth/login handler above for why bootstrapTenantId is the final fallback.
-    const host = typeof request.headers.host === 'string' ? request.headers.host : '';
-    const hostTenant = tenantResolver.resolve(host);
-    const tenantId = hostTenant ?? bodyTenantId ?? bootstrapTenantId;
-
-    const emailNorm = email.toLowerCase().trim();
-    if (rateLimiter) {
-      if (!(await peekLoginRateLimit(reply, request.ip, emailNorm, rateLimiter, authRateLimitCfg))) {
-        return;
-      }
-    }
-
-    try {
-      const guarded = await withLoginConcurrencyGuard(reply, request.ip, emailNorm, () =>
-        userAuthService.login(
-          { providerId: providerId ?? 'email-password', input: { email, password } },
-          tenantId,
-          { ip: request.ip, userAgent: request.headers['user-agent'] as string | undefined },
-        ),
-      );
-      if (!guarded.ok) { return; }
-      const result = guarded.value;
-
-      return reply.send({
-        accessToken: result.access.token,
-        refreshToken: result.refresh.token,
-        expiresIn: accessTtl(result),
-        tenantId,
-      });
-    } catch (err) {
-      if (err instanceof AuthError) {
-        if (rateLimiter) {
-          const emailNorm = email.toLowerCase().trim();
-          if (!(await recordLoginFailure(reply, request.ip, emailNorm, rateLimiter, authRateLimitCfg))) {
-            return;
-          }
-        }
-        return sendAuthError(reply, 401, undefined, undefined, 'KB_AUTH_INVALID_CREDENTIALS');
-      }
-      throw err;
-    }
-  });
+  app.post('/auth/login/cli', {
+    schema: { tags: ['Auth'], summary: 'Login with provider credentials (CLI: returns tokens in body)' },
+  }, async (request, reply) => executeDirectLogin(request, reply, 'cli'));
 
   // ── POST /auth/refresh/cli ──────────────────────────────────────────────────
-  // Public (in PUBLIC_ROUTES) — the refresh token in the body is the proof of
-  // identity, same as the machine body-refresh path in routes.ts. CLI-only
-  // analogue of the cookie-based user refresh (createUserRefreshFn below):
-  // takes the refresh token as a plain body field instead of a cookie, and
-  // returns the new pair in the body instead of Set-Cookie.
   app.post<{ Body: { refreshToken?: string } }>('/auth/refresh/cli', {
     schema: { tags: ['Auth'], summary: 'Refresh a CLI session token pair' },
   }, async (request, reply) => {
@@ -602,35 +974,79 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
 
     try {
       const result = await userAuthService.refresh(refreshToken);
+      const family = await sessions.getFamily(result.familyId);
+      const surface = family?.surface ?? 'cli';
+      const reSigned = await signUserAccessToken(
+        {
+          userId: result.user.userId,
+          tenantId: result.user.tenantId,
+          familyId: result.familyId,
+          ttlSec: accessTtlSec,
+          surface,
+        },
+        jwtConfig,
+      );
       return reply.send({
-        accessToken: result.access.token,
+        accessToken: reSigned.token,
         refreshToken: result.refresh.token,
-        expiresIn: accessTtl(result),
+        expiresIn: accessTtlSec,
       });
     } catch (err) {
       if (err instanceof AuthError) {
-        const reason = err.reason === 'expired' || err.reason === 'revoked' || err.reason === 'inactive' || err.reason === 'unknown-issuer'
-          ? err.reason
-          : 'invalid';
-        request.log.warn({ event: 'gateway.auth.rejected', requestId: String(request.id), reason }, 'Gateway authentication rejected');
-        return reply.code(401).send({ ok: false, error: authRejectionEnvelope(reason, gatewayRequestUrl(request), String(request.id)) });
+        const reason =
+          err.reason === 'expired' ||
+          err.reason === 'revoked' ||
+          err.reason === 'inactive' ||
+          err.reason === 'unknown-issuer'
+            ? err.reason
+            : 'invalid';
+        request.log.warn(
+          { event: 'gateway.auth.rejected', requestId: String(request.id), reason },
+          'Gateway authentication rejected',
+        );
+        return reply.code(401).send({
+          ok: false,
+          error: authRejectionEnvelope(reason, gatewayRequestUrl(request), String(request.id)),
+        });
       }
       throw err;
     }
   });
 
-  // ── POST /auth/logout ───────────────────────────────────────────────────────
-  // Cookie-auth, CSRF required.
+  // ── POST /auth/logout (`S-398.15`) ──────────────────────────────────────────
   app.post('/auth/logout', {
     schema: { tags: ['Auth'], summary: 'Logout and clear session cookies' },
   }, async (request, reply) => {
+    if (request.authContext?.source === 'proxy-session' || request.userAuthContext?.source === 'proxy') {
+      clearSessionCookies(reply, cookieOpts);
+      const ns = request.authContext?.tokenId ?? '';
+      const requestAdapters = getProviders().listRequestAdapters();
+      const matched =
+        requestAdapters.find((a) => ns.endsWith(`:${a.id}`)) ?? requestAdapters[0];
+      if (matched) {
+        const outcome = resolveProxyLogoutOutcome(matched);
+        if (outcome.mode === 'redirect-upstream') {
+          return reply.send({
+            ok: true,
+            proxyManaged: true,
+            upstreamLogoutUrl: outcome.redirectUrl,
+          });
+        }
+        return reply.send({ ok: true, proxyManaged: true, message: outcome.message });
+      }
+      return reply.send({ ok: true, proxyManaged: true });
+    }
+
     const ctx = requireUser(request, reply);
-    if (!ctx) {return;}
-    if (!checkCsrf(request, reply)) {return;}
+    if (!ctx) {
+      return;
+    }
+    if (!checkCsrf(request, reply)) {
+      return;
+    }
 
     const refreshCookie = getCookies(request)[COOKIE_REFRESH];
     if (refreshCookie) {
-      // The service verifies the token internally — just pass it through.
       await userAuthService.logout(refreshCookie).catch(() => {});
     }
 
@@ -638,12 +1054,33 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     return reply.send({ ok: true });
   });
 
-  // ── GET /auth/permissions ───────────────────────────────────────────────────
-  // Cookie-auth. Returns the caller's effective permissions via PDP (CD-3).
-  app.get('/auth/permissions', {
-    schema: { tags: ['Auth'], summary: 'List permissions for the authenticated user' },
+  // ── GET /auth/permissions (`S-401.2`, `S-401.3`, `S-401.8`) ─────────────────
+  app.get<{ Querystring: { projectId?: string } }>('/auth/permissions', {
+    schema: { tags: ['Auth'], summary: 'List scoped effective permissions for the authenticated caller' },
   }, async (request, reply) => {
-    // User cookie auth takes precedence — enumerate via PDP for per-user RBAC.
+    const projectId =
+      typeof request.query?.projectId === 'string' && request.query.projectId.trim() !== ''
+        ? request.query.projectId.trim()
+        : undefined;
+
+    if (isUnifiedPdp(pdp)) {
+      const principal = await resolveRequestPrincipal(request);
+      if (!principal) {
+        return sendAuthError(reply, 401, undefined, 'No active session');
+      }
+      const scoped = await pdp.enumerateScopedPermissions(
+        principal,
+        projectId ? { projectId } : undefined,
+      );
+      return reply.send({
+        permissions: scoped.permissions,
+        policyRevision: scoped.policyRevision,
+        ...(scoped.authorityValidUntil !== undefined
+          ? { authorityValidUntil: scoped.authorityValidUntil }
+          : {}),
+      });
+    }
+
     if (request.userAuthContext) {
       const ctx = request.userAuthContext;
       const permissions = await pdp.enumeratePermissions({
@@ -654,8 +1091,6 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       return reply.send({ permissions });
     }
 
-    // Machine Bearer auth (including LOCAL_ADMIN when auth is disabled).
-    // Permissions are already embedded in the machine AuthContext.
     const auth = request.authContext;
     if (!auth) {
       return sendAuthError(reply, 401, undefined, 'No active session');
@@ -664,7 +1099,6 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   });
 
   // ── POST /auth/activate ─────────────────────────────────────────────────────
-  // Public (in PUBLIC_ROUTES). Creates user from invite + auto-logs in.
   app.post<{ Body: { token?: string; password?: string } }>('/auth/activate', {
     schema: { tags: ['Auth'], summary: 'Activate invite and create account (auto-login)' },
   }, async (request, reply) => {
@@ -685,34 +1119,44 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
           userAgent: request.headers['user-agent'] as string | undefined,
         },
       });
+      const reSigned = await signUserAccessToken(
+        {
+          userId: result.user.userId,
+          tenantId: result.user.tenantId,
+          familyId: result.familyId,
+          ttlSec: accessTtlSec,
+          surface: 'browser',
+        },
+        jwtConfig,
+      );
 
-      setSessionCookies(reply, {
-        accessToken: result.access.token,
-        accessTtlSec: accessTtl(result),
-        refreshToken: result.refresh.token,
-        refreshTtlSec: refreshTtl(result),
-        csrfToken: result.csrf,
-      }, cookieOpts);
+      setSessionCookies(
+        reply,
+        {
+          accessToken: reSigned.token,
+          accessTtlSec,
+          refreshToken: result.refresh.token,
+          refreshTtlSec: refreshTtl(result),
+          csrfToken: result.csrf,
+        },
+        cookieOpts,
+      );
 
       return reply.send({ ok: true });
     } catch (err) {
       if (err instanceof AuthError) {
         const code = err.code;
-        if (code === 'unknown_invite') {
-          // Unknown, expired, revoked, and consumed invite tokens share the
-          // same public response so callers cannot distinguish token state.
-          return sendAuthError(reply, 422, undefined, undefined, 'KB_AUTH_INVALID_INVITE');
-        }
-        if (code === 'KB_AUTH_INVALID_INVITE') {
-          // 422 Unprocessable Entity: the token was found but is expired or already consumed.
-          // The client maps this catalogued envelope to a user-friendly message.
+        if (code === 'unknown_invite' || code === 'KB_AUTH_INVALID_INVITE') {
           return sendAuthError(reply, 422, undefined, undefined, 'KB_AUTH_INVALID_INVITE');
         }
         if (code === 'weak_password') {
-          return reply.code(400).send({ ok: false, error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
-            message: err.reason ?? err.message,
-            hint: 'Choose a password that meets the configured password policy, then submit again.',
-          }) });
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+              message: err.reason ?? err.message,
+              hint: 'Choose a password that meets the configured password policy, then submit again.',
+            }),
+          });
         }
         return reply.code(400).send({ error: 'Bad Request', message: err.message });
       }
@@ -721,51 +1165,59 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   });
 
   // ── POST /auth/password/change ──────────────────────────────────────────────
-  // Cookie-auth, CSRF required.
-  app.post<{ Body: { currentPassword?: string; newPassword?: string } }>('/auth/password/change', {
-    schema: { tags: ['Auth'], summary: 'Change password (revokes all other sessions)' },
-  }, async (request, reply) => {
-    const ctx = requireHumanSession(request, reply);
-    if (!ctx) {return;}
-    if (!checkCsrf(request, reply)) {return;}
-
-    const { currentPassword, newPassword } = request.body ?? {};
-    if (!currentPassword || !newPassword) {
-      return reply.code(400).send({
-        error: 'Bad Request',
-        message: 'currentPassword and newPassword are required',
-      });
-    }
-
-    try {
-      await userAuthService.changePassword({
-        userId: ctx.userId,
-        currentFamilyId: ctx.familyId,
-        currentPassword,
-        newPassword,
-      });
-      return reply.send({ ok: true });
-    } catch (err) {
-      if (err instanceof AuthError) {
-        const code = err.code;
-        if (code === 'invalid_current_password') {
-          return sendAuthError(reply, 400, undefined, undefined, 'KB_AUTH_INVALID_CURRENT_PASSWORD');
-        }
-        if (code === 'weak_password') {
-          return reply.code(400).send({ error: 'Bad Request', message: err.message });
-        }
+  app.post<{ Body: { currentPassword?: string; newPassword?: string } }>(
+    '/auth/password/change',
+    {
+      schema: { tags: ['Auth'], summary: 'Change password (revokes all other sessions)' },
+    },
+    async (request, reply) => {
+      const ctx = requireHumanSession(request, reply);
+      if (!ctx) {
+        return;
       }
-      throw err;
-    }
-  });
+      if (!checkCsrf(request, reply)) {
+        return;
+      }
+
+      const { currentPassword, newPassword } = request.body ?? {};
+      if (!currentPassword || !newPassword) {
+        return reply.code(400).send({
+          error: 'Bad Request',
+          message: 'currentPassword and newPassword are required',
+        });
+      }
+
+      try {
+        await userAuthService.changePassword({
+          userId: ctx.userId,
+          currentFamilyId: ctx.familyId,
+          currentPassword,
+          newPassword,
+        });
+        return reply.send({ ok: true });
+      } catch (err) {
+        if (err instanceof AuthError) {
+          const code = err.code;
+          if (code === 'invalid_current_password') {
+            return sendAuthError(reply, 400, undefined, undefined, 'KB_AUTH_INVALID_CURRENT_PASSWORD');
+          }
+          if (code === 'weak_password') {
+            return reply.code(400).send({ error: 'Bad Request', message: err.message });
+          }
+        }
+        throw err;
+      }
+    },
+  );
 
   // ── GET /auth/sessions ──────────────────────────────────────────────────────
-  // Cookie-auth. Lists all session families for the authenticated user.
   app.get('/auth/sessions', {
     schema: { tags: ['Auth'], summary: 'List active sessions for the authenticated user' },
   }, async (request, reply) => {
     const ctx = requireHumanSession(request, reply);
-    if (!ctx) {return;}
+    if (!ctx) {
+      return;
+    }
 
     const families = await sessions.listFamiliesByUser(ctx.userId);
     return reply.send({
@@ -781,31 +1233,34 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   });
 
   // ── POST /auth/sessions/revoke-all ──────────────────────────────────────────
-  // Registered BEFORE /:fam/revoke to prevent param capture.
-  // Cookie-auth, CSRF required.
   app.post('/auth/sessions/revoke-all', {
     schema: { tags: ['Auth'], summary: 'Revoke all sessions except the current one' },
   }, async (request, reply) => {
     const ctx = requireHumanSession(request, reply);
-    if (!ctx) {return;}
-    if (!checkCsrf(request, reply)) {return;}
+    if (!ctx) {
+      return;
+    }
+    if (!checkCsrf(request, reply)) {
+      return;
+    }
 
     await sessions.revokeAllUserSessionsExcept(ctx.userId, ctx.familyId);
     return reply.send({ ok: true });
   });
 
   // ── POST /auth/sessions/:fam/revoke ─────────────────────────────────────────
-  // Cookie-auth, CSRF required.
   app.post<{ Params: { fam: string } }>('/auth/sessions/:fam/revoke', {
     schema: { tags: ['Auth'], summary: 'Revoke a specific session family' },
   }, async (request, reply) => {
     const ctx = requireHumanSession(request, reply);
-    if (!ctx) {return;}
-    if (!checkCsrf(request, reply)) {return;}
+    if (!ctx) {
+      return;
+    }
+    if (!checkCsrf(request, reply)) {
+      return;
+    }
 
     const { fam } = request.params;
-
-    // Ownership check — only allow revoking own sessions.
     const ownFamilies = await sessions.listFamiliesByUser(ctx.userId);
     if (!ownFamilies.some((f) => f.familyId === fam)) {
       return reply.code(404).send({ error: 'Not found', message: 'Session not found' });
@@ -815,16 +1270,32 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     return reply.send({ ok: true });
   });
 
-  // ── Admin permission helper ───────────────────────────────────────────────
-
-  /** Checks the given permission; sends 401 or 403 and returns false on failure. */
+  // ── Admin permission helper ─────────────────────────────────────────────────
   async function requirePermission(
     request: FastifyRequest,
     reply: FastifyReply,
     permission: string,
+    options: { requireBrowserOperator?: boolean } = {},
   ): Promise<boolean> {
     const ctx = requireHumanSession(request, reply);
-    if (!ctx) {return false;}
+    if (!ctx) {
+      return false;
+    }
+
+    if (options.requireBrowserOperator && isUnifiedPdp(pdp)) {
+      const principal = await resolveRequestPrincipal(request);
+      if (principal) {
+        try {
+          assertMinimumAssurance(principal, 'browser-operator');
+        } catch (err) {
+          if (err instanceof GatewayAuthError) {
+            void sendGatewayAuthError(request, reply, err);
+            return false;
+          }
+          throw err;
+        }
+      }
+    }
 
     const decision = await pdp.check(
       { userId: ctx.userId, tenantId: ctx.tenantId, type: 'user' },
@@ -841,23 +1312,55 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   app.post<{ Params: { id: string } }>('/auth/users/:id/password-reset-link', {
     schema: { tags: ['Auth'], summary: 'Create a one-time password reset link for a tenant user (admin only)' },
   }, async (request, reply) => {
-    if (!(await requirePermission(request, reply, PERMISSIONS.USERS_WRITE))) {return;}
-    if (!checkCsrf(request, reply)) {return;}
+    if (
+      !(await requirePermission(request, reply, PERMISSIONS.USERS_WRITE, {
+        requireBrowserOperator: true,
+      }))
+    ) {
+      return;
+    }
+    if (!checkCsrf(request, reply)) {
+      return;
+    }
     const ctx = request.userAuthContext!;
     const target = await users.getById(request.params.id);
     if (!target || target.tenantId !== ctx.tenantId) {
       return reply.code(404).send({ error: 'Not found', message: 'User not found' });
     }
+
+    const principal = await resolveRequestPrincipal(request);
+    if (principal) {
+      try {
+        await assertOwnerMutationAllowed(principal, target, 'password-reset-link', {
+          audit: securityAudit,
+          users,
+        });
+      } catch (err) {
+        if (err instanceof GatewayAuthError) {
+          return sendGatewayAuthError(request, reply, err);
+        }
+        throw err;
+      }
+    }
+
     const reset = await userAuthService.issuePasswordReset({
-      userId: target.userId, tenantId: target.tenantId, createdBy: ctx.userId, ttlMs: 24 * 60 * 60 * 1000,
+      userId: target.userId,
+      tenantId: target.tenantId,
+      createdBy: ctx.userId,
+      ttlMs: 24 * 60 * 60 * 1000,
     });
     await authAudit.record({
-      action: 'user.password_reset_link_created', actorUserId: ctx.userId,
-      targetUserId: target.userId, tenantId: ctx.tenantId,
+      action: 'user.password_reset_link_created',
+      actorUserId: ctx.userId,
+      targetUserId: target.userId,
+      tenantId: ctx.tenantId,
     });
     const host = typeof request.headers.host === 'string' ? request.headers.host : 'localhost';
     const protocol = cookieOpts.cookieSecure ? 'https' : 'http';
-    return reply.code(201).send({ resetUrl: `${protocol}://${host}/reset-password/${encodeURIComponent(reset.token)}`, expiresAt: reset.expiresAt });
+    return reply.code(201).send({
+      resetUrl: `${protocol}://${host}/reset-password/${encodeURIComponent(reset.token)}`,
+      expiresAt: reset.expiresAt,
+    });
   });
 
   app.post<{ Body: { token?: string; newPassword?: string } }>('/auth/password/reset', {
@@ -881,46 +1384,158 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     }
   });
 
-  // Personal API tokens are long-lived credentials for agents and CI. They
-  // inherit the owner's current role and are only visible/revocable by owner.
+  // ── Scoped Personal API Tokens (`GET|POST /auth/tokens`, `S-401.6`, `S-401.8`) ──
   app.get('/auth/tokens', async (request, reply) => {
     const ctx = requireHumanSession(request, reply);
-    if (!ctx) {return;}
+    if (!ctx) {
+      return;
+    }
     const tokens = await apiTokens.listByUser(ctx.userId);
     return reply.send({ tokens });
   });
 
-  app.post<{ Body: { name?: string; expiresInDays?: number } }>('/auth/tokens', async (request, reply) => {
+  app.post<{
+    Body: {
+      name?: string;
+      expiresInDays?: number;
+      allowedProjectIds?: string[] | null;
+      allowedPermissions?: string[] | null;
+    };
+  }>('/auth/tokens', async (request, reply) => {
     const ctx = requireHumanSession(request, reply);
-    if (!ctx) {return;}
-    if (!checkCsrf(request, reply)) {return;}
-    const name = request.body?.name?.trim();
-    if (!name || name.length > 80) {return reply.code(400).send({ error: 'Bad Request', message: 'name is required and must be at most 80 characters' });}
-    const expiresInDays = request.body?.expiresInDays;
-    if (expiresInDays !== undefined && (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 365)) {
-      return reply.code(400).send({ error: 'Bad Request', message: 'expiresInDays must be an integer from 1 to 365' });
+    if (!ctx) {
+      return;
     }
+    if (!checkCsrf(request, reply)) {
+      return;
+    }
+    const name = request.body?.name?.trim();
+    if (!name || name.length > 80) {
+      return reply.code(400).send({
+        error: 'Bad Request',
+        message: 'name is required and must be at most 80 characters',
+      });
+    }
+    const expiresInDays = request.body?.expiresInDays;
+    if (
+      expiresInDays !== undefined &&
+      (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 365)
+    ) {
+      return reply.code(400).send({
+        error: 'Bad Request',
+        message: 'expiresInDays must be an integer from 1 to 365',
+      });
+    }
+
+    const rawProjects = request.body?.allowedProjectIds;
+    let allowedProjectIds: string[] | null | undefined;
+    if (rawProjects !== undefined && rawProjects !== null) {
+      if (
+        !Array.isArray(rawProjects) ||
+        rawProjects.some(
+          (pid) => typeof pid !== 'string' || !pid.trim() || !isValidProjectId(pid.trim()),
+        )
+      ) {
+        return reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            details: { field: 'allowedProjectIds' },
+            message: 'allowedProjectIds must be an array of valid project IDs.',
+            correlationId: String(request.id),
+          }),
+        });
+      }
+      allowedProjectIds = [...new Set(rawProjects.map((pid) => pid.trim()))];
+    } else if (rawProjects === null) {
+      allowedProjectIds = null;
+    }
+
+    const rawPerms = request.body?.allowedPermissions;
+    let allowedPermissions: string[] | null | undefined;
+    if (rawPerms !== undefined && rawPerms !== null) {
+      if (
+        !Array.isArray(rawPerms) ||
+        rawPerms.some(
+          (p) => typeof p !== 'string' || !p.trim() || p.trim() === WILDCARD_PERMISSION,
+        )
+      ) {
+        return reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            details: { field: 'allowedPermissions' },
+            message: 'allowedPermissions must be an array of explicit non-wildcard permission IDs.',
+            correlationId: String(request.id),
+          }),
+        });
+      }
+      allowedPermissions = [...new Set(rawPerms.map((p) => p.trim()))];
+
+      if (isUnifiedPdp(pdp)) {
+        const principal = await resolveRequestPrincipal(request);
+        if (principal) {
+          const checkScopes =
+            allowedProjectIds && allowedProjectIds.length > 0
+              ? allowedProjectIds.map((projectId) => ({ projectId }))
+              : [undefined];
+          for (const scope of checkScopes) {
+            const callerScoped = await pdp.enumerateScopedPermissions(principal, scope);
+            for (const perm of allowedPermissions) {
+              if (!permissionSetAllows(callerScoped.permissions, perm)) {
+                return reply.code(403).send({
+                  ok: false,
+                  error: createErrorEnvelope('KB_AUTH_PRIVILEGE_ESCALATION', {
+                    message: `Requested PAT permission "${perm}" exceeds caller permissions in scope "${scope?.projectId ?? 'organization'}".`,
+                    correlationId: String(request.id),
+                  }),
+                });
+              }
+            }
+          }
+        }
+      }
+    } else if (rawPerms === null) {
+      allowedPermissions = null;
+    }
+
     const created = await apiTokens.create({
       userId: ctx.userId,
       tenantId: ctx.tenantId,
       name,
       ...(expiresInDays === undefined ? {} : { ttlMs: expiresInDays * 24 * 60 * 60 * 1000 }),
+      ...(allowedProjectIds !== undefined ? { allowedProjectIds } : {}),
+      ...(allowedPermissions !== undefined ? { allowedPermissions } : {}),
     });
     return reply.code(201).send({ token: created.token, tokenRecord: created.record });
   });
 
   app.post<{ Params: { id: string } }>('/auth/tokens/:id/revoke', async (request, reply) => {
     const ctx = requireHumanSession(request, reply);
-    if (!ctx) {return;}
-    if (!checkCsrf(request, reply)) {return;}
+    if (!ctx) {
+      return;
+    }
+    if (!checkCsrf(request, reply)) {
+      return;
+    }
     const revoked = await apiTokens.revokeByUser(request.params.id, ctx.userId);
-    if (!revoked) {return reply.code(404).send({ error: 'Not found', message: 'API token not found' });}
+    if (!revoked) {
+      return reply.code(404).send({ error: 'Not found', message: 'API token not found' });
+    }
     return reply.send({ ok: true });
   });
 
   if (platformApps) {
-    const parseCreatePlatformAppBody = (body: unknown):
-      | { ok: true; data: { name: string; projectId?: string; permissions: Record<string, unknown>; ttlMs?: number } }
+    const parseCreatePlatformAppBody = (
+      body: unknown,
+    ):
+      | {
+          ok: true;
+          data: {
+            name: string;
+            projectId?: string;
+            permissions: Record<string, unknown>;
+            ttlMs?: number;
+          };
+        }
       | { ok: false; message: string } => {
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         return { ok: false, message: 'Request body must be an object.' };
@@ -934,16 +1549,28 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       if (record.projectId !== undefined) {
         const trimmed = typeof record.projectId === 'string' ? record.projectId.trim() : '';
         if (trimmed.length === 0 || trimmed.length > 120 || !isValidProjectId(trimmed)) {
-          return { ok: false, message: 'projectId must match /^[A-Za-z0-9._-]+$/ and not be "." or ".."' };
+          return {
+            ok: false,
+            message: 'projectId must match /^[A-Za-z0-9._-]+$/ and not be "." or ".."',
+          };
         }
         projectId = trimmed;
       }
-      if (!record.permissions || typeof record.permissions !== 'object' || Array.isArray(record.permissions)) {
+      if (
+        !record.permissions ||
+        typeof record.permissions !== 'object' ||
+        Array.isArray(record.permissions)
+      ) {
         return { ok: false, message: 'permissions must be an object.' };
       }
       let ttlMs: number | undefined;
       if (record.ttlMs !== undefined) {
-        if (typeof record.ttlMs !== 'number' || !Number.isInteger(record.ttlMs) || record.ttlMs <= 0 || record.ttlMs > 365 * 24 * 60 * 60 * 1000) {
+        if (
+          typeof record.ttlMs !== 'number' ||
+          !Number.isInteger(record.ttlMs) ||
+          record.ttlMs <= 0 ||
+          record.ttlMs > 365 * 24 * 60 * 60 * 1000
+        ) {
           return { ok: false, message: 'ttlMs must be a positive integer up to 365 days.' };
         }
         ttlMs = record.ttlMs;
@@ -965,7 +1592,9 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       permission: string,
     ): Promise<UserAuthContext | null> => {
       const ctx = requireHumanSession(request, reply);
-      if (!ctx) {return null;}
+      if (!ctx) {
+        return null;
+      }
       const decision = await pdp.check(
         { userId: ctx.userId, tenantId: ctx.tenantId, type: 'user' },
         permission,
@@ -981,7 +1610,9 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       schema: { tags: ['Auth'], summary: 'List registered Platform Apps for the tenant' },
     }, async (request, reply) => {
       const ctx = await requireHumanPermission(request, reply, PERMISSIONS.PLATFORM_SETTINGS_READ);
-      if (!ctx) {return;}
+      if (!ctx) {
+        return;
+      }
       const apps = await platformApps.listByTenant(ctx.tenantId);
       return reply.send({ ok: true, data: { apps } });
     });
@@ -989,9 +1620,17 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     app.post('/auth/apps', {
       schema: { tags: ['Auth'], summary: 'Register a Platform App and mint a one-time kbl_app_* token' },
     }, async (request, reply) => {
-      const ctx = await requireHumanPermission(request, reply, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
-      if (!ctx) {return;}
-      if (!checkCsrf(request, reply)) {return;}
+      const ctx = await requireHumanPermission(
+        request,
+        reply,
+        PERMISSIONS.PLATFORM_SETTINGS_WRITE,
+      );
+      if (!ctx) {
+        return;
+      }
+      if (!checkCsrf(request, reply)) {
+        return;
+      }
 
       const parsed = parseCreatePlatformAppBody(request.body);
       if (!parsed.ok) {
@@ -1043,9 +1682,17 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     app.post<{ Params: { appId: string } }>('/auth/apps/:appId/revoke', {
       schema: { tags: ['Auth'], summary: 'Revoke a Platform App credential' },
     }, async (request, reply) => {
-      const ctx = await requireHumanPermission(request, reply, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
-      if (!ctx) {return;}
-      if (!checkCsrf(request, reply)) {return;}
+      const ctx = await requireHumanPermission(
+        request,
+        reply,
+        PERMISSIONS.PLATFORM_SETTINGS_WRITE,
+      );
+      if (!ctx) {
+        return;
+      }
+      if (!checkCsrf(request, reply)) {
+        return;
+      }
 
       const revoked = await platformApps.revoke(request.params.appId, ctx.tenantId);
       if (!revoked) {
@@ -1068,58 +1715,313 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     });
   }
 
-  // ── POST /auth/invites ──────────────────────────────────────────────────────
-  app.post<{ Body: { email?: string; role?: string; ttlMs?: number } }>('/auth/invites', {
+  // ── POST /auth/invites (`S-399.1`, `S-399.7`, `S-399.10`, `S-400.4`) ────────
+  app.post<{
+    Body: {
+      email?: string;
+      username?: string;
+      role?: string;
+      authMode?: InviteAuthMode;
+      orgRoleIds?: string[];
+      projectPolicies?: Array<{ projectId: string; roleIds: string[] }>;
+      allowedProviderNamespaces?: string[];
+      durableInviteDelegation?: boolean;
+      ttlMs?: number;
+    };
+  }>('/auth/invites', {
     schema: { tags: ['Auth'], summary: 'Create an invite for a new user (admin only)' },
   }, async (request, reply) => {
-    if (!(await requirePermission(request, reply, PERMISSIONS.INVITES_WRITE))) {return;}
-    if (!checkCsrf(request, reply)) {return;}
+    if (
+      !(await requirePermission(request, reply, PERMISSIONS.INVITES_WRITE, {
+        requireBrowserOperator: true,
+      }))
+    ) {
+      return;
+    }
+    if (!checkCsrf(request, reply)) {
+      return;
+    }
 
     const ctx = request.userAuthContext!;
-    const { email, role, ttlMs: bodyTtlMs } = request.body ?? {};
-    if (typeof email !== 'string' || !email || (role !== 'admin' && role !== 'member')) {
-      return reply.code(400).send({ error: 'Bad Request', message: 'email and role (admin or member) are required' });
+    const body = request.body ?? {};
+    const { email, username, role, authMode, orgRoleIds, projectPolicies, allowedProviderNamespaces, durableInviteDelegation, ttlMs: bodyTtlMs } = body;
+
+    const isAdvancedInvite =
+      Array.isArray(orgRoleIds) || Array.isArray(projectPolicies) || authMode !== undefined || username !== undefined;
+
+    if (authMode !== undefined && !isValidInviteAuthMode(authMode)) {
+      return reply.code(400).send({
+        ok: false,
+        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+          details: { field: 'authMode' },
+          message: `Invalid authMode "${String(authMode)}". Allowed values: any, sso-only, password.`,
+          correlationId: String(request.id),
+        }),
+      });
+    }
+
+    if (!isAdvancedInvite) {
+      if (typeof email !== 'string' || !email || (role !== 'admin' && role !== 'member')) {
+        return reply
+          .code(400)
+          .send({ error: 'Bad Request', message: 'email and role (admin or member) are required' });
+      }
+    } else if (!email && !username) {
+      return reply.code(400).send({
+        ok: false,
+        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+          message: 'Either email or username is required for an invite.',
+          correlationId: String(request.id),
+        }),
+      });
+    } else if (role !== undefined && role !== 'admin' && role !== 'member') {
+      return reply.code(400).send({
+        ok: false,
+        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+          details: { field: 'role' },
+          message: 'role must be "admin" or "member" when provided.',
+          correlationId: String(request.id),
+        }),
+      });
     }
 
     const targetRole = role === 'admin' ? 'tenant-admin' : 'tenant-member';
-    if (targetRole === 'tenant-admin' && !(await pdp.check(
-      { userId: ctx.userId, tenantId: ctx.tenantId, type: 'user' },
-      PERMISSIONS.USERS_WRITE,
-    )).allow) {
+    if (
+      targetRole === 'tenant-admin' &&
+      !(
+        await pdp.check(
+          { userId: ctx.userId, tenantId: ctx.tenantId, type: 'user' },
+          PERMISSIONS.USERS_WRITE,
+        )
+      ).allow
+    ) {
       return sendAuthError(reply, 403, PERMISSIONS.USERS_WRITE);
     }
 
-    // Allow callers to specify a custom TTL (e.g., short-lived invites for testing
-    // AUTH-14). If not provided or invalid, fall back to the server default.
+    const normalizedRoles = normalizeInviteRoles({
+      groupId: targetRole,
+      orgRoleIds,
+      projectPolicies,
+    });
+
     const effectiveTtlMs =
       typeof bodyTtlMs === 'number' && bodyTtlMs > 0 ? bodyTtlMs : inviteTtlMs;
 
-    const result = await invites.createInvite({
-      email,
-      tenantId: ctx.tenantId,
-      groupId: targetRole,
-      createdBy: ctx.userId,
-      ttlMs: effectiveTtlMs,
-    });
+    const assertTargetProjectsExist = async (tx?: IDocumentTransaction): Promise<void> => {
+      for (const pol of normalizedRoles.projectPolicies) {
+        const projAccess = projectMemberships
+          ? await projectMemberships.getProjectAccess(ctx.tenantId, pol.projectId, tx)
+          : null;
+        if (projAccess?.deleted === true) {
+          throw new GatewayAuthError(
+            'KB_RUNTIME_RESOURCE_NOT_FOUND',
+            `Invited target project "${pol.projectId}" has been deleted.`,
+            { details: { projectId: pol.projectId } },
+          );
+        }
+        if (projectExists && !(await projectExists(ctx.tenantId, pol.projectId, tx))) {
+          throw new GatewayAuthError(
+            'KB_RUNTIME_RESOURCE_NOT_FOUND',
+            `Invited target project "${pol.projectId}" does not exist.`,
+            { details: { projectId: pol.projectId } },
+          );
+        }
+      }
+    };
 
-    const host = typeof request.headers.host === 'string' ? request.headers.host : 'localhost';
-    const protocol = cookieOpts.cookieSecure ? 'https' : 'http';
-    const activationUrl = `${protocol}://${host}/activate/${encodeURIComponent(result.activationToken)}`;
+    const resolveInviteRolesAndSnapshot = async (
+      tx?: IDocumentTransaction,
+    ): Promise<{
+      snapshotOrgRoles: Array<{ roleId: string; permissions: readonly string[] }>;
+      snapshotProjectRoles: Array<{
+        projectId: string;
+        roleId: string;
+        permissions: readonly string[];
+      }>;
+      proposedSets: Array<{ projectId?: string; permissions: string[] }>;
+      approvedPermissionsSnapshot: Record<string, string[]>;
+    }> => {
+      const snapshotOrgRoles: Array<{ roleId: string; permissions: readonly string[] }> = [];
+      const snapshotProjectRoles: Array<{
+        projectId: string;
+        roleId: string;
+        permissions: readonly string[];
+      }> = [];
+      const proposedSets: Array<{ projectId?: string; permissions: string[] }> = [];
 
-    return reply.code(201).send({ inviteId: result.inviteId, activationUrl });
+      if (normalizedRoles.orgRoleIds.length > 0) {
+        const orgPerms = new Set<string>();
+        for (const rid of normalizedRoles.orgRoleIds) {
+          const r = await roles!.getRole(ctx.tenantId, rid, tx);
+          if (!r || r.scope !== 'organization') {
+            throw new GatewayAuthError(
+              'KB_RUNTIME_INPUT_INVALID',
+              `Organization role "${rid}" not found.`,
+            );
+          }
+          snapshotOrgRoles.push({ roleId: r.roleId, permissions: r.permissions });
+          for (const p of r.permissions) {
+            orgPerms.add(p);
+          }
+        }
+        proposedSets.push({ permissions: [...orgPerms] });
+      }
+
+      for (const pol of normalizedRoles.projectPolicies) {
+        const projPerms = new Set<string>();
+        for (const rid of pol.roleIds) {
+          const r = await roles!.getRole(ctx.tenantId, rid, tx);
+          if (!r || r.scope !== 'project') {
+            throw new GatewayAuthError(
+              'KB_RUNTIME_INPUT_INVALID',
+              `Project role "${rid}" not found.`,
+            );
+          }
+          snapshotProjectRoles.push({
+            projectId: pol.projectId,
+            roleId: r.roleId,
+            permissions: r.permissions,
+          });
+          for (const p of r.permissions) {
+            projPerms.add(p);
+          }
+        }
+        proposedSets.push({ projectId: pol.projectId, permissions: [...projPerms] });
+      }
+
+      return {
+        snapshotOrgRoles,
+        snapshotProjectRoles,
+        proposedSets,
+        approvedPermissionsSnapshot: buildInvitePermissionSnapshot({
+          orgRoles: snapshotOrgRoles,
+          projectRoles: snapshotProjectRoles,
+        }),
+      };
+    };
+
+    try {
+      let result: Awaited<ReturnType<typeof invites.createInvite>>;
+      const principal = isUnifiedPdp(pdp) && roles ? await resolveRequestPrincipal(request) : null;
+      if (isUnifiedPdp(pdp) && roles && principal) {
+        await invites.ensureSchema();
+        // Pre-read proposed sets for audit/guard check; authoritative project checks,
+        // role resolution, ceiling re-verification, snapshot construction, and persistence
+        // all execute atomically inside mutate(tx).
+        const preResolved = await resolveInviteRolesAndSnapshot();
+        result = await assertIamImpactAllowed({
+          callerPrincipal: principal,
+          requiredAdminPermission: PERMISSIONS.IAM_USERS_MANAGE,
+          pdp,
+          docs,
+          users,
+          roles,
+          roleBindings,
+          projectMemberships,
+          policyRevisions,
+          pluginCatalog: rbacPluginCatalog,
+          audit: securityAudit,
+          proposedScopedPermissionSets: preResolved.proposedSets,
+          mutate: async (tx) => {
+            await assertTargetProjectsExist(tx);
+            const txResolved = await resolveInviteRolesAndSnapshot(tx);
+            for (const proposed of txResolved.proposedSets) {
+              const callerScope = await pdp.enumerateScopedPermissionsInTx(
+                principal,
+                proposed.projectId !== undefined ? { projectId: proposed.projectId } : undefined,
+                tx,
+              );
+              const offending = proposed.permissions.find(
+                (perm) => perm === WILDCARD_PERMISSION || !permissionSetAllows(callerScope.permissions, perm),
+              );
+              if (offending) {
+                throw new GatewayAuthError(
+                  'KB_AUTH_PRIVILEGE_ESCALATION',
+                  `Privilege ceiling violation in scope "${proposed.projectId ? `project:${proposed.projectId}` : 'organization'}": missing "${offending}".`,
+                  {
+                    details: {
+                      offendingPermission: offending,
+                      scope: proposed.projectId ? `project:${proposed.projectId}` : 'organization',
+                    },
+                  },
+                );
+              }
+            }
+            return invites.createInvite(
+              {
+                ...(email ? { email } : {}),
+                ...(username ? { username } : {}),
+                tenantId: ctx.tenantId,
+                groupId: targetRole,
+                ...(authMode ? { authMode } : {}),
+                orgRoleIds: normalizedRoles.orgRoleIds,
+                ...(normalizedRoles.projectPolicies.length > 0
+                  ? { projectPolicies: normalizedRoles.projectPolicies }
+                  : {}),
+                ...(allowedProviderNamespaces ? { allowedProviderNamespaces } : {}),
+                approvedPermissionsSnapshot: txResolved.approvedPermissionsSnapshot,
+                ...(durableInviteDelegation !== undefined ? { durableInviteDelegation } : {}),
+                createdBy: ctx.userId,
+                ttlMs: effectiveTtlMs,
+              },
+              { tx },
+            );
+          },
+        });
+      } else {
+        await assertTargetProjectsExist();
+        let approvedPermissionsSnapshot: Record<string, string[]> | undefined;
+        if (roles) {
+          approvedPermissionsSnapshot = (await resolveInviteRolesAndSnapshot())
+            .approvedPermissionsSnapshot;
+        }
+        result = await invites.createInvite({
+          ...(email ? { email } : {}),
+          ...(username ? { username } : {}),
+          tenantId: ctx.tenantId,
+          groupId: targetRole,
+          ...(authMode ? { authMode } : {}),
+          orgRoleIds: normalizedRoles.orgRoleIds,
+          ...(normalizedRoles.projectPolicies.length > 0
+            ? { projectPolicies: normalizedRoles.projectPolicies }
+            : {}),
+          ...(allowedProviderNamespaces ? { allowedProviderNamespaces } : {}),
+          ...(approvedPermissionsSnapshot ? { approvedPermissionsSnapshot } : {}),
+          ...(durableInviteDelegation !== undefined ? { durableInviteDelegation } : {}),
+          createdBy: ctx.userId,
+          ttlMs: effectiveTtlMs,
+        });
+      }
+
+      const host = typeof request.headers.host === 'string' ? request.headers.host : 'localhost';
+      const protocol = cookieOpts.cookieSecure ? 'https' : 'http';
+      const activationUrl = `${protocol}://${host}/activate/${encodeURIComponent(result.activationToken)}`;
+
+      return reply.code(201).send({ inviteId: result.inviteId, activationUrl });
+    } catch (err) {
+      if (err instanceof GatewayAuthError) {
+        return sendGatewayAuthError(request, reply, err);
+      }
+      throw err;
+    }
   });
 
-  // ── POST /auth/invites/:id/revoke ────────────────────────────────────────────
+  // ── POST /auth/invites/:id/revoke ───────────────────────────────────────────
   app.post<{ Params: { id: string } }>('/auth/invites/:id/revoke', {
     schema: { tags: ['Auth'], summary: 'Revoke a pending invite (admin only)' },
   }, async (request, reply) => {
-    if (!(await requirePermission(request, reply, PERMISSIONS.INVITES_WRITE))) {return;}
-    if (!checkCsrf(request, reply)) {return;}
+    if (
+      !(await requirePermission(request, reply, PERMISSIONS.INVITES_WRITE, {
+        requireBrowserOperator: true,
+      }))
+    ) {
+      return;
+    }
+    if (!checkCsrf(request, reply)) {
+      return;
+    }
 
     const ctx = request.userAuthContext!;
-    // Tenant-ownership guard: only revoke invites belonging to the admin's
-    // tenant. Without this an admin of tenant A could revoke tenant B's invite
-    // by guessing the id. 404 to avoid cross-tenant existence leakage.
     const invite = await invites.findById(request.params.id);
     if (!invite || invite.tenantId !== ctx.tenantId) {
       return reply.code(404).send({ error: 'Not found', message: 'Invite not found' });
@@ -1129,109 +2031,177 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     return reply.send({ ok: true });
   });
 
-  // ── GET /auth/invites ────────────────────────────────────────────────────────
+  // ── GET /auth/invites ───────────────────────────────────────────────────────
   app.get('/auth/invites', {
     schema: { tags: ['Auth'], summary: 'List invites for the tenant (admin only)' },
   }, async (request, reply) => {
-    if (!(await requirePermission(request, reply, PERMISSIONS.INVITES_READ))) {return;}
+    if (!(await requirePermission(request, reply, PERMISSIONS.INVITES_READ))) {
+      return;
+    }
 
     const ctx = request.userAuthContext!;
     const all = await invites.listByTenant(ctx.tenantId);
     return reply.send({ invites: all });
   });
 
-  // ── GET /auth/users ──────────────────────────────────────────────────────────
+  // ── GET /auth/users ─────────────────────────────────────────────────────────
   app.get('/auth/users', {
     schema: { tags: ['Auth'], summary: 'List users for the tenant (admin only)' },
   }, async (request, reply) => {
-    if (!(await requirePermission(request, reply, PERMISSIONS.USERS_READ))) {return;}
+    if (!(await requirePermission(request, reply, PERMISSIONS.USERS_READ))) {
+      return;
+    }
 
     const ctx = request.userAuthContext!;
     const all = await users.listByTenant(ctx.tenantId);
     const tenantMemberships = await memberships.listByTenant(ctx.tenantId);
-    const groupByUser = new Map(tenantMemberships.map((membership) => [membership.userId, membership.groupId]));
-    return reply.send({
-      users: all.map((u) => ({
-        userId: u.userId,
-        email: u.email,
-        tenantId: u.tenantId,
-        status: u.status,
-        role: groupByUser.get(u.userId) === 'tenant-admin' ? 'admin' : 'member',
-      })),
-    });
+    const groupByUser = new Map(
+      tenantMemberships.map((membership) => [membership.userId, membership.groupId]),
+    );
+
+    const enriched = await Promise.all(
+      all.map(async (u) => {
+        const bindings = roleBindings
+          ? await roleBindings.listBindingsForUser(ctx.tenantId, u.userId)
+          : undefined;
+        const identities = userIdentities
+          ? await userIdentities.listByUser(ctx.tenantId, u.userId)
+          : undefined;
+        const isAdminByBinding = bindings?.some(
+          (b) => b.roleId === 'system:owner' || b.roleId === 'org-admin',
+        );
+        const conflictStatus = identities?.find(
+          (item) => item.conflictStatus && item.conflictStatus !== 'none',
+        )?.conflictStatus;
+        const orgBindings = bindings?.filter((b) => b.scopeType === 'organization');
+        return {
+          userId: u.userId,
+          email: u.email,
+          ...(u.username ? { username: u.username } : {}),
+          ...(u.displayName ? { displayName: u.displayName } : {}),
+          tenantId: u.tenantId,
+          status: u.status,
+          role:
+            u.isOwner || isAdminByBinding || groupByUser.get(u.userId) === 'tenant-admin'
+              ? 'admin'
+              : 'member',
+          ...(u.isOwner !== undefined ? { isOwner: u.isOwner } : {}),
+          ...(conflictStatus ? { conflictStatus } : {}),
+          ...(orgBindings
+            ? {
+                roles: orgBindings.map((b) => b.roleId),
+                roleBindings: orgBindings.map((b) => ({
+                  roleId: b.roleId,
+                  originType: b.originType,
+                  ...(b.originRef ? { originRef: b.originRef } : {}),
+                })),
+                manualRoleIds: orgBindings
+                  .filter((b) => b.originType === 'manual')
+                  .map((b) => b.roleId),
+              }
+            : {}),
+          ...(identities ? { identities } : {}),
+        };
+      }),
+    );
+
+    return reply.send({ users: enriched });
   });
 
   async function isLastActiveAdmin(tenantId: string, userId: string): Promise<boolean> {
     const tenantMemberships = await memberships.listByTenant(tenantId);
-    const activeAdmins = await Promise.all(tenantMemberships
-      .filter((membership) => membership.groupId === 'tenant-admin')
-      .map(async (membership) => ({ membership, user: await users.getById(membership.userId) })));
-    return activeAdmins.filter(({ user }) => user?.status === 'active').length === 1
-      && activeAdmins.some(({ membership, user }) => membership.userId === userId && user?.status === 'active');
+    const activeAdmins = await Promise.all(
+      tenantMemberships
+        .filter((membership) => membership.groupId === 'tenant-admin')
+        .map(async (membership) => ({
+          membership,
+          user: await users.getById(membership.userId),
+        })),
+    );
+    return (
+      activeAdmins.filter(({ user }) => user?.status === 'active').length === 1 &&
+      activeAdmins.some(
+        ({ membership, user }) => membership.userId === userId && user?.status === 'active',
+      )
+    );
   }
 
-  app.post<{ Params: { id: string }; Body: { role?: string } }>('/auth/users/:id/role', {
-    schema: { tags: ['Auth'], summary: 'Change a tenant user role (admin only)' },
-  }, async (request, reply) => {
-    if (!(await requirePermission(request, reply, PERMISSIONS.USERS_WRITE))) {return;}
-    if (!checkCsrf(request, reply)) {return;}
+  // Legacy POST /auth/users/:id/role removed per ADR-0063 remediation (C2).
+  // All org role mutations go exclusively through PUT /auth/users/:id/roles.
 
-    const ctx = request.userAuthContext!;
-    return withTenantMutationLock(ctx.tenantId, async () => {
-      const target = await users.getById(request.params.id);
-      if (!target || target.tenantId !== ctx.tenantId) {
-        return reply.code(404).send({ error: 'Not found', message: 'User not found' });
-      }
-      const { role } = request.body ?? {};
-      if (role !== 'admin' && role !== 'member') {
-        return reply.code(400).send({ error: 'Bad Request', message: 'role must be admin or member' });
-      }
-      const groupId = role === 'admin' ? 'tenant-admin' : 'tenant-member';
-      const currentMembership = (await memberships.listByUser(target.userId))
-        .find((membership) => membership.tenantId === ctx.tenantId);
-      if (!currentMembership) {
-        return reply.code(404).send({ error: 'Not found', message: 'User membership not found' });
-      }
-      if (groupId === 'tenant-member' && currentMembership.groupId === 'tenant-admin'
-        && target.status === 'active' && await isLastActiveAdmin(ctx.tenantId, target.userId)) {
-        return sendAuthError(reply, 409, undefined, undefined, 'KB_AUTH_LAST_ADMIN');
-      }
-      await memberships.setGroup(target.userId, ctx.tenantId, groupId);
-      await authAudit.record({ action: 'user.role_changed', actorUserId: ctx.userId, targetUserId: target.userId, tenantId: ctx.tenantId });
-      return reply.send({ ok: true, role });
-    });
-  });
-
-  // ── POST /auth/users/:id/disable ────────────────────────────────────────────
-  // CD-1: user-auth-middleware checks user.status on every request, so this
-  //       takes effect immediately without waiting for token expiry.
+  // ── POST /auth/users/:id/disable (`S-399.6`, `S-400.1`) ────────────────────
   app.post<{ Params: { id: string } }>('/auth/users/:id/disable', {
     schema: { tags: ['Auth'], summary: 'Disable a user account (immediate via CD-1)' },
   }, async (request, reply) => {
-    if (!(await requirePermission(request, reply, PERMISSIONS.USERS_WRITE))) {return;}
-    if (!checkCsrf(request, reply)) {return;}
+    if (
+      !(await requirePermission(request, reply, PERMISSIONS.USERS_WRITE, {
+        requireBrowserOperator: true,
+      }))
+    ) {
+      return;
+    }
+    if (!checkCsrf(request, reply)) {
+      return;
+    }
 
     const ctx = request.userAuthContext!;
     return withTenantMutationLock(ctx.tenantId, async () => {
       const { id } = request.params;
       const target = await users.getById(id);
-      // Tenant-ownership guard: an admin may only act on users in their own
-      // tenant. requirePermission only proves "you are an admin of ctx.tenantId",
-      // not that the target belongs there. Return 404 (not 403) so we don't leak
-      // the existence of users in other tenants.
       if (!target || target.tenantId !== ctx.tenantId) {
         return reply.code(404).send({ error: 'Not found', message: 'User not found' });
       }
 
-      const membership = (await memberships.listByUser(target.userId))
-        .find((entry) => entry.tenantId === ctx.tenantId);
-      if (target.status === 'active' && membership?.tenantId === ctx.tenantId
-        && membership.groupId === 'tenant-admin' && await isLastActiveAdmin(ctx.tenantId, target.userId)) {
+      const principal = await resolveRequestPrincipal(request);
+      if (principal && target.isOwner) {
+        try {
+          await assertOwnerMutationAllowed(principal, target, 'disable', {
+            audit: securityAudit,
+            users,
+          });
+        } catch (err) {
+          if (err instanceof GatewayAuthError) {
+            return sendGatewayAuthError(request, reply, err);
+          }
+          throw err;
+        }
+      }
+
+      const membership = (await memberships.listByUser(target.userId)).find(
+        (entry) => entry.tenantId === ctx.tenantId,
+      );
+      if (
+        target.status === 'active' &&
+        membership?.tenantId === ctx.tenantId &&
+        membership.groupId === 'tenant-admin' &&
+        (await isLastActiveAdmin(ctx.tenantId, target.userId))
+      ) {
         return sendAuthError(reply, 409, undefined, undefined, 'KB_AUTH_LAST_ADMIN');
       }
 
-      await users.setStatus(id, 'disabled');
-      await sessions.revokeAllUserSessions(id);
+      if (docs && policyRevisions) {
+        await disableUserAtomically({
+          docs,
+          users,
+          sessions,
+          apiTokens,
+          policyRevisions,
+          tenantId: ctx.tenantId,
+          userId: id,
+          audit: securityAudit,
+          actorId: ctx.userId,
+        });
+      } else {
+        await users.setStatus(id, 'disabled');
+        await sessions.revokeAllUserSessions(id);
+        await apiTokens.revokeAllForUser(id);
+        if (policyRevisions) {
+          await policyRevisions.bumpRevision(ctx.tenantId);
+        }
+      }
+      if (isUnifiedPdp(pdp)) {
+        pdp.clearCaches();
+      }
 
       return reply.send({ ok: true });
     });
@@ -1241,19 +2211,32 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
   app.post<{ Params: { id: string } }>('/auth/users/:id/enable', {
     schema: { tags: ['Auth'], summary: 'Re-enable a disabled user account' },
   }, async (request, reply) => {
-    if (!(await requirePermission(request, reply, PERMISSIONS.USERS_WRITE))) {return;}
-    if (!checkCsrf(request, reply)) {return;}
+    if (
+      !(await requirePermission(request, reply, PERMISSIONS.USERS_WRITE, {
+        requireBrowserOperator: true,
+      }))
+    ) {
+      return;
+    }
+    if (!checkCsrf(request, reply)) {
+      return;
+    }
 
     const ctx = request.userAuthContext!;
     return withTenantMutationLock(ctx.tenantId, async () => {
       const { id } = request.params;
       const target = await users.getById(id);
-      // Tenant-ownership guard (see /disable). 404 to avoid cross-tenant leakage.
       if (!target || target.tenantId !== ctx.tenantId) {
         return reply.code(404).send({ error: 'Not found', message: 'User not found' });
       }
 
       await users.setStatus(id, 'active');
+      if (policyRevisions) {
+        await policyRevisions.bumpRevision(ctx.tenantId);
+      }
+      if (isUnifiedPdp(pdp)) {
+        pdp.clearCaches();
+      }
       return reply.send({ ok: true });
     });
   });

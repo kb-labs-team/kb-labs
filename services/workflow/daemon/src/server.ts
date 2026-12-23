@@ -25,7 +25,9 @@ import { registerJobsAPI } from './api/jobs-api.js';
 import { registerCronAPI } from './api/cron-api.js';
 import { registerWorkflowsAPI } from './api/workflows-api.js';
 import { registerApprovalsAPI } from './api/approvals-api.js';
+import { registerAutomationsAPI } from './api/automations-api.js';
 import { registerStatsAPI } from './api/stats-api.js';
+import type { WorkflowDaemonRbacDeps } from './rbac-deps.js';
 import type { WorkflowAdmission } from './workflow-admission.js';
 
 export interface CreateServerOptions {
@@ -38,6 +40,7 @@ export interface CreateServerOptions {
   logger: ILogger;
   isStopping?: () => boolean;
   admission?: WorkflowAdmission;
+  rbac?: WorkflowDaemonRbacDeps;
 }
 
 /**
@@ -123,15 +126,26 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
       });
 
       // Business routes
-      registerJobsAPI({ server, hostService, logger, observability });
-      registerCronAPI({ server, hostService, logger, observability });
+      registerJobsAPI({ server, hostService, logger, observability, projectId: options.projectId });
+      registerCronAPI({ server, hostService, logger, observability, projectId: options.projectId });
 
       if (workflowService) {
-        registerWorkflowsAPI({ server, hostService, engine, workflowService, logger, observability });
+        registerWorkflowsAPI({
+          server,
+          hostService,
+          engine,
+          workflowService,
+          logger,
+          observability,
+          projectId: options.projectId,
+        });
       }
 
       registerApprovalsAPI({ server, hostService, engine, logger, observability, projectId: options.projectId });
-      registerStatsAPI({ server, hostService, cronScheduler, logger });
+      registerStatsAPI({ server, hostService, cronScheduler, logger, projectId: options.projectId });
+      if (options.rbac && options.projectId) {
+        registerAutomationsAPI({ server, projectId: options.projectId, rbac: options.rbac });
+      }
 
       // Custom observability routes (workflow-specific data from hostService)
       server.get('/health', async () => {

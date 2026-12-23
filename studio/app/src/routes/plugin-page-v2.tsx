@@ -21,29 +21,54 @@ import { canOpenPluginPage } from '../utils/plugin-access';
 const P_PREFIX = /^\/p\//;
 
 export function PluginPageV2() {
-  const { registry, loading } = useRegistryV2();
+  const { registry, loading, knownRoutes } = useRegistryV2();
   const { projectId } = useProjectContext();
   const auth = useAuth();
 
-  if (loading) {
-    return <div style={{ padding: 24 }}><UISkeleton active lines={6} /></div>;
+  // Pass the caller's live effective permissions (NOT static manifest `page.permissions`)
+  // into `<PageContainer />` so `usePermissions()` inside federated plugin pages evaluates
+  // real project-scoped caller capabilities (ADR-0063 §5.2, S-403.4).
+  const livePermissions = React.useMemo(
+    () => Array.from(auth.permissions),
+    [auth.permissions],
+  );
+
+  // Hold rendering while project permissions or registry are loading so neither stale
+  // previous-project controls nor premature 403 flashes occur during project switches (S-403.4).
+  if (loading || auth.isProjectPermissionsLoading) {
+    return (
+      <div style={{ padding: 24 }}>
+        <UISkeleton active lines={6} />
+      </div>
+    );
   }
 
   const allPages = registry.plugins.flatMap((plugin) =>
     plugin.pages.map((page) => ({ plugin, page })),
   );
+  const activeRouteSet = new Set(allPages.map(({ page }) => page.route));
+  const omittedKnownRoutes = (knownRoutes ?? []).filter(
+    (entry) =>
+      !activeRouteSet.has(entry.route) &&
+      !auth.permissions.has('*') &&
+      !auth.permissions.has(`plugin:${entry.pluginId}:access`),
+  );
 
   return (
     <Routes>
       {allPages.map(({ plugin, page }) => {
-        // Strip /p/ prefix → relative path for <Routes> inside /p/*
         const relativePath = page.route.replace(P_PREFIX, '');
+        const allowed = canOpenPluginPage(plugin, page.id, auth.permissions, {
+          enforcePluginAccess: auth.enforcePluginAccess,
+        });
         return (
           <Route
             key={`${plugin.remoteName}::${page.entry}`}
             path={relativePath}
             element={
-              !canOpenPluginPage(plugin, page.id, auth.permissions) ? <ForbiddenPage /> : (
+              !allowed ? (
+                <ForbiddenPage />
+              ) : (
                 <div data-kb-plugin-surface="true" style={{ display: 'contents' }}>
                   <PageContainer
                     remoteName={plugin.remoteName}
@@ -51,7 +76,7 @@ export function PluginPageV2() {
                     remoteEntryUrl={plugin.remoteEntryUrl}
                     pageId={page.id}
                     pluginId={plugin.pluginId}
-                    permissions={page.permissions}
+                    permissions={livePermissions}
                     projectId={projectId}
                   />
                 </div>
@@ -60,6 +85,13 @@ export function PluginPageV2() {
           />
         );
       })}
+      {omittedKnownRoutes.map((entry) => (
+        <Route
+          key={`forbidden::${entry.pluginId}::${entry.route}`}
+          path={entry.route.replace(P_PREFIX, '')}
+          element={<ForbiddenPage />}
+        />
+      ))}
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );

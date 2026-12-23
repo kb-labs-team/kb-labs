@@ -27,7 +27,7 @@ import {
   type RecoverArgs,
 } from "./recover.js";
 
-const PROBE_TIMEOUT_MS = 500;
+const PROBE_TIMEOUT_MS = 2_000;
 const SQLITE_ADAPTER = "@kb-labs/adapters-sqlite";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -136,21 +136,24 @@ async function main(): Promise<number> {
 
   const loaded = await loadPlatformConfig({
     moduleUrl: import.meta.url,
-    startDir: process.cwd(),
+    startDir: args.platformRoot ? path.resolve(args.platformRoot) : process.cwd(),
     loadEnvFile: true,
     projectScope: "platform",
   });
+  const effectivePlatformRoot = args.platformRoot
+    ? path.resolve(args.platformRoot)
+    : loaded.platformRoot;
   const workspaceDevelopment = isWorkspaceDevelopmentMode(loaded);
   const gateway = readGatewaySlice(loaded.effectiveConfig ?? loaded.rawConfig);
   const configuredDbPath = await resolveConfiguredDbPath(
     loaded.platformConfig,
-    loaded.platformRoot,
+    effectivePlatformRoot,
     workspaceDevelopment,
   );
 
   // Refuse invalid flags or a live listening gateway BEFORE calling initPlatform
   // so we never open the SQLite file while the gateway is actively serving.
-  const flagProblem = validateRecoverFlags(args, configuredDbPath);
+  const flagProblem = validateRecoverFlags(args, configuredDbPath, effectivePlatformRoot);
   if (flagProblem) {
     return writeFailure(args, flagProblem.message, flagProblem.hint);
   }
@@ -173,13 +176,13 @@ async function main(): Promise<number> {
 
   await initPlatform(
     effectivePlatformConfig,
-    loaded.platformRoot,
+    effectivePlatformRoot,
     undefined,
     undefined,
     {
       assemblyHook: makeAssemblyHook(),
       workspaceDevelopment,
-      workspaceRoot: loaded.platformRoot,
+      workspaceRoot: process.env.KB_WORKSPACE_ROOT?.trim() || effectivePlatformRoot,
       catalog: loaded.catalog,
     },
   );
@@ -188,6 +191,7 @@ async function main(): Promise<number> {
       gateway,
       documentDatabase: platform.isReal("documentDatabase") ? platform.documentDatabase : undefined,
       configuredDbPath,
+      platformRoot: effectivePlatformRoot,
       env: process.env,
       readStdin,
       isPortListening,

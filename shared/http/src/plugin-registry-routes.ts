@@ -1,11 +1,20 @@
 import { createReadStream, statSync } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
+  permissionSetAllows,
+  pluginAccessPermissionId,
+} from '@kb-labs/core-contracts';
+import { createErrorEnvelope } from '@kb-labs/core-platform';
+import {
+  getSurfaceRequiredPermissions,
   normalizeStudioNavigationSection,
   type ManifestV3,
   type RegistrySnapshot,
+  type StudioMenuEntry,
+  type StudioPageEntry,
+  type StudioPanelEntry,
   type StudioPluginEntryV2,
   type StudioRegistryV2,
 } from '@kb-labs/plugin-contracts';
@@ -38,6 +47,14 @@ export interface PluginRegistryResponse {
   };
 }
 
+export interface PluginRegistryCallerContext {
+  readonly authenticated: boolean;
+  readonly mode?: 'local' | 'secured';
+  readonly securedMode?: boolean;
+  readonly permissions: readonly string[];
+  readonly localSimulatePermissions?: readonly string[];
+}
+
 export interface PluginRegistryRoutesOptions {
   /** Resolves the catalog snapshot on every request so refreshed discovery is visible. */
   getSnapshot: () => RegistrySnapshot | Promise<RegistrySnapshot>;
@@ -55,6 +72,14 @@ export interface PluginRegistryRoutesOptions {
   sendFailure?: (reply: FastifyReply, error: unknown) => unknown;
   /** Preserve the owning catalog's manifest validation report. */
   validateManifest?: (manifest: ManifestV3) => { valid: boolean; errors: string[] };
+  /** Resolve caller identity and permissions per request for RBAC filtering and widget protection (ADR-0063 §5). */
+  resolveCaller?: (
+    request: FastifyRequest,
+  ) => PluginRegistryCallerContext | undefined | Promise<PluginRegistryCallerContext | undefined>;
+  /** Enforce fail-closed authentication and plugin RBAC when true. */
+  securedMode?: boolean;
+  /** Deny project-less widget bundle fetches when secured mode is active (`S-402.9`). */
+  denyWidgetsInSecuredMode?: boolean;
 }
 
 function routePath(basePath: string, suffix: string): string {
@@ -85,13 +110,94 @@ function remoteEntryVersion(widgetBundleDir: string): string {
   }
 }
 
+function surfaceAllowedForCaller(
+  pluginId: string,
+  surface: { requiredPermissions?: readonly string[]; permissions?: unknown },
+  callerPermissions: readonly string[],
+): boolean {
+  for (const required of getSurfaceRequiredPermissions(surface)) {
+    try {
+      if (!permissionSetAllows(callerPermissions, required, pluginId)) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+function filterStudioMenusForCaller(
+  pluginId: string,
+  menus: readonly StudioMenuEntry[],
+  allPages: readonly StudioPageEntry[],
+  allowedPages: readonly StudioPageEntry[],
+  callerPermissions: readonly string[],
+): StudioMenuEntry[] {
+  const allDeclaredPageIds = new Set(allPages.map((page) => page.id));
+  const allowedPageIds = new Set(allowedPages.map((page) => page.id));
+  const menusById = new Map(menus.map((menu) => [menu.id, menu]));
+
+  const isMenuAllowed = (menu: StudioMenuEntry): boolean => {
+    const visited = new Set<string>();
+    let current: StudioMenuEntry | undefined = menu;
+    while (current) {
+      if (visited.has(current.id)) {
+        return false;
+      }
+      visited.add(current.id);
+      if (!surfaceAllowedForCaller(pluginId, current, callerPermissions)) {
+        return false;
+      }
+      if (allDeclaredPageIds.has(current.target) && !allowedPageIds.has(current.target)) {
+        return false;
+      }
+      if (!current.parentId) {
+        break;
+      }
+      if (!menusById.has(current.parentId)) {
+        break;
+      }
+      current = menusById.get(current.parentId);
+    }
+    return true;
+  };
+
+  return menus.filter(isMenuAllowed);
+}
+
 export function manifestToStudioRegistryEntry(
   manifest: ManifestV3,
   pluginRoot: string,
   widgetsBasePath = '/plugins',
+  callerPermissions?: readonly string[],
 ): StudioPluginEntryV2 | null {
   const studio = manifest.studio;
   if (!studio || studio.version !== 2) { return null; }
+
+  if (callerPermissions !== undefined) {
+    try {
+      if (!permissionSetAllows(callerPermissions, pluginAccessPermissionId(manifest.id))) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  const rawPages = studio.pages ?? [];
+  const rawMenus = studio.menus ?? [];
+  const pages = callerPermissions !== undefined
+    ? rawPages.filter((page) => surfaceAllowedForCaller(manifest.id, page, callerPermissions))
+    : rawPages;
+  const menus = callerPermissions !== undefined
+    ? filterStudioMenusForCaller(manifest.id, rawMenus, rawPages, pages, callerPermissions)
+    : rawMenus;
+  const panel: StudioPanelEntry | undefined =
+    studio.panel &&
+    (callerPermissions === undefined || surfaceAllowedForCaller(manifest.id, studio.panel, callerPermissions))
+      ? studio.panel
+      : undefined;
 
   const widgetBundleDir = join(pluginRoot, 'dist', 'widgets');
   const widgetVersion = `${encodeURIComponent(manifest.version)}-${remoteEntryVersion(widgetBundleDir)}`;
@@ -101,25 +207,26 @@ export function manifestToStudioRegistryEntry(
     pluginVersion: manifest.version,
     remoteName: studio.remoteName,
     remoteEntryUrl: `${widgetsBasePath.replace(/\/$/, '')}/${manifest.id}/widgets/remoteEntry.js?v=${widgetVersion}`,
-    pages: studio.pages ?? [],
-    menus: studio.menus ?? [],
+    pages,
+    menus,
     ...(studio.navigation?.section
       ? { navigation: { section: normalizeStudioNavigationSection(studio.navigation.section) } }
       : {}),
-    ...(studio.panel ? { panel: studio.panel } : {}),
+    ...(panel ? { panel } : {}),
   };
 }
 
 export function buildStudioRegistry(
   snapshot: RegistrySnapshot,
   widgetsBasePath = '/plugins',
+  callerPermissions?: readonly string[],
 ): StudioRegistryV2 {
   return {
     schema: 'kb.studio/2',
     schemaVersion: 2,
     generatedAt: snapshot.generatedAt,
     plugins: snapshot.manifests.flatMap(({ manifest, pluginRoot }) => {
-      const entry = manifestToStudioRegistryEntry(manifest, pluginRoot, widgetsBasePath);
+      const entry = manifestToStudioRegistryEntry(manifest, pluginRoot, widgetsBasePath, callerPermissions);
       return entry ? [entry] : [];
     }),
   };
@@ -129,8 +236,25 @@ export async function buildPluginRegistryResponse(
   snapshot: RegistrySnapshot,
   apiBasePath: string,
   validateManifest: PluginRegistryRoutesOptions['validateManifest'] = () => ({ valid: true, errors: [] }),
+  callerPermissions?: readonly string[],
 ): Promise<PluginRegistryResponse> {
-  const manifests = await Promise.all(snapshot.manifests.map(async (entry) => {
+  const canSeePlugin = (pluginId: string): boolean => {
+    if (callerPermissions === undefined) {
+      return true;
+    }
+    try {
+      return permissionSetAllows(callerPermissions, pluginAccessPermissionId(pluginId));
+    } catch {
+      return false;
+    }
+  };
+
+  const visibleManifests = snapshot.manifests.filter((entry) => canSeePlugin(entry.pluginId));
+  const visibleDiagnostics = (snapshot.diagnostics ?? []).filter(
+    (diagnostic) => !diagnostic.context?.pluginId || canSeePlugin(diagnostic.context.pluginId),
+  );
+
+  const manifests = await Promise.all(visibleManifests.map(async (entry) => {
     let buildTimestamp: string | undefined;
     try {
       buildTimestamp = (await stat(join(entry.pluginRoot, 'dist'))).mtime.toISOString();
@@ -152,8 +276,8 @@ export async function buildPluginRegistryResponse(
     manifests,
     apiBasePath,
     diagnostics: {
-      total: snapshot.diagnostics?.length ?? 0,
-      items: (snapshot.diagnostics ?? []).map((diagnostic) => ({
+      total: visibleDiagnostics.length,
+      items: visibleDiagnostics.map((diagnostic) => ({
         severity: diagnostic.severity,
         code: diagnostic.code,
         reasonCode: diagnosticReasonCode(diagnostic.code),
@@ -258,8 +382,13 @@ const studioRegistrySchema = {
           },
           panel: {
             type: 'object',
-            properties: { entry: { type: 'string' }, attentionEntry: { type: 'string' } },
-            required: ['entry'], additionalProperties: false,
+            properties: {
+              entry: { type: 'string' },
+              attentionEntry: { type: 'string' },
+              requiredPermissions: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['entry'],
+            additionalProperties: false,
           },
         },
         required: ['pluginId', 'pluginVersion', 'remoteName', 'remoteEntryUrl', 'pages', 'menus'],
@@ -285,6 +414,8 @@ function responseSchema(payload: object) {
   };
 }
 
+const PRIVATE_NO_STORE_CACHE = 'private, no-store';
+
 export async function registerPluginRegistryRoutes(
   server: FastifyInstance,
   options: PluginRegistryRoutesOptions,
@@ -304,15 +435,76 @@ export async function registerPluginRegistryRoutes(
     message: error instanceof Error ? error.message : String(error),
   }));
 
+  const resolveRequestCaller = async (request: FastifyRequest) => {
+    const caller = await options.resolveCaller?.(request);
+    const isSecured =
+      caller?.securedMode ??
+      (caller?.mode === 'secured' ? true : caller?.mode === 'local' ? false : undefined) ??
+      options.securedMode ??
+      false;
+    const simulated = caller?.localSimulatePermissions;
+    const isRbacActive = isSecured || simulated !== undefined;
+    const effectivePermissions =
+      simulated !== undefined
+        ? simulated
+        : isSecured
+          ? (caller?.permissions ?? [])
+          : undefined;
+    return { caller, isSecured, isRbacActive, effectivePermissions };
+  };
+
+  const sendUnauthenticated = (request: FastifyRequest, reply: FastifyReply) =>
+    reply
+      .code(401)
+      .header('Cache-Control', PRIVATE_NO_STORE_CACHE)
+      .send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_REQUIRED', {
+          correlationId: String(request.id),
+          details: {
+            gatewayUrl: process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL ?? '<url>',
+          },
+        }),
+      });
+
+  const sendForbidden = (request: FastifyRequest, reply: FastifyReply, permission: string) =>
+    reply
+      .code(403)
+      .header('Cache-Control', PRIVATE_NO_STORE_CACHE)
+      .send({
+        ok: false,
+        error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+          correlationId: String(request.id),
+          details: { permission },
+        }),
+      });
+
   server.get(routePath(options.apiBasePath, 'plugins/registry'), {
     schema: {
       querystring: { type: 'object', additionalProperties: false },
-      response: { 200: responseSchema(pluginRegistrySchema), 500: { type: 'object', additionalProperties: true } },
+      response: {
+        200: responseSchema(pluginRegistrySchema),
+        401: { type: 'object', additionalProperties: true },
+        403: { type: 'object', additionalProperties: true },
+        500: { type: 'object', additionalProperties: true },
+      },
     },
-  }, async (_request, reply) => {
+  }, async (request, reply) => {
+    const { caller, isSecured, isRbacActive, effectivePermissions } = await resolveRequestCaller(request);
+    if (isRbacActive) {
+      reply.header('Cache-Control', PRIVATE_NO_STORE_CACHE);
+    }
+    if (isSecured && (!caller || !caller.authenticated)) {
+      return sendUnauthenticated(request, reply);
+    }
     try {
       const snapshot = await options.getSnapshot();
-      const registry = await buildPluginRegistryResponse(snapshot, options.apiBasePath, options.validateManifest);
+      const registry = await buildPluginRegistryResponse(
+        snapshot,
+        options.apiBasePath,
+        options.validateManifest,
+        effectivePermissions,
+      );
       return sendSuccess(reply, registry);
     } catch (error) {
       return sendFailure(reply, error);
@@ -324,11 +516,27 @@ export async function registerPluginRegistryRoutes(
       tags: ['Studio'],
       summary: 'Get Studio Registry V2 (plugin pages for Module Federation)',
       querystring: { type: 'object', additionalProperties: false },
-      response: { 200: responseSchema(studioRegistrySchema), 500: { type: 'object', additionalProperties: true } },
+      response: {
+        200: responseSchema(studioRegistrySchema),
+        401: { type: 'object', additionalProperties: true },
+        403: { type: 'object', additionalProperties: true },
+        500: { type: 'object', additionalProperties: true },
+      },
     },
-  }, async (_request, reply) => {
+  }, async (request, reply) => {
+    const { caller, isSecured, isRbacActive, effectivePermissions } = await resolveRequestCaller(request);
+    if (isRbacActive) {
+      reply.header('Cache-Control', PRIVATE_NO_STORE_CACHE);
+    }
+    if (isSecured && (!caller || !caller.authenticated)) {
+      return sendUnauthenticated(request, reply);
+    }
     try {
-      return sendSuccess(reply, buildStudioRegistry(await options.getSnapshot(), widgetsPublicBasePath));
+      const snapshot = await options.getSnapshot();
+      return sendSuccess(
+        reply,
+        buildStudioRegistry(snapshot, widgetsPublicBasePath, effectivePermissions),
+      );
     } catch (error) {
       return sendFailure(reply, error);
     }
@@ -340,6 +548,20 @@ export async function registerPluginRegistryRoutes(
       { config: { ux: 'raw' }, schema: { hide: true } },
       async (request, reply) => {
         const pluginId = `@${request.params.scope}/${request.params.name}`;
+        const { caller, isSecured, isRbacActive, effectivePermissions } = await resolveRequestCaller(request);
+        if (isRbacActive) {
+          reply.header('Cache-Control', PRIVATE_NO_STORE_CACHE);
+        }
+        if (isSecured && (!caller || !caller.authenticated)) {
+          return sendUnauthenticated(request, reply);
+        }
+        if (isRbacActive) {
+          const accessPerm = pluginAccessPermissionId(pluginId);
+          if (!permissionSetAllows(effectivePermissions ?? [], accessPerm)) {
+            return sendForbidden(request, reply, accessPerm);
+          }
+        }
+
         const entry = (await options.getSnapshot()).manifests.find((item) => item.pluginId === pluginId);
         if (!entry) { return reply.code(404).send({ error: `Plugin not found: ${pluginId}` }); }
         const filePath = join(entry.pluginRoot, name === 'readme' ? 'README.md' : 'CHANGELOG.md');
@@ -367,9 +589,28 @@ export async function registerPluginRegistryRoutes(
     `${widgetsBasePath.replace(/\/$/, '')}/@:scope/:name/widgets/*`,
     { config: { ux: 'raw' }, schema: { hide: true } },
     async (request, reply) => {
+      const { caller, isSecured, isRbacActive, effectivePermissions } = await resolveRequestCaller(request);
+      if (isRbacActive) {
+        reply.header('Cache-Control', PRIVATE_NO_STORE_CACHE);
+      }
+      if (isSecured && (!caller || !caller.authenticated)) {
+        return sendUnauthenticated(request, reply);
+      }
+      if (isSecured && options.denyWidgetsInSecuredMode) {
+        return sendForbidden(request, reply, 'projects:read');
+      }
+
       const filePath = request.params['*'];
       if (!filePath) { return reply.code(400).send({ error: 'Invalid path' }); }
       const pluginId = `@${request.params.scope}/${request.params.name}`;
+
+      if (isRbacActive) {
+        const accessPerm = pluginAccessPermissionId(pluginId);
+        if (!permissionSetAllows(effectivePermissions ?? [], accessPerm)) {
+          return sendForbidden(request, reply, accessPerm);
+        }
+      }
+
       const entry = (await options.getSnapshot()).manifests.find((item) =>
         item.pluginId === pluginId && item.manifest.studio?.version === 2,
       );
@@ -393,10 +634,20 @@ export async function registerPluginRegistryRoutes(
         const fileStat = await stat(realTarget);
         if (!fileStat.isFile()) { return reply.code(404).send({ error: 'Widget file not found' }); }
         const isEntry = filePath === 'remoteEntry.js';
+        const cacheHeader = isRbacActive
+          ? PRIVATE_NO_STORE_CACHE
+          : (isEntry ? entryCache : chunkCache);
+        if (request.method === 'HEAD') {
+          return reply
+            .type(MIME[extname(realTarget)] ?? 'application/octet-stream')
+            .header('Content-Length', fileStat.size)
+            .header('Cache-Control', cacheHeader)
+            .send();
+        }
         return reply
           .type(MIME[extname(realTarget)] ?? 'application/octet-stream')
           .header('Content-Length', fileStat.size)
-          .header('Cache-Control', isEntry ? entryCache : chunkCache)
+          .header('Cache-Control', cacheHeader)
           .send(createReadStream(realTarget));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') {

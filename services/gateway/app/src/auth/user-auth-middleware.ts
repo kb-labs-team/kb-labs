@@ -1,54 +1,54 @@
 /**
  * @module @kb-labs/gateway-app/auth/user-auth-middleware
  *
- * Fastify onRequest hook for cookie-based user authentication
- * (ADR-0020, Phase 1.16).
- *
- * Runs BEFORE the existing machine-token middleware. Also accepts a user
- * access token via `Authorization: Bearer` when no `kb_access` cookie is
- * present — this is how the CLI (which has nowhere to hold a cookie) carries
- * a human session obtained from `POST /auth/login/cli`. User and machine
- * access tokens are disambiguated by an explicit `type` claim (`'user'` vs.
- * a machine token kind), so a machine Bearer token presented here simply
- * fails `verifyUserAccessToken` and falls through to the machine middleware
- * — see the Bearer branch below.
- *
- * Four outcomes:
- *
- * - **No `kb_access` cookie, no Bearer token** — middleware is a no-op.
- *   Downstream (Bearer-based machine auth) takes over.
- * - **Cookie or Bearer present, valid, user active in correct tenant** —
- *   sets `request.userAuthContext` with `{ type, userId, tenantId,
- *   familyId }` and lets the request through.
- * - **Cookie present but invalid in any way** — returns 401 WITHOUT
- *   falling through to machine auth. A tampered cookie must not
- *   silently bypass into the Bearer path.
- * - **Bearer token present but not a valid user token** (wrong `type`,
- *   bad signature, expired) — falls through silently (no 401) so a
- *   genuine machine Bearer token still reaches the machine middleware.
- *   Only a cookie failure is a hard stop; an absent/invalid Bearer value
- *   must not block the machine-auth path from getting its own chance.
- *
- * What this middleware enforces:
- *
- * - **CD-1**: `users.getById(userId).status === 'active'`. The PDP
- *   does not see this; without an explicit check a disabled user
- *   keeps acting for up to one access TTL.
- * - **Cross-tenant guard**: `payload.tenantId ===
- *   tenantResolver(req.host)`. A cookie from tenant A presented on
- *   tenant B's subdomain is rejected.
+ * Fastify onRequest hook for human cookie/CLI Bearer authentication,
+ * scoped `kbl_pat_*` `PatPrincipal` authentication, `kbl_app_*` `PlatformAppPrincipal`,
+ * and socket-CIDR trusted reverse-proxy `request` authentication (ADR-0020 + ADR-0063).
  */
 
-import type { FastifyRequest, FastifyReply, FastifyError } from 'fastify';
-import type { UsersStore, SessionsStore, ApiTokensStore, PlatformAppsStore, JwtConfig, TenantResolver, IPolicyDecisionPoint } from '@kb-labs/gateway-auth';
+import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
+import type {
+  AuthenticatedPrincipal,
+  HumanAssurance,
+  HumanPrincipal,
+  PatPrincipal,
+} from '@kb-labs/core-contracts';
+import { createErrorEnvelope } from '@kb-labs/core-platform';
+import type { IKVStore } from '@kb-labs/core-platform/adapters';
 import type { AuthContext } from '@kb-labs/gateway-contracts';
-import { verifyUserAccessToken, verifyCsrfToken } from '@kb-labs/gateway-auth';
+import {
+  GatewayAuthError,
+  authenticateTrustedProxyRequest,
+  inspectProxyIdentityHeaders,
+  isTrustedProxyRemoteAddress,
+  issueCsrfToken,
+  verifyCsrfToken,
+  verifyUserAccessToken,
+  type AccountProvisioningConfig,
+  type AccountResolver,
+  type ApiTokensStore,
+  type AuthProviderInstancesStore,
+  type IPolicyDecisionPoint,
+  type JwtConfig,
+  type PlatformAppsStore,
+  type ProviderRegistry,
+  type SessionsStore,
+  type TenantResolver,
+  type UnifiedPolicyDecisionPoint,
+  type UsersStore,
+} from '@kb-labs/gateway-auth';
+import { readSessionAssuranceMeta, readSessionStepUp } from './session-assurance.js';
+import {
+  authRejectionEnvelope,
+  extractBearerToken,
+  gatewayRequestUrl,
+  type AuthRejectionReason,
+} from './tokens.js';
 import { COOKIE_ACCESS, COOKIE_CSRF } from './user-cookies.js';
-import { authRejectionEnvelope, extractBearerToken, gatewayRequestUrl, type AuthRejectionReason } from './tokens.js';
 
 export interface UserAuthContext {
   type: 'user';
-  source: 'cookie' | 'bearer' | 'api-token';
+  source: 'cookie' | 'bearer' | 'api-token' | 'proxy';
   userId: string;
   tenantId: string;
   familyId: string;
@@ -57,6 +57,7 @@ export interface UserAuthContext {
 declare module 'fastify' {
   interface FastifyRequest {
     userAuthContext?: UserAuthContext;
+    principal?: AuthenticatedPrincipal;
   }
 }
 
@@ -67,7 +68,20 @@ export interface UserAuthMiddlewareDeps {
   platformApps?: PlatformAppsStore;
   pdp: IPolicyDecisionPoint;
   tenantResolver: TenantResolver;
+  bootstrapTenantId?: string;
   jwtConfig: JwtConfig;
+  kv?: IKVStore;
+  getProviders?: () => ProviderRegistry;
+  providers?: ProviderRegistry;
+  accountResolver?: AccountResolver;
+  authProviderInstances?: AuthProviderInstancesStore;
+  trustedProxyCidrs?: readonly string[];
+  provisioning?: AccountProvisioningConfig;
+  cookieSecure?: boolean;
+}
+
+function isUnifiedPdp(pdp: IPolicyDecisionPoint): pdp is UnifiedPolicyDecisionPoint {
+  return 'enumerateScopedPermissions' in pdp && typeof pdp.enumerateScopedPermissions === 'function';
 }
 
 const sendUnauthorized = (
@@ -75,8 +89,30 @@ const sendUnauthorized = (
   reply: FastifyReply,
   reason: AuthRejectionReason,
 ) => {
-  request.log.warn({ event: 'gateway.auth.rejected', requestId: String(request.id), reason }, 'Gateway authentication rejected');
-  return reply.code(401).send({ ok: false, error: authRejectionEnvelope(reason, gatewayRequestUrl(request), String(request.id)) });
+  request.log.warn(
+    { event: 'gateway.auth.rejected', requestId: String(request.id), reason },
+    'Gateway authentication rejected',
+  );
+  return reply.code(401).send({
+    ok: false,
+    error: authRejectionEnvelope(reason, gatewayRequestUrl(request), String(request.id)),
+  });
+};
+
+const sendForbidden = (
+  request: FastifyRequest,
+  reply: FastifyReply,
+  permission: string,
+  message: string,
+) => {
+  return reply.code(403).send({
+    ok: false,
+    error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+      details: { permission },
+      message,
+      correlationId: String(request.id),
+    }),
+  });
 };
 
 export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
@@ -84,26 +120,217 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
     request: FastifyRequest,
     reply: FastifyReply,
   ): Promise<void | FastifyError> {
-    const cookies = (request as FastifyRequest & { cookies?: Record<string, string | undefined> }).cookies;
+    const cookies = (
+      request as FastifyRequest & { cookies?: Record<string, string | undefined> }
+    ).cookies;
     const cookieToken = cookies?.[COOKIE_ACCESS];
-    const bearerToken = cookieToken ? undefined : extractBearerToken(request.headers.authorization);
-    const token = cookieToken ?? bearerToken;
+    const bearerToken = extractBearerToken(request.headers.authorization);
+
+    const activeProviders = deps.getProviders?.() ?? deps.providers;
+    const requestAdapters = activeProviders?.listRequestAdapters() ?? [];
+    const claimedProxyHeaders = activeProviders?.claimedIdentityHeaderNames() ?? [];
+
+    // ── Trusted Reverse-Proxy `request` flow (`S-398.6`, `S-398.13`–`S-398.15`) ──
+    if (claimedProxyHeaders.length > 0) {
+      const inspection = inspectProxyIdentityHeaders(request.headers, claimedProxyHeaders);
+      if (!inspection.ok) {
+        return sendUnauthorized(request, reply, 'invalid');
+      }
+      if (inspection.present) {
+        const trustedCidrs = deps.trustedProxyCidrs ?? [];
+        const peerIp = request.raw.socket?.remoteAddress;
+        if (!isTrustedProxyRemoteAddress(peerIp, trustedCidrs)) {
+          // Untrusted peer attempting to supply proxy identity headers -> 401 (`S-398.6`)
+          return sendUnauthorized(request, reply, 'invalid');
+        }
+
+        if (deps.accountResolver && requestAdapters.length > 0) {
+          // Check if a simultaneous cookie or Bearer credential is ALSO present (`S-398.14`)
+          let concurrentUserId: string | undefined;
+          if (cookieToken) {
+            const cv = await verifyUserAccessToken(cookieToken, deps.jwtConfig);
+            if (!cv.ok) {
+              return sendUnauthorized(request, reply, cv.reason);
+            }
+            const cu = await deps.users.getById(cv.payload.userId);
+            if (!cu || cu.status !== 'active') {
+              return sendUnauthorized(request, reply, 'inactive');
+            }
+            if (!(await deps.sessions.hasActiveFamily(cv.payload.familyId, cv.payload.userId))) {
+              return sendUnauthorized(request, reply, 'revoked');
+            }
+            concurrentUserId = cv.payload.userId;
+          } else if (bearerToken) {
+            if (bearerToken.startsWith('kbl_pat_') && deps.apiTokens) {
+              const pat = await deps.apiTokens.findActive(bearerToken);
+              if (!pat) {
+                return sendUnauthorized(request, reply, 'invalid');
+              }
+              concurrentUserId = pat.userId;
+            } else {
+              const bv = await verifyUserAccessToken(bearerToken, deps.jwtConfig);
+              if (!bv.ok) {
+                return sendUnauthorized(request, reply, 'invalid');
+              }
+              concurrentUserId = bv.payload.userId;
+            }
+          }
+
+          const hostHeader = typeof request.headers.host === 'string' ? request.headers.host : undefined;
+          const resolvedTenant = deps.tenantResolver.resolve(hostHeader);
+          const tenantId = resolvedTenant ?? deps.bootstrapTenantId ?? 'default';
+          const proto = request.protocol === 'https' ? 'https' : 'http';
+          const expectedOrigin = `${proto}://${hostHeader ?? 'localhost'}`;
+          const csrfHeader =
+            typeof request.headers['x-csrf-token'] === 'string'
+              ? request.headers['x-csrf-token']
+              : undefined;
+          const isUnsafeMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(
+            request.method.toUpperCase(),
+          );
+
+          for (const adapter of requestAdapters) {
+            const adapterInspection = inspectProxyIdentityHeaders(
+              request.headers,
+              adapter.identityHeaderNames,
+            );
+            if (!adapterInspection.ok) {
+              return sendUnauthorized(request, reply, 'invalid');
+            }
+            if (!adapterInspection.present) {
+              continue;
+            }
+
+            const inst = deps.authProviderInstances
+              ? await deps.authProviderInstances.getByProviderId(tenantId, adapter.id)
+              : null;
+            const providerNamespaceId = inst?.providerNamespaceId ?? `${tenantId}:${adapter.id}`;
+
+            try {
+              const proxyAuth = await authenticateTrustedProxyRequest({
+                adapter,
+                providerNamespaceId,
+                tenantId,
+                trustedProxyCidrs: trustedCidrs,
+                request: {
+                  tenantId,
+                  remoteAddress: peerIp,
+                  method: request.method,
+                  url: request.url,
+                  headers: request.headers,
+                  protocol: proto,
+                },
+                accountResolver: deps.accountResolver,
+                provisioning: deps.provisioning,
+                ...(concurrentUserId !== undefined
+                  ? { concurrentAuthenticatedUserId: concurrentUserId }
+                  : {}),
+                ...(isUnsafeMethod
+                  ? {
+                      enforceBrowserCsrf: {
+                        expectedOrigin,
+                        csrfCookie: cookies?.[COOKIE_CSRF],
+                        csrfHeader,
+                      },
+                    }
+                  : {}),
+              });
+
+              if (proxyAuth) {
+                if (!isUnsafeMethod && !cookies?.[COOKIE_CSRF] && typeof reply.setCookie === 'function') {
+                  reply.setCookie(COOKIE_CSRF, issueCsrfToken(), {
+                    httpOnly: false,
+                    secure: deps.cookieSecure ?? false,
+                    sameSite: 'strict',
+                    path: '/',
+                  });
+                }
+
+                const scoped = isUnifiedPdp(deps.pdp)
+                  ? await deps.pdp.enumerateScopedPermissions(proxyAuth.principal)
+                  : {
+                      permissions: await deps.pdp.enumeratePermissions({
+                        userId: proxyAuth.userId,
+                        tenantId,
+                        type: 'user',
+                      }),
+                      policyRevision: proxyAuth.policyRevision,
+                      authorityValidUntil: undefined,
+                    };
+
+                request.principal = proxyAuth.principal;
+                request.userAuthContext = {
+                  type: 'user',
+                  source: 'proxy',
+                  userId: proxyAuth.userId,
+                  tenantId,
+                  familyId: providerNamespaceId,
+                };
+                request.authContext = {
+                  type: 'user',
+                  source: 'proxy-session',
+                  assurance: 'none',
+                  userId: proxyAuth.userId,
+                  tokenId: providerNamespaceId,
+                  namespaceId: tenantId,
+                  tier: 'free',
+                  permissions: scoped.permissions,
+                  ...(scoped.policyRevision !== undefined
+                    ? { policyRevision: scoped.policyRevision }
+                    : {}),
+                  ...(scoped.authorityValidUntil !== undefined
+                    ? { authorityValidUntil: scoped.authorityValidUntil }
+                    : {}),
+                };
+                return;
+              }
+            } catch (err) {
+              if (err instanceof GatewayAuthError) {
+                if (err.code === 'KB_AUTH_FORBIDDEN') {
+                  return sendForbidden(request, reply, 'csrf', err.message);
+                }
+                return sendUnauthorized(request, reply, 'invalid');
+              }
+              throw err;
+            }
+          }
+
+          return sendUnauthorized(request, reply, 'invalid');
+        }
+      }
+    }
+
+    const effectiveBearer = cookieToken ? undefined : bearerToken;
+    const token = cookieToken ?? effectiveBearer;
     if (!token) {
-      // No user cookie, no Bearer token — let machine middleware handle it.
       return;
     }
 
-    if (!cookieToken && bearerToken?.startsWith('kbl_app_')) {
-      const appRecord = await deps.platformApps?.findActive(bearerToken);
-      if (!appRecord) {return sendUnauthorized(request, reply, 'invalid');}
-      const hostHeader = request.headers['host'];
-      const resolvedTenant = deps.tenantResolver.resolve(typeof hostHeader === 'string' ? hostHeader : undefined);
+    // ── Platform App (`kbl_app_*`) ───────────────────────────────────────────
+    if (!cookieToken && effectiveBearer?.startsWith('kbl_app_')) {
+      const appRecord = await deps.platformApps?.findActive(effectiveBearer);
+      if (!appRecord) {
+        return sendUnauthorized(request, reply, 'invalid');
+      }
+      const hostHeader = request.headers.host;
+      const resolvedTenant = deps.tenantResolver.resolve(
+        typeof hostHeader === 'string' ? hostHeader : undefined,
+      );
       if (resolvedTenant !== null && resolvedTenant !== appRecord.tenantId) {
         return sendUnauthorized(request, reply, 'invalid');
       }
+      request.principal = {
+        kind: 'platform-app',
+        appId: appRecord.appId,
+        tenantId: appRecord.tenantId,
+        tokenId: appRecord.appId,
+        ...(appRecord.projectId ? { projectId: appRecord.projectId } : {}),
+        allowedPermissions: [],
+      };
       request.authContext = {
         type: 'machine',
         source: 'platform-app',
+        assurance: 'none',
         userId: appRecord.appId,
         appId: appRecord.appId,
         tokenId: appRecord.appId,
@@ -115,42 +342,84 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
       return;
     }
 
+    // ── Personal API Token (`kbl_pat_*`, `PatPrincipal` `S-400.4`, `S-401.6`, `S-401.8`) ──
     const apiToken = deps.apiTokens && !cookieToken ? await deps.apiTokens.findActive(token) : null;
     if (apiToken) {
       const user = await deps.users.getById(apiToken.userId);
-      if (!user || user.status !== 'active') {return sendUnauthorized(request, reply, 'inactive');}
-      const resolvedTenant = deps.tenantResolver.resolve(typeof request.headers.host === 'string' ? request.headers.host : undefined);
-      if (resolvedTenant !== null && resolvedTenant !== apiToken.tenantId) {return sendUnauthorized(request, reply, 'invalid');}
-      request.userAuthContext = { type: 'user', source: 'api-token', userId: apiToken.userId, tenantId: apiToken.tenantId, familyId: apiToken.tokenId };
-      const permissions = await deps.pdp.enumeratePermissions({ userId: apiToken.userId, tenantId: apiToken.tenantId, type: 'user' });
-      request.authContext = { type: 'user', source: 'api-token', userId: apiToken.userId, tokenId: apiToken.tokenId, namespaceId: apiToken.tenantId, tier: 'free', permissions };
+      if (!user || user.status !== 'active') {
+        return sendUnauthorized(request, reply, 'inactive');
+      }
+      const resolvedTenant = deps.tenantResolver.resolve(
+        typeof request.headers.host === 'string' ? request.headers.host : undefined,
+      );
+      if (resolvedTenant !== null && resolvedTenant !== apiToken.tenantId) {
+        return sendUnauthorized(request, reply, 'invalid');
+      }
+
+      const patPrincipal: PatPrincipal = {
+        kind: 'pat',
+        tokenId: apiToken.tokenId,
+        ownerUserId: apiToken.userId,
+        tenantId: apiToken.tenantId,
+        allowedProjectIds: apiToken.allowedProjectIds ?? null,
+        allowedPermissions: apiToken.allowedPermissions ?? null,
+        assurance: 'none',
+      };
+
+      const scoped = isUnifiedPdp(deps.pdp)
+        ? await deps.pdp.enumerateScopedPermissions(patPrincipal)
+        : {
+            permissions: await deps.pdp.enumeratePermissions({
+              userId: apiToken.userId,
+              tenantId: apiToken.tenantId,
+              type: 'user',
+            }),
+            policyRevision: undefined,
+            authorityValidUntil: undefined,
+          };
+
+      request.principal = patPrincipal;
+      request.userAuthContext = {
+        type: 'user',
+        source: 'api-token',
+        userId: apiToken.userId,
+        tenantId: apiToken.tenantId,
+        familyId: apiToken.tokenId,
+      };
+      request.authContext = {
+        type: 'user',
+        source: 'api-token',
+        assurance: 'none',
+        userId: apiToken.userId,
+        tokenId: apiToken.tokenId,
+        namespaceId: apiToken.tenantId,
+        tier: 'free',
+        permissions: scoped.permissions,
+        ...(scoped.policyRevision !== undefined ? { policyRevision: scoped.policyRevision } : {}),
+        ...(scoped.authorityValidUntil !== undefined
+          ? { authorityValidUntil: scoped.authorityValidUntil }
+          : {}),
+        ...(apiToken.allowedProjectIds !== undefined && apiToken.allowedProjectIds !== null
+          ? { patAllowedProjectIds: [...apiToken.allowedProjectIds] }
+          : {}),
+        ...(apiToken.allowedPermissions !== undefined && apiToken.allowedPermissions !== null
+          ? { patAllowedPermissions: [...apiToken.allowedPermissions] }
+          : {}),
+      };
       return;
     }
 
+    // ── Human Cookie / CLI Bearer JWT ────────────────────────────────────────
     const verification = await verifyUserAccessToken(token, deps.jwtConfig);
     if (!verification.ok) {
       if (cookieToken) {
-        // A tampered/expired cookie must not silently fall through.
         return sendUnauthorized(request, reply, verification.reason);
       }
-      // Bearer token present but not a valid user token (e.g. a machine
-      // JWT, which carries a different `type` claim) — fall through so
-      // the machine middleware gets a chance to verify it instead.
       return;
     }
     const payload = verification.payload;
 
-    // Cross-tenant guard. The cookie alone doesn't tell us "which
-    // tenant origin" the browser thinks it's on — we re-derive from
-    // Host so a stolen cookie cannot be presented on another tenant.
-    //
-    // Guard fires only when the Host resolves to a known tenant. When
-    // resolvedTenant is null (localhost, raw IP, development, E2E), the
-    // request is not subdomain-routed and we cannot enforce per-tenant
-    // isolation — let it through. An attacker cannot fake a legitimate
-    // tenant subdomain without also controlling DNS / TLS, so the guard
-    // only needs to activate when the resolver returns a concrete slug.
-    const hostHeader = request.headers['host'];
+    const hostHeader = request.headers.host;
     const resolvedTenant = deps.tenantResolver.resolve(
       typeof hostHeader === 'string' ? hostHeader : undefined,
     );
@@ -158,16 +427,140 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
       return sendUnauthorized(request, reply, 'invalid');
     }
 
-    // CD-1: explicit user.status check on every request. Without this
-    // a disabled user keeps acting for the remaining access TTL.
     const user = await deps.users.getById(payload.userId);
     if (!user || user.status !== 'active') {
       return sendUnauthorized(request, reply, 'inactive');
     }
-    if (!(await deps.sessions.hasActiveFamily(payload.familyId, payload.userId))) {
+    const family = await deps.sessions.getFamily(payload.familyId);
+    if (!family || family.userId !== payload.userId) {
       return sendUnauthorized(request, reply, 'revoked');
     }
 
+    const now = Date.now();
+    if (typeof family.absoluteExpiresAt === 'number' && family.absoluteExpiresAt <= now) {
+      return sendUnauthorized(request, reply, 'expired');
+    }
+
+    // H1 / M4: never infer session surface solely from credential transport (cookie vs Bearer).
+    // If both the persisted family and JWT carry a surface, they must match.
+    if (family.surface && payload.sfc && family.surface !== payload.sfc) {
+      return sendUnauthorized(request, reply, 'invalid');
+    }
+    const authoritativeSurface = family.surface ?? payload.sfc;
+
+    const stepUpFromFamily =
+      typeof family.ownerStepUpUntil === 'number' && family.ownerStepUpUntil > now;
+    const stepUpFromKv = stepUpFromFamily
+      ? null
+      : await readSessionStepUp(deps.kv, payload.familyId, now);
+    const hasOwnerStepUp = Boolean(user.isOwner && (stepUpFromFamily || stepUpFromKv !== null));
+
+    const recoveryMeta =
+      authoritativeSurface === undefined
+        ? await readSessionAssuranceMeta(deps.kv, payload.familyId, now)
+        : null;
+    const isRecoverySession =
+      authoritativeSurface === 'recovery' || recoveryMeta?.kind === 'recovery';
+
+    const csrfHeader = request.headers['x-csrf-token'];
+    const isSafeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(request.method);
+    const originHeader =
+      typeof request.headers.origin === 'string' ? request.headers.origin : undefined;
+    const secFetchSite =
+      typeof request.headers['sec-fetch-site'] === 'string'
+        ? request.headers['sec-fetch-site']
+        : undefined;
+    let sameOriginOk: boolean;
+    if (originHeader) {
+      if (typeof hostHeader === 'string') {
+        try {
+          const expected = new URL(`${request.protocol}://${hostHeader}`).origin;
+          sameOriginOk = originHeader === expected;
+        } catch {
+          sameOriginOk = false;
+        }
+      } else {
+        sameOriginOk = false;
+      }
+    } else if (isSafeMethod) {
+      sameOriginOk = true;
+    } else {
+      // H1: for unsafe browser mutations with absent Origin, require explicit Sec-Fetch-Site: same-origin.
+      sameOriginOk = secFetchSite === 'same-origin';
+    }
+
+    const browserVerified =
+      Boolean(cookieToken) &&
+      sameOriginOk &&
+      (isSafeMethod ||
+        verifyCsrfToken(
+          cookies?.[COOKIE_CSRF],
+          typeof csrfHeader === 'string' ? csrfHeader : undefined,
+        ));
+
+    let authSource: AuthContext['source'];
+    let assurance: HumanAssurance;
+
+    if (authoritativeSurface === 'cli') {
+      // A CLI-issued JWT presented as a cookie must NEVER gain browser-operator assurance (`H1`).
+      authSource = 'cli-session';
+      assurance = hasOwnerStepUp ? 'owner-reauthenticated' : 'human-session';
+    } else if (isRecoverySession) {
+      // Immutable recovery provenance (`M4`) — never converted into ordinary browser-session,
+      // and NEVER granted `owner-reauthenticated` without an active step-up deadline (`R2-H3`).
+      if (cookieToken) {
+        authSource = browserVerified ? 'recovery-session' : undefined;
+        assurance = browserVerified && hasOwnerStepUp ? 'owner-reauthenticated' : 'none';
+      } else {
+        authSource = 'recovery-session';
+        assurance = hasOwnerStepUp ? 'owner-reauthenticated' : 'none';
+      }
+    } else if (authoritativeSurface === undefined) {
+      // Conservative handling for legacy unclassified session families (`R2-M3`):
+      // never elevate to `browser-operator` or `owner-reauthenticated` on cookie presentation.
+      authSource = undefined;
+      assurance = 'human-session';
+    } else if (cookieToken) {
+      if (browserVerified) {
+        authSource = 'browser-session';
+        assurance = hasOwnerStepUp ? 'owner-reauthenticated' : 'browser-operator';
+      } else {
+        authSource = undefined;
+        assurance = 'none';
+      }
+    } else {
+      authSource = 'cli-session';
+      assurance = hasOwnerStepUp ? 'owner-reauthenticated' : 'human-session';
+    }
+
+    const humanPrincipal: HumanPrincipal = {
+      kind: 'human',
+      userId: payload.userId,
+      tenantId: payload.tenantId,
+      sessionFamilyId: payload.familyId,
+      tokenId: payload.jti,
+      ...(authSource === 'browser-session' ||
+      authSource === 'cli-session' ||
+      authSource === 'recovery-session'
+        ? { source: authSource }
+        : {}),
+      assurance,
+      isOwner: Boolean(user.isOwner),
+    };
+
+    const scoped = isUnifiedPdp(deps.pdp)
+      ? await deps.pdp.enumerateScopedPermissions(humanPrincipal)
+      : {
+          permissions: await deps.pdp.enumeratePermissions({
+            userId: payload.userId,
+            tenantId: payload.tenantId,
+            type: 'user',
+          }),
+          policyRevision: undefined,
+          authorityValidUntil: undefined,
+        };
+
+    request.principal = humanPrincipal;
     request.userAuthContext = {
       type: 'user',
       source: cookieToken ? 'cookie' : 'bearer',
@@ -175,21 +568,20 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
       tenantId: payload.tenantId,
       familyId: payload.familyId,
     };
-    const permissions = await deps.pdp.enumeratePermissions({ userId: payload.userId, tenantId: payload.tenantId, type: 'user' });
-    // Unsafe browser requests need the same double-submit check as auth
-    // mutations before they can exercise human-only approvals.
-    const csrfHeader = request.headers['x-csrf-token'];
-    const browserVerified = Boolean(cookieToken) &&
-      (['GET', 'HEAD', 'OPTIONS'].includes(request.method) ||
-        verifyCsrfToken(cookies?.[COOKIE_CSRF], typeof csrfHeader === 'string' ? csrfHeader : undefined));
+
     const authContext: AuthContext = {
       type: 'user',
-      ...(browserVerified ? { source: 'browser-session' as const } : {}),
+      ...(authSource ? { source: authSource } : {}),
+      assurance,
       userId: payload.userId,
       tokenId: payload.jti,
       namespaceId: payload.tenantId,
       tier: 'free',
-      permissions,
+      permissions: scoped.permissions,
+      ...(scoped.policyRevision !== undefined ? { policyRevision: scoped.policyRevision } : {}),
+      ...(scoped.authorityValidUntil !== undefined
+        ? { authorityValidUntil: scoped.authorityValidUntil }
+        : {}),
     };
     request.authContext = authContext;
   };

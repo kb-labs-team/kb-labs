@@ -22,6 +22,16 @@ describe('PluginContextV3 Structure Snapshot', () => {
       pluginVersion: '0.1.0',
       cwd: '/test',
       hostContext: { host: 'cli', binaryName: 'kb', argv: [], flags: {} },
+      caller: {
+        authenticated: true,
+        principalId: 'local-admin',
+        principalType: 'local',
+        tenantId: 'local',
+        userId: 'local-admin',
+        permissions: new Set(['*']),
+        hasPermission: () => true,
+        requirePermission: () => {},
+      },
       ui: {
         colors: {} as any,
         symbols: {} as any,
@@ -84,6 +94,7 @@ describe('PluginContextV3 Structure Snapshot', () => {
       expect(contextKeys).toMatchInlineSnapshot(`
         [
           "api",
+          "caller",
           "cwd",
           "host",
           "hostContext",

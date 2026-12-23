@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StudioPluginEntryV2, StudioRegistryV2 } from '@kb-labs/plugin-contracts';
-import { canOpenPluginPage } from './plugin-access';
+import { canAccessPluginMenu, canMountPluginPanel, canOpenPluginPage } from './plugin-access';
 import { buildPluginNavModel } from './plugin-navigation';
 import { getPluginPaletteItems } from './commands';
 
@@ -51,5 +51,80 @@ describe('contributed page access', () => {
     expect(buildPluginNavModel({ ...registry, plugins: [] }, new Set())).toEqual([]);
     const revoked = { ...plugin, menus: plugin.menus?.filter(m => m.target !== 'second') };
     expect(buildPluginNavModel({ ...registry, plugins: [revoked] }, new Set())[0]?.routes.map(r => r.pageId)).toEqual(['first']);
+  });
+
+  // case: S-402.2
+  // case: S-403.4
+  // case: S-403.5
+  it('enforces Tier-1 plugin:<id>:access, short capability requiredPermissions, panel gates, and wildcard "*"', () => {
+    const releasePro: StudioPluginEntryV2 = {
+      pluginId: '@acme/release-pro',
+      remoteName: 'releasePro',
+      remoteEntryUrl: '/release-pro.js',
+      pages: [
+        { id: 'overview', title: 'Overview', route: '/p/release-pro', entry: './Overview' },
+        {
+          id: 'prod',
+          title: 'Production',
+          route: '/p/release-pro/prod',
+          entry: './Prod',
+          requiredPermissions: ['approve-prod'],
+        },
+      ],
+      menus: [
+        { id: 'root', label: 'Release Pro', target: 'overview' },
+        { id: 'overview', label: 'Overview', target: 'overview', parentId: 'root', order: 1 },
+        {
+          id: 'prod',
+          label: 'Production',
+          target: 'prod',
+          parentId: 'root',
+          requiredPermissions: ['approve-prod'],
+          order: 2,
+        },
+      ],
+      panel: {
+        entry: './ReleasePanel',
+        requiredPermissions: ['force-push'],
+      },
+    };
+
+    // Denied on project-beta where caller lacks plugin:@acme/release-pro:access
+    const noPluginAccess = new Set(['workflows:write']);
+    expect(
+      canOpenPluginPage(releasePro, 'overview', noPluginAccess, { enforcePluginAccess: true }),
+    ).toBe(false);
+    expect(
+      canMountPluginPanel(releasePro, noPluginAccess, { enforcePluginAccess: true }),
+    ).toBe(false);
+
+    // dev-alice: holds Tier-1 access only (plus foreign plugin approve-prod which must NOT satisfy @acme/release-pro)
+    const devAlice = new Set([
+      'plugin:@acme/release-pro:access',
+      'plugin:@acme/audit-helper:approve-prod',
+    ]);
+    expect(canOpenPluginPage(releasePro, 'overview', devAlice)).toBe(true);
+    expect(canOpenPluginPage(releasePro, 'prod', devAlice)).toBe(false);
+    expect(canAccessPluginMenu(releasePro, releasePro.menus![2]!, devAlice)).toBe(false);
+    expect(canMountPluginPanel(releasePro, devAlice)).toBe(false);
+
+    // lead-dana: holds Tier-1 access + approve-prod + force-push
+    const leadDana = new Set([
+      'plugin:@acme/release-pro:access',
+      'plugin:@acme/release-pro:approve-prod',
+      'plugin:@acme/release-pro:force-push',
+    ]);
+    expect(canOpenPluginPage(releasePro, 'prod', leadDana)).toBe(true);
+    expect(canAccessPluginMenu(releasePro, releasePro.menus![2]!, leadDana)).toBe(true);
+    expect(canMountPluginPanel(releasePro, leadDana)).toBe(true);
+
+    // Wildcard '*' (local mode or system:owner) satisfies all surfaces
+    const wildcard = new Set(['*']);
+    expect(
+      canOpenPluginPage(releasePro, 'prod', wildcard, { enforcePluginAccess: true }),
+    ).toBe(true);
+    expect(
+      canMountPluginPanel(releasePro, wildcard, { enforcePluginAccess: true }),
+    ).toBe(true);
   });
 });

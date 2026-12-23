@@ -10,6 +10,7 @@ import type { Mock } from 'vitest';
 import { hello } from '../commands/system/hello.js';
 import { noopUI, noopTraceContext } from '@kb-labs/plugin-contracts';
 import type { PluginContextV3 } from '@kb-labs/plugin-contracts';
+import { createTestContext } from '@kb-labs/sdk';
 
 /** Minimal mock platform suitable for system command tests */
 function makeMockPlatform() {
@@ -48,6 +49,7 @@ function makeContext(writeSpy: Mock<typeof noopUI.write>): PluginContextV3 {
     api: {} as any,
     hostContext: { host: 'cli' as const, binaryName: 'kb', argv: [], flags: {} },
     trace: noopTraceContext,
+    caller: createTestContext({ pluginId: '@kb-labs/system', host: 'cli' }).caller,
   };
 }
 

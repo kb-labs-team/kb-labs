@@ -2,18 +2,21 @@
  * Create a test context for plugin development
  */
 
-import type {
-  PluginContextV3,
-  HostContext,
-  PlatformServices,
-  UIFacade,
-  Logger,
-  TraceContext,
-  RuntimeAPI,
-  PluginAPI,
-  FSShim,
-  FetchShim,
-  EnvShim,
+import {
+  permissionSetAllows,
+  resolvePluginPermissionId,
+  type PluginCallerContext,
+  type PluginContextV3,
+  type HostContext,
+  type PlatformServices,
+  type UIFacade,
+  type Logger,
+  type TraceContext,
+  type RuntimeAPI,
+  type PluginAPI,
+  type FSShim,
+  type FetchShim,
+  type EnvShim,
 } from '@kb-labs/plugin-contracts';
 
 export interface CreateTestContextOptions {
@@ -56,6 +59,18 @@ export interface CreateTestContextOptions {
    * Tenant ID
    */
   tenantId?: string;
+
+  /**
+   * Project ID
+   */
+  projectId?: string;
+
+  /**
+   * Caller RBAC overrides
+   */
+  caller?: Partial<Omit<PluginCallerContext, 'permissions' | 'hasPermission' | 'requirePermission'>> & {
+    permissions?: Iterable<string>;
+  };
 
   /**
    * Abort signal
@@ -558,12 +573,38 @@ export function createTestContext<TConfig = unknown>(
     ...ui,
   };
 
+  const callerPerms = new Set<string>(options.caller?.permissions ?? ['*']);
+  const caller: PluginCallerContext = Object.freeze({
+    authenticated: options.caller?.authenticated ?? true,
+    principalId: options.caller?.principalId ?? 'local-admin',
+    principalType: options.caller?.principalType ?? 'local',
+    source: options.caller?.source,
+    assurance: options.caller?.assurance,
+    tenantId: options.caller?.tenantId ?? tenantId ?? 'local',
+    projectId: options.caller?.projectId ?? options.projectId,
+    userId: options.caller?.userId ?? 'local-admin',
+    permissions: callerPerms,
+    policyRevision: options.caller?.policyRevision,
+    hasPermission: (id: string) => permissionSetAllows(callerPerms, id, pluginId),
+    requirePermission: (id: string) => {
+      if (!permissionSetAllows(callerPerms, id, pluginId)) {
+        const resolved = resolvePluginPermissionId(pluginId, id);
+        throw Object.assign(new Error(`Permission denied: ${resolved}`), {
+          code: 'KB_AUTH_FORBIDDEN',
+          httpStatus: 403,
+          statusCode: 403,
+        });
+      }
+    },
+  });
+
   // Create context
   const context: PluginContextV3<TConfig> = {
     host,
     requestId: 'test-trace:test-span',
     pluginId,
     pluginVersion,
+    projectId: options.projectId,
     tenantId,
     cwd,
     outdir,
@@ -571,6 +612,7 @@ export function createTestContext<TConfig = unknown>(
     signal,
     trace: createMockTrace(),
     hostContext: defaultHostContext,
+    caller,
     ui: finalUI,
     platform: finalPlatform,
     runtime: createMockRuntime(),

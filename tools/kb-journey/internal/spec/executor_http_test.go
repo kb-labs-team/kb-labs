@@ -374,6 +374,98 @@ scenarios:
 	}
 }
 
+func TestExecutorSupportsFollowRedirectsFalseAndNestedStepRefs(t *testing.T) {
+	yamlSpec := `schema: kb.journey-spec/v1
+name: oauth-redirect-capture
+scenarios:
+  - id: s1
+    name: Capture live OAuth state and cookie across 302 steps
+    cases:
+      - S-045.8
+    steps:
+      - id: start
+        name: Start OAuth
+        http:
+          method: GET
+          url: http://127.0.0.1:9999/api/auth/oauth/corp-sso/start
+          followRedirects: false
+          useAuth: false
+        expect:
+          status: 302
+          noSecret: true
+      - id: callback
+        name: Callback OAuth
+        http:
+          method: GET
+          url: "http://127.0.0.1:9999/api/auth/oauth/corp-sso/callback?state=${{ steps.start.out.redirectQuery.state }}"
+          followRedirects: false
+          useAuth: false
+          headers:
+            Cookie: "kb_auth_tx=${{ steps.start.out.cookies.kb_auth_tx }}"
+        expect:
+          status: 302
+          noSecret: true
+      - id: me
+        name: Call /auth/me with captured cookieHeader
+        http:
+          method: GET
+          url: http://127.0.0.1:9999/auth/me
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.callback.out.cookieHeader }}"
+        expect:
+          status: 200
+          noSecret: true
+`
+	sp, steps, err := ParseAndValidateSpec("oauth-redirect.journey.yaml", []byte(yamlSpec), "", nil)
+	if err != nil {
+		t.Fatalf("ParseAndValidateSpec: %v", err)
+	}
+	seq := &sequenceExecutor{
+		outs: []map[string]any{
+			{
+				"status":        302,
+				"location":      "https://idp.test/authorize?state=live-state-123",
+				"cookies":       map[string]any{"kb_auth_tx": "tx-cookie-abc"},
+				"cookieHeader":  "kb_auth_tx=tx-cookie-abc",
+				"redirectQuery": map[string]any{"state": "live-state-123"},
+			},
+			{
+				"status":        302,
+				"location":      "/dashboard",
+				"cookies":       map[string]any{"kb_access": "acc-xyz", "kb_csrf": "csrf-xyz"},
+				"cookieHeader":  "kb_access=acc-xyz; kb_csrf=csrf-xyz",
+				"redirectQuery": map[string]any{},
+			},
+			{
+				"status": 200,
+				"body":   `{"ok":true}`,
+			},
+		},
+	}
+	res, err := (&Executor{Primitives: seq, Steps: steps}).RunSpec(context.Background(), sp, nil)
+	if err != nil {
+		t.Fatalf("RunSpec: %v", err)
+	}
+	if !res.Passed {
+		t.Fatalf("expected spec pass, got report=%+v", res.Report)
+	}
+	if seq.inputs[0]["followRedirects"] != false {
+		t.Fatalf("expected followRedirects=false forwarded, got %#v", seq.inputs[0]["followRedirects"])
+	}
+	if seq.inputs[1]["url"] != "http://127.0.0.1:9999/api/auth/oauth/corp-sso/callback?state=live-state-123" {
+		t.Fatalf("unexpected interpolated callback url: %#v", seq.inputs[1]["url"])
+	}
+	hdr1, _ := seq.inputs[1]["headers"].(map[string]any)
+	if hdr1["Cookie"] != "kb_auth_tx=tx-cookie-abc" {
+		t.Fatalf("unexpected callback Cookie header: %#v", hdr1["Cookie"])
+	}
+	hdr2, _ := seq.inputs[2]["headers"].(map[string]any)
+	if hdr2["Cookie"] != "kb_access=acc-xyz; kb_csrf=csrf-xyz" {
+		t.Fatalf("unexpected /auth/me Cookie header: %#v", hdr2["Cookie"])
+	}
+}
+
 func TestExecutorNoSecretStillFailsWhenBodyLeaksSecret(t *testing.T) {
 	const rawSecret = "csec_body_leak_999999"
 	yamlSpec := `schema: kb.journey-spec/v1

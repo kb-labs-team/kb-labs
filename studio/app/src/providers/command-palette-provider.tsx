@@ -49,8 +49,13 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
   }, [registryUrl, messageApi]);
 
   const pluginItems = React.useMemo(
-    () => getPluginPaletteItems(registry, auth.permissions),
-    [registry, auth.permissions],
+    () =>
+      auth.isProjectPermissionsLoading
+        ? []
+        : getPluginPaletteItems(registry, auth.permissions, {
+            enforcePluginAccess: auth.enforcePluginAccess,
+          }),
+    [registry, auth.permissions, auth.isProjectPermissionsLoading, auth.enforcePluginAccess],
   );
 
   // Commands configuration
@@ -58,7 +63,15 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
     () =>
       getCommands({
         access,
-        canInvalidateCache: auth.status === 'authenticated' && auth.permissions.has('users:read'),
+        canInvalidateCache:
+          auth.status === 'authenticated' &&
+          (auth.permissions.has('*') || auth.permissions.has('users:read')),
+        canManageProjectAccess:
+          auth.status === 'authenticated' &&
+          !access.isMachine &&
+          (auth.permissions.has('*') ||
+            auth.permissions.has('project:members:manage') ||
+            auth.permissions.has('users:read')),
         copyRegistryUrl: registryUrl ? copyRegistryUrl : undefined,
         onOpenShortcuts: () => {
           window.dispatchEvent(new CustomEvent('kb-studio:command', { detail: { id: 'open-shortcuts' } }));

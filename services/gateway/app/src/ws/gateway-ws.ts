@@ -3,49 +3,59 @@
  *
  * Unified WebSocket upgrade handler for the gateway.
  *
- * Intercepts upgrade requests BEFORE @fastify/http-proxy:
- *   - Gateway-own WS paths (/hosts/connect, /clients/connect) → raw ws handlers
- *   - Everything else → delegated to @fastify/http-proxy for upstream WS proxy
- *
- * This eliminates the conflict between @fastify/websocket and @fastify/http-proxy
- * which both try to attach 'upgrade' listeners and call assignSocket().
+ * Supports ADR-0063 socket-CIDR trusted proxy `request` authentication (`S-398.6`,
+ * `S-398.13`, `S-398.14`), credential-discriminated `PatPrincipal` (`kbl_pat_*`),
+ * and `HumanPrincipal` (`browser-session` / `cli-session` / `recovery-session`).
  */
 
-import type { Server, IncomingMessage } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
-import { randomUUID } from 'node:crypto';
+import type { HumanPrincipal, PatPrincipal } from '@kb-labs/core-contracts';
 import type { ICache, ILogger } from '@kb-labs/core-platform';
+import type { IEventBus, IKVStore } from '@kb-labs/core-platform/adapters';
 import {
   forwardedIdentityHeaders,
   stripForwardedIdentityHeaders,
   type AuthContext,
 } from '@kb-labs/gateway-contracts';
-import { verifyUserAccessToken, type ApiTokensStore, type IPolicyDecisionPoint, type JwtConfig, type SessionsStore, type TenantResolver, type UsersStore } from '@kb-labs/gateway-auth';
+import {
+  GatewayAuthError,
+  authenticateTrustedProxyRequest,
+  inspectProxyIdentityHeaders,
+  isTrustedProxyRemoteAddress,
+  stripUntrustedProxyHeaders,
+  verifyUserAccessToken,
+  type AccountProvisioningConfig,
+  type AccountResolver,
+  type ApiTokensStore,
+  type AuthProviderInstancesStore,
+  type IPolicyDecisionPoint,
+  type JwtConfig,
+  type ProviderRegistry,
+  type SessionsStore,
+  type TenantResolver,
+  type UnifiedPolicyDecisionPoint,
+  type UsersStore,
+} from '@kb-labs/gateway-auth';
+import { readSessionAssuranceMeta } from '../auth/session-assurance.js';
 import { extractBearerToken, resolveToken } from '../auth/tokens.js';
 import { COOKIE_ACCESS } from '../auth/user-cookies.js';
-import { isTrustedGatewayOrigin } from '../project-origin.js';
-import { createWsHandler } from '../hosts/ws-handler.js';
 import { createClientWsHandler } from '../clients/ws-handler.js';
 import type { HostRegistry } from '../hosts/registry.js';
+import { createWsHandler } from '../hosts/ws-handler.js';
+import { isTrustedGatewayOrigin } from '../project-origin.js';
 import { pumpBidirectional } from './pump.js';
 
 const GATEWAY_WS_PATHS = new Set(['/hosts/connect', '/clients/connect']);
 
-/**
- * A WS-enabled upstream reachable over a Unix domain socket. @fastify/http-proxy
- * cannot proxy WS upgrades over unix sockets, so the gateway dials these itself.
- */
 export interface SocketWsUpstream {
-  /** Gateway-side path prefix, e.g. "/api/v1". */
   prefix: string;
-  /** Upstream-side prefix replacement (http-proxy rewritePrefix semantics). */
   rewritePrefix: string;
-  /** Absolute unix socket path the upstream service is bound to. */
   socketPath: string;
 }
 
-/** Separate Fastify upgrade dispatcher that runs project auth hooks. */
 export interface ProjectWsDispatcher {
   emit(event: 'upgrade', req: IncomingMessage, socket: Duplex, head: Buffer): boolean;
 }
@@ -53,9 +63,18 @@ export interface ProjectWsDispatcher {
 export interface GatewayWsUserAuthDeps {
   users: Pick<UsersStore, 'getById'>;
   sessions: Pick<SessionsStore, 'hasActiveFamily'>;
-  apiTokens?: Pick<ApiTokensStore, 'findActive'>;
-  pdp: Pick<IPolicyDecisionPoint, 'enumeratePermissions'>;
+  apiTokens?: Pick<ApiTokensStore, 'findActive'> & Partial<Pick<ApiTokensStore, 'findActiveById'>>;
+  pdp: Pick<IPolicyDecisionPoint, 'enumeratePermissions'> | UnifiedPolicyDecisionPoint;
   tenantResolver: Pick<TenantResolver, 'resolve'>;
+  bootstrapTenantId?: string;
+  kv?: IKVStore;
+  eventBus?: IEventBus;
+  getProviders?: () => ProviderRegistry;
+  providers?: ProviderRegistry;
+  accountResolver?: AccountResolver;
+  authProviderInstances?: AuthProviderInstancesStore;
+  trustedProxyCidrs?: readonly string[];
+  provisioning?: AccountProvisioningConfig;
 }
 
 export interface GatewayWsOptions {
@@ -65,7 +84,6 @@ export interface GatewayWsOptions {
   userAuth?: GatewayWsUserAuthDeps;
 }
 
-/** Headers forwarded to the upstream WS handshake (auth, correlation, subprotocol). */
 const FORWARDED_WS_HEADERS = [
   'authorization',
   'cookie',
@@ -74,12 +92,24 @@ const FORWARDED_WS_HEADERS = [
   'sec-websocket-protocol',
 ] as const;
 
+function isUnifiedPdp(
+  pdp: Pick<IPolicyDecisionPoint, 'enumeratePermissions'> | UnifiedPolicyDecisionPoint,
+): pdp is UnifiedPolicyDecisionPoint {
+  return 'enumerateScopedPermissions' in pdp && typeof pdp.enumerateScopedPermissions === 'function';
+}
+
 function parseCookieValue(cookieHeader: string | undefined, name: string): string | undefined {
-  if (!cookieHeader) { return undefined; }
+  if (!cookieHeader) {
+    return undefined;
+  }
   for (const part of cookieHeader.split(';')) {
     const idx = part.indexOf('=');
-    if (idx === -1) { continue; }
-    if (part.slice(0, idx).trim() !== name) { continue; }
+    if (idx === -1) {
+      continue;
+    }
+    if (part.slice(0, idx).trim() !== name) {
+      continue;
+    }
     try {
       return decodeURIComponent(part.slice(idx + 1).trim());
     } catch {
@@ -101,8 +131,136 @@ async function authenticateWsUpgrade(
   options?: GatewayWsOptions,
 ): Promise<WsAuthResult> {
   const bearer = extractBearerToken(req.headers.authorization);
+  const cookieToken = parseCookieValue(req.headers.cookie, COOKIE_ACCESS);
   const userAuth = options?.userAuth;
   const hostHeader = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+
+  const activeProviders = userAuth?.getProviders?.() ?? userAuth?.providers;
+  const claimedProxyHeaders = activeProviders?.claimedIdentityHeaderNames() ?? [];
+
+  // ── Trusted Reverse-Proxy `request` flow on WS upgrades (`S-398.6`, `S-398.13`, `S-398.14`) ──
+  if (claimedProxyHeaders.length > 0 && userAuth) {
+    const inspection = inspectProxyIdentityHeaders(req.headers, claimedProxyHeaders);
+    if (!inspection.ok) {
+      return { kind: 'unauthorized' };
+    }
+    if (inspection.present) {
+      const trustedCidrs = userAuth.trustedProxyCidrs ?? [];
+      const peerIp = req.socket?.remoteAddress;
+      if (!isTrustedProxyRemoteAddress(peerIp, trustedCidrs)) {
+        return { kind: 'unauthorized' };
+      }
+
+      if (userAuth.accountResolver && activeProviders) {
+        let concurrentUserId: string | undefined;
+        if (cookieToken) {
+          const cv = await verifyUserAccessToken(cookieToken, jwtConfig);
+          if (!cv.ok) {
+            return { kind: 'unauthorized' };
+          }
+          concurrentUserId = cv.payload.userId;
+        } else if (bearer) {
+          if (bearer.startsWith('kbl_pat_') && userAuth.apiTokens) {
+            const pat = await userAuth.apiTokens.findActive(bearer);
+            if (!pat) {
+              return { kind: 'unauthorized' };
+            }
+            concurrentUserId = pat.userId;
+          } else {
+            const bv = await verifyUserAccessToken(bearer, jwtConfig);
+            if (!bv.ok) {
+              return { kind: 'unauthorized' };
+            }
+            concurrentUserId = bv.payload.userId;
+          }
+        }
+
+        const resolvedTenant = userAuth.tenantResolver.resolve(hostHeader);
+        const tenantId = resolvedTenant ?? userAuth.bootstrapTenantId ?? 'default';
+
+        for (const adapter of activeProviders.listRequestAdapters()) {
+          const adapterInspection = inspectProxyIdentityHeaders(
+            req.headers,
+            adapter.identityHeaderNames,
+          );
+          if (!adapterInspection.ok) {
+            return { kind: 'unauthorized' };
+          }
+          if (!adapterInspection.present) {
+            continue;
+          }
+
+          const inst = userAuth.authProviderInstances
+            ? await userAuth.authProviderInstances.getByProviderId(tenantId, adapter.id)
+            : null;
+          const providerNamespaceId = inst?.providerNamespaceId ?? `${tenantId}:${adapter.id}`;
+
+          try {
+            const proxyAuth = await authenticateTrustedProxyRequest({
+              adapter,
+              providerNamespaceId,
+              tenantId,
+              trustedProxyCidrs: trustedCidrs,
+              request: {
+                tenantId,
+                remoteAddress: peerIp,
+                method: req.method ?? 'GET',
+                url: req.url,
+                headers: req.headers,
+              },
+              accountResolver: userAuth.accountResolver,
+              provisioning: userAuth.provisioning,
+              ...(concurrentUserId !== undefined
+                ? { concurrentAuthenticatedUserId: concurrentUserId }
+                : {}),
+            });
+            if (proxyAuth) {
+              stripUntrustedProxyHeaders(
+                req.headers as Record<string, unknown>,
+                claimedProxyHeaders,
+              );
+              const scoped = isUnifiedPdp(userAuth.pdp)
+                ? await userAuth.pdp.enumerateScopedPermissions(proxyAuth.principal)
+                : {
+                    permissions: await userAuth.pdp.enumeratePermissions({
+                      userId: proxyAuth.userId,
+                      tenantId,
+                      type: 'user',
+                    }),
+                    policyRevision: proxyAuth.policyRevision,
+                    authorityValidUntil: undefined,
+                  };
+              return {
+                kind: 'ok',
+                auth: {
+                  type: 'user',
+                  source: 'proxy-session',
+                  assurance: 'none',
+                  userId: proxyAuth.userId,
+                  tokenId: providerNamespaceId,
+                  namespaceId: tenantId,
+                  tier: 'free',
+                  permissions: scoped.permissions,
+                  ...(scoped.policyRevision !== undefined
+                    ? { policyRevision: scoped.policyRevision }
+                    : {}),
+                  ...(scoped.authorityValidUntil !== undefined
+                    ? { authorityValidUntil: scoped.authorityValidUntil }
+                    : {}),
+                },
+              };
+            }
+          } catch (err) {
+            if (err instanceof GatewayAuthError && err.code === 'KB_AUTH_FORBIDDEN') {
+              return { kind: 'forbidden' };
+            }
+            return { kind: 'unauthorized' };
+          }
+        }
+        return { kind: 'unauthorized' };
+      }
+    }
+  }
 
   if (bearer) {
     if (bearer.startsWith('kbl_host_') || bearer.startsWith('kbl_app_')) {
@@ -112,63 +270,126 @@ async function authenticateWsUpgrade(
       const apiToken = await userAuth.apiTokens.findActive(bearer);
       if (apiToken) {
         const user = await userAuth.users.getById(apiToken.userId);
-        if (!user || user.status !== 'active') { return { kind: 'unauthorized' }; }
+        if (!user || user.status !== 'active') {
+          return { kind: 'unauthorized' };
+        }
         const resolvedTenant = userAuth.tenantResolver.resolve(hostHeader);
         if (resolvedTenant !== null && resolvedTenant !== apiToken.tenantId) {
           return { kind: 'unauthorized' };
         }
-        const permissions = await userAuth.pdp.enumeratePermissions({
-          userId: apiToken.userId,
+        const patPrincipal: PatPrincipal = {
+          kind: 'pat',
+          tokenId: apiToken.tokenId,
+          ownerUserId: apiToken.userId,
           tenantId: apiToken.tenantId,
-          type: 'user',
-        });
+          allowedProjectIds: apiToken.allowedProjectIds ?? null,
+          allowedPermissions: apiToken.allowedPermissions ?? null,
+          assurance: 'none',
+        };
+        const scoped = isUnifiedPdp(userAuth.pdp)
+          ? await userAuth.pdp.enumerateScopedPermissions(patPrincipal)
+          : {
+              permissions: await userAuth.pdp.enumeratePermissions({
+                userId: apiToken.userId,
+                tenantId: apiToken.tenantId,
+                type: 'user',
+              }),
+              policyRevision: undefined,
+              authorityValidUntil: undefined,
+            };
         return {
           kind: 'ok',
           auth: {
             type: 'user',
             source: 'api-token',
+            assurance: 'none',
             userId: apiToken.userId,
             tokenId: apiToken.tokenId,
             namespaceId: apiToken.tenantId,
             tier: 'free',
-            permissions,
+            permissions: scoped.permissions,
+            ...(scoped.policyRevision !== undefined
+              ? { policyRevision: scoped.policyRevision }
+              : {}),
+            ...(scoped.authorityValidUntil !== undefined
+              ? { authorityValidUntil: scoped.authorityValidUntil }
+              : {}),
+            ...(apiToken.allowedProjectIds
+              ? { patAllowedProjectIds: [...apiToken.allowedProjectIds] }
+              : {}),
+            ...(apiToken.allowedPermissions
+              ? { patAllowedPermissions: [...apiToken.allowedPermissions] }
+              : {}),
           },
         };
       }
     }
     const userVerification = await verifyUserAccessToken(bearer, jwtConfig);
     if (userVerification.ok) {
-      if (!userAuth) { return { kind: 'unauthorized' }; }
+      if (!userAuth) {
+        return { kind: 'unauthorized' };
+      }
       const payload = userVerification.payload;
       const resolvedTenant = userAuth.tenantResolver.resolve(hostHeader);
       if (resolvedTenant !== null && resolvedTenant !== payload.tenantId) {
         return { kind: 'unauthorized' };
       }
       const user = await userAuth.users.getById(payload.userId);
-      if (!user || user.status !== 'active') { return { kind: 'unauthorized' }; }
+      if (!user || user.status !== 'active') {
+        return { kind: 'unauthorized' };
+      }
       if (!(await userAuth.sessions.hasActiveFamily(payload.familyId, payload.userId))) {
         return { kind: 'unauthorized' };
       }
-      const permissions = await userAuth.pdp.enumeratePermissions({
+      const sessionMeta = await readSessionAssuranceMeta(userAuth.kv, payload.familyId);
+      const assurance =
+        user.isOwner && sessionMeta?.kind === 'step-up'
+          ? 'owner-reauthenticated'
+          : 'human-session';
+      const humanPrincipal: HumanPrincipal = {
+        kind: 'human',
         userId: payload.userId,
         tenantId: payload.tenantId,
-        type: 'user',
-      });
+        sessionFamilyId: payload.familyId,
+        tokenId: payload.jti,
+        source: 'cli-session',
+        assurance,
+        isOwner: Boolean(user.isOwner),
+      };
+      const scoped = isUnifiedPdp(userAuth.pdp)
+        ? await userAuth.pdp.enumerateScopedPermissions(humanPrincipal)
+        : {
+            permissions: await userAuth.pdp.enumeratePermissions({
+              userId: payload.userId,
+              tenantId: payload.tenantId,
+              type: 'user',
+            }),
+            policyRevision: undefined,
+            authorityValidUntil: undefined,
+          };
       return {
         kind: 'ok',
         auth: {
           type: 'user',
+          source: 'cli-session',
+          assurance,
           userId: payload.userId,
           tokenId: payload.jti,
           namespaceId: payload.tenantId,
           tier: 'free',
-          permissions,
+          permissions: scoped.permissions,
+          ...(scoped.policyRevision !== undefined ? { policyRevision: scoped.policyRevision } : {}),
+          ...(scoped.authorityValidUntil !== undefined
+            ? { authorityValidUntil: scoped.authorityValidUntil }
+            : {}),
         },
       };
     }
 
     const verification = await resolveToken(bearer, cache, jwtConfig);
-    if (!verification.ok) { return { kind: 'unauthorized' }; }
+    if (!verification.ok) {
+      return { kind: 'unauthorized' };
+    }
     const source = verification.payload.source as string | undefined;
     if (source === 'host-runner' || source === 'platform-app') {
       return { kind: 'forbidden' };
@@ -176,9 +397,7 @@ async function authenticateWsUpgrade(
     return { kind: 'ok', auth: verification.payload };
   }
 
-  const cookieToken = parseCookieValue(req.headers.cookie, COOKIE_ACCESS);
   if (cookieToken) {
-    // Cookie-authenticated WS upgrades require a trusted Origin header (CSWSH defense).
     if (req.headers.origin === undefined) {
       return { kind: 'forbidden' };
     }
@@ -186,31 +405,63 @@ async function authenticateWsUpgrade(
       return { kind: 'unauthorized' };
     }
     const verification = await verifyUserAccessToken(cookieToken, jwtConfig);
-    if (!verification.ok) { return { kind: 'unauthorized' }; }
+    if (!verification.ok) {
+      return { kind: 'unauthorized' };
+    }
     const payload = verification.payload;
     const resolvedTenant = userAuth.tenantResolver.resolve(hostHeader);
     if (resolvedTenant !== null && resolvedTenant !== payload.tenantId) {
       return { kind: 'unauthorized' };
     }
     const user = await userAuth.users.getById(payload.userId);
-    if (!user || user.status !== 'active') { return { kind: 'unauthorized' }; }
+    if (!user || user.status !== 'active') {
+      return { kind: 'unauthorized' };
+    }
     if (!(await userAuth.sessions.hasActiveFamily(payload.familyId, payload.userId))) {
       return { kind: 'unauthorized' };
     }
-    const permissions = await userAuth.pdp.enumeratePermissions({
+    const sessionMeta = await readSessionAssuranceMeta(userAuth.kv, payload.familyId);
+    const source = sessionMeta?.kind === 'recovery' ? 'recovery-session' : 'browser-session';
+    const assurance =
+      user.isOwner && (sessionMeta?.kind === 'recovery' || sessionMeta?.kind === 'step-up')
+        ? 'owner-reauthenticated'
+        : 'browser-operator';
+    const humanPrincipal: HumanPrincipal = {
+      kind: 'human',
       userId: payload.userId,
       tenantId: payload.tenantId,
-      type: 'user',
-    });
+      sessionFamilyId: payload.familyId,
+      tokenId: payload.jti,
+      source,
+      assurance,
+      isOwner: Boolean(user.isOwner),
+    };
+    const scoped = isUnifiedPdp(userAuth.pdp)
+      ? await userAuth.pdp.enumerateScopedPermissions(humanPrincipal)
+      : {
+          permissions: await userAuth.pdp.enumeratePermissions({
+            userId: payload.userId,
+            tenantId: payload.tenantId,
+            type: 'user',
+          }),
+          policyRevision: undefined,
+          authorityValidUntil: undefined,
+        };
     return {
       kind: 'ok',
       auth: {
         type: 'user',
+        source,
+        assurance,
         userId: payload.userId,
         tokenId: payload.jti,
         namespaceId: payload.tenantId,
         tier: 'free',
-        permissions,
+        permissions: scoped.permissions,
+        ...(scoped.policyRevision !== undefined ? { policyRevision: scoped.policyRevision } : {}),
+        ...(scoped.authorityValidUntil !== undefined
+          ? { authorityValidUntil: scoped.authorityValidUntil }
+          : {}),
       },
     };
   }
@@ -218,24 +469,13 @@ async function authenticateWsUpgrade(
   return { kind: 'unauthorized' };
 }
 
-/**
- * Pick the socket upstream that owns this pathname. Matches on a path boundary
- * (exact prefix or prefix followed by "/"), so "/api/v1x" does not match "/api/v1".
- */
 export function pickSocketWsUpstream(
   pathname: string,
   upstreams: SocketWsUpstream[],
 ): SocketWsUpstream | undefined {
-  return upstreams.find(
-    (u) => pathname === u.prefix || pathname.startsWith(`${u.prefix}/`),
-  );
+  return upstreams.find((u) => pathname === u.prefix || pathname.startsWith(`${u.prefix}/`));
 }
 
-/**
- * Build the `ws+unix://<socket>:<path>` URL — the only form the `ws` client
- * accepts for a unix socket (the `socketPath` option is ignored by ws). The
- * gateway prefix is rewritten to the upstream prefix, query string preserved.
- */
 export function buildUpstreamWsUrl(
   upstream: SocketWsUpstream,
   pathname: string,
@@ -245,7 +485,6 @@ export function buildUpstreamWsUrl(
   return `ws+unix://${upstream.socketPath}:${rewritten}${search}`;
 }
 
-/** Extract the subset of request headers forwarded to the upstream WS handshake. */
 export function forwardWsHeaders(req: IncomingMessage): Record<string, string> {
   const out: Record<string, string> = {};
   for (const name of FORWARDED_WS_HEADERS) {
@@ -257,17 +496,6 @@ export function forwardWsHeaders(req: IncomingMessage): Record<string, string> {
   return out;
 }
 
-/**
- * Attach gateway-own WebSocket endpoints using raw `ws` package.
- *
- * Must be called AFTER `app.ready()` (so http-proxy has registered its
- * upgrade listener) but BEFORE `app.listen()`.
- *
- * Captures all existing 'upgrade' listeners, removes them, then installs
- * a single unified handler that dispatches:
- *   - Gateway WS paths → raw ws handlers
- *   - All other paths → delegated to captured listeners (http-proxy)
- */
 export function attachGatewayWs(
   server: Server,
   cache: ICache,
@@ -282,7 +510,6 @@ export function attachGatewayWs(
   const hostsHandler = createWsHandler(cache, jwtConfig, logger, hostRegistry);
   const clientsHandler = createClientWsHandler(cache, jwtConfig, logger, options?.userAuth);
 
-  // Capture @fastify/http-proxy's upgrade listener(s)
   const existingListeners = server.listeners('upgrade').slice() as Array<
     (req: IncomingMessage, socket: Duplex, head: Buffer) => void
   >;
@@ -292,8 +519,6 @@ export function attachGatewayWs(
     stripForwardedIdentityHeaders(req.headers as Record<string, unknown>);
     const rawPath = (req.url ?? '/').split('?', 1)[0] ?? '/';
 
-    // Claim raw project paths before URL parsing can normalize dot segments or
-    // encoded separators into a legacy/global route.
     if (rawPath === '/api/v1/projects' || rawPath.startsWith('/api/v1/projects/')) {
       if (projectWsDispatcher) {
         projectWsDispatcher.emit('upgrade', req, socket, head);
@@ -302,8 +527,6 @@ export function attachGatewayWs(
       }
       return;
     }
-    // Plugin channels are project runtime resources. Reject legacy unscoped
-    // WebSocket URLs instead of allowing an accidental platform-wide fallback.
     if (rawPath.startsWith('/api/v1/ws/plugins/')) {
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
@@ -316,14 +539,20 @@ export function attachGatewayWs(
     }
 
     if (GATEWAY_WS_PATHS.has(pathname)) {
-      // Gateway-own WS — handle directly with raw ws
       wss.handleUpgrade(req, socket, head, (ws) => {
-        const handlerPromise = pathname === '/hosts/connect'
-          ? hostsHandler(ws, req)
-          : clientsHandler(ws, req);
+        const handlerPromise =
+          pathname === '/hosts/connect' ? hostsHandler(ws, req) : clientsHandler(ws, req);
         handlerPromise.catch((err) => {
-          logger.error('Unhandled WS handler error', err instanceof Error ? err : new Error(String(err)), { pathname });
-          try { ws.close(1011, 'Internal error'); } catch { /* already closed */ }
+          logger.error(
+            'Unhandled WS handler error',
+            err instanceof Error ? err : new Error(String(err)),
+            { pathname },
+          );
+          try {
+            ws.close(1011, 'Internal error');
+          } catch {
+            /* already closed */
+          }
         });
       });
       return;
@@ -332,32 +561,33 @@ export function attachGatewayWs(
     const socketUpstream = pickSocketWsUpstream(pathname, socketWsUpstreams);
 
     const dispatchRelay = (authCtx?: AuthContext): void => {
-      const identityHeaders = options?.authEnabled === true && authCtx
-        ? forwardedIdentityHeaders(authCtx, options.internalSecret)
-        : {};
+      const identityHeaders =
+        options?.authEnabled === true && authCtx
+          ? forwardedIdentityHeaders(authCtx, options.internalSecret)
+          : {};
 
-      // Socket-bound upstream WS: @fastify/http-proxy can't dial unix sockets for
-      // upgrades, so the gateway opens the upstream WS itself (ws+unix://) and
-      // relays frames. TCP upstreams fall through to http-proxy below.
       if (socketUpstream) {
         const { search } = new URL(req.url ?? '/', 'http://localhost');
         const upstreamUrl = buildUpstreamWsUrl(socketUpstream, pathname, search);
         wss.handleUpgrade(req, socket, head, (clientWs) => {
-          const requestId = typeof req.headers['x-request-id'] === 'string'
-            ? req.headers['x-request-id']
-            : randomUUID();
-          const traceId = typeof req.headers['x-trace-id'] === 'string'
-            ? req.headers['x-trace-id']
-            : randomUUID();
+          const requestId =
+            typeof req.headers['x-request-id'] === 'string'
+              ? req.headers['x-request-id']
+              : randomUUID();
+          const traceId =
+            typeof req.headers['x-trace-id'] === 'string' ? req.headers['x-trace-id'] : randomUUID();
           const connectionId = randomUUID();
-          const connectionLogger = logger.child({
-            requestId,
-            traceId,
-            'network.transport': 'websocket',
-            'network.connection_id': connectionId,
-            'http.route': pathname,
-          }) ?? logger;
-          connectionLogger.info('Gateway WebSocket relay opened', { event: 'websocket.relay.opened' });
+          const connectionLogger =
+            logger.child({
+              requestId,
+              traceId,
+              'network.transport': 'websocket',
+              'network.connection_id': connectionId,
+              'http.route': pathname,
+            }) ?? logger;
+          connectionLogger.info('Gateway WebSocket relay opened', {
+            event: 'websocket.relay.opened',
+          });
           const upstreamWs = new WebSocket(upstreamUrl, {
             headers: {
               ...forwardWsHeaders(req),
@@ -371,7 +601,6 @@ export function attachGatewayWs(
         return;
       }
 
-      // Delegate to @fastify/http-proxy for TCP upstream WS proxy
       stripForwardedIdentityHeaders(req.headers as Record<string, unknown>);
       if (options?.authEnabled === true && authCtx) {
         Object.assign(req.headers, identityHeaders);
@@ -404,21 +633,31 @@ export function attachGatewayWs(
 
     authenticateWsUpgrade(req, cache, jwtConfig, options)
       .then((result) => {
-        if (socket.destroyed) { return; }
+        if (socket.destroyed) {
+          return;
+        }
         if (result.kind === 'forbidden') {
           socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
           return;
         }
         if (result.kind !== 'ok') {
-          socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          socket.end(
+            'HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+          );
           return;
         }
         dispatchRelay(result.auth);
       })
       .catch((err) => {
-        logger.error('WS upgrade auth error', err instanceof Error ? err : new Error(String(err)), { pathname });
+        logger.error(
+          'WS upgrade auth error',
+          err instanceof Error ? err : new Error(String(err)),
+          { pathname },
+        );
         if (!socket.destroyed) {
-          socket.end('HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          socket.end(
+            'HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+          );
         }
       });
   });

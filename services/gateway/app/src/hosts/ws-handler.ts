@@ -110,12 +110,26 @@ export function createWsHandler(
     // 3. Process buffered hello (may already be resolved if client was fast)
     let protocolVersion: string | null = null;
     let helloCaps: string[] = [];
+    let helloProjectIds: string[] = [];
 
     const protocolVersions: readonly string[] = SUPPORTED_PROTOCOL_VERSIONS;
 
     try {
       const helloRaw = await helloRawPromise;
-      const msg = HelloMessageSchema.parse(JSON.parse(helloRaw.toString()));
+      const parsedHelloJson = JSON.parse(helloRaw.toString()) as Record<string, unknown>;
+      const msg = HelloMessageSchema.parse(parsedHelloJson);
+      const claimedProjectIds = new Set<string>();
+      if (typeof parsedHelloJson?.projectId === 'string' && parsedHelloJson.projectId.trim() !== '') {
+        claimedProjectIds.add(parsedHelloJson.projectId.trim());
+      }
+      if (Array.isArray(parsedHelloJson?.projectIds)) {
+        for (const entry of parsedHelloJson.projectIds) {
+          if (typeof entry === 'string' && entry.trim() !== '') {
+            claimedProjectIds.add(entry.trim());
+          }
+        }
+      }
+      helloProjectIds = [...claimedProjectIds];
 
       if (!protocolVersions.includes(msg.protocolVersion)) {
         logDiagnosticEvent(logger, {
@@ -190,10 +204,31 @@ export function createWsHandler(
       return r.success ? [r.data] : [];
     });
 
+    const extractAuthorizedProjectIds = (record: unknown): string[] => {
+      if (!record || typeof record !== 'object') {
+        return [];
+      }
+      const meta = record as { projectId?: unknown; projectIds?: unknown };
+      const out = new Set<string>();
+      if (typeof meta.projectId === 'string' && meta.projectId.trim() !== '') {
+        out.add(meta.projectId.trim());
+      }
+      if (Array.isArray(meta.projectIds)) {
+        for (const entry of meta.projectIds) {
+          if (typeof entry === 'string' && entry.trim() !== '') {
+            out.add(entry.trim());
+          }
+        }
+      }
+      return [...out];
+    };
+
     let capabilities: HostCapability[];
+    let authorizedProjectIds: string[];
     if (clientRecord) {
-      // JWT-registered host: use AuthStore capabilities only
+      // JWT-registered host: use AuthStore capabilities and project scope only
       capabilities = registryCaps;
+      authorizedProjectIds = extractAuthorizedProjectIds(clientRecord);
     } else {
       // Check HostRegistry for machine-token-registered hosts (/hosts/register)
       let existingDescriptor = null;
@@ -218,20 +253,35 @@ export function createWsHandler(
           const r = HostCapabilitySchema.safeParse(c);
           return r.success ? [r.data] : [];
         });
-      } else {
-        // Static/dev token with no registry entry: accept validated hello capabilities
+        authorizedProjectIds = extractAuthorizedProjectIds(existingDescriptor);
+      } else if (existingDescriptor) {
+        // Registered host with no explicit capabilities/project constraints: never trust hello project claims
         capabilities = helloCaps.flatMap((c) => {
           const r = HostCapabilitySchema.safeParse(c);
           return r.success ? [r.data] : [];
         });
+        authorizedProjectIds = extractAuthorizedProjectIds(existingDescriptor);
+      } else {
+        // Static/dev token with no registry entry: accept validated hello capabilities & project scope
+        capabilities = helloCaps.flatMap((c) => {
+          const r = HostCapabilitySchema.safeParse(c);
+          return r.success ? [r.data] : [];
+        });
+        authorizedProjectIds = helloProjectIds;
       }
     }
 
     await registry.ensureRegistered(hostId, namespaceId, clientRecord?.name ?? hostId, capabilities);
 
-    // 4. Set online + register in dispatcher (with capabilities for routing) + send connected
+    // 4. Set online + register in dispatcher (with capabilities & authoritative projectIds for routing) + send connected
     await registry.setOnline(hostId, namespaceId, connectionId);
-    globalDispatcher.registerConnection(hostId, namespaceId, socket, capabilities);
+    globalDispatcher.registerConnection(
+      hostId,
+      namespaceId,
+      socket,
+      capabilities,
+      authorizedProjectIds.length > 0 ? { projectIds: authorizedProjectIds } : undefined,
+    );
 
     // 5. Heartbeat watchdog
     let lastHeartbeat = Date.now();

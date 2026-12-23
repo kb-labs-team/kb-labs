@@ -123,18 +123,29 @@ export class ExecutionHandler {
       }
     }
 
-    // 3. Default permissions if not provided (CLI dispatch may omit them)
-    if (descriptor && !descriptor.permissions) {
-      descriptor.permissions = {
+    // 3. Validate descriptor and preserve Gateway-authorized caller & projectId (`H9`).
+    if (!descriptor || typeof descriptor !== 'object') {
+      this.journal.delete(executionId);
+      throw new Error(`Missing PluginContextDescriptor for execution ${executionId}`);
+    }
+    const normalizedDescriptor: PluginContextDescriptor = {
+      ...descriptor,
+      permissions: descriptor.permissions ?? {
         fs: { read: ['.'], write: ['.'] },
         network: { fetch: [] },
         env: { read: [] },
         platform: { llm: true, cache: true },
-      };
-    }
+      },
+      ...(descriptor.projectId !== undefined ? { projectId: descriptor.projectId } : {}),
+      ...(descriptor.caller !== undefined ? { caller: descriptor.caller } : {}),
+    };
 
     // 4. Resolve plugin locally (Workspace Agent owns path resolution)
-    const resolved = await this.pluginResolver.resolve(pluginId, handlerRef);
+    const resolved = await this.pluginResolver.resolve(
+      pluginId,
+      handlerRef,
+      normalizedDescriptor.projectId,
+    );
 
     // 5. Create proxy platform (LLM/Cache/etc → GatewayTransport → Platform)
     const proxyPlatform = await createProxyPlatform({
@@ -150,8 +161,8 @@ export class ExecutionHandler {
     try {
       // 7. Execute plugin handler — mode determines isolation level
       const result = this.opts.executionMode === 'subprocess'
-        ? await this.executeInSubprocess(resolved, descriptor, input, proxyPlatform, effectiveTimeout, controller.signal)
-        : await this.executeInProcess(resolved, descriptor, input, proxyPlatform, controller.signal);
+        ? await this.executeInSubprocess(resolved, normalizedDescriptor, input, proxyPlatform, effectiveTimeout, controller.signal)
+        : await this.executeInProcess(resolved, normalizedDescriptor, input, proxyPlatform, controller.signal);
 
       // 8. Record success in journal
       this.journal.set(executionId, {

@@ -132,12 +132,22 @@ export async function verifyRefreshToken(
 // Payload never contains role / scopes / permissions (principle #3).
 // Authorization is resolved per-request by the PDP.
 
+export type AccessTokenSurface = 'browser' | 'cli' | 'recovery';
+
+const VALID_ACCESS_TOKEN_SURFACES: ReadonlySet<string> = new Set<AccessTokenSurface>([
+  'browser',
+  'cli',
+  'recovery',
+]);
+
 export interface SignUserTokenOptions {
   userId: string;
   tenantId: string;
   familyId: string;
   /** TTL in seconds. */
   ttlSec: number;
+  /** Immutable session surface embedded as `sfc` (`H1`, `M4`). */
+  surface?: AccessTokenSurface;
 }
 
 export interface UserAccessPayload {
@@ -147,6 +157,8 @@ export interface UserAccessPayload {
   jti: string;
   /** Explicit token kind discriminator. */
   type: 'user_access';
+  /** Immutable session surface claim (`H1`, `M4`). */
+  sfc?: AccessTokenSurface;
   iat: number;
   exp: number;
 }
@@ -183,6 +195,7 @@ export async function signUserAccessToken(
     fam: opts.familyId,
     type: 'user_access',
     jti,
+    ...(opts.surface !== undefined ? { sfc: opts.surface } : {}),
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuer(KB_JWT_ISSUER)
@@ -228,6 +241,7 @@ interface RawUserClaims extends JWTPayload {
   fam?: string;
   type?: string;
   jti?: string;
+  sfc?: unknown;
 }
 
 const hasExactClaims = (payload: JWTPayload, claimNames: readonly string[]): boolean => {
@@ -239,12 +253,19 @@ const normaliseAccess = (raw: RawUserClaims): UserAccessPayload | null => {
   if (raw.type !== 'user_access') {return null;}
   if (!raw.sub || !raw.tenantId || !raw.fam || !raw.jti) {return null;}
   if (typeof raw.iat !== 'number' || typeof raw.exp !== 'number') {return null;}
+  if (
+    raw.sfc !== undefined &&
+    (typeof raw.sfc !== 'string' || !VALID_ACCESS_TOKEN_SURFACES.has(raw.sfc))
+  ) {
+    return null;
+  }
   return {
     userId: raw.sub,
     tenantId: raw.tenantId,
     familyId: raw.fam,
     jti: raw.jti,
     type: 'user_access',
+    ...(raw.sfc !== undefined ? { sfc: raw.sfc as AccessTokenSurface } : {}),
     iat: raw.iat,
     exp: raw.exp,
   };

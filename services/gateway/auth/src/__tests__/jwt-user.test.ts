@@ -45,6 +45,38 @@ describe('signUserAccessToken / verifyUserAccessToken', () => {
     expect(payload.payload.type).toBe('user_access');
   });
 
+  // case: S-400.4
+  it('preserves valid sfc surface claim and rejects invalid sfc values (H1, M4)', async () => {
+    for (const surface of ['browser', 'cli', 'recovery'] as const) {
+      const { token } = await signUserAccessToken({ ...claims, ttlSec: 900, surface }, config);
+      const verified = await verifyUserAccessToken(token, config);
+      expect(verified.ok).toBe(true);
+      if (verified.ok) {
+        expect(verified.payload.sfc).toBe(surface);
+      }
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    const badSurface = await new SignJWT({
+      tenantId: claims.tenantId,
+      fam: claims.familyId,
+      type: 'user_access',
+      jti: 'bad-sfc-jti',
+      sfc: 'super-browser',
+    })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuer(KB_JWT_ISSUER)
+      .setSubject(claims.userId)
+      .setIssuedAt(now)
+      .setExpirationTime(now + 900)
+      .sign(new TextEncoder().encode(config.secret));
+
+    expect(await verifyUserAccessToken(badSurface, config)).toEqual({
+      ok: false,
+      reason: 'reissue-required',
+    });
+  });
+
   it('classifies a validly signed user access token outside the current claim contract for reissue', async () => {
     const now = Math.floor(Date.now() / 1000);
     const token = await new SignJWT({ tenantId: claims.tenantId, fam: claims.familyId, type: 'user_access' })

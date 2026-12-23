@@ -14,7 +14,7 @@ export {
 } from "./bootstrap.js";
 export type { HostRoutes } from "./host-routes.js";
 export { loadGatewayConfig } from "./config.js";
-export { resolvePublicUrl } from "./server.js";
+export { resolvePublicUrl, type UserAuthServerDeps } from "./server.js";
 export {
   PROJECT_ROUTE_PREFIX,
   ProjectRoutingError,

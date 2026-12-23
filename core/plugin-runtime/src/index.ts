@@ -7,6 +7,7 @@
 // Context
 export {
   createPluginContextV3,
+  materializeCallerContext,
   createTraceContext,
   createStreamingUI,
   type CreateContextOptions,

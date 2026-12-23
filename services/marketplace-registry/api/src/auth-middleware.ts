@@ -1,4 +1,5 @@
 import type { FastifyRequest, FastifyReply } from 'fastify';
+import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import { readForwardedIdentity, type AuthContext } from '@kb-labs/gateway-contracts';
 import { createErrorEnvelope } from '@kb-labs/core-platform';
 
@@ -26,6 +27,17 @@ export function requireRegistryAuth(request: FastifyRequest): AuthenticatedRegis
   return Object.assign(request, { authContext });
 }
 
+function isAuthorityActive(auth: AuthContext): boolean {
+  return auth.authorityValidUntil === undefined || Date.now() < auth.authorityValidUntil;
+}
+
+function hasRegistryAdminPermission(permissions: readonly string[]): boolean {
+  return (
+    permissionSetAllows(permissions, PERMISSIONS.REGISTRY_ADMIN) ||
+    permissionSetAllows(permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)
+  );
+}
+
 export function createRegistryAuthMiddleware(internalSecret?: string) {
   return async function registryGatewayIdentity(
     request: FastifyRequest,
@@ -33,21 +45,23 @@ export function createRegistryAuthMiddleware(internalSecret?: string) {
   ): Promise<void> {
     const access = request.routeOptions.config.registryAccess;
     const forwarded = readForwardedIdentity(request.headers, internalSecret);
+    const activeIdentity =
+      forwarded.kind === 'identity' && isAuthorityActive(forwarded.auth);
     const allowed = access === 'public'
-      ? forwarded.kind === 'service' || forwarded.kind === 'identity'
+      ? forwarded.kind === 'service' || activeIdentity
       : access === 'service'
         ? forwarded.kind === 'service'
         : access === 'user'
-          ? forwarded.kind === 'identity'
+          ? activeIdentity
           : access === 'admin'
-            ? forwarded.kind === 'identity' && forwarded.auth.permissions.includes('admin')
+            ? activeIdentity && hasRegistryAdminPermission(forwarded.auth.permissions)
             : false;
 
     if (!allowed) {
-      const forbidden = access === 'admin' && forwarded.kind === 'identity';
+      const forbidden = access === 'admin' && activeIdentity;
       if (forbidden) {
         return reply.code(403).send({ ok: false, error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
-          details: { permission: 'admin' },
+          details: { permission: PERMISSIONS.REGISTRY_ADMIN },
           correlationId: String(request.id),
         }) });
       }
@@ -57,6 +71,6 @@ export function createRegistryAuthMiddleware(internalSecret?: string) {
       }) });
     }
 
-    if (forwarded.kind === 'identity') { request.authContext = forwarded.auth; }
+    if (forwarded.kind === 'identity' && activeIdentity) { request.authContext = forwarded.auth; }
   };
 }

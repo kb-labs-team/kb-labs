@@ -1,5 +1,5 @@
 import { createErrorEnvelope, ErrorEnvelopeError, type ErrorEnvelope } from '@kb-labs/core-platform';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { withGatewayUrl } from '@kb-labs/sdk/gateway';
 import { SavedAuthFileError, savedAuthFileErrorEnvelope } from '@kb-labs/sdk/gateway';
 import { isGatewayConnectionFailure } from '@kb-labs/sdk/gateway';
@@ -19,7 +19,10 @@ export interface PlatformAuthCheck {
 
 /** Load, refresh once, and verify the process session at most once per CLI invocation. */
 export function hasUsablePlatformAuth(target?: GatewayRequestTarget): Promise<PlatformAuthCheck> {
-  const key = `${target?.gatewayUrl ?? ''}\n${target?.platformRoot ?? ''}`;
+  const envTokenDigest = process.env.KB_API_TOKEN?.trim()
+    ? createHash('sha256').update(process.env.KB_API_TOKEN.trim(), 'utf8').digest('hex')
+    : '';
+  const key = `${target?.gatewayUrl ?? ''}\n${target?.platformRoot ?? ''}\n${envTokenDigest}`;
   if (!verification || verification.key !== key) {
     verification = { key, result: verifySavedAuth(target) };
   }

@@ -77,6 +77,15 @@ const AuthRateLimitSchema = z.object({
   activatePerIpPerHour: z.number().int().positive().default(20),
 });
 
+export const AuthBootstrapOwnerIdentitySchema = z.object({
+  providerId: z.string().min(1),
+  providerNamespaceId: z.string().min(1).optional(),
+  externalId: z.string().min(1),
+  email: z.string().email().optional(),
+  username: z.string().min(1).optional(),
+  displayName: z.string().min(1).optional(),
+});
+
 const AuthBootstrapSchema = z.object({
   /**
    * Tenant ID for the bootstrap admin account (used in subdomain routing).
@@ -88,11 +97,44 @@ const AuthBootstrapSchema = z.object({
   /** Admin email — also readable from env GATEWAY_BOOTSTRAP_ADMIN_EMAIL. */
   adminEmail: z.string().email().optional(),
   /**
+   * Passwordless SSO/directory Owner identity binding seeded at bootstrap (`S-400.14`).
+   */
+  ownerIdentity: AuthBootstrapOwnerIdentitySchema.optional(),
+  /**
    * When true, the gateway mints a bootstrap CLI machine credential on first
    * start and writes it to ~/.kb/credentials.json (kb-create --yes flow, #271).
    */
   provisionCliCredentials: z.boolean().optional(),
 }).optional();
+
+export const AuthProvisioningConfigSchema = z.object({
+  mode: z.enum(['invite-only', 'jit']).default('invite-only'),
+  allowedDomains: z.array(z.string().min(1)).optional(),
+  requiredGroups: z.array(z.string().min(1)).optional(),
+  defaultOrgRoleId: z.string().min(1).optional(),
+});
+
+export const AuthAdapterLockEntrySchema = z.object({
+  version: z.string().min(1).optional(),
+  integrity: z.string().min(1).optional(),
+  publishedAt: z.union([z.string(), z.number()]).optional(),
+  resolvedSubdependencies: z.record(z.string(), z.string()).optional(),
+});
+
+export const AuthAdapterPackagePolicySchema = z.object({
+  minimumReleaseAgeMinutes: z.number().nonnegative().optional(),
+  lifecycleScriptAllowlist: z.array(z.string().min(1)).optional(),
+  requirePinnedLockEntry: z.boolean().optional(),
+  lockEntries: z.record(z.string(), AuthAdapterLockEntrySchema).optional(),
+});
+
+export const GatewayPolicyConfigSchema = z.object({
+  /**
+   * Optional RBAC simulation ceiling in `local` mode (`S-403.5`).
+   * Overrides the default `'*'` local admin permissions without enabling authentication.
+   */
+  localSimulatePermissions: z.array(z.string().min(1)).optional(),
+});
 
 /**
  * High-level "Studio access" choice, written by the installer (`kb-create`).
@@ -146,6 +188,12 @@ export const AuthConfigSchema = z.object({
   providers: z
     .record(z.string(), z.object({ type: z.string().min(1) }).passthrough())
     .optional(),
+  /** Trusted reverse-proxy peer CIDRs checked against `request.raw.socket.remoteAddress` (`S-398.6`). */
+  trustedProxyCidrs: z.array(z.string().min(1)).optional(),
+  /** External identity account provisioning policy (`invite-only` default vs `jit`, `S-399.4`). */
+  provisioning: AuthProvisioningConfigSchema.optional(),
+  /** Supply-chain policy for external `IAuthAdapter` packages (`INV-15`, `S-398.10`). */
+  adapterPackagePolicy: AuthAdapterPackagePolicySchema.optional(),
 });
 
 export const TenantsConfigSchema = z.object({
@@ -195,8 +243,10 @@ export const GatewayConfigSchema = z.object({
   pressure: PressureConfigSchema.optional(),
   /** Installer-facing access mode; see AccessConfigSchema. */
   access: AccessConfigSchema.optional(),
-  /** User auth configuration (ADR-0020). */
+  /** User auth configuration (ADR-0020 / ADR-0063). */
   auth: AuthConfigSchema.optional(),
+  /** Authorization policy & local simulation settings (ADR-0063 §7.5). */
+  policy: GatewayPolicyConfigSchema.optional(),
   /** Tenant routing configuration. */
   tenants: TenantsConfigSchema.optional(),
   /** Serve the built Studio SPA from the gateway (default off). */
@@ -209,6 +259,11 @@ export type PressureTenantConfig = z.infer<typeof PressureTenantConfigSchema>;
 export type PressureConfig = z.infer<typeof PressureConfigSchema>;
 export type UpstreamConfig = z.infer<typeof UpstreamConfigSchema>;
 export type AccessConfig = z.infer<typeof AccessConfigSchema>;
+export type AuthBootstrapOwnerIdentity = z.infer<typeof AuthBootstrapOwnerIdentitySchema>;
+export type AuthProvisioningConfig = z.infer<typeof AuthProvisioningConfigSchema>;
+export type AuthAdapterLockEntry = z.infer<typeof AuthAdapterLockEntrySchema>;
+export type AuthAdapterPackagePolicy = z.infer<typeof AuthAdapterPackagePolicySchema>;
+export type GatewayPolicyConfig = z.infer<typeof GatewayPolicyConfigSchema>;
 export type AuthConfig = z.infer<typeof AuthConfigSchema>;
 export type StudioHostingConfig = z.infer<typeof StudioHostingConfigSchema>;
 export type TenantsConfig = z.infer<typeof TenantsConfigSchema>;

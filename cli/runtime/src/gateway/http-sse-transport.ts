@@ -47,8 +47,8 @@ export class HttpSseGatewayTransport implements IGatewayClient {
       signal: controller.signal,
     });
 
-    // 401 → auto-refresh and retry once
-    if (response.status === 401 && this.config.autoRefresh !== false) {
+    // 401 → auto-refresh and retry once (skipped for non-refreshable PAT credentials)
+    if (response.status === 401 && this.config.autoRefresh !== false && creds.refreshable !== false) {
       const refreshed = await creds.refresh();
       const retryResponse = await fetch(url, {
         method: 'POST',

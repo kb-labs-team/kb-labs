@@ -1,17 +1,32 @@
+import { WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
 import type { AuthState } from './auth-provider';
 
-export function getStudioAccess(auth: AuthState) {
+export interface StudioAccess {
+  canAdminister: boolean;
+  canViewPlatform: boolean;
+  canViewUsers: boolean;
+  canViewInvites: boolean;
+  canViewRoles?: boolean;
+  isMachine: boolean;
+}
+
+export function getStudioAccess(auth: AuthState): StudioAccess {
   const isMachine = auth.status === 'authenticated' && auth.user.namespaceId !== undefined;
   const authenticated = auth.status === 'authenticated';
-  const canViewPlatform = authenticated && auth.permissions.has('platform-settings:read');
-  const canViewUsers = authenticated && !isMachine && auth.permissions.has('users:read');
-  const canViewInvites = authenticated && !isMachine && auth.permissions.has('invites:read');
+  const has = (permission: string) =>
+    auth.permissions.has(WILDCARD_PERMISSION) || auth.permissions.has(permission);
+
+  const canViewPlatform = authenticated && has('platform-settings:read');
+  const canViewUsers = authenticated && !isMachine && has('users:read');
+  const canViewInvites = authenticated && !isMachine && has('invites:read');
+  const canViewRoles = authenticated && !isMachine && has('iam:roles:manage');
 
   return {
-    canAdminister: canViewPlatform || canViewUsers || canViewInvites,
+    canAdminister: canViewPlatform || canViewUsers || canViewInvites || canViewRoles,
     canViewPlatform,
     canViewUsers,
     canViewInvites,
+    ...(canViewRoles ? { canViewRoles: true } : {}),
     isMachine,
   };
 }
