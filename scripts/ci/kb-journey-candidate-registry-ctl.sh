@@ -191,6 +191,9 @@ PY
     stop_registry
     exit 1
   fi
+  if [[ -n "${GITHUB_ENV:-}" ]]; then
+    printf 'KB_TEST_REGISTRY_URL=%s\n' "$announced" >> "$GITHUB_ENV"
+  fi
   echo "Candidate registry ready at ${announced} (pid=${pid})"
 }
 

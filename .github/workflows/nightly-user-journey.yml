@@ -10,7 +10,7 @@ on:
         required: false
         type: choice
         options: [validate, live]
-        default: validate
+        default: live
 
 permissions:
   contents: read
@@ -20,13 +20,53 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-local-candidate:
+    name: Build nightly local release candidate
+    if: ${{ (inputs.journey_mode || 'live') == 'live' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Build nightly preflight candidate bundle
+        env:
+          MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
+        uses: ./.github/actions/release-build-preflight
+        with:
+          commit-sha: ${{ github.sha }}
+          flow: platform
+          channel: canary
+          mode: preflight
+      - name: Upload nightly platform candidate artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-candidate-nightly-${{ github.run_id }}
+          path: .kb/release/bundle
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload nightly Marketplace candidate artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: marketplace-candidate-nightly-${{ github.run_id }}
+          path: .kb/release/marketplace-artifacts
+          if-no-files-found: error
+          retention-days: 3
+
   installer:
     name: Fresh install journeys
+    needs: [build-local-candidate]
+    if: ${{ !cancelled() && ((inputs.journey_mode || 'live') == 'validate' || needs.build-local-candidate.result == 'success') }}
     uses: ./.github/workflows/reusable-installer-journey.yml
     with:
       ref: ${{ github.sha }}
       require_secured: true
-      mode: ${{ inputs.journey_mode || 'validate' }}
+      mode: ${{ inputs.journey_mode || 'live' }}
+      candidate_artifact: ${{ (inputs.journey_mode || 'live') == 'live' && format('release-candidate-nightly-{0}', github.run_id) || '' }}
+      marketplace_artifact: ${{ (inputs.journey_mode || 'live') == 'live' && format('marketplace-candidate-nightly-{0}', github.run_id) || '' }}
     permissions:
       contents: read
 
@@ -58,7 +98,7 @@ jobs:
   report:
     name: Release Readiness Scorecard
     if: always()
-    needs: [installer, platform-e2e, master-ci, master-smoke]
+    needs: [build-local-candidate, installer, platform-e2e, master-ci, master-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -71,9 +111,16 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version-file: package.json
+      - name: Download live Release Readiness Scorecard (when available)
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kb-journey-release-scorecard
+          path: .journey/nightly-results/live-scorecard
       - name: Generate kb-journey audit and Release Readiness Scorecard
         env:
           SOURCE_SHA: ${{ github.sha }}
+          JOURNEY_MODE: ${{ inputs.journey_mode || 'live' }}
           INSTALLER_RESULT: ${{ needs.installer.result }}
           PLATFORM_RESULT: ${{ needs.platform-e2e.result }}
           MASTER_CI_RESULT: ${{ needs.master-ci.result }}
@@ -92,10 +139,12 @@ jobs:
               --json > ../../.journey/nightly-results/audit.json
           )
           node --input-type=module <<'EOF'
-          import { readFileSync, writeFileSync } from 'node:fs';
+          import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
           const audit = JSON.parse(readFileSync('.journey/nightly-results/audit.json', 'utf8')).data;
           const s = audit.summary;
+          const livePath = '.journey/nightly-results/live-scorecard/release-scorecard.json';
+          const liveScorecard = existsSync(livePath) ? JSON.parse(readFileSync(livePath, 'utf8')) : null;
           const jobs = {
             installer: process.env.INSTALLER_RESULT,
             platformE2E: process.env.PLATFORM_RESULT,
@@ -103,18 +152,23 @@ jobs:
             masterSmoke: process.env.MASTER_SMOKE_RESULT,
           };
           const allPassed = Object.values(jobs).every((v) => v === 'success');
+          const liveRequired = process.env.JOURNEY_MODE === 'live';
+          const livePassed = !liveRequired || (liveScorecard?.passed === true);
           const report = {
             schema: 'kb.release-scorecard/v1',
             sourceSha: process.env.SOURCE_SHA,
-            passed: allPassed && s.staleClaims === 0 && s.unusedSteps === 0 && s.duplicateYamlClaims === 0,
+            journeyMode: process.env.JOURNEY_MODE,
+            passed: allPassed && livePassed && s.staleClaims === 0 && s.unusedSteps === 0 && s.duplicateYamlClaims === 0,
             jobs,
             coverage: s,
+            liveScorecard,
           };
           writeFileSync('.journey/nightly-results/report.json', JSON.stringify(report, null, 2) + '\n');
-          const md = [
+          const lines = [
             '## Release Readiness Scorecard',
             '',
             `- Source SHA: \`${report.sourceSha}\``,
+            `- Journey mode: \`${report.journeyMode}\``,
             `- Overall: **${report.passed ? 'PASS' : 'FAIL'}**`,
             '',
             '| Gate | Result |',
@@ -123,6 +177,7 @@ jobs:
             `| Full platform E2E | \`${jobs.platformE2E}\` |`,
             `| Full master CI | \`${jobs.masterCI}\` |`,
             `| Master smoke | \`${jobs.masterSmoke}\` |`,
+            `| Live scorecard (v2) | \`${liveScorecard ? (liveScorecard.passed ? 'PASS' : 'FAIL') : 'MISSING'}\` |`,
             '',
             '| Coverage Metric | Count |',
             '|---|---:|',
@@ -136,7 +191,12 @@ jobs:
             `| Unused composite steps | ${s.unusedSteps} |`,
             `| Duplicate YAML claims | ${s.duplicateYamlClaims} |`,
             '',
-          ].join('\n');
+          ];
+          const liveMdPath = '.journey/nightly-results/live-scorecard/release-scorecard.md';
+          if (existsSync(liveMdPath)) {
+            lines.push(readFileSync(liveMdPath, 'utf8'));
+          }
+          const md = lines.join('\n');
           writeFileSync('.journey/nightly-results/report.md', md);
           if (!report.passed) {
             process.exitCode = 1;

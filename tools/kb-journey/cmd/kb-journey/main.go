@@ -2,11 +2,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -65,6 +67,7 @@ func newRootCommand() *cobra.Command {
 		newValidateCommand(),
 		newAuditCommand(),
 		newVerifyEvidenceCommand(),
+		newScorecardCommand(),
 		newSummarizeFailuresCommand(),
 	)
 	return root
@@ -74,6 +77,7 @@ type builtinSuiteConfig struct {
 	InstallRoot   string
 	WorkspaceRoot string
 	ProjectDir    string
+	ProjectID     string
 	BaseURL       string
 	CLIBin        string
 	Env           map[string]string
@@ -101,10 +105,74 @@ func resolveBuiltinSuiteConfig(installRoot, workspaceRoot, baseURL, managedBaseU
 		InstallRoot:   strings.TrimSpace(installRoot),
 		WorkspaceRoot: strings.TrimSpace(workspaceRoot),
 		ProjectDir:    projectDir,
+		ProjectID:     lookupSuiteEnv(hostEnv, "KB_PROJECT_ID"),
 		BaseURL:       effectiveBase,
 		CLIBin:        cliBin,
 		Env:           hostEnv,
 	}
+}
+
+func provisionIsolatedSuiteProject(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string) (string, string, error) {
+	if managed == nil || strings.TrimSpace(managed.WorkDir) == "" {
+		return "", "", fmt.Errorf("managed host workDir is required to provision suite project")
+	}
+	projectDir := filepath.Join(managed.WorkDir, "journey-project")
+	if err := os.MkdirAll(projectDir, 0o750); err != nil {
+		return "", "", fmt.Errorf("create suite project dir: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "README.md"), []byte("# KB Journey Suite Project\n"), 0o600); err != nil {
+		return "", "", fmt.Errorf("write suite project README: %w", err)
+	}
+	runGit := func(args ...string) error {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = projectDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	if err := runGit("init", "-b", "main"); err != nil {
+		// Fallback for older git versions without -b.
+		if err2 := runGit("init"); err2 != nil {
+			return "", "", err2
+		}
+	}
+	if err := runGit("config", "user.email", "journey@kb-labs.local"); err != nil {
+		return "", "", err
+	}
+	if err := runGit("config", "user.name", "KB Journey"); err != nil {
+		return "", "", err
+	}
+	if err := runGit("add", "README.md"); err != nil {
+		return "", "", err
+	}
+	if err := runGit("commit", "-m", "chore: init journey suite project"); err != nil {
+		return "", "", err
+	}
+
+	cliBin := strings.TrimSpace(managed.KBBin)
+	if cliBin == "" {
+		cliBin = "kb"
+	}
+	regCmd := exec.CommandContext(ctx, cliBin, "project", "add", projectDir, "--json")
+	regCmd.Dir = projectDir
+	merged := os.Environ()
+	for k, v := range hostEnv {
+		merged = append(merged, k+"="+v)
+	}
+	regCmd.Env = merged
+	var stdout, stderr bytes.Buffer
+	regCmd.Stdout = &stdout
+	regCmd.Stderr = &stderr
+	if err := regCmd.Run(); err != nil {
+		return "", "", fmt.Errorf("kb project add %s failed: %w (stdout=%s stderr=%s)",
+			projectDir, err, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
+	}
+	projectID := extractProjectIDFromJSON(stdout.String())
+	if projectID == "" {
+		return "", "", fmt.Errorf("kb project add returned no projectId: %s", strings.TrimSpace(stdout.String()))
+	}
+	return projectDir, projectID, nil
 }
 
 func lookupSuiteEnv(env map[string]string, key string) string {
@@ -145,6 +213,7 @@ func builtinSuites(cfg builtinSuiteConfig) map[string]*cases.Suite {
 	})
 	mcpSuite := mcp.NewProjectMCPSuite(mcp.Config{
 		BaseURL:      cfg.BaseURL,
+		ProjectID:    cfg.ProjectID,
 		ProjectDir:   cfg.ProjectDir,
 		PlatformRoot: installRoot,
 		RepoRoot:     cfg.WorkspaceRoot,
@@ -152,12 +221,13 @@ func builtinSuites(cfg builtinSuiteConfig) map[string]*cases.Suite {
 		Env:          cfg.Env,
 	})
 	projectsSuite := projects.NewIdentityAndScopeSuite(projects.Config{
-		CLIBin:       cfg.CLIBin,
-		PlatformRoot: installRoot,
-		ProjectDir:   cfg.ProjectDir,
-		BaseURL:      cfg.BaseURL,
-		RepoRoot:     cfg.WorkspaceRoot,
-		Env:          cfg.Env,
+		CLIBin:         cfg.CLIBin,
+		PlatformRoot:   installRoot,
+		ProjectDir:     cfg.ProjectDir,
+		ValidProjectID: cfg.ProjectID,
+		BaseURL:        cfg.BaseURL,
+		RepoRoot:       cfg.WorkspaceRoot,
+		Env:            cfg.Env,
 	})
 	pluginsSuite := plugins.NewReviewFindingsSuite(plugins.Config{
 		CLIBin:     cfg.CLIBin,
@@ -624,6 +694,24 @@ func newRunCommand() *cobra.Command {
 					}
 				}
 				return result.Return(parsed.CaseRun)
+			}
+
+			if managed != nil && suiteName != "" && suiteName != "smoke" && managed.CanStart() {
+				if hostEnv == nil {
+					hostEnv = make(map[string]string)
+				}
+				if regURL := strings.TrimSpace(os.Getenv("KB_TEST_REGISTRY_URL")); regURL != "" && strings.TrimSpace(hostEnv["KB_TEST_REGISTRY_URL"]) == "" {
+					hostEnv["KB_TEST_REGISTRY_URL"] = regURL
+				}
+				if lookupSuiteEnv(hostEnv, "KB_JOURNEY_PROJECT_DIR") == "" && lookupSuiteEnv(hostEnv, "KB_PROJECT_ROOT") == "" {
+					projDir, projID, err := provisionIsolatedSuiteProject(cmd.Context(), managed, hostEnv)
+					if err != nil {
+						return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to register isolated project for Go suite.")
+					}
+					hostEnv["KB_PROJECT_ROOT"] = projDir
+					hostEnv["KB_JOURNEY_PROJECT_DIR"] = projDir
+					hostEnv["KB_PROJECT_ID"] = projID
+				}
 			}
 
 			suites := builtinSuites(resolveBuiltinSuiteConfig(effectiveInstallRoot, workspaceRoot, effectiveBaseURL, managedBaseURL, managed, hostEnv))
@@ -1318,6 +1406,69 @@ func newVerifyEvidenceCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&reportDir, "report-dir", "", "Shard report directory to scan for kb.qa-case-run/v3 evidence JSON files")
+	return cmd
+}
+
+func newScorecardCommand() *cobra.Command {
+	var (
+		reportsDir          string
+		scenariosDir        string
+		shardsFile          string
+		candidateID         string
+		sourceSHA           string
+		jsonOut             string
+		markdownOut         string
+		requireReleaseGreen bool
+		allowPlanned        bool
+	)
+	cmd := &cobra.Command{
+		Use:   "scorecard",
+		Short: "Aggregate kb.qa-case-run/v3 evidence into a kb.release-scorecard/v2 report",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			sc, err := cases.BuildReleaseScorecard(cases.ScorecardOptions{
+				ReportsDir:   reportsDir,
+				ScenariosDir: scenariosDir,
+				ShardsFile:   shardsFile,
+				CandidateID:  candidateID,
+				SourceSHA:    sourceSHA,
+				AllowPlanned: allowPlanned,
+			})
+			if err != nil {
+				return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Failed to build release scorecard.")
+			}
+			if strings.TrimSpace(jsonOut) != "" {
+				if err := cases.WriteScorecardJSON(jsonOut, sc); err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to write scorecard JSON to %q.", jsonOut))
+				}
+			}
+			if strings.TrimSpace(markdownOut) != "" {
+				if err := os.MkdirAll(filepath.Dir(markdownOut), 0o750); err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to create dir for %q.", markdownOut))
+				}
+				md := cases.RenderScorecardMarkdown(sc)
+				if err := os.WriteFile(markdownOut, []byte(md), 0o600); err != nil {
+					return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to write scorecard markdown to %q.", markdownOut))
+				}
+			}
+			if requireReleaseGreen && !sc.Passed {
+				return diag.New("KB_RUNTIME_UNEXPECTED",
+					fmt.Sprintf("Release scorecard failed (passed=%d failed=%d notRun=%d planned=%d invalidFiles=%d).",
+						sc.Summary.PassedSteps, sc.Summary.FailedSteps, sc.Summary.NotRunSteps,
+						sc.Summary.PlannedReleaseScenarios, sc.Summary.InvalidEvidenceFiles),
+					diag.WithHint("Resolve failing, not-run, planned, or invalid kb.qa-case-run/v3 evidence items before promoting."))
+			}
+			return result.Return(sc)
+		},
+	}
+	cmd.Flags().StringVar(&reportsDir, "reports-dir", "", "Directory containing per-shard/suite kb.qa-case-run/v3 evidence JSON files")
+	cmd.Flags().StringVar(&scenariosDir, "scenarios-dir", "", "Directory containing product case markdown files (docs/qa/scenarios)")
+	cmd.Flags().StringVar(&shardsFile, "shards-file", "", "Optional shards.yaml manifest for core vs plugin tier classification")
+	cmd.Flags().StringVar(&candidateID, "candidate-id", "", "Optional candidate identifier recorded in the scorecard")
+	cmd.Flags().StringVar(&sourceSHA, "source-sha", "", "Optional source commit SHA recorded in the scorecard")
+	cmd.Flags().StringVar(&jsonOut, "json-out", "", "Optional path to write kb.release-scorecard/v2 JSON")
+	cmd.Flags().StringVar(&markdownOut, "markdown-out", "", "Optional path to write rendered Markdown scorecard")
+	cmd.Flags().BoolVar(&requireReleaseGreen, "require-release-green", false, "Exit non-zero if scorecard passed=false")
+	cmd.Flags().BoolVar(&allowPlanned, "allow-planned", false, "Allow release:true scenarios in planned status when computing passed")
 	return cmd
 }
 

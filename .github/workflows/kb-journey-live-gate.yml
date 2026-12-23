@@ -20,6 +20,19 @@ on:
         type: string
         required: false
         default: ''
+      marketplace_artifact:
+        description: 'Optional uploaded marketplace-candidate-* artifact paired with release-candidate-* (live mode)'
+        type: string
+        required: false
+        default: ''
+      tier_filter:
+        description: 'Shard tier filter: all, core, or plugin'
+        type: choice
+        default: all
+        options:
+          - all
+          - core
+          - plugin
       shard_filter:
         description: 'Comma-separated shard IDs to run, or "all"'
         type: string
@@ -48,6 +61,11 @@ on:
         type: boolean
         required: false
         default: false
+      require_release_green:
+        description: 'Fail summary scorecard if any release:true scenario is planned, failed, or not run'
+        type: boolean
+        required: false
+        default: false
   workflow_call:
     inputs:
       mode:
@@ -65,6 +83,16 @@ on:
         type: string
         required: false
         default: ''
+      marketplace_artifact:
+        description: 'Optional uploaded marketplace-candidate-* artifact paired with release-candidate-* (live mode)'
+        type: string
+        required: false
+        default: ''
+      tier_filter:
+        description: 'Shard tier filter: all, core, or plugin'
+        type: string
+        required: false
+        default: all
       shard_filter:
         description: 'Comma-separated shard IDs to run, or "all"'
         type: string
@@ -87,6 +115,11 @@ on:
         default: ''
       require_secured:
         description: 'Require auth-secured shard to be included when filtering shards'
+        type: boolean
+        required: false
+        default: false
+      require_release_green:
+        description: 'Fail summary scorecard if any release:true scenario is planned, failed, or not run'
         type: boolean
         required: false
         default: false
@@ -136,6 +169,7 @@ jobs:
       - name: Compute OS shard matrices
         id: matrix
         env:
+          TIER_FILTER: ${{ inputs.tier_filter || 'all' }}
           SHARD_FILTER: ${{ inputs.shard_filter || 'all' }}
           OS_FILTER: ${{ inputs.os_filter || 'all' }}
           REQUIRE_SECURED: ${{ inputs.require_secured || false }}
@@ -147,6 +181,7 @@ jobs:
             fi
           fi
           node scripts/ci/kb-journey-prepare-snapshot.mjs matrix \
+            --tier-filter "$TIER_FILTER" \
             --shard-filter "$SHARD_FILTER" \
             --os-filter "$OS_FILTER" \
             --github-output >> "$GITHUB_OUTPUT"
@@ -240,10 +275,27 @@ jobs:
           name: ${{ inputs.candidate_artifact }}
           path: ${{ runner.temp }}/candidate-platform
 
+      - name: Download Marketplace candidate artifact (cross-run)
+        if: inputs.marketplace_artifact != '' && inputs.candidate_run_id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.marketplace_artifact }}
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/marketplace-platform
+
+      - name: Download Marketplace candidate artifact (current run)
+        if: inputs.marketplace_artifact != '' && inputs.candidate_run_id == ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.marketplace_artifact }}
+          path: ${{ runner.temp }}/marketplace-platform
+
       - name: Create and inspect reusable base snapshot
         env:
           BIN_DIR: ${{ runner.temp }}/kb-journey-bins
           CANDIDATE_DIR: ${{ runner.temp }}/candidate-platform
+          MARKETPLACE_DIR: ${{ inputs.marketplace_artifact != '' && format('{0}/marketplace-platform', runner.temp) || '' }}
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot.tar
           CANDIDATE_REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry.tar
@@ -311,10 +363,27 @@ jobs:
           name: ${{ inputs.candidate_artifact }}
           path: ${{ runner.temp }}/candidate-platform
 
+      - name: Download Marketplace candidate artifact (cross-run)
+        if: inputs.marketplace_artifact != '' && inputs.candidate_run_id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.marketplace_artifact }}
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/marketplace-platform
+
+      - name: Download Marketplace candidate artifact (current run)
+        if: inputs.marketplace_artifact != '' && inputs.candidate_run_id == ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.marketplace_artifact }}
+          path: ${{ runner.temp }}/marketplace-platform
+
       - name: Create and inspect reusable macOS base snapshot
         env:
           BIN_DIR: ${{ runner.temp }}/kb-journey-bins
           CANDIDATE_DIR: ${{ runner.temp }}/candidate-platform
+          MARKETPLACE_DIR: ${{ inputs.marketplace_artifact != '' && format('{0}/marketplace-platform', runner.temp) || '' }}
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-macos.tar
           CANDIDATE_REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-macos.tar
@@ -548,6 +617,15 @@ jobs:
             "$BIN_DIR/kb-journey" summarize-failures --report-dir "$REPORT_DIR" --markdown-out "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Upload shard evidence (live mode)
+        if: always() && needs.prepare.outputs.mode == 'live'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: kb-journey-evidence-linux-${{ matrix.shard }}
+          path: ${{ runner.temp }}/kb-journey-reports
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload shard diagnostics (failure only)
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -769,6 +847,15 @@ jobs:
             "$BIN_DIR/kb-journey" summarize-failures --report-dir "$REPORT_DIR" --markdown-out "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Upload macOS shard evidence (live mode)
+        if: always() && needs.prepare.outputs.mode == 'live'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: kb-journey-evidence-macos-${{ matrix.shard }}
+          path: ${{ runner.temp }}/kb-journey-reports
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload shard diagnostics (failure only)
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -940,6 +1027,15 @@ jobs:
               fi
             done
           fi
+
+      - name: Upload Linux Go suite evidence (live mode)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: kb-journey-evidence-linux-go-suites
+          path: ${{ runner.temp }}/kb-journey-go-suites-reports
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload Go suite diagnostics (failure only)
         if: failure()
@@ -1118,6 +1214,15 @@ jobs:
             done
           fi
 
+      - name: Upload macOS Go suite evidence (live mode)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: kb-journey-evidence-macos-go-suites
+          path: ${{ runner.temp }}/kb-journey-go-suites-reports
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload macOS Go suite diagnostics (failure only)
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -1153,6 +1258,60 @@ jobs:
           path: ${{ runner.temp }}/kb-journey-timings
           merge-multiple: true
 
+      - name: Download Linux kb-journey binary for scorecard
+        if: needs.prepare.outputs.mode == 'live'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kb-journey-bins-linux
+          path: ${{ runner.temp }}/kb-journey-bins
+
+      - name: Download shard and Go suite evidence artifacts
+        if: needs.prepare.outputs.mode == 'live'
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: kb-journey-evidence-*
+          path: ${{ runner.temp }}/kb-journey-evidence
+
+      - name: Generate kb.release-scorecard/v2 (live mode)
+        if: needs.prepare.outputs.mode == 'live'
+        env:
+          BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          EVIDENCE_DIR: ${{ runner.temp }}/kb-journey-evidence
+          CANDIDATE_ID: ${{ inputs.candidate_artifact }}
+          SOURCE_SHA: ${{ github.sha }}
+          REQUIRE_RELEASE_GREEN: ${{ inputs.require_release_green }}
+        run: |
+          set -euo pipefail
+          chmod +x "$BIN_DIR/kb-journey"
+          mkdir -p "$EVIDENCE_DIR" "$RUNNER_TEMP/kb-journey-scorecard"
+          score_args=(
+            scorecard
+            --reports-dir "$EVIDENCE_DIR"
+            --scenarios-dir docs/qa/scenarios
+            --shards-file tools/kb-journey/shards.yaml
+            --candidate-id "$CANDIDATE_ID"
+            --source-sha "$SOURCE_SHA"
+            --json-out "$RUNNER_TEMP/kb-journey-scorecard/release-scorecard.json"
+            --markdown-out "$RUNNER_TEMP/kb-journey-scorecard/release-scorecard.md"
+          )
+          if [[ "$REQUIRE_RELEASE_GREEN" == "true" ]]; then
+            score_args+=(--require-release-green)
+          else
+            score_args+=(--allow-planned)
+          fi
+          "$BIN_DIR/kb-journey" "${score_args[@]}"
+          cat "$RUNNER_TEMP/kb-journey-scorecard/release-scorecard.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Release Readiness Scorecard artifact
+        if: always() && needs.prepare.outputs.mode == 'live'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: kb-journey-release-scorecard
+          path: ${{ runner.temp }}/kb-journey-scorecard/
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Summarize timing breakdown
         env:
           PREPARE_SECONDS: ${{ needs.prepare.outputs.prepare_seconds || '0' }}
@@ -1163,3 +1322,30 @@ jobs:
             --prepare-seconds "$PREPARE_SECONDS" \
             --baseline-seconds 6000 \
             >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Enforce fail-closed gate result
+        env:
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          BASE_LINUX: ${{ needs.base_snapshot.result }}
+          BASE_MACOS: ${{ needs.base_snapshot_macos.result }}
+          LINUX_SHARDS: ${{ needs.linux_shards.result }}
+          MACOS_SHARDS: ${{ needs.macos_shards.result }}
+          GO_SUITES: ${{ needs.go_suites.result }}
+          GO_SUITES_MACOS: ${{ needs.go_suites_macos.result }}
+        run: |
+          set -euo pipefail
+          for pair in \
+            "prepare:$PREPARE_RESULT" \
+            "base_snapshot:$BASE_LINUX" \
+            "base_snapshot_macos:$BASE_MACOS" \
+            "linux_shards:$LINUX_SHARDS" \
+            "macos_shards:$MACOS_SHARDS" \
+            "go_suites:$GO_SUITES" \
+            "go_suites_macos:$GO_SUITES_MACOS"; do
+            name="${pair%%:*}"
+            res="${pair#*:}"
+            if [[ "$res" == "failure" || "$res" == "cancelled" ]]; then
+              echo "::error::kb-journey live gate failed in job '${name}' (result=${res})." >&2
+              exit 1
+            fi
+          done

@@ -50,6 +50,16 @@ on:
         type: string
         required: false
         default: ''
+      scorecard_artifact:
+        description: Optional kb-journey Release Readiness Scorecard artifact name to verify and seal
+        type: string
+        required: false
+        default: ''
+      scorecard_run_id:
+        description: Optional workflow run ID that produced scorecard_artifact
+        type: string
+        required: false
+        default: ''
       dry_run:
         description: Execute non-mutating dry-run rehearsal with zero external writes
         type: boolean
@@ -93,6 +103,16 @@ on:
         default: ''
       bundle_digest:
         description: Optional verified platform candidate bundle SHA-256 hex digest (64 lowercase hex)
+        type: string
+        required: false
+        default: ''
+      scorecard_artifact:
+        description: Optional kb-journey Release Readiness Scorecard artifact name to verify and seal
+        type: string
+        required: false
+        default: ''
+      scorecard_run_id:
+        description: Optional workflow run ID that produced scorecard_artifact
         type: string
         required: false
         default: ''
@@ -589,10 +609,27 @@ jobs:
           name: marketplace-release-${{ needs.plan.outputs.train_id }}
           path: .kb/release-train-in/marketplace
 
+      - name: Download kb-journey Release Scorecard artifact (cross-run)
+        if: inputs.scorecard_artifact != '' && inputs.scorecard_run_id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.scorecard_artifact }}
+          run-id: ${{ inputs.scorecard_run_id }}
+          github-token: ${{ github.token }}
+          path: .kb/release-train-in/scorecard
+
+      - name: Download kb-journey Release Scorecard artifact (current run)
+        if: inputs.scorecard_artifact != '' && inputs.scorecard_run_id == ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.scorecard_artifact }}
+          path: .kb/release-train-in/scorecard
+
       - name: Assemble and validate unified release-train-manifest.json
         id: assemble
         env:
           RUN_ID: ${{ github.run_id }}
+          DRY_RUN: ${{ inputs.dry_run }}
           MARKETPLACE_COUNT: ${{ needs.plan.outputs.marketplace_count }}
           EXPECTED_PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
           EXPECTED_IMAGES_MANIFEST_SHA256: ${{ needs.images.outputs.manifest_sha256 }}
@@ -733,6 +770,29 @@ jobs:
             });
           }
 
+          let scorecardSummary = 'not attached';
+          let scorecardShaSummary = '—';
+          const scorecardPath = '.kb/release-train-in/scorecard/release-scorecard.json';
+          if (existsSync(scorecardPath)) {
+            const scBytes = readFileSync(scorecardPath);
+            const sc = JSON.parse(scBytes.toString('utf8'));
+            if (sc.schema !== 'kb.release-scorecard/v2') {
+              throw new Error(`Invalid release scorecard schema: ${sc.schema}`);
+            }
+            if (process.env.DRY_RUN !== 'true' && sc.passed !== true) {
+              throw new Error('Release scorecard did not pass; refusing non-dry-run release train assembly.');
+            }
+            const scSha = sha256Hex(scBytes);
+            evidence.push({
+              kind: 'release-scorecard',
+              name: 'release-scorecard.json',
+              sha256: scSha,
+            });
+            copyFileSync(scorecardPath, '.kb/release-train-out/release-scorecard.json');
+            scorecardSummary = sc.passed ? 'PASS' : 'FAIL (dry-run)';
+            scorecardShaSummary = `\`${scSha}\``;
+          }
+
           const manifest = {
             schema: RELEASE_TRAIN_MANIFEST_SCHEMA,
             trainId: plan.trainId,
@@ -811,6 +871,7 @@ jobs:
             `| Images (8) | ${dryRun ? 'preview (no push)' : 'built & pushed'} | \`${imagesManifestName}\` | \`${imagesManifestSha256}\` |`,
             `| Native macOS | built (no upload) | \`studio-native-macos.json\` | \`${nativeManifestSha256}\` |`,
             `| Marketplace | ${marketplaceSummary} | ${marketplace.releaseId ? `\`${marketplace.releaseId}\`` : '—'} | ${marketplaceShaSummary} |`,
+            `| Release Scorecard | ${scorecardSummary} | \`release-scorecard.json\` | ${scorecardShaSummary} |`,
             '',
             '## Breaking Changes',
             '',
