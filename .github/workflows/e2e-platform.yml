@@ -24,8 +24,6 @@ on:
     types: [completed]
     branches: [master]
   workflow_dispatch:
-  schedule:
-    - cron: '0 9 * * 1'
 
 concurrency:
   # Pinned nightly and release runs must not cancel one another merely because

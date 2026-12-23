@@ -18,6 +18,10 @@ on:
   pull_request:
     types: [labeled]
 
+concurrency:
+  group: e2e-affected-${{ github.event.pull_request.number || inputs.pr-number || inputs.replay-run-id || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   pull-requests: read

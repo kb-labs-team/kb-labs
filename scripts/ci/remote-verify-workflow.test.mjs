@@ -125,7 +125,7 @@ test('candidate PR label runs full verification for the exact head without secre
   const remote = readYaml('.github/workflows/remote-verify.yml');
   const release = readYaml('.github/workflows/release-build-candidate.yml');
   const candidate = pr.jobs['candidate-verification'];
-  assert.deepEqual(pr.on.pull_request.types, ['opened', 'synchronize', 'reopened', 'labeled', 'unlabeled']);
+  assert.deepEqual(pr.on.pull_request.types, ['opened', 'synchronize', 'reopened', 'ready_for_review', 'labeled', 'unlabeled']);
   assert.equal(pr.concurrency['cancel-in-progress'], true);
   assert.equal(pr.concurrency.group, 'ci-pr-${{ github.event.pull_request.number || github.sha }}');
   assert.equal(candidate.if, "contains(github.event.pull_request.labels.*.name, 'candidate')");
@@ -250,6 +250,14 @@ test('trusted master cache seed is master-only, builds through shared CAS, and a
 
   assert.ok(Object.hasOwn(workflow.on, 'workflow_dispatch'));
   assert.deepEqual(workflow.on.push.branches, ['master']);
+  for (const ignored of ['.github/workflows/**', '.github/ISSUE_TEMPLATE/**', 'tools/kb-journey/**', 'scripts/ci/**']) {
+    assert.ok(workflow.on.push['paths-ignore'].includes(ignored), `devkit-cas-seed.yml should ignore ${ignored}`);
+  }
+  assert.ok(!workflow.on.push['paths-ignore'].includes('e2e/**'), 'e2e packages remain part of devkit builds');
+  for (const name of ['security.yml', 'e2e-affected.yml']) {
+    const wf = readYaml(`.github/workflows/${name}`);
+    assert.equal(wf.concurrency?.['cancel-in-progress'], true, `${name} must cancel superseded runs`);
+  }
   assert.equal(seed.if, "github.ref == 'refs/heads/master'");
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   assert.ok(steps.indexOf(cas) < steps.indexOf(build));

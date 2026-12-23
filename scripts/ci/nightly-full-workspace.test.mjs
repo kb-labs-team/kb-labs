@@ -58,4 +58,11 @@ test('nightly report includes full master CI and both journey outcomes', () => {
   assert.match(scoreStep.run, /kb-journey audit/);
   assert.match(scoreStep.run, /--studio-e2e-dir \.\.\/\.\.\/e2e\/studio/);
   assert.match(scoreStep.run, /if \(!report\.passed\)/);
+  assert.equal(scoreStep.env?.JOURNEY_MODE, '${{ needs.schedule-gate.outputs.journey_mode }}');
+  assert.equal(scoreStep.env?.PLATFORM_REQUIRED, '${{ needs.schedule-gate.outputs.run_heavy_e2e }}');
+  assert.equal(nightly.jobs.installer.with.os_filter, '${{ needs.schedule-gate.outputs.os_filter }}');
+  for (const id of ['build-local-candidate', 'installer', 'platform-e2e', 'master-ci', 'master-smoke', 'report']) {
+    assert.ok(nightly.jobs[id].needs.includes('schedule-gate'), `${id} must depend on schedule-gate`);
+    assert.match(nightly.jobs[id].if, /needs\.schedule-gate\.outputs\.should_run == 'true'/, `${id} must respect schedule-gate should_run`);
+  }
 });
