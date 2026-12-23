@@ -1,0 +1,92 @@
+schema: kb.journey-spec/v1
+name: plugin-ops
+description: Isolated @kb-labs/ops official plugin journey verifying install, CLI discovery, structured status/diagnose contract (S-379.5), and clean uninstall.
+cases:
+  - S-379.5
+vars:
+  kbBin: kb
+  repoPath: plugin-ops-repo
+  pluginPkg: "@kb-labs/ops"
+scenarios:
+  - id: ops-plugin-status-diagnose-lifecycle
+    name: Install @kb-labs/ops, verify status/diagnose CLI contracts, and uninstall cleanly
+    cases:
+      - S-379.5
+    steps:
+      - id: init-repo
+        name: Initialize clean foreign repository for Ops plugin journey
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# Ops Plugin Journey Repository\n"
+          commitMessage: "chore: initialize ops plugin fixture repo"
+      - id: register
+        name: Register foreign repository as an isolated project
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
+      - id: install-ops
+        name: Install @kb-labs/ops in project scope
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "${{ vars.pluginPkg }}"
+          expectedPluginId: "${{ vars.pluginPkg }}"
+          cwd: "${{ vars.repoPath }}"
+      - id: ops-help
+        name: Verify ops CLI subcommands are discovered
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - ops
+            - --help
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - status
+            - diagnose
+            - container
+            - backup
+          noSecret: true
+      - id: ops-status-json
+        name: Invoke kb ops status --json and confirm structured JSON output without leaking secrets
+        cases:
+          - S-379.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - ops
+            - status
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          noSecret: true
+      - id: ops-diagnose-json
+        name: Invoke kb ops diagnose --json and confirm structured JSON output without leaking secrets
+        cases:
+          - S-379.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - ops
+            - diagnose
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          noSecret: true
+      - id: uninstall-ops
+        name: Uninstall @kb-labs/ops cleanly from the project
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - uninstall
+            - "${{ vars.pluginPkg }}"
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true

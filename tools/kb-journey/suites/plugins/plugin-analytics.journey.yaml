@@ -1,0 +1,76 @@
+schema: kb.journey-spec/v1
+name: plugin-analytics
+description: Isolated @kb-labs/analytics official plugin journey verifying install, CLI report discovery, REST events query (S-191.2), and clean uninstall.
+cases:
+  - S-191.2
+vars:
+  kbBin: kb
+  baseUrl: "http://127.0.0.1:4000"
+  repoPath: plugin-analytics-repo
+  pluginPkg: "@kb-labs/analytics"
+scenarios:
+  - id: analytics-plugin-query-lifecycle
+    name: Install @kb-labs/analytics, inspect CLI commands, query project REST analytics events, and uninstall cleanly
+    cases:
+      - S-191.2
+    steps:
+      - id: init-repo
+        name: Initialize clean foreign repository for Analytics plugin journey
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# Analytics Plugin Journey Repository\n"
+          commitMessage: "chore: initialize analytics plugin fixture repo"
+      - id: register
+        name: Register foreign repository as an isolated project
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
+      - id: install-analytics
+        name: Install @kb-labs/analytics in project scope
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "${{ vars.pluginPkg }}"
+          expectedPluginId: "${{ vars.pluginPkg }}"
+          cwd: "${{ vars.repoPath }}"
+      - id: analytics-help
+        name: Verify analytics CLI subcommands are discovered
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - analytics
+            - --help
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - report
+            - overview
+            - events
+          noSecret: true
+      - id: query-events-rest
+        name: Query project analytics events over REST API with filters
+        cases:
+          - S-191.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/analytics/events?type=case.analytics.persist&source=case-fixture"
+        expect:
+          status: 200
+          noSecret: true
+      - id: uninstall-analytics
+        name: Uninstall @kb-labs/analytics cleanly from the project
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - uninstall
+            - "${{ vars.pluginPkg }}"
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true

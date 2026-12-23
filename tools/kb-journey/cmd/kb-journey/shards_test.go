@@ -47,6 +47,12 @@ func TestCLIShardsCommands(t *testing.T) {
 		"studio-live",
 		"foreign-repo-smoke",
 		"plugin-mind",
+		"plugin-commit",
+		"plugin-agents",
+		"plugin-review",
+		"plugin-release",
+		"plugin-analytics",
+		"plugin-ops",
 	}
 	if listEnv.Data.Schema != "kb.journey-shards/v1" || listEnv.Data.Count != len(wantNames) || !reflect.DeepEqual(listEnv.Data.Names, wantNames) {
 		t.Fatalf("unexpected list-shards payload: %+v", listEnv.Data)
@@ -72,7 +78,16 @@ func TestCLIShardsCommands(t *testing.T) {
 			Names []string `json:"names"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &pluginEnv); err != nil || !pluginEnv.Ok || pluginEnv.Data.Count != 1 || !reflect.DeepEqual(pluginEnv.Data.Names, []string{"plugin-mind"}) {
+	wantPlugins := []string{
+		"plugin-mind",
+		"plugin-commit",
+		"plugin-agents",
+		"plugin-review",
+		"plugin-release",
+		"plugin-analytics",
+		"plugin-ops",
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &pluginEnv); err != nil || !pluginEnv.Ok || pluginEnv.Data.Count != len(wantPlugins) || !reflect.DeepEqual(pluginEnv.Data.Names, wantPlugins) {
 		t.Fatalf("unexpected list-shards --tier plugin payload: %s (err=%v)", stdout.String(), err)
 	}
 
@@ -104,7 +119,7 @@ func TestCLIShardsCommands(t *testing.T) {
 			Count      int `json:"count"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &valAllEnv); err != nil || !valAllEnv.Ok || valAllEnv.Data.ShardCount != 9 || valAllEnv.Data.Count != 21 {
+	if err := json.Unmarshal(stdout.Bytes(), &valAllEnv); err != nil || !valAllEnv.Ok || valAllEnv.Data.ShardCount != 15 || valAllEnv.Data.Count != 27 {
 		t.Fatalf("unexpected validate-all payload: %s (err=%v)", stdout.String(), err)
 	}
 

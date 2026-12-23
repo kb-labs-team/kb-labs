@@ -1,0 +1,81 @@
+schema: kb.journey-spec/v1
+name: plugin-review
+description: Isolated @kb-labs/review official plugin journey verifying install, heuristic review JSON findings inspection (S-015.2), and clean uninstall.
+cases:
+  - S-015.2
+vars:
+  kbBin: kb
+  repoPath: plugin-review-repo
+  pluginPkg: "@kb-labs/review"
+scenarios:
+  - id: review-heuristic-findings-lifecycle
+    name: Install @kb-labs/review, run heuristic review on a changed fixture file, inspect findings JSON, and uninstall cleanly
+    cases:
+      - S-015.2
+    steps:
+      - id: init-repo
+        name: Initialize clean foreign repository for Review plugin journey
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# Review Plugin Journey Repository\n"
+          commitMessage: "chore: initialize review plugin fixture repo"
+      - id: register
+        name: Register foreign repository as an isolated project
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
+      - id: write-sample-ts
+        name: Add TypeScript source fixture for heuristic review
+        fs:
+          action: write
+          path: "${{ vars.repoPath }}/src/sample.ts"
+          content: "export function add(a: number, b: number): number { console.log(a, b); return a + b; }\n"
+      - id: commit-sample-ts
+        name: Commit fixture file so repository diff baseline is clean
+        git:
+          action: commitAll
+          path: "${{ vars.repoPath }}"
+          message: "feat: add sample source file for review"
+        expect:
+          exitCode: 0
+      - id: install-review
+        name: Install @kb-labs/review in project scope
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "${{ vars.pluginPkg }}"
+          expectedPluginId: "${{ vars.pluginPkg }}"
+          cwd: "${{ vars.repoPath }}"
+      - id: inspect-findings
+        name: Run heuristic review in JSON mode and inspect structured findings output
+        cases:
+          - S-015.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - review
+            - run
+            - --mode=heuristic
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: uninstall-review
+        name: Uninstall @kb-labs/review cleanly from the project
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - uninstall
+            - "${{ vars.pluginPkg }}"
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
