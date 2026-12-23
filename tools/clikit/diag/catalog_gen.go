@@ -380,6 +380,7 @@ const (
 	KB_STUDIO_PORT                                = "KB_STUDIO_PORT"
 	KB_STUDIO_URL                                 = "KB_STUDIO_URL"
 	KB_TEST_DEADLINE_SCALE                        = "KB_TEST_DEADLINE_SCALE"
+	KB_TEST_REGISTRY_URL                          = "KB_TEST_REGISTRY_URL"
 	KB_URL_PASSWORD                               = "KB_URL_PASSWORD"
 )
 
@@ -446,6 +447,7 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_STUDIO_PORT,
 		KB_STUDIO_URL,
 		KB_TEST_DEADLINE_SCALE,
+		KB_TEST_REGISTRY_URL,
 		KB_URL_PASSWORD,
 	}
 }
