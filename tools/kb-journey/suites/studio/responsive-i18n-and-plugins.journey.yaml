@@ -1,0 +1,80 @@
+schema: kb.journey-spec/v1
+name: studio-responsive-i18n-and-plugins
+description: Live unmocked Playwright-bridged Studio journeys covering core routes and installed plugin widgets across desktop and narrow viewports with clean host logs (S-393.4), and live en/ru locale switching, reload persistence, Russian mobile overflow, English CLI output, and project-scoped .kb/i18n/plugins overlay (S-397.1, S-397.2, S-397.6, S-397.7, S-397.12, S-397.13). S-395.1..8 and S-397.3..5 remain only in mocked e2e/studio/fixture-cases/ and are intentionally excluded from live Journey claims.
+cases:
+  - S-393.4
+  - S-397.1
+  - S-397.2
+  - S-397.6
+  - S-397.7
+  - S-397.12
+  - S-397.13
+vars:
+  playwrightBin: playwright
+  studioE2ECwd: e2e/studio
+  baseUrl: "http://127.0.0.1:5050"
+  reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
+scenarios:
+  - id: studio-live-routes-plugins-and-viewports
+    name: Verify core Studio routes and installed plugin routes load cleanly at desktop and narrow viewports with zero Plugin unavailable cards, overflow, or host runtime errors
+    cases:
+      - S-393.4
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before running live Studio route and viewport sweep
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: live-routes-viewports-spec
+        name: Run live Playwright sweep across core routes and registry plugin routes at 1280x800 and 390x844
+        cases:
+          - S-393.4
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/live-s393-studio-journey.spec.ts
+            - --grep
+            - '@S-393\.4\b'
+
+  - id: studio-live-i18n-en-ru-and-overlay
+    name: Verify live Studio en/ru switching, reload persistence, translated plugins, Russian mobile layout, English CLI output, and project i18n overlay
+    cases:
+      - S-397.1
+      - S-397.2
+      - S-397.6
+      - S-397.7
+      - S-397.12
+      - S-397.13
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before running live Studio internationalization specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: live-i18n-spec
+        name: Run live Playwright Studio en/ru switching, Russian mobile overflow, CLI English output, and .kb/i18n/plugins overlay specs
+        cases:
+          - S-397.1
+          - S-397.2
+          - S-397.6
+          - S-397.7
+          - S-397.12
+          - S-397.13
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/internationalization.spec.ts
+            - --grep
+            - '@S-397\.(1|2|6|7|12|13)\b'
