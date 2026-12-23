@@ -1,10 +1,12 @@
 schema: kb.journey-shards/v1
 shards:
   - name: foundation
+    tier: core
     description: Installer lifecycle and boundary checks
     specs:
       - suites/installer/lifecycle-and-boundaries.journey.yaml
   - name: platform
+    tier: core
     description: Projects, adapter bindings, and CLI diagnostics/developer flows
     specs:
       - suites/adapters/adapter-binding.journey.yaml
@@ -13,6 +15,7 @@ shards:
       - suites/projects/multi-project-isolation.journey.yaml
       - suites/projects/worktree-scope.journey.yaml
   - name: auth-secured
+    tier: core
     description: Authentication, access control, and invites
     specs:
       - suites/auth/access-and-invites.journey.yaml
@@ -20,21 +23,24 @@ shards:
       - suites/auth/delegated-iam-and-project-rbac.journey.yaml
       - suites/auth/plugin-perimeter-and-capabilities.journey.yaml
   - name: marketplace
+    tier: core
     description: Local plugin loop and project plugin isolation
     specs:
       - suites/plugins/local-plugin-loop.journey.yaml
       - suites/plugins/project-plugin-isolation.journey.yaml
-  - name: runtime-mcp-mind
-    description: Project MCP, analytics, and Mind RAG
+  - name: runtime-mcp
+    tier: core
+    description: Project MCP and analytics
     specs:
       - suites/mcp/project-mcp-and-analytics.journey.yaml
-      - suites/mind/rag.journey.yaml
   - name: runtime-workflows
+    tier: core
     description: Workflow controls and lifecycle
     specs:
       - suites/workflows/workflow-controls.journey.yaml
       - suites/workflows/workflow-lifecycle.journey.yaml
   - name: studio-live
+    tier: core
     description: Studio agent chat experience, visuals, navigation, responsive routes, live i18n, release train UI, and parity
     specs:
       - suites/studio/agent-chat-experience.journey.yaml
@@ -42,6 +48,13 @@ shards:
       - suites/studio/responsive-i18n-and-plugins.journey.yaml
       - suites/studio/visual-and-navigation.journey.yaml
   - name: foreign-repo-smoke
+    tier: core
     description: Release foreign repository smoke test
     specs:
       - suites/release/foreign-repo-smoke.journey.yaml
+  - name: plugin-mind
+    tier: plugin
+    plugin: "@kb-labs/mind"
+    description: Mind RAG plugin lifecycle and retrieval journey
+    specs:
+      - suites/mind/rag.journey.yaml

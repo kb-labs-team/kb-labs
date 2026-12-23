@@ -10,10 +10,12 @@ import {
   ALL_SHARDS,
   DEFAULT_BASELINE_SECONDS,
   MACOS_RELEASE1_SHARDS,
+  SHARD_TIERS,
   aggregateTimingReports,
   buildCrossCompileCommands,
   formatMarkdownSummary,
   normalizeOsFilter,
+  normalizeTierFilter,
   parseShardFilter,
   resolveCandidateInstallConfig,
   selectMatrix,
@@ -64,9 +66,9 @@ test('buildCrossCompileCommands emits linux/amd64 and darwin/arm64 static Go bui
   assert.throws(() => buildCrossCompileCommands(''), /non-empty/);
 });
 
-test('selectShardsForOS returns 8 shards for linux, 4 for macos, and throws for unknown OS', () => {
+test('selectShardsForOS returns 9 shards for linux, 4 for macos, and throws for unknown OS', () => {
   const linux = selectShardsForOS('linux', ALL_SHARDS);
-  assert.equal(linux.length, 8);
+  assert.equal(linux.length, 9);
   assert.deepEqual(linux, [...ALL_SHARDS]);
   assert.notEqual(linux, ALL_SHARDS, 'should return a copy');
 
@@ -163,7 +165,7 @@ test('CLI matrix and summarize subcommands work end-to-end on tmp JSON files', (
     encoding: 'utf8',
   });
   const matrix = JSON.parse(matrixRaw);
-  assert.equal(matrix.linux.length, 8);
+  assert.equal(matrix.linux.length, 9);
   assert.equal(matrix.macos.length, 4);
 
   const ghOutput = execFileSync(process.execPath, [SCRIPT_PATH, 'matrix', '--github-output'], {
@@ -394,6 +396,23 @@ test('CLI matrix enforces --os-filter and --shard-filter end-to-end', () => {
   expectFail(['--os', 'macos', '--os-filter', 'linux'], /Conflicting --os "macos" and --os-filter "linux"/);
   expectFail(['--shard-filter'], /--shard-filter requires a value/);
   expectFail(['--os-filter'], /--os-filter requires a value/);
+  expectFail(['--tier-filter'], /--tier-filter requires a value/);
+  expectFail(['--tier-filter', 'invalid'], /Unsupported --tier-filter "invalid"/);
+
+  assert.equal(normalizeTierFilter(undefined), 'all');
+  assert.equal(normalizeTierFilter('CORE'), 'core');
+  assert.equal(normalizeTierFilter('plugin'), 'plugin');
+  assert.throws(() => normalizeTierFilter('bogus'), /Unsupported --tier-filter/);
+  assert.equal(SHARD_TIERS['plugin-mind'], 'plugin');
+  assert.equal(SHARD_TIERS['runtime-mcp'], 'core');
+
+  const coreOnly = JSON.parse(runMatrix(['--tier-filter', 'core']));
+  assert.equal(coreOnly.linux.length, 8);
+  assert.ok(!coreOnly.linux.includes('plugin-mind'));
+  assert.deepEqual(coreOnly.macos, [...MACOS_RELEASE1_SHARDS]);
+
+  const pluginOnly = JSON.parse(runMatrix(['--tier-filter', 'plugin']));
+  assert.deepEqual(pluginOnly, { linux: ['plugin-mind'], macos: [] });
 });
 
 test('resolveCandidateInstallConfig extracts sealed npm pin and gates /etc/hosts alias safely', () => {

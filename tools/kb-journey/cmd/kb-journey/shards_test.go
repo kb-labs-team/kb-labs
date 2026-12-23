@@ -42,13 +42,46 @@ func TestCLIShardsCommands(t *testing.T) {
 		"platform",
 		"auth-secured",
 		"marketplace",
-		"runtime-mcp-mind",
+		"runtime-mcp",
 		"runtime-workflows",
 		"studio-live",
 		"foreign-repo-smoke",
+		"plugin-mind",
 	}
 	if listEnv.Data.Schema != "kb.journey-shards/v1" || listEnv.Data.Count != len(wantNames) || !reflect.DeepEqual(listEnv.Data.Names, wantNames) {
 		t.Fatalf("unexpected list-shards payload: %+v", listEnv.Data)
+	}
+
+	// 1b. list-shards --tier plugin filters to plugin shards only
+	stdout.Reset()
+	stderr.Reset()
+	status = executeForTest([]string{
+		"list-shards",
+		"--shards-file", shardsPath,
+		"--suites-dir", suitesDir,
+		"--tier", "plugin",
+		"--json",
+	}, &stdout, &stderr)
+	if status.Code() != 0 {
+		t.Fatalf("list-shards --tier plugin failed: status=%v stderr=%s stdout=%s", status, stderr.String(), stdout.String())
+	}
+	var pluginEnv struct {
+		Ok   bool `json:"ok"`
+		Data struct {
+			Count int      `json:"count"`
+			Names []string `json:"names"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &pluginEnv); err != nil || !pluginEnv.Ok || pluginEnv.Data.Count != 1 || !reflect.DeepEqual(pluginEnv.Data.Names, []string{"plugin-mind"}) {
+		t.Fatalf("unexpected list-shards --tier plugin payload: %s (err=%v)", stdout.String(), err)
+	}
+
+	// 1c. invalid --tier fails loudly
+	stdout.Reset()
+	stderr.Reset()
+	status = executeForTest([]string{"list-shards", "--shards-file", shardsPath, "--tier", "bogus", "--json"}, &stdout, &stderr)
+	if status.Code() == 0 {
+		t.Fatalf("expected list-shards --tier bogus to fail, got ok: %s", stdout.String())
 	}
 
 	// 2. validate with --shards-file and full suites coverage
@@ -71,7 +104,7 @@ func TestCLIShardsCommands(t *testing.T) {
 			Count      int `json:"count"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &valAllEnv); err != nil || !valAllEnv.Ok || valAllEnv.Data.ShardCount != 8 || valAllEnv.Data.Count != 21 {
+	if err := json.Unmarshal(stdout.Bytes(), &valAllEnv); err != nil || !valAllEnv.Ok || valAllEnv.Data.ShardCount != 9 || valAllEnv.Data.Count != 21 {
 		t.Fatalf("unexpected validate-all payload: %s (err=%v)", stdout.String(), err)
 	}
 

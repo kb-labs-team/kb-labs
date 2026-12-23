@@ -31,9 +31,9 @@ rules):
   attests (`sha256-<base64>` SRI), publishes (`POST /api/v1/packages/publish`),
   and promotes/rolls back explicit channel pointers (`candidate`, `canary`,
   `stable` with `expectedRevision`) for allowlisted official adapters and the
-  eight configured product plugins (`@kb-labs/mind`, `@kb-labs/agents`,
+  seven configured product plugins (`@kb-labs/mind`, `@kb-labs/agents`,
   `@kb-labs/review`, `@kb-labs/commit`, `@kb-labs/release`, `@kb-labs/ops`,
-  `@kb-labs/analytics`, and `@kb-labs/viewer`). `@kb-labs/quality`,
+  and `@kb-labs/analytics`). `@kb-labs/viewer`, `@kb-labs/quality`,
   `@kb-labs/steward`, Journey-only plugins, and fixtures are excluded.
 - **Server-side Ed25519 signing only.** Ed25519 signing keys live exclusively
   inside the Marketplace Registry (`services/marketplace-registry`) and are
@@ -2016,3 +2016,12 @@ Every new or updated test goes into exactly one layer according to the boundary 
 | **Legacy Python Journey** | `e2e/journey/` | **FROZEN** — keep existing cases passing until Stage 3 Go `kb-journey` cutover deletes it. | **NO new tests, fixtures, or step modules ever.** |
 
 New release-case claims go exclusively into `tools/kb-journey/suites/` (declarative YAML or binary-backed Go suites) or Studio E2E specs wired into the journey runner. Existing Domain E2E claims outside `tools/kb-journey` (for example `S-220.7`, `S-228.1–2`, `S-268.24`, `S-293.1–3/5`, `S-338.1–3/7–8`, `S-340.1`) stay in place until explicitly migrated without losing coverage. `e2e/journey/` accepts only maintenance fixes required to keep existing suites green until Stage 3 deletion. Affected cases: S-220.7, S-228, S-262, S-268, S-292, S-293, S-338, S-340, S-375.
+
+## 2026-12-23
+
+### Exclude `@kb-labs/viewer` from official Marketplace plugins and split Journey shards into `core` vs `plugin`
+
+- **`@kb-labs/viewer` moves to internal/excluded plugins.** Official Marketplace product plugins are now **7**: `@kb-labs/commit` (default launcher canary), `@kb-labs/mind`, `@kb-labs/agents`, `@kb-labs/review`, `@kb-labs/release`, `@kb-labs/ops`, and `@kb-labs/analytics`. `@kb-labs/viewer` is listed under `marketplace.excludedPlugins` in `tools/kb-create/config/platform-release.jsonc` and rejected by official Marketplace release allowlists.
+- **Core vs plugin Journey shard tiers.** `kb.journey-shards/v1` adds optional `tier` (`core` | `plugin`) and `plugin` (`@kb-labs/<name>`, allowed only when `tier: plugin`) metadata. Core shards verify the Platform Core, Launcher, and default canary plugin (`@kb-labs/commit`), while `tier: plugin` shards run isolated against CoW clones of the immutable core snapshot so plugin regressions are reported separately from platform core stability. The Release Readiness Scorecard will aggregate fail-closed `kb.qa-case-run/v3` evidence across tiers and OSes.
+
+Affected cases: S-375.

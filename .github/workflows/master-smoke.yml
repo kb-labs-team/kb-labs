@@ -59,17 +59,20 @@ jobs:
           go-version: '1.26.12'
           cache-dependency-path: tools/kb-journey/go.sum
 
-      - name: Build kb-journey
+      - name: Build kb-journey and kb-create
         working-directory: tools/kb-journey
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/kb-journey-bin"
           go build -o "$RUNNER_TEMP/kb-journey-bin/kb-journey" ./cmd/kb-journey
+          (cd ../kb-create && go build -o "$RUNNER_TEMP/kb-journey-bin/kb-create" .)
 
       - name: Run kb-journey smoke validation, audit, and suite checks
         id: local
         continue-on-error: true
         working-directory: tools/kb-journey
+        env:
+          KB_CREATE_BIN: ${{ runner.temp }}/kb-journey-bin/kb-create
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/kb-journey-bin/kb-journey" validate --spec ./steps --json
@@ -86,7 +89,7 @@ jobs:
             --fail-on-stale \
             --fail-on-unused-steps \
             --json > "$RUNNER_TEMP/master-smoke-evidence/audit.json"
-          go test -race ./suites/installer ./suites/workflows ./suites/mcp ./suites/activity
+          go test -race ./suites/installer ./suites/plugins ./suites/security ./suites/workflows ./suites/projects ./suites/mcp ./suites/activity ./suites/cli-contracts ./suites/auth
 
       - name: Record source and smoke results
         id: result

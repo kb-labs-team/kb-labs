@@ -51,7 +51,7 @@ test('master smoke pins checkout provenance and runs Go kb-journey smoke checks'
   assert.match(local.run, /kb-journey" validate --spec \.\/steps --json/);
   assert.match(local.run, /kb-journey" audit/);
   assert.match(local.run, /--studio-e2e-dir \.\.\/\.\.\/e2e\/studio/);
-  assert.match(local.run, /go test -race \.\/suites\/installer \.\/suites\/workflows \.\/suites\/mcp \.\/suites\/activity/);
+  assert.match(local.run, /go test -race \.\/suites\/installer \.\/suites\/plugins \.\/suites\/security \.\/suites\/workflows \.\/suites\/projects \.\/suites\/mcp \.\/suites\/activity \.\/suites\/cli-contracts \.\/suites\/auth/);
   assert.equal(finalize.if, 'always()');
   assert.equal(finalize.env.LOCAL_OUTCOME, '${{ steps.local.outcome }}');
   assert.match(finalize.run, /LOCAL_OUTCOME.*success/);

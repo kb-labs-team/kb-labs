@@ -100,8 +100,7 @@
       "@kb-labs/commit",
       "@kb-labs/release",
       "@kb-labs/ops",
-      "@kb-labs/analytics",
-      "@kb-labs/viewer"
+      "@kb-labs/analytics"
     ],
     "excludedPlugins": [
       "@kb-labs/clickup",
@@ -113,7 +112,8 @@
       "@kb-labs/qa",
       "@kb-labs/quality",
       "@kb-labs/site-tools",
-      "@kb-labs/steward"
+      "@kb-labs/steward",
+      "@kb-labs/viewer"
     ]
   },
   "profiles": [

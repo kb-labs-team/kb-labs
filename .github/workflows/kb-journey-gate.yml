@@ -43,15 +43,18 @@ jobs:
           t0=$(date +%s)
           mkdir -p "$RUNNER_TEMP/kb-journey-bin"
           go build -o "$RUNNER_TEMP/kb-journey-bin/kb-journey" ./cmd/kb-journey
+          (cd ../kb-create && go build -o "$RUNNER_TEMP/kb-journey-bin/kb-create" .)
           t1=$(date +%s)
           echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
-          echo "Built kb-journey in $((t1 - t0))s"
+          echo "Built kb-journey and kb-create in $((t1 - t0))s"
 
       - name: Upload kb-journey binary
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: kb-journey-bin
-          path: ${{ runner.temp }}/kb-journey-bin/kb-journey
+          path: |
+            ${{ runner.temp }}/kb-journey-bin/kb-journey
+            ${{ runner.temp }}/kb-journey-bin/kb-create
           if-no-files-found: error
           retention-days: 1
 
@@ -227,10 +230,44 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  go-real-suites:
+    name: kb-journey / Real Go suites
+    needs: [prepare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: tools/kb-journey
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: tools/kb-journey/go.sum
+
+      - name: Download kb-journey and kb-create binaries
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kb-journey-bin
+          path: ${{ runner.temp }}/kb-journey-bin
+
+      - name: Run all real Go suites with race detector
+        env:
+          KB_CREATE_BIN: ${{ runner.temp }}/kb-journey-bin/kb-create
+        run: |
+          chmod +x "$RUNNER_TEMP/kb-journey-bin/kb-journey" "$RUNNER_TEMP/kb-journey-bin/kb-create"
+          # Note: TestRealWizardPTY, TestRealUpdateRollbackLifecycle, and
+          # TestRealUpdatePreservedPluginAvailability require release-index v1/v2/v3
+          # tarball fixtures and are wired into live-gate execution in Wave 2.
+          go test -race -v ./suites/installer ./suites/plugins ./suites/security ./suites/workflows ./suites/projects ./suites/mcp ./suites/activity ./suites/cli-contracts ./suites/auth
+
   summary:
     name: kb-journey / Gate summary
     if: always()
-    needs: [prepare, shard]
+    needs: [prepare, shard, go-real-suites]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -251,6 +288,7 @@ jobs:
         env:
           PREPARE_RESULT: ${{ needs.prepare.result }}
           SHARD_RESULT: ${{ needs.shard.result }}
+          GO_REAL_SUITES_RESULT: ${{ needs.go-real-suites.result }}
           BUILD_S: ${{ needs.prepare.outputs.build_s || '0' }}
           VALIDATE_STEPS_S: ${{ needs.prepare.outputs.validate_steps_s || '0' }}
           VALIDATE_SUITES_S: ${{ needs.prepare.outputs.validate_suites_s || '0' }}
@@ -311,6 +349,7 @@ jobs:
               "",
               f"- Prepare result: `{os.environ['PREPARE_RESULT']}`",
               f"- Shard matrix result: `{os.environ['SHARD_RESULT']}`",
+              f"- Real Go suites result: `{os.environ['GO_REAL_SUITES_RESULT']}`",
               f"- Sum of shard durations: **{sum_shard_s}s** across **{len(records)}** shard(s)",
               f"- Max shard duration: **{max_shard_s}s**",
               f"- Critical path (`prepare + max shard`): **{critical_path_s}s** vs ~90m ({baseline_s}s) legacy Python gate (**{ratio}** faster)",
@@ -322,7 +361,7 @@ jobs:
           print("\n".join(lines))
           PY
 
-          if [ "$PREPARE_RESULT" != "success" ] || [ "$SHARD_RESULT" != "success" ]; then
-            echo "kb-journey gate failed (prepare=${PREPARE_RESULT}, shard=${SHARD_RESULT})." >&2
+          if [ "$PREPARE_RESULT" != "success" ] || [ "$SHARD_RESULT" != "success" ] || [ "$GO_REAL_SUITES_RESULT" != "success" ]; then
+            echo "kb-journey gate failed (prepare=${PREPARE_RESULT}, shard=${SHARD_RESULT}, go-real-suites=${GO_REAL_SUITES_RESULT})." >&2
             exit 1
           fi

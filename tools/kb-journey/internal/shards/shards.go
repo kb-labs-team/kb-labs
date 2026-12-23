@@ -20,6 +20,13 @@ import (
 const ManifestSchema = "kb.journey-shards/v1"
 
 var shardNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var pluginPackageRe = regexp.MustCompile(`^@kb-labs/[a-z0-9][a-z0-9-]*$`)
+
+// Valid shard tier values.
+const (
+	TierCore   = "core"
+	TierPlugin = "plugin"
+)
 
 // Manifest describes a disjoint partition of *.journey.yaml specs into vertical shards.
 type Manifest struct {
@@ -34,6 +41,8 @@ type Manifest struct {
 type Shard struct {
 	Name        string   `yaml:"name" json:"name"`
 	Description string   `yaml:"description,omitempty" json:"description,omitempty"`
+	Tier        string   `yaml:"tier,omitempty" json:"tier,omitempty"`
+	Plugin      string   `yaml:"plugin,omitempty" json:"plugin,omitempty"`
 	Specs       []string `yaml:"specs" json:"specs"`
 }
 
@@ -90,6 +99,18 @@ func Parse(raw []byte) (*Manifest, error) {
 			return nil, fmt.Errorf("duplicate shard name %q", sh.Name)
 		}
 		seenShards[sh.Name] = true
+
+		if sh.Tier != "" && sh.Tier != TierCore && sh.Tier != TierPlugin {
+			return nil, fmt.Errorf("shard %q tier %q is invalid (expected %q or %q)", sh.Name, sh.Tier, TierCore, TierPlugin)
+		}
+		if sh.Plugin != "" {
+			if sh.Tier != TierPlugin {
+				return nil, fmt.Errorf("shard %q sets plugin %q but tier must be %q (got %q)", sh.Name, sh.Plugin, TierPlugin, sh.Tier)
+			}
+			if !pluginPackageRe.MatchString(sh.Plugin) {
+				return nil, fmt.Errorf("shard %q plugin %q is invalid (must match %s)", sh.Name, sh.Plugin, pluginPackageRe.String())
+			}
+		}
 
 		if len(sh.Specs) == 0 {
 			return nil, fmt.Errorf("shard %q must declare at least one spec", sh.Name)
@@ -149,6 +170,32 @@ func (m *Manifest) Lookup(name string) (Shard, error) {
 		}
 	}
 	return Shard{}, fmt.Errorf("unknown shard %q (available: %s)", name, strings.Join(m.Names(), ", "))
+}
+
+// FilterByTier returns defensive copies of shards matching tier ("all", "", "core", or "plugin").
+func (m *Manifest) FilterByTier(tier string) ([]Shard, error) {
+	normalized := strings.ToLower(strings.TrimSpace(tier))
+	if normalized == "" || normalized == "all" {
+		out := make([]Shard, len(m.Shards))
+		for i, sh := range m.Shards {
+			cp := sh
+			cp.Specs = append([]string(nil), sh.Specs...)
+			out[i] = cp
+		}
+		return out, nil
+	}
+	if normalized != TierCore && normalized != TierPlugin {
+		return nil, fmt.Errorf("invalid tier %q (expected all, %s, or %s)", tier, TierCore, TierPlugin)
+	}
+	out := make([]Shard, 0, len(m.Shards))
+	for _, sh := range m.Shards {
+		if sh.Tier == normalized {
+			cp := sh
+			cp.Specs = append([]string(nil), sh.Specs...)
+			out = append(out, cp)
+		}
+	}
+	return out, nil
 }
 
 // ResolveSpecs returns absolute filesystem paths (relative to BaseDir when set)
