@@ -84,6 +84,8 @@ func TestRealAuthTransactionsRecoveryAndStreamsSuite(t *testing.T) {
 		t.Skip("node binary not available")
 	}
 	cfg := normalizeTxRecoveryConfig(AuthTransactionsRecoveryAndStreamsConfig{})
+	requirePrebuiltAuthArtifact(t, filepath.Join(cfg.RepoRoot, "services", "gateway", "app", "dist", "index.js"), "services/gateway/app/dist/index.js")
+	requirePrebuiltAuthArtifact(t, filepath.Join(cfg.RepoRoot, "adapters", "sqlite", "dist", "index.js"), "adapters/sqlite/dist/index.js")
 	if cfg.KBCreateBin == "" {
 		built, prov, err := buildCheckoutKBCreate(cfg.RepoRoot)
 		if err != nil {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,6 +72,34 @@ func validateLiveYAMLCaseRun(reportDir string, expectedCases []string) error {
 	return nil
 }
 
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func requirePrebuiltAuthArtifact(t *testing.T, path, label string) {
+	t.Helper()
+	if _, err := os.Stat(path); err == nil {
+		return
+	} else if os.Getenv("REQUIRE_AUTH_DIST") == "1" {
+		t.Fatalf("required prebuilt artifact %s missing at %s: %v", label, path, err)
+	} else {
+		t.Skipf("prebuilt workspace artifact %s missing at %s (build workspace or set REQUIRE_AUTH_DIST=1)", label, path)
+	}
+}
+
 func TestLiveAuthYAMLSpecsExecuteAllScenarios(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node binary not available")
@@ -79,6 +108,8 @@ func TestLiveAuthYAMLSpecsExecuteAllScenarios(t *testing.T) {
 	if err != nil {
 		t.Fatalf("detectAuthRepoRoot: %v", err)
 	}
+	requirePrebuiltAuthArtifact(t, filepath.Join(repoRoot, "services", "gateway", "app", "dist", "index.js"), "services/gateway/app/dist/index.js")
+	requirePrebuiltAuthArtifact(t, filepath.Join(repoRoot, "adapters", "sqlite", "dist", "index.js"), "adapters/sqlite/dist/index.js")
 	journeyDir := filepath.Join(repoRoot, "tools", "kb-journey")
 	harnessJS := filepath.Join(journeyDir, "suites", "auth", "testdata", "yaml_live_harness.mjs")
 	if _, err := os.Stat(harnessJS); err != nil {
@@ -125,7 +156,7 @@ func TestLiveAuthYAMLSpecsExecuteAllScenarios(t *testing.T) {
 			if err != nil {
 				t.Fatalf("StdoutPipe: %v", err)
 			}
-			var hStderr bytes.Buffer
+			var hStderr syncBuffer
 			hCmd.Stderr = &hStderr
 			if err := hCmd.Start(); err != nil {
 				t.Fatalf("start yaml_live_harness: %v", err)

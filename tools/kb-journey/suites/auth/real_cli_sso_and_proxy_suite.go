@@ -1302,12 +1302,12 @@ func detectAuthRepoRoot() (string, error) {
 		return "", err
 	}
 	for {
-		if _, err := os.Stat(filepath.Join(dir, "services", "gateway", "app", "dist", "index.js")); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, "services", "gateway", "app", "package.json")); err == nil {
 			return dir, nil
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", errors.New("could not locate worktree root containing services/gateway/app/dist/index.js")
+			return "", errors.New("could not locate worktree root containing services/gateway/app/package.json")
 		}
 		dir = parent
 	}
