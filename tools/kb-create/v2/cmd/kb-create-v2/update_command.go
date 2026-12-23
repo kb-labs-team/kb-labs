@@ -399,7 +399,7 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	if err != nil {
 		return updateCommandResult{}, contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "verified active lock and receipt", err)
 	}
-	if err := marketplace.ValidateReleaseDefaultOwnership(preservedEntries, previousCatalog.MarketplaceDefaults); err != nil {
+	if err := marketplace.ValidateReleaseDefaultOwnership(preservedEntries, runtime.LocalizeMarketplaceNpmPins(previousCatalog.MarketplaceDefaults, previousReceipt.Plan.MarketplaceNpmURL)); err != nil {
 		return updateCommandResult{}, contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "active sealed release-default ownership", err)
 	}
 	deps.MarketplacePreservedEntries = preservedEntries
