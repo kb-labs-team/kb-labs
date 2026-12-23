@@ -977,6 +977,7 @@ func newListShardsCommand() *cobra.Command {
 	var (
 		shardsFile string
 		suitesDir  string
+		tierFilter string
 	)
 	cmd := &cobra.Command{
 		Use:   "list-shards",
@@ -993,16 +994,26 @@ func newListShardsCommand() *cobra.Command {
 						diag.WithHint("Assign every *.journey.yaml under suites/ to exactly one shard."))
 				}
 			}
+			filtered, err := m.FilterByTier(tierFilter)
+			if err != nil {
+				return diag.New("KB_RUNTIME_INPUT_INVALID", err.Error(),
+					diag.WithHint("Pass --tier all, core, or plugin."))
+			}
+			names := make([]string, len(filtered))
+			for i, sh := range filtered {
+				names[i] = sh.Name
+			}
 			return result.Return(map[string]any{
 				"schema": m.Schema,
-				"count":  len(m.Shards),
-				"names":  m.Names(),
-				"shards": m.Shards,
+				"count":  len(filtered),
+				"names":  names,
+				"shards": filtered,
 			})
 		},
 	}
 	cmd.Flags().StringVar(&shardsFile, "shards-file", "shards.yaml", "Path to the shards.yaml manifest")
 	cmd.Flags().StringVar(&suitesDir, "suites-dir", "", "Optional suites directory to verify full disjoint coverage")
+	cmd.Flags().StringVar(&tierFilter, "tier", "all", "Filter shards by tier: all, core, or plugin")
 	return cmd
 }
 

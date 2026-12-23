@@ -31,13 +31,14 @@ import {
 
 const FULL_SHA = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0';
 
-test('loadOfficialAllowlist loads configured adapters, eight official plugins, and excluded plugins', () => {
+test('loadOfficialAllowlist loads configured adapters, seven official plugins, and excluded plugins', () => {
   const allowlist = loadOfficialAllowlist();
   assert.ok(allowlist.adapters.has('@kb-labs/adapters-fs'));
   assert.ok(allowlist.plugins.has('@kb-labs/commit'));
-  assert.equal(allowlist.plugins.size, 8);
+  assert.equal(allowlist.plugins.size, 7);
   assert.ok(allowlist.excludedPlugins.has('@kb-labs/quality'));
   assert.ok(allowlist.excludedPlugins.has('@kb-labs/steward'));
+  assert.ok(allowlist.excludedPlugins.has('@kb-labs/viewer'));
   assert.ok(allowlist.defaultAdapters.has('@kb-labs/adapters-fs'));
 });
 
@@ -54,6 +55,14 @@ test('validateReleaseSelection accepts allowlisted official packages and rejects
 
   assert.throws(() => validateReleaseSelection({
     packages: ['@kb-labs/quality'],
+    channel: 'canary',
+    operation: 'build-publish',
+    sourceSha: FULL_SHA,
+    allowlist,
+  }), /Excluded plugin/);
+
+  assert.throws(() => validateReleaseSelection({
+    packages: ['@kb-labs/viewer'],
     channel: 'canary',
     operation: 'build-publish',
     sourceSha: FULL_SHA,
@@ -611,19 +620,19 @@ test('verifyPackedTarballIdentity rejects name or version mismatches against pla
 });
 
 test('stampManifestVersionText preserves indentation, CRLF, and trailing newline handling', () => {
-  const lf = '{\n  "name": "@kb-labs/viewer",\n  "version": "2.121.0",\n  "sideEffects": ["**/*.css"]\n}\n';
-  const stampedLf = stampManifestVersionText(lf, '2.121.0-canary.1.gf2a604e', { expectedName: '@kb-labs/viewer' });
+  const lf = '{\n  "name": "@kb-labs/ops",\n  "version": "2.121.0",\n  "sideEffects": ["**/*.css"]\n}\n';
+  const stampedLf = stampManifestVersionText(lf, '2.121.0-canary.1.gf2a604e', { expectedName: '@kb-labs/ops' });
   assert.equal(JSON.parse(stampedLf).version, '2.121.0-canary.1.gf2a604e');
   assert.equal(stampedLf.endsWith('\n'), true);
   assert.equal(stampedLf.includes('\r\n'), false);
-  assert.match(stampedLf, /^\{\n  "name": "@kb-labs\/viewer"/);
+  assert.match(stampedLf, /^\{\n  "name": "@kb-labs\/ops"/);
 
-  const crlfNoTail = '{\r\n\t"name": "@kb-labs/viewer",\r\n\t"version": "2.121.0"\r\n}';
+  const crlfNoTail = '{\r\n\t"name": "@kb-labs/ops",\r\n\t"version": "2.121.0"\r\n}';
   const stampedCrlf = stampManifestVersionText(crlfNoTail, '2.121.0-canary.2.gf2a604e');
   assert.equal(JSON.parse(stampedCrlf).version, '2.121.0-canary.2.gf2a604e');
   assert.equal(stampedCrlf.includes('\r\n'), true);
   assert.equal(stampedCrlf.endsWith('\n'), false);
-  assert.match(stampedCrlf, /^\{\r\n\t"name": "@kb-labs\/viewer"/);
+  assert.match(stampedCrlf, /^\{\r\n\t"name": "@kb-labs\/ops"/);
 
   assert.throws(
     () => stampManifestVersionText(lf, 'not-semver'),
@@ -638,13 +647,13 @@ test('stampManifestVersionText preserves indentation, CRLF, and trailing newline
 test('packMarketplacePackageWithStampedVersion stamps tarball version and always restores original package.json bytes', () => {
   const tempRoot = mkdtempSync(join(tmpdir(), 'kb-mp-pack-stamp-'));
   try {
-    const pkgDir = join(tempRoot, 'plugins', 'viewer');
+    const pkgDir = join(tempRoot, 'plugins', 'ops');
     const artifactsDir = join(tempRoot, 'artifacts');
     mkdirSync(pkgDir, { recursive: true });
     mkdirSync(artifactsDir, { recursive: true });
 
     // Intentionally keep inline array formatting to verify byte-for-byte restoration.
-    const originalRaw = '{\n  "name": "@kb-labs/viewer",\n  "version": "2.121.0",\n  "sideEffects": ["**/*.css"]\n}\n';
+    const originalRaw = '{\n  "name": "@kb-labs/ops",\n  "version": "2.121.0",\n  "sideEffects": ["**/*.css"]\n}\n';
     const pkgJsonPath = join(pkgDir, 'package.json');
     writeFileSync(pkgJsonPath, originalRaw, 'utf8');
 
@@ -652,15 +661,15 @@ test('packMarketplacePackageWithStampedVersion stamps tarball version and always
     const commands = [];
 
     const packed = packMarketplacePackageWithStampedVersion({
-      name: '@kb-labs/viewer',
+      name: '@kb-labs/ops',
       version: plannedVersion,
       artifactsDir,
       cwd: tempRoot,
       execFileSyncImpl: (cmd, args, opts) => {
         commands.push({ cmd, args, cwd: opts?.cwd });
         if (cmd === 'pnpm' && args[0] === '--filter') {
-          assert.deepEqual(args, ['--filter', '@kb-labs/viewer', 'list', '--depth', '-1', '--json']);
-          return JSON.stringify([{ name: '@kb-labs/viewer', version: '2.121.0', path: pkgDir }]);
+          assert.deepEqual(args, ['--filter', '@kb-labs/ops', 'list', '--depth', '-1', '--json']);
+          return JSON.stringify([{ name: '@kb-labs/ops', version: '2.121.0', path: pkgDir }]);
         }
         if (cmd === 'pnpm' && args[0] === 'pack') {
           assert.equal(opts?.cwd, pkgDir);
@@ -672,7 +681,7 @@ test('packMarketplacePackageWithStampedVersion stamps tarball version and always
           const stagePkgDir = join(stageDir, 'package');
           mkdirSync(stagePkgDir, { recursive: true });
           writeFileSync(join(stagePkgDir, 'package.json'), readFileSync(pkgJsonPath));
-          const tarballPath = join(artifactsDir, `kb-labs-viewer-${plannedVersion}.tgz`);
+          const tarballPath = join(artifactsDir, `kb-labs-ops-${plannedVersion}.tgz`);
           execFileSync('tar', ['-czf', tarballPath, '-C', stageDir, 'package']);
           return `${tarballPath}\n`;
         }
@@ -680,10 +689,10 @@ test('packMarketplacePackageWithStampedVersion stamps tarball version and always
       },
     });
 
-    assert.equal(packed.name, '@kb-labs/viewer');
-    assert.equal(packed.identity, '@kb-labs/viewer');
+    assert.equal(packed.name, '@kb-labs/ops');
+    assert.equal(packed.identity, '@kb-labs/ops');
     assert.equal(packed.version, plannedVersion);
-    assert.equal(packed.tarball, `kb-labs-viewer-${plannedVersion}.tgz`);
+    assert.equal(packed.tarball, `kb-labs-ops-${plannedVersion}.tgz`);
     assert.match(packed.sha256, /^[a-f0-9]{64}$/);
     assert.match(packed.integrity, /^sha256-/);
     assert.equal(readFileSync(pkgJsonPath, 'utf8'), originalRaw);
@@ -691,7 +700,7 @@ test('packMarketplacePackageWithStampedVersion stamps tarball version and always
 
     // Failure path: original package.json bytes must still be restored byte-for-byte.
     assert.throws(() => packMarketplacePackageWithStampedVersion({
-      name: '@kb-labs/viewer',
+      name: '@kb-labs/ops',
       version: plannedVersion,
       packageDir: pkgDir,
       artifactsDir,
@@ -707,7 +716,7 @@ test('packMarketplacePackageWithStampedVersion stamps tarball version and always
 
     // Direct helper failure path and workspace resolution error check.
     assert.throws(() => withStampedPackageVersion(
-      { packageDir: pkgDir, expectedName: '@kb-labs/viewer', version: plannedVersion },
+      { packageDir: pkgDir, expectedName: '@kb-labs/ops', version: plannedVersion },
       () => {
         assert.equal(JSON.parse(readFileSync(pkgJsonPath, 'utf8')).version, plannedVersion);
         throw new Error('boom');
@@ -715,7 +724,7 @@ test('packMarketplacePackageWithStampedVersion stamps tarball version and always
     ), /boom/);
     assert.equal(readFileSync(pkgJsonPath, 'utf8'), originalRaw);
 
-    assert.throws(() => resolveWorkspacePackageDir('@kb-labs/viewer', {
+    assert.throws(() => resolveWorkspacePackageDir('@kb-labs/ops', {
       execFileSyncImpl: () => JSON.stringify([]),
     }), /Could not resolve workspace directory/);
   } finally {

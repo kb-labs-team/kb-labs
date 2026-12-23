@@ -354,13 +354,20 @@ func TestOfficialPluginsStructureSmoke(t *testing.T) {
 	repoRoot := repoRootFromPluginTest(t)
 
 	type officialPluginSpec struct {
-		dir      string
-		pkgName  string
-		manifest string
+		dir            string
+		pkgName        string
+		manifest       string
+		requireStudio  bool
+		requiredExport []string
 	}
 	specs := []officialPluginSpec{
-		{dir: "plugins/ops", pkgName: "@kb-labs/ops", manifest: "./dist/manifest.js"},
-		{dir: "plugins/viewer", pkgName: "@kb-labs/viewer", manifest: "./dist/manifest.js"},
+		{dir: "plugins/commit", pkgName: "@kb-labs/commit", manifest: "./dist/manifest.js", requireStudio: true, requiredExport: []string{".", "./plugin-manifest", "./contracts", "./core"}},
+		{dir: "plugins/mind", pkgName: "@kb-labs/mind", manifest: "./dist/manifest.js", requireStudio: false, requiredExport: []string{".", "./plugin-manifest", "./contracts", "./core"}},
+		{dir: "plugins/agents", pkgName: "@kb-labs/agents", manifest: "./dist/manifest.js", requireStudio: true, requiredExport: []string{".", "./plugin-manifest", "./contracts", "./core"}},
+		{dir: "plugins/review", pkgName: "@kb-labs/review", manifest: "./dist/manifest.js", requireStudio: false, requiredExport: []string{".", "./plugin-manifest", "./contracts", "./core"}},
+		{dir: "plugins/release", pkgName: "@kb-labs/release", manifest: "./dist/manifest.js", requireStudio: true, requiredExport: []string{".", "./contracts", "./core"}},
+		{dir: "plugins/ops", pkgName: "@kb-labs/ops", manifest: "./dist/manifest.js", requireStudio: true, requiredExport: []string{".", "./plugin-manifest", "./contracts", "./core"}},
+		{dir: "plugins/analytics", pkgName: "@kb-labs/analytics", manifest: "./dist/manifest.js", requireStudio: true, requiredExport: []string{".", "./plugin-manifest"}},
 	}
 
 	for _, spec := range specs {
@@ -390,7 +397,7 @@ func TestOfficialPluginsStructureSmoke(t *testing.T) {
 			if pkg.KB.Manifest != spec.manifest {
 				t.Fatalf("kb.manifest = %q, want %q", pkg.KB.Manifest, spec.manifest)
 			}
-			for _, expKey := range []string{".", "./plugin-manifest", "./contracts", "./core"} {
+			for _, expKey := range spec.requiredExport {
 				if _, ok := pkg.Exports[expKey]; !ok {
 					t.Fatalf("package.json missing export %q", expKey)
 				}
@@ -416,7 +423,11 @@ func TestOfficialPluginsStructureSmoke(t *testing.T) {
 				}
 			}
 
-			for _, required := range []string{"tsup.config.ts", "rspack.studio.config.mjs", "tsconfig.json", "locales/en.json", "locales/ru.json"} {
+			requiredFiles := []string{"tsup.config.ts", "tsconfig.json", "locales/en.json", "locales/ru.json"}
+			if spec.requireStudio {
+				requiredFiles = append(requiredFiles, "rspack.studio.config.mjs")
+			}
+			for _, required := range requiredFiles {
 				if _, err := os.Stat(filepath.Join(pluginRoot, filepath.FromSlash(required))); err != nil {
 					t.Fatalf("missing required plugin file %s: %v", required, err)
 				}

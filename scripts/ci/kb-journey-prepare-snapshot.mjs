@@ -13,11 +13,24 @@ export const ALL_SHARDS = Object.freeze([
   'platform',
   'auth-secured',
   'marketplace',
-  'runtime-mcp-mind',
+  'runtime-mcp',
   'runtime-workflows',
   'studio-live',
   'foreign-repo-smoke',
+  'plugin-mind',
 ]);
+
+export const SHARD_TIERS = Object.freeze({
+  foundation: 'core',
+  platform: 'core',
+  'auth-secured': 'core',
+  marketplace: 'core',
+  'runtime-mcp': 'core',
+  'runtime-workflows': 'core',
+  'studio-live': 'core',
+  'foreign-repo-smoke': 'core',
+  'plugin-mind': 'plugin',
+});
 
 export const MACOS_RELEASE1_SHARDS = Object.freeze([
   'foundation',
@@ -152,6 +165,36 @@ export function normalizeOsFilter(osFilter) {
   );
 }
 
+/**
+ * Normalizes and validates `--tier-filter` ("core", "plugin", or "all").
+ * Defaults to "all" when omitted.
+ */
+export function normalizeTierFilter(tierFilter) {
+  if (tierFilter === undefined || tierFilter === null) {
+    return 'all';
+  }
+  if (typeof tierFilter !== 'string') {
+    throw new Error('--tier-filter requires a string value (<core|plugin|all>).');
+  }
+
+  const normalized = tierFilter.trim().toLowerCase();
+  if (normalized === 'all' || normalized === 'core' || normalized === 'plugin') {
+    return normalized;
+  }
+
+  throw new Error(
+    `Unsupported --tier-filter "${tierFilter}". Expected "core", "plugin", or "all".`,
+  );
+}
+
+function applyTierFilter(allShards, tierFilter, shardTiers = SHARD_TIERS) {
+  const normalizedTier = normalizeTierFilter(tierFilter);
+  if (normalizedTier === 'all') {
+    return [...allShards];
+  }
+  return allShards.filter((shard) => shardTiers[shard] === normalizedTier);
+}
+
 function applyShardFilter(candidatesByOs, requestedShards, scopeLabel) {
   if (requestedShards === null) {
     return candidatesByOs;
@@ -185,16 +228,17 @@ function applyShardFilter(candidatesByOs, requestedShards, scopeLabel) {
  * Fails closed when osFilter is invalid or any requested shard ID is absent from the
  * active OS shard list(s).
  */
-export function selectMatrix({ osFilter = 'all', shardFilter, allShards = ALL_SHARDS } = {}) {
+export function selectMatrix({ osFilter = 'all', shardFilter, tierFilter = 'all', allShards = ALL_SHARDS, shardTiers = SHARD_TIERS } = {}) {
   const normalizedOs = normalizeOsFilter(osFilter);
   const requested = parseShardFilter(shardFilter);
+  const tierShards = applyTierFilter(allShards, tierFilter, shardTiers);
 
   const active = {};
   if (normalizedOs === 'all' || normalizedOs === 'linux') {
-    active.linux = selectShardsForOS('linux', allShards);
+    active.linux = selectShardsForOS('linux', tierShards);
   }
   if (normalizedOs === 'all' || normalizedOs === 'macos') {
-    active.macos = selectShardsForOS('macos', allShards);
+    active.macos = selectShardsForOS('macos', tierShards);
   }
 
   const scopeLabel =
@@ -433,11 +477,15 @@ function runMatrixCli(flags) {
   if (flags['os-filter'] === true) {
     throw new Error('--os-filter requires a value (<linux|macos|all>).');
   }
+  if (flags['tier-filter'] === true) {
+    throw new Error('--tier-filter requires a value (<core|plugin|all>).');
+  }
 
   if (flags.os !== undefined) {
     const osName = String(flags.os).trim().toLowerCase();
     // Validate --os before comparing against --os-filter.
-    const osShards = selectShardsForOS(String(flags.os));
+    const tierShards = applyTierFilter(ALL_SHARDS, flags['tier-filter']);
+    const osShards = selectShardsForOS(String(flags.os), tierShards);
     if (flags['os-filter'] !== undefined) {
       const osFilter = normalizeOsFilter(flags['os-filter']);
       if (osFilter !== 'all' && osFilter !== osName) {
@@ -453,6 +501,7 @@ function runMatrixCli(flags) {
   const matrix = selectMatrix({
     osFilter: flags['os-filter'],
     shardFilter: flags['shard-filter'],
+    tierFilter: flags['tier-filter'],
   });
 
   if (flags['github-output']) {

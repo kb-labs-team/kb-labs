@@ -47,13 +47,32 @@ func TestRepoShardsManifestCoversEverySuiteExactlyOnce(t *testing.T) {
 		"platform",
 		"auth-secured",
 		"marketplace",
-		"runtime-mcp-mind",
+		"runtime-mcp",
 		"runtime-workflows",
 		"studio-live",
 		"foreign-repo-smoke",
+		"plugin-mind",
 	}
 	if got := m.Names(); !reflect.DeepEqual(got, wantNames) {
 		t.Fatalf("shard names mismatch: got %v, want %v", got, wantNames)
+	}
+
+	coreShards, err := m.FilterByTier(TierCore)
+	if err != nil {
+		t.Fatalf("FilterByTier(core) failed: %v", err)
+	}
+	if len(coreShards) != 8 {
+		t.Fatalf("expected 8 core shards, got %d: %+v", len(coreShards), coreShards)
+	}
+	pluginShards, err := m.FilterByTier(TierPlugin)
+	if err != nil {
+		t.Fatalf("FilterByTier(plugin) failed: %v", err)
+	}
+	if len(pluginShards) != 1 || pluginShards[0].Name != "plugin-mind" || pluginShards[0].Plugin != "@kb-labs/mind" {
+		t.Fatalf("unexpected plugin shards: %+v", pluginShards)
+	}
+	if _, err := m.FilterByTier("unknown"); err == nil {
+		t.Fatalf("expected FilterByTier(unknown) to fail")
 	}
 }
 
@@ -156,6 +175,21 @@ func TestParseRejectsInvalidManifests(t *testing.T) {
 			name:    "non journey yaml rejected",
 			yaml:    "schema: kb.journey-shards/v1\nshards:\n  - name: a\n    specs: [steps/auth-login.step.yaml]\n",
 			wantErr: "must end with .journey.yaml",
+		},
+		{
+			name:    "invalid tier rejected",
+			yaml:    "schema: kb.journey-shards/v1\nshards:\n  - name: a\n    tier: experimental\n    specs: [suites/a/x.journey.yaml]\n",
+			wantErr: "tier \"experimental\" is invalid",
+		},
+		{
+			name:    "plugin on core shard rejected",
+			yaml:    "schema: kb.journey-shards/v1\nshards:\n  - name: a\n    tier: core\n    plugin: \"@kb-labs/mind\"\n    specs: [suites/a/x.journey.yaml]\n",
+			wantErr: "tier must be \"plugin\"",
+		},
+		{
+			name:    "invalid plugin package name rejected",
+			yaml:    "schema: kb.journey-shards/v1\nshards:\n  - name: a\n    tier: plugin\n    plugin: \"mind\"\n    specs: [suites/a/x.journey.yaml]\n",
+			wantErr: "plugin \"mind\" is invalid",
 		},
 	}
 

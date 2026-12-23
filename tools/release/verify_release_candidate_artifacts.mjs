@@ -13,7 +13,7 @@ import { readPlatformReleaseConfig, releaseFlowRootPackages, shippedPlatformPack
 
 const EXPECTED_PLUGINS = [
   '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/review', '@kb-labs/commit',
-  '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/viewer',
+  '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics',
 ];
 const EXPECTED_NPM_REGISTRY = 'https://registry.npmjs.org';
 
