@@ -530,3 +530,190 @@ func TestBootstrapMarketplaceDefaultsLocalizesNpmPinsAtExecutionBoundary(t *test
 		t.Fatalf("empty MarketplaceNpmURL modified catalog URLs: %#v", unlocalized[0])
 	}
 }
+
+// case: S-023.23
+func TestRollbackValidatesLocalizedReleaseDefaultOwnership(t *testing.T) {
+	const (
+		catalogNpmURL = "https://registry.npmjs.org"
+		localNpmURL   = "http://127.0.0.1:51508"
+		spoofedURL    = "https://evil.example.test"
+	)
+	oldPin := contracts.MarketplacePackagePin{
+		ID: "analytics-sqlite", Package: "@kb-labs/adapters-analytics-sqlite", Version: "1.0.0",
+		SHA256: strings.Repeat("1", 64), Integrity: "sha512-old",
+		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: catalogNpmURL},
+	}
+	newPin := contracts.MarketplacePackagePin{
+		ID: "analytics-sqlite", Package: "@kb-labs/adapters-analytics-sqlite", Version: "1.1.0",
+		SHA256: strings.Repeat("2", 64), Integrity: "sha512-new",
+		Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: catalogNpmURL},
+	}
+	bootstrapFor := func(want contracts.MarketplacePackagePin) MarketplaceBootstrapper {
+		return marketplaceBootstrapFunc(func(_ context.Context, stage string, pins []contracts.MarketplacePackagePin, _ []marketplace.PreservedEntry, _ []contracts.Artifact, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+			if len(pins) != 1 || !reflect.DeepEqual(pins[0], want) {
+				t.Fatalf("bootstrap pins = %#v, want %#v", pins, want)
+			}
+			item := marketplace.Item{
+				Version: want.Version, Package: want.Package, Integrity: want.Integrity,
+				ResolvedPath: "node_modules/" + want.Package, Source: "marketplace",
+				MarketplaceSource: want.Source.Kind, MarketplaceSourceURL: want.Source.URL,
+				SignatureStatus: "unsigned", ArtifactSHA256: want.SHA256,
+				ManagedBy: "release-default", Enabled: true,
+			}
+			lockData, err := json.Marshal(marketplace.Lock{Schema: marketplace.Schema, Adapters: map[string]marketplace.Item{want.ID: item}})
+			if err != nil {
+				return nil, err
+			}
+			if err := os.MkdirAll(filepath.Join(stage, ".kb"), 0o700); err != nil {
+				return nil, err
+			}
+			packageJSON := filepath.Join(stage, "node_modules", filepath.FromSlash(want.Package), "package.json")
+			if err := os.MkdirAll(filepath.Dir(packageJSON), 0o700); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(packageJSON, []byte(fmt.Sprintf(`{"name":%q,"version":%q}`, want.Package, want.Version)), 0o600); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(filepath.Join(stage, ".kb", "marketplace.lock"), lockData, 0o600); err != nil {
+				return nil, err
+			}
+			return []contracts.MarketplaceInstallRecord{{
+				ID: want.ID, Package: want.Package, Spec: want.Package + "@" + want.Version,
+				Version: want.Version, SHA256: want.SHA256, Integrity: want.Integrity,
+				PrimaryKind: "adapter", Source: want.Source.Kind, SourceURL: want.Source.URL, SignatureStatus: "unsigned",
+			}}, nil
+		})
+	}
+	localizedOld := LocalizeMarketplaceNpmPins([]contracts.MarketplacePackagePin{oldPin}, localNpmURL)[0]
+	localizedNew := LocalizeMarketplaceNpmPins([]contracts.MarketplacePackagePin{newPin}, localNpmURL)[0]
+
+	setupSnapshot := func(t *testing.T) (string, string, string) {
+		t.Helper()
+		root := t.TempDir()
+		initial := planIn(root, "rollback-localized-old")
+		initial.MarketplaceNpmURL = localNpmURL
+		initial.MarketplaceDefaults = []contracts.MarketplacePackagePin{oldPin}
+		initial.Artifacts = []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb/platform", Version: "2.0.0"}}
+		if _, err := Apply(context.Background(), initial, Dependencies{
+			Artifacts: &fakeInstaller{}, Host: &fakeHostStart{},
+			MarketplaceBootstrap: bootstrapFor(localizedOld), Clock: fixedClock{Time: time.Unix(1, 0)},
+		}); err != nil {
+			t.Fatalf("initial apply: %v", err)
+		}
+		target := planIn(root, "rollback-localized-new")
+		target.MarketplaceNpmURL = localNpmURL
+		target.MarketplaceDefaults = []contracts.MarketplacePackagePin{newPin}
+		target.Artifacts = []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb/platform", Version: "2.1.0"}}
+		if _, _, err := Update(context.Background(), target, Dependencies{
+			Artifacts: &fakeInstaller{}, Probe: &fakeProbe{},
+			MarketplaceBootstrap: bootstrapFor(localizedNew), Clock: fixedClock{Time: time.Unix(2, 0)},
+		}); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+		active, err := receiptpkg.Read(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshotDir, err := installerSnapshots(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return root, active.SnapshotID, snapshotDir
+	}
+
+	// Happy path: unlocalized MarketplaceOwnershipPins keeps ValidateMarketplacePinSubset
+	// sealed-catalog-exact while ValidateReleaseDefaultOwnership accepts active.Plan.MarketplaceNpmURL.
+	t.Run("accepts localized lock entry matching active MarketplaceNpmURL", func(t *testing.T) {
+		root, snapshot, _ := setupSnapshot(t)
+		if _, err := Rollback(root, snapshot, Dependencies{
+			Artifacts:                &fakeInstaller{restorePackageRoot: root},
+			MarketplaceBootstrap:     bootstrapFor(localizedOld),
+			MarketplaceOwnershipPins: []contracts.MarketplacePackagePin{oldPin},
+			MarketplaceLockSourceRoot: root,
+			Clock:                    fixedClock{Time: time.Unix(3, 0)},
+		}); err != nil {
+			t.Fatalf("rollback with localized release-default marker failed: %v", err)
+		}
+		restored, err := receiptpkg.Read(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if restored.Plan.MarketplaceDefaults[0].Source.URL != catalogNpmURL {
+			t.Fatalf("restored receipt MarketplaceDefaults URL = %q, want sealed %q", restored.Plan.MarketplaceDefaults[0].Source.URL, catalogNpmURL)
+		}
+	})
+
+	// Negative cases: spoofed URL, mismatched sha256/integrity, or unsealed pin URL must still fail closed.
+	rewriteSnapshotLock := func(t *testing.T, snapshotDir, snapshotID string, mutate func(*marketplace.Item)) {
+		t.Helper()
+		snap, err := receiptpkg.ReadSnapshot(snapshotDir, snapshotID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lock marketplace.Lock
+		if err := json.Unmarshal(snap.Files[".kb/marketplace.lock"], &lock); err != nil {
+			t.Fatal(err)
+		}
+		item := lock.Adapters[oldPin.ID]
+		mutate(&item)
+		lock.Adapters[oldPin.ID] = item
+		encoded, err := json.Marshal(lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap.Files[".kb/marketplace.lock"] = encoded
+		raw, err := json.MarshalIndent(snap, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(snapshotDir, snapshotID+".json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("rejects spoofed marketplaceSourceUrl", func(t *testing.T) {
+		root, snapshot, snapshotDir := setupSnapshot(t)
+		rewriteSnapshotLock(t, snapshotDir, snapshot, func(item *marketplace.Item) {
+			item.MarketplaceSourceURL = spoofedURL
+		})
+		_, err := Rollback(root, snapshot, Dependencies{
+			Artifacts:                &fakeInstaller{restorePackageRoot: root},
+			MarketplaceBootstrap:     bootstrapFor(localizedOld),
+			MarketplaceOwnershipPins: []contracts.MarketplacePackagePin{oldPin},
+			Clock:                    fixedClock{Time: time.Unix(3, 0)},
+		})
+		if err == nil || !strings.Contains(err.Error(), "release-default marker") {
+			t.Fatalf("rollback error = %v, want release-default ownership rejection", err)
+		}
+	})
+
+	t.Run("rejects mismatched sha256 and integrity", func(t *testing.T) {
+		root, snapshot, snapshotDir := setupSnapshot(t)
+		rewriteSnapshotLock(t, snapshotDir, snapshot, func(item *marketplace.Item) {
+			item.ArtifactSHA256 = strings.Repeat("f", 64)
+			item.Integrity = "sha512-tampered"
+		})
+		_, err := Rollback(root, snapshot, Dependencies{
+			Artifacts:                &fakeInstaller{restorePackageRoot: root},
+			MarketplaceBootstrap:     bootstrapFor(localizedOld),
+			MarketplaceOwnershipPins: []contracts.MarketplacePackagePin{oldPin},
+			Clock:                    fixedClock{Time: time.Unix(3, 0)},
+		})
+		if err == nil || !strings.Contains(err.Error(), "release-default marker") {
+			t.Fatalf("rollback error = %v, want release-default ownership rejection", err)
+		}
+	})
+
+	t.Run("ValidateMarketplacePinSubset stays sealed-catalog-exact", func(t *testing.T) {
+		root, snapshot, _ := setupSnapshot(t)
+		_, err := Rollback(root, snapshot, Dependencies{
+			Artifacts:                &fakeInstaller{restorePackageRoot: root},
+			MarketplaceBootstrap:     bootstrapFor(localizedOld),
+			MarketplaceOwnershipPins: []contracts.MarketplacePackagePin{localizedOld},
+			Clock:                    fixedClock{Time: time.Unix(3, 0)},
+		})
+		if err == nil || !strings.Contains(err.Error(), "do not match the verified target release") {
+			t.Fatalf("rollback error = %v, want sealed pin subset rejection", err)
+		}
+	})
+}

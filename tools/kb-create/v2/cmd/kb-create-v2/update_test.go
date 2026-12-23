@@ -3558,3 +3558,220 @@ func TestUpdateInheritsActivePlatformChannelUnlessOverridden(t *testing.T) {
 		t.Fatalf("updated receipt platformChannel = %q, want %q", got, contracts.ChannelStable)
 	}
 }
+
+// case: S-023.23
+func TestUpdateValidatesLocalizedReleaseDefaultOwnership(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const (
+		catalogNpmURL = "https://registry.npmjs.org"
+		localNpmURL   = "http://127.0.0.1:51508"
+		spoofedURL    = "https://evil.example.test"
+		oldVer        = "2.122.0-canary.111111111"
+		newVer        = "2.122.0-canary.222222222"
+	)
+	oldArchive := testfixtures.PackageTarball("@kb-labs/adapters-analytics-sqlite", "1.0.0", nil)
+	oldDigest := sha256.Sum256(oldArchive)
+	oldIntegrity := sha512.Sum512(oldArchive)
+	oldPin := contracts.MarketplacePackagePin{
+		ID:              "analytics-sqlite",
+		Package:         "@kb-labs/adapters-analytics-sqlite",
+		Version:         "1.0.0",
+		PlatformVersion: oldVer,
+		SHA256:          hex.EncodeToString(oldDigest[:]),
+		Integrity:       "sha512-" + base64.StdEncoding.EncodeToString(oldIntegrity[:]),
+		Source:          contracts.MarketplaceSourcePin{Kind: "npm", URL: catalogNpmURL},
+	}
+	newArchive := testfixtures.PackageTarball("@kb-labs/adapters-analytics-sqlite", "1.1.0", nil)
+	newDigest := sha256.Sum256(newArchive)
+	newIntegrity := sha512.Sum512(newArchive)
+	newPin := contracts.MarketplacePackagePin{
+		ID:              "analytics-sqlite",
+		Package:         "@kb-labs/adapters-analytics-sqlite",
+		Version:         "1.1.0",
+		PlatformVersion: newVer,
+		SHA256:          hex.EncodeToString(newDigest[:]),
+		Integrity:       "sha512-" + base64.StdEncoding.EncodeToString(newIntegrity[:]),
+		Source:          contracts.MarketplaceSourcePin{Kind: "npm", URL: catalogNpmURL},
+	}
+
+	buildRelease := func(version string, pin contracts.MarketplacePackagePin) (string, []byte, *contracts.HostSpec) {
+		cat := testReleaseCatalog(t, version)
+		cat.Platforms[0].Config = []catalog.ConfigRequirement{
+			{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`},
+		}
+		hostSpec := testHostOnFreePort(t)
+		cat.Platforms[0].Host = hostSpec
+		cat.Platforms[0].Profiles = map[string]contracts.ServiceGraph{
+			"default": {PlatformVersion: version, Services: []contracts.Service{{ID: "gateway", Command: "gateway", Port: freeLoopbackPort(t)}}},
+		}
+		cat.Adapters = []catalog.Adapter{{
+			Component:  catalog.Component{ID: pin.ID, Package: pin.Package, Version: pin.Version, Tarball: "https://example.test/analytics-sqlite.tgz", SHA256: pin.SHA256},
+			Provides:   []string{"analytics"},
+			DefaultFor: []string{"analytics"},
+		}}
+		cat.Platforms[0].AdapterRefs = []catalog.AdapterRef{{ID: pin.ID, Package: pin.Package, Version: pin.Version, SHA256: pin.SHA256}}
+		cat.MarketplaceDefaults = []contracts.MarketplacePackagePin{pin}
+		cat.Channels = map[contracts.Channel]string{contracts.ChannelCanary: version}
+		sealed, err := sealTestCatalog(t, cat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(sealed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		indexPath := filepath.Join(t.TempDir(), "release-index.json")
+		if err := os.WriteFile(indexPath, encoded, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return indexPath, encoded, hostSpec
+	}
+
+	setupInstall := func(t *testing.T, lockSourceURL, lockSHA256, lockIntegrity string) (string, string) {
+		t.Helper()
+		_, oldIndexBytes, oldHost := buildRelease(oldVer, oldPin)
+		targetIndexPath, _, _ := buildRelease(newVer, newPin)
+		root := filepath.Join(t.TempDir(), "platform")
+		emptyComponents := []string{}
+		writeVersionedReceipt(t, root, contracts.InstallReceipt{
+			ID: "receipt-localized-ownership",
+			Plan: contracts.ResolvedInstallPlan{
+				Schema:              contracts.ResolvedPlanSchema,
+				PlatformChannel:     string(contracts.ChannelCanary),
+				MarketplaceNpmURL:   localNpmURL,
+				MarketplaceDefaults: []contracts.MarketplacePackagePin{oldPin},
+				Request: contracts.InstallRequest{
+					Schema:            contracts.RequestSchema,
+					PlatformRoot:      root,
+					Platform:          contracts.VersionSelector{Channel: contracts.ChannelCanary},
+					Policy:            contracts.PolicyStrict,
+					ServiceProfile: "default",
+					Components:     &emptyComponents,
+				},
+				ServiceGraph: contracts.ServiceGraph{
+					PlatformVersion: oldVer,
+					Profile:         "default",
+					Services:        []contracts.Service{{ID: "gateway", Command: "gateway"}},
+				},
+				Host:           oldHost,
+				Artifacts:      []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb/platform", Version: oldVer}},
+				ReleaseCatalog: oldIndexBytes,
+				PlanHash:       "plan-localized-ownership",
+			},
+			Verification: contracts.Verification{HostHealthURL: oldHost.HealthURL},
+		})
+		layout, err := versionroot.New(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		activeRoot, err := layout.Active()
+		if err != nil {
+			t.Fatal(err)
+		}
+		lock := marketplace.Lock{
+			Schema:  marketplace.Schema,
+			Plugins: map[string]marketplace.Item{},
+			Adapters: map[string]marketplace.Item{
+				oldPin.ID: {
+					Package:              oldPin.Package,
+					Version:              oldPin.Version,
+					Integrity:            lockIntegrity,
+					ResolvedPath:         "node_modules/" + oldPin.Package,
+					Source:               "marketplace",
+					MarketplaceSource:    "npm",
+					MarketplaceSourceURL: lockSourceURL,
+					ArtifactSHA256:       lockSHA256,
+					SignatureStatus:      "unsigned",
+					ManagedBy:            "release-default",
+					Enabled:              true,
+				},
+			},
+		}
+		lockBytes, err := json.Marshal(lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(activeRoot, ".kb"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(activeRoot, ".kb", "marketplace.lock"), lockBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pkgJSON := filepath.Join(activeRoot, "node_modules", filepath.FromSlash(oldPin.Package), "package.json")
+		if err := os.MkdirAll(filepath.Dir(pkgJSON), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pkgJSON, []byte(fmt.Sprintf(`{"name":%q,"version":%q}`, oldPin.Package, oldPin.Version)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return root, targetIndexPath
+	}
+
+	runUpdate := func(t *testing.T, root, indexPath string) (updateCommandResult, *diag.Diag) {
+		t.Helper()
+		descriptor, ok := lookupOperationDescriptor("update")
+		if !ok {
+			t.Fatal("update descriptor not found")
+		}
+		cmd := &cobra.Command{Use: "kb-create update"}
+		cmd.Flags().Bool("json", true, "emit machine-readable output")
+		values := make(map[string]any, len(descriptor.Flags))
+		registerLocalFlags(cmd, descriptor.Flags, values)
+		if err := cmd.Flags().Parse([]string{"--index", indexPath, "--platform-root", root, "--marketplace-npm-url", localNpmURL, "--json"}); err != nil {
+			t.Fatalf("parse update flags: %v", err)
+		}
+		deps := commandDependencies{
+			Runtime: &runtime.Dependencies{
+				Artifacts:            &recordingInstaller{},
+				Host:                 installHost{},
+				MarketplaceBootstrap: &initialOrderBootstrap{},
+			},
+			NodeCheck: func() error { return nil },
+			Command:   cmd,
+		}
+		out, failure := descriptor.Handler(context.Background(), cmd, newCommandFlagReader(cmd, values), deps)
+		if failure != nil {
+			return updateCommandResult{}, failure
+		}
+		return out.(updateCommandResult), nil
+	}
+
+	t.Run("accepts active lock entry localized to active receipt marketplaceNpmUrl", func(t *testing.T) {
+		root, targetIndexPath := setupInstall(t, localNpmURL, oldPin.SHA256, oldPin.Integrity)
+		result, failure := runUpdate(t, root, targetIndexPath)
+		if failure != nil {
+			t.Fatalf("update failed: code=%s msg=%s cause=%v", failure.Code, failure.Message, failure.Cause)
+		}
+		if !result.OK {
+			t.Fatalf("update result = %#v, want ok=true", result)
+		}
+		if got := result.Receipt.Plan.MarketplaceDefaults[0].Source.URL; got != catalogNpmURL {
+			t.Fatalf("updated receipt MarketplaceDefaults URL = %q, want sealed %q", got, catalogNpmURL)
+		}
+		if got := result.Receipt.Plan.MarketplaceNpmURL; got != localNpmURL {
+			t.Fatalf("updated receipt MarketplaceNpmURL = %q, want %q", got, localNpmURL)
+		}
+	})
+
+	t.Run("rejects spoofed marketplaceSourceUrl in active lock", func(t *testing.T) {
+		root, targetIndexPath := setupInstall(t, spoofedURL, oldPin.SHA256, oldPin.Integrity)
+		_, failure := runUpdate(t, root, targetIndexPath)
+		if failure == nil {
+			t.Fatal("expected update to reject spoofed marketplaceSourceUrl, got nil error")
+		}
+		if !strings.Contains(failure.Cause, "release-default marker") {
+			t.Fatalf("unexpected failure: code=%s msg=%s cause=%s", failure.Code, failure.Message, failure.Cause)
+		}
+	})
+
+	t.Run("rejects mismatched sha256 and integrity in active lock", func(t *testing.T) {
+		root, targetIndexPath := setupInstall(t, localNpmURL, strings.Repeat("f", 64), "sha512-tampered")
+		_, failure := runUpdate(t, root, targetIndexPath)
+		if failure == nil {
+			t.Fatal("expected update to reject mismatched sha256/integrity, got nil error")
+		}
+		if !strings.Contains(failure.Cause, "release-default marker") {
+			t.Fatalf("unexpected failure: code=%s msg=%s cause=%s", failure.Code, failure.Message, failure.Cause)
+		}
+	})
+}
