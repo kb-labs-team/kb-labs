@@ -26,6 +26,31 @@ on:
         type: string
         required: false
         default: ''
+      marketplace_artifact:
+        description: Optional uploaded marketplace-candidate-* artifact paired with candidate_artifact
+        type: string
+        required: false
+        default: ''
+      tier_filter:
+        description: Shard tier filter (all, core, or plugin)
+        type: string
+        required: false
+        default: all
+      shard_filter:
+        description: Comma-separated shard IDs or "all"
+        type: string
+        required: false
+        default: all
+      os_filter:
+        description: Target OS filter (all, linux, or macos)
+        type: string
+        required: false
+        default: all
+      require_release_green:
+        description: Fail scorecard if any release:true scenario is planned, failed, or not run
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -45,7 +70,10 @@ jobs:
       require_secured: ${{ inputs.require_secured }}
       candidate_artifact: ${{ inputs.candidate_artifact }}
       candidate_run_id: ${{ inputs.candidate_run_id }}
-      shard_filter: all
-      os_filter: all
+      marketplace_artifact: ${{ inputs.marketplace_artifact }}
+      tier_filter: ${{ inputs.tier_filter }}
+      shard_filter: ${{ inputs.shard_filter }}
+      os_filter: ${{ inputs.os_filter }}
+      require_release_green: ${{ inputs.require_release_green }}
     permissions:
       contents: read

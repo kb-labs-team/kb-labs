@@ -80,46 +80,71 @@ func runInspectReviewFindings(ctx *cases.Context, cfg Config) error {
 	cmdCtx, cancel := context.WithTimeout(parent, cfg.CLITimeout)
 	defer cancel()
 
-	args := []string{"review", "run", "--mode=heuristic", "--json"}
-	var cmd *exec.Cmd
-	if strings.HasSuffix(cfg.CLIBin, ".js") || strings.HasSuffix(cfg.CLIBin, ".mjs") || strings.HasSuffix(cfg.CLIBin, ".cjs") {
-		cmd = exec.CommandContext(cmdCtx, "node", append([]string{cfg.CLIBin}, args...)...)
-	} else {
-		cmd = exec.CommandContext(cmdCtx, cfg.CLIBin, args...)
-	}
-	cmd.Dir = cfg.ProjectDir
-	cmd.Env = mergeEnv(os.Environ(), cfg.Env)
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	started := time.Now().UTC()
-	err := cmd.Run()
-	finished := time.Now().UTC()
-	exitCode := 0
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			exitCode = exitErr.ExitCode()
+	runCLI := func(args []string) (int, string, string, error) {
+		var cmd *exec.Cmd
+		if strings.HasSuffix(cfg.CLIBin, ".js") || strings.HasSuffix(cfg.CLIBin, ".mjs") || strings.HasSuffix(cfg.CLIBin, ".cjs") {
+			cmd = exec.CommandContext(cmdCtx, "node", append([]string{cfg.CLIBin}, args...)...)
 		} else {
-			return fmt.Errorf("execute review command: %w", err)
+			cmd = exec.CommandContext(cmdCtx, cfg.CLIBin, args...)
+		}
+		cmd.Dir = cfg.ProjectDir
+		cmd.Env = mergeEnv(os.Environ(), cfg.Env)
+
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+
+		started := time.Now().UTC()
+		err := cmd.Run()
+		finished := time.Now().UTC()
+		exitCode := 0
+		if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				exitCode = exitErr.ExitCode()
+			} else {
+				return 0, "", "", fmt.Errorf("execute %s %s: %w", cfg.CLIBin, strings.Join(args, " "), err)
+			}
+		}
+		ctx.RecordInvocation(diag.InvocationRecord{
+			Command:    cfg.CLIBin,
+			Argv:       args,
+			Cwd:        cfg.ProjectDir,
+			StartedAt:  started,
+			FinishedAt: finished,
+			ExitCode:   exitCode,
+			Stdout:     truncateOutput(stdout.String()),
+			Stderr:     truncateOutput(stderr.String()),
+		})
+		return exitCode, stdout.String(), stderr.String(), nil
+	}
+
+	args := []string{"review", "run", "--mode=heuristic", "--json"}
+	exitCode, stdout, stderr, err := runCLI(args)
+	if err != nil {
+		return err
+	}
+	if exitCode != 0 && strings.Contains(stdout+stderr, "KB_RUNTIME_UNKNOWN_COMMAND") {
+		installArgs := []string{"marketplace", "install", "@kb-labs/review", "--json"}
+		if regURL := lookupEnv(cfg.Env, "KB_TEST_REGISTRY_URL"); regURL != "" {
+			installArgs = append(installArgs, "--registry", regURL)
+		}
+		instCode, instOut, instErr, instExecErr := runCLI(installArgs)
+		if instExecErr != nil {
+			return instExecErr
+		}
+		if instCode != 0 {
+			return fmt.Errorf("install @kb-labs/review before review run exited %d: %s", instCode, truncateOutput(instOut+" "+instErr))
+		}
+		exitCode, stdout, stderr, err = runCLI(args)
+		if err != nil {
+			return err
 		}
 	}
-	ctx.RecordInvocation(diag.InvocationRecord{
-		Command:    cfg.CLIBin,
-		Argv:       args,
-		Cwd:        cfg.ProjectDir,
-		StartedAt:  started,
-		FinishedAt: finished,
-		ExitCode:   exitCode,
-		Stdout:     truncateOutput(stdout.String()),
-		Stderr:     truncateOutput(stderr.String()),
-	})
 	if exitCode != 0 {
-		return fmt.Errorf("kb review run --mode=heuristic --json exited %d: %s", exitCode, truncateOutput(stdout.String()+" "+stderr.String()))
+		return fmt.Errorf("kb review run --mode=heuristic --json exited %d: %s", exitCode, truncateOutput(stdout+" "+stderr))
 	}
-	return validateReviewFindingsPayload(stdout.Bytes())
+	return validateReviewFindingsPayload([]byte(stdout))
 }
 
 func validateReviewFindingsPayload(raw []byte) error {

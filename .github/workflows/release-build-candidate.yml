@@ -434,11 +434,60 @@ jobs:
           test -n "$ARTIFACT_DIGEST"
           printf '\n- **Actions artifact archive digest:** %s\n' "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
+  live-journey-gate:
+    name: Post-build live kb-journey verification
+    needs: [resolve-gate-policy, build]
+    if: inputs.flow == 'platform' && needs.build.result == 'success'
+    uses: ./.github/workflows/kb-journey-live-gate.yml
+    with:
+      mode: live
+      candidate_artifact: release-candidate-${{ inputs.candidate_id }}
+      marketplace_artifact: marketplace-candidate-${{ inputs.candidate_id }}
+      os_filter: ${{ inputs.channel == 'stable' && 'all' || 'linux' }}
+      require_secured: true
+      require_release_green: ${{ inputs.channel == 'stable' }}
+    permissions:
+      contents: read
+      actions: read
+
+  deliver-canary:
+    name: Deliver canary after live verification
+    needs: [resolve-gate-policy, build, live-journey-gate]
+    if: inputs.deliver_canary && needs.build.result == 'success' && needs.live-journey-gate.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact intent commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.commit_sha }}
+          fetch-depth: 1
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install workspace dependencies for canary delivery
+        run: pnpm install --frozen-lockfile
+      - name: Build CLI and release packages for canary delivery
+        run: pnpm --filter @kb-labs/cli-bin... --filter @kb-labs/release... build
+      - name: Download immutable candidate bundle
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-candidate-${{ inputs.candidate_id }}
+          path: .kb/release/bundle
+      - name: Download same-run Marketplace candidate artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: marketplace-candidate-${{ inputs.candidate_id }}
+          path: .kb/release/marketplace-artifacts
       - name: Deliver canary
-        if: inputs.deliver_canary
         env:
           RELEASE_PREFLIGHT_COVERAGE: hosted-only
-          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Publishes to protected canary endpoints using hosted secrets.
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Publishes to protected canary endpoints using hosted secrets after post-build live verification passes.
+          MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
           NPM_TOKEN: ${{ secrets.CANARY_NPM_TOKEN }}
           NODE_AUTH_TOKEN: ${{ secrets.CANARY_NPM_TOKEN }}
           CANARY_RELEASES_SSH_KEY: ${{ secrets.CANARY_RELEASES_SSH_KEY }}
@@ -454,7 +503,7 @@ jobs:
   rc-aggregate-gate:
     name: RC aggregate release gate
     if: always() && inputs.experimental_rc_tag != ''
-    needs: [resolve-gate-policy, journey-gate, unit-test-gate, platform-e2e-gate, build]
+    needs: [resolve-gate-policy, journey-gate, unit-test-gate, platform-e2e-gate, build, live-journey-gate]
     runs-on: ubuntu-latest
     steps:
       - name: Require all release gates and candidate build
@@ -465,11 +514,12 @@ jobs:
           UNIT: ${{ needs.unit-test-gate.result }}
           E2E: ${{ needs.platform-e2e-gate.result }}
           BUILD: ${{ needs.build.result }}
+          LIVE_JOURNEY: ${{ needs.live-journey-gate.result }}
           FLOW: ${{ inputs.flow }}
         run: |
           set -euo pipefail
           [[ "$FLOW" == platform && "$POLICY" == success && "$REQUIRED" == true ]]
-          [[ "$JOURNEY" == success && "$UNIT" == success && "$E2E" == success && "$BUILD" == success ]]
+          [[ "$JOURNEY" == success && "$UNIT" == success && "$E2E" == success && "$BUILD" == success && "$LIVE_JOURNEY" == success ]]
       - name: Checkout RC commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

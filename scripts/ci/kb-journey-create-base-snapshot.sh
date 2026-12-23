@@ -209,6 +209,7 @@ PY
     --index "$INDEX_PATH"
     --platform-root "$INSTALLED_ROOT"
     --service-profile default
+    --components workflow,mcp,studio
     --scenario explore
     --gateway-url "http://127.0.0.1:4000"
     --registry "$CANDIDATE_REGISTRY_URL"
@@ -243,8 +244,119 @@ PY
   cleanup_servers
   trap - EXIT
 elif [[ -f "$CANDIDATE_ROOT/release-index.json" && -d "$CANDIDATE_ROOT/npm" ]]; then
-  echo "::error::Unsupported release-candidate-* bundle layout detected (found release-index.json and npm/). Release candidate bundles store Marketplace tarballs in a separate marketplace-candidate-* artifact and pin https://registry.npmjs.org; pass an installer-journey-candidate artifact or a pre-installed platform root containing current/.kb/v2/receipt.json." >&2
-  exit 1
+  if [[ -z "${MARKETPLACE_DIR:-}" ]] || [[ ! -d "$MARKETPLACE_DIR" ]]; then
+    echo "::error::release-candidate-* bundle layout requires MARKETPLACE_DIR pointing to the matching marketplace-candidate-* artifact." >&2
+    exit 1
+  fi
+  if ! compgen -G "$MARKETPLACE_DIR/*.tgz" > /dev/null; then
+    echo "::error::MARKETPLACE_DIR '${MARKETPLACE_DIR}' contains no Marketplace *.tgz tarballs." >&2
+    exit 1
+  fi
+
+  INSTALLED_ROOT="$SNAP_WORK/installed"
+  RC_PACKAGES="$SNAP_WORK/rc-packages"
+  RC_CANDIDATE="$SNAP_WORK/rc-candidate"
+  REG_URL_FILE="$SNAP_WORK/candidate-registry.url"
+  BIN_SERVER_PID=""
+  REG_SERVER_PID=""
+
+  mkdir -p "$INSTALLED_ROOT" "$RC_PACKAGES" "$RC_CANDIDATE"
+  cp "$CANDIDATE_ROOT/npm/"*.tgz "$RC_PACKAGES/"
+  cp "$MARKETPLACE_DIR/"*.tgz "$RC_PACKAGES/"
+  cp "$CANDIDATE_ROOT/release-index.json" "$RC_CANDIDATE/release-index.json"
+  if [[ -f "$CANDIDATE_ROOT/binary-manifest.json" ]]; then
+    cp "$CANDIDATE_ROOT/binary-manifest.json" "$RC_CANDIDATE/binary-manifest.json"
+  fi
+  if [[ -d "$CANDIDATE_ROOT/binaries" ]]; then
+    cp -R "$CANDIDATE_ROOT/binaries" "$RC_CANDIDATE/binaries"
+  fi
+
+  cleanup_rc_servers() {
+    if [[ -n "${REG_SERVER_PID:-}" ]] && kill -0 "$REG_SERVER_PID" 2>/dev/null; then
+      kill "$REG_SERVER_PID" 2>/dev/null || true
+      wait "$REG_SERVER_PID" 2>/dev/null || true
+    fi
+    if [[ -n "${BIN_SERVER_PID:-}" ]] && kill -0 "$BIN_SERVER_PID" 2>/dev/null; then
+      kill "$BIN_SERVER_PID" 2>/dev/null || true
+      wait "$BIN_SERVER_PID" 2>/dev/null || true
+    fi
+  }
+  trap cleanup_rc_servers EXIT
+
+  BIN_SERVE_DIR="$CANDIDATE_ROOT"
+  if [[ -d "$CANDIDATE_ROOT/binaries" ]]; then
+    BIN_SERVE_DIR="$CANDIDATE_ROOT/binaries"
+  fi
+  BIN_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+  python3 -m http.server "$BIN_PORT" --bind 127.0.0.1 --directory "$BIN_SERVE_DIR" > "$SNAP_WORK/bin-server.log" 2>&1 &
+  BIN_SERVER_PID=$!
+
+  : > "$REG_URL_FILE"
+  node tools/release/candidate-package-registry.mjs \
+    "$RC_PACKAGES" \
+    "$RC_CANDIDATE" \
+    0 \
+    "${UPSTREAM_NPM_REGISTRY:-https://registry.npmjs.org}" > "$REG_URL_FILE" 2> "$SNAP_WORK/reg-server.log" &
+  REG_SERVER_PID=$!
+
+  CANDIDATE_REGISTRY_URL=""
+  for _ in $(seq 1 50); do
+    if [[ -s "$REG_URL_FILE" ]]; then
+      CANDIDATE_REGISTRY_URL=$(head -n1 "$REG_URL_FILE" | tr -d '[:space:]')
+      break
+    fi
+    if ! kill -0 "$REG_SERVER_PID" 2>/dev/null; then
+      echo "::error::candidate-package-registry.mjs exited prematurely." >&2
+      cat "$SNAP_WORK/reg-server.log" >&2 || true
+      exit 1
+    fi
+    sleep 0.2
+  done
+  if [[ -z "$CANDIDATE_REGISTRY_URL" ]]; then
+    echo "::error::Timed out waiting for candidate-package-registry.mjs URL." >&2
+    cat "$SNAP_WORK/reg-server.log" >&2 || true
+    exit 1
+  fi
+
+  echo "Installing release-candidate bundle via kb-create (registry=${CANDIDATE_REGISTRY_URL}, binary-source=http://127.0.0.1:${BIN_PORT})"
+  "$BIN_DIR/kb-create" \
+    install --json \
+    --index "$CANDIDATE_ROOT/release-index.json" \
+    --platform-root "$INSTALLED_ROOT" \
+    --service-profile default \
+    --components workflow,mcp,studio \
+    --scenario explore \
+    --gateway-url "http://127.0.0.1:4000" \
+    --registry "$CANDIDATE_REGISTRY_URL" \
+    --marketplace-npm-url "$CANDIDATE_REGISTRY_URL" \
+    --binary-source "http://127.0.0.1:${BIN_PORT}"
+
+  test -f "$INSTALLED_ROOT/current/.kb/v2/receipt.json"
+  if [[ -n "${CANDIDATE_REG_TAR:-}" ]]; then
+    echo "Packaging compact candidate registry bundle into ${CANDIDATE_REG_TAR}"
+    reg_stage="$SNAP_WORK/candidate-registry-stage"
+    rm -rf "$reg_stage"
+    mkdir -p "$reg_stage/e2e" "$reg_stage/.journey/release"
+    cp -R "$RC_PACKAGES" "$reg_stage/e2e/packages"
+    cp -R "$RC_CANDIDATE" "$reg_stage/.journey/release/journey-candidate"
+    cat > "$reg_stage/candidate-install-config.json" <<'JSON'
+{
+  "marketplaceNpmUrl": "",
+  "registryBindHost": "127.0.0.1",
+  "registryBindPort": 0,
+  "registryHostsAlias": "",
+  "registryPublicOrigin": "",
+  "nonNpmSourceKinds": []
+}
+JSON
+    tar -C "$reg_stage" -cf "$CANDIDATE_REG_TAR" .
+    rm -rf "$reg_stage"
+    ls -lh "$CANDIDATE_REG_TAR"
+  fi
+
+  SNAPSHOT_SRC="$INSTALLED_ROOT"
+  cleanup_rc_servers
+  trap - EXIT
 fi
 
 "$BIN_DIR/kb-journey" snapshot create \

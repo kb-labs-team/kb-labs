@@ -120,7 +120,6 @@ test('candidate job expands the shared build once and leaves only hosted-only st
   const platformDownloadIndex = steps.findIndex(step => step.name === platformDownload.name);
   const marketplaceDownloadIndex = steps.findIndex(step => step.name === marketplaceDownload.name);
   const artifactVerificationIndex = steps.findIndex(step => step.name === artifactVerification.name);
-  const canaryDeliveryIndex = steps.findIndex(step => step.name === 'Deliver canary');
   assert.ok(marketplaceUploadIndex < platformUploadIndex, 'both candidate artifacts upload before downloads begin');
   assert.ok(platformUploadIndex < platformDownloadIndex && platformUploadIndex < marketplaceDownloadIndex,
     'platform artifact upload precedes both same-run downloads');
@@ -128,8 +127,13 @@ test('candidate job expands the shared build once and leaves only hosted-only st
     'Marketplace artifact upload precedes both same-run downloads');
   assert.ok(platformDownloadIndex < artifactVerificationIndex && marketplaceDownloadIndex < artifactVerificationIndex,
     'both same-run artifacts download before content verification');
-  assert.ok(artifactVerificationIndex < canaryDeliveryIndex,
-    'candidate artifact verification must succeed before canary delivery can run');
+  const deliverJob = workflow.jobs['deliver-canary'];
+  assert.ok(deliverJob, 'deliver-canary job must run after build verification and live journeys');
+  assert.ok(deliverJob.needs.includes('build') && deliverJob.needs.includes('live-journey-gate'),
+    'candidate artifact verification in build and live-journey-gate must succeed before canary delivery can run');
+  assert.match(deliverJob.if, /needs\.build\.result == 'success'/);
+  assert.match(deliverJob.if, /needs\.live-journey-gate\.result == 'success'/);
+  assert.ok(deliverJob.steps.some(step => step.name === 'Deliver canary'));
   assert.equal(platformDownload.with.name, platformUpload.with.name);
   assert.equal(marketplaceDownload.with.name, marketplaceUpload.with.name);
   assert.notEqual(platformDownload['continue-on-error'], true, 'a missing same-run artifact must fail the candidate job');
