@@ -35,9 +35,10 @@ shards:
       - suites/workflows/workflow-controls.journey.yaml
       - suites/workflows/workflow-lifecycle.journey.yaml
   - name: studio-live
-    description: Studio agent chat experience, visuals, navigation, responsive routes, and live i18n
+    description: Studio agent chat experience, visuals, navigation, responsive routes, live i18n, release train UI, and parity
     specs:
       - suites/studio/agent-chat-experience.journey.yaml
+      - suites/studio/release-train-and-parity.journey.yaml
       - suites/studio/responsive-i18n-and-plugins.journey.yaml
       - suites/studio/visual-and-navigation.journey.yaml
   - name: foreign-repo-smoke

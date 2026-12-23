@@ -48,6 +48,53 @@ test('live Studio Russian mobile shell has no horizontal overflow @S-397.7', asy
   await page.getByRole('radiogroup', { name: 'Язык' }).getByRole('radio', { name: 'Автоматически' }).click();
 });
 
+test('live Studio Russian locale renders zero raw i18n keys and translates primary navigation @S-397.2', async ({ page }) => {
+  const RAW_I18N_KEY_RE = /\b(?:common|studio|navigation|settings|errors)\.[a-zA-Z0-9_.-]+\b/g;
+  const CORE_PAGES = [
+    { path: '/', label: 'Dashboard' },
+    { path: '/projects', label: 'Projects' },
+    { path: '/marketplace', label: 'Marketplace' },
+    { path: '/p/workflows/runs', label: 'Workflows' },
+    { path: '/settings', label: 'Settings' },
+  ] as const;
+  const EXPECTED_RU_NAV_LABELS = ['Дашборд', 'Проекты', 'Маркетплейс', 'Настройки'] as const;
+
+  await page.goto(`${gateway}/settings`);
+  await page.getByRole('radiogroup', { name: /Language|Язык/ }).getByRole('radio', { name: 'Русский' }).click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
+
+  try {
+    const rawKeyFindings: string[] = [];
+
+    for (const entry of CORE_PAGES) {
+      await page.goto(`${gateway}${entry.path}`, { waitUntil: 'networkidle' });
+      await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
+
+      const bodyText = await page.locator('body').innerText();
+      const matches = [...new Set(bodyText.match(RAW_I18N_KEY_RE) ?? [])];
+      if (matches.length > 0) {
+        rawKeyFindings.push(`${entry.label} (${entry.path}): ${matches.join(', ')}`);
+      }
+    }
+
+    await page.goto(`${gateway}/`, { waitUntil: 'networkidle' });
+    const navText = await page.locator('nav').first().innerText();
+    for (const expectedRuLabel of EXPECTED_RU_NAV_LABELS) {
+      expect(navText, `Expected translated Russian navigation label "${expectedRuLabel}" on /`).toContain(expectedRuLabel);
+    }
+
+    expect(rawKeyFindings, `Found raw i18n keys in Russian Studio:\n${rawKeyFindings.join('\n')}`).toEqual([]);
+  } finally {
+    await page.goto(`${gateway}/settings`);
+    const ruRadioGroup = page.getByRole('radiogroup', { name: /Language|Язык/ });
+    const autoRadio = ruRadioGroup.getByRole('radio', { name: /Автоматически|System/ });
+    if (await autoRadio.isVisible()) {
+      await autoRadio.click();
+      await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    }
+  }
+});
+
 test('CLI output remains English regardless of Studio locale @S-397.12', async () => {
   const cliBin = join(repoRoot, 'cli/bin/dist/bin.js');
   const versionRaw = runProcessSync(process.execPath, [cliBin, 'version', '--json']);

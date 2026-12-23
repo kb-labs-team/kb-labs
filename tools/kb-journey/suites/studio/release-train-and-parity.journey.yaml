@@ -1,0 +1,77 @@
+schema: kb.journey-spec/v1
+name: studio-release-train-and-parity
+description: Live unmocked Playwright-bridged Studio journeys covering the 6-step Unified Release Train UI (S-396.1, S-396.2) and release stability parity checks across Marketplace platform plugins, Observability log keyboard toggle, and Agents project isolation (S-182.16, S-270.7, S-337.5, S-337.6).
+cases:
+  - S-396.1
+  - S-396.2
+  - S-182.16
+  - S-270.7
+  - S-337.5
+  - S-337.6
+vars:
+  playwrightBin: playwright
+  studioE2ECwd: e2e/studio
+  baseUrl: "http://127.0.0.1:5050"
+  reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
+scenarios:
+  - id: studio-live-release-train-ui
+    name: Verify live Studio Release Train page loads with 6-step wizard labels, step navigation, and dry-run safety indicators
+    cases:
+      - S-396.1
+      - S-396.2
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before running live Release Train UI specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: live-release-train-ui-spec
+        name: Run live Playwright Release Train 6-step UI spec
+        cases:
+          - S-396.1
+          - S-396.2
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/live-release-train-ui.spec.ts
+            - --grep
+            - '@S-396\.(1|2)\b'
+
+  - id: studio-release-stability-parity
+    name: Verify live Marketplace platform-scoped plugins, Observability log keyboard expand/collapse, and Agents default orchestrator and project isolation
+    cases:
+      - S-182.16
+      - S-270.7
+      - S-337.5
+      - S-337.6
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before running live release stability parity specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: release-stability-parity-spec
+        name: Run live Playwright release stability parity specs
+        cases:
+          - S-182.16
+          - S-270.7
+          - S-337.5
+          - S-337.6
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/release-stability-parity.spec.ts
+            - --grep
+            - '@(S-182\.16|S-270\.7|S-337\.5|S-337\.6)\b'
