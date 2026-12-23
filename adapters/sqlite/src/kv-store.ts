@@ -186,7 +186,7 @@ export class SqliteKVStore implements IKVStore {
          expires_at = excluded.expires_at,
          version = ${TABLE}.version + 1`,
     );
-    this.db.exec('BEGIN');
+    this.db.exec('BEGIN IMMEDIATE');
     try {
       for (const { key, value, ttlMs } of entries) {
         const expiresAt = ttlMs !== undefined ? ts + ttlMs : null;
