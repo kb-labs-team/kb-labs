@@ -11,6 +11,10 @@ on:
       - '.idea/**'
       - '.editorconfig'
       - 'LICENSE'
+      - '.github/workflows/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - 'tools/kb-journey/**'
+      - 'scripts/ci/**'
   workflow_dispatch:
     inputs:
       cold_remote_seed:
