@@ -16,6 +16,7 @@ import type { BucketConfig, EndpointConfig, HostConfig } from '../src/contracts/
 import { collectHostSnapshot, fetchContainerLogs, redactLogSecrets } from '../src/core/ssh-collector.js';
 import { collectBucketSample, signS3Request } from '../src/core/s3-collector.js';
 import { probeEndpoint } from '../src/core/endpoint-collector.js';
+import { REMOTE_COLLECTOR_PY } from '../src/core/remote-script.js';
 import { OpsError } from '../src/contracts/errors.js';
 
 const HOST_CFG: HostConfig = {
@@ -228,6 +229,103 @@ describe('@kb-labs/ops collectors', () => {
     ]);
     expect(snapshot.backup?.resticSnapshots).toHaveLength(1);
     expect(snapshot.cpu.stealPct).toBe(0.5);
+  });
+
+  // case: S-379.9
+  it('limits Docker inspect output and refuses arbitrary commands on the snapshot account', async () => {
+    expect(REMOTE_COLLECTOR_PY).toContain("'inspect', '--type', 'container', '--format'");
+    expect(REMOTE_COLLECTOR_PY).not.toContain('.Config.Env');
+    const exec = vi.fn();
+    await expect(fetchContainerLogs({ shellExec: exec },
+      { ...HOST_CFG, ssh: { ...HOST_CFG.ssh, forceCommand: true } }, { container: 'api' }))
+      .rejects.toBeInstanceOf(OpsError);
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  // case: S-379.9
+  it.each([
+    ['stale', '2026-12-20T00:50:00Z', [], 'stale'],
+    ['partial', '2026-12-20T00:59:00Z', ['disk'], 'disk'],
+    ['invalid', 'bad-date', [], 'timestamp'],
+  ])('reports %s systemd snapshots', async (_name, collectedAt, collectionErrors, issue) => {
+    const exec = vi.fn().mockResolvedValue({
+      code: 0, ok: true, stderr: '',
+      stdout: JSON.stringify({
+        collectedAt, collectionErrors,
+        cpu: { cores: 2, load1: 1, load5: 1, load15: 1 },
+        memory: { totalBytes: 1000, availableBytes: 500, usedBytes: 500, usedPct: 50 },
+        disk: { mount: '/', totalBytes: 1000, usedBytes: 200, usedPct: 20 },
+        containers: [], volumes: [], systemd: [],
+      }),
+    });
+    const snapshot = await collectHostSnapshot({ shellExec: exec },
+      { ...HOST_CFG, ssh: { ...HOST_CFG.ssh, forceCommand: true } },
+      { now: new Date('2026-12-20T01:00:00Z') });
+    expect(snapshot.sourceStatus.status).toBe('error');
+    expect(snapshot.sourceStatus.error).toContain(issue);
+    expect(snapshot.cpu.cores).toBe(2);
+    if (issue === 'stale') {expect(snapshot.collectedAt).toBe('2026-12-20T00:50:00Z');}
+  });
+
+  // case: S-379.9
+  it('accepts fresh systemd snapshots and reports invalid metrics without inventing container failures', async () => {
+    const payload = {
+      collectedAt: '2026-12-20T00:59:00Z', collectionErrors: [],
+      cpu: { cores: 2, load1: 1, load5: 1, load15: 1 },
+      memory: { totalBytes: 1000, availableBytes: 500, usedBytes: 500, usedPct: 50 },
+      disk: { mount: '/', totalBytes: 1000, usedBytes: 200, usedPct: 20 },
+      containers: [], volumes: [], systemd: [],
+    };
+    const exec = vi.fn().mockImplementation(async () => ({
+      code: 0, ok: true, stderr: '', stdout: JSON.stringify(payload),
+    }));
+    const config = { ...HOST_CFG, ssh: { ...HOST_CFG.ssh, forceCommand: true } };
+    const options = { now: new Date('2026-12-20T01:00:00Z') };
+    const fresh = await collectHostSnapshot({ shellExec: exec }, config, options);
+    expect(fresh.sourceStatus.status).toBe('ok');
+    expect(fresh.collectedAt).toBe(payload.collectedAt);
+    const invalidPayload = { ...payload, containers: [null] };
+    invalidPayload.memory = { ...payload.memory, usedPct: -1 };
+    exec.mockResolvedValueOnce({ code: 0, ok: true, stderr: '', stdout: JSON.stringify(invalidPayload) });
+    const partial = await collectHostSnapshot({ shellExec: exec }, config, options);
+    expect(partial.sourceStatus.error).toContain('Invalid memory');
+    expect(partial.sourceStatus.error).toContain('Invalid container');
+    expect(partial.collectionPartial).toBe(true);
+    expect(partial.containers).toEqual([]);
+  });
+
+  // case: S-379.9
+  it.each([false, true])('accepts null backup and reports invalid optional snapshot metrics (forceCommand=%s)', async (forceCommand) => {
+    const payload = {
+      collectedAt: '2026-12-20T00:59:00Z', collectionErrors: [], backup: null,
+      cpu: { cores: 2, load1: 1, load5: 1, load15: 1 },
+      memory: { totalBytes: 1000, availableBytes: 500, usedBytes: 500, usedPct: 50 },
+      disk: { mount: '/', totalBytes: 1000, usedBytes: 200, usedPct: 20 },
+      containers: [], volumes: [], systemd: [],
+      certs: [{ name: 'example', notAfter: '2027-01-01T00:00:00Z', daysRemaining: 12 }],
+      dockerDf: { imagesBytes: 1, containersBytes: 2, volumesBytes: 3, buildCacheBytes: 4, reclaimableBytes: 5 },
+      topProcesses: [{ name: 'node', cpuPct: 1, memPct: 2 }],
+    };
+    const exec = vi.fn().mockImplementation(async () => ({
+      code: 0, ok: true, stderr: '', stdout: JSON.stringify(payload),
+    }));
+    const config = { ...HOST_CFG, ssh: { ...HOST_CFG.ssh, forceCommand } };
+    const options = { now: new Date('2026-12-20T01:00:00Z') };
+    const good = await collectHostSnapshot({ shellExec: exec }, config, options);
+    expect(good.sourceStatus.status).toBe('ok');
+    expect(good.backup).toBeUndefined();
+    expect(good.certs).toEqual(payload.certs);
+    expect(good.dockerDf).toEqual(payload.dockerDf);
+    expect(good.topProcesses).toEqual(payload.topProcesses);
+    const bad = { ...payload, certs: [null], dockerDf: { imagesBytes: -1 }, topProcesses: [null] };
+    exec.mockResolvedValueOnce({ code: 0, ok: true, stderr: '', stdout: JSON.stringify(bad) });
+    const partial = await collectHostSnapshot({ shellExec: exec }, config, options);
+    for (const key of ['certs', 'dockerDf', 'topProcesses']) {
+      expect(partial.sourceStatus.error).toContain(key);
+    }
+    expect(partial.certs).toEqual([]);
+    expect(partial.dockerDf).toBeUndefined();
+    expect(partial.topProcesses).toEqual([]);
   });
 
   // case: S-379.2

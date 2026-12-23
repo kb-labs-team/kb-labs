@@ -1,4 +1,5 @@
 import type { ExecOptions, ExecResult } from '@kb-labs/sdk';
+import { z } from 'zod';
 import type { CliOverrides, HostConfig } from '../contracts/config.js';
 import { OpsError } from '../contracts/errors.js';
 import type { ContainerInfo, HostSnapshot, SourceStatus } from '../contracts/models.js';
@@ -190,23 +191,117 @@ export async function collectHostSnapshot(
     return makeErrorSnapshot(hostCfg, checkedAt, durationMs, detail);
   }
 
-  let raw: Partial<HostSnapshot>;
+  let raw: Partial<HostSnapshot> & { collectionErrors?: unknown };
   try {
-    raw = JSON.parse(res.stdout) as Partial<HostSnapshot>;
+    const parsed: unknown = JSON.parse(res.stdout);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return makeErrorSnapshot(hostCfg, checkedAt, durationMs, 'Invalid remote snapshot');
+    }
+    raw = parsed as typeof raw;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return makeErrorSnapshot(hostCfg, checkedAt, durationMs, `Invalid JSON from remote collector: ${msg}`);
   }
 
-  const rawContainers = Array.isArray(raw.containers) ? raw.containers : [];
+  const issues: string[] = [];
+  let collectedAt = checkedAt;
+  // Older on-demand collectors do not provide a collection timestamp.
+  if (raw.collectedAt !== undefined || conn.forceCommand) {
+    const timestamp = typeof raw.collectedAt === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(raw.collectedAt) ? Date.parse(raw.collectedAt) : NaN;
+    if (!Number.isFinite(timestamp) || timestamp > Date.parse(checkedAt)) {
+      issues.push('Invalid collection timestamp');
+    } else {
+      collectedAt = raw.collectedAt!;
+      if (Date.parse(checkedAt) - timestamp > 300_000) {
+        issues.push('Snapshot is stale');
+      }
+    }
+  }
+  if (raw.collectionErrors !== undefined) {
+    if (!Array.isArray(raw.collectionErrors) || !raw.collectionErrors.every((e) => typeof e === 'string')) {
+      issues.push('Invalid collectionErrors');
+    } else if (raw.collectionErrors.length) {
+      issues.push('Collection errors: ' + raw.collectionErrors.map((e) => e.replace(/[^a-zA-Z0-9_.-]/g, '?').slice(0, 80)).join(', '));
+    }
+  }
+  const number = z.number().finite().nonnegative();
+  const metrics = {
+    cpu: z.object({ cores: number, load1: number, load5: number, load15: number }).passthrough(),
+    memory: z.object({ totalBytes: number, availableBytes: number, usedBytes: number, usedPct: number }).passthrough(),
+    disk: z.object({ mount: z.string(), totalBytes: number, usedBytes: number, usedPct: number }).passthrough(),
+  };
+  if (!metrics.cpu.safeParse(raw.cpu).success) { issues.push('Invalid cpu'); raw.cpu = undefined; }
+  if (!metrics.memory.safeParse(raw.memory).success) { issues.push('Invalid memory'); raw.memory = undefined; }
+  if (!metrics.disk.safeParse(raw.disk).success) { issues.push('Invalid disk'); raw.disk = undefined; }
+  for (const key of ['containers', 'volumes', 'systemd'] as const) {
+    if (!Array.isArray(raw[key])) { issues.push('Invalid ' + key); }
+  }
+  const containerSchema = z.object({
+    name: z.string(), runtime: z.enum(['root', 'rootless']), state: z.string(),
+    status: z.string(), health: z.enum(['healthy', 'unhealthy', 'starting', 'none']),
+    restartCount: number, oomKilled: z.boolean(), exitCode: z.number(), image: z.string(),
+    healthLogs: z.array(z.object({ exitCode: z.number(), output: z.string() }).passthrough()).optional(),
+  }).passthrough();
+  const rawContainers = (Array.isArray(raw.containers) ? raw.containers : []).filter((c) => {
+    const valid = containerSchema.safeParse(c).success;
+    if (!valid) { issues.push('Invalid container'); }
+    return valid;
+  });
   const sanitizedContainers = rawContainers.map((c) => ({
     ...c,
     healthLogs: Array.isArray(c.healthLogs)
       ? c.healthLogs.map((log) => ({ ...log, output: redactLogSecrets(log.output) }))
       : [],
   }));
-  const containers = synthesizeMissingContainers(sanitizedContainers, hostCfg);
-  const sanitizedBackup = raw.backup
+  const containerCollectionFailed = issues.some((issue) =>
+    issue === 'Invalid containers' || issue === 'Invalid container' ||
+    (/^Collection errors:/.test(issue) && /docker|container/i.test(issue)));
+  const containers = containerCollectionFailed
+    ? sanitizedContainers
+    : synthesizeMissingContainers(sanitizedContainers, hostCfg);
+  const volumeSchema = z.object({ path: z.string(), bytes: number });
+  const systemdSchema = z.object({ unit: z.string(), activeState: z.string(), subState: z.string() });
+  const validVolumes = (Array.isArray(raw.volumes) ? raw.volumes : []).filter((v) => {
+    const valid = volumeSchema.safeParse(v).success;
+    if (!valid) { issues.push('Invalid volume'); }
+    return valid;
+  });
+  const validSystemd = (Array.isArray(raw.systemd) ? raw.systemd : []).filter((v) => {
+    const valid = systemdSchema.safeParse(v).success;
+    if (!valid) { issues.push('Invalid systemd unit'); }
+    return valid;
+  });
+  const certSchema = z.object({
+    name: z.string(), notAfter: z.string().refine((value) => Number.isFinite(Date.parse(value))),
+    daysRemaining: z.number().finite(),
+  });
+  const processSchema = z.object({ name: z.string(), cpuPct: number, memPct: number });
+  const dockerDfSchema = z.object({
+    imagesBytes: number, containersBytes: number, volumesBytes: number,
+    buildCacheBytes: number, reclaimableBytes: number,
+  });
+  const validCerts = (Array.isArray(raw.certs) ? raw.certs : []).filter((value) => {
+    const valid = certSchema.safeParse(value).success;
+    if (!valid) { issues.push('Invalid certs'); }
+    return valid;
+  });
+  if (raw.certs != null && !Array.isArray(raw.certs)) { issues.push('Invalid certs'); }
+  const validProcesses = (Array.isArray(raw.topProcesses) ? raw.topProcesses : []).filter((value) => {
+    const valid = processSchema.safeParse(value).success;
+    if (!valid) { issues.push('Invalid topProcesses'); }
+    return valid;
+  });
+  if (raw.topProcesses != null && !Array.isArray(raw.topProcesses)) { issues.push('Invalid topProcesses'); }
+  const validDockerDf = raw.dockerDf != null && dockerDfSchema.safeParse(raw.dockerDf).success
+    ? raw.dockerDf : undefined;
+  if (raw.dockerDf != null && !validDockerDf) { issues.push('Invalid dockerDf'); }
+  const backupValid = raw.backup == null || (
+    raw.backup !== null && typeof raw.backup === 'object' &&
+    Array.isArray(raw.backup.journalTail) && raw.backup.journalTail.every((line) => typeof line === 'string') &&
+    Array.isArray(raw.backup.resticSnapshots)
+  );
+  if (!backupValid) { issues.push('Invalid backup'); }
+  const sanitizedBackup = raw.backup && backupValid
     ? {
         ...raw.backup,
         journalTail: Array.isArray(raw.backup.journalTail)
@@ -219,14 +314,16 @@ export async function collectHostSnapshot(
     id: `snap_${hostCfg.id}_${checkedAt}`,
     hostId: hostCfg.id,
     label: hostCfg.label,
-    collectedAt: checkedAt,
+    collectedAt,
     sourceStatus: {
       source: 'ssh',
       targetId: hostCfg.id,
-      status: 'ok',
+      status: issues.length ? 'error' : 'ok',
       checkedAt,
       durationMs,
+      ...(issues.length ? { error: issues.join('; ') } : {}),
     },
+    ...(issues.length && !issues.some((issue) => /timestamp|stale/.test(issue)) ? { collectionPartial: true } : {}),
     hostname: raw.hostname,
     uptimeSec: raw.uptimeSec,
     cpu: raw.cpu ?? { cores: 0, load1: 0, load5: 0, load15: 0 },
@@ -234,12 +331,12 @@ export async function collectHostSnapshot(
     disk: raw.disk ?? { mount: '/', totalBytes: 0, usedBytes: 0, usedPct: 0 },
     rebootRequired: raw.rebootRequired,
     containers,
-    dockerDf: raw.dockerDf,
-    volumes: Array.isArray(raw.volumes) ? raw.volumes : [],
-    topProcesses: Array.isArray(raw.topProcesses) ? raw.topProcesses : [],
-    systemd: Array.isArray(raw.systemd) ? raw.systemd : [],
+    dockerDf: validDockerDf,
+    volumes: validVolumes,
+    topProcesses: validProcesses,
+    systemd: validSystemd,
     backup: sanitizedBackup,
-    certs: Array.isArray(raw.certs) ? raw.certs : [],
+    certs: validCerts,
   };
 }
 
@@ -278,7 +375,7 @@ export async function fetchContainerLogs(
     throw new OpsError(
       'OPS_SSH_FAILED',
       `Host "${hostCfg.id}" uses forceCommand mode and cannot execute arbitrary docker logs queries.`,
-      'Disable forceCommand or extend the server ForceCommand wrapper to support log retrieval.',
+      'Use a separate authorized logging service. This account can only read the fixed snapshot.',
     );
   }
 

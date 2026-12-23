@@ -90,9 +90,9 @@ export function evaluateAnomalies(input: EvaluateAnomaliesInput): OpsAnomaly[] {
     if (snap.sourceStatus.status === 'error') {
       anomalies.push({
         entityId: entityId.source('ssh', snap.hostId),
-        severity: 'critical',
-        kind: 'source.ssh_unreachable',
-        summary: `SSH collection failed for host "${snap.hostId}": ${snap.sourceStatus.error ?? 'unknown error'}`,
+        severity: snap.collectionPartial ? 'warn' : 'critical',
+        kind: snap.collectionPartial ? 'source.ssh_incomplete' : 'source.ssh_unreachable',
+        summary: `SSH collection ${snap.collectionPartial ? 'incomplete' : 'failed'} for host "${snap.hostId}": ${snap.sourceStatus.error ?? 'unknown error'}`,
         evidence: {
           hostId: snap.hostId,
           error: snap.sourceStatus.error,
@@ -100,7 +100,7 @@ export function evaluateAnomalies(input: EvaluateAnomaliesInput): OpsAnomaly[] {
         },
         nextTools: [`kb ops run --host ${snap.hostId} --mode fast --json`],
       });
-      continue;
+      if (!snap.collectionPartial) { continue; }
     }
 
     const prev = prevByHost.get(snap.hostId);
