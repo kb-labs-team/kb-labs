@@ -11,12 +11,22 @@ interface ListInput { argv?: string[]; flags?: ListFlags }
 
 interface EntryRow {
   id: string;
-  version: string;
+  version?: string;
   source: string;
-  primaryKind: string;
-  provides: string[];
+  integrity?: string;
+  primaryKind?: string;
+  provides?: string[];
   enabled: boolean;
   scope: 'platform' | 'project';
+}
+
+function formatShortDigest(integrity: string | undefined): string {
+  if (!integrity) { return ''; }
+  const dash = integrity.indexOf('-');
+  if (dash <= 0) { return ''; }
+  const algo = integrity.slice(0, dash);
+  const digest = integrity.slice(dash + 1, dash + 9);
+  return digest ? ` ${algo}:${digest}` : '';
 }
 
 interface ListResultData {
@@ -62,7 +72,9 @@ export default defineCommand<unknown, ListInput, ListResultData>({
               items: data.entries.map(e => {
                 const icon = e.enabled !== false ? '✅' : '⏸';
                 const scopeTag = showScopeColumn ? ` [${e.scope}]` : '';
-                return `${icon} ${e.id} ${e.version} (${e.source})${scopeTag}`;
+                const versionTag = e.version ? `v${e.version}` : 'v?';
+                const digestTag = formatShortDigest(e.integrity);
+                return `${icon} ${e.id} ${versionTag} (${e.source})${digestTag}${scopeTag}`;
               }),
             }],
           });

@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import { defineCommand, validationError, handleError, type PluginCommandContextV3, type CommandResult } from '@kb-labs/sdk';
 
 import { post } from '../http.js';
@@ -5,10 +6,32 @@ import { resolveCliScope, scopeBody, CliScopeError } from '../scope.js';
 
 interface InstallFlags {
   dev?: boolean;
+  replace?: boolean;
   json?: boolean;
   scope?: string;
   token?: string;
   'dry-run'?: boolean;
+}
+
+function isLocalSpec(spec: string): boolean {
+  const trimmed = spec.trim();
+  return (
+    trimmed.startsWith('file:') ||
+    trimmed.startsWith('./') ||
+    trimmed.startsWith('../') ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('~/') ||
+    /^[A-Za-z]:[\\/]/.test(trimmed) ||
+    /\.(tgz|tar\.gz)$/i.test(trimmed)
+  );
+}
+
+function normalizeInstallSpec(spec: string, cwd: string): string {
+  const trimmed = spec.trim();
+  if (!isLocalSpec(trimmed) || trimmed.startsWith('file:') || trimmed.startsWith('~/') || path.isAbsolute(trimmed)) {
+    return trimmed;
+  }
+  return path.resolve(cwd, trimmed);
 }
 
 interface InstallInput {
@@ -68,9 +91,12 @@ export default defineCommand<unknown, InstallInput, InstallResultData>({
               }
 
       try {
+        const cwd = ctx.cwd ?? process.cwd();
+        const specs = argv.map((spec) => normalizeInstallSpec(spec, cwd));
         const result = await post<InstallResultData>('/packages/install', {
-          specs: argv,
+          specs,
           dev: Boolean(flags.dev),
+          ...(flags.replace ? { replace: true } : {}),
           ...(flags.token ? { token: flags.token } : {}),
           ...scopeBody(scopeCtx),
         });

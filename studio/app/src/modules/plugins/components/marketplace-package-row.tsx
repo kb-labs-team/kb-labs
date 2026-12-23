@@ -27,11 +27,21 @@ export function PackageMark({ kind, name, icon }: { kind: PackageKind; name: str
   return <span className={styles.mark} aria-hidden>{Icon ? createElement(Icon) : initials || getKindDescriptor(kind).label[0]}</span>;
 }
 
-export function PackageRow({ kind, name, identity, version, source, scope, icon, description, detailPath, enabled, pending, openPath, onToggle, onRemove }: {
+function formatShortIntegrity(integrity: string | undefined): string | null {
+  if (!integrity) { return null; }
+  const dash = integrity.indexOf('-');
+  if (dash <= 0) { return null; }
+  const algo = integrity.slice(0, dash);
+  const digest = integrity.slice(dash + 1, dash + 9);
+  return digest ? `${algo}:${digest}` : null;
+}
+
+export function PackageRow({ kind, name, identity, version, integrity, source, scope, icon, description, detailPath, enabled, pending, openPath, onToggle, onRemove }: {
   kind: PackageKind;
   name: string;
   identity: string;
   version?: string;
+  integrity?: string;
   scope?: 'Project' | 'Platform';
   icon?: string;
   description?: string;
@@ -63,6 +73,9 @@ export function PackageRow({ kind, name, identity, version, source, scope, icon,
         <div className={styles.rowTitle}>
           <Link className={styles.name} to={detailPath} title={identity}>{name}</Link>
           <span className={styles.version}>{version ? `v${version}` : t('plugins.common.versionUnavailable', undefined, 'Version unavailable')}</span>
+          {formatShortIntegrity(integrity) && (
+            <span className={styles.version} title={integrity}>{formatShortIntegrity(integrity)}</span>
+          )}
         </div>
         {description && <p className={styles.description}>{description}</p>}
       </div>

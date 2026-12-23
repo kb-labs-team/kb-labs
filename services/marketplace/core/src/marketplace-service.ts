@@ -68,6 +68,7 @@ import { readManifestCache, setCacheEntry, removeCacheEntry } from './manifest-c
 import { PluginStrategy } from './strategies/plugin-strategy.js';
 import { AdapterStrategy } from './strategies/adapter-strategy.js';
 import { resolveScopeRoot, resolveQueryRoots, type ServiceRoots } from './scope.js';
+import { isLocalInstallSpec, prepareLocalPackageInstall } from './local-package.js';
 
 // ---------------------------------------------------------------------------
 // Options
@@ -94,6 +95,11 @@ export interface MarketplaceServiceOptions {
   resolveSelectedAdapterSlot: (packageId: string) => Promise<string | null>;
   /** Additional strategies beyond built-in plugin/adapter */
   strategies?: EntityKindStrategy[];
+  /**
+   * Permit installing local directories/`.tgz` archives and `--external` live
+   * links outside the scope root. Must be `true` ONLY in local topology.
+   */
+  allowLocalPaths?: boolean;
 }
 
 export class MarketplaceVersionError extends Error {
@@ -267,6 +273,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   private readonly registryCatalog?: MarketplaceRegistryCatalog;
   private readonly extensionStore?: IExtensionStore;
   private readonly logger: ILogger;
+  private readonly allowLocalPaths: boolean;
   private readonly strategies = new Map<EntityKind, EntityKindStrategy>();
   /**
    * Package-manager and marketplace-lock mutations share a scope root. They
@@ -283,6 +290,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     this.registryCatalog = opts.registryCatalog;
     this.extensionStore = opts.extensionStore;
     this.logger = opts.logger;
+    this.allowLocalPaths = opts.allowLocalPaths ?? false;
 
     // Built-in strategies
     this.registerStrategy(new PluginStrategy());
@@ -699,7 +707,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   async install(
     ctx: ScopeContext,
     specs: string[],
-    opts?: { dev?: boolean; shareToken?: string },
+    opts?: { dev?: boolean; shareToken?: string; replace?: boolean },
   ): Promise<InstallResult> {
     if (specs.some(spec => spec.startsWith('kb:'))) {
       throw new ErrorEnvelopeError(createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
@@ -731,7 +739,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     ctx: ScopeContext,
     scopeRoot: string,
     specs: string[],
-    opts?: { dev?: boolean; shareToken?: string },
+    opts?: { dev?: boolean; shareToken?: string; replace?: boolean },
     isUpdate = false,
     expectedKind?: EntityKind,
     requiredSource?: MarketplaceSourceKind,
@@ -757,6 +765,66 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     const restrictPluginsToRegistry = !bootstrap && hasRegistrySource;
 
     for (const spec of specs) {
+      if (!bootstrap && isLocalInstallSpec(spec)) {
+        if (!this.allowLocalPaths) {
+          throw new ErrorEnvelopeError(createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            details: { field: 'specs' },
+            message: `Local path install "${spec}" is only allowed in local deployment topology.`,
+            hint: 'Publish the package to the Marketplace Registry or switch to local topology.',
+          }));
+        }
+        const localStoreRoot = this.extensionStore
+          ? path.join(path.dirname(this.extensionStore.entriesDir), 'local')
+          : path.join(scopeRoot, '.kb', 'local-packages');
+        const prepared = await prepareLocalPackageInstall(spec, localStoreRoot);
+        const primaryKind = await this.detectKind(prepared.packageRoot);
+        if (primaryKind === null) {
+          await fs.rm(prepared.packageRoot, { recursive: true, force: true });
+          throw new InvalidEntityError(
+            `Cannot install local package "${prepared.id}" (${spec}) — no valid plugin/adapter/workflow manifest found.`,
+          );
+        }
+        this.assertScopeAllowsKind(ctx.scope, primaryKind);
+        const strategy = this.strategies.get(primaryKind);
+        const provides = strategy ? await strategy.extractProvides(prepared.packageRoot) : [primaryKind];
+        const canonicalId = (strategy?.resolveId ? await strategy.resolveId(prepared.packageRoot) : null) ?? prepared.id;
+
+        const existingEntry = lock?.plugins[canonicalId] ?? lock?.adapters?.[canonicalId];
+        if (existingEntry && existingEntry.source === 'marketplace' && !opts?.replace) {
+          throw new ErrorEnvelopeError(createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            details: { field: 'specs' },
+            message: `"${canonicalId}" is currently installed from marketplace (${existingEntry.version}). Refusing to overwrite with a local build without --replace.`,
+            hint: `Re-run with \`kb marketplace install ${spec} --replace --scope ${ctx.scope}\` to replace it with your local build.`,
+          }));
+        }
+
+        const entry = createMarketplaceEntry({
+          version: prepared.version,
+          integrity: prepared.integrity,
+          resolvedPath: prepared.packageRoot,
+          source: 'local',
+          primaryKind,
+          provides,
+          enabled: existingEntry?.enabled ?? true,
+        });
+        await addToMarketplaceLockAtPath(lockPath, canonicalId, entry, ctx.scope);
+        await this.cacheManifest(scopeRoot, canonicalId, prepared.packageRoot, primaryKind, prepared.integrity, undefined, ctx.scope, lockPath);
+        if (strategy?.afterInstall) {
+          await strategy.afterInstall(canonicalId, prepared.packageRoot, this, ctx);
+        }
+        installed.push({
+          spec,
+          id: canonicalId,
+          version: prepared.version,
+          primaryKind,
+          provides,
+          packageRoot: prepared.packageRoot,
+          scope: ctx.scope,
+          source: 'local',
+          signatureStatus: 'not-applicable',
+        });
+        continue;
+      }
       const updatePin = updatePins?.get(spec);
       let candidateSources = bootstrap ? [bootstrap.source] : [
         ...this.sources.filter(candidate => candidate.kind === 'registry'),
@@ -1101,9 +1169,14 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   // Link / Unlink
   // -------------------------------------------------------------------------
 
-  async link(ctx: ScopeContext, packagePath: string, sourceManifest?: unknown): Promise<InstallResultEntry> {
+  async link(
+    ctx: ScopeContext,
+    packagePath: string,
+    sourceManifest?: unknown,
+    opts?: { external?: boolean },
+  ): Promise<InstallResultEntry> {
     const scopeRoot = resolveScopeRoot(this.roots, ctx);
-    return this.withScopeMutation(scopeRoot, ctx.scope, () => this.linkInScope(ctx, scopeRoot, packagePath, sourceManifest));
+    return this.withScopeMutation(scopeRoot, ctx.scope, () => this.linkInScope(ctx, scopeRoot, packagePath, sourceManifest, opts));
   }
 
   private async linkInScope(
@@ -1111,12 +1184,15 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     scopeRoot: string,
     packagePath: string,
     sourceManifest?: unknown,
+    opts?: { external?: boolean },
   ): Promise<InstallResultEntry> {
     const lockPath = await resolveMarketplaceLockPath(scopeRoot, ctx.scope);
     const absPath = path.resolve(scopeRoot, packagePath);
+    const outsideScope = !isPathInside(scopeRoot, absPath);
 
-    // Path traversal guard — linked path must be within the scope root.
-    if (!isPathInside(scopeRoot, absPath)) {
+    // Path traversal guard — linked path must be within the scope root unless
+    // the caller explicitly passes external: true in local topology.
+    if (outsideScope && !(opts?.external === true && this.allowLocalPaths)) {
       throw new Error(
         `Path "${packagePath}" is outside ${ctx.scope} root "${scopeRoot}" — refusing to link`,
       );
@@ -1155,7 +1231,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     const entry = createMarketplaceEntry({
       version,
       integrity,
-      resolvedPath: relativeToRoot(scopeRoot, absPath),
+      resolvedPath: outsideScope ? absPath : relativeToRoot(scopeRoot, absPath),
       source: 'local',
       primaryKind,
       provides,
@@ -1470,13 +1546,45 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     }
 
     const merged = mergeScopedEntries(perScope);
-    if (!filter?.kind) {return merged.entries;}
-    const matching: ScopedMarketplaceEntry[] = [];
+    const enriched: ScopedMarketplaceEntry[] = [];
     for (const entry of merged.entries) {
-      const packageRoot = await this.resolveEntryPath(resolveScopeRoot(this.roots, { scope: entry.scope, projectRoot: ctx.projectRoot }), entry.id, entry);
-      if (packageRoot && await this.detectKind(packageRoot) === filter.kind) {matching.push(entry);}
+      const entryScopeRoot = resolveScopeRoot(this.roots, { scope: entry.scope, projectRoot: ctx.projectRoot });
+      const packageRoot = await this.resolveEntryPath(entryScopeRoot, entry.id, entry);
+      if (filter?.kind && (!packageRoot || await this.detectKind(packageRoot) !== filter.kind)) {
+        continue;
+      }
+      if (entry.source === 'local' && packageRoot) {
+        let version = entry.version;
+        let integrity = entry.integrity;
+        let primaryKind = entry.primaryKind;
+        let provides = entry.provides;
+        try {
+          const pkgJson = JSON.parse(await fs.readFile(path.join(packageRoot, 'package.json'), 'utf-8')) as { version?: unknown };
+          if (typeof pkgJson.version === 'string' && pkgJson.version.trim()) {
+            version = pkgJson.version.trim();
+          }
+          integrity = integrity ?? await computeIntegrity(packageRoot).catch(() => undefined);
+          primaryKind = primaryKind ?? await this.detectKind(packageRoot) ?? undefined;
+          if (!provides && primaryKind) {
+            const kind: EntityKind = primaryKind;
+            const strategy = this.strategies.get(kind);
+            provides = strategy ? await strategy.extractProvides(packageRoot).catch((): EntityKind[] => [kind]) : [kind];
+          }
+        } catch {
+          // Leave missing/unreadable local package entry as-is; doctor reports it.
+        }
+        enriched.push({
+          ...entry,
+          ...(version ? { version } : {}),
+          ...(integrity ? { integrity } : {}),
+          ...(primaryKind ? { primaryKind } : {}),
+          ...(provides ? { provides } : {}),
+        });
+      } else {
+        enriched.push(entry);
+      }
     }
-    return matching;
+    return enriched;
   }
 
   async getEntry(ctx: ScopeContext, packageId: string): Promise<MarketplaceLockEntry | null> {

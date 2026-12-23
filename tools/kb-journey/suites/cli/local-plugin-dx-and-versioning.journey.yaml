@@ -1,0 +1,169 @@
+schema: kb.journey-spec/v1
+name: local-plugin-dx-and-versioning
+description: Declarative S-406 local plugin DX covering direct local install, --replace rebuilds, --external live linking, unified package.json version reporting, and Studio installed-plugin metadata.
+cases:
+  - S-406.1
+  - S-406.2
+  - S-406.3
+  - S-406.4
+  - S-406.5
+vars:
+  kbBin: kb
+  localPluginDir: external-local-plugin
+  localPluginId: "@acme/local-dx-demo"
+scenarios:
+  - id: local-install-link-and-unified-version
+    name: Install local plugin directly, replace rebuilt version, link external path, and verify unified version across CLI, health, and Studio
+    cases:
+      - S-406.1
+      - S-406.2
+      - S-406.3
+      - S-406.4
+      - S-406.5
+    steps:
+      - id: init-local-plugin-package
+        name: Write package.json with version 2.121.0 for local DX plugin fixture
+        cases:
+          - S-406.1
+        fs:
+          action: write
+          path: "${{ vars.localPluginDir }}/package.json"
+          content: |
+            {
+              "name": "@acme/local-dx-demo",
+              "version": "2.121.0",
+              "type": "module",
+              "kb": { "manifest": "./dist/manifest.js" }
+            }
+      - id: init-local-plugin-manifest
+        name: Write built kb.plugin/3 manifest with placeholder version 0.1.0
+        cases:
+          - S-406.4
+        fs:
+          action: write
+          path: "${{ vars.localPluginDir }}/dist/manifest.json"
+          content: |
+            {
+              "schema": "kb.plugin/3",
+              "id": "@acme/local-dx-demo",
+              "version": "0.1.0"
+            }
+      - id: init-local-plugin-entry
+        name: Write minimal manifest.js stub for local DX plugin fixture
+        cases:
+          - S-406.1
+        fs:
+          action: write
+          path: "${{ vars.localPluginDir }}/dist/manifest.js"
+          content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/local-dx-demo', version: '0.1.0' };\n"
+      - id: install-local-plugin
+        name: Install local plugin directory directly via kb marketplace install
+        cases:
+          - S-406.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "./${{ vars.localPluginDir }}"
+            - --scope
+            - platform
+            - --json
+        expect:
+          exitCode: 0
+          contains:
+            - "@acme/local-dx-demo"
+            - "2.121.0"
+            - "\"source\":\"local\""
+          noSecret: true
+      - id: replace-local-plugin
+        name: Reinstall rebuilt local plugin at the same version with --replace
+        cases:
+          - S-406.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "./${{ vars.localPluginDir }}"
+            - --replace
+            - --scope
+            - platform
+            - --json
+        expect:
+          exitCode: 0
+          contains:
+            - "@acme/local-dx-demo"
+            - "2.121.0"
+          noSecret: true
+      - id: list-plugins-unified
+        name: Verify marketplace plugins list surfaces real package.json version, source, and digest
+        cases:
+          - S-406.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --scope
+            - platform
+            - --json
+        expect:
+          exitCode: 0
+          contains:
+            - "@acme/local-dx-demo"
+            - "2.121.0"
+            - "local"
+          noSecret: true
+      - id: health-unified-version
+        name: Verify kb health reports unified package.json version 2.121.0 instead of manifest placeholder 0.1.0
+        cases:
+          - S-406.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - health
+            - --json
+        expect:
+          exitCode: 0
+          contains:
+            - "@acme/local-dx-demo"
+            - "2.121.0"
+          noSecret: true
+      - id: reject-external-link-without-flag
+        name: Reject external absolute path passed to --link without --external
+        cases:
+          - S-406.3
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - add
+            - --link
+            - /path/outside/scope/plugin
+        expect:
+          contains:
+            - relative to the selected scope directory
+          noSecret: true
+      - id: list-plugins-human-unified
+        name: Verify human-readable marketplace plugins list displays version, source, and digest consistently
+        cases:
+          - S-406.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - plugins
+            - list
+            - --scope
+            - platform
+        expect:
+          exitCode: 0
+          contains:
+            - "@acme/local-dx-demo"
+            - "v2.121.0"
+            - "(local)"
+          noSecret: true

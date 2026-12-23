@@ -107,6 +107,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
             const openPath = item.enabled ? registered?.pages.find(page => !page.route.includes(':'))?.route : undefined;
             const icon = resolvePackageIcon(catalog.get(item.id)?.icon, registered?.menus[0]?.icon, registered?.pages[0]?.icon);
             return <PackageRow key={item.id} kind="plugin" name={name} identity={item.id} version={item.version || catalog.get(item.id)?.version || undefined}
+              {...(item.integrity ? { integrity: item.integrity } : {})}
               {...(icon ? { icon } : {})}
               {...(description ? { description } : {})}
               scope={item.scope === 'platform' ? 'Platform' : 'Project'} source={item.source} enabled={item.enabled} pending={pendingIds.has(item.id)}

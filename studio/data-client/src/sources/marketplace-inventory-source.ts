@@ -4,6 +4,7 @@ export interface MarketplaceInstalledPackage {
   id: string;
   version: string;
   source: string;
+  integrity?: string;
   /** Linked workspace packages can omit release metadata. */
   primaryKind?: string;
   provides?: string[];

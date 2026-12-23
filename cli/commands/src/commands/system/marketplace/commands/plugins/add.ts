@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import { defineCommand, validationError, handleError, type PluginCommandContextV3, type CommandResult } from '@kb-labs/sdk';
 
 import { post } from '../../http.js';
@@ -5,6 +6,7 @@ import { resolveCliScope, scopeBody, CliScopeError } from '../../scope.js';
 
 interface AddFlags {
   link?: string;
+  external?: boolean;
   scope?: string;
   json?: boolean;
   'dry-run'?: boolean;
@@ -59,14 +61,21 @@ export default defineCommand<unknown, AddInput, { id: string; scope: string }>({
 
       // Path validation uses the shared validation presenter, so the human
       // message remains actionable without treating bad input as a runtime error.
-      if (pluginPath.startsWith('/') || /^[A-Za-z]:[\\/]/.test(pluginPath)) {
+      if (!flags.external && (pluginPath.startsWith('/') || /^[A-Za-z]:[\\/]/.test(pluginPath))) {
         return validationError('The --link path must be relative to the selected scope directory.', 'Provide a path relative to the selected scope directory, for example `.kb/plugins/demo/packages/demo-entry`.');
       }
 
       try {
-        // The path is relative to the resolved marketplace scope root. This
-        // keeps platform adapter links usable without exposing machine paths.
-        const result = await post<LinkResponse>(`/packages/link`, { path: pluginPath, ...scopeBody(scopeCtx) });
+        const targetPath = flags.external
+          ? path.resolve(ctx.cwd ?? process.cwd(), pluginPath)
+          : pluginPath;
+        // The path is relative to the resolved marketplace scope root unless
+        // --external is explicitly passed in local topology.
+        const result = await post<LinkResponse>(`/packages/link`, {
+          path: targetPath,
+          ...(flags.external ? { external: true } : {}),
+          ...scopeBody(scopeCtx),
+        });
 
         if (flags.json) {
           return { id: result.id, scope: result.scope };

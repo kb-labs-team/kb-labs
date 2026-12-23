@@ -13,6 +13,7 @@ export interface LoadedManifest {
   manifestPath: string;
   kind: 'static';
   packageName?: string;
+  packageVersion?: string;
 }
 
 export type ManifestLoadResult =
@@ -59,6 +60,7 @@ async function readManifestJson(
   filePath: string,
   pluginId: string,
   packageName: string | undefined,
+  packageVersion: string | undefined,
   diag: DiagnosticCollector,
   required: boolean,
 ): Promise<ManifestLoadResult | undefined> {
@@ -95,13 +97,14 @@ async function readManifestJson(
     });
     return { kind: 'failed', cause: message, manifestPath: filePath };
   }
-  return { kind: 'manifest', loaded: { manifest: candidate, manifestPath: filePath, kind: 'static', packageName } };
+  return { kind: 'manifest', loaded: { manifest: candidate, manifestPath: filePath, kind: 'static', packageName, packageVersion } };
 }
 
 async function loadDeclaredModuleArtifact(
   filePath: string,
   pluginId: string,
   packageName: string | undefined,
+  packageVersion: string | undefined,
   diag: DiagnosticCollector,
 ): Promise<ManifestLoadResult> {
   const extension = path.extname(filePath);
@@ -110,7 +113,7 @@ async function loadDeclaredModuleArtifact(
     return failed(diag, pluginId, filePath, 'MANIFEST_VALIDATION_ERROR', message);
   }
   const staticPath = path.join(path.dirname(filePath), 'manifest.json');
-  return (await readManifestJson(staticPath, pluginId, packageName, diag, true))!;
+  return (await readManifestJson(staticPath, pluginId, packageName, packageVersion, diag, true))!;
 }
 
 /** Load a plugin only from package.json's kb.manifest or root kb.plugin.json. */
@@ -122,11 +125,13 @@ export async function loadManifestFile(
   const pluginId = path.basename(root);
   const pkgJsonPath = path.join(root, 'package.json');
   let packageName: string | undefined;
+  let packageVersion: string | undefined;
   let manifestField: string | undefined;
   try {
     const packageBytes = await fs.readFile(pkgJsonPath);
     const pkg = JSON.parse(packageBytes.toString('utf8')) as Record<string, unknown>;
     packageName = typeof pkg.name === 'string' ? pkg.name : undefined;
+    packageVersion = typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : undefined;
     manifestField = declaredManifestPath(pkg);
   } catch (error) {
     if (!isMissingFile(error)) {
@@ -141,14 +146,14 @@ export async function loadManifestFile(
     }
     const manifestPath = resolved.manifestPath;
     if (manifestPath.endsWith('.json')) {
-      const result = await readManifestJson(manifestPath, pluginId, packageName, diag, true);
+      const result = await readManifestJson(manifestPath, pluginId, packageName, packageVersion, diag, true);
       return result!;
     }
-    return loadDeclaredModuleArtifact(manifestPath, pluginId, packageName, diag);
+    return loadDeclaredModuleArtifact(manifestPath, pluginId, packageName, packageVersion, diag);
   }
 
   const kbPluginJsonPath = path.join(root, 'kb.plugin.json');
-  const staticResult = await readManifestJson(kbPluginJsonPath, pluginId, packageName, diag, false);
+  const staticResult = await readManifestJson(kbPluginJsonPath, pluginId, packageName, packageVersion, diag, false);
   if (staticResult) {
     return staticResult;
   }
