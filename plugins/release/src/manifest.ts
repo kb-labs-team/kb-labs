@@ -55,7 +55,7 @@ const pluginPermissions = combinePermissions()
     // Note: deny patterns (*.key, *.secret, node_modules) are enforced by platform
   })
   .withShell({
-    allow: ['bash', 'git', 'npm', 'npx', 'pnpm'], // release gates/builds plus git, npm publishing, and configurable pnpm scripts
+    allow: ['bash', 'git', 'gh', 'npm', 'npx', 'pnpm'], // release gates/builds plus git, gh workflow dispatch/sync, npm publishing, and configurable pnpm scripts
     // Must match CHECKS_CONCURRENCY (core/checks.ts): the process
     // broker grants at most this many concurrent shells per plugin, so a lower
     // value here throttles perPackage check batches to 1-at-a-time and can
@@ -107,6 +107,8 @@ export const manifest = {
     groupMeta: [
       { path: 'release', describe: 'Release management commands' },
       { path: 'release train', describe: 'Unified 4-track release train commands' },
+      { path: 'release versions', describe: 'Published versions registry, sync, smoke & promotion commands' },
+      { path: 'release runs', describe: 'Tracked GitHub Actions release workflow runs' },
     ],
     commands: [
       // release:plan - Analyze changes and prepare release plan
@@ -874,6 +876,92 @@ export const manifest = {
 
         examples: ['kb release train rollback --plan platform-1.8.0-abc1234 --approval ./approval.json --reason "smoke regression" --json'],
       },
+
+      // release:versions:list
+      {
+        path: 'release versions list',
+        category: 'Control Plane',
+        describe: 'List synced published versions and channel pointers',
+        operationType: 'read' as const,
+        handler: './cli/commands/versions-list.js#default',
+        flags: defineCommandFlags({
+          channel: { type: 'string', choices: ['stable', 'canary', 'rc', 'candidate'] as const, description: 'Filter by release channel' },
+          scope: { type: 'string', description: 'Filter by scope (default: platform)' },
+          limit: { type: 'number', description: 'Maximum rows to return' },
+          json: { type: 'boolean', description: 'Output a single JSON envelope' },
+        }),
+        examples: ['kb release versions list --json', 'kb release versions list --channel stable'],
+      },
+
+      // release:versions:sync
+      {
+        path: 'release versions sync',
+        category: 'Control Plane',
+        describe: 'Sync published versions from npm dist-tags, GitHub Releases, and GitHub Actions',
+        operationType: 'analyze' as const,
+        handler: './cli/commands/versions-sync.js#default',
+        flags: defineCommandFlags({
+          repo: { type: 'string', description: 'GitHub repository (owner/name)' },
+          'registry-url': { type: 'string', description: 'npm registry URL' },
+          package: { type: 'string', description: 'Anchor package name for dist-tags' },
+          limit: { type: 'number', description: 'Maximum releases/runs to fetch' },
+          json: { type: 'boolean', description: 'Output a single JSON envelope' },
+        }),
+        examples: ['kb release versions sync --json'],
+      },
+
+      // release:versions:promote
+      {
+        path: 'release versions promote',
+        category: 'Control Plane',
+        describe: 'Dispatch approval-bound promotion workflow for a verified candidate version',
+        operationType: 'execute' as const,
+        handler: './cli/commands/versions-promote.js#default',
+        flags: defineCommandFlags({
+          version: { type: 'string', required: true, description: 'Exact version to promote' },
+          target: { type: 'string', required: true, choices: ['canary', 'stable'] as const, description: 'Target channel' },
+          'candidate-run-id': { type: 'string', required: true, description: 'GitHub Actions candidate build run ID' },
+          'candidate-id': { type: 'string', required: true, description: 'Candidate identifier' },
+          commit: { type: 'string', required: true, description: 'Full 40-char commit SHA' },
+          digest: { type: 'string', required: true, description: 'Expected bundle SHA-256 hex digest' },
+          'approved-by': { type: 'string', required: true, description: 'Human operator approving promotion' },
+          'plan-sha256': { type: 'string', description: 'Optional sealed train planSha256' },
+          repo: { type: 'string', description: 'GitHub repository (owner/name)' },
+          json: { type: 'boolean', description: 'Output a single JSON envelope' },
+        }),
+      },
+
+      // release:versions:smoke
+      {
+        path: 'release versions smoke',
+        category: 'Control Plane',
+        describe: 'Run non-mutating public registry smoke check for a published version',
+        operationType: 'analyze' as const,
+        handler: './cli/commands/versions-smoke.js#default',
+        flags: defineCommandFlags({
+          version: { type: 'string', required: true, description: 'Version to smoke test' },
+          'registry-url': { type: 'string', description: 'Public npm registry URL' },
+          'live-llm': { type: 'boolean', description: 'Run live LLM smoke checks' },
+          repo: { type: 'string', description: 'GitHub repository (owner/name)' },
+          json: { type: 'boolean', description: 'Output a single JSON envelope' },
+        }),
+      },
+
+      // release:runs:list
+      {
+        path: 'release runs list',
+        category: 'Control Plane',
+        describe: 'List tracked GitHub Actions release workflow runs',
+        operationType: 'read' as const,
+        handler: './cli/commands/runs-list.js#default',
+        flags: defineCommandFlags({
+          workflow: { type: 'string', description: 'Filter by workflow name' },
+          version: { type: 'string', description: 'Filter by version' },
+          'train-id': { type: 'string', description: 'Filter by release train ID' },
+          limit: { type: 'number', description: 'Maximum runs to return' },
+          json: { type: 'boolean', description: 'Output a single JSON envelope' },
+        }),
+      },
     ],
   },
 
@@ -1174,6 +1262,63 @@ export const manifest = {
         },
         output: {
           zod: '@kb-labs/release/contracts#TrainRollbackResponseSchema',
+        },
+      },
+      // GET /versions
+      {
+        method: 'GET',
+        path: RELEASE_ROUTES.VERSIONS,
+        handler: './rest/handlers/versions-handler.js#default',
+        output: {
+          zod: '@kb-labs/release/contracts#VersionsListResponseSchema',
+        },
+      },
+      // POST /versions/sync
+      {
+        method: 'POST',
+        path: RELEASE_ROUTES.VERSIONS_SYNC,
+        handler: './rest/handlers/versions-sync-handler.js#default',
+        input: {
+          zod: '@kb-labs/release/contracts#VersionsSyncRequestSchema',
+        },
+        output: {
+          zod: '@kb-labs/release/contracts#VersionsSyncResponseSchema',
+        },
+        timeoutMs: 120000,
+      },
+      // POST /versions/:version/promote
+      {
+        method: 'POST',
+        path: RELEASE_ROUTES.VERSION_PROMOTE,
+        handler: './rest/handlers/version-promote-handler.js#default',
+        input: {
+          zod: '@kb-labs/release/contracts#VersionPromoteRequestSchema',
+        },
+        output: {
+          zod: '@kb-labs/release/contracts#VersionPromoteResponseSchema',
+        },
+        timeoutMs: 120000,
+      },
+      // POST /versions/:version/smoke
+      {
+        method: 'POST',
+        path: RELEASE_ROUTES.VERSION_SMOKE,
+        handler: './rest/handlers/version-smoke-handler.js#default',
+        input: {
+          zod: '@kb-labs/release/contracts#VersionSmokeRequestSchema',
+        },
+        output: {
+          zod: '@kb-labs/release/contracts#VersionSmokeResponseSchema',
+        },
+        timeoutMs: 120000,
+      },
+      // GET /runs
+      {
+        method: 'GET',
+        path: RELEASE_ROUTES.RUNS,
+        handler: './rest/handlers/runs-handler.js#default',
+        output: {
+          zod: '@kb-labs/release/contracts#ReleaseRunsListResponseSchema',
         },
       },
     ],

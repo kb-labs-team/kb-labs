@@ -1,0 +1,110 @@
+/**
+ * `kb release versions promote` — approval-bound promotion dispatch
+ * (`release-deliver-candidate.yml`).
+ */
+
+import {
+  defineCommand,
+  type CLIInput,
+  type CommandResult,
+  type PluginCommandContextV3,
+} from '@kb-labs/sdk';
+import type { TrainChannel, VersionPromoteResponse } from '../../contracts/index.js';
+import {
+  ReleaseTrainError,
+  computeDirectPromoteDigest,
+  dispatchVersionPromote,
+} from '../../core/train/index.js';
+import { findRepoRoot } from '../../shared/utils';
+
+export interface VersionsPromoteFlags {
+  version: string;
+  target: TrainChannel;
+  'candidate-run-id': string;
+  'candidate-id': string;
+  commit: string;
+  digest: string;
+  'approved-by': string;
+  'plan-sha256'?: string;
+  repo?: string;
+  json?: boolean;
+}
+
+export default defineCommand({
+  id: 'release:versions:promote',
+  description: 'Dispatch approval-bound promotion workflow for a verified candidate version',
+
+  handler: {
+    async execute(
+      ctx: PluginCommandContextV3,
+      input: CLIInput<VersionsPromoteFlags>,
+    ): Promise<CommandResult<VersionPromoteResponse | { ok: false; error: { code: string; message: string } }>> {
+      const { flags } = input;
+      const repoRoot = await findRepoRoot(ctx.cwd || process.cwd());
+
+      try {
+        if (!flags['approved-by']?.trim()) {
+          throw new ReleaseTrainError(
+            'RELEASE_APPROVAL_REQUIRED',
+            'Flag --approved-by is required for version promotion.',
+          );
+        }
+
+        const directDigest = computeDirectPromoteDigest({
+          version: flags.version,
+          target: flags.target,
+          candidateRunId: flags['candidate-run-id'],
+          candidateId: flags['candidate-id'],
+          commit: flags.commit,
+          expectedDigest: flags.digest,
+        });
+
+        const res = await dispatchVersionPromote(
+          {
+            version: flags.version,
+            target: flags.target,
+            candidateRunId: flags['candidate-run-id'],
+            candidateId: flags['candidate-id'],
+            commit: flags.commit,
+            expectedDigest: flags.digest,
+            flow: 'platform',
+            repo: flags.repo,
+            approval: {
+              approvedBy: flags['approved-by'].trim(),
+              approvedAt: new Date().toISOString(),
+              planSha256: flags['plan-sha256'] ?? directDigest,
+              commit: flags.commit,
+              channel: flags.target,
+              versions: { platform: flags.version },
+              digest: directDigest,
+            },
+          },
+          { store: { repoRoot } },
+        );
+
+        if (!flags.json) {
+          ctx.ui?.sideBox?.({
+            title: `Promotion Dispatched — ${res.version} → ${res.target}`,
+            sections: [
+              {
+                header: 'Workflow Run',
+                items: [
+                  `Workflow: ${res.workflow}`,
+                  `Run ID: ${res.runId}`,
+                  `URL: ${res.runUrl}`,
+                ],
+              },
+            ],
+            status: 'success',
+          });
+        }
+
+        return res;
+      } catch (err) {
+        const code = err instanceof ReleaseTrainError ? err.code : 'RELEASE_PROMOTE_FAILED';
+        const message = err instanceof Error ? err.message : String(err);
+        return { ok: false, error: { code, message } };
+      }
+    },
+  },
+});

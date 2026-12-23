@@ -7,6 +7,7 @@ import type { TrainIdParams, TrainRunRequest, TrainRunResponse } from '../../con
 import {
   ReleaseTrainError,
   assertNoCredentialFields,
+  createGitHubActionsTrackExecutors,
   loadTrainManifest,
   runReleaseTrain,
 } from '../../core/train/index.js';
@@ -29,9 +30,15 @@ export default defineHandler({
         throw new ReleaseTrainError('TRAIN_NOT_FOUND', `Release train "${trainId}" not found.`);
       }
 
+      const useGitHubExecutor = process.env['KB_RELEASE_EXECUTOR'] === 'github';
+      const executors = useGitHubExecutor
+        ? createGitHubActionsTrackExecutors({ store: { repoRoot } })
+        : undefined;
+
       return await runReleaseTrain({
         plan,
         approval: input.body?.approval,
+        executors,
         repoRoot,
         logger: ctx.platform?.logger,
       });

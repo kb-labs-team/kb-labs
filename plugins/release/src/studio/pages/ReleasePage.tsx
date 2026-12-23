@@ -22,6 +22,7 @@ import { ReleaseStepper } from '../components/ReleaseStepper';
 import { ReleaseTrainStepper } from '../components/train/ReleaseTrainStepper';
 import { HistoryTab } from '../components/HistoryTab';
 import { OverviewTab } from '../components/OverviewTab';
+import { VersionsTab } from '../components/VersionsTab';
 import type { ScopesResponse } from '../../contracts/index.js';
 
 const DEFAULT_TAB = 'overview';
@@ -164,6 +165,11 @@ function ReleasePage() {
               )}
             </UISpace>
           ),
+        },
+        {
+          key: 'versions',
+          label: t('page.tabs.versions', undefined, 'Versions'),
+          children: <VersionsTab />,
         },
         {
           key: 'history',

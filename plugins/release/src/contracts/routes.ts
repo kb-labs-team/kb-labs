@@ -113,6 +113,18 @@ export const RELEASE_ROUTES = {
   TRAIN_RESUME: '/trains/:id/resume',
   /** POST /trains/:id/rollback - Record rollback receipt and restore previous pointers */
   TRAIN_ROLLBACK: '/trains/:id/rollback',
+
+  // === Control Plane: Published Versions & CI Runs ===
+  /** GET /versions - List synced published versions & channel pointers */
+  VERSIONS: '/versions',
+  /** POST /versions/sync - Sync published versions from npm, GitHub Releases & Actions */
+  VERSIONS_SYNC: '/versions/sync',
+  /** POST /versions/:version/promote - Approval-bound promotion dispatch */
+  VERSION_PROMOTE: '/versions/:version/promote',
+  /** POST /versions/:version/smoke - Non-mutating public canary smoke dispatch */
+  VERSION_SMOKE: '/versions/:version/smoke',
+  /** GET /runs - List tracked GitHub Actions release runs */
+  RUNS: '/runs',
 } as const;
 
 /**
@@ -150,6 +162,11 @@ export const RELEASE_FULL_ROUTES = {
   TRAIN_RUN: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.TRAIN_RUN}`,
   TRAIN_RESUME: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.TRAIN_RESUME}`,
   TRAIN_ROLLBACK: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.TRAIN_ROLLBACK}`,
+  VERSIONS: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.VERSIONS}`,
+  VERSIONS_SYNC: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.VERSIONS_SYNC}`,
+  VERSION_PROMOTE: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.VERSION_PROMOTE}`,
+  VERSION_SMOKE: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.VERSION_SMOKE}`,
+  RUNS: `${RELEASE_BASE_PATH}${RELEASE_ROUTES.RUNS}`,
 } as const;
 
 /**
