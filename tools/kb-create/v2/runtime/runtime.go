@@ -258,7 +258,12 @@ func apply(ctx context.Context, plan contracts.ResolvedInstallPlan, deps Depende
 	return result, nil
 }
 
-func localizeMarketplaceNpmPins(pins []contracts.MarketplacePackagePin, npmURL string) []contracts.MarketplacePackagePin {
+// LocalizeMarketplaceNpmPins returns a copy of pins with npm-kind package
+// source URLs (and marketplace-owned npm runtime dependency source URLs)
+// rewritten to npmURL when npmURL is non-empty. Registry-kind signed pins and
+// platform-owned dependencies are left untouched, and the input slice is never
+// mutated so sealed catalog provenance checks remain exact.
+func LocalizeMarketplaceNpmPins(pins []contracts.MarketplacePackagePin, npmURL string) []contracts.MarketplacePackagePin {
 	localized := make([]contracts.MarketplacePackagePin, len(pins))
 	for index, pin := range pins {
 		if npmURL != "" && pin.Source.Kind == "npm" {
@@ -287,7 +292,7 @@ func bootstrapMarketplaceDefaults(ctx context.Context, plan contracts.ResolvedIn
 	if len(plan.MarketplaceDefaults) == 0 && len(preserved) == 0 {
 		return nil, nil
 	}
-	effectivePins := localizeMarketplaceNpmPins(plan.MarketplaceDefaults, plan.MarketplaceNpmURL)
+	effectivePins := LocalizeMarketplaceNpmPins(plan.MarketplaceDefaults, plan.MarketplaceNpmURL)
 	managedCandidate := make(map[string]bool, len(effectivePins))
 	for _, pin := range effectivePins {
 		managedCandidate[pin.ID] = true
@@ -650,7 +655,7 @@ func Rollback(platformRoot, snapshotID string, deps Dependencies) (contracts.Sna
 			return snapshot, fmt.Errorf("rollback: target Marketplace defaults do not match the verified target release: %w", err)
 		}
 	}
-	if err := marketplace.ValidateReleaseDefaultOwnership(preserved, ownershipPins); err != nil {
+	if err := marketplace.ValidateReleaseDefaultOwnership(preserved, LocalizeMarketplaceNpmPins(ownershipPins, active.Plan.MarketplaceNpmURL)); err != nil {
 		return snapshot, fmt.Errorf("rollback: validate target Marketplace default ownership: %w", err)
 	}
 	if len(active.Plan.MarketplaceDefaults) != 0 || len(preserved) != 0 {

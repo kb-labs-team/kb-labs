@@ -45,6 +45,8 @@ export interface SharedHandle {
   release: () => void;
 }
 
+const DEFAULT_BUSY_TIMEOUT_MS = 5000;
+
 export function acquireHandle(opts: AcquireOpts): SharedHandle {
   if (opts.filename === ':memory:') {
     const handle = new Database(':memory:', { readonly: opts.readonly ?? false });
@@ -72,6 +74,7 @@ export function acquireHandle(opts: AcquireOpts): SharedHandle {
   if (!opts.readonly && opts.wal !== false) {
     handle.pragma('journal_mode = WAL');
   }
+  handle.pragma(`busy_timeout = ${DEFAULT_BUSY_TIMEOUT_MS}`);
   handle.pragma('foreign_keys = ON');
   // Make LIKE case-sensitive — the $startsWith / $contains / $endsWith
   // operators in IDocumentDatabase are defined as case-sensitive and

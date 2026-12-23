@@ -60,4 +60,16 @@ describe('acquireHandle — directory creation', () => {
       await rm(base, { recursive: true, force: true });
     }
   });
+
+  it('sets busy_timeout = 5000 on file-backed handles', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'sqlite-test-'));
+    try {
+      const filename = join(base, 'busy-timeout.sqlite');
+      const h = acquireHandle({ filename });
+      handles.push(h);
+      expect(h.handle.pragma('busy_timeout', { simple: true })).toBe(5000);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
 });
