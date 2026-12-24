@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MarketplacePackageSummary, PluginManifestEntry } from '@kb-labs/studio-data-client';
-import { filterCatalogItems, gatewayCatalogItems, getPackageKind, registryCatalogItems, packageDisplayName } from '../marketplace-catalog';
+import { filterCatalogItems, gatewayCatalogItems, getPackageKind, isUpdateAvailable, registryCatalogItems, packageDisplayName } from '../marketplace-catalog';
 
 describe('Marketplace catalog', () => {
   it('accepts only supported kinds', () => {
@@ -40,5 +40,18 @@ describe('Marketplace catalog', () => {
     expect(filterCatalogItems(items, 'commit', 'plugin', 'gateway')).toHaveLength(1);
     expect(filterCatalogItems(items, 'vibeproxy', 'adapter', 'registry')).toHaveLength(1);
     expect(filterCatalogItems(items, 'commit', 'adapter', 'all')).toHaveLength(0);
+  });
+
+  it('detects available SemVer updates accurately', () => {
+    expect(isUpdateAvailable('1.0.0', '1.0.1')).toBe(true);
+    expect(isUpdateAvailable('v1.0.0', 'v1.2.0')).toBe(true);
+    expect(isUpdateAvailable('1.2.0', '2.0.0')).toBe(true);
+    expect(isUpdateAvailable('1.0.0-alpha.1', '1.0.0')).toBe(true);
+    expect(isUpdateAvailable('1.0.0-alpha.1', '1.0.0-alpha.2')).toBe(true);
+    expect(isUpdateAvailable('1.0.0', '1.0.0')).toBe(false);
+    expect(isUpdateAvailable('2.0.0', '1.9.9')).toBe(false);
+    expect(isUpdateAvailable('1.0.0', '1.0.0-beta.1')).toBe(false);
+    expect(isUpdateAvailable('', '1.0.0')).toBe(false);
+    expect(isUpdateAvailable('invalid', '1.0.0')).toBe(false);
   });
 });

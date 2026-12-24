@@ -15,4 +15,17 @@ describe('HttpProjectPluginsSource', () => {
       data: { projectId: 'project-a', spec: '@kb-labs/commit@2.120.1' },
     });
   });
+
+  it('updates a project plugin through the UX result route', async () => {
+    const client = new HttpClient('/api/v1', 'user-token');
+    const fetchUx = vi.spyOn(client, 'fetchUx').mockResolvedValueOnce({ installed: [] });
+    const source = new HttpProjectPluginsSource(client);
+
+    await source.updatePlugin('project-a', '@kb-labs/commit');
+
+    expect(fetchUx).toHaveBeenCalledWith('/plugins/update', {
+      method: 'POST',
+      data: { projectId: 'project-a', packageId: '@kb-labs/commit' },
+    });
+  });
 });

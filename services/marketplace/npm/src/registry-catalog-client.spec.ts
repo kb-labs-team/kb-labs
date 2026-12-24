@@ -5,13 +5,18 @@ describe('RegistryCatalogClient', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   // case: S-338.1
-  it('reads public catalog summaries without Registry install credentials', async () => {
+  it('reads public catalog summaries without Registry install credentials and preserves catalog fields', async () => {
     const packages = [{
       handle: 'adapter-author',
       name: 'cache',
       fullName: 'adapter-author/cache',
+      identity: '@kb-labs/adapters-cache',
       version: '1.2.0',
       primaryKind: 'adapter',
+      featured: true,
+      badges: ['official'],
+      trust: 'trusted',
+      installs: 42,
     }];
     const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(packages), {
       status: 200,
@@ -40,9 +45,16 @@ describe('RegistryCatalogClient', () => {
       authorNamespaceId: 'private-namespace-must-not-leak',
       allowlist: ['private-namespace-must-not-leak'],
       visibility: 'public',
-      meta: { name: '@vendor/cache', identity: '@kb-labs/adapters-cache', version: '1.2.0' },
+      meta: {
+        name: '@vendor/cache',
+        identity: '@kb-labs/adapters-cache',
+        version: '1.2.0',
+        readme: '# Cache adapter',
+        permissions: ['cache:read'],
+      },
       versions: [{ version: '1.2.0', publishedAt: '2026-01-01T00:00:00Z', integrity: 'sha256-test', primaryKind: 'adapter', meta: {
         name: '@vendor/cache', identity: '@kb-labs/adapters-cache', version: '1.2.0',
+        readme: '# Cache adapter', permissions: ['cache:read'],
       } }],
     };
     const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(detail), { status: 200 }));
@@ -51,6 +63,7 @@ describe('RegistryCatalogClient', () => {
 
     await expect(client.getPackage('adapter-author', '@vendor/cache')).resolves.toEqual({
       handle: 'adapter-author',
+      authorHandle: 'adapter-author',
       name: '@vendor/cache',
       primaryKind: 'adapter',
       meta: detail.meta,

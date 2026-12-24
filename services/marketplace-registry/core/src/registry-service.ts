@@ -1006,6 +1006,7 @@ export class RegistryService {
     return all.filter(p =>
       p.name.toLowerCase().includes(q) ||
       p.fullName.toLowerCase().includes(q) ||
+      p.identity?.toLowerCase().includes(q) ||
       p.description?.toLowerCase().includes(q) ||
       p.keywords?.some(k => k.toLowerCase().includes(q)),
     );
@@ -1112,10 +1113,12 @@ export class RegistryService {
 
       const stats = await this.getStats(entry.authorHandle, entry.name);
       const meta = latest.meta ?? entry.meta;
+      const identity = meta.identity ?? entry.meta.identity;
       summaries.push({
         handle: entry.authorHandle,
         name: entry.name,
         fullName: `${entry.authorHandle}/${entry.name}`,
+        ...(identity ? { identity } : {}),
         version: latest.version,
         description: meta.description,
         author: meta.author,

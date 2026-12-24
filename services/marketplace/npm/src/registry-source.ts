@@ -46,6 +46,8 @@ export class RegistryPackageError extends Error {
   }
 }
 
+export type RegistryReleaseChannel = 'stable' | 'canary' | 'candidate';
+
 export interface RegistrySourceOptions {
   /** Base URL of the registry (e.g. https://registry.kblabs.ru) */
   registryUrl: string;
@@ -55,6 +57,8 @@ export interface RegistrySourceOptions {
   shareToken?: string;
   /** Ed25519 public key (PEM) for signature verification */
   signingPublicKey: string;
+  /** Optional default release channel passed to /api/v1/resolve */
+  channel?: RegistryReleaseChannel;
   artifactCacheRoot?: string;
 }
 
@@ -66,6 +70,7 @@ export class RegistryPackageSource implements MarketplaceSource {
   private readonly baseUrl: string;
   private readonly authToken?: string;
   private readonly shareToken?: string;
+  private readonly defaultChannel?: RegistryReleaseChannel;
   private readonly pendingInstalls = new Map<string, { packageRoot: string; backupPath?: string; previousPin?: VerifiedPhysicalPackageRoot }>();
   private readonly verifiedPhysicalRoots = new Map<string, VerifiedPhysicalPackageRoot>();
   private readonly artifactCacheRoot?: string;
@@ -77,16 +82,19 @@ export class RegistryPackageSource implements MarketplaceSource {
     this.authToken = opts.authToken;
     this.artifactCacheRoot = opts.artifactCacheRoot;
     this.shareToken = opts.shareToken;
+    this.defaultChannel = opts.channel;
     if (!opts.signingPublicKey) {
       throw new RegistryPackageError('KB_CONFIG_SECRET_MISSING', 'Registry signing public key is required by marketplace.sources.', 'unknown');
     }
     this.verificationKey = opts.signingPublicKey;
   }
 
-  async resolveIdentity(identity: string) {
+  async resolveIdentity(identity: string, opts?: { channel?: RegistryReleaseChannel }) {
     const { identity: canonicalIdentity, version } = splitIdentityVersion(identity);
     const query = new URLSearchParams({ identity: canonicalIdentity });
     if (version) { query.set('version', version); }
+    const channel = opts?.channel ?? this.defaultChannel;
+    if (channel) { query.set('channel', channel); }
     const resolveUrl = new URL(registryEndpointUrl(this.baseUrl, 'resolve'));
     resolveUrl.search = query.toString();
     const response = await this.fetch(resolveUrl.toString(), identity);
@@ -292,6 +300,7 @@ export class RegistryPackageSource implements MarketplaceSource {
       authToken: this.authToken,
       shareToken: token,
       signingPublicKey: this.verificationKey,
+      channel: this.defaultChannel,
       artifactCacheRoot: this.artifactCacheRoot,
     });
   }

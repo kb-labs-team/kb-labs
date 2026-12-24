@@ -4391,6 +4391,15 @@ importers:
 
   services/marketplace-registry/app:
     dependencies:
+      '@kb-labs/adapters-fs':
+        specifier: workspace:*
+        version: link:../../../adapters/fs
+      '@kb-labs/adapters-redis':
+        specifier: workspace:*
+        version: link:../../../adapters/redis
+      '@kb-labs/adapters-s3':
+        specifier: workspace:*
+        version: link:../../../adapters/s3
       '@kb-labs/marketplace-registry-api':
         specifier: workspace:*
         version: link:../api

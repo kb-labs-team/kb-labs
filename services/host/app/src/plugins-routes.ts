@@ -530,6 +530,51 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
       }
     });
 
+    app.post<{ Body: { projectId?: unknown; packageId?: unknown; packageIds?: unknown } }>(
+      "/api/v1/plugins/update",
+      async (request, reply) => {
+        const { projectId, packageId, packageIds } = request.body ?? {};
+        if (!requireProjectScope(reply, projectId, authEnabled)) {
+          return reply;
+        }
+        let targetIds: string[] | undefined;
+        if (packageIds !== undefined) {
+          if (!Array.isArray(packageIds) || packageIds.some((id) => typeof id !== "string" || id.trim().length === 0)) {
+            return sendEnvelope(reply, invalidBody("packageIds", "must be an array of non-empty strings"));
+          }
+          targetIds = packageIds;
+        } else if (packageId !== undefined) {
+          if (!requireString(reply, packageId, "packageId")) {
+            return reply;
+          }
+          targetIds = [packageId];
+        }
+        const authz = await authorizeProjectPlugins(request, reply, projectId, PERMISSIONS.PLUGINS_WRITE);
+        if (!authz.allowed) {
+          return reply;
+        }
+        try {
+          const projectRoot = await resolveProjectRoot(registry, projectId);
+          const auth = authz.auth;
+          const params = {
+            ...(targetIds !== undefined ? { packageIds: targetIds } : {}),
+            scope: "project" as const,
+            projectRoot,
+          };
+          const result = await (auth
+            ? marketplace.updatePackages(params, auth)
+            : marketplace.updatePackages(params));
+          await syncRbacCatalogIfAvailable(auth?.namespaceId ?? options.getRbac?.()?.bootstrapTenantId ?? "default");
+          return sendData(reply, result);
+        } catch (error) {
+          if (error instanceof MarketplaceClientError) {
+            return sendPluginError(request, reply, marketplaceErrorEnvelope(error, targetIds?.[0]), error);
+          }
+          return sendPluginError(request, reply, projectErrorEnvelope(error), error);
+        }
+      },
+    );
+
     app.post<{ Body: EnableDisableBody }>("/api/v1/plugins/uninstall", async (request, reply) => {
       const { projectId, packageId } = request.body ?? {};
       if (!requireProjectScope(reply, projectId, authEnabled) || !requireString(reply, packageId, "packageId")) {

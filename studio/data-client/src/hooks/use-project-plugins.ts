@@ -44,6 +44,14 @@ export function useInstallRegistryProjectPlugin(source: MarketplaceRegistryDataS
   });
 }
 
+export function useUpdateProjectPlugin(source: ProjectPluginsDataSource, projectId: string | null) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (packageId: string) => source.updatePlugin(projectId as string, packageId),
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: qk.projectPlugins.list(projectId ?? '') }); },
+  });
+}
+
 export function useUninstallProjectPlugin(source: ProjectPluginsDataSource, projectId: string | null) {
   const queryClient = useQueryClient();
   return useMutation({

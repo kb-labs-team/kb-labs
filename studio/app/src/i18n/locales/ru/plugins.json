@@ -5,6 +5,7 @@
     "remove": "Удалить",
     "install": "Установить",
     "installed": "Установлен",
+    "update": "Обновить",
     "cancel": "Отмена",
     "enabled": "Включён",
     "disabled": "Отключён",
@@ -94,7 +95,11 @@
     "emptyDefault": "Пакеты не найдены",
     "noDescription": "Описание не указано.",
     "statusUnavailable": "Статус установки недоступен",
-    "installAria": "Установить {name}"
+    "installAria": "Установить {name}",
+    "updateAvailable": "Есть обновление",
+    "updateAria": "Обновить {name} до v{version}",
+    "updatedToast": "{name} обновлён до v{version}",
+    "updateError": "Не удалось обновить {name}. Повторите попытку."
   },
   "installed": {
     "pluginsTitle": "Плагины",

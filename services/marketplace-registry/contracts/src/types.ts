@@ -178,6 +178,7 @@ export interface RegistryPackageSummary {
   handle: string;
   name: string;
   fullName: string;
+  identity?: string;
   version: string;
   description?: string;
   author?: PackageAuthor | string;

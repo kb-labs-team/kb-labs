@@ -29,6 +29,8 @@ install the selected package using its canonical Registry identity.
 | S-342.3 | Confirm a plugin package installation for the selected project | Studio submits the Registry identity with the selected version to the project plugin install API and reports success. |
 | S-342.4 | Confirm an adapter package installation at platform scope | Studio submits the Registry identity with the selected version to the adapter install API and reports success. The package appears in Installed without an activation switch or removal action. |
 | S-342.5 | Open the catalog when this host has no trusted Registry source configured | Public packages remain browseable, but package installation is disabled with an explanation that a trusted Registry URL and signing key are required; the catalog does not become an empty result or fall back to npm installation. |
+| S-342.6 | Open **Discover** when a project-installed plugin has a lower version than the catalog version, then click **Update** | The card shows an **Update available** badge and an **Update** button (in EN: "Update available" / "Update"; in RU: "Есть обновление" / "Обновить"). Clicking **Update** submits the package identity to `POST /api/v1/plugins/update` for the selected project, displays a completion message, and refreshes installed inventory. |
+| S-342.7 | Run `kb marketplace search [query] [--kind plugin|adapter] [--json]` from the CLI | Matching public Registry packages are listed with canonical identity, version, kind, and trust status (and filtered by `--kind` when provided). With `--json`, the command outputs the JSON array of matching summaries. When the catalog request fails, it exits non-zero with a typed error envelope. |
 
 ## Pass criteria
 

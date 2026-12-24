@@ -132,7 +132,7 @@ export interface MarketplaceSource extends PackageSource {
   dependencyRegistryUrl?: string;
   /** Public verification key resolved from this Registry source's config. */
   verificationKey?: string;
-  resolveIdentity(identity: string): Promise<MarketplaceSourceResolution>;
+  resolveIdentity(identity: string, opts?: { channel?: 'stable' | 'canary' | 'candidate' }): Promise<MarketplaceSourceResolution>;
   /** Verify exact archive bytes without mutating the installation. */
   verifyArtifact?(pkg: ResolvedPackage, expectedSha256: string, options?: { offline?: boolean }): Promise<void>;
   /** Rehydrate an archive digest from source bytes after checking the package's published integrity pin. */
@@ -203,9 +203,23 @@ export interface RegistryCatalogSummary {
   handle: string;
   name: string;
   fullName: string;
+  identity?: string;
   version: string;
   primaryKind: EntityKind;
   description?: string;
+  featured?: boolean;
+  badges?: string[];
+  trust?: string;
+  installs?: number;
+}
+
+export interface RegistryCatalogMeta {
+  name: string;
+  identity: string;
+  version: string;
+  description?: string;
+  readme?: string;
+  permissions?: string[];
 }
 
 export interface RegistryCatalogVersion {
@@ -214,15 +228,16 @@ export interface RegistryCatalogVersion {
   integrity: string;
   primaryKind: EntityKind;
   yanked?: boolean;
-  meta?: { name: string; identity: string; version: string; description?: string };
+  meta?: RegistryCatalogMeta;
 }
 
 /** Public, allowlist-free Registry projection for Marketplace consumers. */
 export interface RegistryCatalogPackage {
   handle: string;
+  authorHandle: string;
   name: string;
   primaryKind: EntityKind;
-  meta: { name: string; identity: string; version: string; description?: string };
+  meta: RegistryCatalogMeta;
   versions: RegistryCatalogVersion[];
 }
 
