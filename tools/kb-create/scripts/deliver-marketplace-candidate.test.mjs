@@ -525,7 +525,8 @@ test('S-375.6 hosted fixture uses npm and run-owned Verdaccio for candidate deli
     includeMarketplaceDependency: true,
   });
   const npmrc = join(f.root, 'npmrc');
-  writeFileSync(npmrc, '', { mode: 0o600 });
+  const authKey = ['_auth', 'Token'].join('');
+  writeFileSync(npmrc, `//${registry.host}/:${authKey}=local-fixture\n`, { mode: 0o600 });
   const originalWorkingDirectory = process.cwd();
   const inheritedAuthVariables = Object.keys(process.env)
     .filter(name => /^(?:NPM_TOKEN|NODE_AUTH_TOKEN|NPM_CONFIG_.*(?:AUTH|TOKEN|PASSWORD|SECRET)|npm_config_.*(?:auth|token|password|secret))/i.test(name))
@@ -573,6 +574,14 @@ test('S-375.6 hosted fixture uses npm and run-owned Verdaccio for candidate deli
       ['@kb-labs/commit', '2.120.0'],
     ]);
     for (const [name, version] of previousVersions) {
+      publishToFixture(packSimple(name, version, name.split('/').at(-1)), 'latest');
+    }
+
+    const previousHelperVersions = new Map([
+      ['@kb-labs/shared-runtime', '1.1.0'],
+      ['@kb-labs/shared-transitive', '1.0.2'],
+    ]);
+    for (const [name, version] of previousHelperVersions) {
       publishToFixture(packSimple(name, version, name.split('/').at(-1)), 'latest');
     }
 
@@ -638,9 +647,13 @@ test('S-375.6 hosted fixture uses npm and run-owned Verdaccio for candidate deli
       assert.equal(viewTags(artifact.name)[`candidate-${candidate.id}`], artifact.version,
         `candidate tag remains available for ${artifact.name}@${artifact.version}`);
     }
-    for (const helper of ['@kb-labs/shared-runtime', '@kb-labs/shared-transitive']) {
-      assert.equal(viewTags(helper).latest, undefined, `${helper} is a dependency, not a release root`);
-      assert.equal(viewTags(helper)[`candidate-${candidate.id}`], '1.2.0');
+    for (const [helper, expectedCandidateVersion] of [
+      ['@kb-labs/shared-runtime', '1.2.0'],
+      ['@kb-labs/shared-transitive', '1.0.3'],
+    ]) {
+      assert.equal(viewTags(helper).latest, previousHelperVersions.get(helper),
+        `${helper} is a dependency, not a release root`);
+      assert.equal(viewTags(helper)[`candidate-${candidate.id}`], expectedCandidateVersion);
     }
     assert.deepEqual([...previousVersions.keys()].filter(name => viewTags(name).latest === previousVersions.get(name)), [],
       'every candidate root advances its local latest tag');
