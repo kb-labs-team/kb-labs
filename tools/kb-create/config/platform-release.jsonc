@@ -105,6 +105,7 @@
     "excludedPlugins": [
       "@kb-labs/clickup",
       "@kb-labs/devlink",
+      "@kb-labs/finops",
       "@kb-labs/github",
       "@kb-labs/inbox",
       "@kb-labs/infra-worker",
