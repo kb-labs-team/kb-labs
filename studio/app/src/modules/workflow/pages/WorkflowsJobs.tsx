@@ -108,12 +108,10 @@ export default function WorkflowsJobs() {
 
   return (
     <UIPage>
-      <UIPageHeader title={t('workflow.jobs.title', undefined, 'Background Jobs')} description={t('workflow.jobs.description', undefined, 'Monitor background work for the selected project')}
-        breadcrumbs={[
-          { title: t('workflow.breadcrumbs.home', undefined, 'Home'), href: '/' },
-          { title: t('workflow.breadcrumbs.workflows', undefined, 'Workflows'), href: '/p/workflows/runs' },
-          { title: t('workflow.breadcrumbs.jobs', undefined, 'Jobs') },
-        ]} />
+      <UIPageHeader
+        title={t('workflow.jobs.title', undefined, 'Background Jobs')}
+        description={t('workflow.jobs.description', undefined, 'Monitor background work for the selected project')}
+      />
       <div className={styles.toolbar}>
         <UISelect className={styles.toolbarSelect} aria-label={t('workflow.jobs.filterByStatus', undefined, 'Filter jobs by status')} placeholder={t('workflow.status.allStatuses', undefined, 'All statuses')} allowClear value={filters.status}
           onChange={(status) => setFilters({ ...filters, status: status as JobListFilter['status'] })}

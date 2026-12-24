@@ -26,6 +26,24 @@ function createWrapper(projectId: string | null) {
 }
 
 describe('Studio plugin REST project scope', () => {
+  it('does not fire GET /api when endpoint is empty or whitespace', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 404 }));
+    try {
+      const empty = renderHook(() => useData(''), { wrapper: createWrapper('project-a') });
+      const blank = renderHook(() => useData('   ', { enabled: true }), { wrapper: createWrapper('project-a') });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(empty.result.current.isLoading).toBe(false);
+      expect(empty.result.current.isFetching).toBe(false);
+      expect(blank.result.current.isLoading).toBe(false);
+      expect(blank.result.current.isFetching).toBe(false);
+      empty.unmount();
+      blank.unmount();
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
   // case: S-121.8
   it('shows an opted-out read failure without retrying', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(

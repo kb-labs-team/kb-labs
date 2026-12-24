@@ -16,6 +16,8 @@ import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api'
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes'
 import { useProjectContext } from '@/providers/project-context-provider';
 import { WorkflowStatusBadge } from '../components/shared/WorkflowStatusBadge'
+import { formatWorkflowDuration } from '../components/shared/format-duration'
+import { resolveRunTrigger } from '../components/shared/run-trigger'
 import { ApprovalModal } from '../components/ApprovalModal'
 import { PipelineView } from '../components/pipeline/PipelineView'
 import { DashboardView } from '../components/dashboard/DashboardView'
@@ -91,13 +93,8 @@ function eventTypeToStatus(type: string): string {
   return 'running'
 }
 
-function formatDurationMs(ms: number): string {
-  if (ms < 1000) {return `${ms}ms`}
-  const s = ms / 1000
-  if (s < 60) {return `${s.toFixed(1)}s`}
-  const m = Math.floor(s / 60)
-  const rem = Math.floor(s % 60)
-  return `${m}m ${rem}s`
+function formatDurationMs(ms: number, locale?: string): string {
+  return formatWorkflowDuration(ms, locale, { decimals: true }) ?? ''
 }
 
 function formatTime(ts?: string): string {
@@ -391,7 +388,7 @@ interface JobStepLogProps {
 }
 
 function JobStepLog({ events, run, onApprove }: JobStepLogProps) {
-  const { t } = useLocale()
+  const { locale, t } = useLocale()
   const groups = useMemo(() => buildLogGroups(events, run), [events, run])
 
   const stepRunMap = useMemo(() => {
@@ -416,7 +413,7 @@ function JobStepLog({ events, run, onApprove }: JobStepLogProps) {
   const jobItems: UIAccordionItem[] = groups.map(group => {
     const icon = STATUS_ICON[group.status] ?? '?'
     const color = STATUS_COLOR[group.status] ?? 'var(--text-tertiary)'
-    const duration = group.durationMs ? formatDurationMs(group.durationMs) : null
+    const duration = group.durationMs ? formatDurationMs(group.durationMs, locale) : null
 
     const activeStepKeys = group.steps
       .filter(s => s.status === 'running' || s.status === 'failed' || s.status === 'waiting_approval' || s.status === 'waiting_child')
@@ -428,7 +425,7 @@ function JobStepLog({ events, run, onApprove }: JobStepLogProps) {
     const stepItems: UIAccordionItem[] = group.steps.map(step => {
       const sIcon = STATUS_ICON[step.status] ?? '?'
       const sColor = STATUS_COLOR[step.status] ?? 'var(--text-tertiary)'
-      const sDuration = step.durationMs ? formatDurationMs(step.durationMs) : null
+      const sDuration = step.durationMs ? formatDurationMs(step.durationMs, locale) : null
       return {
         key: step.stepId,
         label: step.stepName,
@@ -797,7 +794,15 @@ function WorkflowRunDetailContent({ projectId, runId, hasProjects, workflowName 
             <dt>{t('workflow.runDetail.details.workflow', undefined, 'Workflow')}</dt><dd><Link to={`/p/workflows/definitions/${encodeURIComponent(run.name)}`}>{run.name} · v{run.version}</Link></dd>
             {run.startedAt && <><dt>{t('workflow.runDetail.details.started', undefined, 'Started')}</dt><dd>{new Date(run.startedAt).toLocaleString(locale)}</dd></>}
             {run.finishedAt && <><dt>{t('workflow.runDetail.details.finished', undefined, 'Finished')}</dt><dd>{new Date(run.finishedAt).toLocaleString(locale)}</dd></>}
-            {run.trigger && <><dt>{t('workflow.runDetail.details.origin', undefined, 'Origin')}</dt><dd>{run.trigger.type}{run.trigger.actor ? ` · ${run.trigger.actor}` : ''}</dd></>}
+            {run.trigger && (() => {
+              const resolved = resolveRunTrigger(run, t);
+              return (
+                <>
+                  <dt>{t('workflow.runDetail.details.origin', undefined, 'Origin')}</dt>
+                  <dd>{resolved.originLabel}{resolved.actor ? ` · ${resolved.actor}` : ''}</dd>
+                </>
+              );
+            })()}
             {run.trigger?.parentRunId && <><dt>{t('workflow.runDetail.details.parent', undefined, 'Parent')}</dt><dd><Link to={`/p/workflows/runs/${encodeURIComponent(run.trigger.parentRunId)}`} onClick={() => setDetailsOpen(false)}>{t('workflow.runDetail.details.parentRun', undefined, 'Parent run')}</Link></dd></>}
             {run.metadata?.workflowAncestors?.length && !(run.metadata.workflowAncestors.length === 1 && run.metadata.workflowAncestors[0] === run.name) ? <><dt>{t('workflow.runDetail.details.lineage', undefined, 'Lineage')}</dt><dd>{run.metadata.workflowAncestors.join(' → ')}</dd></> : null}
             {isRunActive && connectionStatus !== 'live' && <><dt>{t('workflow.runDetail.details.connection', undefined, 'Connection')}</dt><dd>{connectionStatus === 'reconnecting' ? t('workflow.connection.reconnecting', undefined, 'Reconnecting') : logError ? t('workflow.connection.unavailable', undefined, 'Unavailable') : t('workflow.connection.connecting', undefined, 'Connecting')}</dd></>}

@@ -10,6 +10,7 @@ import { UIDrawer, UIButton, UITabs, UIJsonViewer, UITypographyText } from '@kb-
 import type { UITabItem } from '@kb-labs/studio-ui-kit';
 import type { StepRun } from '@kb-labs/workflow-contracts'
 import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api'
+import { formatWorkflowDuration } from '../shared/format-duration'
 
 const Text = UITypographyText
 
@@ -43,12 +44,8 @@ const STATUS_COLOR: Record<string, string> = {
   waiting_approval: 'var(--info)',
 }
 
-function formatDuration(ms?: number): string | null {
-  if (!ms) {return null}
-  if (ms < 1000) {return `${ms}ms`}
-  const s = ms / 1000
-  if (s < 60) {return `${s.toFixed(1)}s`}
-  return `${Math.floor(s / 60)}m ${Math.floor(s % 60)}s`
+function formatDuration(ms?: number, locale?: string): string | null {
+  return ms ? formatWorkflowDuration(ms, locale, { decimals: true }) : null
 }
 
 interface LogLine { time: string; text: string; stream?: 'stdout' | 'stderr' }
@@ -193,7 +190,7 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
   const statusLabel = STATUS_LABEL_KEY[statusKey]
     ? t(STATUS_LABEL_KEY[statusKey], undefined, STATUS_LABEL[statusKey] ?? statusKey)
     : statusKey
-  const duration = formatDuration(step?.durationMs)
+  const duration = formatDuration(step?.durationMs, locale)
   const command = step?.resolvedInputs?.command ?? step?.spec?.with?.command
 
   return (

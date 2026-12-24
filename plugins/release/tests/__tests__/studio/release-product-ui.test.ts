@@ -8,9 +8,11 @@ import {
   extractPendingApprovalBanner,
   filterTimelineEntries,
   formatArtifactLabels,
+  formatReleaseDuration,
   formatVersionDisplay,
   mergeTimelineEntries,
   parseChangelogGroups,
+  resolveDisplayCurrentVersion,
   resolveReleaseTab,
   smokeSemanticVariant,
 } from '../../../src/studio/components/release-ui-logic.js';
@@ -328,6 +330,57 @@ describe('Release Manager product UI logic', () => {
     expect(
       buildInspectCliCommand({ scope: 'root', id: '2026-12-20T10-00-00Z', version: '2.120.1' }),
     ).toBe('kb release report show --scope root --id 2026-12-20T10-00-00Z');
+  });
+
+  it('formats release duration cleanly in EN and RU', () => {
+    expect(formatReleaseDuration(198869, 'en')).toBe('3m 19s');
+    expect(formatReleaseDuration(198869, 'ru')).toBe('3 мин 19 с');
+    expect(formatReleaseDuration(198869, 'ru-RU')).toBe('3 мин 19 с');
+    expect(formatReleaseDuration(120000, 'en')).toBe('2m');
+    expect(formatReleaseDuration(120000, 'ru')).toBe('2 мин');
+    expect(formatReleaseDuration(420, 'en')).toBe('420ms');
+    expect(formatReleaseDuration(420, 'ru')).toBe('420 мс');
+    expect(formatReleaseDuration(5400, 'en')).toBe('5s');
+    expect(formatReleaseDuration(5400, 'ru')).toBe('5 с');
+    expect(formatReleaseDuration(undefined, 'en')).toBe('—');
+  });
+
+  it('avoids displaying placeholder 0.0.1 for root scope and resolves real published version', () => {
+    expect(
+      resolveDisplayCurrentVersion({
+        scopeVersion: '0.0.1',
+        scopeType: 'root',
+        versions: SAMPLE_VERSIONS,
+        channels: SAMPLE_CHANNELS,
+      }),
+    ).toBe('2.120.1');
+
+    expect(
+      resolveDisplayCurrentVersion({
+        scopeVersion: '0.0.1',
+        scopeType: 'root',
+        versions: [],
+        channels: [],
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveDisplayCurrentVersion({
+        scopeVersion: '0.0.1',
+        scopeType: 'package',
+        versions: SAMPLE_VERSIONS,
+        channels: SAMPLE_CHANNELS,
+      }),
+    ).toBe('0.0.1');
+
+    expect(
+      resolveDisplayCurrentVersion({
+        scopeVersion: 'v2.121.0',
+        scopeType: 'root',
+        versions: SAMPLE_VERSIONS,
+        channels: SAMPLE_CHANNELS,
+      }),
+    ).toBe('2.121.0');
   });
 });
 

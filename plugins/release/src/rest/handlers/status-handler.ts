@@ -16,6 +16,7 @@ import { glob } from 'glob';
 import { findLatestRcTag } from '../../core/status.js';
 import type { ReleaseConfig } from '../../core/types.js';
 import { scopeToDir } from '../../shared/utils';
+import { resolveScopeCurrentVersion } from './resolve-scope-version.js';
 
 export default defineHandler({
   async execute(ctx, input: RestInput<StatusInput>): Promise<StatusResponse> {
@@ -109,12 +110,18 @@ async function getScopeInfo(repoRoot: string, scope: string): Promise<ReleaseSco
       // Root scope
       const rootPkgPath = join(repoRoot, 'package.json');
       const pkg = JSON.parse(await readFile(rootPkgPath, 'utf-8'));
+      const currentVersion = await resolveScopeCurrentVersion({
+        repoRoot,
+        scope: 'root',
+        packageVersion: pkg.version,
+        isPrivate: Boolean(pkg.private),
+      });
 
       return {
         id: 'root',
         name: pkg.name || 'Root',
         path: repoRoot,
-        currentVersion: pkg.version,
+        currentVersion,
         description: pkg.description,
         type: 'root',
       };

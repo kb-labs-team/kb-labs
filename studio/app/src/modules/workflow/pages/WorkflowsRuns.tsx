@@ -55,11 +55,6 @@ export default function WorkflowsRuns() {
       <UIPageHeader
         title={t('workflow.runs.title', undefined, 'Workflow Runs')}
         description={hasProjects ? t('workflow.runs.description', undefined, 'Workflow executions for the selected project') : t('workflow.runs.descriptionEmpty', undefined, 'Register a project to view workflow executions')}
-        breadcrumbs={[
-          { title: t('workflow.breadcrumbs.home', undefined, 'Home'), href: '/' },
-          { title: t('workflow.breadcrumbs.workflows', undefined, 'Workflows'), href: '/p/workflows/runs' },
-          { title: t('workflow.breadcrumbs.runs', undefined, 'Runs') },
-        ]}
         actions={
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <ViewModeSelector views={views} current={viewMode} onChange={setViewMode} />

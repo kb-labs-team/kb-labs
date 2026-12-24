@@ -15,6 +15,7 @@ import { StepDetailDrawer } from './StepDetailDrawer'
 import { UIButton } from '@kb-labs/studio-ui-kit';
 import { useLocale, useElapsedTimer } from '@kb-labs/studio-hooks';
 import { JobSelector } from '../shared/JobSelector'
+import { formatWorkflowDuration } from '../shared/format-duration'
 import styles from './pipeline.module.css'
 // ─── CSS ──────────────────────────────────────────────────────────────────────
 
@@ -104,12 +105,8 @@ function StatusDot({ status }: { status: string }) {
   }} />
 }
 
-function formatDuration(ms?: number) {
-  if (!ms) {return null}
-  if (ms < 1000) {return `${ms}ms`}
-  const s = ms / 1000
-  if (s < 60) {return `${s.toFixed(1)}s`}
-  return `${Math.floor(s / 60)}m ${Math.floor(s % 60)}s`
+function formatDuration(ms?: number, locale?: string) {
+  return ms ? formatWorkflowDuration(ms, locale, { decimals: true }) : null
 }
 
 // ─── Phase colors ─────────────────────────────────────────────────────────────
@@ -252,7 +249,7 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
   const { stepRun, stepType, iteration } = step
   const status    = stepRun.status
   const statusLabel = S_LABEL_KEY[status] ? t(S_LABEL_KEY[status], undefined, S_LABEL[status] ?? status) : status
-  const formattedDuration = formatDuration(stepRun.durationMs)
+  const formattedDuration = formatDuration(stepRun.durationMs, locale)
   const isWaiting = status === 'waiting_approval'
   const isFailed  = status === 'failed'
   const isRunning = status === 'running'
@@ -378,12 +375,12 @@ function StepRow({ step, isReworkGate, isReworkTarget, reworkActive, targetStepN
             <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums', minWidth: 36, textAlign: 'right' }}>
               {elapsed}
             </span>
-          ) : formatDuration(stepRun.durationMs) ? (
+          ) : formatDuration(stepRun.durationMs, locale) ? (
             <span style={{
               fontSize: 12, color: 'var(--text-tertiary)',
               animation: isSuccess ? 'kb-step-done 0.3s ease-out' : isFailed ? 'kb-step-fail 0.35s ease-out' : undefined,
             }}>
-              {formatDuration(stepRun.durationMs)}
+              {formatDuration(stepRun.durationMs, locale)}
             </span>
           ) : null}
           {isWaiting ? (
@@ -514,7 +511,7 @@ function PhaseSection({
   onDetails,
   events,
 }: PhaseSectionProps) {
-  const { t } = useLocale()
+  const { locale, t } = useLocale()
   const color = PHASE_COLOR[phase.label] ?? 'var(--text-tertiary)'
   const phaseLabel = PHASE_LABEL_KEY[phase.label] ? t(PHASE_LABEL_KEY[phase.label]!, undefined, phase.label) : phase.label
 
@@ -626,7 +623,7 @@ function PhaseSection({
         {/* Duration when all done */}
         {isAllDone && totalDuration > 0 && (
           <span style={{ fontSize: 11, color: 'var(--text-tertiary)', marginLeft: 'auto' }}>
-            {formatDuration(totalDuration)}
+            {formatDuration(totalDuration, locale)}
           </span>
         )}
 

@@ -47,9 +47,9 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
   const planUrl = selectedScope ? `/v1/plugins/release/plan?scope=${encodeURIComponent(selectedScope)}` : '';
   const timelineUrl = selectedScope ? `/v1/plugins/release/git-timeline?scope=${encodeURIComponent(selectedScope)}` : '';
 
-  const { data: statusData, isLoading: statusLoading, refetch: refetchStatus } = useData<StatusResponse>(statusUrl);
-  const { data: planData, isLoading: planLoading, refetch: refetchPlan } = useData<PlanResponse>(planUrl);
-  const { data: gitTimelineData } = useData<GitTimelineResponse>(timelineUrl);
+  const { data: statusData, isLoading: statusLoading, refetch: refetchStatus } = useData<StatusResponse>(statusUrl, { enabled: Boolean(statusUrl) });
+  const { data: planData, isLoading: planLoading, refetch: refetchPlan } = useData<PlanResponse>(planUrl, { enabled: Boolean(planUrl) });
+  const { data: gitTimelineData } = useData<GitTimelineResponse>(timelineUrl, { enabled: Boolean(timelineUrl) });
 
   const { mutateAsync: generatePlan, isLoading: generateLoading } = useMutateData<GeneratePlanRequest, GeneratePlanResponse>(
     '/v1/plugins/release/generate',

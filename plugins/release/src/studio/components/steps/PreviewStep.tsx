@@ -52,7 +52,7 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
   const { t } = usePluginI18n('@kb-labs/release');
   const { antdToken: token } = useTheme();
   const previewUrl = selectedScope ? `/v1/plugins/release/preview?scope=${encodeURIComponent(selectedScope)}` : '';
-  const { data: previewData, isLoading, error, refetch } = useData<PreviewResponse>(previewUrl);
+  const { data: previewData, isLoading, error, refetch } = useData<PreviewResponse>(previewUrl, { enabled: Boolean(previewUrl) });
   const { mutateAsync: triggerBuild, isLoading: buildLoading } = useMutateData<BuildRequest, BuildResponse>(
     '/v1/plugins/release/build',
     'POST',

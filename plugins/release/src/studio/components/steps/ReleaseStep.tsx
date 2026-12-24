@@ -35,6 +35,7 @@ import type {
   ResetPlanRequest,
   ResetPlanResponse,
 } from '../../../contracts/index.js';
+import { formatReleaseDuration } from '../release-ui-logic';
 
 type CheckStatus = 'pending' | 'running' | 'success' | 'error';
 
@@ -53,7 +54,7 @@ interface ReleaseStepProps {
 }
 
 export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepProps) {
-  const { t } = usePluginI18n('@kb-labs/release');
+  const { t, locale } = usePluginI18n('@kb-labs/release');
   const { antdToken: token } = useTheme();
   const [otp, setOtp] = React.useState('');
   const [otpError, setOtpError] = React.useState('');
@@ -68,8 +69,8 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
   const planUrl = selectedScope ? `/v1/plugins/release/plan?scope=${encodeURIComponent(selectedScope)}` : '';
   const checksUrl = selectedScope ? `/v1/plugins/release/checks?scope=${encodeURIComponent(selectedScope)}` : '';
 
-  const { data: planData } = useData<PlanResponse>(planUrl);
-  const { data: checksConfig, isLoading: checksConfigLoading } = useData<GetChecksResponse>(checksUrl);
+  const { data: planData } = useData<PlanResponse>(planUrl, { enabled: Boolean(planUrl) });
+  const { data: checksConfig, isLoading: checksConfigLoading } = useData<GetChecksResponse>(checksUrl, { enabled: Boolean(checksUrl) });
 
   const { mutateAsync: runChecks } = useMutateData<RunChecksRequest, RunChecksResponse>('/v1/plugins/release/checks/run', 'POST');
   const { mutateAsync: runRelease, isLoading: releaseLoading } = useMutateData<RunReleaseRequest, RunReleaseResponse>('/v1/plugins/release/run', 'POST');
@@ -281,7 +282,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
                     )}
                   </div>
                 </UISpace>
-                {check.duration && <UITag>{(check.duration / 1000).toFixed(1)}s</UITag>}
+                {check.duration !== undefined && <UITag>{formatReleaseDuration(check.duration, locale)}</UITag>}
               </div>
             </div>
           ))}

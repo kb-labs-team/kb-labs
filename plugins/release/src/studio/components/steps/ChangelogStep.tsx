@@ -41,7 +41,7 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
   const [useLLM, setUseLLM] = React.useState(true);
 
   const changelogUrl = selectedScope ? `/v1/plugins/release/changelog?scope=${encodeURIComponent(selectedScope)}` : '';
-  const { data: changelogData, isLoading: changelogLoading } = useData<ChangelogResponse>(changelogUrl);
+  const { data: changelogData, isLoading: changelogLoading } = useData<ChangelogResponse>(changelogUrl, { enabled: Boolean(changelogUrl) });
 
   const { mutateAsync: generateChangelog, isLoading: generateLoading } = useMutateData<GenerateChangelogRequest, GenerateChangelogResponse>(
     '/v1/plugins/release/changelog/generate',

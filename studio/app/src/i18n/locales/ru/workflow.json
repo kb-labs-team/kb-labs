@@ -130,6 +130,12 @@
       "duration": "Длительность"
     },
     "unknownActor": "неизвестно",
+    "trigger": {
+      "manual": "Вручную",
+      "schedule": "Расписание",
+      "webhook": "Webhook",
+      "cron": "расписание"
+    },
     "cardAria": "Открыть {name}, {status}, запуск {id}",
     "timeAgo": {
       "justNow": "только что",
@@ -161,6 +167,9 @@
       "requiredSuffix": " · обязательный",
       "defaultValue": "По умолчанию: {value}",
       "recentRuns": "Последние запуски",
+      "executionPreview": "План выполнения",
+      "executionPreviewNote": "По данным последнего запуска",
+      "executionPreviewEmpty": "Шаги пока не зафиксированы. Запустите Workflow, чтобы увидеть фазы и шаги выполнения.",
       "runCancelled": "Запуск отменён",
       "cancelFailed": "Не удалось отменить запуск"
     }
@@ -192,7 +201,8 @@
       "schedule": "Расписание",
       "cadence": "Периодичность",
       "execution": "Выполнение",
-      "owner": "Владелец"
+      "owner": "Владелец",
+      "actions": "Действия"
     },
     "targetWorkflow": "Воркфлоу · {name}",
     "targetJob": "Задача · {name}",
@@ -205,6 +215,10 @@
     "readOnlyTitle": "Управляется плагином, зарегистрировавшим это расписание",
     "cadence": {
       "everyMinute": "Каждую минуту",
+      "everyNMinutes": "{count, plural, one {Каждую минуту} few {Каждые # минуты} many {Каждые # минут} other {Каждые # минуты}}",
+      "everyHour": "Каждый час",
+      "everyNHours": "{count, plural, one {Каждый час} few {Каждые # часа} many {Каждые # часов} other {Каждые # часов}}",
+      "everyNHoursAtMinute": "{count, plural, one {Каждый час в {minute} мин.} few {Каждые # часа в {minute} мин.} many {Каждые # часов в {minute} мин.} other {Каждые # часов в {minute} мин.}}",
       "everyHourAtMinute": "Каждый час в {minute} мин.",
       "everyDayAt": "Каждый день в {time}",
       "weekdaysAt": "По будням в {time}",
