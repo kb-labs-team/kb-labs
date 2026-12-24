@@ -128,7 +128,7 @@ export function signMarketplacePayload(
     };
   } catch (err) {
     throw new MarketplacePublishError(
-      'KB_RELEASE_SIGNING_FAILED',
+      'MARKETPLACE_SIGNING_FAILED',
       `Failed to sign Marketplace artifact with Ed25519 key: ${err instanceof Error ? err.message : String(err)}`,
       { hint: 'Verify KB_REGISTRY_SIGNING_KEY contains a valid Ed25519 PEM private key.' },
     );
@@ -146,14 +146,14 @@ export function normalizeMarketplaceRegistryBaseUrl(rawUrl: string): string {
     parsed = new URL(rawUrl.trim());
   } catch {
     throw new MarketplacePublishError(
-      'KB_RELEASE_REGISTRY_URL_INVALID',
+      'MARKETPLACE_REGISTRY_URL_INVALID',
       `Invalid Marketplace Registry URL "${rawUrl}".`,
       { hint: 'Set KB_REGISTRY_URL or pass --registry-url with a valid http(s) URL.' },
     );
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new MarketplacePublishError(
-      'KB_RELEASE_REGISTRY_URL_INVALID',
+      'MARKETPLACE_REGISTRY_URL_INVALID',
       `Marketplace Registry URL must use http or https (received "${parsed.protocol}").`,
     );
   }
@@ -188,7 +188,7 @@ export function verifyCompatibilityForMarketplacePublish(
 
   if (matchingEntry?.status === 'incompatible') {
     throw new MarketplacePublishError(
-      'KB_RELEASE_COMPATIBILITY_INCOMPATIBLE',
+      'MARKETPLACE_COMPATIBILITY_INCOMPATIBLE',
       `Target ${target.kind}:${target.id} is marked incompatible with platform ${matrix.platformVersion}.`,
       {
         hint: matchingEntry.migrationHint
@@ -199,7 +199,7 @@ export function verifyCompatibilityForMarketplacePublish(
 
   if (classification === 'breaking-migration' && !allowBreaking) {
     throw new MarketplacePublishError(
-      'KB_RELEASE_BREAKING_CONFIRMATION_REQUIRED',
+      'MARKETPLACE_BREAKING_CONFIRMATION_REQUIRED',
       `CompatibilityMatrix is classified as "breaking-migration" for platform ${matrix.platformVersion}; explicit breaking confirmation is required.`,
       {
         hint: 'Pass --allow-breaking once migration notes are reviewed and included in the release PR.',
@@ -239,7 +239,7 @@ function readPackageMetadata(packageDir: string | undefined, fallbackName: strin
     };
   } catch (err) {
     throw new MarketplacePublishError(
-      'KB_RELEASE_PACKAGE_META_INVALID',
+      'MARKETPLACE_PACKAGE_META_INVALID',
       `Cannot read package.json in ${packageDir}: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
@@ -266,7 +266,7 @@ export async function publishToMarketplaceRegistry(
   const baseUrl = normalizeMarketplaceRegistryBaseUrl(input.registryUrl);
   if (!input.token.trim()) {
     throw new MarketplacePublishError(
-      'KB_RELEASE_REGISTRY_TOKEN_MISSING',
+      'MARKETPLACE_REGISTRY_TOKEN_MISSING',
       'KB_REGISTRY_TOKEN is required to publish to the Marketplace Registry.',
       { hint: 'Set KB_REGISTRY_TOKEN in the environment before running delivery.' },
     );
@@ -280,13 +280,13 @@ export async function publishToMarketplaceRegistry(
       tarballBytes = readFileSync(resolve(input.tarballPath));
     } catch (err) {
       throw new MarketplacePublishError(
-        'KB_RELEASE_TARBALL_MISSING',
+        'MARKETPLACE_TARBALL_MISSING',
         `Cannot read tarball at ${input.tarballPath}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   } else {
     throw new MarketplacePublishError(
-      'KB_RELEASE_TARBALL_MISSING',
+      'MARKETPLACE_TARBALL_MISSING',
       `Marketplace publish for ${target.kind}:${target.id} requires a packed tarball.`,
       { hint: 'Pass --tarball <path> (or provide tarballBytes programmatically).' },
     );
@@ -378,7 +378,7 @@ export async function publishToMarketplaceRegistry(
           ? payload.error
           : '';
     throw new MarketplacePublishError(
-      typeof payload.code === 'string' ? payload.code : 'KB_RELEASE_MARKETPLACE_PUBLISH_FAILED',
+      typeof payload.code === 'string' ? payload.code : 'MARKETPLACE_PUBLISH_FAILED',
       `Marketplace Registry publish failed for ${targetLabel}@${version}: HTTP ${response.status}${serverMsg ? ` ${serverMsg}` : ''}`,
       {
         statusCode: response.status,

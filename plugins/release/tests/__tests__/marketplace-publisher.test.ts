@@ -79,7 +79,7 @@ describe('Marketplace Registry publisher for independent plugin/adapter releases
         allowBreaking: true,
         fetchFn,
       }),
-    ).rejects.toMatchObject({ code: 'KB_RELEASE_COMPATIBILITY_INCOMPATIBLE' });
+    ).rejects.toMatchObject({ code: 'MARKETPLACE_COMPATIBILITY_INCOMPATIBLE' });
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
@@ -112,7 +112,7 @@ describe('Marketplace Registry publisher for independent plugin/adapter releases
         allowBreaking: false,
         fetchFn,
       }),
-    ).rejects.toMatchObject({ code: 'KB_RELEASE_BREAKING_CONFIRMATION_REQUIRED' });
+    ).rejects.toMatchObject({ code: 'MARKETPLACE_BREAKING_CONFIRMATION_REQUIRED' });
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
