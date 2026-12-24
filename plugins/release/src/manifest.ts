@@ -908,7 +908,7 @@ export const manifest = {
 
       // release:versions:sync
       {
-        path: 'release versions sync',
+        path: 'release versions update',
         category: 'Control Plane',
         describe: 'Sync published versions from npm dist-tags, GitHub Releases, and GitHub Actions',
         operationType: 'analyze' as const,
@@ -920,12 +920,12 @@ export const manifest = {
           limit: { type: 'number', description: 'Maximum releases/runs to fetch' },
           json: { type: 'boolean', description: 'Output a single JSON envelope' },
         }),
-        examples: ['kb release versions sync --json'],
+        examples: ['kb release versions update --json'],
       },
 
       // release:versions:promote
       {
-        path: 'release versions promote',
+        path: 'release versions publish',
         category: 'Control Plane',
         describe: 'Dispatch approval-bound promotion workflow for a verified candidate version',
         operationType: 'execute' as const,
@@ -946,7 +946,7 @@ export const manifest = {
 
       // release:versions:smoke
       {
-        path: 'release versions smoke',
+        path: 'release versions validate',
         category: 'Control Plane',
         describe: 'Run non-mutating public registry smoke check for a published version',
         operationType: 'analyze' as const,

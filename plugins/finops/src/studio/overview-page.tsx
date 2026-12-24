@@ -126,7 +126,7 @@ export default function OverviewPage() {
         <UIErrorState
           layout="panel"
           title={t('overview.unavailable', undefined, 'FinOps data unavailable')}
-          description={formatErrorMessage(error, t('overview.unavailableHint', undefined, 'Configure plugins.finops in kb.config.local.jsonc and run kb finops sync.'))}
+          description={formatErrorMessage(error, t('overview.unavailableHint', undefined, 'Configure plugins.finops in kb.config.local.jsonc and run kb finops update.'))}
           showRetry
           retryText={t('common.retry', undefined, 'Retry')}
           onRetry={() => void refetch()}

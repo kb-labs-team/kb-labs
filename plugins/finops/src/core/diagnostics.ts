@@ -32,7 +32,7 @@ export function evaluateAnomalies({
         severity: 'critical',
         title: `Overdue payment: ${item.name}`,
         evidence: `Due ${item.nextDueDate} (${Math.abs(item.daysUntilDue)}d overdue), amount ${item.amount} ${item.currency}.`,
-        nextTools: [`kb finops paid --id ${item.id} --json`, 'kb finops due --json'],
+        nextTools: [`kb finops paid add --id ${item.id} --json`, 'kb finops due list --json'],
         detectedAt,
       });
     } else if (item.status === 'due_soon') {
@@ -42,7 +42,7 @@ export function evaluateAnomalies({
         severity: item.daysUntilDue <= 3 ? 'warn' : 'info',
         title: `Renewal due soon: ${item.name}`,
         evidence: `Due ${item.nextDueDate} (in ${item.daysUntilDue}d), amount ${item.amount} ${item.currency}${item.autoRenew ? ' (auto-renew)' : ' (manual)'}.`,
-        nextTools: [`kb finops paid --id ${item.id} --json`, 'kb finops due --json'],
+        nextTools: [`kb finops paid add --id ${item.id} --json`, 'kb finops due list --json'],
         detectedAt,
       });
     }
@@ -57,7 +57,7 @@ export function evaluateAnomalies({
         severity: pct >= 100 ? 'critical' : 'warn',
         title: pct >= 100 ? 'Monthly budget exceeded' : 'Monthly budget nearing limit',
         evidence: `Monthly burn ${renewals.monthlyBurn} ${config.baseCurrency} is ${pct}% of ${config.budget.monthlyLimit} ${config.baseCurrency} limit.`,
-        nextTools: ['kb finops due --json', 'kb finops status --json'],
+        nextTools: ['kb finops due list --json', 'kb finops status --json'],
         detectedAt,
       });
     }
@@ -72,7 +72,7 @@ export function evaluateAnomalies({
         severity: snap.sourceStatus.status === 'missing_token' ? 'info' : 'warn',
         title: `GitHub Actions source unavailable: ${snap.label}`,
         evidence: snap.sourceStatus.message ?? `Status: ${snap.sourceStatus.status}`,
-        nextTools: ['kb finops sync --json', 'kb finops ci --json'],
+        nextTools: ['kb finops update --json', 'kb finops ci show --json'],
         detectedAt,
       });
       continue;
@@ -88,7 +88,7 @@ export function evaluateAnomalies({
         severity: snap.dailyRunnerHours >= thresholds.dailyRunnerHoursWarn * 1.5 ? 'critical' : 'warn',
         title: `Heavy CI runner usage: ${snap.label}`,
         evidence: `${snap.dailyRunnerHours} billable runner-hrs/day over ${snap.windowDays}d (threshold ${thresholds.dailyRunnerHoursWarn} hrs/day).`,
-        nextTools: ['kb finops ci --json'],
+        nextTools: ['kb finops ci show --json'],
         detectedAt,
       });
     }
@@ -100,7 +100,7 @@ export function evaluateAnomalies({
         severity: snap.macosSharePct >= Math.min(100, thresholds.macosShareWarnPct * 1.5) ? 'critical' : 'warn',
         title: `High macOS (10x) share: ${snap.label}`,
         evidence: `macOS consumes ${snap.macosSharePct}% of ${snap.totalBillableMinutes} billable minutes (threshold ${thresholds.macosShareWarnPct}%).`,
-        nextTools: ['kb finops ci --json'],
+        nextTools: ['kb finops ci show --json'],
         detectedAt,
       });
     }
@@ -112,7 +112,7 @@ export function evaluateAnomalies({
         severity: snap.wastedSharePct >= Math.min(100, thresholds.wastedShareWarnPct * 1.5) ? 'critical' : 'warn',
         title: `High wasted CI share: ${snap.label}`,
         evidence: `${snap.wastedBillableMinutes}/${snap.totalBillableMinutes} billable min (${snap.wastedSharePct}%) spent on failed, timed-out, or cancelled runs.`,
-        nextTools: ['kb finops ci --json'],
+        nextTools: ['kb finops ci show --json'],
         detectedAt,
       });
     }
@@ -125,7 +125,7 @@ export function evaluateAnomalies({
           severity: 'warn',
           title: `Red scheduled workflow: ${wf.workflow}`,
           evidence: `${wf.consecutiveScheduledFailures} consecutive failed scheduled runs in ${snap.label} (${wf.wastedBillableMinutes} wasted billable min).`,
-          nextTools: ['kb finops ci --json'],
+          nextTools: ['kb finops ci show --json'],
           detectedAt,
         });
       }
@@ -140,7 +140,7 @@ export function evaluateAnomalies({
         severity: 'warn',
         title: `GitHub Actions cache nearing 10 GB cap: ${snap.label}`,
         evidence: `Active Actions cache is ${gb} GiB (warning threshold ${limitGb} GiB).`,
-        nextTools: ['kb finops ci --json'],
+        nextTools: ['kb finops ci show --json'],
         detectedAt,
       });
     }

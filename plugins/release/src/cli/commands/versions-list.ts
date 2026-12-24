@@ -55,7 +55,7 @@ export default defineCommand({
               items:
                 payload.channels.length > 0
                   ? payload.channels.map((c) => `${c.channel}: ${c.currentVersion} (${c.npmDistTag ?? 'n/a'})`)
-                  : ['No channels synced yet — run `kb release versions sync`'],
+                  : ['No channels synced yet — run `kb release versions update`'],
             },
             {
               header: `Versions (${payload.versions.length})`,

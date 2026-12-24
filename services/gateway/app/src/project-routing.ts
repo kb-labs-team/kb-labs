@@ -485,6 +485,8 @@ function matchMountedBase(
   return best;
 }
 
+const REST_PLATFORM_PLUGIN_SUBROUTES = new Set(["registry", "health", "refresh"]);
+
 function extractProjectPluginIdFromSuffix(
   suffixPath: string,
   manifests?: readonly { pluginId: string; manifest: ManifestV3 }[],
@@ -509,6 +511,9 @@ function extractProjectPluginIdFromSuffix(
     const startIdx = parts[0] === "ws" ? 2 : 1;
     const first = parts[startIdx];
     if (!first) {return undefined;}
+    if (parts[0] === "plugins" && parts.length === 2 && REST_PLATFORM_PLUGIN_SUBROUTES.has(decodeURIComponent(first))) {
+      return undefined;
+    }
     if (first.startsWith("@") && parts[startIdx + 1]) {
       return `${decodeURIComponent(first)}/${decodeURIComponent(parts[startIdx + 1]!)}`;
     }
@@ -646,6 +651,21 @@ function resolvePluginSurfaceRequiredPermissions(
         matched = true;
       }
     }
+    if (!matched && (normalizedMethod === "GET" || normalizedMethod === "HEAD")) {
+      const normalizedActualPath = actualPath.startsWith("/") ? actualPath : `/${actualPath}`;
+      const pluginAssetPrefix = `/plugins/${entry.pluginId}/`;
+      if (normalizedActualPath.startsWith(pluginAssetPrefix)) {
+        const remainder = normalizedActualPath.slice(pluginAssetPrefix.length);
+        if (
+          (remainder.startsWith("widgets/") && Boolean(entry.manifest.studio)) ||
+          remainder.startsWith("locales/") ||
+          remainder === "readme" ||
+          remainder === "changelog"
+        ) {
+          matched = true;
+        }
+      }
+    }
   }
 
   if (!matched) {
@@ -718,6 +738,33 @@ export async function registerProjectRoutes(
         }
       }
       return { ok: false, reason: "catalog_unavailable" };
+    };
+    let inflightCatalogRefresh: Promise<void> | undefined;
+    let lastCatalogRefreshAt = 0;
+    const CATALOG_REFRESH_COOLDOWN_MS = 2_000;
+    const refreshCatalogIfSupported = async (): Promise<boolean> => {
+      const catalog = rbacOptions?.catalog;
+      if (!catalog || typeof catalog.refresh !== "function") {
+        return false;
+      }
+      const now = Date.now();
+      if (!inflightCatalogRefresh && now - lastCatalogRefreshAt < CATALOG_REFRESH_COOLDOWN_MS) {
+        return false;
+      }
+      if (!inflightCatalogRefresh) {
+        inflightCatalogRefresh = Promise.resolve()
+          .then(() => catalog.refresh())
+          .finally(() => {
+            lastCatalogRefreshAt = Date.now();
+            inflightCatalogRefresh = undefined;
+          });
+      }
+      try {
+        await inflightCatalogRefresh;
+        return true;
+      } catch {
+        return false;
+      }
     };
     const enforcePluginCatalog = originTrust.authEnabled !== false && isUnifiedPdp(rbacOptions?.pdp);
 
@@ -915,13 +962,13 @@ export async function registerProjectRoutes(
         const rawUrlForAuth = request.raw.url ?? request.url;
         const pathnameForAuth = rawUrlForAuth.split("?", 1)[0] ?? rawUrlForAuth;
         const suffixForAuth = pathnameForAuth.split("/").slice(6).join("/");
-        const manifestResolutionForAuth = resolveManifests();
-        const fallbackPluginId = extractProjectPluginIdFromSuffix(
+        let manifestResolutionForAuth = resolveManifests();
+        let fallbackPluginId = extractProjectPluginIdFromSuffix(
           suffixForAuth,
           manifestResolutionForAuth.ok ? manifestResolutionForAuth.manifests : undefined,
           "sse",
         );
-        const sseSurfacePerms = resolvePluginSurfaceRequiredPermissions(
+        let sseSurfacePerms = resolvePluginSurfaceRequiredPermissions(
           manifestResolutionForAuth,
           fallbackPluginId,
           suffixForAuth,
@@ -929,6 +976,24 @@ export async function registerProjectRoutes(
           enforcePluginCatalog,
           request.method,
         );
+        if (!sseSurfacePerms.ok && sseSurfacePerms.reason === "surface_not_found") {
+          if (await refreshCatalogIfSupported()) {
+            manifestResolutionForAuth = resolveManifests();
+            fallbackPluginId = extractProjectPluginIdFromSuffix(
+              suffixForAuth,
+              manifestResolutionForAuth.ok ? manifestResolutionForAuth.manifests : undefined,
+              "sse",
+            );
+            sseSurfacePerms = resolvePluginSurfaceRequiredPermissions(
+              manifestResolutionForAuth,
+              fallbackPluginId,
+              suffixForAuth,
+              "sse",
+              enforcePluginCatalog,
+              request.method,
+            );
+          }
+        }
         if (!sseSurfacePerms.ok) {
           if (sseSurfacePerms.status === 503) {
             const error = createErrorEnvelope("KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE", {
@@ -1227,13 +1292,13 @@ export async function registerProjectRoutes(
               return reply.code(404).send({ ok: false, error: { code: "KB_PROJECT_SERVICE_NOT_FOUND", message: "Project WebSocket route was not found." } });
             }
             const wsSuffix = wsRoute.path.replace(/^\/+/, "");
-            const wsManifestResolution = resolveManifests();
-            const fallbackWsPluginId = extractProjectPluginIdFromSuffix(
+            let wsManifestResolution = resolveManifests();
+            let fallbackWsPluginId = extractProjectPluginIdFromSuffix(
               wsSuffix,
               wsManifestResolution.ok ? wsManifestResolution.manifests : undefined,
               "ws",
             );
-            const wsSurfacePerms = resolvePluginSurfaceRequiredPermissions(
+            let wsSurfacePerms = resolvePluginSurfaceRequiredPermissions(
               wsManifestResolution,
               fallbackWsPluginId,
               wsSuffix,
@@ -1241,6 +1306,24 @@ export async function registerProjectRoutes(
               enforcePluginCatalog,
               "GET",
             );
+            if (!wsSurfacePerms.ok && wsSurfacePerms.reason === "surface_not_found") {
+              if (await refreshCatalogIfSupported()) {
+                wsManifestResolution = resolveManifests();
+                fallbackWsPluginId = extractProjectPluginIdFromSuffix(
+                  wsSuffix,
+                  wsManifestResolution.ok ? wsManifestResolution.manifests : undefined,
+                  "ws",
+                );
+                wsSurfacePerms = resolvePluginSurfaceRequiredPermissions(
+                  wsManifestResolution,
+                  fallbackWsPluginId,
+                  wsSuffix,
+                  "ws",
+                  enforcePluginCatalog,
+                  "GET",
+                );
+              }
+            }
             if (!wsSurfacePerms.ok) {
               if (wsSurfacePerms.status === 503) {
                 return reply.code(503).send({

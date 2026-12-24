@@ -1,5 +1,5 @@
 /**
- * `kb release versions smoke` — dispatch non-mutating public canary smoke verification
+ * `kb release versions validate` — dispatch non-mutating public canary smoke verification
  * (`release-public-canary.yml`).
  */
 

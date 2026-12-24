@@ -46,11 +46,11 @@ Keep personal VPS costs, renewal dates, and token variable names in the gitignor
 | Command | Purpose |
 |---|---|
 | `kb finops status --json` | Compact triage summary of burn rate, upcoming renewals, CI minutes, and anomalies |
-| `kb finops due --json` | List upcoming/overdue renewals sorted by due date |
-| `kb finops paid --id <id> --json` | Record a payment and advance effective `nextDueDate` in local DB |
-| `kb finops ci --json` | Show GitHub Actions billable minutes, failure waste, macOS 10x share, cache usage, and hotspots |
-| `kb finops anomalies --json` | List active cost/renewal anomalies with evidence and suggested next tools |
-| `kb finops sync --json` | Collect fresh GitHub Actions snapshots and recompute anomalies |
+| `kb finops due list --json` | List upcoming/overdue renewals sorted by due date |
+| `kb finops paid add --id <id> --json` | Record a payment and advance effective `nextDueDate` in local DB |
+| `kb finops ci show --json` | Show GitHub Actions billable minutes, failure waste, macOS 10x share, cache usage, and hotspots |
+| `kb finops anomalies list --json` | List active cost/renewal anomalies with evidence and suggested next tools |
+| `kb finops update --json` | Collect fresh GitHub Actions snapshots and recompute anomalies |
 
 ## REST API (`/v1/plugins/finops`)
 

@@ -1,5 +1,5 @@
 /**
- * `kb release versions promote` — approval-bound promotion dispatch
+ * `kb release versions publish` — approval-bound promotion dispatch
  * (`release-deliver-candidate.yml`).
  */
 

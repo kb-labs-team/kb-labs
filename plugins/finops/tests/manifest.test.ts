@@ -24,11 +24,11 @@ describe('finops manifest & locales', () => {
     expect(manifest.configSection).toBe('finops');
     expect(manifest.cli.commands.map((c) => c.path)).toEqual([
       'finops status',
-      'finops due',
-      'finops paid',
-      'finops ci',
-      'finops anomalies',
-      'finops sync',
+      'finops due list',
+      'finops paid add',
+      'finops ci show',
+      'finops anomalies list',
+      'finops update',
     ]);
     expect(manifest.studio.version).toBe(2);
     expect(manifest.studio.remoteName).toBe('finopsPlugin');

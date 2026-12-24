@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import fastifyHttpProxy from "@fastify/http-proxy";
-import { PERMISSIONS } from "@kb-labs/core-contracts";
+import { PERMISSIONS, pluginAccessPermissionId } from "@kb-labs/core-contracts";
 import { createCatalogErrorEnvelope, type CatalogErrorRequest } from "@kb-labs/core-platform";
 import {
   attachStateDaemonSecretHeader,
@@ -1050,5 +1050,211 @@ describe("registerProjectRoutes", () => {
         correlationId: expect.any(String),
       },
     });
+  });
+
+  it("allows REST platform plugin subroutes and Studio widget/locale/doc assets while preserving plugin RBAC", async () => {
+    const manifest = {
+      schema: "kb.plugin/3" as const,
+      id: "@scope/name",
+      version: "1.0.0",
+      rest: {
+        basePath: "/v1/plugins/short",
+        routes: [{ method: "GET" as const, path: "/ping", handler: "./ping.js#default" }],
+      },
+      studio: {
+        version: 2 as const,
+        remoteName: "scopeNamePlugin",
+        pages: [{ id: "scope.home", title: "Home", route: "/p/short/home", entry: "./Home" }],
+      },
+    };
+    const seen: string[] = [];
+    upstream = createServer((req, res) => {
+      seen.push(req.url ?? "");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end('{"ok":true}');
+    });
+    await new Promise<void>((resolve) => {
+      upstream!.listen(0, "127.0.0.1", resolve);
+    });
+    const port = (upstream.address() as { port: number }).port;
+
+    const grantedPerms = new Set<string>([pluginAccessPermissionId("@scope/name")]);
+    app = Fastify();
+    app.addHook("onRequest", async (req) => {
+      const userId = String(req.headers["x-test-user"] ?? "allowed");
+      req.authContext = {
+        type: "user",
+        userId,
+        namespaceId: "tenant-a",
+        tier: "enterprise",
+        source: "browser-session",
+        permissions: userId === "allowed" ? [...grantedPerms] : [],
+      };
+    });
+    await registerProjectRoutes(
+      app,
+      PROJECT_SERVICES,
+      {
+        resolveProjectService: async () => ({
+          baseUrl: `http://127.0.0.1:${port}`,
+          pathPrefix: "/rest",
+          headers: {},
+          release: () => undefined,
+        }),
+      },
+      30_000,
+      { authEnabled: true },
+      undefined,
+      {
+        getManifests: () => [{ pluginId: "@scope/name", manifest }],
+        pdp: {
+          can: async ({ permission }: { permission: string }) => permission === PERMISSIONS.PROJECTS_READ,
+          enumeratePermissions: async ({ userId }: { userId: string }) =>
+            userId === "allowed"
+              ? [PERMISSIONS.PROJECTS_READ, pluginAccessPermissionId("@scope/name")]
+              : [PERMISSIONS.PROJECTS_READ],
+          enumerateScopedPermissions: async (principal: { userId?: string }) => ({
+            permissions:
+              principal.userId === "allowed"
+                ? [PERMISSIONS.PROJECTS_READ, pluginAccessPermissionId("@scope/name")]
+                : [PERMISSIONS.PROJECTS_READ],
+            policyRevision: 1,
+          }),
+          evaluate: async (input: { principal: { userId?: string }; permission: string }) => {
+            const perms =
+              input.principal.userId === "allowed"
+                ? [PERMISSIONS.PROJECTS_READ, pluginAccessPermissionId("@scope/name")]
+                : [PERMISSIONS.PROJECTS_READ];
+            const allow = perms.includes(input.permission);
+            return { allow, effect: allow ? "allow" : "deny", reason: allow ? "granted" : "missing", policyRevision: 1 };
+          },
+        } as unknown as import("@kb-labs/gateway-auth").UnifiedPolicyDecisionPoint,
+      },
+    );
+    await app.ready();
+
+    // Platform subroutes under /plugins/* are not treated as plugin IDs
+    for (const req of [
+      { method: "GET" as const, url: "/api/v1/projects/prj_a/rest/plugins/registry" },
+      { method: "GET" as const, url: "/api/v1/projects/prj_a/rest/plugins/health" },
+      { method: "POST" as const, url: "/api/v1/projects/prj_a/rest/plugins/refresh" },
+    ]) {
+      const res = await app.inject({ ...req, headers: { "x-test-user": "allowed" } });
+      expect(res.statusCode, `${req.method} ${req.url}`).toBe(200);
+    }
+
+    // Platform-hosted plugin assets/locales/docs under /plugins/@scope/name/* succeed for callers with plugin access
+    for (const suffix of [
+      "widgets/mf-manifest.json",
+      "widgets/remoteEntry.js",
+      "widgets/static/js/chunk.js",
+      "locales/en",
+      "readme",
+      "changelog",
+    ]) {
+      const okRes = await app.inject({
+        method: "GET",
+        url: `/api/v1/projects/prj_a/rest/plugins/@scope/name/${suffix}`,
+        headers: { "x-test-user": "allowed" },
+      });
+      expect(okRes.statusCode, `allowed ${suffix}`).toBe(200);
+
+      const deniedRes = await app.inject({
+        method: "GET",
+        url: `/api/v1/projects/prj_a/rest/plugins/@scope/name/${suffix}`,
+        headers: { "x-test-user": "denied" },
+      });
+      expect(deniedRes.statusCode, `denied ${suffix}`).toBe(403);
+    }
+    expect(seen.length).toBe(9);
+  });
+
+  it("refreshes a stale plugin catalog once on surface_not_found while still rejecting unknown plugins", async () => {
+    const qualityManifest = {
+      schema: "kb.plugin/3" as const,
+      id: "@kb-labs/quality",
+      version: "1.0.0",
+      rest: {
+        basePath: "/v1/plugins/quality",
+        routes: [{ method: "GET" as const, path: "/health", handler: "./health.js#default" }],
+      },
+    };
+    let manifests: Array<{ pluginId: string; manifest: typeof qualityManifest }> = [];
+    let refreshCount = 0;
+    const catalog = {
+      snapshot: () => ({ manifests, diagnostics: [] }),
+      refresh: async () => {
+        refreshCount += 1;
+        manifests = [{ pluginId: "@kb-labs/quality", manifest: qualityManifest }];
+      },
+    };
+
+    upstream = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end('{"score":100,"grade":"A"}');
+    });
+    await new Promise<void>((resolve) => {
+      upstream!.listen(0, "127.0.0.1", resolve);
+    });
+    const port = (upstream.address() as { port: number }).port;
+
+    app = Fastify();
+    app.addHook("onRequest", async (req) => {
+      req.authContext = {
+        type: "user",
+        userId: "admin",
+        namespaceId: "tenant-a",
+        tier: "enterprise",
+        source: "browser-session",
+        permissions: ["*"],
+      };
+    });
+    await registerProjectRoutes(
+      app,
+      PROJECT_SERVICES,
+      {
+        resolveProjectService: async () => ({
+          baseUrl: `http://127.0.0.1:${port}`,
+          pathPrefix: "/rest",
+          headers: {},
+          release: () => undefined,
+        }),
+      },
+      30_000,
+      { authEnabled: true },
+      undefined,
+      {
+        catalog: catalog as unknown as import("@kb-labs/plugin-contracts").IEntityRegistry,
+        pdp: {
+          can: async () => true,
+          enumeratePermissions: async () => ["*"],
+          enumerateScopedPermissions: async () => ({
+            permissions: ["*"],
+            policyRevision: 1,
+          }),
+          evaluate: async () => ({
+            allow: true,
+            effect: "allow",
+            reason: "wildcard",
+            policyRevision: 1,
+          }),
+        } as unknown as import("@kb-labs/gateway-auth").UnifiedPolicyDecisionPoint,
+      },
+    );
+    await app.ready();
+
+    const okRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/projects/prj_a/rest/plugins/quality/health",
+    });
+    expect(okRes.statusCode).toBe(200);
+    expect(refreshCount).toBe(1);
+
+    const missingRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/projects/prj_a/rest/plugins/nonexistent/health",
+    });
+    expect(missingRes.statusCode).toBe(403);
+    expect(refreshCount).toBe(1);
   });
 });

@@ -118,7 +118,7 @@ export async function markItemPaid(input: MarkPaidInput, now = new Date()): Prom
     throw new FinopsError(
       'FINOPS_ITEM_NOT_FOUND',
       `No configured FinOps renewal item found with id "${input.itemId}".`,
-      'Run "kb finops due --json" to list configured item IDs.',
+      'Run "kb finops due list --json" to list configured item IDs.',
       { itemId: input.itemId },
     );
   }

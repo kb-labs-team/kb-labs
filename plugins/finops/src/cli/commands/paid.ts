@@ -13,7 +13,7 @@ export default defineCommand({
           throw new FinopsError(
             'FINOPS_ITEM_NOT_FOUND',
             'Missing required flag --id.',
-            'Run "kb finops due --json" to inspect item IDs, then retry with --id <item-id>.',
+            'Run "kb finops due list --json" to inspect item IDs, then retry with --id <item-id>.',
           );
         }
         const amount = typeof input.flags['amount'] === 'number' && Number.isFinite(input.flags['amount'])
