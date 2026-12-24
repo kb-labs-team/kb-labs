@@ -52,7 +52,7 @@ export class AdapterUnavailableError extends Error {
   private readonly [ADAPTER_UNAVAILABLE_BRAND] = true;
 
   static override [Symbol.hasInstance](value: unknown): value is AdapterUnavailableError {
-    if (typeof value !== 'object' || value === null) return false;
+    if (typeof value !== 'object' || value === null) { return false; }
     return (value as Record<symbol, unknown>)[ADAPTER_UNAVAILABLE_BRAND] === true;
   }
 

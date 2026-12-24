@@ -70,7 +70,7 @@ describe('bindPluginAnalytics', () => {
     const unavailable = new AdapterUnavailableError('analytics', 'load-failed', 'analytics unavailable');
     const throwingProxy = new Proxy(Object.create(null) as IAnalytics, {
       get(_target, property) {
-        if (property === 'then' || typeof property === 'symbol') return undefined;
+        if (property === 'then' || typeof property === 'symbol') { return undefined; }
         throw unavailable;
       },
     });

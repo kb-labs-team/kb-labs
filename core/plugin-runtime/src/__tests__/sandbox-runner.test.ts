@@ -628,7 +628,7 @@ describe('Sandbox Runner', () => {
       writeFileSync(handlerPath, `export default { async execute() { return { ok: true }; } };`);
       const degradedAnalytics = new Proxy(Object.create(null), {
         get(_target, property) {
-          if (property === 'then' || typeof property === 'symbol') return undefined;
+          if (property === 'then' || typeof property === 'symbol') { return undefined; }
           throw new Error('analytics degraded');
         },
       });
