@@ -48,7 +48,26 @@ test('kb-journey live gate enforces require_secured and dynamically discovers al
 });
 
 test('reusable installer journey declares read-only permissions and keeps no legacy e2e/journey references', () => {
-  assert.deepEqual(workflow.permissions, { contents: 'read' });
+  assert.deepEqual(workflow.permissions, { contents: 'read', actions: 'read' });
   const raw = readFileSync(path.join(root, '.github/workflows/reusable-installer-journey.yml'), 'utf8');
   assert.doesNotMatch(raw, /e2e\/journey\//);
+});
+
+test('kb-journey-live-gate and all its callers grant actions:read for reusable workflow inheritance', () => {
+  assert.equal(liveGate.permissions?.actions, 'read');
+  const callers = [
+    ['reusable-installer-journey.yml', 'kb-journey-live'],
+    ['nightly-user-journey.yml', 'installer'],
+    ['installer-journey.yml', 'journey'],
+    ['journey-batch.yml', 'kb-journey-live'],
+    ['release-build-candidate.yml', 'journey-gate'],
+    ['release-build-candidate.yml', 'live-journey-gate'],
+  ];
+  for (const [file, jobId] of callers) {
+    const doc = load(readFileSync(path.join(root, '.github/workflows', file), 'utf8'));
+    assert.equal(doc.permissions?.actions, 'read', `${file} top-level permissions must include actions: read`);
+    const job = doc.jobs[jobId];
+    assert.ok(job, `${file} must contain caller job ${jobId}`);
+    assert.equal(job.permissions?.actions, 'read', `${file} caller job ${jobId} must include actions: read`);
+  }
 });
