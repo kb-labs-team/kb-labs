@@ -1,3 +1,4 @@
+import { generateKeyPairSync, verify } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const { execSyncMock } = vi.hoisted(() => ({ execSyncMock: vi.fn() }));
@@ -6,22 +7,50 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...actual, execSync: execSyncMock };
 });
 
+const { privateKey: TEST_PRIVATE_KEY, publicKey: TEST_PUBLIC_KEY } = generateKeyPairSync('rsa', {
+  modulusLength: 2048,
+  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  publicKeyEncoding: { type: 'spki', format: 'pem' },
+});
+
+const ENV_KEYS = [
+  'GITHUB_WORKFLOW_TOKEN',
+  'GITHUB_RELEASE_BOT_TOKEN',
+  'GITHUB_APP_ID',
+  'GITHUB_APP_PRIVATE_KEY',
+  'GITHUB_APP_INSTALLATION_ID',
+] as const;
+
+function makeJsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
 // Regression test for the recurring GITHUB_WORKFLOW_TOKEN-goes-silently-empty
 // incident: when a daemon is restarted from a shell that never exported the
 // token, every GitHub step used to 401 with no actionable signal. This
 // verifies the fallback to `gh auth token` actually kicks in.
 describe('resolveGithubToken', () => {
-  const ORIGINAL_ENV = process.env.GITHUB_WORKFLOW_TOKEN;
+  const savedEnv: Partial<Record<(typeof ENV_KEYS)[number], string>> = {};
 
   beforeEach(() => {
     vi.resetModules();
     execSyncMock.mockReset();
-    delete process.env.GITHUB_WORKFLOW_TOKEN;
+    for (const key of ENV_KEYS) {
+      savedEnv[key] = process.env[key];
+      delete process.env[key];
+    }
   });
 
   afterEach(() => {
-    if (ORIGINAL_ENV === undefined) delete process.env.GITHUB_WORKFLOW_TOKEN;
-    else process.env.GITHUB_WORKFLOW_TOKEN = ORIGINAL_ENV;
+    vi.useRealTimers();
+    for (const key of ENV_KEYS) {
+      const value = savedEnv[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   });
 
   it('prefers an explicit token argument over everything else', async () => {
@@ -59,5 +88,160 @@ describe('resolveGithubToken', () => {
     resolveGithubToken();
     resolveGithubToken();
     expect(execSyncMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolveGithubTokenAsync follows full precedence order', async () => {
+    const fetchMock = vi.fn(async () => makeJsonResponse(201, {
+      token: 'app-install-token',
+      expires_at: new Date(Date.now() + 60 * 60_000).toISOString(),
+    }));
+
+    process.env.GITHUB_WORKFLOW_TOKEN = 'workflow-token';
+    process.env.GITHUB_RELEASE_BOT_TOKEN = 'release-bot-token';
+    process.env.GITHUB_APP_ID = '12345';
+    process.env.GITHUB_APP_PRIVATE_KEY = TEST_PRIVATE_KEY;
+    process.env.GITHUB_APP_INSTALLATION_ID = '67890';
+
+    const { resolveGithubTokenAsync } = await import('../../src/lib/token.js');
+
+    // 1. Explicit token wins over everything
+    expect(await resolveGithubTokenAsync({ token: 'explicit', fetch: fetchMock })).toBe('explicit');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // 2. GITHUB_RELEASE_BOT_TOKEN wins over GitHub App and workflow token
+    expect(await resolveGithubTokenAsync({ fetch: fetchMock })).toBe('release-bot-token');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // 3. GitHub App token wins over workflow token when release bot token is unset
+    delete process.env.GITHUB_RELEASE_BOT_TOKEN;
+    expect(await resolveGithubTokenAsync({ fetch: fetchMock })).toBe('app-install-token');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 4. useReleaseBot: false skips release bot and GitHub App credentials
+    process.env.GITHUB_RELEASE_BOT_TOKEN = 'release-bot-token';
+    expect(await resolveGithubTokenAsync({ useReleaseBot: false, fetch: fetchMock })).toBe('workflow-token');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('createGitHubAppJwt produces a verifiable RS256 JWT with expected claims', async () => {
+    const { createGitHubAppJwt } = await import('../../src/lib/token.js');
+    const now = 1_700_000_000;
+    const escapedKey = TEST_PRIVATE_KEY.replace(/\n/g, '\\n');
+    const jwt = createGitHubAppJwt('424242', escapedKey, now);
+
+    const parts = jwt.split('.');
+    expect(parts).toHaveLength(3);
+    const [headerB64, payloadB64, sigB64] = parts as [string, string, string];
+
+    const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
+    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    expect(header).toEqual({ alg: 'RS256', typ: 'JWT' });
+    expect(payload).toEqual({ iat: now - 60, exp: now + 540, iss: '424242' });
+
+    const isValid = verify(
+      'RSA-SHA256',
+      Buffer.from(`${headerB64}.${payloadB64}`),
+      TEST_PUBLIC_KEY,
+      Buffer.from(sigB64, 'base64url'),
+    );
+    expect(isValid).toBe(true);
+  });
+
+  it('caches GitHub App installation token and refreshes before expiry buffer', async () => {
+    vi.useFakeTimers();
+    const baseTime = new Date('2026-12-24T12:00:00.000Z');
+    vi.setSystemTime(baseTime);
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(makeJsonResponse(201, {
+        token: 'install-token-1',
+        expires_at: new Date(baseTime.getTime() + 10 * 60_000).toISOString(),
+      }))
+      .mockResolvedValueOnce(makeJsonResponse(201, {
+        token: 'install-token-2',
+        expires_at: new Date(baseTime.getTime() + 70 * 60_000).toISOString(),
+      }));
+
+    process.env.GITHUB_APP_ID = '999';
+    process.env.GITHUB_APP_PRIVATE_KEY = TEST_PRIVATE_KEY.replace(/\n/g, '\\n');
+    process.env.GITHUB_APP_INSTALLATION_ID = '111';
+
+    const { resolveGithubTokenAsync } = await import('../../src/lib/token.js');
+
+    expect(await resolveGithubTokenAsync({ fetch: fetchMock })).toBe('install-token-1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      'https://api.github.com/app/installations/111/access_tokens',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          Authorization: expect.stringMatching(/^Bearer eyJ/),
+        }),
+      }),
+    );
+
+    // Still outside 60s expiry buffer -> cached
+    vi.setSystemTime(new Date(baseTime.getTime() + 8 * 60_000));
+    expect(await resolveGithubTokenAsync({ fetch: fetchMock })).toBe('install-token-1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Inside 60s expiry buffer -> refreshes
+    vi.setSystemTime(new Date(baseTime.getTime() + 9 * 60_000 + 5_000));
+    expect(await resolveGithubTokenAsync({ fetch: fetchMock })).toBe('install-token-2');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not leak private key or JWT on signing or exchange errors', async () => {
+    const { resolveGithubTokenAsync, createGitHubAppJwt } = await import('../../src/lib/token.js');
+
+    const pemHeader = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ');
+    const pemFooter = ['-----END', 'PRIVATE KEY-----'].join(' ');
+    const bogusKey = `${pemHeader}\nSECRET_KEY_MATERIAL_DO_NOT_LEAK\n${pemFooter}`;
+    expect(() => createGitHubAppJwt('123', bogusKey)).toThrow(/Failed to sign GitHub App JWT/);
+    try {
+      createGitHubAppJwt('123', bogusKey);
+    } catch (err) {
+      expect(String(err)).not.toContain('SECRET_KEY_MATERIAL_DO_NOT_LEAK');
+    }
+
+    process.env.GITHUB_APP_ID = '123';
+    process.env.GITHUB_APP_PRIVATE_KEY = TEST_PRIVATE_KEY;
+    process.env.GITHUB_APP_INSTALLATION_ID = '456';
+
+    let sentJwt = '';
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const auth = (init?.headers as Record<string, string>)?.Authorization ?? '';
+      sentJwt = auth.replace(/^Bearer\s+/, '');
+      return makeJsonResponse(401, { message: `Bad credentials for ${sentJwt}` });
+    });
+
+    let caught: Error | undefined;
+    try {
+      await resolveGithubTokenAsync({ fetch: fetchMock });
+    } catch (err) {
+      caught = err as Error;
+    }
+
+    expect(caught).toBeDefined();
+    expect(caught!.message).toContain('401');
+    expect(sentJwt.length).toBeGreaterThan(20);
+    expect(caught!.message).not.toContain(sentJwt);
+    expect(caught!.message).not.toContain('BEGIN PRIVATE KEY');
+    expect(caught!.message).toContain('[REDACTED]');
+  });
+
+  it('buildGithubHeaders includes Content-Type when json is true and Bearer token', async () => {
+    process.env.GITHUB_RELEASE_BOT_TOKEN = 'bot-tok';
+    const { buildGithubHeaders } = await import('../../src/lib/token.js');
+    const hdrs = await buildGithubHeaders({ json: true });
+    expect(hdrs).toEqual({
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer bot-tok',
+    });
   });
 });
