@@ -19,7 +19,7 @@ services:
       -p $((4873 + KB_NET_OFFSET)):4873
       -v "$(pwd)/.kb/verdaccio/config.yaml:/verdaccio/conf/config.yaml:ro"
       -v "verdaccio-storage$KB_NET_OFFSET:/verdaccio/storage"
-      verdaccio/verdaccio
+      verdaccio/verdaccio:5
     stop_command: >-
       name="verdaccio$KB_NET_OFFSET" && docker stop "$name"
     health_check: http://localhost:4873/-/ping

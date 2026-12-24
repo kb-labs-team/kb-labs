@@ -146,8 +146,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/kb-labs/kb-labs-sdk.git",
-    "directory": "packages/sdk"
+    "url": "https://github.com/kb-labs-team/kb-labs.git",
+    "directory": "sdk/sdk"
   },
   "sideEffects": false
 }

@@ -10,6 +10,44 @@ import { readPlatformReleaseConfig } from './platform-release-config.mjs';
 import { configuredAdapterPackageNames, readMarketplaceReleaseManifest } from './marketplace-release-manifest.mjs';
 import { readMarketplacePackageJSON, verifyIntegrity } from './marketplace-release-artifact.mjs';
 
+const DEFAULT_VERIFY_CONCURRENCY = 8;
+const PUBLIC_REGISTRY_VISIBILITY_DEADLINE_MS = 15 * 60_000;
+const PUBLIC_REGISTRY_MAX_POLL_DELAY_MS = 30_000;
+const PUBLISH_MAX_RETRIES = 4;
+const HTTP_202_PATTERN = /\bHTTP\s+202\b|\b202\s+Accepted\b|\bstatus(?:\s+code)?\s*[:=]?\s*202\b|\baccepted\s+for\s+(?:async(?:hronous)?\s+)?processing\b|\bqueued\s+for\s+processing\b/i;
+const RETRYABLE_PUBLISH_PATTERN = /\bE429\b|429 Too Many Requests|\bECONNRESET\b|\bETIMEDOUT\b|\bEAI_AGAIN\b|socket hang up|network timeout/i;
+
+function isLoopbackRegistry(registry) {
+  return registry.hostname === '127.0.0.1' || registry.hostname === 'localhost' || registry.hostname === '::1' || registry.hostname === '[::1]';
+}
+
+function resolveVisibilityBudget(registry, { retryDelayMs, maxAttempts, visibilityDeadlineMs }) {
+  if (visibilityDeadlineMs !== undefined) {
+    return { deadlineMs: Date.now() + visibilityDeadlineMs, maxAttempts: undefined, retryDelayMs };
+  }
+  if (!isLoopbackRegistry(registry)) {
+    return { deadlineMs: Date.now() + PUBLIC_REGISTRY_VISIBILITY_DEADLINE_MS, maxAttempts: undefined, retryDelayMs };
+  }
+  return { deadlineMs: undefined, maxAttempts, retryDelayMs };
+}
+
+async function mapWithConcurrency(items, concurrency, fn) {
+  if (items.length === 0) return [];
+  const limit = Math.max(1, Math.min(Math.trunc(concurrency) || DEFAULT_VERIFY_CONCURRENCY, items.length));
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workers = Array.from({ length: limit }, async () => {
+    while (true) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      if (idx >= items.length) return;
+      results[idx] = await fn(items[idx], idx);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 export async function deliverMarketplaceCandidate({
   artifactsDir,
   platformArtifactsDir,
@@ -22,6 +60,8 @@ export async function deliverMarketplaceCandidate({
   publishPackage = publishWithNpm,
   retryDelayMs = 1000,
   maxAttempts = 6,
+  visibilityDeadlineMs,
+  verifyConcurrency = DEFAULT_VERIFY_CONCURRENCY,
 }) {
   if (!/^candidate-[a-z0-9][a-z0-9._-]{0,127}$/.test(tag ?? '')) {
     throw new Error('Marketplace delivery requires a candidate-* dist-tag; release channel tags are promoted separately');
@@ -79,10 +119,19 @@ export async function deliverMarketplaceCandidate({
     publishPlan.push({ ...packageRecord, tarballPath, expectedSHA, expectedIntegrity, alreadyPublished: Boolean(existing) });
   }
 
-  const results = [];
-  for (const packageRecord of publishPlan) {
+  // Two-pass delivery:
+  // Pass 1 submits every unpublished package (rechecking immediately before
+  // each publish to catch races, with 202 acceptance and 429/transient retry
+  // backoff) without blocking on per-package propagation waits.
+  // Pass 2 verifies all submitted packages against the registry in bounded
+  // parallel under one shared propagation budget (15 min default for public
+  // registries; fast retries for loopback/unit tests).
+  const results = new Array(publishPlan.length);
+  const submitted = [];
+  for (let i = 0; i < publishPlan.length; i += 1) {
+    const packageRecord = publishPlan[i];
     if (packageRecord.alreadyPublished) {
-      results.push({ package: packageRecord.package, version: packageRecord.version, status: 'already-published' });
+      results[i] = { package: packageRecord.package, version: packageRecord.version, status: 'already-published' };
       continue;
     }
 
@@ -92,25 +141,36 @@ export async function deliverMarketplaceCandidate({
     const racedBeforePublish = await registryDigest({ registry, packageName: packageRecord.package, version: packageRecord.version, fetchImpl });
     if (racedBeforePublish) {
       assertSameRegistryBytes(packageRecord.package, packageRecord.expectedSHA, packageRecord.expectedIntegrity, racedBeforePublish);
-      results.push({ package: packageRecord.package, version: packageRecord.version, status: 'already-published' });
+      results[i] = { package: packageRecord.package, version: packageRecord.version, status: 'already-published' };
       continue;
     }
 
     try {
       await publishPackage({ tarballPath: packageRecord.tarballPath, packageName: packageRecord.package, version: packageRecord.version, registry: registry.href, tag });
+      submitted.push({ index: i, packageRecord });
     } catch (error) {
       const raced = await retryRegistryDigest({ registry, packageName: packageRecord.package, version: packageRecord.version, fetchImpl, retryDelayMs, maxAttempts });
       if (!raced) throw error;
       assertSameRegistryBytes(packageRecord.package, packageRecord.expectedSHA, packageRecord.expectedIntegrity, raced);
-      results.push({ package: packageRecord.package, version: packageRecord.version, status: 'already-published' });
-      continue;
+      results[i] = { package: packageRecord.package, version: packageRecord.version, status: 'already-published' };
     }
+  }
 
-    const published = await retryRegistryDigest({ registry, packageName: packageRecord.package, version: packageRecord.version, fetchImpl, retryDelayMs, maxAttempts });
+  const budget = resolveVisibilityBudget(registry, { retryDelayMs, maxAttempts, visibilityDeadlineMs });
+  await mapWithConcurrency(submitted, verifyConcurrency, async ({ index, packageRecord }) => {
+    const published = await retryRegistryDigest({
+      registry,
+      packageName: packageRecord.package,
+      version: packageRecord.version,
+      fetchImpl,
+      retryDelayMs: budget.retryDelayMs,
+      maxAttempts: budget.maxAttempts,
+      deadlineMs: budget.deadlineMs,
+    });
     if (!published) throw new Error(`Marketplace registry did not expose ${packageRecord.package}@${packageRecord.version} after publish`);
     assertSameRegistryBytes(packageRecord.package, packageRecord.expectedSHA, packageRecord.expectedIntegrity, published);
-    results.push({ package: packageRecord.package, version: packageRecord.version, status: 'published' });
-  }
+    results[index] = { package: packageRecord.package, version: packageRecord.version, status: 'published' };
+  });
   return { candidate: candidate.id, platformVersion: candidate.platformVersion, registry: registry.href, adapters: verified.adapters, plugins: verified.plugins ?? [], platformDependencies, results };
 }
 
@@ -130,14 +190,31 @@ export function marketplacePromotionArtifacts(verified, platformArtifacts) {
   return artifacts;
 }
 
-export async function verifyPlatformCandidateRegistry({ candidate, registry, fetchImpl = fetch, retryDelayMs = 1000, maxAttempts = 6 }) {
-  for (const artifact of candidate.artifacts) {
+export async function verifyPlatformCandidateRegistry({
+  candidate,
+  registry,
+  fetchImpl = fetch,
+  retryDelayMs = 1000,
+  maxAttempts = 6,
+  visibilityDeadlineMs,
+  verifyConcurrency = DEFAULT_VERIFY_CONCURRENCY,
+}) {
+  const budget = resolveVisibilityBudget(registry, { retryDelayMs, maxAttempts, visibilityDeadlineMs });
+  await mapWithConcurrency(candidate.artifacts, verifyConcurrency, async artifact => {
     const bytes = readFileSync(join(candidate.artifactsDir, artifact.tarball));
     const expectedIntegrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
-    const actual = await retryRegistryDigest({ registry, packageName: artifact.name, version: artifact.version, fetchImpl, retryDelayMs, maxAttempts });
+    const actual = await retryRegistryDigest({
+      registry,
+      packageName: artifact.name,
+      version: artifact.version,
+      fetchImpl,
+      retryDelayMs: budget.retryDelayMs,
+      maxAttempts: budget.maxAttempts,
+      deadlineMs: budget.deadlineMs,
+    });
     if (!actual) throw new Error(`Platform candidate package is missing from its registry: ${artifact.name}@${artifact.version}`);
     assertSameRegistryBytes(artifact.name, artifact.sha256, expectedIntegrity, actual);
-  }
+  });
 }
 
 export async function verifyMarketplaceCandidateRegistry({
@@ -150,6 +227,8 @@ export async function verifyMarketplaceCandidateRegistry({
   fetchImpl = fetch,
   retryDelayMs = 1000,
   maxAttempts = 6,
+  visibilityDeadlineMs,
+  verifyConcurrency = DEFAULT_VERIFY_CONCURRENCY,
 }) {
   const stageDirectory = resolve(artifactsDir);
   const verified = readMarketplaceReleaseManifest({
@@ -172,12 +251,14 @@ export async function verifyMarketplaceCandidateRegistry({
     fetchImpl,
     retryDelayMs,
     maxAttempts,
+    visibilityDeadlineMs,
+    verifyConcurrency,
   });
   const stageEntries = JSON.parse(readFileSync(join(stageDirectory, 'manifest.json'), 'utf8'));
   const stageByName = new Map(stageEntries.map(item => [item.name, item]));
   const marketplacePackages = verifiedMarketplacePackageSet(verified, stageEntries);
-  const results = [];
-  for (const packageRecord of marketplacePackages) {
+  const budget = resolveVisibilityBudget(registry, { retryDelayMs, maxAttempts, visibilityDeadlineMs });
+  const results = await mapWithConcurrency(marketplacePackages, verifyConcurrency, async packageRecord => {
     const staged = stageByName.get(packageRecord.package);
     if (!staged) throw new Error(`verified Marketplace stage is missing owned package ${packageRecord.package}`);
     const bytes = readFileSync(join(stageDirectory, staged.tarball));
@@ -187,11 +268,19 @@ export async function verifyMarketplaceCandidateRegistry({
     if (expectedSHA !== packageRecord.sha256.toLowerCase() || (packageRecord.integrity && !verifyIntegrity(bytes, packageRecord.integrity, { allowSha512 }))) {
       throw new Error(`Marketplace candidate package bytes differ from verified runtime dependency evidence for ${packageRecord.package}`);
     }
-    const actual = await retryRegistryDigest({ registry, packageName: packageRecord.package, version: packageRecord.version, fetchImpl, retryDelayMs, maxAttempts });
+    const actual = await retryRegistryDigest({
+      registry,
+      packageName: packageRecord.package,
+      version: packageRecord.version,
+      fetchImpl,
+      retryDelayMs: budget.retryDelayMs,
+      maxAttempts: budget.maxAttempts,
+      deadlineMs: budget.deadlineMs,
+    });
     if (!actual) throw new Error(`Marketplace candidate package is missing from its registry: ${packageRecord.package}@${packageRecord.version}`);
     assertSameRegistryBytes(packageRecord.package, expectedSHA, expectedIntegrity, actual);
-    results.push({ package: packageRecord.package, version: packageRecord.version, status: 'verified' });
-  }
+    return { package: packageRecord.package, version: packageRecord.version, status: 'verified' };
+  });
   return { candidate: candidate.id, platformVersion: candidate.platformVersion, registry: registry.href, adapters: verified.adapters, plugins: verified.plugins ?? [], platformDependencies, results };
 }
 
@@ -270,6 +359,8 @@ export async function verifyMarketplacePlatformRuntimeDependencies({
   fetchImpl = fetch,
   retryDelayMs = 1000,
   maxAttempts = 6,
+  visibilityDeadlineMs,
+  verifyConcurrency = DEFAULT_VERIFY_CONCURRENCY,
 }) {
   if (!platformArtifactsDir) throw new Error('verified platform candidate npm artifacts are required before Marketplace delivery');
   const marketplaceDir = resolve(artifactsDir);
@@ -342,16 +433,24 @@ export async function verifyMarketplacePlatformRuntimeDependencies({
     if (!row) throw new Error(`Marketplace stage is missing Marketplace root package ${root.package}`);
     checkDependencies(root.package, marketplaceJSON.get(root.package));
   }
-  const checked = [];
-  for (const packageName of [...requiredPlatform].sort()) {
+  const budget = resolveVisibilityBudget(registry, { retryDelayMs, maxAttempts, visibilityDeadlineMs });
+  const checked = await mapWithConcurrency([...requiredPlatform].sort(), verifyConcurrency, async packageName => {
     const row = platformRows.get(packageName);
     const expectedSHA = row.sha256.toLowerCase();
     const expectedIntegrity = `sha512-${createHash('sha512').update(readFileSync(join(platformDir, row.tarball))).digest('base64')}`;
-    const actual = await retryRegistryDigest({ registry, packageName, version: row.version, fetchImpl, retryDelayMs, maxAttempts });
+    const actual = await retryRegistryDigest({
+      registry,
+      packageName,
+      version: row.version,
+      fetchImpl,
+      retryDelayMs: budget.retryDelayMs,
+      maxAttempts: budget.maxAttempts,
+      deadlineMs: budget.deadlineMs,
+    });
     if (!actual) throw new Error(`Marketplace runtime dependency is missing from target registry: ${packageName}@${row.version}`);
     assertSameRegistryBytes(packageName, expectedSHA, expectedIntegrity, actual);
-    checked.push({ package: packageName, version: row.version, sha256: expectedSHA });
-  }
+    return { package: packageName, version: row.version, sha256: expectedSHA };
+  });
   return checked;
 }
 
@@ -377,11 +476,17 @@ function readJSON(path, label) {
   catch (error) { throw new Error(`cannot read ${label}: ${error.message}`); }
 }
 
-async function retryRegistryDigest({ registry, packageName, version, fetchImpl, retryDelayMs, maxAttempts }) {
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+async function retryRegistryDigest({ registry, packageName, version, fetchImpl, retryDelayMs, maxAttempts, deadlineMs }) {
+  for (let attempt = 0; deadlineMs === undefined ? attempt < maxAttempts : Date.now() <= deadlineMs; attempt += 1) {
     const result = await registryDigest({ registry, packageName, version, fetchImpl });
     if (result) return result;
-    if (attempt + 1 < maxAttempts) await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+    const canRetry = deadlineMs === undefined ? attempt + 1 < maxAttempts : Date.now() < deadlineMs;
+    if (!canRetry) break;
+    const rawDelay = deadlineMs === undefined
+      ? retryDelayMs
+      : Math.min(PUBLIC_REGISTRY_MAX_POLL_DELAY_MS, Math.max(retryDelayMs, retryDelayMs * (2 ** Math.min(attempt, 5))));
+    const waitMs = deadlineMs === undefined ? rawDelay : Math.min(rawDelay, Math.max(0, deadlineMs - Date.now()));
+    await new Promise(resolve => setTimeout(resolve, waitMs));
   }
   return undefined;
 }
@@ -446,12 +551,29 @@ function normalizeRegistry(value) {
   return url.href.replace(/\/$/, '');
 }
 
-function publishWithNpm({ tarballPath, packageName, version, registry, tag }) {
-  const result = spawnSync('npm', ['publish', tarballPath, '--registry', registry, '--tag', tag, '--access', 'public'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  if (result.status !== 0) {
+async function publishWithNpm({ tarballPath, packageName, version, registry, tag }) {
+  for (let attempt = 0; attempt <= PUBLISH_MAX_RETRIES; attempt += 1) {
+    const result = spawnSync('npm', ['publish', tarballPath, '--registry', registry, '--tag', tag, '--access', 'public'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const stdout = result.stdout ?? '';
+    const stderr = result.stderr ?? '';
+    if (result.status === 0) {
+      if (HTTP_202_PATTERN.test(`${stdout}\n${stderr}`)) {
+        process.stderr.write(`Accepted ${packageName}@${version} (HTTP 202 — queued for async registry processing)\n`);
+        return { accepted: true };
+      }
+      return { accepted: false };
+    }
+    const combined = `${stderr}\n${stdout}`;
+    if (RETRYABLE_PUBLISH_PATTERN.test(combined) && attempt < PUBLISH_MAX_RETRIES) {
+      const base = Math.min(30_000, 2_000 * (2 ** attempt));
+      const delayMs = Math.round(base * (0.8 + Math.random() * 0.4));
+      process.stderr.write(`Transient npm publish error for ${packageName}@${version} (attempt ${attempt + 1}/${PUBLISH_MAX_RETRIES}), retrying in ${(delayMs / 1000).toFixed(1)}s\n`);
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+      continue;
+    }
     throw new Error(`npm publish failed for ${packageName}@${version} (exit ${result.status ?? 'unknown'})`);
   }
 }

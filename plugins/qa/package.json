@@ -78,5 +78,10 @@
     "react": "^19.0.0",
     "@kb-labs/sdk": "workspace:*"
   },
-  "sideEffects": false
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kb-labs-team/kb-labs.git",
+    "directory": "plugins/qa"
+  }
 }

@@ -222,7 +222,7 @@ jobs:
           docker run -d --name kb-verdaccio --restart unless-stopped \
             -p 127.0.0.1:4873:4873 \
             -v ~/kb-verdaccio/config.yaml:/verdaccio/conf/config.yaml:ro \
-            verdaccio/verdaccio:latest
+            verdaccio/verdaccio:5
           ok=0
           for i in $(seq 1 30); do
             curl -sf -m 5 http://127.0.0.1:4873/-/ping >/dev/null && { ok=1; break; } || sleep 2
