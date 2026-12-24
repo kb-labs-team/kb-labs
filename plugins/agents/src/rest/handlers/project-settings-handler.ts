@@ -67,7 +67,12 @@ export const mcpServersHandler = defineHandler({
     const service = new ProjectMcpService(ctx.cwd);
     const servers = await service.list();
     const builtin = service.builtinEndpoint();
-    return builtin ? { servers, builtin } : { servers };
+    return {
+      servers,
+      ...(builtin ? { builtin } : {}),
+      securedMode: isSecuredMode(ctx),
+      ...(ctx.projectId ? { projectId: ctx.projectId } : {}),
+    };
   },
 });
 export const saveMcpServerHandler = defineHandler({

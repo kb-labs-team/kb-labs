@@ -45,6 +45,7 @@ export const AGENTS_ROUTES = {
   SESSION_CREATE: '/sessions',
   SESSION_UNREAD_COUNT: '/sessions/unread-count',
   MODEL_CAPABILITIES: '/models/capabilities',
+  BACKENDS: '/backends',
   SESSION_SETTINGS: '/sessions/:sessionId/settings',
   SESSION_CONTEXT: '/sessions/:sessionId/context',
   SESSION_CONTEXT_SETTINGS: '/sessions/:sessionId/context-settings',

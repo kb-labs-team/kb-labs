@@ -5,6 +5,7 @@ import type {
   IDocumentTransaction,
 } from '@kb-labs/core-platform/adapters';
 import type { DocumentWriteTarget } from './tx-runner.js';
+import type { TokenPurpose } from './access-profiles.js';
 
 const COLLECTION = 'user_api_tokens';
 const TOKEN_PREFIX = 'kbl_pat_';
@@ -19,6 +20,8 @@ export interface ApiTokenRecord {
   revokedAt?: number;
   allowedProjectIds?: string[] | null;
   allowedPermissions?: string[] | null;
+  profileId?: string;
+  purpose?: TokenPurpose;
 }
 
 export interface CreateApiTokenInput {
@@ -28,6 +31,8 @@ export interface CreateApiTokenInput {
   ttlMs?: number;
   allowedProjectIds?: readonly string[] | null;
   allowedPermissions?: readonly string[] | null;
+  profileId?: string;
+  purpose?: TokenPurpose;
 }
 
 interface ApiTokenDoc extends BaseDocument, ApiTokenRecord {
@@ -110,6 +115,8 @@ export class ApiTokensStore {
             allowedPermissions:
               input.allowedPermissions === null ? null : [...input.allowedPermissions],
           }),
+      ...(input.profileId === undefined ? {} : { profileId: input.profileId }),
+      ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
     };
     await store.insertOne<ApiTokenDoc>(COLLECTION, { ...record, tokenHash: hash(token) });
     return { record, token };

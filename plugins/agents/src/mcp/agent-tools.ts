@@ -17,7 +17,11 @@ function summarizeDiscovery(discovery: McpDiscovery, config: McpServerConfig) {
     definitionTokens: discovery.definitionTokens, hint: catalogHint };
 }
 
-export function createMcpAgentTools(service: ProjectMcpService, sessionId: string): Tool[] {
+export function createMcpAgentTools(
+  service: ProjectMcpService,
+  sessionId: string,
+  opts?: { securedMode?: boolean },
+): Tool[] {
   const configSchema = {
     type: 'object',
     description: 'Complete server configuration. Secret values must be references such as ${KB_MCP_TOKEN}.',
@@ -56,7 +60,7 @@ export function createMcpAgentTools(service: ProjectMcpService, sessionId: strin
       }),
     define('mcp_test', 'Test an enabled approved MCP server.', { id }, ['id'], async input => {
       const server = await approved(input);
-      return summarizeDiscovery(await service.test(server.id), server);
+      return summarizeDiscovery(await service.test(server.id, opts), server);
     }),
     define('mcp_tools', 'Inspect tools and estimated definition tokens for an enabled approved MCP server.',
       { id }, ['id'], async input => {

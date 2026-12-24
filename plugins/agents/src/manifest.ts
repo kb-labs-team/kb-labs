@@ -106,7 +106,7 @@ const buildPluginPermissions = () => combinePermissions()
   })
   .withPlatform({
     activity: { publish: true, update: true },
-    database: { document: { collections: ['tool_approvals'] } },
+    database: { document: { collections: ['tool_approvals', 'agent_thread_profiles'] } },
     workspace: { materialize: true, read: true },
     llm: true,  // Full LLM access for agent execution
     cache: ['agent:'], // Cache namespace prefix
@@ -520,6 +520,13 @@ export const manifest = {
         path: AGENTS_ROUTES.MODEL_CAPABILITIES,
         description: 'List supported model routing settings',
         handler: './rest/handlers/model-settings-handler.js#capabilitiesHandler',
+        security: ['none'],
+      },
+      {
+        method: 'GET',
+        path: AGENTS_ROUTES.BACKENDS,
+        description: 'List available agent execution backends and capabilities',
+        handler: './rest/handlers/backends-handler.js#backendsHandler',
         security: ['none'],
       },
       {

@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isToolPermittedByAccessProfile, type ThreadAccessProfileId } from './access-profile.js';
 
 export type ToolPolicyMode = 'ask' | 'auto' | 'full';
 export interface ToolAuthorityRequest {
@@ -10,6 +11,8 @@ export interface ToolAuthorityRequest {
   workingDir?: string;
   hardDenied?: boolean;
   withinGrantedScope?: boolean;
+  accessProfile?: ThreadAccessProfileId;
+  isMcp?: boolean;
   signal?: AbortSignal;
 }
 export interface RiskAssessment {
@@ -89,6 +92,17 @@ export async function authorizeTool(
 ): Promise<ToolAuthorityResult> {
   if (request.signal?.aborted || request.hardDenied || !['ask', 'auto', 'full'].includes(mode)) {
     return { allowed: false, reason: 'Blocked by hard policy' };
+  }
+  if (request.accessProfile && request.accessProfile !== 'all') {
+    const profileDecision = isToolPermittedByAccessProfile(request.accessProfile, {
+      name: request.name,
+      readOnly: request.readOnly,
+      capability: request.capability,
+      isMcp: request.isMcp,
+    });
+    if (!profileDecision.allowed) {
+      return { allowed: false, reason: profileDecision.reason ?? 'Blocked by thread access profile' };
+    }
   }
   if (request.readOnly || (request.name === 'report' && request.capability === 'interaction')) {
     return { allowed: true, reason: 'Read or reporting permitted' };

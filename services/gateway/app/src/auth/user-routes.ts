@@ -23,6 +23,7 @@ import {
 } from '@kb-labs/plugin-runtime';
 import {
   AuthError,
+  BUILTIN_ACCESS_PROFILES,
   GatewayAuthError,
   LEGACY_PASSWORD_FIELDS,
   assertIamImpactAllowed,
@@ -33,13 +34,16 @@ import {
   disableUserAtomically,
   isValidInviteAuthMode,
   isValidProjectId,
+  isValidTokenPurpose,
   issueCsrfToken,
   normalizeInviteRoles,
   resolveProxyLogoutOutcome,
+  resolveTokenPermissionsInput,
   signUserAccessToken,
   signUserRefreshToken,
   validateCredentialsAgainstSchema,
   verifyCsrfToken,
+  type TokenPurpose,
   type AccountProvisioningConfig,
   type AccountResolver,
   type AdapterPackagePolicyOptions,
@@ -1397,12 +1401,53 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     return reply.send({ tokens });
   });
 
+  app.get('/auth/token-profiles', async (request, reply) => {
+    const ctx = requireHumanSession(request, reply);
+    if (!ctx) {
+      return;
+    }
+    const roleProfiles: Array<{
+      id: string;
+      roleId: string;
+      slug: string;
+      title: string;
+      scope: string;
+      permissions: string[];
+    }> = [];
+    if (roles) {
+      const tenantRoles = await roles.listRoles(ctx.tenantId);
+      for (const role of tenantRoles) {
+        if (!role.permissions.includes(WILDCARD_PERMISSION)) {
+          roleProfiles.push({
+            id: `role:${role.roleId}`,
+            roleId: role.roleId,
+            slug: role.slug,
+            title: role.title,
+            scope: role.scope,
+            permissions: [...role.permissions],
+          });
+        }
+      }
+    }
+    return reply.send({
+      profiles: BUILTIN_ACCESS_PROFILES.map((profile) => ({
+        id: profile.id,
+        label: profile.label,
+        description: profile.description,
+        permissions: profile.permissions === null ? null : [...profile.permissions],
+      })),
+      roles: roleProfiles,
+    });
+  });
+
   app.post<{
     Body: {
       name?: string;
       expiresInDays?: number;
       allowedProjectIds?: string[] | null;
       allowedPermissions?: string[] | null;
+      profile?: string | null;
+      purpose?: TokenPurpose;
     };
   }>('/auth/tokens', async (request, reply) => {
     const ctx = requireHumanSession(request, reply);
@@ -1412,14 +1457,45 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     if (!checkCsrf(request, reply)) {
       return;
     }
-    const name = request.body?.name?.trim();
+    const rawBody = request.body;
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return reply.code(400).send({
+        ok: false,
+        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+          message: 'Request body must be a JSON object.',
+          correlationId: String(request.id),
+        }),
+      });
+    }
+    const allowedKeys = new Set([
+      'name',
+      'expiresInDays',
+      'allowedProjectIds',
+      'allowedPermissions',
+      'profile',
+      'purpose',
+    ]);
+    for (const key of Object.keys(rawBody)) {
+      if (!allowedKeys.has(key)) {
+        return reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            details: { field: key },
+            message: `Unknown field "${key}" in token creation request.`,
+            correlationId: String(request.id),
+          }),
+        });
+      }
+    }
+
+    const name = typeof rawBody.name === 'string' ? rawBody.name.trim() : '';
     if (!name || name.length > 80) {
       return reply.code(400).send({
         error: 'Bad Request',
         message: 'name is required and must be at most 80 characters',
       });
     }
-    const expiresInDays = request.body?.expiresInDays;
+    const expiresInDays = rawBody.expiresInDays;
     if (
       expiresInDays !== undefined &&
       (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 365)
@@ -1430,7 +1506,22 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       });
     }
 
-    const rawProjects = request.body?.allowedProjectIds;
+    let purpose: TokenPurpose | undefined;
+    if (rawBody.purpose !== undefined) {
+      if (!isValidTokenPurpose(rawBody.purpose)) {
+        return reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            details: { field: 'purpose' },
+            message: 'purpose must be one of: ci, mcp, agent, cli.',
+            correlationId: String(request.id),
+          }),
+        });
+      }
+      purpose = rawBody.purpose;
+    }
+
+    const rawProjects = rawBody.allowedProjectIds;
     let allowedProjectIds: string[] | null | undefined;
     if (rawProjects !== undefined && rawProjects !== null) {
       if (
@@ -1453,51 +1544,66 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       allowedProjectIds = null;
     }
 
-    const rawPerms = request.body?.allowedPermissions;
-    let allowedPermissions: string[] | null | undefined;
-    if (rawPerms !== undefined && rawPerms !== null) {
-      if (
-        !Array.isArray(rawPerms) ||
-        rawPerms.some(
-          (p) => typeof p !== 'string' || !p.trim() || p.trim() === WILDCARD_PERMISSION,
-        )
-      ) {
-        return reply.code(400).send({
+    const resolvedPerms = await resolveTokenPermissionsInput({
+      profile: rawBody.profile,
+      allowedPermissions: rawBody.allowedPermissions,
+      resolveRolePermissions: roles
+        ? async (roleId) => {
+            const role = await roles.getRole(ctx.tenantId, roleId);
+            return role ? role.permissions : null;
+          }
+        : undefined,
+    });
+    if (!resolvedPerms.ok) {
+      return reply.code(400).send({
+        ok: false,
+        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+          details: { field: resolvedPerms.field },
+          message: resolvedPerms.message,
+          correlationId: String(request.id),
+        }),
+      });
+    }
+    const { allowedPermissions, profileId } = resolvedPerms;
+
+    if (allowedPermissions !== undefined && allowedPermissions !== null) {
+      if (!isUnifiedPdp(pdp)) {
+        return reply.code(403).send({
           ok: false,
-          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
-            details: { field: 'allowedPermissions' },
-            message: 'allowedPermissions must be an array of explicit non-wildcard permission IDs.',
+          error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+            message: 'Cannot verify scoped PAT permission ceiling because unified PDP is unavailable.',
             correlationId: String(request.id),
           }),
         });
       }
-      allowedPermissions = [...new Set(rawPerms.map((p) => p.trim()))];
-
-      if (isUnifiedPdp(pdp)) {
-        const principal = await resolveRequestPrincipal(request);
-        if (principal) {
-          const checkScopes =
-            allowedProjectIds && allowedProjectIds.length > 0
-              ? allowedProjectIds.map((projectId) => ({ projectId }))
-              : [undefined];
-          for (const scope of checkScopes) {
-            const callerScoped = await pdp.enumerateScopedPermissions(principal, scope);
-            for (const perm of allowedPermissions) {
-              if (!permissionSetAllows(callerScoped.permissions, perm)) {
-                return reply.code(403).send({
-                  ok: false,
-                  error: createErrorEnvelope('KB_AUTH_PRIVILEGE_ESCALATION', {
-                    message: `Requested PAT permission "${perm}" exceeds caller permissions in scope "${scope?.projectId ?? 'organization'}".`,
-                    correlationId: String(request.id),
-                  }),
-                });
-              }
-            }
+      const principal = await resolveRequestPrincipal(request);
+      if (!principal) {
+        return reply.code(403).send({
+          ok: false,
+          error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+            message: 'Cannot verify scoped PAT permission ceiling without a resolved principal.',
+            correlationId: String(request.id),
+          }),
+        });
+      }
+      const checkScopes =
+        allowedProjectIds && allowedProjectIds.length > 0
+          ? allowedProjectIds.map((projectId) => ({ projectId }))
+          : [undefined];
+      for (const scope of checkScopes) {
+        const callerScoped = await pdp.enumerateScopedPermissions(principal, scope);
+        for (const perm of allowedPermissions) {
+          if (!permissionSetAllows(callerScoped.permissions, perm)) {
+            return reply.code(403).send({
+              ok: false,
+              error: createErrorEnvelope('KB_AUTH_PRIVILEGE_ESCALATION', {
+                message: `Requested PAT permission "${perm}" exceeds caller permissions in scope "${scope?.projectId ?? 'organization'}".`,
+                correlationId: String(request.id),
+              }),
+            });
           }
         }
       }
-    } else if (rawPerms === null) {
-      allowedPermissions = null;
     }
 
     const created = await apiTokens.create({
@@ -1507,6 +1613,8 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       ...(expiresInDays === undefined ? {} : { ttlMs: expiresInDays * 24 * 60 * 60 * 1000 }),
       ...(allowedProjectIds !== undefined ? { allowedProjectIds } : {}),
       ...(allowedPermissions !== undefined ? { allowedPermissions } : {}),
+      ...(profileId !== undefined ? { profileId } : {}),
+      ...(purpose !== undefined ? { purpose } : {}),
     });
     return reply.code(201).send({ token: created.token, tokenRecord: created.record });
   });
@@ -1522,6 +1630,9 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     const revoked = await apiTokens.revokeByUser(request.params.id, ctx.userId);
     if (!revoked) {
       return reply.code(404).send({ error: 'Not found', message: 'API token not found' });
+    }
+    if (policyRevisions) {
+      await policyRevisions.bumpRevision(ctx.tenantId);
     }
     return reply.send({ ok: true });
   });

@@ -983,6 +983,8 @@ export class SDKAgentRunner implements IAgentRunner {
     const decision = await authorizeTool({ name, readOnly, capability, input, hardDenied,
       workingDir: this.config.workingDir,
       withinGrantedScope: approvedMcpScope || hasGrantedToolScope(name, capability),
+      accessProfile: this.config.toolPolicy?.accessProfile,
+      isMcp: approvedMcpScope,
       signal: this.abortController.signal,
     }, this.config.toolPolicy?.mode ?? 'auto', {
       classify: async request => {

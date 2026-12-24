@@ -174,6 +174,30 @@ export default defineCommand({
         mode = 'execute';
       }
 
+      // Guard CLI --approve against delegated non-human callers (e.g., API tokens invoked via MCP, S-408.3).
+      if (approve) {
+        const caller = (ctx as unknown as { caller?: { source?: string; principalType?: string } }).caller;
+        const { requireHumanOperator } = await import('../../rest/handlers/operator-gate.js');
+        const operatorDenial = requireHumanOperator(ctx);
+        const delegatedCaller =
+          caller?.source === 'api-token' ||
+          caller?.source === 'platform-app' ||
+          caller?.source === 'host-runner' ||
+          caller?.principalType === 'machine' ||
+          caller?.principalType === 'app';
+        if (operatorDenial || delegatedCaller) {
+          clearTimeout_();
+          return operatorDenial ?? {
+            ok: false,
+            error: {
+              code: 'KB_AUTH_FORBIDDEN',
+              message: 'Delegated API tokens and machine callers cannot approve agent plans via CLI --approve.',
+              hint: 'Approve plans from a signed-in human session in Studio or local CLI.',
+            },
+          };
+        }
+      }
+
       // Allow --approve without --task when --session-id is provided (approve existing plan)
       if (!task) {
         if (approve && sessionId) {

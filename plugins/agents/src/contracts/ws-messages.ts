@@ -128,7 +128,12 @@ export interface PendingMessage {
   id: string;
   text: string;
   /** Present only for a delivery created by the project thread tool. */
-  threadDelivery?: { senderId: string; lineage: string[]; policy: 'ask' | 'auto' | 'full' };
+  threadDelivery?: {
+    senderId: string;
+    lineage: string[];
+    policy: 'ask' | 'auto' | 'full';
+    senderProfileId?: import('../core/tools/access-profile.js').ThreadAccessProfileId;
+  };
 }
 
 export interface QueueMutationResult {
@@ -231,6 +236,10 @@ export interface RunRequest {
   /** Materialize an isolated checkout for this run. */
   workspace?: { mode: 'worktree'; sourceRef?: string };
   toolPolicy?: { mode: 'ask' | 'auto' | 'full' };
+  /** Thread-bound access profile ceiling (`all` default; immutable to agent once created). */
+  accessProfileId?: import('../core/tools/access-profile.js').ThreadAccessProfileId;
+  /** Execution backend ID (`native` default; CLI vendors are local-mode only). */
+  backendId?: import('../backends/types.js').AgentBackendId;
   /** Verbose output */
   verbose?: boolean;
   /** LLM tier (small/medium/large) */

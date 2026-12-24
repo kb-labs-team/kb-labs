@@ -84,7 +84,7 @@ function makeForbiddenDenial(cause: string = FORBIDDEN_CAUSE): OperatorGateDenia
   };
 }
 
-export function isSecuredMode(ctx: PluginContextV3): boolean {
+export function isSecuredMode(ctx: Pick<PluginContextV3, 'hostContext'>): boolean {
   const hostContext = ctx.hostContext as HostAuthCarrier | undefined;
   return Boolean(hostContext?.securedMode)
     || process.env.KB_SECURED_MODE === 'true'
@@ -100,7 +100,7 @@ export function isSecuredMode(ctx: PluginContextV3): boolean {
  * explicitly true or the request carries a valid internal secret with a
  * `browser-session` source and `x-kb-auth-type: user`.
  */
-export function requireHumanOperator(ctx: PluginContextV3): OperatorGateDenial | undefined {
+export function requireHumanOperator(ctx: Pick<PluginContextV3, 'hostContext'>): OperatorGateDenial | undefined {
   const hostContext = ctx.hostContext as HostAuthCarrier | undefined;
   const sourceHeader = extractAuthSource(hostContext);
   const authTypeHeader = readHeader(hostContext?.headers, 'x-kb-auth-type');

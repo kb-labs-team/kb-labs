@@ -37,6 +37,7 @@ describe('built-in MCP settings handler', () => {
     const expectedProjectId = deriveProjectId(await realpath(projectRoot));
     expect(result).toEqual({
       servers: [],
+      securedMode: false,
       builtin: {
         id: 'kb-labs',
         name: 'KB Labs',
@@ -57,8 +58,8 @@ describe('built-in MCP settings handler', () => {
     await service.save(saved);
     delete process.env.KB_GATEWAY_URL;
     const ctx = { cwd: projectRoot } as PluginContextV3;
-    expect(await mcpServersHandler.execute(ctx, {})).toEqual({ servers: [saved] });
+    expect(await mcpServersHandler.execute(ctx, {})).toEqual({ servers: [saved], securedMode: false });
     process.env.KB_GATEWAY_URL = 'http://user:pass@127.0.0.1:4025';
-    expect(await mcpServersHandler.execute(ctx, {})).toEqual({ servers: [saved] });
+    expect(await mcpServersHandler.execute(ctx, {})).toEqual({ servers: [saved], securedMode: false });
   });
 });

@@ -83,6 +83,20 @@ export { PasswordResetStore } from './password-reset-store.js';
 export type { PasswordResetRecord } from './password-reset-store.js';
 export { ApiTokensStore } from './api-tokens-store.js';
 export type { ApiTokenRecord, CreateApiTokenInput } from './api-tokens-store.js';
+export {
+  TOKEN_PURPOSES,
+  BUILTIN_ACCESS_PROFILE_IDS,
+  BUILTIN_ACCESS_PROFILES,
+  isValidTokenPurpose,
+  resolveTokenPermissionsInput,
+} from './access-profiles.js';
+export type {
+  TokenPurpose,
+  BuiltinAccessProfileId,
+  AccessProfileDescriptor,
+  ResolveTokenPermissionsInputOptions,
+  ResolveTokenPermissionsResult,
+} from './access-profiles.js';
 export { PlatformAppsStore, isValidProjectId } from './platform-apps-store.js';
 export type {
   PlatformAppRecord,

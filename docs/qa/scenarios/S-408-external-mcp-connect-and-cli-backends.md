@@ -1,0 +1,39 @@
+---
+id: S-408
+title: Agents — External MCP Connect, thread access profiles, and local CLI backends
+persona: solo-developer
+area: agents
+priority: P1
+status: planned
+release: false
+modes: [local, secured]
+surfaces: [cli, studio, api, agent]
+---
+
+## User value
+
+As a developer I can connect my preferred external coding agent to a KB Labs project over MCP, bound KB Labs agent threads to an enforceable access profile, and optionally run an allowlisted local CLI vendor backend inside KB Labs while preserving security boundaries.
+
+## Prerequisites
+
+- [ ] A registered project with `@kb-labs/agents` enabled.
+- [ ] For `S-408.2` secured flow, a signed-in human browser session.
+- [ ] For `S-408.4`, a deterministic mock CLI executable configured via `plugins.agents.backends.codex.binaryPath` (tests never invoke real external vendor binaries).
+
+## Steps
+
+| # | Action | Expected |
+|---|---|---|
+| S-408.1 | Run `kb mcp config <client> --json` for each of `claude`, `codex`, `gemini`, `agy`, and `cursor` in both local and secured modes | Each client returns its exact native config format, `configPathHint`, `url`, `auth`, and (for CLI clients `claude`, `codex`, `gemini`, `agy`) a safe single-quoted 1-liner `command` with no shell expansion of secret values in argv. Local mode omits Authorization headers/env refs; secured mode emits client-appropriate `${KB_MCP_TOKEN}` / `KB_MCP_TOKEN` references. |
+| S-408.2 | In Studio, open Agent settings → Connect external agent (and the shortcut from `/p/agent` empty state) without altering `McpSettings` built-in activation (`S-374.9`); switch among clients, copy config/command (with clipboard fallback), and in secured mode mint a project-scoped PAT using an access profile preset | Config and 1-liner commands match `S-408.1` with proper secured-mode Authorization references. The `S-374.9` built-in KB Labs MCP confirmation dialog remains unchanged. In secured mode, creating a token calls `POST /auth/tokens` with `allowedProjectIds: [projectId]`, selected `profile`, and `purpose: "mcp"`, reveals the secret once, and never persists it in browser storage or project settings. |
+| S-408.3 | Start a thread with `accessProfileId` (`all`, `read-only`, `dev`; default `all`). Tamper with or delete `controls.json`, attempt direct mutating tool calls in `full` mode under `read-only`, attempt `read-only → thread_send → all`, queue a message, branch the thread, execute a saved plan, invoke `activePacks({ securedMode: true })` with stripped env, query `thread-service` with mismatched `tenantId`, and invoke CLI `agent run --approve` as a non-human API token | Authoritative thread profile is stored outside the repository checkout; modifying or deleting `controls.json` cannot widen permissions, and `POST /run` cannot widen an existing thread's profile (`403 KB_AUTH_FORBIDDEN`). `read-only` denies mutating tools and non-read-only MCP tools even in `full` mode and blocks `thread_send`. `dev` preserves ceiling through `thread_send`, queue, `branch`, and plan execution. `activePacks({ securedMode: true })` blocks `stdio` and private/loopback targets even with stripped env (`S-384.1`). `thread-service` enforces `tenantId` isolation. Non-human `agent run --approve` fails closed with `KB_AUTH_FORBIDDEN`. |
+| S-408.4 | Configure `plugins.agents.backends.codex` with a deterministic mock CLI script. Inspect `GET /v1/plugins/agents/backends` and run tasks in secured mode (including stripped env), local `plan`/`read-only`, local `execute` under `ask`/`auto`/`full`, streaming with a `kbl_pat_*` secret split across stdout chunks, `requestStop()`, and `resume` across matching vs changed `workingDir` and after `branch` | Secured mode exposes only `native` and rejects CLI execution with `403 KB_AUTH_FORBIDDEN` before any spawn (no env override). Local mode uses a positive env allowlist (no `KB_*`, `GATEWAY_*`, provider keys, or loader injection vars), never runs `--version` during discovery, and never passes the prompt in `argv`. `plan`/`read-only` runs with `--sandbox read-only` and streams normalized `AgentEvent`s with split secrets redacted. `execute` under `ask`/`auto` fails closed before spawn because interactive approval is unsupported; `execute` under `full` runs with `--sandbox workspace-write`. `requestStop()` terminates the process group cleanly. `vendorSessionId` resumes only when tenant, project, user, vendor, workspace, canonical cwd, and profile match; it resets on `workingDir` change and is never copied on `branch`. |
+
+## References
+
+- [ADR-0050](../../adr/0050-product-cases-are-the-specification.md)
+- [ADR-0052](../../adr/0052-platform-owned-project-plugin-settings.md)
+- [ADR-0058](../../adr/0058-agent-execution-policy.md)
+- [ADR-0061](../../adr/0061-platform-trust-boundaries-and-capability-scoping.md)
+- [ADR-0063](../../adr/0063-pluggable-auth-adapters-and-project-rbac.md)
+- [S-103](./S-103-api-tokens-for-agents-and-ci.md), [S-253](./S-253-mcp-token-agent-session.md), [S-374](./S-374-agent-project-settings.md), [S-384](./S-384-agent-mcp-ipc-and-secret-boundaries.md)
