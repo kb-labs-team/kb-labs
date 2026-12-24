@@ -191,7 +191,7 @@ describe('Marketplace API error boundary', () => {
       version: '1.2.0', primaryKind: 'adapter',
     };
     const detail = {
-      handle: 'adapter-author', name: '@vendor/cache', primaryKind: 'adapter',
+      handle: 'adapter-author', authorHandle: 'adapter-author', name: '@vendor/cache', primaryKind: 'adapter',
       meta: { name: '@vendor/cache', identity: '@kb-labs/adapters-cache', version: '1.2.0' },
       versions: [{ version: '1.2.0', publishedAt: '2026-01-01T00:00:00Z', integrity: 'sha256-test', primaryKind: 'adapter', meta: {
         name: '@vendor/cache', identity: '@kb-labs/adapters-cache', version: '1.2.0',

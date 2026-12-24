@@ -5,6 +5,7 @@
     "remove": "Remove",
     "install": "Install",
     "installed": "Installed",
+    "update": "Update",
     "cancel": "Cancel",
     "enabled": "Enabled",
     "disabled": "Disabled",
@@ -94,7 +95,11 @@
     "emptyDefault": "No packages found",
     "noDescription": "No description provided.",
     "statusUnavailable": "Installation status unavailable",
-    "installAria": "Install {name}"
+    "installAria": "Install {name}",
+    "updateAvailable": "Update available",
+    "updateAria": "Update {name} to v{version}",
+    "updatedToast": "Updated {name} to v{version}",
+    "updateError": "Could not update {name}. Try again."
   },
   "installed": {
     "pluginsTitle": "Plugins",

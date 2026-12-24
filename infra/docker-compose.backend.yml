@@ -75,7 +75,9 @@ services:
     environment:
       - NODE_ENV=production
       - KB_REGISTRY_URL
+      - KB_REGISTRY_HOST=0.0.0.0
       - KB_REGISTRY_PORT=5071
+      - KB_REGISTRY_SIGNING_KEY=${KB_REGISTRY_SIGNING_KEY}
       - KB_SITE_URL=${KB_SITE_URL:-https://kblabs.ru}
       # Fail-closed: empty means no Gateway namespace is authorized to publish or sign
       # official namespaces unless explicitly granted by the deployment operator.

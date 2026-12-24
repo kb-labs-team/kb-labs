@@ -19,6 +19,10 @@ export class HttpProjectPluginsSource implements ProjectPluginsDataSource {
     return this.client.fetchUx('/plugins/install', { method: 'POST', data: { projectId, spec } });
   }
 
+  async updatePlugin(projectId: string, packageId: string): Promise<unknown> {
+    return this.client.fetchUx('/plugins/update', { method: 'POST', data: { projectId, packageId } });
+  }
+
   async uninstallPlugin(projectId: string, packageId: string): Promise<{ id: string; removed: boolean }> {
     return this.client.fetch('/plugins/uninstall', { method: 'POST', data: { projectId, packageId } });
   }

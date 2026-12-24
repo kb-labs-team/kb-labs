@@ -10,6 +10,7 @@ import installHandler from './commands/install.js';
 import uninstallHandler from './commands/uninstall.js';
 import updateHandler from './commands/update.js';
 import syncHandler from './commands/sync.js';
+import searchHandler from './commands/search.js';
 import addHandler from './commands/plugins/add.js';
 import removeHandler from './commands/plugins/remove.js';
 import listHandler from './commands/plugins/list.js';
@@ -49,6 +50,11 @@ const scopeFlag = {
   description: 'Marketplace scope to operate on',
 } as const;
 const jsonFlag = { type: 'boolean', description: 'Output JSON for automation' } as const;
+const kindFlag = {
+  type: 'string',
+  choices: ['plugin', 'adapter'],
+  description: 'Filter results by package kind',
+} as const;
 
 const marketplaceInstall = marketplaceCommand('install', 'Install package(s)', {
   dev: { type: 'boolean', description: 'Install development dependencies' },
@@ -70,6 +76,10 @@ const marketplaceSync = marketplaceCommand('sync', 'Sync workspace to lock', {
   'dry-run': { type: 'boolean', description: 'Preview without updating the lock' },
   scope: scopeFlag,
 }, syncHandler);
+const marketplaceSearch = marketplaceCommand('search', 'Search public Registry packages', {
+  kind: kindFlag,
+  json: jsonFlag,
+}, searchHandler, ['kb marketplace search commit', 'kb marketplace search --kind adapter --json']);
 
 const marketplacePluginAdd = marketplaceCommand('add', 'Register a local project plugin', {
   link: { type: 'string', description: 'Path to the local plugin package (relative to scope root, or absolute with --external)' },
@@ -113,6 +123,7 @@ export const marketplaceGroup: CommandGroup = {
     marketplaceUninstall,
     marketplaceUpdate,
     marketplaceSync,
+    marketplaceSearch,
   ]),
   subgroups: [marketplacePluginsGroup],
 };
