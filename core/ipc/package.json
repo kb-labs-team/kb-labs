@@ -55,8 +55,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/kirill-baranov/kb-labs-core.git",
-    "directory": "packages/core-ipc"
+    "url": "https://github.com/kb-labs-team/kb-labs.git",
+    "directory": "core/ipc"
   },
   "sideEffects": false
 }

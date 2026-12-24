@@ -42,5 +42,10 @@
     "node": "24.x",
     "pnpm": ">=9.0.0"
   },
-  "sideEffects": false
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kb-labs-team/kb-labs.git",
+    "directory": "services/workflow/constants"
+  }
 }

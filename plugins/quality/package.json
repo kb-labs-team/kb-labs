@@ -141,5 +141,10 @@
       "optional": true
     }
   },
-  "sideEffects": false
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kb-labs-team/kb-labs.git",
+    "directory": "plugins/quality"
+  }
 }

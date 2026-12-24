@@ -16,6 +16,7 @@
  * Verdaccio-pre-flight flow from ADR-0001) and remains in place unchanged.
  */
 
+import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { defineCommand, type CLIInput, type PluginCommandContextV3, useLoader, useConfig, useEnv, type CommandResult } from '@kb-labs/sdk';
@@ -38,6 +39,90 @@ import { resolveFlowName, type FlowResolvableFlags } from '../../shared/resolve-
 
 const REGISTRY_VERIFY_RETRIES = 5;
 const REGISTRY_VISIBILITY_DEADLINE_MS = 15 * 60_000;
+const REGISTRY_CHECK_CONCURRENCY = 8;
+const REGISTRY_FETCH_TIMEOUT_MS = 30_000;
+
+interface RegistryTarballDigest {
+  sha256: string;
+  integrity: string;
+}
+
+async function fetchRegistryTarballDigest(
+  registry: string,
+  packageName: string,
+  version: string,
+): Promise<RegistryTarballDigest> {
+  const registryUrl = new URL(registry);
+  const baseHref = registryUrl.href.endsWith('/') ? registryUrl.href : `${registryUrl.href}/`;
+  const packagePath = packageName.startsWith('@') ? packageName.replace('/', '%2f') : packageName;
+  const metadataUrl = new URL(`${packagePath}/${encodeURIComponent(version)}`, baseHref);
+
+  const metadataResponse = await fetch(metadataUrl, { signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS) });
+  if (!metadataResponse.ok) {
+    throw new Error(`registry metadata returned HTTP ${metadataResponse.status}`);
+  }
+  const metadata = await metadataResponse.json() as { dist?: { tarball?: unknown } };
+  const tarball = metadata?.dist?.tarball;
+  if (typeof tarball !== 'string') {
+    throw new Error('registry metadata is missing dist.tarball');
+  }
+  const tarballUrl = new URL(tarball);
+  if (tarballUrl.origin !== registryUrl.origin || tarballUrl.username || tarballUrl.password) {
+    throw new Error('registry tarball URL is outside the configured registry origin');
+  }
+  const bytesResponse = await fetch(tarballUrl, { signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS) });
+  if (!bytesResponse.ok) {
+    throw new Error(`registry tarball download returned HTTP ${bytesResponse.status}`);
+  }
+  const bytes = Buffer.from(await bytesResponse.arrayBuffer());
+  return {
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+  };
+}
+
+async function findAlreadyPublishedConflict(
+  registry: string,
+  alreadyPublished: Array<{ name: string; version: string }>,
+  expectedShaByKey: Map<string, string>,
+): Promise<{ name: string; version: string; reason: string } | undefined> {
+  let conflict: { name: string; version: string; reason: string } | undefined;
+  let nextIndex = 0;
+  const workers = Array.from(
+    { length: Math.min(REGISTRY_CHECK_CONCURRENCY, alreadyPublished.length) },
+    async () => {
+      while (!conflict) {
+        const idx = nextIndex;
+        nextIndex += 1;
+        if (idx >= alreadyPublished.length) return;
+        const entry = alreadyPublished[idx]!;
+        const expectedSha = expectedShaByKey.get(`${entry.name}@${entry.version}`);
+        if (!expectedSha) {
+          conflict = { name: entry.name, version: entry.version, reason: 'missing candidate artifact SHA-256' };
+          return;
+        }
+        try {
+          const actual = await fetchRegistryTarballDigest(registry, entry.name, entry.version);
+          if (actual.sha256 !== expectedSha.toLowerCase()) {
+            conflict = {
+              name: entry.name,
+              version: entry.version,
+              reason: `registry SHA-256 ${actual.sha256} differs from candidate ${expectedSha.toLowerCase()}`,
+            };
+          }
+        } catch (err) {
+          conflict = {
+            name: entry.name,
+            version: entry.version,
+            reason: `could not verify existing registry bytes: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+      }
+    },
+  );
+  await Promise.all(workers);
+  return conflict;
+}
 
 interface DeliverFlags extends FlowResolvableFlags {
   'bundle-dir'?: string;
@@ -258,14 +343,22 @@ export default defineCommand({
         registry,
       });
 
-      const conflict = publishResult.results.find(result => result.alreadyPublished);
-      if (conflict) {
-        publishLoader.fail(`Immutable version already exists: ${conflict.name}@${conflict.version}`);
-        const error = createErrorEnvelope('KB_RELEASE_VERSION_CONFLICT', {
-          details: { package: conflict.name, version: conflict.version },
-          hint: `Build a new higher-version candidate with kb release plan --flow ${flowResult} --channel canary --bump patch --json, then deliver its bundle using the digest and identity values in the hosted build run summary.`,
-        });
-        return { ok: false, error };
+      const alreadyPublished = publishResult.results.filter(result => result.alreadyPublished);
+      const expectedShaByKey = new Map(candidate.artifacts.map(a => [`${a.name}@${a.version}`, a.sha256.toLowerCase()]));
+      if (alreadyPublished.length > 0 && !dryRun) {
+        const conflict = await findAlreadyPublishedConflict(registry, alreadyPublished, expectedShaByKey);
+        if (conflict) {
+          publishLoader.fail(`Immutable version conflict: ${conflict.name}@${conflict.version} (${conflict.reason})`);
+          const error = createErrorEnvelope('KB_RELEASE_VERSION_CONFLICT', {
+            message: `Version ${conflict.name}@${conflict.version} already exists on ${registry} with incompatible or unverifiable bytes (${conflict.reason}).`,
+            details: { package: conflict.name, version: conflict.version },
+            hint: `Build a new higher-version candidate with kb release plan --flow ${flowResult} --channel canary --bump patch --json, then deliver its bundle using the digest and identity values in the hosted build run summary.`,
+          });
+          return { ok: false, error };
+        }
+        ctx.platform?.logger?.info?.(
+          `${alreadyPublished.length} already-published package(s) matched candidate SHA-256 byte-for-byte — treating as idempotent success`,
+        );
       }
 
       const failed = publishResult.results.filter(r => !r.success);
@@ -309,7 +402,14 @@ export default defineCommand({
         }
         return response;
       }
-      publishLoader.succeed(`Delivered ${publishResult.results.length} package(s) to ${registry}`);
+      const acceptedCount = publishResult.results.filter(r => r.accepted).length;
+      if (acceptedCount > 0) {
+        publishLoader.succeed(
+          `Delivered ${publishResult.results.length} package(s) to ${registry} (${acceptedCount} accepted via HTTP 202 for async processing)`,
+        );
+      } else {
+        publishLoader.succeed(`Delivered ${publishResult.results.length} package(s) to ${registry}`);
+      }
       if (dryRun) {
         return { success: true, registry, published: publishResult.results.map(({ name, version }) => ({ name, version })) };
       }
@@ -317,7 +417,7 @@ export default defineCommand({
       // Post-delivery verification against the real registry — this is the
       // gap `release stable publish` always had (it never verified anything after
       // publishing). Real npm has propagation lag Verdaccio doesn't, hence
-      // the retry budget here instead of a single-shot check.
+      // the shared bounded-parallel deadline budget here.
       const verifyLoader = useLoader('Verifying delivery against the registry...');
       verifyLoader.start();
       const verifyTargets: PublishablePackage[] = candidate.artifacts.map(a => ({ name: a.name, version: a.version, path: candidate.artifactsDir }));
@@ -325,6 +425,8 @@ export default defineCommand({
         registry,
         retries: REGISTRY_VERIFY_RETRIES,
         visibilityDeadlineMs: REGISTRY_VISIBILITY_DEADLINE_MS,
+        concurrency: REGISTRY_CHECK_CONCURRENCY,
+        expectedDigests: Object.fromEntries(expectedShaByKey),
         logger: ctx.platform?.logger,
       });
       const verifyIssues = verifyResults.flatMap(r => r.issues);

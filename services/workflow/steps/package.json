@@ -54,5 +54,10 @@
   "engines": {
     "node": "24.x",
     "pnpm": ">=9.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kb-labs-team/kb-labs.git",
+    "directory": "services/workflow/steps"
   }
 }

@@ -156,7 +156,6 @@ export function buildIsolatedEnv({
   const xdgDataHome = path.join(workDir, 'xdg-data');
   const xdgConfigHome = path.join(workDir, 'xdg-config');
   const xdgCacheHome = path.join(workDir, 'xdg-cache');
-  const platformRoot = path.join(workDir, 'platform');
   const localBin = path.join(homeDir, '.local', 'bin');
   const nodeBin = path.dirname(process.execPath);
 
@@ -183,7 +182,9 @@ export function buildIsolatedEnv({
   env.XDG_DATA_HOME = xdgDataHome;
   env.XDG_CONFIG_HOME = xdgConfigHome;
   env.XDG_CACHE_HOME = xdgCacheHome;
-  env.KB_PLATFORM_ROOT = platformRoot;
+  // Do NOT export KB_PLATFORM_ROOT here: the kb-create managed `kb` shim
+  // defaults KB_PLATFORM_ROOT to `<platformRoot>/current`, whereas exporting
+  // `<platformRoot>` overrides the shim and breaks `kb version` and config loading.
 
   env.NPM_CONFIG_USERCONFIG = '/dev/null';
   env.npm_config_userconfig = '/dev/null';
@@ -365,11 +366,12 @@ export function formatSummary({
   return redactValue(summary, activeSecrets);
 }
 
-function runCommand(name, command, args, { cwd, env, timeoutMs = 10 * 60 * 1000, secrets = [] }) {
+function runCommand(name, command, args, { cwd, env, timeoutMs = 10 * 60 * 1000, secrets = [], input = undefined }) {
   const t0 = Date.now();
   const res = spawnSync(command, args, {
     cwd,
     env,
+    input,
     encoding: 'utf8',
     timeout: timeoutMs,
     maxBuffer: 16 * 1024 * 1024,
@@ -458,7 +460,8 @@ async function runCanary(options) {
     includeOpenAiKey: shouldRunLiveLlm,
   });
 
-  for (const dir of [env.HOME, env.XDG_DATA_HOME, env.XDG_CONFIG_HOME, env.XDG_CACHE_HOME, env.KB_PLATFORM_ROOT]) {
+  const platformRoot = path.join(workDir, 'platform');
+  for (const dir of [env.HOME, env.XDG_DATA_HOME, env.XDG_CONFIG_HOME, env.XDG_CACHE_HOME, platformRoot]) {
     fs.mkdirSync(dir, { recursive: true });
   }
 
@@ -538,7 +541,7 @@ async function runCanary(options) {
       // 2. Clean install against configured public registry.
       hostInstallAttempted = true;
       const installArgs = buildInstallArgs({
-        platformRoot: env.KB_PLATFORM_ROOT,
+        platformRoot,
         registryUrl: options.registryUrl,
         platformVersion: options.platformVersion,
       });
@@ -553,11 +556,30 @@ async function runCanary(options) {
         throw new Error(`kb-create install failed: ${installRes.check.error}`);
       }
 
+      // If the installer provisioned a secured first administrator and
+      // disclosed its one-time password, sign in via stdin without exposing
+      // the credential in argv, logs, or the summary.
+      const installPayload = parseJsonSafe(installRes.stdout);
+      const firstAdmin = installPayload?.firstAdmin;
+      if (firstAdmin?.state === 'disclosed' && firstAdmin.email && firstAdmin.password) {
+        const adminPassword = String(firstAdmin.password);
+        secrets.push(adminPassword);
+        const gatewayUrl =
+          installPayload?.receipt?.plan?.request?.gatewayUrl || 'http://127.0.0.1:4000';
+        const loginRes = runCommand(
+          'kb-auth-login',
+          kbBin,
+          ['auth', 'login', '--gateway-url', gatewayUrl, '--email', firstAdmin.email, '--password-stdin', '--json'],
+          { cwd: workDir, env, timeoutMs: 60 * 1000, secrets, input: `${adminPassword}\n` },
+        );
+        checks.push(loginRes.check);
+      }
+
       // 3. Health and CLI checks.
       const statusRes = runCommand(
         'kb-create-status',
         kbCreateBin,
-        ['status', '--platform-root', env.KB_PLATFORM_ROOT, '--json'],
+        ['status', '--platform-root', platformRoot, '--json'],
         { cwd: workDir, env, timeoutMs: 2 * 60 * 1000, secrets },
       );
       checks.push(statusRes.check);
@@ -565,7 +587,7 @@ async function runCanary(options) {
       const doctorRes = runCommand(
         'kb-create-doctor',
         kbCreateBin,
-        ['doctor', '--platform-root', env.KB_PLATFORM_ROOT, '--json'],
+        ['doctor', '--platform-root', platformRoot, '--json'],
         { cwd: workDir, env, timeoutMs: 2 * 60 * 1000, secrets },
       );
       checks.push(doctorRes.check);
@@ -679,7 +701,7 @@ async function runCanary(options) {
       const stopRes = runCommand(
         'kb-create-stop',
         kbCreateBin,
-        ['stop', '--platform-root', env.KB_PLATFORM_ROOT],
+        ['stop', '--platform-root', platformRoot],
         { cwd: workDir, env, timeoutMs: 2 * 60 * 1000, secrets },
       );
       checks.push(stopRes.check);
