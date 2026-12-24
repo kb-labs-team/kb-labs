@@ -82,7 +82,7 @@
 | `gateway-contracts` | — | — | — | — | — | 52 | **52** |
 | `gateway-core` | — | — | — | — | — | 59 | **59** |
 | `gateway-runtime-server` | — | — | — | — | — | 11 | **11** |
-| `github` | — | — | — | — | — | 8 | **8** |
+| `github` | — | — | — | — | — | 27 | **27** |
 | `host-agent-app` | — | — | — | 1 | — | 11 | **12** |
 | `host-agent-client` | 4 | — | — | — | — | — | **4** |
 | `host-agent-core` | — | — | — | — | — | 20 | **20** |
@@ -10843,6 +10843,36 @@
   - BUG-BC-002: force-resets existing branch to fromBranch SHA on 422
   - BUG-BC-003: returns same sha after force-reset (not stale sha from old branch)
 
+**`plugins/github/tests/__tests__/create-tag.test.ts`**
+
+- **create-tag handler**
+  - creates an annotated tag when message is provided
+  - creates a lightweight tag when no message is provided
+  - throws on GitHub API failure
+
+**`plugins/github/tests/__tests__/dispatch-workflow.test.ts`**
+
+- **dispatch-workflow handler**
+  - dispatches workflow without polling when waitForRunId is false
+  - polls until matching workflow_dispatch run appears when waitForRunId is true
+  - returns dispatched: true without runId when polling times out
+  - throws when dispatch call fails
+
+**`plugins/github/tests/__tests__/enable-auto-merge.test.ts`**
+
+- **enable-auto-merge handler**
+  - fetches PR node_id via REST and enables auto-merge via GraphQL
+  - defaults mergeMethod to SQUASH
+  - throws when GraphQL returns errors even with HTTP 200
+  - throws when PR response lacks node_id
+
+**`plugins/github/tests/__tests__/publish-release.test.ts`**
+
+- **publish-release handler**
+  - creates a new GitHub release
+  - updates existing release when POST returns 422 and updateIfExists is true
+  - throws on 422 when updateIfExists is false
+
 **`plugins/github/tests/__tests__/token.test.ts`**
 
 - **resolveGithubToken**
@@ -10851,6 +10881,11 @@
   - falls back to `gh auth token` when the env var is empty
   - returns undefined (not throw) when gh is unavailable or unauthenticated
   - caches the gh CLI fallback across calls within the same process
+  - resolveGithubTokenAsync follows full precedence order
+  - createGitHubAppJwt produces a verifiable RS256 JWT with expected claims
+  - caches GitHub App installation token and refreshes before expiry buffer
+  - does not leak private key or JWT on signing or exchange errors
+  - buildGithubHeaders includes Content-Type when json is true and Bearer token
 
 ### `@kb-labs/host-agent-app`
 
