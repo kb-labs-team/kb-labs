@@ -31,6 +31,26 @@ export const DEFAULT_RELEASE_REPO = 'kb-labs-team/kb-labs' as const;
 export const DEFAULT_NPM_REGISTRY_URL = 'https://registry.npmjs.org' as const;
 export const DEFAULT_PLATFORM_PACKAGE = '@kb-labs/cli-bin' as const;
 
+export interface ReleaseRepoConfigLike {
+  repository?: string;
+  controlPlane?: {
+    repository?: string;
+    platformPackage?: string;
+  };
+}
+
+/** Resolve the release GitHub repository from config with backwards-compatible default. */
+export function resolveReleaseRepo(config?: ReleaseRepoConfigLike): string {
+  const configured = config?.controlPlane?.repository?.trim() || config?.repository?.trim();
+  return configured || DEFAULT_RELEASE_REPO;
+}
+
+/** Resolve the primary platform package name from config with backwards-compatible default. */
+export function resolvePlatformPackage(config?: ReleaseRepoConfigLike): string {
+  const configured = config?.controlPlane?.platformPackage?.trim();
+  return configured || DEFAULT_PLATFORM_PACKAGE;
+}
+
 export const RELEASE_WORKFLOW_FILES = [
   'release-build-candidate.yml',
   'release-deliver-candidate.yml',

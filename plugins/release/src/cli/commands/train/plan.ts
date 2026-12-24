@@ -15,6 +15,7 @@ import {
   type TrainChannel,
 } from '../../../core/train/index.js';
 import { findRepoRoot } from '../../../shared/utils';
+import { emitReleaseActivity, RELEASE_ACTIVITY_EVENTS } from '../../../infra/activity.js';
 import { collectBreakingOverrides, formatTrainError } from './helpers.js';
 
 export interface TrainPlanFlags {
@@ -65,7 +66,20 @@ export default defineCommand({
           channel: plan.channel,
           planSha256: plan.planSha256,
           upgradeClass: plan.compatibilityMatrix.upgradeClass,
+          classification: plan.compatibilityMatrix.classification,
         });
+
+        await emitReleaseActivity(
+          RELEASE_ACTIVITY_EVENTS.PLANNED,
+          `Planned release train ${plan.trainId} (${plan.channel}, ${plan.compatibilityMatrix.classification ?? plan.compatibilityMatrix.upgradeClass})`,
+          {
+            logger: ctx.platform?.logger,
+            references: [
+              { kind: 'release-train', id: plan.trainId, label: plan.trainId },
+              { kind: 'version', id: plan.version, label: plan.version },
+            ],
+          },
+        );
 
         if (flags.json) {
           return plan;

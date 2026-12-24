@@ -108,10 +108,17 @@ export const CompatibilityMatrixEntrySchema = z.object({
 });
 export type CompatibilityMatrixEntry = z.infer<typeof CompatibilityMatrixEntrySchema>;
 
+export const CompatibilityClassificationSchema = z.enum([
+  'compatible',
+  'breaking-migration',
+]);
+export type CompatibilityClassification = z.infer<typeof CompatibilityClassificationSchema>;
+
 export const CompatibilityMatrixSchema = z.object({
   platformVersion: z.string().min(1),
   sdkVersion: z.string().min(1).optional(),
   upgradeClass: z.enum(['drop-in', 'breaking-migration']),
+  classification: CompatibilityClassificationSchema.optional(),
   entries: z.array(CompatibilityMatrixEntrySchema),
 });
 export type CompatibilityMatrix = z.infer<typeof CompatibilityMatrixSchema>;

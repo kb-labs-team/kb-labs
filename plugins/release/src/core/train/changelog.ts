@@ -23,7 +23,9 @@ import {
   computeChangelogSha256,
   redactCredentialText,
 } from './manifest.js';
-import { buildCompatibilityMatrix, isBreakingCommit, resolveBreakingChanges } from './planner.js';
+import type { ReleaseBrandingConfig } from '../types.js';
+import { DEFAULT_RELEASE_BRANDING } from '../../changelog/formatters/llm-markdown.js';
+import { buildCompatibilityMatrix, classifyCompatibilityMatrix, isBreakingCommit, resolveBreakingChanges } from './planner.js';
 import { findLatestPromotedTrain, saveTrainChangelog, saveTrainManifest } from './store.js';
 import type { CommitSummaryInput, GenerateTrainChangelogInput } from './types.js';
 
@@ -67,11 +69,13 @@ function escapeMdCell(value: string | undefined): string {
  * machine-readable `CompatibilityMatrix` so both representations always match.
  */
 export function renderCompatibilityMatrixMarkdown(matrix: CompatibilityMatrix): string {
+  const classification = classifyCompatibilityMatrix(matrix);
   const lines: string[] = [
     '## Compatibility Matrix',
     '',
     `- **Platform version:** \`${matrix.platformVersion}\``,
     ...(matrix.sdkVersion ? [`- **SDK version:** \`${matrix.sdkVersion}\``] : []),
+    `- **Classification:** \`${classification}\``,
     `- **Upgrade class:** \`${matrix.upgradeClass}\``,
     '',
     '| Target | Kind | Version | Platform Range | SDK Range | Status | Breaking | Migration Hint |',
@@ -85,6 +89,71 @@ export function renderCompatibilityMatrixMarkdown(matrix: CompatibilityMatrix): 
   }
 
   return lines.join('\n');
+}
+
+export interface RenderReleasePrBodyInput {
+  version: string;
+  channel: string;
+  summary?: string;
+  compatibilityMatrix: CompatibilityMatrix;
+  breakingChanges?: BreakingChangeEntry[];
+  changelogMarkdown?: string;
+  branding?: ReleaseBrandingConfig;
+}
+
+/**
+ * Render a Release PR body including CompatibilityMatrix classification
+ * (`compatible` vs `breaking-migration`), breaking-change callouts, and
+ * configurable `@kb-labs/release` attribution for PR visibility.
+ */
+export function renderReleasePrBody(input: RenderReleasePrBodyInput): string {
+  const classification = classifyCompatibilityMatrix(input.compatibilityMatrix);
+  const badge =
+    classification === 'breaking-migration'
+      ? '**Breaking Migration** (`breaking-migration`)'
+      : '**Compatible Update** (`compatible`)';
+
+  const toolName = input.branding?.toolName?.trim() || DEFAULT_RELEASE_BRANDING.toolName;
+  const toolUrl = input.branding?.toolUrl?.trim() || DEFAULT_RELEASE_BRANDING.toolUrl;
+  const productName = input.branding?.productName?.trim() || DEFAULT_RELEASE_BRANDING.productName;
+
+  const sections: string[] = [
+    `# Release ${input.version} (${input.channel})`,
+    '',
+    `- **Compatibility:** ${badge}`,
+    `- **Version:** \`${input.version}\``,
+    `- **Channel:** \`${input.channel}\``,
+  ];
+
+  if (input.summary?.trim()) {
+    sections.push('', input.summary.trim());
+  }
+
+  if (input.breakingChanges && input.breakingChanges.length > 0) {
+    sections.push('', renderBreakingChangesMarkdown(input.breakingChanges));
+  } else if (classification === 'breaking-migration') {
+    sections.push(
+      '',
+      '## Breaking Changes',
+      '',
+      'At least one target in the Compatibility Matrix requires breaking-migration review.',
+    );
+  }
+
+  sections.push('', renderCompatibilityMatrixMarkdown(input.compatibilityMatrix));
+
+  if (input.changelogMarkdown?.trim()) {
+    sections.push('', '## Changelog', '', input.changelogMarkdown.trim());
+  }
+
+  sections.push(
+    '',
+    '---',
+    '',
+    `*Prepared with [**${toolName}**](${toolUrl}) — ${productName}.*`,
+  );
+
+  return sections.join('\n');
 }
 
 export function renderBreakingChangesMarkdown(entries: BreakingChangeEntry[]): string {
@@ -372,6 +441,7 @@ export async function generateTrainChangelog(
   mdSections.push('', renderBreakingChangesMarkdown(breakingChanges));
   mdSections.push('', renderCompatibilityMatrixMarkdown(compatibilityMatrix));
   mdSections.push('', renderTracksMarkdown(tracks));
+  mdSections.push('', '---', '', `*Generated automatically by [**${DEFAULT_RELEASE_BRANDING.toolName}**](${DEFAULT_RELEASE_BRANDING.toolUrl}) — ${DEFAULT_RELEASE_BRANDING.productName}.*`);
 
   const markdown = mdSections.join('\n');
 

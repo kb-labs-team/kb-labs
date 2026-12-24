@@ -12,6 +12,7 @@ import {
 import type { VersionSmokeResponse } from '../../contracts/index.js';
 import { dispatchVersionSmoke } from '../../core/train/index.js';
 import { findRepoRoot } from '../../shared/utils';
+import { emitReleaseActivity, RELEASE_ACTIVITY_EVENTS } from '../../infra/activity.js';
 
 export interface VersionsSmokeFlags {
   version: string;
@@ -40,6 +41,18 @@ export default defineCommand({
           repo: flags.repo,
         },
         { store: { repoRoot } },
+      );
+
+      await emitReleaseActivity(
+        RELEASE_ACTIVITY_EVENTS.SMOKE_COMPLETED,
+        `Smoke verification dispatched for ${res.version} (status=${res.smokeStatus}, run #${res.runId})`,
+        {
+          logger: ctx.platform?.logger,
+          references: [
+            { kind: 'version', id: res.version, label: res.version },
+            { kind: 'ci-run', id: res.runId, label: `Run #${res.runId}`, url: res.runUrl },
+          ],
+        },
       );
 
       if (!flags.json) {

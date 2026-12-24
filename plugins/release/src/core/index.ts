@@ -29,3 +29,6 @@ export * from './train/index.js';
 // Control Plane: published versions registry & GitHub Actions sync
 export * from './versions-db.js';
 export * from './versions-sync.js';
+
+// Independent Marketplace Registry publisher (`--target plugin:<id>` / `adapter:<id>`)
+export * from './marketplace-publisher.js';

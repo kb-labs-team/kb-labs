@@ -22,6 +22,7 @@ import {
   TRAIN_MANIFEST_SCHEMA,
   type BreakingChangeEntry,
   type BreakingChangeOverride,
+  type CompatibilityClassification,
   type CompatibilityMatrix,
   type CompatibilityMatrixEntry,
   type MarketplaceDefaultPin,
@@ -177,6 +178,7 @@ export function buildCompatibilityMatrix(input: BuildCompatibilityMatrixInput): 
   const hasAnyBreaking = input.breakingChanges.some((entry) => entry.breaking);
   const platformIsBreaking = platformBreakingEntry?.breaking === true;
   const upgradeClass = hasAnyBreaking ? 'breaking-migration' : 'drop-in';
+  const classification: CompatibilityClassification = hasAnyBreaking ? 'breaking-migration' : 'compatible';
 
   const entries: CompatibilityMatrixEntry[] = [];
 
@@ -268,8 +270,24 @@ export function buildCompatibilityMatrix(input: BuildCompatibilityMatrixInput): 
     platformVersion: input.platformVersion,
     ...(input.sdkVersion ? { sdkVersion: input.sdkVersion } : {}),
     upgradeClass,
+    classification,
     entries,
   };
+}
+
+/**
+ * Classify a CompatibilityMatrix as `compatible` (no breaking targets) or
+ * `breaking-migration` (at least one breaking target), supporting older
+ * serialized matrices that only contain `upgradeClass` / `entries`.
+ */
+export function classifyCompatibilityMatrix(matrix: CompatibilityMatrix): CompatibilityClassification {
+  if (matrix.classification === 'compatible' || matrix.classification === 'breaking-migration') {
+    return matrix.classification;
+  }
+  if (matrix.upgradeClass === 'breaking-migration' || matrix.entries.some((entry) => entry.breaking)) {
+    return 'breaking-migration';
+  }
+  return 'compatible';
 }
 
 function validateChannelVersion(channel: 'canary' | 'stable', version: string): void {

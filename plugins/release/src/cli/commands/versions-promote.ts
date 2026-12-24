@@ -16,6 +16,7 @@ import {
   dispatchVersionPromote,
 } from '../../core/train/index.js';
 import { findRepoRoot } from '../../shared/utils';
+import { emitReleaseActivity, RELEASE_ACTIVITY_EVENTS } from '../../infra/activity.js';
 
 export interface VersionsPromoteFlags {
   version: string;
@@ -80,6 +81,18 @@ export default defineCommand({
             },
           },
           { store: { repoRoot } },
+        );
+
+        await emitReleaseActivity(
+          RELEASE_ACTIVITY_EVENTS.PROMOTED,
+          `Dispatched promotion for ${res.version} to ${res.target} (run #${res.runId})`,
+          {
+            logger: ctx.platform?.logger,
+            references: [
+              { kind: 'version', id: res.version, label: res.version },
+              { kind: 'ci-run', id: res.runId, label: `Run #${res.runId}`, url: res.runUrl },
+            ],
+          },
         );
 
         if (!flags.json) {

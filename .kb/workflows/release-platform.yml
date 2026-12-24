@@ -1,0 +1,168 @@
+# Unified Platform Release workflow.
+#
+# Orchestrates `@kb-labs/release` domain commands with `@kb-labs/github`
+# actions (`create-branch`, `create-pr`, `enable-auto-merge`, `create-tag`,
+# `dispatch-workflow`, `publish-release`) and a `builtin:approval` human gate.
+#
+# Built-in plugins/adapters continue flowing in platform releases (published to
+# Marketplace AND sealed in `release-index.json`). Isolated RC workflows
+# (`release-prepare-rc.yml` and `.kb/workflows/scripts/*-rc-*.mjs`) remain
+# separate and untouched.
+#
+# Run: kb workflow:run --workflow-id workspace:release-platform --input '{"version":"2.122.0","channel":"stable"}'
+
+name: release-platform
+version: 1.0.0
+description: Unified platform release train orchestrated via @kb-labs/release and @kb-labs/github.
+on:
+  manual: true
+
+inputs:
+  flow:
+    type: string
+    description: Release flow configured in release.flows (default platform)
+    required: false
+    default: platform
+  version:
+    type: string
+    description: Target SemVer release version (prerelease required for canary)
+    required: true
+  channel:
+    type: string
+    description: Target release channel (canary or stable)
+    required: false
+    default: stable
+  repository:
+    type: string
+    description: Target GitHub repository (owner/repo)
+    required: false
+    default: kb-labs-team/kb-labs
+  baseBranch:
+    type: string
+    description: Base branch for the Release PR
+    required: false
+    default: master
+  breaking:
+    type: string
+    description: Optional comma-separated breaking override targets (target:reason)
+    required: false
+    default: ''
+
+phases:
+  plan:
+    label: Plan
+    description: Compute sealed release train plan and CompatibilityMatrix
+  pr:
+    label: Release PR
+    description: Open release branch and PR with CompatibilityMatrix & @kb-labs/release attribution
+  approval:
+    label: Approval
+    description: Human approval gate before tagging and CI candidate dispatch
+  deliver:
+    label: Deliver
+    description: Create tag, dispatch immutable candidate build, and publish GitHub Release
+
+jobs:
+  release:
+    runsOn: local
+    steps:
+      - name: Preflight release environment
+        id: doctor
+        phase: plan
+        timeoutMs: 120000
+        run: pnpm kb release doctor --flow "${{ inputs.flow }}" --net-offset "${KB_NET_OFFSET:-0}" --json
+
+      - name: Build sealed release train plan
+        id: plan
+        phase: plan
+        timeoutMs: 1200000
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=""
+          if [ -n "${{ inputs.breaking }}" ]; then
+            IFS=',' read -r -a BREAKS <<< "${{ inputs.breaking }}"
+            for b in "${BREAKS[@]}"; do
+              EXTRA_ARGS="$EXTRA_ARGS --breaking $b"
+            done
+          fi
+          # shellcheck disable=SC2086
+          pnpm kb release train plan --channel "${{ inputs.channel }}" --version "${{ inputs.version }}" $EXTRA_ARGS --json
+
+      - name: Generate deterministic changelog and compatibility matrix
+        id: changelog
+        phase: plan
+        timeoutMs: 600000
+        run: pnpm kb release train changelog --plan "${{ steps.plan.outputs.trainId }}" --json
+
+      - name: Create release branch
+        id: branch
+        phase: pr
+        uses: plugin:@kb-labs/github/create-branch
+        with:
+          repository: "${{ inputs.repository }}"
+          base: "${{ inputs.baseBranch }}"
+          branch: "release/${{ inputs.flow }}-v${{ inputs.version }}"
+
+      - name: Open Release PR
+        id: pr
+        phase: pr
+        uses: plugin:@kb-labs/github/create-pr
+        with:
+          repository: "${{ inputs.repository }}"
+          head: "release/${{ inputs.flow }}-v${{ inputs.version }}"
+          base: "${{ inputs.baseBranch }}"
+          title: "chore(release): ${{ inputs.flow }} v${{ inputs.version }} (${{ inputs.channel }})"
+          body: "${{ steps.changelog.outputs.markdown }}"
+
+      - name: Enable auto-merge on Release PR
+        id: auto-merge
+        phase: pr
+        uses: plugin:@kb-labs/github/enable-auto-merge
+        with:
+          repository: "${{ inputs.repository }}"
+          prNumber: "${{ steps.pr.outputs.prNumber }}"
+          method: squash
+
+      - name: Approve platform release
+        id: approval
+        phase: approval
+        uses: builtin:approval
+        with:
+          title: "Release ${{ inputs.flow }} v${{ inputs.version }} (${{ inputs.channel }})?"
+          instructions: "Review the Release PR compatibility classification (compatible vs breaking-migration), changelog, and sealed train planSha256 before approving tag creation and immutable candidate dispatch."
+
+      - name: Create release tag
+        id: tag
+        phase: deliver
+        uses: plugin:@kb-labs/github/create-tag
+        with:
+          repository: "${{ inputs.repository }}"
+          tag: "${{ inputs.flow }}-v${{ inputs.version }}"
+          target: "${{ steps.plan.outputs.commit }}"
+          message: "Release ${{ inputs.flow }} v${{ inputs.version }} (${{ inputs.channel }})"
+
+      - name: Dispatch immutable candidate build
+        id: dispatch
+        phase: deliver
+        uses: plugin:@kb-labs/github/dispatch-workflow
+        with:
+          repository: "${{ inputs.repository }}"
+          workflow: release-build-candidate.yml
+          ref: "${{ inputs.baseBranch }}"
+          inputs:
+            flow: "${{ inputs.flow }}"
+            version: "${{ inputs.version }}"
+            channel: "${{ inputs.channel }}"
+            commit_sha: "${{ steps.plan.outputs.commit }}"
+            candidate_id: "${{ steps.plan.outputs.trainId }}"
+
+      - name: Publish GitHub Release notes
+        id: release
+        phase: deliver
+        uses: plugin:@kb-labs/github/publish-release
+        with:
+          repository: "${{ inputs.repository }}"
+          tag: "${{ inputs.flow }}-v${{ inputs.version }}"
+          name: "${{ inputs.flow }} v${{ inputs.version }}"
+          body: "${{ steps.changelog.outputs.markdown }}"
+          prerelease: "${{ inputs.channel == 'canary' }}"
