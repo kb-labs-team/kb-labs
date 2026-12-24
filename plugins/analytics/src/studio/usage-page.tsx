@@ -88,26 +88,29 @@ export function UsagePage({ resource }: { resource: 'llm' | 'embeddings' }) {
         <UIInput aria-label={t('usage.endDateAria', undefined, 'End date')} type="date" value={end} onChange={setEnd} />
         {!valid && <UIText color="secondary">{t('usage.customRangeHint', undefined, 'Choose a UTC range of 1 to 31 days.')}</UIText>}
       </UIFlex>}
-      {resource === 'llm' && <form onSubmit={event => {
-        event.preventDefault();
-        const next = new URLSearchParams(searchParams);
-        if (runInput.trim()) { next.set('runId', runInput.trim()); } else { next.delete('runId'); }
-        setModel('');
-        setSearchParams(next, { replace: true });
-      }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <UIInput aria-label={t('usage.runIdAria', undefined, 'Run ID')} placeholder={t('usage.runIdPlaceholder', undefined, 'Run ID')} value={runInput} onChange={setRunInput} style={{ flex: '1 1 180px', minWidth: 0 }} />
-        <UIButton htmlType="submit">{t('usage.filterRun', undefined, 'Filter run')}</UIButton>
-        {runId && <UIButton onClick={() => {
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+        {resource === 'llm' && <form onSubmit={event => {
+          event.preventDefault();
           const next = new URLSearchParams(searchParams);
-          next.delete('runId'); setRunInput(''); setSearchParams(next, { replace: true });
-        }}>{t('usage.clearRunFilter', undefined, 'Clear run filter')}</UIButton>}
-      </form>}
-      <UIFlex direction="row" gap={2} wrap="wrap" align="center">
-        <UISelect aria-label={t('usage.modelAria', undefined, 'Model')} disabled={!!runId} placeholder={t('usage.allModels', undefined, 'All models')} allowClear showSearch value={model || undefined}
-          options={(all.data?.models ?? []).map(row => ({ label: row.model, value: row.model }))}
-          onChange={value => setModel(typeof value === 'string' ? value : '')} />
-        {model && <UIButton aria-label={t('usage.clearModelFilter', undefined, 'Clear model filter')} onClick={() => setModel('')}>{t('usage.clearModelFilter', undefined, 'Clear model filter')}</UIButton>}
-      </UIFlex>
+          if (runInput.trim()) { next.set('runId', runInput.trim()); } else { next.delete('runId'); }
+          setModel('');
+          setSearchParams(next, { replace: true });
+        }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', flex: '1 1 260px', minWidth: 0 }}>
+          <UIInput aria-label={t('usage.runIdAria', undefined, 'Run ID')} placeholder={t('usage.runIdPlaceholder', undefined, 'Run ID')} value={runInput} onChange={setRunInput} style={{ flex: '1 1 160px', minWidth: 0 }} />
+          <UIButton htmlType="submit">{t('usage.filterRun', undefined, 'Filter run')}</UIButton>
+          {runId && <UIButton onClick={() => {
+            const next = new URLSearchParams(searchParams);
+            next.delete('runId'); setRunInput(''); setSearchParams(next, { replace: true });
+          }}>{t('usage.clearRunFilter', undefined, 'Clear run filter')}</UIButton>}
+        </form>}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', flex: '0 1 auto', minWidth: 0 }}>
+          <UISelect aria-label={t('usage.modelAria', undefined, 'Model')} disabled={!!runId} placeholder={t('usage.allModels', undefined, 'All models')} allowClear showSearch value={model || undefined}
+            style={{ minWidth: 180, maxWidth: '100%' }}
+            options={(all.data?.models ?? []).map(row => ({ label: row.model, value: row.model }))}
+            onChange={value => setModel(typeof value === 'string' ? value : '')} />
+          {model && <UIButton aria-label={t('usage.clearModelFilter', undefined, 'Clear model filter')} onClick={() => setModel('')}>{t('usage.clearModelFilter', undefined, 'Clear model filter')}</UIButton>}
+        </div>
+      </div>
       {!valid ? null : result.isLoading ? <UISkeleton active lines={5} /> : result.error || !data || !current ?
         <UIAlert variant="error" message={result.error?.message ?? t('usage.unavailable', undefined, 'Usage data unavailable')}
           action={<UIButton onClick={() => void result.refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>} /> : <>
@@ -122,10 +125,10 @@ export function UsagePage({ resource }: { resource: 'llm' | 'embeddings' }) {
                 {data.changeUsd !== null && <UIText size="xs" color="secondary">{t('usage.vsPreviousDays', { delta: change(data.changeUsd, locale), days: data.days }, '{delta} vs previous {days, plural, one {# day} other {# days}}')}</UIText>}
               </UICol>
               <UICol xs={12} md={6}>
-                <UIStatistic title={t('usage.completedCalls', undefined, 'Completed calls')} value={current.calls} />
-                <UIText size="xs" color="secondary">{t('usage.callsPriced', { priced: current.priced, calls: current.calls }, '{priced} of {calls} calls priced')}</UIText>
+                <UIStatistic title={t('usage.completedCalls', undefined, 'Completed calls')} value={current.calls.toLocaleString(locale)} />
+                <UIText size="xs" color="secondary">{t('usage.callsPriced', { priced: current.priced.toLocaleString(locale), calls: current.calls.toLocaleString(locale) }, '{priced} of {calls} calls priced')}</UIText>
               </UICol>
-              <UICol xs={12} md={6}><UIStatistic title={t('usage.recordedTokens', undefined, 'Recorded tokens')} value={current.tokens} /></UICol>
+              <UICol xs={12} md={6}><UIStatistic title={t('usage.recordedTokens', undefined, 'Recorded tokens')} value={current.tokens.toLocaleString(locale)} /></UICol>
             </UIRow>
             {current.calls === 0 ? <UIText color="secondary">{t('usage.noCompletedCalls', undefined, 'No completed calls in this period.')}</UIText> :
               current.calls > current.priced && <UIText color="secondary" size="sm">

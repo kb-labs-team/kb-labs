@@ -8,7 +8,6 @@ import {
   UIEmptyState,
   UIErrorState,
   UIIcon,
-  UIMarkdownViewer,
   UIPage,
   UIPageHeader,
   UISelect,
@@ -34,7 +33,8 @@ import {
   type ViewerResponse,
   type ViewerSource,
 } from '../api.js';
-import { sanitizeDiagramSvg, sanitizeDownloadFilename } from '../sanitize-svg.js';
+import { sanitizeDownloadFilename } from '../sanitize-svg.js';
+import { MarkdownWithMermaid, renderSanitizedMermaid } from '../components/MarkdownWithMermaid.js';
 import './ViewerPage.css';
 
 export default function ViewerPage() {
@@ -126,23 +126,19 @@ export default function ViewerPage() {
       return;
     }
     const diagramContent = file.content;
-    void import('mermaid')
-      .then(({ default: mermaid }) => {
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: 'strict',
-          theme: mode === 'dark' ? 'dark' : 'default',
-        });
-        return mermaid.render(`viewer-${Date.now()}`, diagramContent);
-      })
-      .then(({ svg }) => {
-        if (active) { setDiagramHtml(sanitizeDiagramSvg(svg)); }
+    void renderSanitizedMermaid(
+      `viewer-${Date.now()}`,
+      diagramContent,
+      mode === 'dark' ? 'dark' : 'light',
+    )
+      .then((sanitized) => {
+        if (active) { setDiagramHtml(sanitized); }
       })
       .catch((reason: unknown) => {
         if (active) { setError(reason instanceof Error ? reason.message : t('diagram.renderError', undefined, 'Unable to render diagram.')); }
       });
     return () => { active = false; };
-  }, [file, selectedFile, mode]);
+  }, [file, selectedFile, mode, t]);
 
   async function convertOffice() {
     if (!selectedFile) { return; }
@@ -434,7 +430,7 @@ export default function ViewerPage() {
               {fileLoading ? (
                 <UISkeleton active lines={8} />
               ) : selectedFile ? (
-                renderSelected(selectedFile, file, converted, diagramHtml, convertOffice, selectDiagramNode, t)
+                renderSelected(selectedFile, file, converted, diagramHtml, mode === 'dark' ? 'dark' : 'light', convertOffice, selectDiagramNode, t)
               ) : (
                 <div className="kb-viewer-empty-pane">
                   <UIEmptyState
@@ -468,6 +464,7 @@ function renderSelected(
   file: FileResponse | undefined,
   converted: ConvertedFile | undefined,
   diagramHtml: string,
+  themeMode: 'dark' | 'light',
   convertOffice: () => void,
   selectDiagramNode: (event: MouseEvent<HTMLDivElement>) => void,
   t: ViewerTranslateFn,
@@ -490,7 +487,7 @@ function renderSelected(
     return converted ? <PdfPreview converted={converted} t={t} /> : <UISkeleton active lines={8} />;
   }
   if (kind === 'markdown') {
-    return file?.content ? <UIMarkdownViewer content={file.content} /> : <UISkeleton active lines={8} />;
+    return file?.content ? <MarkdownWithMermaid content={file.content} mode={themeMode} t={t} /> : <UISkeleton active lines={8} />;
   }
   if (kind === 'diagram' && diagramHtml) {
     return (

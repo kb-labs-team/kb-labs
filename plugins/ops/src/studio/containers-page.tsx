@@ -158,26 +158,73 @@ export default function ContainersPage() {
               ariaLabel={t('containers.tableAriaLabel', undefined, 'Docker containers')}
               dataSource={filtered}
               rowKey={(r) => `${r.hostId}:${r.runtime}:${r.name}`}
+              tableLayout="fixed"
               pagination={filtered.length > 20 ? { pageSize: 20 } : false}
+              mobileCardRender={(row) => {
+                const tone = containerTone(row);
+                const statusText = row.health !== 'none' ? `${row.state} · ${row.health}` : row.state;
+                return (
+                  <div className="kb-ops-mobile-card">
+                    <div className="kb-ops-mobile-card-row">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        <StatusDot tone={tone} label={statusText} />
+                        <span className="kb-ops-table-ellipsis" style={{ fontFamily: MONO_FONT, fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
+                          {row.name}
+                        </span>
+                      </div>
+                      <UIButton
+                        variant="link"
+                        size="small"
+                        icon={<UIIcon name="FileTextOutlined" />}
+                        onClick={() => setSelected(row)}
+                      >
+                        {t('containers.logsButton', undefined, 'Logs')}
+                      </UIButton>
+                    </div>
+                    <div className="kb-ops-table-ellipsis" style={{ fontFamily: MONO_FONT, fontSize: 11.5, color: 'var(--text-tertiary)' }} title={row.image}>
+                      {row.image}
+                    </div>
+                    <div className="kb-ops-mobile-card-meta">
+                      <span>{row.hostLabel ?? row.hostId}</span>
+                      {row.runtime === 'rootless' && <span>rootless</span>}
+                      <span style={{ color: tone === 'error' ? 'var(--error)' : tone === 'warn' ? 'var(--warning)' : 'var(--text-secondary)' }}>
+                        {statusText}
+                      </span>
+                      <span>CPU: {row.cpuPct !== undefined ? `${row.cpuPct}%` : '—'}</span>
+                      <span>Mem: {row.memUsageBytes !== undefined ? formatBytes(row.memUsageBytes) : '—'}</span>
+                      {row.restartCount > 0 && (
+                        <span style={{ color: 'var(--warning)' }}>
+                          {t('overview.metric.restarts', { count: row.restartCount }, '{count, plural, one {# restart} other {# restarts}}')}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              }}
               columns={[
                 {
                   key: 'name',
                   title: t('containers.colContainer', undefined, 'Container'),
+                  ellipsis: true,
                   render: (_, row) => (
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontFamily: MONO_FONT, fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>
-                        {row.name}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        <span className="kb-ops-table-ellipsis" style={{ fontFamily: MONO_FONT, fontSize: 12.5, fontWeight: 500, color: 'var(--text-primary)' }} title={row.name}>
+                          {row.name}
+                        </span>
+                        {row.runtime === 'rootless' && (
+                          <span style={{ fontSize: 10.5, color: 'var(--text-tertiary)', flexShrink: 0 }}>
+                            rootless
+                          </span>
+                        )}
                       </div>
                       <div
                         title={row.image}
+                        className="kb-ops-table-ellipsis"
                         style={{
                           fontFamily: MONO_FONT,
                           fontSize: 11.5,
                           color: 'var(--text-tertiary)',
-                          maxWidth: 280,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
                         }}
                       >
                         {row.image}
@@ -188,8 +235,11 @@ export default function ContainersPage() {
                 {
                   key: 'hostId',
                   title: t('containers.colHost', undefined, 'Host'),
+                  width: 96,
+                  responsive: ['lg'],
+                  ellipsis: true,
                   render: (_, row) => (
-                    <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                    <span className="kb-ops-table-ellipsis" style={{ fontSize: 12.5, color: 'var(--text-secondary)' }} title={row.hostLabel ?? row.hostId}>
                       {row.hostLabel ?? row.hostId}
                     </span>
                   ),
@@ -197,7 +247,8 @@ export default function ContainersPage() {
                 {
                   key: 'runtime',
                   title: t('containers.colRuntime', undefined, 'Runtime'),
-                  width: 90,
+                  width: 78,
+                  responsive: ['xxl'],
                   dataIndex: 'runtime',
                   render: (val: unknown) => (
                     <span style={{ fontSize: 12, color: val === 'rootless' ? 'var(--text-secondary)' : 'var(--text-tertiary)' }}>
@@ -208,23 +259,25 @@ export default function ContainersPage() {
                 {
                   key: 'state',
                   title: t('containers.colStatus', undefined, 'Status'),
-                  width: 150,
+                  width: 128,
                   render: (_, row) => {
                     const tone = containerTone(row);
                     const text = row.health !== 'none' ? `${row.state} · ${row.health}` : row.state;
                     return (
                       <span
+                        title={text}
+                        className="kb-ops-table-ellipsis"
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: 6,
-                          fontSize: 12.5,
+                          maxWidth: '100%',
+                          fontSize: 12,
                           color: tone === 'error' ? 'var(--error)' : tone === 'warn' ? 'var(--warning)' : 'var(--text-secondary)',
-                          whiteSpace: 'nowrap',
                         }}
                       >
                         <StatusDot tone={tone} label={text} />
-                        {text}
+                        <span className="kb-ops-table-ellipsis">{text}</span>
                       </span>
                     );
                   },
@@ -232,7 +285,8 @@ export default function ContainersPage() {
                 {
                   key: 'restartCount',
                   title: t('containers.colRestarts', undefined, 'Restarts'),
-                  width: 100,
+                  width: 74,
+                  responsive: ['md'],
                   dataIndex: 'restartCount',
                   align: 'right',
                   render: (val: unknown) => {
@@ -253,7 +307,7 @@ export default function ContainersPage() {
                 {
                   key: 'cpuPct',
                   title: t('containers.colCpu', undefined, 'CPU'),
-                  width: 72,
+                  width: 60,
                   align: 'right',
                   render: (_, row) => (
                     <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12.5, color: 'var(--text-secondary)' }}>
@@ -264,10 +318,10 @@ export default function ContainersPage() {
                 {
                   key: 'mem',
                   title: t('containers.colMemory', undefined, 'Memory'),
-                  width: 96,
+                  width: 86,
                   align: 'right',
                   render: (_, row) => (
-                    <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                    <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12.5, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
                       {row.memUsageBytes !== undefined ? formatBytes(row.memUsageBytes) : '—'}
                     </span>
                   ),
@@ -275,7 +329,8 @@ export default function ContainersPage() {
                 {
                   key: 'digest',
                   title: t('containers.colDigest', undefined, 'Digest'),
-                  width: 170,
+                  width: 132,
+                  responsive: ['xxl'],
                   render: (_, row) =>
                     row.imageDigest ? (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -283,7 +338,7 @@ export default function ContainersPage() {
                           title={row.imageDigest}
                           style={{ fontFamily: MONO_FONT, fontSize: 12, color: 'var(--text-tertiary)' }}
                         >
-                          {row.imageDigest.slice(0, 14)}…
+                          {row.imageDigest.slice(0, 11)}…
                         </span>
                         <UICopyButton
                           value={row.imageDigest}
@@ -298,12 +353,13 @@ export default function ContainersPage() {
                 {
                   key: 'actions',
                   title: '',
-                  width: 92,
+                  width: 78,
                   align: 'right',
                   render: (_, row) => (
                     <UIButton
                       variant="link"
                       size="small"
+                      style={{ paddingInline: 0 }}
                       icon={<UIIcon name="FileTextOutlined" />}
                       onClick={() => setSelected(row)}
                     >
@@ -324,6 +380,17 @@ export default function ContainersPage() {
         onClose={() => setSelected(null)}
       >
         <UIStack spacing={3} align="stretch">
+          {selected?.imageDigest && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-tertiary)', flexWrap: 'wrap' }}>
+              <span>{t('containers.digestLabel', undefined, 'Digest')}:</span>
+              <span style={{ fontFamily: MONO_FONT, overflowWrap: 'anywhere' }}>{selected.imageDigest}</span>
+              <UICopyButton
+                value={selected.imageDigest}
+                size="small"
+                aria-label={t('containers.copyDigestAria', { name: selected.name }, 'Copy digest for {name}')}
+              />
+            </div>
+          )}
           <UIFlex gap={2} align="center" justify="between" wrap="wrap">
             <div style={{ flex: 1, minWidth: 200 }}>
               <UIInput

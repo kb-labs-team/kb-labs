@@ -68,23 +68,28 @@ export async function getProjectEvents(ctx: Context, input: unknown) {
   };
 }
 
-export async function getProjectOverview(ctx: Context) {
+export async function getProjectOverview(ctx: Context, input?: unknown) {
   const analytics = ctx.platform.analytics;
   if (!analytics?.getStats || !analytics.getEventTypeStats) { return unsupported(); }
+  const rawDays = input && typeof input === 'object' && !Array.isArray(input)
+    ? (input as Record<string, unknown>).days
+    : undefined;
+  const parsedDays = typeof rawDays === 'string' && /^\d+$/.test(rawDays) ? Number(rawDays) : rawDays;
+  const days = parsedDays === 14 || parsedDays === 30 ? parsedDays : 7;
   const day = 86400000;
   const end = Math.floor(Date.now() / day) * day + day;
-  const start = end - 7 * day;
+  const start = end - days * day;
   const [stats, llm, embeddings, types] = await Promise.all([
     analytics.getStats(),
-    runLlmReport(ctx, { days: 7 }),
-    runLlmReport(ctx, { days: 7, resource: 'embeddings' }),
-    analytics.getEventTypeStats({ from: new Date(start - 7 * day).toISOString(), to: new Date(end - 1).toISOString() }),
+    runLlmReport(ctx, { days }),
+    runLlmReport(ctx, { days, resource: 'embeddings' }),
+    analytics.getEventTypeStats({ from: new Date(start - days * day).toISOString(), to: new Date(end - 1).toISOString() }),
   ]);
   const current = new Map<string, number>();
   const previous = new Map<string, number>();
   for (const row of types) {
     const time = Date.parse(row.date);
-    if (!row.breakdown || !Number.isFinite(time) || time < start - 7 * day || time >= end) { continue; }
+    if (!row.breakdown || !Number.isFinite(time) || time < start - days * day || time >= end) { continue; }
     const target = time >= start ? current : previous;
     target.set(row.breakdown, (target.get(row.breakdown) ?? 0) + row.count);
   }
@@ -92,5 +97,5 @@ export async function getProjectOverview(ctx: Context) {
     current: [...current].map(([type, count]) => ({ type, count, isNew: !previous.has(type) })),
     previous: [...previous].map(([type, count]) => ({ type, count })),
   };
-  return { stats, llm: llm.current, embeddings: embeddings.current, eventTrends };
+  return { days, stats, llm: llm.current, embeddings: embeddings.current, eventTrends };
 }

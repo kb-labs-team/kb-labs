@@ -162,7 +162,7 @@ export default function RenewalsPage() {
                   <UITag color={statusTagColor(item.status)}>{statusLabel(item)}</UITag>
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
-                  {formatMoney(item.amount, item.currency)} / {item.cycle} · {item.nextDueDate} ({formatDueDelta(item.daysUntilDue)})
+                  {formatMoney(item.amount, item.currency)} / {item.cycle} · {item.nextDueDate} ({formatDueDelta(item.daysUntilDue, t)})
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <UIButton variant="default" size="small" onClick={() => openMarkPaid(item)}>
@@ -222,7 +222,7 @@ export default function RenewalsPage() {
                 render: (_, item) => (
                   <div style={{ fontVariantNumeric: 'tabular-nums' }}>
                     <div style={{ color: 'var(--text-primary)' }}>{item.nextDueDate}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{formatDueDelta(item.daysUntilDue)}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{formatDueDelta(item.daysUntilDue, t)}</div>
                   </div>
                 ),
               },
