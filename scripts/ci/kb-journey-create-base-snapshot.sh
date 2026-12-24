@@ -290,31 +290,54 @@ elif [[ -f "$CANDIDATE_ROOT/release-index.json" && -d "$CANDIDATE_ROOT/npm" ]]; 
   BIN_SERVE_DIR="$SNAP_WORK/bin-serve"
   rm -rf "$BIN_SERVE_DIR"
   mkdir -p "$BIN_SERVE_DIR"
-  for entry in "$BIN_SRC_DIR"/*; do
-    [[ -e "$entry" ]] || continue
-    ln -s "$entry" "$BIN_SERVE_DIR/$(basename "$entry")"
-  done
-  while IFS= read -r bin_tag; do
-    [[ -n "$bin_tag" ]] || continue
-    if [[ "$bin_tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [[ ! -e "$BIN_SERVE_DIR/$bin_tag" ]]; then
-      ln -s "$BIN_SRC_DIR" "$BIN_SERVE_DIR/$bin_tag"
-    fi
-  done < <(node -e '
+  node -e '
     const fs = require("node:fs");
-    const index = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const path = require("node:path");
+    const [srcDir, indexPath, serveDir] = process.argv.slice(1);
+    const safeName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+    const files = new Map();
+    for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      if ((entry.isFile() || entry.isSymbolicLink()) && safeName.test(entry.name)) {
+        files.set(entry.name, path.join(srcDir, entry.name));
+      }
+    }
+    const artifactsPath = path.join(srcDir, "artifacts.json");
+    if (fs.existsSync(artifactsPath)) {
+      const artifacts = JSON.parse(fs.readFileSync(artifactsPath, "utf8"));
+      for (const item of Array.isArray(artifacts) ? artifacts : []) {
+        if (!item || item.internal_type !== 2 || typeof item.name !== "string" || typeof item.path !== "string") continue;
+        if (!safeName.test(item.name)) continue;
+        const rel = item.path.replace(/^dist\//, "");
+        const target = path.resolve(srcDir, rel);
+        if (!target.startsWith(path.resolve(srcDir) + path.sep)) continue;
+        if (fs.existsSync(target) && fs.statSync(target).isFile()) {
+          files.set(item.name, target);
+        }
+      }
+    }
+    const index = JSON.parse(fs.readFileSync(indexPath, "utf8"));
     const tags = new Set();
     const visit = (node) => {
       if (!node || typeof node !== "object") return;
       if (Array.isArray(node)) { for (const item of node) visit(item); return; }
       if (typeof node.url === "string") {
         const match = node.url.match(/\/([^/]+-binaries)\/[^/]+$/);
-        if (match && match[1]) tags.add(match[1]);
+        if (match && match[1] && safeName.test(match[1])) tags.add(match[1]);
       }
       for (const val of Object.values(node)) visit(val);
     };
     visit(index);
-    for (const tag of [...tags].sort()) process.stdout.write(tag + "\n");
-  ' "$CANDIDATE_ROOT/release-index.json")
+    const link = (target, dest) => {
+      if (fs.existsSync(dest)) return;
+      fs.symlinkSync(target, dest);
+    };
+    for (const [name, target] of files) link(target, path.join(serveDir, name));
+    for (const tag of tags) {
+      const tagDir = path.join(serveDir, tag);
+      fs.mkdirSync(tagDir, { recursive: true });
+      for (const [name, target] of files) link(target, path.join(tagDir, name));
+    }
+  ' "$BIN_SRC_DIR" "$CANDIDATE_ROOT/release-index.json" "$BIN_SERVE_DIR"
   BIN_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
   python3 -m http.server "$BIN_PORT" --bind 127.0.0.1 --directory "$BIN_SERVE_DIR" > "$SNAP_WORK/bin-server.log" 2>&1 &
   BIN_SERVER_PID=$!
