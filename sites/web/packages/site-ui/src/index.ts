@@ -95,6 +95,12 @@ export type { WorkflowDiagramProps } from './components/marketing/workflow-diagr
 export { AgentDiagram } from './components/marketing/agent-diagram';
 export type { AgentDiagramProps } from './components/marketing/agent-diagram';
 
+export { ManifestSurfaceDiagram } from './components/marketing/manifest-surface-diagram';
+export type { ManifestSurfaceDiagramProps, ManifestSurfaceDiagramLabels } from './components/marketing/manifest-surface-diagram';
+
+export { ControlPlaneDiagram } from './components/marketing/control-plane-diagram';
+export type { ControlPlaneDiagramProps, ControlPlaneDiagramLabels } from './components/marketing/control-plane-diagram';
+
 export { WorkflowRunBlock } from './components/marketing/workflow-run-block';
 export type { WorkflowRunBlockProps } from './components/marketing/workflow-run-block';
 

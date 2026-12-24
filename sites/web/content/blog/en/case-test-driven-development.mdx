@@ -1,0 +1,59 @@
+---
+title: "Case Test-Driven Development: Product Scenarios as the Source of Truth for Agents"
+description: How ADR-0050 and 252 executable product scenarios (S-###.n) stop coding agents from writing circular tests that pass while user flows break.
+lang: en
+slug: case-test-driven-development
+date: '2026-12-16'
+author: Kirill Baranov
+tag: Engineering
+excerpt: "Coding agents are great at making tests pass — especially tests they wrote to match their own buggy code. Anchoring every layer to a human-approved product case breaks that loop."
+readTime: 7 min read
+tags:
+  - tdd
+  - agents
+  - qa
+---
+
+Ask a coding agent to fix a bug and add regression tests, and you will frequently get a glowing report: "Fixed the issue. Added 12 unit tests. All green."
+
+Open the product, run the actual user workflow, and it is still broken.
+
+Why? Because agents optimize for the narrowest contract you hand them. If the code and the tests are written together from a vague prompt, the agent writes tests that mirror its own implementation details, mocks out the exact boundary where the bug lives, and verifies nothing about what a real user experiences.
+
+In KB Labs, we stopped treating unit tests as the specification and adopted **Case Test-Driven Development** (`ADR-0050`).
+
+## The catalog is the product truth
+
+Every user-visible behavior lives in `docs/qa/scenarios/*.md`. Today that catalog holds **252 product scenarios** (`S-001` through `S-377`), covering everything from empty-state project creation to Registry share-token revocation and agent context accounting.
+
+Each file defines numbered steps (`S-###.n`) with two columns: the exact **user action** and the **observable outcome**. Here is a real excerpt from `S-332` (invalid lockfiles):
+
+- **Action:** Put malformed JSON in the registered project's `.kb/marketplace.lock`, then run `list`, `doctor`, `uninstall`, `update`, and `sync`.
+- **Expected:** Each command exits non-zero with `KB_MARKETPLACE_LOCK_INVALID`, identifies the lock path and parse reason, gives `kb marketplace sync --scope project` as the recovery command, and never mutates the broken file.
+
+The non-negotiable rule in `ADR-0050`: **when code, tests, or documentation disagree with a case, the case wins.** The only exception is a provably stale case — and even then, the case is updated first with owner approval.
+
+## Top-down TDD across the whole pyramid
+
+Every behavior change follows the same three-step order:
+
+1. **Case (`status: planned`).** Write or edit the scenario before planning or coding. This is where product decisions actually happen — before an agent burns 100k tokens guessing edge cases.
+2. **Tests, top-down from the case.** Every test level claims the exact step ID it verifies:
+   - End-to-end journey (clean install, real CLI/HTTP/Studio) claims `cases=["S-332.1"]` or `@S-332.1`.
+   - Integration test (package or service boundary) claims `// case: S-332.1`.
+   - Unit test (pure logic behind the step) claims `// case: S-332.1`.
+3. **Implementation.** Code until tests pass. Only when the **end-to-end claim actually executes green** does a release case count as passing and flip from `planned` to `active`. Lower-level tests give fast feedback and pinpoint root causes; they never substitute for the user journey.
+
+## Why agents love structured cases
+
+Agents struggle with sprawling prose docs and silently stale tickets. They thrive on crisp, machine-readable verification targets.
+
+`kb qa cases` validates the entire catalog, resolves every claim across test files, and computes `PASS / FAIL / NOT RUN / NOT COVERED` per step — outputting **JSON for agents** and **Markdown/HTML for humans**. Even user documentation links back to the case IDs it describes, so changing a scenario automatically flags affected doc pages as stale.
+
+Instead of telling an agent "make sure marketplace locks are solid," you hand it `S-332.1` and `S-332.2`. There is zero ambiguity about the error code, exit status, recovery hint, or mutation constraint.
+
+## The honest cost
+
+Writing the case first slows down the first 20 minutes of a feature. There is no way around that — it forces you to decide what happens on malformed input, offline states, and permission denials before writing a single line of TypeScript.
+
+Pay that 20 minutes up front, though, and you stop spending three hours reviewing an agent PR that invented its own product requirements and tested them with mocks.

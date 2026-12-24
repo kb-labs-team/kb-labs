@@ -3,6 +3,7 @@ import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { routing } from '@/i18n/routing';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
+import { DOCS_URL } from '@/lib/site-config';
 import {
   AnimateOnScroll,
   BorderBeam,
@@ -189,15 +190,19 @@ export default async function WorkflowsPage({ params }: Props) {
     detail: string;
   }>;
 
-  const TRIGGERS_DATA = t.raw('productWorkflows.page.triggers') as Array<{ label: string }>;
-  const TRIGGERS: { label: string; icon: string; badge?: 'beta' | 'soon' }[] = [
-    { label: TRIGGERS_DATA[0].label, icon: '▶' },
-    { label: TRIGGERS_DATA[1].label, icon: '⏱' },
-    { label: TRIGGERS_DATA[2].label, icon: '⚡' },
-    { label: TRIGGERS_DATA[3].label, icon: '⤷', badge: 'beta' },
-    { label: TRIGGERS_DATA[4].label, icon: '⬆', badge: 'soon' },
-    { label: TRIGGERS_DATA[5].label, icon: '⤴', badge: 'soon' },
+  const TRIGGER_META: Array<{ icon: string; badge?: 'beta' | 'soon' }> = [
+    { icon: '▶' },
+    { icon: '⌘' },
+    { icon: '⏱' },
+    { icon: '⚡' },
+    { icon: '⤷', badge: 'beta' },
   ];
+  const TRIGGERS_DATA = t.raw('productWorkflows.page.triggers') as Array<{ label: string }>;
+  const TRIGGERS: { label: string; icon: string; badge?: 'beta' | 'soon' }[] = TRIGGERS_DATA.map((item, i) => ({
+    label: item.label,
+    icon: TRIGGER_META[i]?.icon ?? '▸',
+    ...(TRIGGER_META[i]?.badge ? { badge: TRIGGER_META[i].badge } : {}),
+  }));
 
   const USE_CASES = t.raw('productWorkflows.page.useCases') as Array<{
     title: string;
@@ -240,7 +245,7 @@ export default async function WorkflowsPage({ params }: Props) {
                   <Button variant="primary" size="lg" href={`/${locale}/install`}>
                     {t('productWorkflows.page.installBtn')}
                   </Button>
-                  <Button variant="secondary" size="lg" href="https://docs.kblabs.ru/workflows" target="_blank" rel="noopener noreferrer">
+                  <Button variant="secondary" size="lg" href={`${DOCS_URL}/workflows`} target="_blank" rel="noopener noreferrer">
                     {t('productWorkflows.page.docsBtn')}
                   </Button>
                 </div>
@@ -472,7 +477,7 @@ export default async function WorkflowsPage({ params }: Props) {
                     <Button variant="primary" size="lg" href={`/${locale}/install`}>
                       {t('productWorkflows.page.installBtn')}
                     </Button>
-                    <Button variant="secondary" size="lg" href="https://docs.kblabs.ru/workflows" target="_blank" rel="noopener noreferrer">
+                    <Button variant="secondary" size="lg" href={`${DOCS_URL}/workflows`} target="_blank" rel="noopener noreferrer">
                       {t('productWorkflows.page.docsBtn')}
                     </Button>
                   </div>

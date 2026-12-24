@@ -5,6 +5,7 @@ import { useTranslations, useLocale } from 'next-intl';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { Home, MessageSquare, BookOpen } from 'lucide-react';
+import { DOCS_URL } from '@/lib/site-config';
 import s from './not-found.module.css';
 
 export default function NotFound() {
@@ -25,7 +26,7 @@ export default function NotFound() {
               <Home size={15} />
               {t('notFound.goHome')}
             </Link>
-            <a href="https://docs.kblabs.ru" className={s.btnGhost}>
+            <a href={DOCS_URL} className={s.btnGhost}>
               <BookOpen size={15} />
               Docs
             </a>

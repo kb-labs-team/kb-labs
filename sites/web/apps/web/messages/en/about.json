@@ -2,98 +2,68 @@
   "about": {
     "meta": {
       "title": "About — KB Labs",
-      "description": "The story behind KB Labs: why we're building an open-source AI control plane and who's behind it."
+      "description": "Sixteen months, 10k+ commits, one solo builder. The story and engineering principles behind KB Labs."
     },
     "page": {
+      "eyebrow": "About",
+      "titleStart": "Building",
+      "titleGradient": "open infrastructure",
+      "titleEnd": "for engineers.",
+      "subtitle": "KB Labs is an Apache-2.0, self-hosted Studio and MCP plugin platform for reliable AI engineering — built in public since 2025.",
+      "storyEyebrow": "Origin",
+      "storyTitle": "From one overnight MVP to a full platform.",
       "storyPara1": "In 2025 I was a frontend lead when my CTO rolled out AI code review for the backend only. I disagreed with the tool and the approach. I built a full MVP overnight — frontend and backend together — and we shipped half my proposals the next day.",
+      "storyPara2": "I published the first version as open source, then kept going. A review tool became a workflow engine, which became a capability-based plugin runtime, which became a gateway and Studio. KB Labs is what happens when you can't stop.",
+      "storyPara3": "Sixteen months and 10,000+ commits later: 145+ packages, a real release pipeline, Go binaries for setup and service management, and a two-minute install to a live Studio. Open source the whole way.",
+      "timelineLabel": "Timeline",
+      "timelineNow": "Release 1",
       "timeline": [
-        {
-          "period": "2025 Q1",
-          "event": "Started building the core platform in private"
-        },
-        {
-          "period": "2025 Q3",
-          "event": "First public GitHub commit, monorepo structure settled"
-        },
-        {
-          "period": "2025 Q4",
-          "event": "Workflow engine, Gateway, and plugin system shipped"
-        },
-        {
-          "period": "2026 Q1",
-          "event": "Studio UI, marketplace, and agent system added"
-        },
-        {
-          "period": "Now",
-          "event": "Public launch preparation, docs, and site in progress"
-        }
+        { "period": "2025 Q1", "event": "Started building the core platform in private" },
+        { "period": "2025 Q3", "event": "First public GitHub commit, monorepo structure settled" },
+        { "period": "2025 Q4", "event": "Workflow engine, Gateway, and capability-based plugin runtime shipped" },
+        { "period": "2026 Q1", "event": "Studio UI, marketplace, and local SQLite defaults added" },
+        { "period": "2026 Q2–Q4", "event": "Agents v2, isolated git worktrees, auto-MCP, token control, and 2-min install" },
+        { "period": "2027 Q1", "event": "Public Release 1 under Apache-2.0 with 5 official starter plugins" }
       ],
-      "subtitle": "KB Labs is a self-hosted, open-source platform for AI workflows, plugin-based automation, and infrastructure abstraction — built in public since 2025.",
-      "founderInitials": "KB",
-      "journeyText": "Follow the build in",
+      "whysEyebrow": "Principles",
+      "whysTitle": "Four rules behind every decision.",
       "whys": [
         {
-          "title": "Because vendor lock-in is a business model.",
-          "body": "Every SaaS tool starts with a smooth onboarding. The switching costs appear later, after you've wired your workflow through their API. KB Labs is dual-licensed (MIT + KBPL) and self-hosted. Your data, your code, your infra."
+          "title": "Vendor lock-in is a business model.",
+          "body": "Every SaaS starts with smooth onboarding. The switching cost shows up later, once your workflow is wired through their API. KB Labs is Apache-2.0 and self-hosted. Your data, your code, your infra."
         },
         {
-          "title": "Because small teams deserve platform engineering too.",
-          "body": "Large companies have entire teams building internal developer platforms. Everyone else pieces together subscriptions. KB Labs is that platform — open source, installable in one command."
+          "title": "Small teams deserve platform engineering too.",
+          "body": "Big companies have whole DevEx teams building internal platforms. Everyone else glues subscriptions and bash scripts together. KB Labs installs in two minutes with zero Docker required."
         },
         {
-          "title": "Because AI tooling needs a runtime, not a prompt.",
-          "body": "Dropping an LLM call into your codebase is not AI infrastructure. KB Labs gives AI agents the same typed contracts, permission enforcement, and observability as everything else."
+          "title": "AI tooling needs a runtime, not a prompt.",
+          "body": "Dropping an LLM call into a repo is not infrastructure. Agents need typed contracts, capability manifests, worktree isolation, approval gates, and token budgets."
         },
         {
-          "title": "Because infrastructure should be code, not ceremony.",
-          "body": "Workflows, policies, pipelines — all version-controlled YAML. Reviewed, tested, and deployed the same way as the product code it serves."
+          "title": "Honest threat models over security theater.",
+          "body": "We state trade-offs plainly: worker-pool and subprocess stop agent mistakes fast; untrusted plugins get containers via backend.execute. Same manifest, right isolation tier."
         }
       ],
-      "whysEyebrow": "Why we build this",
-      "journeyTwitter": "X / Twitter",
-      "titleGradient": "open infrastructure",
-      "journeyGhDiscussions": "GitHub Discussions",
-      "storyEyebrow": "Origin",
-      "pullQuoteAuthor": "Kirill Baranov · Founder, KB Labs",
-      "storyPara2": "I published the first version as open source, then kept going. A review tool became a workflow engine, which became a plugin system, which became an infrastructure gateway. KB Labs is what happens when you can't stop.",
-      "titleEnd": "for engineers.",
-      "storyTitle": "From one overnight MVP to a full platform.",
-      "eyebrow": "About",
-      "pullQuoteMuted": "Every system boundary must be open for inspection, replacement, and extension.",
-      "journeyOr": "or on",
-      "founderBio2": "The platform is 145+ packages today. It manages its own releases, CI, and code review through itself. Public launch is summer 2026.",
-      "founderQuote": "I build what I wish I had. An infrastructure layer that's yours to own, inspect, and replace — without a migration project every time you change your mind.",
-      "storyPara3": "Today: 145+ packages, a real release pipeline, Go binaries for build orchestration and service management. Public launch is summer 2026. The source has been open the whole time.",
-      "titleStart": "Building",
-      "whysTitle": "Four principles behind every decision.",
       "pullQuote": "Open the closed.",
-      "timelineLabel": "Timeline",
-      "founderBio1": "I'm a frontend lead who built an AI review tool overnight and couldn't stop. I've been building KB Labs in public since 2025 — shipping code, writing about the decisions, and keeping the source open the whole way.",
-      "journeyContactLink": "Reach out directly.",
-      "founderTitle": "Founder · Frontend lead turned platform builder",
+      "pullQuoteMuted": "Every boundary must be open to inspect, replace, and extend.",
+      "pullQuoteAuthor": "Kirill Baranov · Founder, KB Labs",
+      "founderInitials": "KB",
+      "founderTitle": "Founder · Solo builder",
+      "founderBio1": "I started working full-time as a developer at 16, co-founded a web studio as CTO at 18, and later led frontend and web engineering teams through large-scale migrations under tight deadlines.",
+      "founderBio2": "I build KB Labs in public — 16 months, 10k+ commits, dogfooding its own releases, task-to-pr workflows, and code reviews every day.",
+      "founderQuote": "I build what I wish I had: a local-first engineering platform you actually own, inspect, and swap pieces out of without a migration project.",
+      "journeyText": "Follow the build in",
+      "journeyGhDiscussions": "GitHub Discussions",
+      "journeyOr": "or on",
+      "journeyTwitter": "X / Twitter",
       "journeyContact": "Want to talk?",
-      "timelineNow": "Now",
+      "journeyContactLink": "Reach out directly.",
       "stats": [
-        {
-          "value": "100%",
-          "label": "open source",
-          "description": "Every line auditable on GitHub"
-        },
-        {
-          "value": "0",
-          "label": "cloud dependencies",
-          "description": "Runs fully on your infrastructure"
-        },
-        {
-          "value": "20+",
-          "label": "plugins",
-          "description": "Marketplace entities available today"
-        },
-        {
-          "value": "1",
-          "label": "solo founder",
-          "description": "Building since 2025"
-        }
+        { "value": "Apache-2.0", "label": "open source", "description": "Audit, fork, self-host, or ship commercial work" },
+        { "value": "0", "label": "cloud dependencies", "description": "SQLite + filesystem defaults on your machine" },
+        { "value": "10k+", "label": "commits", "description": "16 months of building in public" },
+        { "value": "1", "label": "solo founder", "description": "Dogfooded daily on this monorepo" }
       ]
     }
   }

@@ -5,10 +5,20 @@ import { getMessages, getTranslations, setRequestLocale } from 'next-intl/server
 // Shared keys serialised into __NEXT_DATA__ for client components (nav, footer, ui, notFound).
 // request.ts already limits getMessages() to _shared + page chunk — we further restrict
 // what the client receives to only the keys needed by layout-level components.
-const CLIENT_SHARED_KEYS = ['nav', 'footer', 'ui', 'notFound'] as const;
+const CLIENT_SHARED_KEYS = ['nav', 'footer', 'ui', 'notFound', 'cookieBanner'] as const;
 import { Analytics } from '@/components/Analytics';
+import { AnnouncementBar } from '@/components/AnnouncementBar';
+import { RuntimeConfigProvider } from '@/components/RuntimeConfigProvider';
 import { ThemeApplicator } from '@/components/ThemeApplicator';
 import { DeferredCookieBanner } from '@/components/DeferredCookieBanner';
+import {
+  FOUNDER_GITHUB_URL,
+  GITHUB_URL,
+  NPM_ORG_URL,
+  SITE_NAME,
+  SITE_URL,
+  X_URL,
+} from '@/lib/site-config';
 import { routing } from '@/i18n/routing';
 import '../globals.css';
 import '@kb-labs/web-site-ui/tokens.css';
@@ -30,9 +40,6 @@ const bodyFont = localFont({
   variable: '--font-body',
   display: 'swap',
 });
-
-const SITE_URL = 'https://kblabs.ru';
-const SITE_NAME = 'KB Labs';
 
 type Props = {
   children: React.ReactNode;
@@ -73,13 +80,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 const organizationSchema = {
   '@context': 'https://schema.org',
   '@type': 'Organization',
-  name: 'KB Labs',
-  url: 'https://kblabs.ru',
-  logo: 'https://kblabs.ru/og-image.png',
-  foundingDate: '2024',
-  founder: { '@type': 'Person', name: 'Kirill Baranov', url: 'https://k-baranov.ru' },
-  sameAs: ['https://github.com/kb-labs-team/kb-labs', 'https://www.npmjs.com/org/kb-labs'],
-  description: 'Open-source self-hosted platform for engineering teams: workflow engine, AI infrastructure, plugin system, and developer tooling.',
+  name: SITE_NAME,
+  url: SITE_URL,
+  logo: `${SITE_URL}/en/opengraph-image`,
+  foundingDate: '2025',
+  founder: { '@type': 'Person', name: 'Kirill Baranov', url: FOUNDER_GITHUB_URL },
+  sameAs: [GITHUB_URL, NPM_ORG_URL, X_URL],
+  description:
+    'Apache-2.0 self-hosted Studio and MCP plugin platform for reliable AI engineering: worktree agents, capability manifests, approval-gated workflows, and pluggable adapters.',
 };
 
 export default async function LocaleLayout({ children, params }: Props) {
@@ -99,10 +107,13 @@ export default async function LocaleLayout({ children, params }: Props) {
       <body className={`${headingFont.variable} ${bodyFont.variable}`}>
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationSchema) }} />
         <NextIntlClientProvider messages={clientMessages}>
-          <ThemeApplicator />
-          {children}
-          <Analytics locale={locale} />
-          <DeferredCookieBanner />
+          <RuntimeConfigProvider>
+            <ThemeApplicator />
+            <AnnouncementBar locale={locale} />
+            {children}
+            <Analytics locale={locale} />
+            <DeferredCookieBanner />
+          </RuntimeConfigProvider>
         </NextIntlClientProvider>
       </body>
     </html>

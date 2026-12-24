@@ -3,6 +3,7 @@ import { setRequestLocale, getTranslations } from 'next-intl/server';
 import { routing } from '@/i18n/routing';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
+import { DOCS_URL } from '@/lib/site-config';
 import {
   AnimateOnScroll,
   BorderBeam,
@@ -187,7 +188,7 @@ export default async function ObservabilityPage({ params }: Props) {
                   {t('page.heroDescription')}
                 </p>
                 <div className="flex flex-wrap justify-center gap-3">
-                  <Button variant="primary" size="lg" href="https://docs.kblabs.ru/operations/observability" target="_blank" rel="noopener noreferrer">
+                  <Button variant="primary" size="lg" href={`${DOCS_URL}/operations/observability`} target="_blank" rel="noopener noreferrer">
                     {t('page.docsBtn')}
                   </Button>
                   <Button variant="secondary" size="lg" href={`/${locale}/install`}>
@@ -367,7 +368,7 @@ export default async function ObservabilityPage({ params }: Props) {
                     {t('page.ctaNote')}
                   </p>
                   <div className="flex flex-wrap justify-center gap-3">
-                    <Button variant="primary" size="lg" href="https://docs.kblabs.ru/operations/observability" target="_blank" rel="noopener noreferrer">
+                    <Button variant="primary" size="lg" href={`${DOCS_URL}/operations/observability`} target="_blank" rel="noopener noreferrer">
                       {t('page.docsBtn')}
                     </Button>
                     <Button variant="secondary" size="lg" href={`/${locale}/install`}>

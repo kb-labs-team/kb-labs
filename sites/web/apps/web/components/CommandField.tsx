@@ -1,17 +1,28 @@
 'use client';
 
+import { useCallback } from 'react';
 import { CopyButton } from './CopyButton';
+import { trackInstallCopy, trackInteraction } from '@/lib/analytics';
 
 interface Props {
   text: string;
   className?: string;
+  analyticsLabel?: string;
 }
 
 /**
  * Shared command / code field with gradient fade before the copy button.
  * Use this everywhere instead of the inline copy-field pattern.
  */
-export function CommandField({ text, className }: Props) {
+export function CommandField({ text, className, analyticsLabel }: Props) {
+  const handleCopy = useCallback(() => {
+    if (analyticsLabel) {
+      trackInteraction('command_copy', { label: analyticsLabel, command: text.slice(0, 120) });
+    } else {
+      trackInstallCopy(text);
+    }
+  }, [analyticsLabel, text]);
+
   return (
     <div
       className={[
@@ -34,7 +45,7 @@ export function CommandField({ text, className }: Props) {
 
       {/* copy button on top */}
       <div className="absolute inset-y-0 right-0 flex items-center pr-2">
-        <CopyButton text={text} />
+        <CopyButton text={text} onCopy={handleCopy} />
       </div>
     </div>
   );

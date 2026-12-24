@@ -3,6 +3,7 @@ import { setRequestLocale, getTranslations } from 'next-intl/server';
 import { routing } from '@/i18n/routing';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
+import { DOCS_URL } from '@/lib/site-config';
 import { ScreenshotLightbox } from '@/components/ScreenshotLightbox';
 import {
   AnimateOnScroll,
@@ -65,7 +66,7 @@ export default async function StudioPage({ params }: Props) {
                   <a href={`/${locale}/install`}>{t('hero.installBtn')}</a>
                 </Button>
                 <Button asChild variant="outline" size="lg">
-                  <a href="https://docs.kblabs.ru/services/studio" target="_blank" rel="noopener noreferrer">
+                  <a href={`${DOCS_URL}/services/studio`} target="_blank" rel="noopener noreferrer">
                     {t('hero.docsBtn')}
                     <ExternalLink className="ml-2 size-4" />
                   </a>
@@ -111,7 +112,7 @@ export default async function StudioPage({ params }: Props) {
                   {t('observability.description')}
                 </p>
                 <Button asChild variant="outline" size="sm">
-                  <a href="https://docs.kblabs.ru/services/studio" target="_blank" rel="noopener noreferrer">
+                  <a href={`${DOCS_URL}/services/studio`} target="_blank" rel="noopener noreferrer">
                     {t('observability.docsBtn')}
                     <ExternalLink className="ml-2 size-3.5" />
                   </a>
@@ -134,7 +135,7 @@ export default async function StudioPage({ params }: Props) {
                   {t('analytics.description')}
                 </p>
                 <Button asChild variant="outline" size="sm">
-                  <a href="https://docs.kblabs.ru/services/studio" target="_blank" rel="noopener noreferrer">
+                  <a href={`${DOCS_URL}/services/studio`} target="_blank" rel="noopener noreferrer">
                     {t('analytics.docsBtn')}
                     <ExternalLink className="ml-2 size-3.5" />
                   </a>
@@ -167,7 +168,7 @@ export default async function StudioPage({ params }: Props) {
                   {t('pluginPages.description')}
                 </p>
                 <Button asChild variant="outline" size="sm">
-                  <a href="https://docs.kblabs.ru/services/studio" target="_blank" rel="noopener noreferrer">
+                  <a href={`${DOCS_URL}/services/studio`} target="_blank" rel="noopener noreferrer">
                     {t('pluginPages.docsBtn')}
                     <ExternalLink className="ml-2 size-3.5" />
                   </a>
@@ -206,7 +207,7 @@ export default async function StudioPage({ params }: Props) {
                     <Button variant="primary" size="lg" href={`/${locale}/install`}>
                       {t('cta.installBtn')}
                     </Button>
-                    <Button variant="secondary" size="lg" href="https://docs.kblabs.ru/services/studio" target="_blank" rel="noopener noreferrer">
+                    <Button variant="secondary" size="lg" href={`${DOCS_URL}/services/studio`} target="_blank" rel="noopener noreferrer">
                       {t('cta.docsBtn')}
                     </Button>
                   </div>

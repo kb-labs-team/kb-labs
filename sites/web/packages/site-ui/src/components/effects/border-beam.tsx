@@ -34,15 +34,20 @@ export function BorderBeam({
         }
         .border-beam-${id} {
           position: absolute;
-          inset: -1px;
+          inset: 0;
+          padding: 1.5px;
           border-radius: inherit;
           background: conic-gradient(
             from var(--angle-${id}),
             transparent 0%,
-            ${colorFrom} 25%,
-            ${colorTo} 50%,
-            transparent 75%
+            transparent 65%,
+            ${colorFrom} 82%,
+            ${colorTo} 100%
           );
+          -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+          -webkit-mask-composite: xor;
+          mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+          mask-composite: exclude;
           animation: border-beam-${id} ${duration}s linear infinite;
           pointer-events: none;
         }

@@ -6,22 +6,25 @@ Cookies are small text files stored on your device by your browser when you visi
 
 ## What we use
 
-We use browser cookies and `localStorage` entries across three categories:
+We use browser cookies, `localStorage`, and `sessionStorage` entries across three categories:
 
-- **Essential** — required for the platform to work. Cannot be disabled. These include session authentication and CSRF protection.
+- **Essential** — required for the platform to work. Cannot be disabled. These include session authentication, CSRF protection, and storing your consent choice.
 - **Functional** — remember your preferences (theme, sidebar state). Disabling these means your preferences reset on each visit.
-- **Analytics** — anonymous usage data to help us improve the product. No personal data is included. Requires your consent on kblabs.ru (via the cookie banner). On docs.kblabs.ru only anonymous page views and explicit feedback are collected without a consent gate.
+- **Analytics** — optional browser storage that measures returning visits and multi-page funnels across reloads. Only written after you click **Accept** in the analytics banner. Default website analytics on kblabs.dev are strictly cookieless and use zero browser storage. On docs.kblabs.dev only anonymous page views and explicit feedback are collected without a consent gate.
 
-## Cookie & localStorage details
+## Cookie & storage details
 
 | Name | Type | Duration | Purpose |
 |---|---|---|---|
 | `kb_session` | Essential cookie | Session | Authenticates your session after login. Required for the platform to function. |
 | `kb_csrf` | Essential cookie | Session | CSRF protection token. Prevents cross-site request forgery attacks. |
 | `kb_prefs` | Functional cookie | 1 year | Stores UI preferences such as sidebar state and theme selection. |
-| `cookie-consent` | Essential localStorage | Persistent | Stores your cookie consent choice. Set when you interact with the consent banner. |
-| `kb_analytics` | Analytics localStorage | Persistent | Anonymous device credentials used to authenticate telemetry events. Only written after you accept analytics cookies. Not linked to your identity. |
-| `kb_docs_analytics` | Analytics localStorage | Persistent | Same as kb_analytics but scoped to docs.kblabs.ru. Contains only an anonymous device ID. |
+| `cookie-consent` | Essential localStorage | Persistent | Stores your analytics preference (`accepted` or `declined`). Set when you interact with the banner. |
+| `kb_analytics` | Analytics localStorage | Persistent | Anonymous device ID and credentials used to authenticate optional Tier 2 telemetry events. Only written after you accept. Not linked to your identity. |
+| `kb_analytics_session` | Analytics sessionStorage | Session | Tab-scoped session ID for optional Tier 2 funnel analysis across reloads. Only written after you accept. |
+| `kb_analytics_attr` | Analytics sessionStorage | Session | Landing path, referrer host, and UTM tags for the active tab. Only written after you accept. |
+| `kb_analytics_converted` | Analytics sessionStorage | Session | Tracks whether a conversion action occurred in the active tab. Only written after you accept. |
+| `kb_docs_analytics` | Analytics localStorage | Persistent | Same as `kb_analytics` but scoped to docs.kblabs.dev. Contains only an anonymous device ID. |
 
 ## Third-party cookies
 
@@ -42,4 +45,4 @@ We'll update this page if we add new cookies. Material changes will be notified 
 
 ## Contact
 
-Questions? Email [privacy@kblabs.ru](mailto:privacy@kblabs.ru).
+Questions? Email [privacy@kblabs.dev](mailto:privacy@kblabs.dev).

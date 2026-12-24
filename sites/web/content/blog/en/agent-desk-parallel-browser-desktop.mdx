@@ -1,0 +1,57 @@
+---
+title: "Agent Desk: Parallel Browser and Desktop Automation Without Focus Wars"
+description: How Agent Desk isolates parallel headless browser sessions, drives native macOS apps via accessibility tokens in the background, keeps dev credentials in Keychain, and hands off cleanly to humans.
+lang: en
+slug: agent-desk-parallel-browser-desktop
+date: '2026-12-15'
+author: Kirill Baranov
+tag: Agents
+excerpt: "Run two browser-using agents at once on your laptop and watch them steal focus, fight over your cursor, and leak dev passwords into prompts. Here is the architecture that stops the chaos."
+readTime: 6 min read
+tags:
+  - agents
+  - mcp
+  - automation
+---
+
+Running coding agents in parallel is easy in terminals and git worktrees. Running them against real UIs — web apps, localhost stands, and native desktop tools — falls apart fast.
+
+Launch two agents that drive a visible browser or click macOS windows and within thirty seconds:
+- One steals window focus while you are typing in your editor.
+- Both share cookies or fight over the same tab.
+- A desktop clicker hijacks your mouse cursor mid-sentence.
+- Someone pastes a staging password directly into the LLM prompt to "just log in quickly."
+
+**Agent Desk** (`agent-desk_hub` MCP hub) solves this by treating browser sessions, native desktop control, credentials, and human intervention as isolated, inspectable primitives.
+
+## 1. Parallel isolated headless browser sessions
+
+Instead of fighting over your personal Chrome profile, every agent spins up its own isolated headless session via MCP:
+
+- `browser_session_start` creates a clean, isolated session with zero shared cookies or tabs.
+- `browser_navigate`, `browser_snapshot`, `browser_inspect_layout`, and `browser_act` let the agent inspect DOM/layout and perform actions without popping a window in front of you.
+- `browser_session_close` tears it down cleanly when the check finishes.
+
+Checking a localhost preview stand (`http://127.0.0.1:3010`) from one agent while another tests Studio flows on port `3000` works completely in parallel with zero focus stealing.
+
+## 2. Background desktop control via accessibility trees
+
+When a task genuinely touches a native macOS app (System Settings, a firewall tool, a desktop client), raw pixel-coordinate scripts are brittle — move a window ten pixels and the script clicks the wrong button.
+
+Agent Desk delegates native control through `cua-driver` (`desktop_list_windows`, `desktop_inspect`, `desktop_act`, `desktop_run_steps`), operating against accessibility-tree snapshots with snapshot-bound element tokens. Actions target real UI elements in the background instead of hijacking your physical mouse cursor or breaking the moment a notification banner shifts layout.
+
+## 3. Credentials stay in macOS Keychain, not in prompts
+
+Pasting a dev password into a chat thread means that secret now lives inside prompt history, provider logs, and session transcripts.
+
+With `browser_auth_list` and `browser_auth_login`, agents request an approved dev login backed by **macOS Keychain**. The hub injects credentials directly into the browser session — the raw password never enters the LLM context window.
+
+## 4. Explicit human handoff and live Observer UI
+
+Automation should know where to stop. Anti-bot gates, CAPTCHAs, MFA prompts, payments, and sensitive approvals do not belong to an agent.
+
+Instead of retrying blindly or silently dying, an agent calls `desk_request_handoff` to pause and surface the exact step. With `desk_open_observer` (live Observer preview UI) and `desk_session_status`, the developer watches what is happening in the background session, completes the one human step directly, and hands control right back without losing session state.
+
+## Where the line sits
+
+Headless sessions and accessibility tokens fix focus wars, flaky coordinates, and secret hygiene. They do not turn every third-party website into an automation playground — explicit human handoffs remain a feature, not a bug. When three agents can verify your web UI and inspect native tools in parallel while your editor stays completely untouched, you actually trust them with end-to-end work.

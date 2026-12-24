@@ -146,82 +146,80 @@
   },
   "footer": {
     "sections": {
-      "community": {
-        "title": "Community",
-        "github": "GitHub",
-        "founder": "Kirill Baranov"
-      },
-      "resources": {
-        "title": "Resources",
-        "useCases": "Use Cases"
-      },
       "platform": {
         "title": "Platform",
-        "pluginSystem": "Plugin System",
-        "productOverview": "Product Overview",
-        "stateBroker": "State Broker",
-        "workflowEngine": "Workflow Engine"
-      },
-      "secure": {
-        "title": "Secure",
-        "terms": "Terms",
-        "dpa": "DPA",
-        "privacy": "Privacy",
-        "cookies": "Cookies",
-        "security": "Security"
-      },
-      "developers": {
-        "title": "Developers",
-        "kbDev": "kb-dev",
-        "cli": "CLI Reference",
-        "sdk": "SDK Reference",
-        "restApi": "REST API"
-      },
-      "build": {
+        "overview": "Overview",
         "studio": "Studio",
-        "docs": "Documentation"
+        "workflows": "Workflows",
+        "plugins": "Plugins",
+        "gateway": "Gateway",
+        "stateBroker": "State Broker"
       },
-      "start": {
-        "pricing": "Pricing",
-        "enterprise": "Enterprise"
-      },
-      "learn": {
-        "title": "Learn",
-        "demo": "Demo",
-        "roadmap": "Roadmap",
-        "changelog": "Changelog",
-        "blog": "Blog"
-      },
-      "marketplace": {
-        "title": "Marketplace",
-        "community": "Community Plugins",
-        "browse": "Browse Plugins",
-        "official": "Official Plugins"
+      "tools": {
+        "title": "Developer Tools",
+        "kbDev": "kb-dev",
+        "kbDevkit": "kb-devkit",
+        "kbDeploy": "kb-deploy",
+        "kbMonitor": "kb-monitor"
       },
       "solutions": {
         "title": "Solutions",
         "releaseAutomation": "Release Automation",
-        "aiGateway": "Gateway",
-        "monorepoOps": "Monorepo Ops",
-        "platformApi": "Platform Client",
         "codeIntelligence": "Code Intelligence",
-        "observability": "Observability",
-        "codeQuality": "Code Quality"
+        "codeQuality": "Code Quality",
+        "monorepoOps": "Monorepo Ops",
+        "platformApi": "Platform API",
+        "observability": "Observability"
+      },
+      "developers": {
+        "title": "Documentation",
+        "docs": "All Docs",
+        "sdk": "SDK Reference",
+        "cli": "CLI Reference",
+        "restApi": "REST API",
+        "studioGuide": "Studio Guide"
+      },
+      "marketplace": {
+        "title": "Marketplace",
+        "browse": "All Plugins",
+        "official": "Official",
+        "community": "Community",
+        "extensions": "Extensions"
+      },
+      "resources": {
+        "title": "Resources",
+        "blog": "Blog",
+        "useCases": "Use Cases",
+        "compare": "Compare",
+        "changelog": "Changelog",
+        "roadmap": "Roadmap"
       },
       "getStarted": {
         "title": "Get Started",
-        "demo": "Demo",
         "install": "Install",
+        "demo": "Live Demo",
         "pricing": "Pricing",
         "enterprise": "Enterprise"
       },
-      "roadmap": "Roadmap",
-      "compare": "Compare",
+      "legal": {
+        "title": "Trust & Legal",
+        "security": "Security",
+        "privacy": "Privacy",
+        "terms": "Terms",
+        "dpa": "DPA",
+        "cookies": "Cookies"
+      },
       "company": {
         "title": "Company",
-        "contact": "Contact",
         "about": "About",
-        "blog": "Blog"
+        "contact": "Contact"
+      },
+      "community": {
+        "title": "Community",
+        "github": "GitHub",
+        "x": "X",
+        "discord": "Discord",
+        "founder": "Kirill Baranov"
       }
     },
     "legal": "All rights reserved."
@@ -240,6 +238,14 @@
     "title": "Page not found"
   },
   "meta": {
-    "siteDescription": "Self-hosted AI control plane for developers. Workflows, agents, and plugins — on your own infrastructure."
+    "siteDescription": "Self-hosted Studio and MCP plugin platform for reliable AI engineering. Worktree agents, capability manifests, approval-gated workflows, and zero cloud lock-in."
+  },
+  "cookieBanner": {
+    "ariaLabel": "Analytics preferences",
+    "title": "Analytics & storage",
+    "description": "We collect minimal cookieless page stats without cookies or IP addresses. Accept optional browser storage to help us measure returning visits.",
+    "privacyLink": "Privacy policy",
+    "decline": "Essential only",
+    "accept": "Accept"
   }
 }

@@ -2,50 +2,61 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { useLocale } from 'next-intl';
-import { CONSENT_EVENT } from '@/lib/analytics';
+import { useLocale, useTranslations } from 'next-intl';
+import { CONSENT_EVENT, clearConsentedStorage } from '@/lib/analytics';
 
 export function CookieBanner() {
   const [visible, setVisible] = useState(false);
+  const locale = useLocale();
+  const t = useTranslations('cookieBanner');
 
   useEffect(() => {
-    if (!localStorage.getItem('cookie-consent')) {
-      setVisible(true);
+    try {
+      if (!localStorage.getItem('cookie-consent')) {
+        setVisible(true);
+      }
+    } catch {
+      // Ignore storage access errors in restricted browser contexts.
     }
   }, []);
 
   function accept() {
-    localStorage.setItem('cookie-consent', 'accepted');
+    try {
+      localStorage.setItem('cookie-consent', 'accepted');
+    } catch {}
     setVisible(false);
     window.dispatchEvent(new CustomEvent(CONSENT_EVENT));
   }
 
   function decline() {
-    localStorage.setItem('cookie-consent', 'declined');
+    try {
+      localStorage.setItem('cookie-consent', 'declined');
+    } catch {}
+    clearConsentedStorage();
     setVisible(false);
     window.dispatchEvent(new CustomEvent(CONSENT_EVENT));
   }
 
-  const locale = useLocale();
-
   if (!visible) return null;
 
   return (
-    <div className="cookie-banner" role="dialog" aria-label="Cookie consent">
+    <div className="cookie-banner" role="dialog" aria-label={t('ariaLabel')}>
       <div className="cookie-inner">
         <div className="cookie-text">
-          <span className="cookie-title">We use cookies</span>
+          <span className="cookie-title">{t('title')}</span>
           <span className="cookie-desc">
-            We use essential cookies to make our site work and analytics cookies to understand how you use it.{' '}
-            <Link href={`/${locale}/legal/privacy`} className="cookie-link">Privacy policy</Link>
+            {t('description')}{' '}
+            <Link href={`/${locale}/legal/privacy`} className="cookie-link">
+              {t('privacyLink')}
+            </Link>
           </span>
         </div>
         <div className="cookie-actions">
           <button className="cookie-btn-decline" onClick={decline}>
-            Decline
+            {t('decline')}
           </button>
           <button className="cookie-btn-accept" onClick={accept}>
-            Accept all
+            {t('accept')}
           </button>
         </div>
       </div>
