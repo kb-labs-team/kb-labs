@@ -168,6 +168,76 @@ describe('Registry adapter installation', () => {
     expect(await readMarketplaceLock(root, new DiagnosticCollector())).toBeNull();
   });
 
+  // case: S-268.1
+  it('enforces canonicalIdentity instead of artifact package name during ordered registry install', async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'marketplace-ordered-canonical-'));
+    const packageName = '@vendor/plugin-artifact';
+    const canonicalIdentity = '@kb-labs/ordered-plugin';
+    const version = '1.0.0';
+    const packageRoot = path.join(root, 'artifact');
+    await fs.mkdir(path.join(packageRoot, 'dist'), { recursive: true });
+    await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({
+      name: packageName,
+      version,
+      type: 'module',
+      kbLabs: { manifest: './kb.plugin.json' },
+    }));
+    await fs.writeFile(path.join(packageRoot, 'kb.plugin.json'), JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: canonicalIdentity,
+      version,
+      cli: { commands: [{ id: 'hello', describe: 'test', handler: './dist/hello.js' }] },
+    }));
+    await fs.writeFile(path.join(packageRoot, 'dist/manifest.js'), `export const manifest = ${JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: canonicalIdentity,
+      version,
+      cli: { commands: [{ id: 'hello', describe: 'test', handler: './dist/hello.js' }] },
+    })};`);
+
+    const integrity = `sha256-${createHash('sha256').update('plugin bytes').digest('base64')}`;
+    const signatureSubject = `author/${packageName}`;
+    const resolved: ResolvedPackage = {
+      id: packageName,
+      canonicalIdentity,
+      version,
+      integrity,
+      primaryKind: 'plugin',
+      source: 'marketplace',
+      signatureSubject,
+      signature: {
+        algorithm: 'ed25519',
+        value: sign(null, Buffer.from(JSON.stringify({ integrity, pkg: `${signatureSubject}@${version}` })), keys.privateKey).toString('base64'),
+        signer: 'test',
+        signedAt: new Date(0).toISOString(),
+        verifiedChecks: [],
+      },
+    };
+    const source: MarketplaceSource = {
+      kind: 'registry',
+      registrySourceUrl: 'https://registry.example.test',
+      verificationKey: publicKey,
+      resolveIdentity: vi.fn(async () => ({ status: 'found' as const, package: resolved })),
+      resolve: vi.fn(async () => resolved),
+      install: vi.fn(async (): Promise<InstalledPackage> => ({
+        id: packageName, version, packageRoot, integrity,
+        artifactSha256: createHash('sha256').update('plugin bytes').digest('hex'),
+      })),
+      remove: vi.fn(async () => undefined),
+      commitInstall: vi.fn(async () => undefined),
+      rollbackInstall: vi.fn(async () => undefined),
+    };
+    const service = new MarketplaceService({
+      platformRoot: root,
+      sources: [source],
+      logger: new NoOpLogger(),
+      resolveSelectedAdapterSlot: async () => null,
+    });
+
+    const result = await service.install({ scope: 'platform' }, [canonicalIdentity]);
+    expect(result.installed).toEqual([expect.objectContaining({ id: canonicalIdentity, version, source: 'registry' })]);
+  });
+
   // case: S-338.8
   it('restores a previously installed artifact and lock when manifest identity differs from Registry identity', async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'marketplace-canonical-adapter-mismatch-'));

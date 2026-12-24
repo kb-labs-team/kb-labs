@@ -54,6 +54,7 @@ interface RegistrySummary {
   handle: string;
   name: string;
   fullName: string;
+  identity?: string;
   version: string;
   description?: string;
   author?: RegistryAuthor | string;
@@ -96,7 +97,7 @@ function summaryToItem(s: RegistrySummary, detail?: RegistryEntryDetail): Market
     description: s.description ?? '',
     longDescription: s.description ?? '',
     tags: s.keywords ?? [],
-    installCmd: `kb marketplace install kb:${s.fullName}`,
+    installCmd: `kb marketplace install ${s.identity ?? s.fullName}`,
     weeklyDownloads: s.installs,
     stars: 0,
     updatedAt: s.publishedAt.slice(0, 10),

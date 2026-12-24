@@ -98,6 +98,58 @@ export function registryCatalogItems(entries: MarketplacePackageSummary[]): Cata
   });
 }
 
+interface ParsedSemver {
+  major: number;
+  minor: number;
+  patch: number;
+  prerelease: string[];
+}
+
+function parseSemver(raw: string | undefined): ParsedSemver | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^v/, '').split('+')[0] ?? '';
+  const dashIndex = cleaned.indexOf('-');
+  const core = dashIndex >= 0 ? cleaned.slice(0, dashIndex) : cleaned;
+  const pre = dashIndex >= 0 ? cleaned.slice(dashIndex + 1) : '';
+  const parts = core.split('.');
+  if (parts.length !== 3 || parts.some(part => !/^\d+$/.test(part))) return null;
+  return {
+    major: Number(parts[0]),
+    minor: Number(parts[1]),
+    patch: Number(parts[2]),
+    prerelease: pre ? pre.split('.') : [],
+  };
+}
+
+/** Returns true when availableVersion is strictly higher than installedVersion (SemVer). */
+export function isUpdateAvailable(installedVersion: string | undefined, availableVersion: string | undefined): boolean {
+  const installed = parseSemver(installedVersion);
+  const available = parseSemver(availableVersion);
+  if (!installed || !available) return false;
+  if (available.major !== installed.major) return available.major > installed.major;
+  if (available.minor !== installed.minor) return available.minor > installed.minor;
+  if (available.patch !== installed.patch) return available.patch > installed.patch;
+  if (installed.prerelease.length === 0 && available.prerelease.length > 0) return false;
+  if (installed.prerelease.length > 0 && available.prerelease.length === 0) return true;
+  const len = Math.max(installed.prerelease.length, available.prerelease.length);
+  for (let i = 0; i < len; i++) {
+    const a = available.prerelease[i];
+    const b = installed.prerelease[i];
+    if (a === undefined) return false;
+    if (b === undefined) return true;
+    const aNum = /^\d+$/.test(a);
+    const bNum = /^\d+$/.test(b);
+    if (aNum && bNum) {
+      if (Number(a) !== Number(b)) return Number(a) > Number(b);
+    } else if (aNum !== bNum) {
+      return !aNum;
+    } else if (a !== b) {
+      return a > b;
+    }
+  }
+  return false;
+}
+
 export function filterCatalogItems(
   items: CatalogItem[], query: string, kind: KindFilter, source: SourceFilter,
 ): CatalogItem[] {

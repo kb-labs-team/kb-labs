@@ -186,6 +186,29 @@ describe('RegistryPackageSource', () => {
     expect(requestedUrl).toBe('https://registry.test/api/v1/resolve?identity=%40kb-labs%2Ftest&version=1.0.0');
   });
 
+  it('forwards the requested or configured release channel during Registry resolution', async () => {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      requestedUrls.push(String(input));
+      return new Response(JSON.stringify({
+        status: 'found', package: { id: '@kb-labs/test', version: '1.0.0-canary.1', integrity: 'sha256-fixture', primaryKind: 'plugin' },
+      }), { status: 200 });
+    }));
+
+    const source = new RegistryPackageSource({
+      registryUrl: 'https://registry.test',
+      signingPublicKey: 'test-key',
+      channel: 'candidate',
+    });
+    await source.resolveIdentity('@kb-labs/test');
+    await source.resolveIdentity('@kb-labs/test', { channel: 'canary' });
+
+    expect(requestedUrls).toEqual([
+      'https://registry.test/api/v1/resolve?identity=%40kb-labs%2Ftest&channel=candidate',
+      'https://registry.test/api/v1/resolve?identity=%40kb-labs%2Ftest&channel=canary',
+    ]);
+  });
+
   it('classifies Registry authentication and transport failures without returning not-found', async () => {
     const source = new RegistryPackageSource({ registryUrl: 'https://registry.test', signingPublicKey: 'test-key' });
     vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 401 })));

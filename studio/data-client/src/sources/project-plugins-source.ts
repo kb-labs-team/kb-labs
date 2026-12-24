@@ -18,6 +18,7 @@ export type ProjectPluginEntry = MarketplaceInstalledPackage;
 export interface ProjectPluginsDataSource {
   listPlugins(projectId: string): Promise<ProjectPluginEntry[]>;
   installPlugin(projectId: string, spec: string): Promise<unknown>;
+  updatePlugin(projectId: string, packageId: string): Promise<unknown>;
   uninstallPlugin(projectId: string, packageId: string): Promise<{ id: string; removed: boolean }>;
   enablePlugin(projectId: string, packageId: string): Promise<{ id: string; enabled: boolean }>;
   disablePlugin(projectId: string, packageId: string): Promise<{ id: string; enabled: boolean }>;

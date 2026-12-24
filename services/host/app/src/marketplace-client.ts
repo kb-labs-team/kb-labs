@@ -48,6 +48,12 @@ export interface UninstallPackagesParams {
   projectRoot?: string;
 }
 
+export interface UpdatePackagesParams {
+  packageIds?: string[];
+  scope: "platform" | "project";
+  projectRoot?: string;
+}
+
 export interface InstallRegistryPackageParams {
   spec: string;
   scope: "project";
@@ -142,6 +148,18 @@ export class MarketplaceClient {
   async uninstallPackages(params: UninstallPackagesParams, auth?: AuthContext): Promise<void> {
     const url = this.endpoint("/packages/uninstall");
     await this.request<unknown>(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...forwardedIdentityHeaders(auth, this.internalSecret),
+      },
+      body: JSON.stringify(params),
+    });
+  }
+
+  async updatePackages(params: UpdatePackagesParams, auth?: AuthContext): Promise<unknown> {
+    const url = this.endpoint("/packages/update");
+    return this.request<unknown>(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

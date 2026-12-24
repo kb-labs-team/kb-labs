@@ -1022,7 +1022,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           'Declare the ID in its KB manifest and retry the install.',
         );
       }
-      const expectedCanonicalId = bootstrap?.expectedId ?? (requiredSource === 'registry' ? expectedRegistryIdentity : resolved.id);
+      const expectedCanonicalId = bootstrap?.expectedId ?? resolved.canonicalIdentity ?? resolved.id;
       if (canonicalId !== expectedCanonicalId) {
         throw new InvalidEntityError(
           `Package requested as "${expectedCanonicalId}" declares manifest identity "${canonicalId}". ` +

@@ -47,6 +47,14 @@ export class MockProjectPluginsSource implements ProjectPluginsDataSource {
     return { installed: [{ id }] };
   }
 
+  async updatePlugin(projectId: string, packageId: string): Promise<unknown> {
+    const found = this.entriesFor(projectId).find((entry) => entry.id === packageId);
+    if (!found) {
+      throw new KBError(errorCodes.NOT_FOUND, `No plugin "${packageId}" in this project.`, 404);
+    }
+    return { installed: [{ id: found.id, version: found.version, primaryKind: found.primaryKind }], warnings: [], scope: 'project' };
+  }
+
   async uninstallPlugin(projectId: string, packageId: string): Promise<{ id: string; removed: boolean }> {
     const entries = this.entriesFor(projectId);
     const index = entries.findIndex((entry) => entry.id === packageId);

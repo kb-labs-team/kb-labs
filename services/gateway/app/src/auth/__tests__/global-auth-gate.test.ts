@@ -524,8 +524,30 @@ describe('Gateway global auth gate', () => {
     expect(isPlatformPublicRoute('GET', '/api/v1/projects/prj_demo/marketplace-registry/api/v1/packages/acme/pkg')).toBe(true);
     expect(isPlatformPublicRoute('GET', '/api/v1/marketplace-registry/api/v1/resolve')).toBe(true);
     expect(isPlatformPublicRoute('GET', '/api/v1/marketplace-registry/api/v1/packages/acme/pkg/1.2.3/tarball')).toBe(true);
+    expect(isPlatformPublicRoute('GET', '/api/v1/marketplace-registry/api/v1/packages/acme/pkg/channels')).toBe(true);
     expect(isPlatformPublicRoute('GET', '/api/v1/projects/prj_demo/marketplace-registry/api/v1/resolve')).toBe(true);
     expect(isPlatformPublicRoute('GET', '/api/v1/projects/prj_demo/marketplace-registry/api/v1/packages/acme/pkg/1.2.3/tarball')).toBe(true);
+    expect(isPlatformPublicRoute('GET', '/api/v1/projects/prj_demo/marketplace-registry/api/v1/packages/acme/pkg/channels')).toBe(true);
+    // Public /api/v1/registry alias reads (GET & HEAD)
+    for (const method of ['GET', 'HEAD'] as const) {
+      expect(isPlatformPublicRoute(method, '/api/v1/registry/resolve')).toBe(true);
+      expect(isPlatformPublicRoute(method, '/api/v1/registry/packages')).toBe(true);
+      expect(isPlatformPublicRoute(method, '/api/v1/registry/packages/acme/pkg')).toBe(true);
+      expect(isPlatformPublicRoute(method, '/api/v1/registry/packages/acme/pkg/stats')).toBe(true);
+      expect(isPlatformPublicRoute(method, '/api/v1/registry/packages/acme/pkg/channels')).toBe(true);
+      expect(isPlatformPublicRoute(method, '/api/v1/registry/packages/acme/pkg/1.2.3/tarball')).toBe(true);
+    }
+    // Mutating, private, and admin routes remain strictly authenticated
+    expect(isPlatformPublicRoute('POST', '/api/v1/registry/resolve')).toBe(false);
+    expect(isPlatformPublicRoute('POST', '/api/v1/registry/packages/publish')).toBe(false);
+    expect(isPlatformPublicRoute('PATCH', '/api/v1/registry/packages/acme/pkg/meta')).toBe(false);
+    expect(isPlatformPublicRoute('POST', '/api/v1/registry/packages/acme/pkg/1.2.3/yank')).toBe(false);
+    expect(isPlatformPublicRoute('POST', '/api/v1/registry/packages/acme/pkg/deprecate')).toBe(false);
+    expect(isPlatformPublicRoute('POST', '/api/v1/registry/packages/acme/pkg/channels/stable/promote')).toBe(false);
+    expect(isPlatformPublicRoute('POST', '/api/v1/registry/packages/acme/pkg/share/token')).toBe(false);
+    expect(isPlatformPublicRoute('POST', '/api/v1/registry/packages/acme/pkg/share/allowlist')).toBe(false);
+    expect(isPlatformPublicRoute('GET', '/api/v1/registry/my/packages')).toBe(false);
+    expect(isPlatformPublicRoute('POST', '/api/v1/registry/admin/packages/acme/pkg/feature')).toBe(false);
     expect(isPlatformPublicRoute('POST', '/api/v1/marketplace-registry/api/v1/resolve')).toBe(false);
     expect(isPlatformPublicRoute('GET', '/api/v1/marketplace-registry/api/v1/packages/acme/pkg/versions')).toBe(false);
     expect(isPlatformPublicRoute('GET', '/api/v1/plugins/custom/health')).toBe(false);
