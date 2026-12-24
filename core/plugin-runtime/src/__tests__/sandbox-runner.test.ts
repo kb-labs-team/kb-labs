@@ -621,4 +621,34 @@ describe('Sandbox Runner', () => {
       expect(true).toBe(true);
     });
   });
+
+  describe('degraded analytics proxy', () => {
+    it('runs a handler in-process without failing when platform.analytics throws on getSource/setSource', async () => {
+      const handlerPath = join(testDir, 'no-analytics-handler.js');
+      writeFileSync(handlerPath, `export default { async execute() { return { ok: true }; } };`);
+      const degradedAnalytics = new Proxy(Object.create(null), {
+        get(_target, property) {
+          if (property === 'then' || typeof property === 'symbol') return undefined;
+          throw new Error('analytics degraded');
+        },
+      });
+      const result = await runInProcess({
+        descriptor: {
+          hostType: 'cli',
+          pluginId: '@kb-labs/test',
+          pluginVersion: '1.0.0',
+          requestId: 'req-degraded-analytics',
+          handlerId: 'test:no-analytics',
+          permissions: {},
+          hostContext: { host: 'cli', binaryName: 'kb', argv: [], flags: {} },
+        },
+        platform: { ...mockPlatform, analytics: degradedAnalytics },
+        ui: mockUI,
+        handlerPath,
+        input: {},
+        cwd: testDir,
+      });
+      expect(result.data).toEqual({ ok: true });
+    });
+  });
 });

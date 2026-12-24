@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AnalyticsReadHost, issueAnalyticsReadScope } from './analytics-read-host.js';
+import { AnalyticsReadHost, bindPluginAnalytics, issueAnalyticsReadScope } from './analytics-read-host.js';
+import { AdapterUnavailableError } from './errors.js';
 import type { IAnalytics, StatsQuery } from './adapters/analytics.js';
 
 const query: StatsQuery = {
@@ -61,5 +62,45 @@ describe('governed analytics aggregates', () => {
     const host = new AnalyticsReadHost({ track: vi.fn(), identify: vi.fn(), flush: vi.fn() });
     const scope = issueAnalyticsReadScope({ pluginId: 'usage', types: ['llm.completion.completed', 'llm.stream.completed'] });
     await expect(host.getDailyStats(scope, query)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+});
+
+describe('bindPluginAnalytics', () => {
+  it('does not eagerly access analytics methods on a degraded proxy until invoked', () => {
+    const unavailable = new AdapterUnavailableError('analytics', 'load-failed', 'analytics unavailable');
+    const throwingProxy = new Proxy(Object.create(null) as IAnalytics, {
+      get(_target, property) {
+        if (property === 'then' || typeof property === 'symbol') return undefined;
+        throw unavailable;
+      },
+    });
+    const host = new AnalyticsReadHost({ track: vi.fn(), identify: vi.fn(), flush: vi.fn() });
+
+    const bound = bindPluginAnalytics(throwingProxy, host, 'scope-token');
+    expect(typeof bound.track).toBe('function');
+    expect(typeof bound.identify).toBe('function');
+    expect(typeof bound.flush).toBe('function');
+
+    expect(() => bound.track('event.name', { a: 1 })).toThrow(AdapterUnavailableError);
+    expect(() => bound.identify('user-1')).toThrow(AdapterUnavailableError);
+    expect(() => bound.flush()).toThrow(AdapterUnavailableError);
+  });
+
+  it('forwards track, identify, and flush lazily to the underlying analytics adapter', async () => {
+    const analytics: IAnalytics = {
+      track: vi.fn(async () => {}),
+      identify: vi.fn(async () => {}),
+      flush: vi.fn(async () => {}),
+    };
+    const host = new AnalyticsReadHost(analytics);
+
+    const bound = bindPluginAnalytics(analytics, host, 'scope-token');
+    await bound.track('evt', { ok: true });
+    await bound.identify('u1', { role: 'dev' });
+    await bound.flush();
+
+    expect(analytics.track).toHaveBeenCalledWith('evt', { ok: true });
+    expect(analytics.identify).toHaveBeenCalledWith('u1', { role: 'dev' });
+    expect(analytics.flush).toHaveBeenCalledTimes(1);
   });
 });

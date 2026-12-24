@@ -548,6 +548,7 @@ export async function initPlatform(
     workspaceRoot?: string;
     hostServiceEnvironment?: HostServiceEnvironment;
     catalog?: IEntityRegistry;
+    builtinAdapters?: boolean;
   } = {},
 ): Promise<PlatformContainer> {
   const {
@@ -556,6 +557,7 @@ export async function initPlatform(
     workspaceRoot,
     hostServiceEnvironment,
     catalog: suppliedCatalog,
+    builtinAdapters = false,
   } = options;
 
   if (workspaceDevelopment && !workspaceRoot) {
@@ -577,13 +579,15 @@ export async function initPlatform(
   const installedPlatform = Boolean(platformRoot) || await fs.access(path.join(adapterRoot, '.kb', 'marketplace.lock'))
     .then(() => true)
     .catch(() => false);
-  const configuredPackages = Object.entries(config.adapters ?? {}).flatMap(([slot, value]) =>
-    normalizeAdapterValue(value as AdapterValue).map(modulePath => ({
-      packageName: modulePath.split('/').slice(0, 2).join('/'),
-      slot,
-    })),
-  );
-  const workspaceAdapters: CatalogOpenOptions['workspaceAdapters'] = workspaceDevelopment
+  const configuredPackages = builtinAdapters
+    ? []
+    : Object.entries(config.adapters ?? {}).flatMap(([slot, value]) =>
+        normalizeAdapterValue(value as AdapterValue).map(modulePath => ({
+          packageName: modulePath.split('/').slice(0, 2).join('/'),
+          slot,
+        })),
+      );
+  const workspaceAdapters: CatalogOpenOptions['workspaceAdapters'] = workspaceDevelopment && !builtinAdapters
     ? { development: true, workspaceRoot: workspaceRoot!, configuredPackages }
     : { development: false, configuredPackages };
   const catalog = suppliedCatalog ?? await openCatalog({ platformRoot: adapterRoot, projectRoot: cwd }, {
@@ -591,13 +595,17 @@ export async function initPlatform(
       sameLocation: true,
       rawConfig: { platform: { mode: workspaceDevelopment ? 'development' : 'installed' } },
     }),
-    workspaceAdapters,
+    ...(builtinAdapters ? {} : { workspaceAdapters }),
   });
-  const discoveredAdapters = await loadCatalogAdapterEntries(catalog.adapters(), workspaceAdapters);
-  const defaultedConfig = resolveDiscoveredAdapterDefaults({
-    adapters: (config.adapters ?? {}) as Record<string, unknown>,
-    adapterOptions: config.adapterOptions ?? {},
-  }, discoveredAdapters, cwd);
+  const discoveredAdapters = builtinAdapters
+    ? new Map()
+    : await loadCatalogAdapterEntries(catalog.adapters(), workspaceAdapters);
+  const defaultedConfig = builtinAdapters
+    ? { adapters: {}, adapterOptions: {} }
+    : resolveDiscoveredAdapterDefaults({
+        adapters: (config.adapters ?? {}) as Record<string, unknown>,
+        adapterOptions: config.adapterOptions ?? {},
+      }, discoveredAdapters, cwd);
   const adapters = defaultedConfig.adapters as NonNullable<PlatformConfig['adapters']>;
   const adapterOptions = defaultedConfig.adapterOptions as NonNullable<PlatformConfig['adapterOptions']>;
 
@@ -957,7 +965,7 @@ export async function initPlatform(
     fillAdapterFallbacksAndRecord(
       platform,
       adapters as Record<string, AdapterValue | undefined>,
-      installedPlatform,
+      installedPlatform && !builtinAdapters,
       adapterLoadFailures,
       adapterRoot,
       workspaceDevelopment,
@@ -1340,11 +1348,9 @@ export async function initPlatform(
         try {
           const module = await loadModule(adapterPackage);
           const rawLoaded = await module.createAdapter(llmOptions, {}) as unknown as ILLM;
-          const analytics = platform.analytics;
-          const withAnalytics =
-            analytics && analytics.constructor.name !== 'NoOpAnalytics'
-              ? new AnalyticsLLM(rawLoaded, analytics, core.pricing)
-              : rawLoaded;
+          const withAnalytics = platform.isReal('analytics')
+            ? new AnalyticsLLM(rawLoaded, platform.analytics, core.pricing)
+            : rawLoaded;
           return createDefaultExecutionPolicyLLM(withAnalytics, executionDefaults);
         } catch (error) {
           platform.logger.warn(`Failed to load adapter ${adapterPackage}`, {
