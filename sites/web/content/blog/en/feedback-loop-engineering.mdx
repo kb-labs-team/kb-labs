@@ -1,0 +1,76 @@
+---
+title: "Feedback Loop Engineering: Why Verification Latency Is the Real Bottleneck for Coding Agents"
+description: Real CI numbers from KB Labs (21:42 to ~8 min wall-clock and 2,362 to ~300 Ubuntu-minutes/day) and why fast verification loops multiply coding agent throughput.
+lang: en
+slug: feedback-loop-engineering
+date: '2026-12-20'
+author: Kirill Baranov
+tag: Engineering
+excerpt: "With humans, a 22-minute CI run is annoying. With parallel coding agents running dozens of edit-verify cycles a day, slow feedback burns your wall-clock, your context window, and your compute budget."
+readTime: 7 min read
+tags:
+  - ci
+  - agents
+  - performance
+---
+
+Teams evaluating AI coding tools spend hours comparing model benchmarks and almost zero time measuring how long it takes to verify one edit.
+
+That math breaks as soon as agents enter the loop. A human developer might trigger a full build and E2E run six times a day. Three parallel coding agents working on separate branches can trigger forty verification loops before dinner. If your feedback loop takes 22 minutes, your agents are not moving fast — they are idling, losing context, and stacking speculative commits on top of unverified assumptions.
+
+In KB Labs, treating verification latency as a first-class engineering problem reshaped both our CI (`ADR-0017`, `ADR-0018`, `ADR-0038`) and our local dev loop.
+
+## Step 1: Measure before touching a single YAML line
+
+Our baseline E2E pipeline on 170 TypeScript workspaces clocked in at **21 minutes 42 seconds** (`ADR-0017`, run `26000866859`). Before trying any optimization, Phase 0 added a `timings.json` emitter querying the GitHub Actions API so every change could be diffed step by step:
+
+| Step | Duration | Share |
+|---|---:|---:|
+| Build all packages (170 TS workspaces) | 461s | 35% |
+| Run E2E tests (8 sequential suites) | 279s | 21% |
+| Publish ~25 packages to Verdaccio | 162s | 12% |
+| Pack `@kb-labs/*` tarballs | 75s | 6% |
+| Docker buildx cache + image builds | 119s | 9% |
+| Everything else | ~206s | 17% |
+| **Total wall-clock** | **~21:42** | **100%** |
+
+That table killed the usual knee-jerk instinct ("just parallelize the tests"). Even making tests take 0 seconds would have left 17 minutes on the table. Three bottlenecks owned 68% of the clock: build (35%), sequential E2E (21%), and Verdaccio publishing (12%).
+
+Persisting the `kb-devkit` content-addressable store across PR runs dropped warm builds from **461s down to 30–60s**, and sharding the 8 E2E suites brought typical feedback down from **~22 minutes to ~8 minutes**.
+
+## Step 2: Watch the hidden compute bill
+
+Fast wall-clock alone is only half the story. Right after that speedup, we measured total compute consumed across a single intense 24-hour sprint (`ADR-0018`): **2,362 Ubuntu-minutes in one day**.
+
+- E2E Platform Tests: **808 min** (34%)
+- CI: **662 min** (28%)
+- CodeQL on push: **633 min** (27%)
+- Deploy: **220 min** (9%)
+
+On a private repo, that burns through GitHub's free tier in under a week. Even on public OSS where runners are free, queueing redundant runs starves every active branch of feedback.
+
+Three boring fixes cut steady-state consumption down to **200–400 min/day** without hiding failures:
+
+1. **`paths-ignore` where changes provably cannot fail the suite.** Markdown edits, `docs/**`, and `sites/**` no longer trigger Platform E2E. (`ci.yml` still lints and typechecks `sites/**` because it is a workspace package.)
+2. **`concurrency: cancel-in-progress` keyed by `github.ref`.** Previously it was keyed by `github.sha`, which left obsolete pushes running side-by-side. Rapid sequences now cancel stale runs visibly and spend compute only on the latest commit.
+3. **One-command visibility (`scripts/ci-status.sh`).** Skipping work silently destroys trust. Maintainers and agents can check latest status, 24h budget breakdown, and multi-day pass/fail counts directly from the terminal.
+
+## Step 3: Split fast PR lanes from cold authoritative builds
+
+Speed cannot come at the cost of lying to yourself. In `ADR-0038`, we drew a hard line between two CI modes:
+
+- **`read-write` (PR and affected lanes):** restores `kb-devkit` CAS and BuildKit GHA caches for fast iteration.
+- **`off` (main, scheduled, release lanes):** builds, packs, publishes, and builds Docker images **completely cold**. No derived-output cache is restored or written.
+
+That separation prevents the worst failure mode in cached CI: a stale derived artifact hiding a broken release until a user installs it.
+
+## Step 4: Shrink the local inner loop
+
+The cheapest CI run is the one an agent does not need to push to learn something obvious. Two local rules cut round-trips dramatically:
+
+- **Incremental affected builds:** `kb-devkit run build --affected` skips untouched packages in the dependency graph instead of running a blind monorepo rebuild.
+- **Isolated parallel dev stands:** binding project service modules to ephemeral ports (`#857`) lets multiple agents or worktrees boot clean local Studio stands side by side with zero port collisions and zero manual `--net-offset` juggling.
+
+## The takeaway
+
+When people optimize for coding agents, they tweak system prompts. Experienced teams optimize the feedback loop first: seconds for local checks, single-digit minutes for warm PR verification, cold authoritative gates for releases, and zero wasted runs in between.

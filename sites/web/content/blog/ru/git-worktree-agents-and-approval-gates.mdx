@@ -1,0 +1,80 @@
+---
+title: "Изолированные git worktree и контролируемые хостом approval-гейты для AI-агентов"
+description: Как KB Labs запускает агентов в отдельных git worktree, отключает project MCP внутри изоляции и проверяет сохранённые команды через SHA-256 scope на стороне хоста.
+lang: ru
+slug: git-worktree-agents-and-approval-gates
+date: '2026-12-14'
+author: Kirill Baranov
+tag: Agents
+excerpt: "Когда агент правит вашу текущую рабочую папку, диффы перемешиваются, а выбор сводится к YOLO-режиму или усталости от диалогов. Раздельные worktree и строгий хост-контроль решают обе проблемы."
+readTime: 7 мин чтения
+tags:
+  - agents
+  - git
+  - workflows
+---
+
+Когда coding-агент редактирует ту же директорию, в которой вы сейчас работаете, проблемы начинаются сразу: недоделанные правки смешиваются с вашими, а одна неудачная команда ломает сборку.
+
+Обычно команды качаются между двумя крайностями:
+
+1. **YOLO-режим** — разрешить агенту всё и надеяться, что `git reset --hard` спасёт.
+2. **Усталость от подтверждений** — нажать «Разрешить» сорок раз на `git status` и `pwd`, перестать читать модалки и случайно пропустить разрушительную команду.
+
+В KB Labs это закрыто тремя простыми механизмами на стороне хоста.
+
+## 1. Отдельный git worktree на каждый прогон
+
+Вместо правок в текущей ветке прогон выполняется в изолированном git worktree (`workingDir`). Агент меняет файлы, гоняет проверки и оставляет чистый дифф в своём чекауте. Вы смотрите unified diff по каждому файлу в Studio, принимаете результат или откатываете его — локальное состояние редактора не страдает.
+
+Worktree создаётся за миллисекунды и почти не ест диск, в отличие от полного контейнера или VM на каждый вопрос.
+
+## 2. Изолированный прогон не может дотянуться до основного чекаута
+
+Изоляция через worktree ломается в секунду, если агент вызовет инструмент, работающий с вашим настоящим `projectRoot`. Этот инвариант явно закреплён в `plugins/agents/src/rest/handlers/run-handler.ts`:
+
+```typescript
+const projectRoot = await fs.promises.realpath(ctx.cwd);
+// Project MCP processes can act on the project checkout. Isolated runs
+// cannot grant that broader scope.
+const mcp = workingDir === projectRoot ? new ProjectMcpService(projectRoot) : undefined;
+
+const threads = createProjectThreadService({
+  root: ctx.cwd, currentId: sessionId, runId, lineage: threadDelivery?.lineage,
+  ...(workingDir === projectRoot ? {
+    dispatch: (target: string, delivery: ThreadDelivery) =>
+      dispatchThreadMessage(ctx, target, delivery, policy),
+  } : {}),
+});
+```
+
+Оба пути нормализуются через `fs.promises.realpath`, поэтому симлинки не могут подменить равенство. Внутри изолированного worktree:
+
+- `ProjectMcpService` равен `undefined` — проектные MCP-процессы не получают доступ к основному репозиторию.
+- Межтредовый `dispatch` отключён — изолированный прогон не может переслать задачу в другой тред с более широкими правами.
+
+## 3. Approval-список контролирует хост, по точному совпадению
+
+Чтобы убрать усталость от кликов и не открыть дыру, сохранённые разрешения хранятся в `projectToolApprovals` (`plugins/agents/src/core/tools/project-tool-approvals.ts`). Ни файл из репозитория, ни промпт, ни аргумент инструмента не могут переключить tenant, проект или scope.
+
+```typescript
+function scope() {
+  const tenant = ctx.tenantId ?? (ctx.hostContext?.host === 'rest' ? ctx.hostContext.tenantId : undefined);
+  return createHash('sha256').update(JSON.stringify([
+    tenant ?? null, ctx.projectId ?? null, realpathSync(ctx.cwd),
+  ])).digest('hex');
+}
+```
+
+Перед сохранением или авто-разрешением `candidate()` делает четыре проверки:
+
+1. **Удержание пути.** Отбрасывает сегменты `..`, разворачивает `realpathSync(resolve(request.workingDir, cwd.trim()))`, вычисляет `relative(realpathSync(ctx.cwd), dir)` и отклоняет любой абсолютный путь, выход выше корня или не-директорию.
+2. **Только точные рутинные команды.** Проверяет `eligibleForAutomaticExecution(request)` — без wildcard, без запуска произвольных скриптов и подмены аргументов.
+3. **Никаких цепочек с `echo`.** Явно запрещает составные части через `&&`, начинающиеся с `echo `.
+4. **Повторная валидация при чтении.** Даже найдя запись в БД, `allows()` заново вычисляет `candidate(request)` и сверяет `command`, `cwd` и `scope` перед возвратом `true`.
+
+В итоге `git status` и `pwd` в `.` проходят молча после первого сохранения, а `npm run arbitrary-script` или выход по симлинку в `../other-repo` всё равно остановятся на гейте.
+
+## Где проходит граница
+
+Git worktree — не песочница ядра ОС. Он быстро и дёшево изолирует состояние git, файлы рабочей области и доступ к project MCP/тредам, что отлично работает в повседневной разработке. Если агенту нужно ставить системные пакеты или гонять недоверенные сторонние бинарники, добавляйте контейнерный рантайм.

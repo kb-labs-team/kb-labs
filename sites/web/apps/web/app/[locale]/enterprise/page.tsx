@@ -16,6 +16,7 @@ import {
   StatCard,
 } from '@kb-labs/web-site-ui';
 import { buildPageMetadata } from '@/lib/page-metadata';
+import { SALES_EMAIL } from '@/lib/site-config';
 import {
   CheckCircle2,
   Clock,
@@ -223,8 +224,8 @@ export default async function EnterprisePage({ params }: Props) {
                     <Button variant="primary" size="lg" href={`/${locale}/contact`}>
                       {t('enterprise.cta.salesBtn')}
                     </Button>
-                    <Button variant="secondary" size="lg" href="mailto:kirillBaranovJob@yandex.ru"> {/* i18n-ignore */}
-                      <span className="break-all">kirillBaranovJob@yandex.ru</span> {/* i18n-ignore */}
+                    <Button variant="secondary" size="lg" href={`mailto:${SALES_EMAIL}`}> {/* i18n-ignore */}
+                      <span className="break-all">{SALES_EMAIL}</span> {/* i18n-ignore */}
                     </Button>
                   </div>
                 </div>

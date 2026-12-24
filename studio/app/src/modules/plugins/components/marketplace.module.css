@@ -11,7 +11,10 @@
 }
 
 .sourceControl {
-  min-width: 140px;
+  min-width: 168px;
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
 }
 
 .sourceControl > * {
@@ -90,7 +93,43 @@
   min-width: 0;
   flex-direction: column;
   gap: 3px;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.rowIdentity code {
   overflow-wrap: anywhere;
+}
+
+.slotBadges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.slotBadge,
+.slotBadgeUnbound {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.slotBadge {
+  border: 1px solid var(--border-accent, var(--accent-primary, currentColor));
+  color: var(--accent-primary, var(--text-primary));
+  background: var(--bg-secondary);
+}
+
+.slotBadgeUnbound {
+  border: 1px solid var(--border-hairline-strong, var(--border-primary));
+  color: var(--text-tertiary);
+  background: transparent;
 }
 
 .name {
@@ -261,16 +300,42 @@
 }
 
 .sourceError {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  padding: 6px 12px;
+  padding: 10px 14px;
   margin-bottom: 14px;
   border: 1px solid var(--border-hairline-strong, var(--border-primary));
   border-radius: 8px;
   background: var(--bg-secondary);
   color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.sourceErrorBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sourceErrorTitle {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.sourceErrorHint {
+  color: var(--text-secondary);
   font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.installedLabel {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .directInstall {

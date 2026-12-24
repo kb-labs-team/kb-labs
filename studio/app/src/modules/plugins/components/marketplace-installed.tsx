@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  usePlatformAdapters, usePlatformPlugins, useProjectPlugins, useSetProjectPluginEnabled,
+  usePlatformAdapters, usePlatformPlugins, useProjectPlugins,
+  useSetPlatformPackageEnabled, useSetProjectPluginEnabled,
   type MarketplaceInstalledPackage,
 } from '@kb-labs/studio-data-client';
 import { UIMessage } from '@kb-labs/studio-ui-kit';
@@ -12,10 +13,18 @@ import { useProjectContext } from '@/providers/project-context-provider';
 import { useRegistryV2 } from '@/providers/registry-v2-provider';
 import { useAuth } from '@/auth/auth-provider';
 import { EmptyState } from '@/components/empty-state';
-import { gatewayCatalogItems, getInventoryKind, packageDisplayName, type KindFilter } from '../model/marketplace-catalog';
+import { canManageInstalledPackage } from '../model/marketplace-access';
+import {
+  formatAdapterSlotLabel,
+  gatewayCatalogItems,
+  getAdapterDisplayName,
+  getInventoryKind,
+  packageDisplayName,
+  type KindFilter,
+} from '../model/marketplace-catalog';
 import { PackageRow, resolvePackageIcon } from './marketplace-package-row';
 import { runMarketplaceOperation } from './marketplace-operation';
-import { MarketplaceRemovalDialog } from './marketplace-removal-dialog';
+import { MarketplaceRemovalDialog, type MarketplaceRemovalRequest } from './marketplace-removal-dialog';
 import styles from './marketplace.module.css';
 
 function matches(query: string, ...values: string[]) {
@@ -28,7 +37,8 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
   const manifestI18n = useManifestI18nBundle(projectId, locale);
   const auth = useAuth();
   const queryClient = useQueryClient();
-  const canWrite = auth.status === 'authenticated' && auth.permissions.has('plugins:write');
+  const canWriteProject = canManageInstalledPackage(auth, 'plugin', 'project');
+  const canWritePlatform = canManageInstalledPackage(auth, 'plugin', 'platform');
   const { projectPlugins, marketplaceInventory, plugins } = useDataSources();
   const projectInventory = useProjectPlugins(projectPlugins, projectId);
   const platformInventory = usePlatformPlugins(marketplaceInventory);
@@ -37,11 +47,12 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
     queryFn: () => plugins.getPlugins(),
     staleTime: 30_000, retry: false,
   });
-  const enable = useSetProjectPluginEnabled(projectPlugins, projectId);
+  const enableProject = useSetProjectPluginEnabled(projectPlugins, projectId);
+  const enablePlatform = useSetPlatformPackageEnabled(marketplaceInventory);
   const { registry } = useRegistryV2();
   const pendingRef = useRef(new Set<string>());
   const [pendingIds, setPendingIds] = useState(new Set<string>());
-  const [removing, setRemoving] = useState<{ id: string; name: string } | null>(null);
+  const [removing, setRemoving] = useState<MarketplaceRemovalRequest | null>(null);
   const catalog = new Map(gatewayCatalogItems(metadata.data?.manifests ?? []).map(item => [item.identity, item]));
   const merged = new Map<string, MarketplaceInstalledPackage>();
   for (const item of platformInventory.data ?? []) {
@@ -68,16 +79,24 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
     if (platformInventory.isError) { void platformInventory.refetch(); }
   };
 
-  async function toggle(id: string, enabled: boolean) {
+  async function toggle(item: MarketplaceInstalledPackage, enabled: boolean) {
+    const id = item.id;
     if (pendingRef.current.has(id)) return;
     pendingRef.current.add(id);
     setPendingIds(new Set(pendingRef.current));
+    const isPlatform = item.scope === 'platform';
     try {
-      await runMarketplaceOperation(`enable:${projectId}:${id}:${enabled}`,
-        () => enable.mutateAsync({ packageId: id, enabled }), () => {
-          void projectInventory.refetch();
+      await runMarketplaceOperation(
+        `enable:${isPlatform ? 'platform' : projectId}:${id}:${enabled}`,
+        () => isPlatform
+          ? enablePlatform.mutateAsync({ packageId: id, enabled })
+          : enableProject.mutateAsync({ packageId: id, enabled }),
+        () => {
+          if (isPlatform) { void platformInventory.refetch(); }
+          else { void projectInventory.refetch(); }
           void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
-        });
+        },
+      );
       UIMessage.success(
         enabled
           ? t('plugins.installed.enabledToast', { id }, 'Enabled {id}')
@@ -90,7 +109,6 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
       setPendingIds(new Set(pendingRef.current));
     }
   }
-
 
   return (
     <section className={styles.section}>
@@ -106,29 +124,70 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
             const registered = registry.plugins.find(plugin => plugin.pluginId === item.id);
             const openPath = item.enabled ? registered?.pages.find(page => !page.route.includes(':'))?.route : undefined;
             const icon = resolvePackageIcon(catalog.get(item.id)?.icon, registered?.menus[0]?.icon, registered?.pages[0]?.icon);
+            const canMutate = item.scope === 'platform'
+              ? canWritePlatform && Boolean(marketplaceInventory.enablePlatformPackage && marketplaceInventory.disablePlatformPackage)
+              : canWriteProject;
+            const canRemove = item.scope === 'platform'
+              ? canWritePlatform && Boolean(marketplaceInventory.uninstallPlatformPackage)
+              : canWriteProject;
             return <PackageRow key={item.id} kind="plugin" name={name} identity={item.id} version={item.version || catalog.get(item.id)?.version || undefined}
-              {...(item.integrity ? { integrity: item.integrity } : {})}
               {...(icon ? { icon } : {})}
               {...(description ? { description } : {})}
               scope={item.scope === 'platform' ? 'Platform' : 'Project'} source={item.source} enabled={item.enabled} pending={pendingIds.has(item.id)}
               detailPath={`/marketplace/installed/plugin/${encodeURIComponent(item.id)}?returnTo=${encodeURIComponent(returnTo)}`}
               {...(openPath ? { openPath } : {})}
-              {...(item.scope === 'project' && canWrite ? {
-                onToggle: (checked: boolean) => { void toggle(item.id, checked); },
-                onRemove: () => setRemoving({ id: item.id, name }),
-              } : {})} />;
+              {...(canMutate ? { onToggle: (checked: boolean) => { void toggle(item, checked); } } : {})}
+              {...(canRemove ? { onRemove: () => setRemoving({ identity: item.id, name, kind: 'plugin', scope: item.scope }) } : {})} />;
           })}</div>}
-      {removing && <MarketplaceRemovalDialog request={{ identity: removing.id, name: removing.name }}
-        onClose={() => setRemoving(null)} />}
+      {removing && <MarketplaceRemovalDialog request={removing} onClose={() => setRemoving(null)} />}
     </section>
   );
 }
 
 function InstalledAdapters({ query, returnTo }: { query: string; returnTo: string }) {
   const { t } = useLocale();
+  const auth = useAuth();
+  const queryClient = useQueryClient();
   const { marketplaceInventory } = useDataSources();
   const inventory = usePlatformAdapters(marketplaceInventory);
-  const entries = (inventory.data ?? []).filter(item => getInventoryKind(item.primaryKind, 'adapter') === 'adapter' && matches(query, item.id, packageDisplayName(item.id, 'adapter')));
+  const enablePlatform = useSetPlatformPackageEnabled(marketplaceInventory);
+  const canWriteAdapter = canManageInstalledPackage(auth, 'adapter', 'platform');
+  const pendingRef = useRef(new Set<string>());
+  const [pendingIds, setPendingIds] = useState(new Set<string>());
+  const [removing, setRemoving] = useState<MarketplaceRemovalRequest | null>(null);
+
+  const entries = (inventory.data ?? []).filter(item =>
+    getInventoryKind(item.primaryKind, 'adapter') === 'adapter'
+    && matches(query, item.id, getAdapterDisplayName(item), item.description ?? '', ...(item.adapterMeta?.activeSlots ?? [])),
+  );
+
+  async function toggle(item: MarketplaceInstalledPackage, enabled: boolean) {
+    const id = item.id;
+    if (pendingRef.current.has(id)) return;
+    pendingRef.current.add(id);
+    setPendingIds(new Set(pendingRef.current));
+    try {
+      await runMarketplaceOperation(
+        `enable:platform:${id}:${enabled}`,
+        () => enablePlatform.mutateAsync({ packageId: id, enabled }),
+        () => {
+          void inventory.refetch();
+          void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
+        },
+      );
+      UIMessage.success(
+        enabled
+          ? t('plugins.installed.enabledToast', { id: getAdapterDisplayName(item) }, 'Enabled {id}')
+          : t('plugins.installed.disabledToast', { id: getAdapterDisplayName(item) }, 'Disabled {id}'),
+      );
+    } catch (error) {
+      UIMessage.error(error instanceof Error ? error.message : t('plugins.installed.updateErrorAdapter', undefined, 'Could not update the adapter.'));
+    } finally {
+      pendingRef.current.delete(id);
+      setPendingIds(new Set(pendingRef.current));
+    }
+  }
+
   return (
     <section className={styles.section}>
       <h2>{t('plugins.installed.adaptersTitle', undefined, 'Adapters')}</h2>
@@ -136,9 +195,32 @@ function InstalledAdapters({ query, returnTo }: { query: string; returnTo: strin
         : inventory.isError ? <EmptyState kind="unavailable" title={t('plugins.installed.adaptersUnavailable', undefined, 'Adapters unavailable')} description={t('plugins.installed.adaptersUnavailableDesc', undefined, 'Installed adapters could not be loaded.')}
             action={{ label: t('plugins.common.retry', undefined, 'Retry'), onClick: () => { void inventory.refetch(); } }} />
         : entries.length === 0 ? <p>{query ? t('plugins.installed.adaptersEmptySearch', undefined, 'No adapters match your search.') : t('plugins.installed.adaptersEmpty', undefined, 'No adapters installed')}</p>
-        : <div className={styles.rows}>{entries.map(item => <PackageRow key={item.id} kind="adapter" name={packageDisplayName(item.id, 'adapter')}
-            identity={item.id} version={item.version} source={item.source}
-            detailPath={`/marketplace/installed/adapter/${encodeURIComponent(item.id)}?returnTo=${encodeURIComponent(returnTo)}`} />)}</div>}
+        : <div className={styles.rows}>{entries.map(item => {
+            const name = getAdapterDisplayName(item);
+            const activeSlots = item.adapterMeta?.activeSlots ?? [];
+            const canToggle = canWriteAdapter && Boolean(marketplaceInventory.enablePlatformPackage && marketplaceInventory.disablePlatformPackage);
+            const canRemove = canWriteAdapter && Boolean(marketplaceInventory.uninstallPlatformPackage);
+            const badges = (
+              <span className={styles.slotBadges}>
+                {activeSlots.length > 0
+                  ? activeSlots.map(slot => (
+                    <span key={slot} className={styles.slotBadge}>{formatAdapterSlotLabel(slot)}</span>
+                  ))
+                  : (
+                    <span className={styles.slotBadgeUnbound}>{t('plugins.installed.unboundSlot', undefined, 'Unbound')}</span>
+                  )}
+              </span>
+            );
+            return <PackageRow key={item.id} kind="adapter" name={name}
+              identity={item.id} version={item.version} source={item.source}
+              {...(item.description ? { description: item.description } : {})}
+              badges={badges}
+              enabled={item.enabled} pending={pendingIds.has(item.id)}
+              detailPath={`/marketplace/installed/adapter/${encodeURIComponent(item.id)}?returnTo=${encodeURIComponent(returnTo)}`}
+              {...(canToggle ? { onToggle: (checked: boolean) => { void toggle(item, checked); } } : {})}
+              {...(canRemove ? { onRemove: () => setRemoving({ identity: item.id, name, kind: 'adapter', scope: 'platform', activeSlots }) } : {})} />;
+          })}</div>}
+      {removing && <MarketplaceRemovalDialog request={removing} onClose={() => setRemoving(null)} />}
     </section>
   );
 }

@@ -2,6 +2,7 @@
   "common": {
     "retry": "Повторить",
     "open": "Открыть",
+    "manage": "Управлять",
     "remove": "Удалить",
     "install": "Установить",
     "installed": "Установлен",
@@ -22,6 +23,8 @@
     "adapter": "Адаптер",
     "publisher": "Издатель",
     "author": "Автор",
+    "license": "Лицензия",
+    "integrity": "Контрольная сумма",
     "details": "Подробности",
     "permissions": "Разрешения",
     "overview": "Обзор",
@@ -86,6 +89,7 @@
   "discover": {
     "regionAria": "Поиск пакетов",
     "sourceUnavailable": "Источник «{name}» недоступен",
+    "sourceConfigError": "Ошибка конфигурации источника «{name}»",
     "registryTrustNotice": "Для установки из реестра на этом хосте требуются доверенный URL реестра и ключ подписи.",
     "reviewLoadError": "Не удалось загрузить сведения о пакете для проверки перед установкой.",
     "loading": "Загрузка пакетов…",
@@ -129,8 +133,30 @@
     "updateErrorShort": "Не удалось обновить плагин.",
     "uninstalledToast": "Удалён {id} из этого проекта",
     "uninstallError": "Не удалось удалить плагин",
+    "updateErrorAdapter": "Не удалось обновить адаптер.",
     "enableAria": "Включить {name}",
-    "moreActionsAria": "Дополнительные действия для {name}"
+    "moreActionsAria": "Дополнительные действия для {name}",
+    "unboundSlot": "Не привязан"
+  },
+  "adapters": {
+    "implements": "Реализует",
+    "activeSlots": "Активные слоты",
+    "unbound": "Не привязан",
+    "noBoundSlots": "Не привязан ни к одному активному слоту платформы.",
+    "type": "Тип адаптера",
+    "typeCore": "Базовый",
+    "typeExtension": "Расширение",
+    "typeProxy": "Прокси",
+    "capabilities": "Возможности",
+    "configEnvTitle": "Конфигурация и переменные окружения",
+    "configEnvEmpty": "Параметры конфигурации не объявлены.",
+    "configKey": "Параметр",
+    "configEnvVar": "Переменная окружения",
+    "configFlags": "Свойства",
+    "configRequired": "Обязательный",
+    "configSecret": "Секрет",
+    "configDescription": "Описание",
+    "noDescription": "Описание адаптера не указано."
   },
   "available": {
     "catalogStatus": "Состояние каталога плагинов",
@@ -337,9 +363,18 @@
     "confirm": "Подтвердить удаление",
     "removing": "Удаление {name} из {project}",
     "removed": "Удалён {name} из {project}",
+    "removingPlatform": "Удаление {name} с платформы",
+    "removedPlatform": "Удалён {name} с платформы",
     "failed": "Не удалось удалить плагин.",
+    "failedAdapter": "Не удалось удалить адаптер.",
     "couldNotRemove": "Не удалось удалить {name}: {message}",
-    "selectedProject": "выбранного проекта"
+    "selectedProject": "выбранного проекта",
+    "thePlatform": "платформы",
+    "platformWarningTitle": "Удаление на уровне платформы",
+    "platformPluginWarning": "Этот плагин установлен на уровне платформы и используется во всех проектах. Удаление затронет всю платформу.",
+    "platformAdapterWarning": "Этот адаптер установлен на уровне платформы. Удаление затронет всю платформу.",
+    "boundSlotWarningTitle": "Привязан к активному слоту платформы",
+    "boundSlotWarning": "Сейчас привязан к слотам: {slots}. Перед удалением отвяжите активные слоты командой `kb adapter unbind <slot>`."
   },
   "directInstall": {
     "title": "Установить плагин",

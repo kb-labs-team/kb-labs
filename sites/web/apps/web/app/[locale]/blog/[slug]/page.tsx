@@ -4,11 +4,13 @@ import { notFound } from 'next/navigation';
 import { setRequestLocale, getTranslations } from 'next-intl/server';
 import { ChevronLeft, ChevronRight, Clock, Calendar } from 'lucide-react';
 
+import { CommandField } from '@/components/CommandField';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
 import { getBlogPost, listBlogPosts, type Lang } from '@/lib/content';
 import { buildPageMetadata } from '@/lib/page-metadata';
-import { Container, DotPattern, Eyebrow } from '@kb-labs/web-site-ui';
+import { FOUNDER_GITHUB_URL, GITHUB_URL, INSTALL_SCRIPT_URL, SITE_NAME, SITE_URL } from '@/lib/site-config';
+import { Button, Container, DotPattern, Eyebrow } from '@kb-labs/web-site-ui';
 import { ShareButtons } from './ShareButtons';
 
 // ── Static params ─────────────────────────────────────────────────────────────
@@ -61,7 +63,7 @@ function safeSlug(slug: string): string {
   return slug.replace(/[^a-z0-9-_]/g, '');
 }
 
-const BASE_URL = 'https://kblabs.ru';
+const BASE_URL = SITE_URL;
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
@@ -94,10 +96,52 @@ export default async function BlogPostPage({
 
   const postUrl = `${BASE_URL}/${locale}/blog/${slug}`;
 
+  const blogPostingJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BlogPosting',
+    headline: fm.title,
+    description: fm.excerpt ?? fm.description,
+    datePublished: fm.date,
+    url: postUrl,
+    image: `${BASE_URL}/${locale}/blog/${slug}/opengraph-image`,
+    author: {
+      '@type': 'Person',
+      name: fm.author && fm.author !== 'KB Labs' ? fm.author : 'Kirill Baranov',
+      url: FOUNDER_GITHUB_URL,
+    },
+    publisher: {
+      '@type': 'Organization',
+      name: SITE_NAME,
+      url: BASE_URL,
+    },
+    mainEntityOfPage: {
+      '@type': 'WebPage',
+      '@id': postUrl,
+    },
+  };
+
+  const breadcrumbJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: SITE_NAME, item: `${BASE_URL}/${locale}` },
+      { '@type': 'ListItem', position: 2, name: 'Blog', item: `${BASE_URL}/${locale}/blog` },
+      { '@type': 'ListItem', position: 3, name: fm.title, item: postUrl },
+    ],
+  };
+
   return (
     <>
       <SiteHeader />
       <main>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(blogPostingJsonLd) }}
+        />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        />
 
         {/* ── Hero ── */}
         <section className="relative overflow-hidden border-b border-line pb-12 pt-16">
@@ -178,6 +222,53 @@ export default async function BlogPostPage({
             ">
               {content}
             </article>
+          </Container>
+        </section>
+
+        {/* ── Article CTA ── */}
+        <section
+          className="border-t border-line bg-surface/40 py-12"
+          data-analytics-section="blog_article_cta"
+        >
+          <Container>
+            <div className="mx-auto max-w-2xl rounded-2xl border border-line bg-surface p-6 sm:p-8">
+              <Eyebrow className="mb-3">{t('blog.articleCta.eyebrow')}</Eyebrow>
+              <h2 className="mb-2 text-xl font-bold tracking-tight text-kb-text sm:text-2xl">
+                {t('blog.articleCta.title')}
+              </h2>
+              <p className="mb-5 text-sm leading-relaxed text-muted/75">
+                {t('blog.articleCta.description')}
+              </p>
+              <CommandField
+                text={`curl -fsSL ${INSTALL_SCRIPT_URL} | sh`}
+                analyticsLabel="blog_article_cta_install"
+                className="mb-5"
+              />
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  href={`/${locale}/install`}
+                  variant="primary"
+                  size="md"
+                  data-analytics="cta_install"
+                  data-analytics-location="blog_article_cta"
+                  data-analytics-meta={slug}
+                >
+                  {t('blog.articleCta.installCta')}
+                </Button>
+                <Button
+                  href={GITHUB_URL}
+                  variant="secondary"
+                  size="md"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-analytics="cta_github"
+                  data-analytics-location="blog_article_cta"
+                  data-analytics-meta={slug}
+                >
+                  {t('blog.articleCta.githubCta')}
+                </Button>
+              </div>
+            </div>
           </Container>
         </section>
 

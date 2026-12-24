@@ -2836,4 +2836,108 @@ describe('MarketplaceService Registry signature policy', () => {
       .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_SIGNATURE_INVALID' } });
     expect(installSpy).not.toHaveBeenCalled();
   });
+
+  // case: S-182.8, S-342.11
+  it('enriches listed platform adapters with manifest metadata, activeSlots, and redacted configHints', async () => {
+    const adapterDir = path.join(tmpDir, 'adapters', 'openai-llm');
+    await fs.mkdir(adapterDir, { recursive: true });
+    await fs.writeFile(
+      path.join(adapterDir, 'package.json'),
+      JSON.stringify({
+        name: '@kb-labs/adapters-openai',
+        version: '1.4.2',
+        description: 'Fallback package description',
+        author: { name: 'KB Labs' },
+        license: 'MIT',
+      }),
+    );
+    await fs.writeFile(
+      path.join(adapterDir, 'kb.adapter.json'),
+      JSON.stringify({
+        schema: 'kb.adapter/1',
+        manifestVersion: '1.0.0',
+        id: 'openai-llm',
+        name: 'OpenAI LLM',
+        version: '1.4.2',
+        description: 'OpenAI chat and embeddings adapter',
+        author: 'KB Labs Team',
+        license: 'KBPL-1.1',
+        type: 'core',
+        implements: ['ILLM', 'IEmbeddings'],
+        networkRequired: true,
+        capabilities: { streaming: true, batch: true },
+        configSchema: {
+          apiKey: {
+            type: 'string',
+            env: 'OPENAI_API_KEY',
+            required: true,
+            secret: true,
+            default: 'super-secret-value-must-not-leak',
+            description: 'API key for OpenAI',
+          },
+          model: {
+            type: 'string',
+            default: 'gpt-4o-mini',
+            description: 'Default model name',
+          },
+        },
+      }),
+    );
+    await fs.mkdir(path.join(tmpDir, '.kb'), { recursive: true });
+    await fs.writeFile(
+      path.join(tmpDir, '.kb', 'marketplace.lock'),
+      JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: {
+          'openai-llm': {
+            source: 'local',
+            link: 'adapters/openai-llm',
+            enabled: true,
+          },
+        },
+      }),
+    );
+
+    const service = new MarketplaceService({
+      platformRoot: tmpDir,
+      sources: [],
+      logger: new NoOpLogger(),
+      resolveSelectedAdapterSlot: async (id) => (id === 'openai-llm' ? 'llm' : null),
+      resolveAdapterSlots: async (id) => (id === 'openai-llm' ? ['llm', 'embeddings'] : []),
+    });
+
+    const entries = await service.list({ scope: 'platform' }, { kind: 'adapter' });
+    expect(entries).toHaveLength(1);
+    const entry = entries[0]!;
+    expect(entry).toMatchObject({
+      id: 'openai-llm',
+      version: '1.4.2',
+      displayName: 'OpenAI LLM',
+      description: 'OpenAI chat and embeddings adapter',
+      author: 'KB Labs Team',
+      license: 'KBPL-1.1',
+      adapterMeta: {
+        type: 'core',
+        implements: ['ILLM', 'IEmbeddings'],
+        capabilities: { streaming: true, batch: true },
+        activeSlots: ['llm', 'embeddings'],
+        configHints: [
+          {
+            key: 'apiKey',
+            env: 'OPENAI_API_KEY',
+            required: true,
+            secret: true,
+            description: 'API key for OpenAI',
+          },
+          {
+            key: 'model',
+            description: 'Default model name',
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(entry)).not.toContain('super-secret-value-must-not-leak');
+    expect(JSON.stringify(entry)).not.toContain('gpt-4o-mini');
+  });
 });

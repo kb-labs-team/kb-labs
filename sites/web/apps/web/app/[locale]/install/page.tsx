@@ -7,6 +7,15 @@ import { CommandField } from '@/components/CommandField';
 import { PlatformCommand, PlatformBinaryTable } from '@/components/platform';
 import { buildPageMetadata } from '@/lib/page-metadata';
 import {
+  CODESPACES_URL,
+  DOCS_URL,
+  GITHUB_RELEASES_URL,
+  GITHUB_TELEMETRY_SOURCE_URL,
+  INSTALL_SCRIPT_URL,
+  SITE_NAME,
+  SITE_URL,
+} from '@/lib/site-config';
+import {
   AnimateOnScroll,
   Button,
   Container,
@@ -26,6 +35,7 @@ import {
   Monitor,
   Package,
   Play,
+  ShieldCheck,
   Terminal,
 } from 'lucide-react';
 
@@ -73,13 +83,16 @@ export default async function InstallPage({ params }: Props) {
   const t = await getTranslations({ locale });
 
   const latestTag = await getLatestBinariesTag();
-  const pinUnix = `curl -fsSL https://kblabs.ru/install.sh | sh -s -- --version ${latestTag}`; // i18n-ignore
-  const checksumCmd = `curl -fsSL https://github.com/kb-labs-team/kb-labs/releases/download/${latestTag}/checksums.txt | grep kb-create-linux-amd64`; // i18n-ignore
+  const installCmd = `curl -fsSL ${INSTALL_SCRIPT_URL} | sh`;
+  const pinUnix = `curl -fsSL ${INSTALL_SCRIPT_URL} | sh -s -- --version ${latestTag}`;
+  const checksumCmd = `curl -fsSL https://github.com/kb-labs-team/kb-labs/releases/download/${latestTag}/checksums.txt | grep kb-create-linux-amd64`;
+
+  const docsHost = DOCS_URL.replace(/^https?:\/\//, '');
 
   const PREREQS = [
-    { icon: Package,  label: 'Node.js (supported major)',       note: 'nodejs.org/en/download' }, // i18n-ignore
-    { icon: Terminal, label: 'pnpm',                            note: 'npm install -g pnpm' }, // i18n-ignore
-    { icon: Monitor,  label: t('install.prereqs.os'),           note: t('install.prereqs.osNote') },
+    { icon: Package, label: 'Node.js 24.x', note: 'nodejs.org/en/download' }, // i18n-ignore
+    { icon: Terminal, label: 'pnpm / Corepack', note: 'corepack enable' }, // i18n-ignore
+    { icon: Monitor, label: t('install.prereqs.os'), note: t('install.prereqs.osNote') },
   ];
 
   const STEPS = [
@@ -87,7 +100,7 @@ export default async function InstallPage({ params }: Props) {
       icon: Download,
       num: '01',
       title: t('install.quickInstall.steps.0.title'),
-      cmd: 'curl -fsSL https://kblabs.ru/install.sh | sh', // i18n-ignore
+      cmd: installCmd,
       note: t('install.quickInstall.steps.0.note'),
       usePlatform: true,
     },
@@ -95,7 +108,7 @@ export default async function InstallPage({ params }: Props) {
       icon: FolderOpen,
       num: '02',
       title: t('install.quickInstall.steps.1.title'),
-      cmd: 'kb-create my-project --engine', // i18n-ignore
+      cmd: 'kb-create', // i18n-ignore
       note: t('install.quickInstall.steps.1.note'),
       usePlatform: false,
     },
@@ -103,7 +116,7 @@ export default async function InstallPage({ params }: Props) {
       icon: CheckCircle2,
       num: '03',
       title: t('install.quickInstall.steps.2.title'),
-      cmd: 'kb-create status', // i18n-ignore
+      cmd: 'kb doctor', // i18n-ignore
       note: t('install.quickInstall.steps.2.note'),
       usePlatform: false,
     },
@@ -111,21 +124,23 @@ export default async function InstallPage({ params }: Props) {
 
   const AFTER = [
     {
+      icon: Package,
+      title: t('install.afterInstall.installPlugin'),
+      cmd: 'kb marketplace install @kb-labs/agents @kb-labs/mind @kb-labs/review @kb-labs/commit @kb-labs/release', // i18n-ignore
+    },
+    {
       icon: Play,
       title: t('install.afterInstall.steps.0.title'),
-      cmd: 'cd my-project && kb-dev start', // i18n-ignore
+      href: CODESPACES_URL,
+      linkLabel: t('install.afterInstall.codespacesLink'),
+      external: true,
     },
     {
       icon: BookOpen,
       title: t('install.afterInstall.steps.1.title'),
-      href: 'https://docs.kblabs.ru',
-      linkLabel: 'docs.kblabs.ru →', // i18n-ignore
+      href: DOCS_URL,
+      linkLabel: `${docsHost} →`, // i18n-ignore
       external: true,
-    },
-    {
-      icon: Package,
-      title: t('install.afterInstall.installPlugin'),
-      cmd: 'kb marketplace install @kb-labs/commit', // i18n-ignore
     },
     {
       icon: Lightbulb,
@@ -136,13 +151,32 @@ export default async function InstallPage({ params }: Props) {
     },
   ];
 
+  const softwareJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareApplication',
+    name: SITE_NAME,
+    applicationCategory: 'DeveloperApplication',
+    operatingSystem: 'macOS, Linux',
+    license: 'https://www.apache.org/licenses/LICENSE-2.0',
+    url: `${SITE_URL}/${locale}/install`,
+    downloadUrl: GITHUB_RELEASES_URL,
+    offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+  };
+
   return (
     <>
       <SiteHeader />
       <main>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(softwareJsonLd) }}
+        />
 
         {/* ── Hero ── */}
-        <section className="relative overflow-hidden border-b border-line py-12 pb-10 sm:py-24 sm:pb-20">
+        <section
+          data-analytics-section="install_hero"
+          className="relative overflow-hidden border-b border-line py-12 pb-10 sm:py-24 sm:pb-20"
+        >
           <DotPattern className="absolute inset-0 z-0 opacity-40" />
           <Container className="relative z-10">
             <AnimateOnScroll>
@@ -153,15 +187,26 @@ export default async function InstallPage({ params }: Props) {
                   <br />
                   <span className="text-kb-text">{t('install.hero.titleLine2')}</span>
                 </h1>
-                <p className="mx-auto mb-10 max-w-xl text-lg leading-relaxed text-muted/70">
+                <p className="mx-auto mb-10 max-w-xl text-lg leading-relaxed text-muted/75">
                   {t('install.hero.description2')}
                 </p>
                 <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-end sm:justify-center">
-                  <PlatformCommand commands={{ unix: 'curl -fsSL https://kblabs.ru/install.sh | sh' }} className="w-full sm:w-auto sm:min-w-[360px]" /> {/* i18n-ignore */}
+                  <PlatformCommand commands={{ unix: installCmd }} className="w-full sm:w-auto sm:min-w-[360px]" />
                   <Button
                     variant="secondary"
                     size="lg"
-                    href="https://github.com/kb-labs-team/kb-labs/releases/latest"
+                    href={CODESPACES_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-analytics="cta_codespaces"
+                    data-analytics-location="install_hero"
+                  >
+                    {t('install.hero.codespacesBtn')}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="lg"
+                    href={GITHUB_RELEASES_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
@@ -174,7 +219,7 @@ export default async function InstallPage({ params }: Props) {
         </section>
 
         {/* ── Prerequisites ── */}
-        <Section className="border-b border-line bg-surface/40">
+        <Section data-analytics-section="install_prereqs" className="border-b border-line bg-surface/40">
           <Container>
             <AnimateOnScroll>
               <div className="mx-auto max-w-2xl">
@@ -190,7 +235,7 @@ export default async function InstallPage({ params }: Props) {
                           </div>
                           <div className="flex flex-col gap-1">
                             <p className="text-sm font-semibold text-kb-text">{p.label}</p>
-                            <p className="text-sm text-muted/50 break-words">{p.note}</p>
+                            <p className="break-words text-sm text-muted/60">{p.note}</p>
                           </div>
                         </div>
                       </AnimateOnScroll>
@@ -203,7 +248,7 @@ export default async function InstallPage({ params }: Props) {
         </Section>
 
         {/* ── Quick Install steps ── */}
-        <Section className="border-b border-line">
+        <Section data-analytics-section="install_steps" className="border-b border-line">
           <Container>
             <AnimateOnScroll>
               <div className="mx-auto max-w-2xl">
@@ -211,7 +256,7 @@ export default async function InstallPage({ params }: Props) {
                 <h2 className="mb-8 text-3xl font-bold tracking-tight text-kb-text">
                   {t('install.quickInstall.heading')}
                 </h2>
-                <div className="overflow-hidden rounded-2xl border border-line bg-surface divide-y divide-line">
+                <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
                   {STEPS.map((step) => {
                     const Icon = step.icon;
                     return (
@@ -219,9 +264,11 @@ export default async function InstallPage({ params }: Props) {
                         <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-bg text-muted">
                           <Icon size={17} />
                         </div>
-                        <div className="flex-1 space-y-3 min-w-0">
+                        <div className="min-w-0 flex-1 space-y-3">
                           <div className="flex items-center gap-2">
-                            <span className="font-mono text-[0.65rem] font-bold text-muted/45 dark:text-muted/50">{step.num}</span>
+                            <span className="font-mono text-[0.65rem] font-bold text-muted/45 dark:text-muted/50">
+                              {step.num}
+                            </span>
                             <h3 className="text-sm font-semibold text-kb-text">{step.title}</h3>
                           </div>
                           {step.usePlatform ? (
@@ -229,11 +276,31 @@ export default async function InstallPage({ params }: Props) {
                           ) : (
                             <CommandField text={step.cmd} />
                           )}
-                          <p className="text-sm text-muted/50">{step.note}</p>
+                          <p className="text-sm text-muted/60">{step.note}</p>
                         </div>
                       </div>
                     );
                   })}
+                </div>
+
+                {/* Transparent opt-in telemetry note */}
+                <div className="mt-6 rounded-2xl border border-line bg-surface/60 p-5">
+                  <div className="mb-2 flex items-center gap-2">
+                    <ShieldCheck size={16} className="text-emerald-500" />
+                    <span className="font-mono text-[0.65rem] font-semibold uppercase tracking-wider text-muted/60">
+                      {t('install.telemetry.eyebrow')}
+                    </span>
+                  </div>
+                  <p className="mb-1 text-sm font-semibold text-kb-text">{t('install.telemetry.title')}</p>
+                  <p className="mb-3 text-sm leading-relaxed text-muted/65">{t('install.telemetry.body')}</p>
+                  <a
+                    href={GITHUB_TELEMETRY_SOURCE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-mono text-xs text-accent underline underline-offset-4 hover:text-kb-text"
+                  >
+                    {t('install.telemetry.linkLabel')}
+                  </a>
                 </div>
               </div>
             </AnimateOnScroll>
@@ -241,30 +308,33 @@ export default async function InstallPage({ params }: Props) {
         </Section>
 
         {/* ── Pin version + Enterprise ── */}
-        <Section className="border-b border-line bg-surface/40">
+        <Section data-analytics-section="install_pin" className="border-b border-line bg-surface/40">
           <Container>
             <AnimateOnScroll>
               <div className="mx-auto max-w-2xl">
                 <div className="grid gap-8 lg:grid-cols-2">
-
-                  {/* Pin version */}
                   <div>
                     <Eyebrow className="mb-4">{t('install.pinVersion.title')}</Eyebrow>
-                    <h2 className="mb-2 text-xl font-bold tracking-tight text-kb-text">{t('install.pinVersion.heading')}</h2>
-                    <p className="mb-5 text-sm leading-relaxed text-muted/60">{t('install.pinVersion.description')}</p>
+                    <h2 className="mb-2 text-xl font-bold tracking-tight text-kb-text">
+                      {t('install.pinVersion.heading')}
+                    </h2>
+                    <p className="mb-5 text-sm leading-relaxed text-muted/65">
+                      {t('install.pinVersion.description')}
+                    </p>
                     <PlatformCommand commands={{ unix: pinUnix }} />
-                    <p className="mt-5 mb-2 text-sm font-semibold text-kb-text">{t('install.pinVersion.checksumTitle')}</p>
+                    <p className="mb-2 mt-5 text-sm font-semibold text-kb-text">
+                      {t('install.pinVersion.checksumTitle')}
+                    </p>
                     <CommandField text={checksumCmd} />
                   </div>
 
-                  {/* Enterprise */}
                   <GlowCard className="flex flex-col justify-between rounded-2xl border border-line p-6">
                     <div>
                       <div className="mb-3 flex size-9 items-center justify-center rounded-lg border border-line bg-bg text-muted">
                         <Layers size={17} />
                       </div>
-                      <Eyebrow className="mb-3">Enterprise</Eyebrow>
-                      <p className="mb-6 text-sm leading-relaxed text-muted/60">
+                      <Eyebrow className="mb-3">Team &amp; Enterprise</Eyebrow>
+                      <p className="mb-6 text-sm leading-relaxed text-muted/65">
                         {t('install.enterprise.description')}
                       </p>
                     </div>
@@ -272,7 +342,6 @@ export default async function InstallPage({ params }: Props) {
                       {t('install.enterprise.link')}
                     </Button>
                   </GlowCard>
-
                 </div>
               </div>
             </AnimateOnScroll>
@@ -280,19 +349,23 @@ export default async function InstallPage({ params }: Props) {
         </Section>
 
         {/* ── Binaries ── */}
-        <Section className="border-b border-line">
+        <Section data-analytics-section="install_binaries" className="border-b border-line">
           <Container>
             <AnimateOnScroll>
               <div className="mx-auto max-w-2xl">
                 <Eyebrow className="mb-4">{t('install.binaries.eyebrow')}</Eyebrow>
-                <h2 className="mb-2 text-2xl font-bold tracking-tight text-kb-text">{t('install.binaries.heading')}</h2>
-                <p className="mb-8 text-sm leading-relaxed text-muted/60">{t('install.binaries.subheading')}</p>
+                <h2 className="mb-2 text-2xl font-bold tracking-tight text-kb-text">
+                  {t('install.binaries.heading')}
+                </h2>
+                <p className="mb-8 text-sm leading-relaxed text-muted/65">
+                  {t('install.binaries.subheading')}
+                </p>
                 <PlatformBinaryTable
                   binaries={[
                     { platform: 'macOS (Apple Silicon)', file: 'kb-create-darwin-arm64' }, // i18n-ignore
-                    { platform: 'macOS (Intel)',         file: 'kb-create-darwin-amd64' }, // i18n-ignore
-                    { platform: 'Linux (x86_64)',        file: 'kb-create-linux-amd64' }, // i18n-ignore
-                    { platform: 'Linux (ARM64)',         file: 'kb-create-linux-arm64' }, // i18n-ignore
+                    { platform: 'macOS (Intel)', file: 'kb-create-darwin-amd64' }, // i18n-ignore
+                    { platform: 'Linux (x86_64)', file: 'kb-create-linux-amd64' }, // i18n-ignore
+                    { platform: 'Linux (ARM64)', file: 'kb-create-linux-arm64' }, // i18n-ignore
                   ]}
                   downloadLabel={t('install.binaries.downloadBtn')}
                   baseUrl="https://github.com/kb-labs-team/kb-labs/releases/latest/download"
@@ -306,12 +379,14 @@ export default async function InstallPage({ params }: Props) {
         </Section>
 
         {/* ── After install ── */}
-        <Section className="bg-surface/40">
+        <Section data-analytics-section="install_after" className="bg-surface/40">
           <Container>
             <AnimateOnScroll>
               <div className="mx-auto max-w-2xl">
                 <Eyebrow className="mb-4">{t('install.afterInstall.eyebrow')}</Eyebrow>
-                <h2 className="mb-8 text-2xl font-bold tracking-tight text-kb-text">{t('install.afterInstall.heading')}</h2>
+                <h2 className="mb-8 text-2xl font-bold tracking-tight text-kb-text">
+                  {t('install.afterInstall.heading')}
+                </h2>
                 <div className="grid gap-3 sm:grid-cols-2">
                   {AFTER.map((item, i) => {
                     const Icon = item.icon;
@@ -343,7 +418,6 @@ export default async function InstallPage({ params }: Props) {
             </AnimateOnScroll>
           </Container>
         </Section>
-
       </main>
       <SiteFooter />
     </>

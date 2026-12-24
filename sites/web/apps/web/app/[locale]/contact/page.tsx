@@ -20,6 +20,17 @@ import {
   Users,
 } from 'lucide-react';
 import { buildPageMetadata } from '@/lib/page-metadata';
+import {
+  FOUNDER_TELEGRAM_URL,
+  GITHUB_URL,
+  HELLO_EMAIL,
+  LEGAL_EMAIL,
+  PARTNERS_EMAIL,
+  PRESS_EMAIL,
+  PRIVACY_EMAIL,
+  SALES_EMAIL,
+  SECURITY_EMAIL,
+} from '@/lib/site-config';
 
 type Props = { params: Promise<{ locale: string }> };
 
@@ -53,6 +64,21 @@ export default async function ContactPage({ params }: Props) {
   const t = await getTranslations({ locale: _locale, namespace: 'contact' });
   const channels = t.raw('channels') as ChannelItem[];
   const community = t.raw('community') as CommunityItem[];
+
+  const channelHrefs = [
+    `mailto:${SALES_EMAIL}`,
+    `${GITHUB_URL}/issues`,
+    `mailto:${PARTNERS_EMAIL}`,
+    `mailto:${PRESS_EMAIL}`,
+  ];
+  const communityHrefs = [GITHUB_URL, FOUNDER_TELEGRAM_URL];
+  const directEmails = [
+    { label: t('generalLabel'), address: HELLO_EMAIL },
+    { label: t('salesLabel'), address: SALES_EMAIL },
+    { label: t('securityLabel'), address: SECURITY_EMAIL },
+    { label: t('privacyLabel'), address: PRIVACY_EMAIL },
+    { label: t('legalLabel'), address: LEGAL_EMAIL },
+  ];
 
   return (
     <>
@@ -95,7 +121,7 @@ export default async function ContactPage({ params }: Props) {
                           <p className="mb-1 text-sm font-semibold text-kb-text">{ch.label}</p>
                           <p className="mb-4 flex-1 text-sm leading-relaxed text-muted/60">{ch.description}</p>
                           <a
-                            href={ch.href}
+                            href={channelHrefs[i] ?? ch.href}
                             target={ch.external ? '_blank' : undefined}
                             rel={ch.external ? 'noopener noreferrer' : undefined}
                             className="text-sm text-accent hover:underline underline-offset-4"
@@ -128,7 +154,7 @@ export default async function ContactPage({ params }: Props) {
                         return (
                           <a
                             key={item.label}
-                            href={item.href}
+                            href={communityHrefs[i] ?? item.href}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="flex items-start gap-3 rounded-2xl border border-line bg-surface p-4 transition-colors hover:border-accent/30 hover:bg-surface/80"
@@ -149,19 +175,21 @@ export default async function ContactPage({ params }: Props) {
                   {/* Location + email */}
                   <div className="flex flex-col">
                     <Eyebrow className="mb-6">{t('locationEyebrow')}</Eyebrow>
-                    <div className="flex-1 rounded-2xl border border-line bg-surface p-5">
-                      <p className="mb-4 text-sm text-muted/70">{t('locationDesc')}</p>
-                      <div className="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-2 text-sm">
-                        <span className="text-muted/55 dark:text-muted/40">{t('generalLabel')}</span>
-                        {/* i18n-ignore: email address */}
-                        <a href="mailto:hello@kblabs.ru" className="text-kb-text hover:underline underline-offset-4">
-                          hello@kblabs.ru
-                        </a>
-                        <span className="text-muted/55 dark:text-muted/40">{t('securityLabel')}</span>
-                        {/* i18n-ignore: email address */}
-                        <a href="mailto:security@kblabs.ru" className="text-kb-text hover:underline underline-offset-4">
-                          security@kblabs.ru
-                        </a>
+                    <div className="flex flex-1 flex-col justify-between rounded-2xl border border-line bg-surface p-6">
+                      <p className="border-b border-line pb-4 text-sm text-muted">{t('locationDesc')}</p>
+                      <div className="mt-2 divide-y divide-line/60">
+                        {directEmails.map((item) => (
+                          <div key={item.address} className="flex items-center justify-between gap-4 py-2.5 text-sm">
+                            <span className="text-muted/85">{item.label}</span>
+                            {/* i18n-ignore: email address */}
+                            <a
+                              href={`mailto:${item.address}`}
+                              className="font-mono text-[0.8rem] text-kb-text transition-colors hover:text-accent"
+                            >
+                              {item.address}
+                            </a>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   </div>

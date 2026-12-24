@@ -1,74 +1,78 @@
 {
   "install": {
     "meta": {
-      "title": "Install — KB Labs",
-      "description": "Install KB Labs in one command. Get the launcher, bootstrap your workspace, and start automating in minutes."
+      "title": "Install KB Labs — Two Minutes to Live Studio",
+      "description": "Install KB Labs on macOS or Linux in one command. Local SQLite defaults, zero Docker required, live Studio in two minutes."
     },
-    "quickInstall": {
-      "title": "Quick install",
-      "steps": [
-        {
-          "title": "Install the launcher",
-          "note": "Downloads the correct binary and installs to ~/.local/bin."
-        },
-        {
-          "title": "Bootstrap your project",
-          "note": "Interactive wizard configures platform and project directories."
-        },
-        {
-          "title": "Verify installation",
-          "note": "Shows installed components, package manager, and platform path."
-        }
-      ],
-      "heading": "Three steps to a working workspace."
-    },
-    "pinVersion": {
-      "title": "Pin a version",
-      "checksumTitle": "Verify checksum",
-      "description": "Use a specific version to guarantee reproducible installs across environments.",
-      "heading": "Pin a specific version"
+    "hero": {
+      "eyebrow2": "Get started",
+      "titleLine1": "Install KB Labs",
+      "titleLine2": "in one command.",
+      "description2": "One script installs kb-create. Two minutes later Studio is running locally on SQLite defaults — no Docker, no Qdrant, no required API key just to boot.",
+      "releasesBtn": "All releases",
+      "codespacesBtn": "Open in Codespaces"
     },
     "prerequisites": {
       "title": "Prerequisites"
     },
     "prereqs": {
       "os": "macOS or Linux",
-      "osNote": "Supported hosts: macOS and Linux"
+      "osNote": "Apple Silicon, Intel, x86_64, ARM64"
     },
-    "afterInstall": {
+    "quickInstall": {
+      "title": "Quick install",
+      "heading": "Three steps to a working Studio.",
       "steps": [
         {
-          "title": "Start local services"
+          "title": "Install the launcher",
+          "note": "Downloads the verified kb-create binary into ~/.local/bin."
         },
         {
-          "title": "Read the docs"
+          "title": "Run interactive setup (2 min)",
+          "note": "Starts local SQLite + filesystem defaults and opens Studio. No positional project path — connect any Git repo inside Studio."
+        },
+        {
+          "title": "Check health",
+          "note": "Confirms local defaults, installed services, and actionable diagnostics (missing OpenAI key is only a warning at boot)."
         }
-      ],
-      "examples": "Browse examples",
-      "eyebrow": "What's next",
-      "installPlugin": "Install your first plugin",
-      "examplesLink": "View use cases →",
-      "heading": "After installation"
+      ]
+    },
+    "pinVersion": {
+      "title": "Pin a version",
+      "heading": "Reproducible installs",
+      "description": "Pin a release tag and verify its SHA-256 checksum for repeatable setups.",
+      "checksumTitle": "Verify checksum"
+    },
+    "telemetry": {
+      "eyebrow": "Privacy",
+      "title": "Zero phone-home inside the platform.",
+      "body": "After install, analytics stay in SQLite on your machine. The installer (kb-create) has optional, opt-in anonymous install diagnostics: off by default, respects DO_NOT_TRACK=1, never sends paths, code, or secrets.",
+      "linkLabel": "Read telemetry.go (50 lines) →"
     },
     "enterprise": {
-      "link": "Talk to us about enterprise",
-      "description": "Looking for air-gapped install or custom deployment? Commercial support is on the roadmap; join the waitlist for updates."
-    },
-    "hero": {
-      "description2": "One script installs the launcher and bootstraps your first workspace. Quick install via curl, or download binaries directly.",
-      "eyebrow2": "Get started",
-      "titleLine1": "Install KB Labs",
-      "titleLine2": "in one command.",
-      "releasesBtn": "All releases"
+      "description": "Need a shared team server, air-gapped install, SSO/RBAC, or pay-as-you-go remote compute nodes?",
+      "link": "See Team & Enterprise"
     },
     "binaries": {
-      "colDownload": "Download",
-      "colBinary": "Binary",
-      "colPlatform": "Platform",
       "eyebrow": "Manual install",
-      "subheading": "For environments where curl is restricted or you prefer manual installation.",
-      "downloadBtn": "Download",
-      "heading": "Download binaries directly"
+      "heading": "Download binaries directly",
+      "subheading": "If curl is restricted in your environment, grab the binary directly from GitHub Releases.",
+      "colPlatform": "Platform",
+      "colBinary": "Binary",
+      "colDownload": "Download",
+      "downloadBtn": "Download"
+    },
+    "afterInstall": {
+      "eyebrow": "What's next",
+      "heading": "After installation",
+      "installPlugin": "Install the 5 starter plugins",
+      "steps": [
+        { "title": "Try live in GitHub Codespaces" },
+        { "title": "Read the docs" }
+      ],
+      "codespacesLink": "Open Codespaces →",
+      "examples": "Build your first plugin",
+      "examplesLink": "View use cases →"
     }
   }
 }

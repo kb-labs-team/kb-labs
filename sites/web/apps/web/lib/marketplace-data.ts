@@ -1,3 +1,5 @@
+import { API_URL } from './site-config';
+
 export type PluginType = 'plugin' | 'adapter' | 'widget' | 'hook';
 
 export type MarketplaceItem = {
@@ -30,7 +32,7 @@ export const TYPE_LABELS: Record<PluginType | 'all', string> = {
   hook: 'Hooks',
 };
 
-const REGISTRY_URL = process.env.KB_REGISTRY_URL ?? 'https://api.kblabs.ru/api/v1/registry';
+const REGISTRY_URL = process.env.KB_REGISTRY_URL ?? `${API_URL}/api/v1/registry`;
 
 interface RegistryAuthor { name: string; email?: string; url?: string }
 

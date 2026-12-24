@@ -3,6 +3,7 @@ import { setRequestLocale, getTranslations } from 'next-intl/server';
 import { routing } from '@/i18n/routing';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
+import { SECURITY_EMAIL } from '@/lib/site-config';
 import {
   AnimateOnScroll,
   BorderBeam,
@@ -341,7 +342,7 @@ export default async function SecurityPage({ params }: Props) {
                     ))}
                   </div>
                   {/* i18n-ignore: email address */}
-                  <Button variant="secondary" size="sm" href="mailto:security@kblabs.ru">
+                  <Button variant="secondary" size="sm" href={`mailto:${SECURITY_EMAIL}`}>
                     {t('disclosureBtn')}
                   </Button>
                 </GlowCard>

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Check, Minus, Slash } from 'lucide-react';
+import { Check, Minus } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
 export interface ComparisonRow {
@@ -17,6 +17,8 @@ export interface ComparisonTableProps {
   categories: ComparisonCategory[];
   /** 1-based index in headers (0 = feature column) to highlight */
   highlightCol?: number;
+  /** Optional localized badge displayed beside the highlighted column header */
+  highlightBadge?: string;
   className?: string;
 }
 
@@ -29,21 +31,21 @@ function Cell({ value, highlight }: { value: string | boolean; highlight: boolea
   if (value === true) {
     return (
       <span className={cn(base, highlight ? 'bg-accent/15' : '')}>
-        <Check className={cn('size-3.5', highlight ? 'text-accent' : 'text-muted/50')} aria-label="Yes" />
+        <Check className={cn('size-3.5', highlight ? 'text-accent' : 'text-muted/70')} aria-label="Yes" />
       </span>
     );
   }
   if (value === false) {
     return (
       <span className={base}>
-        <Minus className="size-3.5 text-muted/50" aria-label="No" />
+        <Minus className="size-3.5 text-muted/65" aria-label="No" />
       </span>
     );
   }
   if (value === '~') {
     return (
       <span className={base}>
-        <Slash className="size-3.5 text-muted/50" aria-label="Partial" />
+        <span className="font-mono text-sm font-medium text-muted/80" aria-label="Partial">~</span>
       </span>
     );
   }
@@ -57,7 +59,7 @@ function Cell({ value, highlight }: { value: string | boolean; highlight: boolea
   );
 }
 
-export function ComparisonTable({ headers, categories, highlightCol, className }: ComparisonTableProps) {
+export function ComparisonTable({ headers, categories, highlightCol, highlightBadge, className }: ComparisonTableProps) {
   return (
     <div className={cn('overflow-hidden rounded-2xl border border-line', className)}>
       <div className="overflow-x-auto">
@@ -78,9 +80,11 @@ export function ComparisonTable({ headers, categories, highlightCol, className }
                     {isHighlight ? (
                       <span className="inline-flex items-center gap-1.5">
                         {h}
-                        <span className="rounded-full bg-accent/20 px-1.5 py-0.5 text-[0.6rem] font-bold uppercase tracking-wider text-accent">
-                          вы
-                        </span>
+                        {highlightBadge && (
+                          <span className="rounded-full bg-accent/20 px-1.5 py-0.5 text-[0.6rem] font-bold uppercase tracking-wider text-accent">
+                            {highlightBadge}
+                          </span>
+                        )}
                       </span>
                     ) : h}
                   </th>
@@ -95,7 +99,7 @@ export function ComparisonTable({ headers, categories, highlightCol, className }
                 <tr className="border-b border-line bg-bg/40">
                   <td
                     colSpan={headers.length}
-                    className="px-5 py-2 text-[0.65rem] font-bold uppercase tracking-widest text-muted/50 dark:text-muted/35"
+                    className="px-5 py-2 text-[0.65rem] font-bold uppercase tracking-widest text-muted/75"
                   >
                     {cat.label}
                   </td>
@@ -107,7 +111,7 @@ export function ComparisonTable({ headers, categories, highlightCol, className }
                     className="group border-b border-line last:border-0 transition-colors duration-150 hover:bg-accent/[0.04]"
                   >
                     {/* Feature name */}
-                    <td className="relative px-5 py-3.5 text-muted/70">
+                    <td className="relative px-5 py-3.5 text-kb-text/85">
                       {/* Left accent line on hover */}
                       <span className="absolute inset-y-0 left-0 w-0.5 rounded-r-full bg-accent opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
                       {row.feature}

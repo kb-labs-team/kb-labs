@@ -14,14 +14,36 @@ import { forwardedIdentityHeaders, type AuthContext } from "@kb-labs/gateway-con
  * call never leaves the process boundary.
  */
 
+export interface MarketplaceAdapterConfigHint {
+  key: string;
+  env?: string;
+  required?: boolean;
+  secret?: boolean;
+  description?: string;
+}
+
+export interface MarketplaceAdapterMeta {
+  implements?: string[];
+  type?: string;
+  capabilities?: Record<string, unknown>;
+  activeSlots?: string[];
+  configHints?: MarketplaceAdapterConfigHint[];
+}
+
 export interface MarketplacePackageEntry {
   id: string;
   version: string;
   source: string;
+  integrity?: string;
   primaryKind: string;
   provides: string[];
   enabled: boolean;
   scope: "platform" | "project";
+  displayName?: string;
+  description?: string;
+  author?: string;
+  license?: string;
+  adapterMeta?: MarketplaceAdapterMeta;
 }
 
 export interface ListPackagesParams {

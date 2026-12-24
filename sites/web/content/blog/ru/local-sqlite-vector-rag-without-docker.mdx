@@ -1,0 +1,77 @@
+---
+title: "Локальный RAG по кодовой базе на SQLite: зачем отказываться от Docker и Qdrant на старте"
+description: Как SqliteVectorStore реализует IVectorStore поверх better-sqlite3 со STRICT-таблицей, строгой проверкой размерности, точным cosine search и переходом на Qdrant без переписывания кода.
+lang: ru
+slug: local-sqlite-vector-rag-without-docker
+date: '2026-12-11'
+author: Kirill Baranov
+tag: Engineering
+excerpt: "Требовать Docker и векторную БД ради поиска по своему репозиторию — лучший способ убить онбординг. STRICT-таблица в SQLite покрывает десятки тысяч чанков за миллисекунды."
+readTime: 5 мин чтения
+tags:
+  - rag
+  - sqlite
+  - adapters
+---
+
+Самый быстрый способ заставить разработчика закрыть страницу Quickstart — написать на третьей строке: «Запустите Docker, скачайте Qdrant, поднимите Compose и выделите 2 ГБ оперативки».
+
+Для одного репозитория или среднего монорепо у вас нет задачи распределённого векторного поиска. У вас есть задача локального индекса. Относиться к кодовой базе на 20 000 чанков как к индексу на 50 миллионов векторов — значит получить лишнюю инфру и ноль прироста в качестве.
+
+Поэтому в KB Labs встроен `SqliteVectorStore` (`adapters/sqlite/src/vector-store.ts`), который реализует ровно тот же контракт `IVectorStore`, что и `@kb-labs/adapters-qdrant`.
+
+## Что внутри `SqliteVectorStore`
+
+Поверх `better-sqlite3` с общим дескриптором соединения всё хранилище состоит из одной `STRICT`-таблицы и одного индекса по `namespace`:
+
+```sql
+CREATE TABLE IF NOT EXISTS _kb_vectors (
+  namespace TEXT NOT NULL,
+  id TEXT NOT NULL,
+  vector TEXT NOT NULL,
+  metadata TEXT,
+  PRIMARY KEY (namespace, id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx__kb_vectors_namespace
+  ON _kb_vectors(namespace);
+```
+
+Нет фонового демона, нет порта, который может с чем-то столкнуться, и нет Docker volume, который нужно сбрасывать при смене ветки. Чтобы очистить индекс, достаточно удалить один файл SQLite.
+
+На каждом чтении и записи держатся два инварианта:
+
+- **Строгая проверка размерности.** И `upsert()`, и `search()` проверяют совпадение длины входящих и сохранённых векторов внутри namespace и сразу кидают `InvalidVectorInputError` (`KB_RUNTIME_INPUT_INVALID`), вместо того чтобы молча отдавать мусорный score.
+- **Точное косинусное сходство и детерминированная сортировка.** Записи фильтруются по `VectorFilter`, считаются точным `cosineSimilarity`, а при равном score сортируются по `id` — без плавающего приближённого дрейфа HNSW между прогонами.
+
+```typescript
+return records
+  .filter((record) => !filter || matchesFilter(record.metadata, filter))
+  .map((record) => ({
+    id: record.id,
+    score: cosineSimilarity(query, record.vector),
+    ...(record.metadata === undefined ? {} : { metadata: record.metadata }),
+  }))
+  .sort((left, right) =>
+    right.score - left.score || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+  )
+  .slice(0, limit);
+```
+
+## Когда линейный скан выигрывает у ANN — и где его потолок
+
+По-честному о математике. Точный скан растёт как O(N × d):
+
+- **5 000–50 000 чанков** (большинство сервисов и монорепо, даже на 100+ пакетов): точный проход в SQLite/RAM укладывается в миллисекунды, даёт 100% recall и не требует настройки HNSW или пересборки индекса.
+- **Сотни тысяч — миллионы чанков или общий многопользовательский кластер:** линейный скан и парсинг JSON-векторов становятся узким местом. Вот здесь уже оправдан Qdrant или другой ANN-бэкенд.
+
+Векторы сейчас намеренно хранятся как JSON `TEXT`. Это избавляет от нативных C++ SIMD-расширений, которые ломаются при обновлениях Node.js, и делает момент перехода на отдельный векторный движок абсолютно прозрачным.
+
+## Переход на Qdrant без переписывания кода
+
+Поскольку `@kb-labs/mind` и все плагины опираются на контракт `IVectorStore`, а не на SDK конкретной базы, миграция сводится к смене адаптера в `.kb/kb.config.json`:
+
+- Первый день на ноутбуке: SQLite vector store, локальная ФС, SQLite document DB. Ноль Docker-контейнеров.
+- Девяностый день на общем сервере команды: меняете `vectorStore` на Qdrant (а `storage` на S3 и `cache` на Redis). Ноль правок в коде плагинов.
+
+Начинайте с простого файла. Распределённую инфраструктуру добавляйте тогда, когда это покажут замеры.

@@ -62,6 +62,10 @@ describe('PluginDetailPage installation', () => {
         listPlugins: vi.fn().mockResolvedValue([]),
         installPlugin,
       },
+      marketplaceInventory: {
+        listPlatformPlugins: vi.fn().mockResolvedValue([]),
+        listPlatformAdapters: vi.fn().mockResolvedValue([]),
+      },
     } as unknown as DataSources;
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
@@ -101,5 +105,75 @@ describe('PluginDetailPage installation', () => {
       type: 'success', content: 'Installed Commit for Project A',
     })));
     expect(screen.getByRole('button', { name: 'Active project: Project B' })).toBeDefined();
+  });
+
+  // case: S-342.9
+  it('shows Manage instead of Install when a plugin is already installed at platform scope', async () => {
+    localStorage.setItem('kb-studio-active-project', 'project-a');
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })));
+
+    const agents: PluginManifestEntry = {
+      pluginId: '@kb-labs/agents',
+      manifest: {
+        schema: 'kb.plugin/3',
+        id: '@kb-labs/agents',
+        version: '1.0.0',
+        display: { name: 'Agent System' },
+      },
+      pluginRoot: '/marketplace/agents',
+      source: 'marketplace',
+    };
+    const sources = {
+      plugins: {
+        getPlugins: vi.fn().mockResolvedValue({ manifests: [agents] }),
+        getPluginReadme: vi.fn().mockResolvedValue(null),
+        getPluginChangelog: vi.fn().mockResolvedValue(null),
+        askAboutPlugin: vi.fn(),
+      },
+      projects: {
+        listProjects: vi.fn().mockResolvedValue([{ id: 'project-a', name: 'Project A' }]),
+      },
+      projectPlugins: {
+        listPlugins: vi.fn().mockResolvedValue([]),
+      },
+      marketplaceInventory: {
+        listPlatformPlugins: vi.fn().mockResolvedValue([{
+          id: '@kb-labs/agents',
+          version: '1.0.0',
+          source: 'marketplace',
+          primaryKind: 'plugin',
+          provides: ['plugin'],
+          enabled: true,
+          scope: 'platform',
+        }]),
+        listPlatformAdapters: vi.fn().mockResolvedValue([]),
+      },
+    } as unknown as DataSources;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={{ status: 'authenticated', user: { userId: 'local-admin', email: 'local-admin', tenantId: 'local', namespaceId: 'local' },
+          permissions: new Set(['plugins:write']), login: async () => {}, logout: async () => {} }}>
+          <DataSourcesContext.Provider value={sources}>
+            <ProjectContextProvider>
+              <MemoryRouter initialEntries={['/marketplace/%40kb-labs%2Fagents']}>
+                <Routes>
+                  <Route path="/marketplace/:pluginId" element={<PluginDetailPage />} />
+                </Routes>
+              </MemoryRouter>
+            </ProjectContextProvider>
+          </DataSourcesContext.Provider>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole('button', { name: 'Manage' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Install Agent System' })).toBeNull();
   });
 });

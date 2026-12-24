@@ -1,7 +1,5 @@
 import type { Metadata } from 'next';
-
-const SITE_URL = 'https://kblabs.ru';
-const SITE_NAME = 'KB Labs';
+import { SITE_NAME, SITE_URL } from '@/lib/site-config';
 
 interface PageMetadataOptions {
   /** Active locale (e.g. "en", "ru"). */

@@ -57,6 +57,8 @@ import type {
   QueryScopeContext,
   MarketplaceScope,
   MarketplaceDiagnostic,
+  MarketplaceAdapterConfigHint,
+  MarketplaceAdapterMeta,
   InstallResult,
   InstallResultEntry,
   InstalledPackage,
@@ -93,6 +95,8 @@ export interface MarketplaceServiceOptions {
   logger: ILogger;
   /** Resolve whether a marketplace adapter package currently owns a platform slot. */
   resolveSelectedAdapterSlot: (packageId: string) => Promise<string | null>;
+  /** Resolve all platform slots currently bound to a marketplace adapter package. */
+  resolveAdapterSlots?: (packageId: string) => Promise<string[]>;
   /** Additional strategies beyond built-in plugin/adapter */
   strategies?: EntityKindStrategy[];
   /**
@@ -274,6 +278,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   private readonly extensionStore?: IExtensionStore;
   private readonly logger: ILogger;
   private readonly allowLocalPaths: boolean;
+  private readonly resolveSelectedAdapterSlot: (packageId: string) => Promise<string | null>;
+  private readonly resolveAdapterSlots?: (packageId: string) => Promise<string[]>;
   private readonly strategies = new Map<EntityKind, EntityKindStrategy>();
   /**
    * Package-manager and marketplace-lock mutations share a scope root. They
@@ -291,6 +297,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     this.extensionStore = opts.extensionStore;
     this.logger = opts.logger;
     this.allowLocalPaths = opts.allowLocalPaths ?? false;
+    this.resolveSelectedAdapterSlot = opts.resolveSelectedAdapterSlot;
+    this.resolveAdapterSlots = opts.resolveAdapterSlots;
 
     // Built-in strategies
     this.registerStrategy(new PluginStrategy());
@@ -1550,9 +1558,13 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     for (const entry of merged.entries) {
       const entryScopeRoot = resolveScopeRoot(this.roots, { scope: entry.scope, projectRoot: ctx.projectRoot });
       const packageRoot = await this.resolveEntryPath(entryScopeRoot, entry.id, entry);
-      if (filter?.kind && (!packageRoot || await this.detectKind(packageRoot) !== filter.kind)) {
+      const detectedKind = packageRoot && (filter?.kind || entry.primaryKind === 'adapter' || !entry.primaryKind)
+        ? await this.detectKind(packageRoot)
+        : null;
+      if (filter?.kind && (!packageRoot || detectedKind !== filter.kind)) {
         continue;
       }
+      let next: ScopedMarketplaceEntry = entry;
       if (entry.source === 'local' && packageRoot) {
         let version = entry.version;
         let integrity = entry.integrity;
@@ -1564,7 +1576,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
             version = pkgJson.version.trim();
           }
           integrity = integrity ?? await computeIntegrity(packageRoot).catch(() => undefined);
-          primaryKind = primaryKind ?? await this.detectKind(packageRoot) ?? undefined;
+          primaryKind = primaryKind ?? detectedKind ?? undefined;
           if (!provides && primaryKind) {
             const kind: EntityKind = primaryKind;
             const strategy = this.strategies.get(kind);
@@ -1573,18 +1585,49 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         } catch {
           // Leave missing/unreadable local package entry as-is; doctor reports it.
         }
-        enriched.push({
-          ...entry,
+        next = {
+          ...next,
           ...(version ? { version } : {}),
           ...(integrity ? { integrity } : {}),
           ...(primaryKind ? { primaryKind } : {}),
           ...(provides ? { provides } : {}),
-        });
-      } else {
-        enriched.push(entry);
+        };
       }
+      const isAdapter = next.primaryKind === 'adapter' || filter?.kind === 'adapter' || detectedKind === 'adapter';
+      if (isAdapter) {
+        const lookupIds = new Set<string>([entry.id]);
+        if ('package' in entry && typeof entry.package === 'string' && entry.package.trim()) {
+          lookupIds.add(entry.package);
+        }
+        const activeSlots = await this.getAdapterSlots(Array.from(lookupIds));
+        const metadata = await extractAdapterMetadata(packageRoot, entry.id, activeSlots);
+        next = {
+          ...next,
+          ...metadata,
+        };
+      }
+      enriched.push(next);
     }
     return enriched;
+  }
+
+  private async getAdapterSlots(packageIds: string[]): Promise<string[]> {
+    const slots = new Set<string>();
+    for (const id of packageIds) {
+      try {
+        if (this.resolveAdapterSlots) {
+          for (const slot of await this.resolveAdapterSlots(id)) {
+            if (slot) { slots.add(slot); }
+          }
+        } else {
+          const single = await this.resolveSelectedAdapterSlot(id);
+          if (single) { slots.add(single); }
+        }
+      } catch {
+        // Non-fatal: slot lookup failures should not hide installed adapters.
+      }
+    }
+    return Array.from(slots);
   }
 
   async getEntry(ctx: ScopeContext, packageId: string): Promise<MarketplaceLockEntry | null> {
@@ -2981,6 +3024,91 @@ export async function loadAdapterManifestStatic(
   }
 
   return null;
+}
+
+function readNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function readAuthorString(value: unknown): string | undefined {
+  const direct = readNonEmptyString(value);
+  if (direct) { return direct; }
+  if (isPlainRecord(value)) {
+    return readNonEmptyString(value.name);
+  }
+  return undefined;
+}
+
+function extractConfigHints(configSchema: unknown): MarketplaceAdapterConfigHint[] {
+  if (!isPlainRecord(configSchema)) { return []; }
+  const hints: MarketplaceAdapterConfigHint[] = [];
+  for (const [key, rawField] of Object.entries(configSchema)) {
+    if (!isPlainRecord(rawField)) { continue; }
+    const env = readNonEmptyString(rawField.env);
+    const description = readNonEmptyString(rawField.description);
+    // Intentionally omit `default` and any raw config value so secret material never leaks.
+    hints.push({
+      key,
+      ...(env ? { env } : {}),
+      ...(typeof rawField.required === 'boolean' ? { required: rawField.required } : {}),
+      ...(typeof rawField.secret === 'boolean' ? { secret: rawField.secret } : {}),
+      ...(description ? { description } : {}),
+    });
+  }
+  return hints;
+}
+
+async function extractAdapterMetadata(
+  packageRoot: string | undefined,
+  packageId: string,
+  activeSlots: string[],
+): Promise<{
+  displayName?: string;
+  description?: string;
+  author?: string;
+  license?: string;
+  adapterMeta: MarketplaceAdapterMeta;
+}> {
+  let manifest: Record<string, unknown> | null = null;
+  let pkgJson: Record<string, unknown> | undefined;
+  if (packageRoot) {
+    manifest = await loadAdapterManifestStatic(packageRoot, packageId).catch(() => null);
+    const resolvedRoot = await fs.realpath(packageRoot).catch(() => path.resolve(packageRoot));
+    const pkgPath = await resolveContainedFile(packageRoot, resolvedRoot, 'package.json');
+    if (pkgPath) {
+      const parsedPkg = await readJsonFileIfPresent(pkgPath);
+      if (isPlainRecord(parsedPkg)) {
+        pkgJson = parsedPkg;
+      }
+    }
+  }
+  const displayName = readNonEmptyString(manifest?.name);
+  const description = readNonEmptyString(manifest?.description) ?? readNonEmptyString(pkgJson?.description);
+  const author = readAuthorString(manifest?.author) ?? readAuthorString(pkgJson?.author);
+  const license = readNonEmptyString(manifest?.license) ?? readNonEmptyString(pkgJson?.license);
+  const rawImplements = manifest?.implements;
+  const implementsList = typeof rawImplements === 'string' && rawImplements.trim().length > 0
+    ? [rawImplements.trim()]
+    : Array.isArray(rawImplements)
+      ? rawImplements.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : undefined;
+  const type = readNonEmptyString(manifest?.type);
+  const capabilities = isPlainRecord(manifest?.capabilities) ? manifest.capabilities : undefined;
+  const configHints = extractConfigHints(manifest?.configSchema);
+  const adapterMeta: MarketplaceAdapterMeta = {
+    ...(implementsList?.length ? { implements: implementsList } : {}),
+    ...(type ? { type } : {}),
+    ...(capabilities ? { capabilities } : {}),
+    activeSlots,
+    ...(configHints.length > 0 ? { configHints } : {}),
+  };
+  return {
+    ...(displayName ? { displayName } : {}),
+    ...(description ? { description } : {}),
+    ...(author ? { author } : {}),
+    ...(license ? { license } : {}),
+    adapterMeta,
+  };
 }
 
 function findInstalledPin(

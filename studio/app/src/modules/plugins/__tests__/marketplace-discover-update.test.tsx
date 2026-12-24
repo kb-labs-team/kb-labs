@@ -44,6 +44,7 @@ describe('MarketplaceDiscover updates', () => {
       },
       marketplaceInventory: {
         listPlatformAdapters: vi.fn().mockResolvedValue([]),
+        listPlatformPlugins: vi.fn().mockResolvedValue([]),
       },
       plugins: { getPlugins: vi.fn().mockResolvedValue({ manifests: [] }) },
       marketplaceRegistry: {

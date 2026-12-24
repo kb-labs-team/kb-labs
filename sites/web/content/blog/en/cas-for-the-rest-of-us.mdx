@@ -1,0 +1,74 @@
+---
+title: "CAS for the Rest of Us: Distributed Build Caching Without a Google Infra Budget"
+description: Inside kb-devkit's compact Go content-addressable store (kb-devkit-cas-v2) — atomic SHA-256 staging, machine-independent dep hashing, worktree sharing, and cold-vs-warm audits.
+lang: en
+slug: cas-for-the-rest-of-us
+date: '2026-12-18'
+author: Kirill Baranov
+tag: Architecture
+excerpt: "You do not need to rewrite your TypeScript and Go monorepo into Bazel to get deterministic, shared build caching. Here is how kb-devkit builds a content-addressable store in a few hundred lines of Go."
+readTime: 8 min read
+tags:
+  - cas
+  - build-systems
+  - go
+---
+
+Every growing monorepo hits the same fork in the road. Builds creep past five minutes, engineers start skipping checks locally, and CI spends half its life compiling packages nobody touched.
+
+The textbook advice is "adopt Bazel" — which usually turns into a six-month platform migration that stalls product work. The other extreme is slapping a tar archive onto `actions/cache` with a manual key prefix like `build-v14` and hoping nobody forgets to bump it when a compiler flag changes.
+
+For KB Labs (170+ TypeScript packages plus Go CLIs), we took the middle path: a tiny, strict content-addressable store (CAS) directly inside `tools/kb-devkit/internal/cache/` (`kb-devkit-cas-v2`).
+
+## The whole architecture fits in three concepts
+
+### 1. Immutable SHA-256 `ObjectStore`
+
+The storage contract is five methods (`store.go`):
+
+```go
+type ObjectStore interface {
+	Has(sha256hex string) bool
+	Get(sha256hex string) (io.ReadCloser, error)
+	Put(r io.Reader) (sha256hex string, err error)
+	PutFile(path string) (sha256hex string, err error)
+	RestoreFile(sha256hex, destPath string, mode os.FileMode) error
+}
+```
+
+On disk, `LocalStore` shards objects by their first two hex characters: `<root>/objects/<ab>/<cdef...>`. Writes stream into `<root>/tmp/` while computing the SHA-256 in a single pass via `io.Copy(io.MultiWriter(tmp, sha256.New()), r)`, then atomically rename into place. If two files produce identical bytes across 50 packages, the store keeps one copy.
+
+Because the engine talks only to `ObjectStore`, moving from local disk / GitHub Actions cache transport to S3 or R2 later requires zero changes to the build planner.
+
+### 2. Task `Manifest`
+
+Each `(package, task)` execution writes a small JSON manifest (`manifest.go`) mapping an `InputHash` to `ExitCode`, `Stdout`, `Stderr`, `Elapsed`, and `Outputs []OutputRef` (each entry points to a relative output path and its SHA-256 object key). No duplicated `dist/` folders sitting around under `.kb/devkit/tasks/`.
+
+### 3. Machine-independent `InputHash` and `RuntimeFingerprint`
+
+This is where naive caches rot. If a cache key misses one input, you get phantom green builds. If it includes an absolute path like `/Users/alice/work/repo`, CI runners never hit your cache.
+
+`kb-devkit` handles both in `hash.go` and `fingerprint.go`:
+
+- **`^`-prefixed dependency patterns.** Patterns without `^` hash files inside `pkgDir`. Patterns starting with `^` hash upstream dependency outputs (like `dist/`), expressed as **relative paths from `pkgDir`** (`../../../core/dist/index.js`). Keys stay identical across macOS laptops, Linux CI runners, and parallel git worktrees.
+- **Explicit toolchain fingerprint.** `RuntimeFingerprint()` hashes `FormatVersion` (`"kb-devkit-cas-v2"`), `node --version`, `go version`, and the supported `pnpm` version. Any change to serialization format or runtime invalidates old entries automatically — no manual `v14` prefix bumps.
+- **Deliberately excluding the `kb-devkit` binary bytes.** This detail is worth stealing. Because parallel git worktrees on the same machine routinely run differently built `kb-devkit` binaries (different branch, flags, or Go patch release), hashing the binary itself would splinter the shared store on every worktree. Instead, `FormatVersion` covers hashing/restore semantics, and the declared command + inputs + outputs go into the task key.
+
+## What must NOT go into CAS
+
+The hardest lesson we recorded in `ADR-0038` was separating true CAS outputs from mutable derived state.
+
+Our early CI config mixed three things inside GitHub Actions caches:
+1. The `kb-devkit` content-addressable store (safe, keyed by exact inputs and toolchain).
+2. Packed `.tgz` npm tarballs (unsafe when reused blindly across packaging changes).
+3. Mutable Verdaccio storage (unsafe — mutated registry state is not a pure function of source inputs).
+
+The fix was ruthless: keep `.tgz` packs and Verdaccio ephemeral per producing job (passed to same-run shards as immutable artifacts), and use external Actions cache strictly as a dumb transport for the CAS.
+
+## Trust, but verify weekly
+
+No cache implementation deserves blind faith forever. Every authoritative lane (`main`, scheduled, release) runs with `cache-mode: off` — 100% cold. And once a week, the cold build's normalized `dist` digest is compared against an optional warm build of the same commit SHA. Any byte mismatch fails the cache audit and forces a fingerprint fix, never a band-aid prefix bump.
+
+## When you do not need this
+
+If your repository has 5 packages and builds from scratch in 15 seconds, skip CAS entirely. Build caching earns its keep once a monorepo crosses the multi-minute mark or parallel worktrees/agents repeatedly rebuild the same unchanged core packages. When you reach that point, a few hundred lines of disciplined Go give you 90% of the win without relocating your entire engineering org to a new build tool.

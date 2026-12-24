@@ -56,12 +56,60 @@ export function getInventoryKind(value: unknown, endpointKind: PackageKind): Pac
   return value == null ? endpointKind : getPackageKind(value);
 }
 
+const DISPLAY_ACRONYMS: Record<string, string> = {
+  ai: 'AI',
+  api: 'API',
+  cli: 'CLI',
+  db: 'DB',
+  fs: 'FS',
+  http: 'HTTP',
+  ipc: 'IPC',
+  kv: 'KV',
+  llm: 'LLM',
+  mcp: 'MCP',
+  oauth: 'OAuth',
+  openai: 'OpenAI',
+  redis: 'Redis',
+  s3: 'S3',
+  sdk: 'SDK',
+  sql: 'SQL',
+  sqlite: 'SQLite',
+  url: 'URL',
+};
+
+const ADAPTER_SLOT_LABELS: Record<string, string> = {
+  llm: 'LLM',
+  embeddings: 'Embeddings',
+  documentDatabase: 'Database',
+  kvStore: 'KV Store',
+  vectorStore: 'Vector Store',
+  eventBus: 'Event Bus',
+  logger: 'Logger',
+  logs: 'Logs',
+  cache: 'Cache',
+  storage: 'Storage',
+  analytics: 'Analytics',
+  authProvider: 'Auth',
+  snapshotManager: 'Snapshots',
+};
+
 export function packageDisplayName(identity: string, kind: PackageKind): string {
   const name = identity.split('/').pop() ?? identity;
   const stem = name.replace(getKindDescriptor(kind).displayPrefix, '');
-  return stem.split(/[-_]+/).filter(Boolean).map(word =>
-    word.length <= 2 ? word.toUpperCase() : word.charAt(0).toUpperCase() + word.slice(1),
-  ).join(' ') || identity;
+  return stem.split(/[-_]+/).filter(Boolean).map(word => {
+    const lower = word.toLowerCase();
+    const acronym = Object.hasOwn(DISPLAY_ACRONYMS, lower) ? DISPLAY_ACRONYMS[lower] : undefined;
+    if (acronym) { return acronym; }
+    return word.length <= 2 ? word.toUpperCase() : word.charAt(0).toUpperCase() + word.slice(1);
+  }).join(' ') || identity;
+}
+
+export function getAdapterDisplayName(item: { id: string; displayName?: string }): string {
+  return item.displayName?.trim() || packageDisplayName(item.id, 'adapter');
+}
+
+export function formatAdapterSlotLabel(slot: string): string {
+  return Object.hasOwn(ADAPTER_SLOT_LABELS, slot) ? ADAPTER_SLOT_LABELS[slot]! : slot;
 }
 
 export function gatewayCatalogItems(entries: PluginManifestEntry[]): CatalogItem[] {
