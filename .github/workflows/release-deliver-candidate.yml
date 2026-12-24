@@ -162,10 +162,12 @@ jobs:
           rm -rf "$VERDACCIO_STORAGE"
 
       - name: Build platform tooling
-        # Delivery only invokes the CLI and release plugin. Building the full
-        # workspace here needlessly serializes hundreds of unrelated packages
-        # and can exhaust the runner before immutable artifacts are delivered.
-        run: ./tools/kb-devkit/kb-devkit run build --packages "$(node tools/kb-create/scripts/release-flow-roots.mjs platform),@kb-labs/release" --no-cache
+        # Delivery invokes the workspace CLI and release plugin, which boot
+        # against the adapters declared in .kb/kb.config.jsonc. Building the
+        # full workspace here needlessly serializes hundreds of unrelated
+        # packages and can exhaust the runner before immutable artifacts are
+        # delivered.
+        run: ./tools/kb-devkit/kb-devkit run build --packages "$(node tools/kb-create/scripts/release-flow-roots.mjs platform),@kb-labs/release,@kb-labs/adapters-vibeproxy,@kb-labs/adapters-fs,@kb-labs/adapters-state-broker,@kb-labs/adapters-eventbus-cache,@kb-labs/adapters-sqlite,@kb-labs/adapters-pino,@kb-labs/adapters-log-ringbuffer,@kb-labs/adapters-log-document,@kb-labs/adapters-analytics-sqlite,@kb-labs/adapters-service-transport-http" --no-cache
 
       - name: Resolve declared channel delivery target
         id: delivery-target

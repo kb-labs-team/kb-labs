@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import yaml from 'js-yaml';
 import { platformFlowPolicies } from '../../../plugins/release/src/core/platform-flow-policy.mjs';
+import { stripJsonComments } from '../../../tools/kb-create/scripts/platform-release-config.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const scriptPath = resolve(root, '.kb/workflows/scripts/resolve-candidate-gate.mjs');
@@ -50,4 +51,17 @@ test('candidate workflow gates stable builds and lets canary builds proceed when
   assert.equal(canaryRegistry.if, "inputs.channel == 'canary'");
   assert.match(canaryRegistry.run, /--publish 127\.0\.0\.1:4873:4873/);
   assert.match(canaryRegistry.run, /\.kb\/verdaccio\/config\.yaml/);
+
+  const buildTooling = deliveryWorkflow.jobs.deliver.steps.find(step => step.name === 'Build platform tooling');
+  const workspaceConfig = JSON.parse(stripJsonComments(readFileSync(resolve(root, '.kb/kb.config.jsonc'), 'utf8')));
+  const configuredAdapters = [...new Set(
+    Object.values(workspaceConfig.platform?.adapters ?? {})
+      .filter(Boolean)
+      .map(value => String(value).replace(/^(@[^/]+\/[^/]+|[^/]+)\/.*$/, '$1')),
+  )];
+  assert.ok(configuredAdapters.length > 0, 'expected workspace adapters in .kb/kb.config.jsonc');
+  for (const adapter of configuredAdapters) {
+    assert.ok(buildTooling.run.includes(adapter),
+      `Build platform tooling must build configured workspace adapter ${adapter}`);
+  }
 });
