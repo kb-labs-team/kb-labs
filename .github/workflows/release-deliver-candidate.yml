@@ -162,12 +162,11 @@ jobs:
           rm -rf "$VERDACCIO_STORAGE"
 
       - name: Build platform tooling
-        # Delivery invokes the workspace CLI and release plugin, which boot
-        # against the adapters declared in .kb/kb.config.jsonc. Building the
-        # full workspace here needlessly serializes hundreds of unrelated
-        # packages and can exhaust the runner before immutable artifacts are
-        # delivered.
-        run: ./tools/kb-devkit/kb-devkit run build --packages "$(node tools/kb-create/scripts/release-flow-roots.mjs platform),@kb-labs/release,@kb-labs/adapters-vibeproxy,@kb-labs/adapters-fs,@kb-labs/adapters-state-broker,@kb-labs/adapters-eventbus-cache,@kb-labs/adapters-sqlite,@kb-labs/adapters-pino,@kb-labs/adapters-log-ringbuffer,@kb-labs/adapters-log-document,@kb-labs/adapters-analytics-sqlite,@kb-labs/adapters-service-transport-http" --no-cache
+        # Delivery only invokes the workspace CLI and @kb-labs/release with
+        # built-in adapters (KB_PLATFORM_ADAPTERS=builtin). kb-devkit expands
+        # their exact upstream build closure without building unrelated apps
+        # or workspace dev adapters.
+        run: ./tools/kb-devkit/kb-devkit run build --packages "@kb-labs/cli-bin,@kb-labs/release" --no-cache
 
       - name: Resolve declared channel delivery target
         id: delivery-target
@@ -211,6 +210,7 @@ jobs:
 
       - name: Deliver exact candidate tarballs
         env:
+          KB_PLATFORM_ADAPTERS: builtin
           NODE_AUTH_TOKEN: ${{ inputs.channel == 'stable' && secrets.NPM_TOKEN || '' }}
           FLOW: ${{ inputs.flow }}
           VERSION: ${{ inputs.version }}

@@ -137,7 +137,13 @@ async function execute(requestId: string, message: ExecuteMessage): Promise<void
       globalWithConfig.__KB_CONFIG_SECTION__ = descriptor.configSection;
     }
     if (descriptor.pluginId && descriptor.pluginVersion && platform.analytics) {
-      platform.analytics.setSource?.({ product: descriptor.pluginId, version: descriptor.pluginVersion });
+      try {
+        platform.analytics.setSource?.({ product: descriptor.pluginId, version: descriptor.pluginVersion });
+      } catch (error) {
+        platform.logger?.debug?.('Analytics scope injection skipped (analytics unavailable)', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
     if (platformRoot) {
       installPlatformResolveHook({ platformRoot, anchors: [import.meta.url] });

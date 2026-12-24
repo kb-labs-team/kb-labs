@@ -137,19 +137,26 @@ export async function runInProcess<T = unknown>(
     // Override analytics source with plugin-specific source
     // This ensures events tracked by the plugin show the correct source
     if (descriptor.pluginId && descriptor.pluginVersion && platform.analytics) {
-      // Save original source for restore (in-process mode)
-      originalSource = platform.analytics.getSource?.();
+      try {
+        // Save original source for restore (in-process mode)
+        originalSource = platform.analytics.getSource?.();
 
-      // Override source to plugin source
-      platform.analytics.setSource?.({
-        product: descriptor.pluginId,
-        version: descriptor.pluginVersion,
-      });
+        // Override source to plugin source
+        platform.analytics.setSource?.({
+          product: descriptor.pluginId,
+          version: descriptor.pluginVersion,
+        });
 
-      platform.logger?.debug?.('Analytics source overridden', {
-        from: originalSource?.product,
-        to: descriptor.pluginId,
-      });
+        platform.logger?.debug?.('Analytics source overridden', {
+          from: originalSource?.product,
+          to: descriptor.pluginId,
+        });
+      } catch (error) {
+        originalSource = undefined;
+        platform.logger?.debug?.('Analytics scope injection skipped (analytics unavailable)', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
 
     // Plugin code can be outside the installed platform tree (for example, a
@@ -198,11 +205,17 @@ export async function runInProcess<T = unknown>(
     // Restore original analytics source (for in-process mode)
     // In subprocess mode, this is not needed (process dies after handler)
     // But for in-process mode, we must restore to avoid cross-plugin contamination
-    if (originalSource && platform.analytics?.setSource) {
-      platform.analytics.setSource(originalSource);
-      platform.logger?.debug?.('Analytics source restored', {
-        to: originalSource.product,
-      });
+    if (originalSource && platform.analytics) {
+      try {
+        platform.analytics.setSource?.(originalSource);
+        platform.logger?.debug?.('Analytics source restored', {
+          to: originalSource.product,
+        });
+      } catch (error) {
+        platform.logger?.debug?.('Analytics source restore skipped (analytics unavailable)', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
 
     // Execute cleanups

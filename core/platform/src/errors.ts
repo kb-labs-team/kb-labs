@@ -37,6 +37,8 @@ export interface TypedPlatformError<C extends PlatformErrorCode = PlatformErrorC
  * The gateway HTTP error mapper converts this into a structured response
  * `{code: 'ADAPTER_UNAVAILABLE', slot, reason}` for REST consumers.
  */
+const ADAPTER_UNAVAILABLE_BRAND = Symbol.for('kb-labs.AdapterUnavailableError');
+
 export class AdapterUnavailableError extends Error {
   /** Adapter slot, e.g. 'llm', 'embeddings', 'notifier'. */
   public readonly slot: string;
@@ -47,6 +49,12 @@ export class AdapterUnavailableError extends Error {
   public readonly userMessage?: string;
   /** Optional copy-ready corrective command. */
   public readonly action?: { id: string; label: string; command: string };
+  private readonly [ADAPTER_UNAVAILABLE_BRAND] = true;
+
+  static override [Symbol.hasInstance](value: unknown): value is AdapterUnavailableError {
+    if (typeof value !== 'object' || value === null) { return false; }
+    return (value as Record<symbol, unknown>)[ADAPTER_UNAVAILABLE_BRAND] === true;
+  }
 
   constructor(
     slot: string,

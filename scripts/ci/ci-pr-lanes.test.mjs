@@ -360,11 +360,6 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   const toolInstall = ciPr.jobs['affected-tests'].steps.find((step) => step.name === 'Install Go tools');
   assert.match(toolInstall.run, /cp tools-bin\/kb-dev tools\/kb-dev\/kb-dev/,
     'shared testing helpers need the kb-dev executable in addition to kb-devkit');
-  const adapterConfig = readFileSync(join(root, '.kb/kb.config.jsonc'), 'utf8');
-  const adapterSection = adapterConfig.match(/"adapters"\s*:\s*\{([^}]+)\}/s)?.[1];
-  assert.ok(adapterSection, 'the workspace platform adapter config must be readable');
-  const configuredPackages = [...adapterSection.matchAll(/"[^\"]+"\s*:\s*"(@kb-labs\/[^\"]+)"/g)]
-    .map(([, packagePath]) => packagePath.split('/').slice(0, 2).join('/'));
   const cliBuild = qa.run.split('\n')[0];
   assert.match(ciPr.jobs['affected-cli-qa'].if, /merge_group/);
   assert.match(ciPr.jobs['affected-cli-qa'].if, /full-ci/);
@@ -386,11 +381,10 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
     'build and run selectors preserve both sides of renames from the same tested diff');
   assert.match(readFileSync(join(root, '.devkit/affected.sh'), 'utf8'), /filter-ci-only-affected-paths\.mjs/,
     'the selector must filter only explicitly classified CI/docs-only paths');
-  for (const packageName of new Set(configuredPackages)) {
-    assert.ok(cliBuild.includes(packageName), `${packageName} must be built before project registration`);
-  }
-  assert.ok(cliBuild.includes('@kb-labs/adapters-openai'),
-    'OpenAI provides the manifest-discovered local embeddings default used by the root workspace');
+  assert.match(qa.run, /export KB_PLATFORM_ADAPTERS=builtin/,
+    'standalone CLI QA validation uses built-in adapters instead of hardcoded workspace adapters');
+  assert.doesNotMatch(cliBuild, /@kb-labs\/adapters-/,
+    'affected-cli-qa must not hardcode workspace adapter packages');
 });
 
 test('PR heavy suites stay opt-in except targeted perimeter E2E on pull_request', () => {

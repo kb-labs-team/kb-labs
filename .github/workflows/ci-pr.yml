@@ -1392,9 +1392,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build CLI and validate QA cases
         run: |
-          ./tools/kb-devkit/kb-devkit run build --packages @kb-labs/cli-bin,@kb-labs/adapters-vibeproxy,@kb-labs/adapters-fs,@kb-labs/adapters-state-broker,@kb-labs/adapters-eventbus-cache,@kb-labs/adapters-sqlite,@kb-labs/adapters-pino,@kb-labs/adapters-log-ringbuffer,@kb-labs/adapters-log-document,@kb-labs/adapters-analytics-sqlite,@kb-labs/adapters-service-transport-http,@kb-labs/adapters-openai
+          ./tools/kb-devkit/kb-devkit run build --packages @kb-labs/cli-bin
           pnpm --filter @kb-labs/qa build:cli
           export KB_HOME="${RUNNER_TEMP}/kb-home"
+          export KB_PLATFORM_ADAPTERS=builtin
           pnpm kb project add "$GITHUB_WORKSPACE"
           pnpm kb qa cases validate
           pnpm kb workflow lint --path .kb/workflows --strict
