@@ -20,26 +20,41 @@ We do not sell your data. We do not use your workflow content to train machine l
 
 ## Website & docs analytics
 
-We collect anonymous usage analytics on **kblabs.ru** and **docs.kblabs.ru** to understand how visitors use the site and which documentation pages are helpful.
+We collect first-party usage analytics on **kblabs.dev** and **docs.kblabs.dev** to understand how visitors use the site and which documentation pages are helpful. No third-party analytics services (Google Analytics, Segment, PostHog, etc.) are used.
 
-**What we collect:**
+Our website analytics follow a **two-tier model**:
 
-- Page views (URL path, referrer, UTM parameters)
-- Outbound link clicks (destination URL, link text)
-- CTA clicks (e.g. "Install" button)
-- Install command copy events
-- Doc page feedback (👍/👎 per page — no free-text, no identity)
-- Anonymous device ID (random UUID stored in `localStorage`, not linked to your identity)
+### Tier 1 — Cookieless aggregate analytics (default, no consent required)
 
-**What we do NOT collect:**
+By default, before you interact with the consent banner, we collect only minimal, non-identifying page and funnel metrics with **zero cookies**, **zero `localStorage`**, and **zero `sessionStorage` writes**:
+
+- Page path (without query strings or hash fragments) and locale
+- Viewport bucket (`mobile`, `tablet`, or `desktop`)
+- Referrer hostname only (never the full referrer URL)
+- Standard campaign tags (`utm_source`, `utm_medium`, `utm_campaign`)
+- Section views, scroll depth milestones (`25%` / `50%` / `75%` / `100%`), UI interactions, CTA clicks, outbound link origin/path, and install command copies
+- Page exit summary (`max_scroll_pct`, `last_section`, `active_seconds`, `converted`)
+- Ephemeral per-tab visit ID held in browser memory only (discarded when you reload or close the tab)
+
+Tier 1 events are sent through our own first-party `/api/events` proxy to the self-hosted KB Labs Gateway. The proxy strips and never forwards or stores client IP addresses, `User-Agent` headers, cookies, or any unapproved fields.
+
+### Tier 2 — Optional storage-backed analytics (opt-in after Accept)
+
+If you click **Accept** in the analytics banner (`cookie-consent = accepted`), we additionally enable browser-storage telemetry sent via the KB Labs Gateway (`api.kblabs.dev`):
+
+- Anonymous `deviceId` and scoped credentials in `localStorage` (`kb_analytics`) to measure returning visitors across visits
+- Tab-scoped `sessionStorage` (`kb_analytics_session`, `kb_analytics_attr`, `kb_analytics_converted`) to preserve funnel attribution (including `utm_content` and `utm_term`) across page reloads in the same tab
+
+You can decline or keep **Essential only** at any time; no Tier 2 storage keys are written. On **docs.kblabs.dev**, we collect only anonymous page view data and explicit doc feedback (👍/👎 per page — no free-text, no identity).
+
+**What we do NOT collect on either tier:**
 
 - Name, email, or any personally identifiable information
-- IP addresses (not stored in analytics)
+- IP addresses or `User-Agent` strings in analytics
 - Browser fingerprints
+- Full referrer URLs with query strings
 
-Analytics on **kblabs.ru** are **opt-in** — you must accept cookies via the banner before any events are sent. On **docs.kblabs.ru** we collect only anonymous page view data and explicit doc feedback without a consent gate, as no personal data is processed.
-
-All analytics flow through the KB Labs Gateway (`api.kblabs.ru`) and are stored in a self-hosted JSONL file. No third-party analytics services (Google Analytics, Segment, PostHog, etc.) are used. See our [Cookie Policy](/legal/cookies) for localStorage details.
+All analytics flow to the self-hosted KB Labs Gateway (`api.kblabs.dev`). See our [Cookie Policy](/legal/cookies) for full browser storage details.
 
 ## CLI telemetry (kb-create)
 
@@ -99,7 +114,7 @@ Under GDPR and applicable law, you have the right to:
 - Object to or restrict processing
 - Withdraw consent at any time
 
-To exercise any of these rights, email [privacy@kblabs.ru](mailto:privacy@kblabs.ru). We respond within 30 days.
+To exercise any of these rights, email [privacy@kblabs.dev](mailto:privacy@kblabs.dev). We respond within 30 days.
 
 ## Security
 
@@ -111,4 +126,4 @@ We'll notify you by email and update the "last updated" date before making mater
 
 ## Contact
 
-Questions? Email [privacy@kblabs.ru](mailto:privacy@kblabs.ru) or write to KB Labs, Remote-first, Russia.
+Questions? Email [privacy@kblabs.dev](mailto:privacy@kblabs.dev) or write to KB Labs, Remote-first.

@@ -9,6 +9,7 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { routing } from '@/i18n/routing';
 import { listBlogPosts, type Lang } from '@/lib/content';
 import { buildPageMetadata } from '@/lib/page-metadata';
+import { SITE_NAME, SITE_URL } from '@/lib/site-config';
 import {
   AnimateOnScroll,
   Container,
@@ -100,10 +101,27 @@ export default async function BlogPage({ params, searchParams }: Props) {
     nextPage: t('blog.nextPage'),
   };
 
+  const blogJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'Blog',
+    name: `${SITE_NAME} ${t('blog.meta.title')}`,
+    description: t('blog.meta.description'),
+    url: `${SITE_URL}/${locale}/blog`,
+    publisher: {
+      '@type': 'Organization',
+      name: SITE_NAME,
+      url: SITE_URL,
+    },
+  };
+
   return (
     <>
       <SiteHeader />
       <main>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(blogJsonLd) }}
+        />
 
         {/* ── Hero ── */}
         <section className="relative overflow-hidden border-b border-line py-10 pb-8 sm:py-20 sm:pb-16">

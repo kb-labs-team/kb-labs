@@ -1,159 +1,175 @@
 {
   "home": {
     "meta": {
-      "title": "KB Labs — AI Control Plane for Developers",
-      "description": "Self-hosted workflows, agents, and plugins. Run AI automation on your own infrastructure with full control."
+      "title": "KB Labs — Self-Hosted Studio & MCP Plugin Platform",
+      "description": "Local-first Studio and MCP plugin platform for reliable AI engineering. Worktree agents, capability manifests, approval-gated workflows, and zero cloud lock-in."
     },
-    "ctaSection": {
-      "eyebrow": "Get started",
-      "title": "Run it on one real workflow.",
+    "hero": {
+      "eyebrow": "APACHE-2.0 · LOCAL-FIRST",
+      "titleLine1": "The local control plane",
+      "titleLine2": "for reliable AI engineering.",
+      "description": "Two minutes to a live Studio. Add local RAG, worktree agents, capability manifests, and approval-gated workflows to Claude Code or Codex — with zero cloud lock-in.",
       "installBtn": "Install",
-      "description": "One command. Runs on your machine. First workflow live in under an hour."
+      "githubBtn": "GitHub",
+      "subNote": "2 min setup · SQLite defaults · 10k+ commits · 0 cloud dependencies",
+      "trailerAlt": "KB Labs Studio running a local workflow and agent session"
     },
-    "outcomes": {
-      "eyebrow": "Start with one result",
-      "title": "Choose the next useful command.",
-      "description": "The launcher asks only for what this outcome needs. You can add the rest later.",
-      "cta": "Open setup",
-      "items": [
+    "showcase": {
+      "eyebrow": "Inside Studio",
+      "title": "Built to be inspected, not babysat.",
+      "subtitle": "Every tool call, diff, token count, and human approval sits in one local UI.",
+      "tabs": {
+        "mcp": {
+          "label": "Auto-MCP",
+          "summary": "One project MCP endpoint with token estimates and bounded search for catalogs over 32 tools.",
+          "command": "kb marketplace install @kb-labs/mind @kb-labs/review",
+          "alt": "KB Labs MCP server settings with token estimates and tool allowlists"
+        },
+        "worktree": {
+          "label": "Worktree Agent",
+          "summary": "Run agents in isolated git worktrees with live steering, Ask/Auto approvals, and hard token budgets.",
+          "command": "kb agent run --budget 80000",
+          "alt": "KB Labs Studio agent running inside an isolated git worktree"
+        },
+        "release": {
+          "label": "Release Gate",
+          "summary": "One typed plugin handler generates CLI, Studio UI, Workflow step, and permissioned MCP tool.",
+          "command": "kb scaffold plugin",
+          "alt": "KB Labs Release Manager and Activity Center approval gate"
+        }
+      }
+    },
+    "painSection": {
+      "eyebrow": "What actually breaks",
+      "title": "AI writes code faster. Keeping it stable got harder.",
+      "pains": [
         {
-          "title": "Prepare a commit",
-          "description": "Turn the changes already in your repository into a reviewable commit plan.",
-          "command": "kb commit commit --dry-run",
-          "result": "A plan to inspect before Git history changes."
+          "title": "Scoped permissions instead of raw .env keys",
+          "description": "Plugins declare exact env keys, shell binaries, and domains in manifest.ts. Agents call typed commands, not your secrets."
         },
         {
-          "title": "Install Commit",
-          "description": "Install the Commit plugin from the marketplace after setting up the platform.",
-          "command": "kb marketplace install @kb-labs/commit",
-          "result": "Commit is installed; other plugins are separate marketplace installs."
+          "title": "Gated workflows instead of fragile chats",
+          "description": "Move repeatable review, QA, and release steps into declarative pipelines with retries, traces, and human approvals."
         },
         {
-          "title": "Create your own command",
-          "description": "Scaffold one focused command for a workflow unique to your team or agent.",
-          "command": "kb my-command hello",
-          "result": "A discoverable plugin ready for your implementation."
+          "title": "Swappable adapters instead of vendor lock-in",
+          "description": "Switch LLMs, vector stores, and storage in config without rewriting a single plugin. SQLite works out of the box."
         }
       ]
     },
-    "workflowSection": {
-      "title": "Define once. Run anywhere. Trace everything.",
-      "tabDiagram": "Diagram",
-      "tabYaml": "YAML",
-      "eyebrow": "Workflows",
-      "description": "Releases, reviews, QA gates, AI agents — all described as code, running on one engine. Version them in git, run them from CLI or CI, inspect every step."
+    "manifestsSection": {
+      "eyebrow": "Capability manifests",
+      "title": "Agent calls the command. Not your .env.",
+      "para1": "Every plugin declares what env keys, domains, shell binaries, and platform APIs it may touch. Worker-pool keeps local runs fast for trusted code; untrusted plugins run the exact same manifest inside containers (Release 2).",
+      "diagram": {
+        "fileLabel": "manifest.ts",
+        "blockedLabel": "Blocked by default",
+        "blockedItems": ["raw .env", "arbitrary shell", "project MCP in worktrees"],
+        "fanOutLabel": "1 handler → 4 surfaces",
+        "surfaces": {
+          "cli": { "title": "CLI" },
+          "studio": { "title": "Studio UI" },
+          "workflow": { "title": "Workflow" },
+          "mcp": { "title": "Auto-MCP" }
+        },
+        "trustLocalLabel": "worker-pool / subprocess",
+        "trustLocalBadge": "Release 1",
+        "trustContainerLabel": "container backend",
+        "trustContainerBadge": "Release 2"
+      }
+    },
+    "architectureSection": {
+      "eyebrow": "Under the hood",
+      "title": "Runs on a 4/8 VPS. Scales pay-as-you-go.",
+      "para1": "The control plane stays small enough for a laptop or a 4 vCPU / 8 GB VPS. Heavy jobs route through backend.execute to remote compute nodes without rewriting plugins.",
+      "diagram": {
+        "controlPlane": {
+          "eyebrow": "Laptop · 4 vCPU / 8 GB VPS",
+          "title": "Thin Control Plane",
+          "items": ["Gateway", "Studio", "Workflows", "Activity Center", "MCP Router", "SQLite State"]
+        },
+        "gateway": {
+          "eyebrow": "One typed SDK",
+          "title": "Gateway & @kb-labs/platform-client",
+          "items": ["Shared LLM Gateway", "Adapter Upstreaming", "Redacted Logs", "SQLite Vector"]
+        },
+        "executeLabel": "backend.execute",
+        "localNode": {
+          "badge": "Release 1",
+          "title": "Local execution",
+          "description": "in-process, subprocess, and worker-pool run in milliseconds on SQLite + FS defaults."
+        },
+        "remoteNode": {
+          "badge": "Release 2 / Cloud",
+          "title": "Remote compute nodes",
+          "description": "Pay-as-you-go workers and containers for heavy builds and untrusted plugins."
+        }
+      }
+    },
+    "integrationsSection": {
+      "eyebrow": "Adapters",
+      "title": "Swap any provider in config. Zero rewrites.",
+      "subtitle": "Local defaults need zero external services or API keys just to boot.",
+      "writeAdapter": "Write your own adapter",
+      "llmNote": "Any OpenAI-compatible or local endpoint works via ILLM",
+      "adapterSuffix": "— same contract, loads identically.",
+      "notFound": "Missing a provider?",
+      "cats": {
+        "llm": "LLM & Embeddings",
+        "vector": "Vector Store",
+        "databases": "Databases & KV",
+        "storage": "Storage & Workspaces",
+        "comms": "Integrations",
+        "observability": "Logs & Analytics"
+      }
     },
     "trustSection": {
+      "eyebrow": "Built in public",
       "titleStart": "KB Labs runs on",
       "titleHighlight": "KB Labs",
       "titleSuffix": "— every day.",
-      "stat1Label": "self-hosted",
-      "stat3Value": "<1h",
-      "stat2Label": "license",
-      "subtitle": "The platform core and the Commit plugin run on the same engine. Install Commit from the marketplace; other plugins are separate installs.",
-      "quote": "We use the platform core and Commit plugin on the same engine you can install.",
-      "stat2Desc": "Full source on GitHub, forever",
-      "stat1Desc": "No cloud dependency in the core path",
-      "stat3Desc": "From install to a working workflow",
-      "stat3Label": "first workflow",
-      "stat2Value": "DUAL",
-      "stat1Value": "100%",
-      "eyebrow": "We run it ourselves"
-    },
-    "integrationsSection": {
-      "title": "21+ adapters. Swap any vendor in config.",
-      "writeAdapter": "Write your own adapter",
-      "llmNote": "Implement ILLM — any provider works",
-      "eyebrow": "Integrations",
-      "subtitle": "Every external dependency — LLM, database, vector store, cache, storage — is behind a typed contract. Change the implementation without touching your code.",
-      "cats": {
-        "databases": "Databases",
-        "storage": "Storage",
-        "comms": "Comms",
-        "vector": "Vector",
-        "observability": "Observability",
-        "llm": "LLM"
-      },
-      "notFound": "Don't see what you need?",
-      "adapterSuffix": "— same contract, loads identically."
-    },
-    "faq": {
-      "title": "Frequently asked questions"
+      "subtitle": "Sixteen months of daily dogfooding on a real monorepo: releases, task-to-pr workflows, and case-first specs.",
+      "quote": "“I built what I wished I had when my team started shipping faster with AI and breaking main twice as often. You own the code, the data, and every boundary.”",
+      "stats": [
+        { "value": "Apache-2.0", "label": "open source", "description": "Audit, fork, self-host, or ship commercial work" },
+        { "value": "0", "label": "cloud dependencies", "description": "SQLite + local filesystem defaults" },
+        { "value": "10k+", "label": "commits", "description": "16 months of engineering, not a demo" },
+        { "value": "2 min", "label": "to live Studio", "description": "One command, no Docker required" }
+      ]
     },
     "faqSection": {
       "eyebrow": "FAQ",
+      "title": "Straight answers",
       "items": [
         {
           "id": "faq-1",
-          "question": "We already have a full stack. Do we need to migrate?",
-          "answer": "No. KB Labs is designed to sit beside what you already run. Install it, connect one workflow, and keep everything else untouched. You grow the surface area when it makes sense for your team — never because the tool asked you to."
+          "question": "Do I need to drop Claude Code, Codex, or Cursor?",
+          "answer": "No. Connect one local MCP endpoint and keep your editor or chat agent. You get local Mind RAG, review, commits, releases, and token controls right away — plus the built-in worktree agent when you want Studio end-to-end."
         },
         {
           "id": "faq-2",
-          "question": "Is it free? Will it stay free?",
-          "answer": "The OSS core is free and will stay free. It's the engine, and the engine doesn't close. A commercial support layer is on the roadmap for teams that need guarantees — SLA, dedicated support, advanced governance — but it's additive, never a gate in front of the core."
+          "question": "How does KB Labs compare to OpenHands?",
+          "answer": "OpenHands runs an autonomous agent inside Docker. KB Labs gives you a lightweight local control plane with capability manifests, isolated git worktrees, Ask/Auto approvals, reusable plugins, and release workflows — no Docker build required to start."
         },
         {
           "id": "faq-3",
-          "question": "I work alone, or with a tiny team. Is this still for me?",
-          "answer": "Especially for you. KB Labs is built on the idea that a person plus agents is a team. A plugin-agent can run your reviews. An external agent like Claude or Codex can drive your workflows through the same contracts. You stay in control of what they're allowed to do. Solo builders with agents get the most value from this from day one."
+          "question": "Is it really Apache-2.0? How will you make money?",
+          "answer": "Yes — the entire local platform in this repo is Apache-2.0, with trademark protection so nobody sells mirrors under the KB Labs name. Revenue comes later from a separate Team / Managed Cloud layer: shared server, SSO/RBAC, and pay-as-you-go compute nodes."
         },
         {
           "id": "faq-4",
-          "question": "How does KB Labs treat humans, agents, and bots?",
-          "answer": "Project MCP tools let compatible agents call commands from installed plugins. Plugin commands run under the platform's declared capabilities. Agent sessions and workflow runs have observability where enabled."
-        },
-        {
-          "id": "faq-5",
-          "question": "How long does on-prem setup actually take?",
-          "answer": "One command installs the launcher. A working environment with your first workflow is typically ready within an hour. No cloud dependency, no provisioning ceremony."
-        },
-        {
-          "id": "faq-6",
-          "question": "We already have CI/CD. Why not just extend that?",
-          "answer": "CI/CD is great at build and deploy. KB Labs is for everything around it — commit policy, AI review gates, QA trend tracking, release coordination, agent workflows. Things that don't belong in a pipeline YAML and don't scale as config."
+          "question": "Does it phone home or send my code anywhere?",
+          "answer": "Inside the installed platform: zero phone-home telemetry. Local analytics stay in SQLite. The installer (kb-create) has optional, opt-in diagnostics that are off by default, respect DO_NOT_TRACK=1, and never send paths, code, or secrets."
         }
       ]
     },
-    "agentsSection": {
-      "title": "Agent calls the command. Not your key.",
-      "para1Start": "Write a plugin — the agent gets a set of commands. Keys, access rights, audit — inside the plugin. The agent doesn't know how GitHub works — it just calls",
-      "para2": "KB Labs native agents go further — every step is traced, analytics calculated automatically, nothing is lost.",
-      "para1End": ".",
-      "eyebrow": "Agents"
-    },
-    "heroCurrent": {
+    "ctaSection": {
+      "eyebrow": "Try it on one real repo",
+      "title": "Two minutes to a calmer dev loop.",
+      "description": "Install locally with SQLite defaults and zero cloud lock-in.",
       "installBtn": "Install",
-      "titleGradient": "Open-source platform",
-      "eyebrow": "OPEN-SOURCE · SELF-HOSTED · PRIVATE BETA",
-      "titleSecond": "for dev automation",
-      "description": "Code review, commits, releases — on autopilot. Self-hosted, under your control.",
-      "licenseNote": "KBPL1.1 + MIT · No vendor lock-in · Founder reads every issue"
-    },
-    "painSection": {
-      "title": "Every team builds the same thing. From scratch.",
-      "eyebrow": "The problems",
-      "pains": [
-        {
-          "title": "Your agent went somewhere it shouldn't",
-          "description": "Give your agent only the tools you explicitly allow. A plugin without access is simply unavailable."
-        },
-        {
-          "title": "Automation held together with bash",
-          "description": "Workflows in YAML. The engine tracks execution, writes logs, and retries on failure."
-        },
-        {
-          "title": "Switched from OpenAI to Claude — rewrote every LLM call",
-          "description": "Plugins call platform.llm.complete(). OpenAI, Claude, Mistral — swap the adapter in config, not a single line in your plugins changes."
-        },
-        {
-          "title": "Every tool is its own island",
-          "description": "Commit, review, release, deploy — one workflow, one platform, one place to look."
-        }
-      ]
-    },
-    "hero": {
-      "title": "AI control plane for developers."
+      "githubBtn": "GitHub",
+      "codespacesLink": "Or try it in GitHub Codespaces →"
     }
   }
 }

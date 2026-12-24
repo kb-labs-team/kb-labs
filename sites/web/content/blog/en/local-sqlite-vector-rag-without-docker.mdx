@@ -1,0 +1,77 @@
+---
+title: "Local codebase RAG in SQLite: why you don't need Docker or Qdrant on day one"
+description: How SqliteVectorStore implements IVectorStore on top of better-sqlite3 with STRICT tables, dimension validation, exact cosine similarity, and a zero-rewrite upgrade path to Qdrant.
+lang: en
+slug: local-sqlite-vector-rag-without-docker
+date: '2026-12-11'
+author: Kirill Baranov
+tag: Engineering
+excerpt: "Asking a developer to boot Docker and a vector database just to index their own repo kills onboarding. A STRICT SQLite table handles exact cosine search for tens of thousands of chunks in milliseconds."
+readTime: 5 min read
+tags:
+  - rag
+  - sqlite
+  - adapters
+---
+
+The fastest way to make a developer close your Quickstart tab is line three saying: "Start Docker, pull Qdrant, wait for Compose to settle, allocate 2 GB of RAM."
+
+For a single repository or a mid-size monorepo, you do not have a distributed vector search problem. You have a local indexing problem. Treating a 20,000-chunk codebase like a 50-million-vector web index adds operational drag and zero retrieval quality.
+
+That is why KB Labs ships `SqliteVectorStore` (`adapters/sqlite/src/vector-store.ts`) as a built-in default implementing the exact same `IVectorStore` contract as `@kb-labs/adapters-qdrant`.
+
+## Inside `SqliteVectorStore`
+
+Built on `better-sqlite3` with a shared connection handle, the entire store is one `STRICT` table and one namespace index:
+
+```sql
+CREATE TABLE IF NOT EXISTS _kb_vectors (
+  namespace TEXT NOT NULL,
+  id TEXT NOT NULL,
+  vector TEXT NOT NULL,
+  metadata TEXT,
+  PRIMARY KEY (namespace, id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx__kb_vectors_namespace
+  ON _kb_vectors(namespace);
+```
+
+There is no background daemon, no HTTP port to collide on, and no Docker volume to wipe when you switch branches. To reset an index, delete one SQLite file.
+
+Two invariants are enforced on every read and write:
+
+- **Strict dimension checks.** Both `upsert()` and `search()` validate that incoming and stored vectors match in length inside a namespace, throwing `InvalidVectorInputError` (`KB_RUNTIME_INPUT_INVALID`) immediately instead of silently producing garbage similarity scores.
+- **Exact cosine similarity with deterministic tie-breaking.** Results are filtered in memory against `VectorFilter`, scored with exact cosine similarity, and sorted by `score` descending with `id` ascending as the tie-breaker — no approximate HNSW drift between identical runs.
+
+```typescript
+return records
+  .filter((record) => !filter || matchesFilter(record.metadata, filter))
+  .map((record) => ({
+    id: record.id,
+    score: cosineSimilarity(query, record.vector),
+    ...(record.metadata === undefined ? {} : { metadata: record.metadata }),
+  }))
+  .sort((left, right) =>
+    right.score - left.score || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+  )
+  .slice(0, limit);
+```
+
+## When exact scan beats ANN — and when it stops
+
+Be honest about the math. A linear cosine scan scales as O(N × d):
+
+- **5,000–50,000 chunks** (most production services and monorepos, even 100+ packages): exact scan in local RAM/SQLite takes milliseconds, gives 100% recall, and requires zero HNSW index memory tuning or rebuilds.
+- **Hundreds of thousands to millions of chunks, or multi-user shared clusters:** linear scan and JSON-serialized vector parsing become the bottleneck. That is the real point to deploy Qdrant (or another ANN backend).
+
+Note one deliberate implementation detail: vectors are currently stored as JSON `TEXT` and parsed during scan. That keeps the schema portable across environments with zero native C++ SIMD extensions to break on Node upgrades — and makes it obvious when you have outgrown SQLite.
+
+## Zero-rewrite upgrade path
+
+Because `@kb-labs/mind` and every plugin depend on the `IVectorStore` contract rather than a concrete database SDK, moving to Qdrant is a configuration change in `.kb/kb.config.json`, not a refactor:
+
+- Day one on a laptop: SQLite vector store, local filesystem, SQLite document DB. Zero Docker containers.
+- Day ninety on a shared team server: swap the `vectorStore` adapter to Qdrant (and `storage` to S3, `cache` to Redis). Zero code changes in plugins.
+
+Start with the boring single file. Add distributed infrastructure only when measurements tell you to.

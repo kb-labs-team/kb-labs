@@ -48,7 +48,7 @@ export function Tabs({ items, defaultId, className, variant = 'underline', extra
                   'rounded-md px-3 py-1.5 text-[0.82rem] font-medium transition-colors duration-150',
                   isActive
                     ? 'bg-kb-text text-surface'
-                    : 'text-muted/60 hover:text-muted'
+                    : 'text-muted/85 hover:text-kb-text'
                 )}
               >
                 {item.label}

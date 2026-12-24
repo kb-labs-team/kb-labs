@@ -1,0 +1,64 @@
+---
+title: "Economics of Agentic Engineering: Cost per Merged Task Instead of Cost per Token"
+description: Why token sticker price misleads engineering teams, and how KB Labs accounts for main, child, safety, and compaction spend plus MCP schema bloat and CI compute.
+lang: en
+slug: economics-of-agentic-engineering
+date: '2026-12-10'
+author: Kirill Baranov
+tag: Agents
+excerpt: "Comparing $0.50 vs $5.00 per million tokens misses the number that actually hits your budget: total spend per verified, merged task — including retries, bloated MCP schemas, and CI minutes."
+readTime: 7 min read
+tags:
+  - economics
+  - agents
+  - tokens
+---
+
+Open any AI benchmark debate and people immediately compare sticker prices: "$0.50 per million input tokens vs $5.00 — clearly the cheaper model wins."
+
+In real software engineering, that metric lies constantly.
+
+A cheap model that burns 14 tool retries, drags 120 unused MCP schemas across every turn, triggers three failing CI runs, and forces a senior engineer to untangle a broken diff is dramatically more expensive than a stronger model that solves the problem cleanly in two turns.
+
+The unit of economics in agentic engineering is **not** cost per token. It is **cost per merged, verified task**:
+
+```plaintext
+Cost per merged task =
+  LLM spend (main + child tasks + safety checks + compaction + retries)
+  + CI compute spent verifying the attempts
+  + Human review and rollback time
+```
+
+Once you write that formula down, three architectural levers matter far more than switching to a marginally cheaper API tier.
+
+## 1. Account for every token inside the same `runId` (`ADR-0058` / `S-370`)
+
+Most teams only track the main chat turn. In practice, a real run splits spend across four buckets:
+
+- **Main execution** (the primary agent loop)
+- **Child tasks** (delegated sub-agents)
+- **Safety checks** (structured risk assessments in `Auto` tool mode)
+- **Compaction** (summarizing long histories)
+
+Under `ADR-0058` and `S-370`, KB Labs attributes every model call to one of those four buckets without double-counting, and separates **provider-reported usage** from **local estimates**. When a provider omits cache stats or pricing, the UI displays `unknown` instead of inventing confident-looking fake numbers.
+
+Inside the context inspector, every token belongs to one explicit source category: system instructions, `AGENTS.md` project guidance, skills, tool definitions vs tool outputs, MCP definitions vs results, chat, and files. And one invariant we refuse to blur: **provider-reported cached input is a subset of input tokens — it still occupies context and is never added to the total a second time.**
+
+## 2. Branch and compact instead of throwing away warm context
+
+When an agent reaches 60k tokens and goes down a wrong path, restarting from a blank chat forces the next run to re-read the entire codebase again.
+
+Guided compaction lets the operator inspect the proposed summary alongside **before/after token estimates** and accept or reject it while preserving the original history. Branching from an earlier turn lets you test a different approach from a clean checkpoint without paying the exploration tax twice.
+
+## 3. Cut the two silent multipliers: MCP schemas and CI compute
+
+Two structural leaks quietly double or triple your cost per task even if your model choice is perfect:
+
+- **Oversized MCP catalogs.** Attaching five MCP servers with 100+ tools injects 10,000+ tokens of JSON schemas into *every single turn*. `MCPToolPack` switches catalogs over **32 tools** to bounded `_search` and `_call` meta-tools — trading one short lookup call for tens of thousands of saved input tokens over a multi-turn run.
+- **Unbounded CI loops.** In `ADR-0018`, a single heavy sprint burned **2,362 Ubuntu-minutes in 24 hours** before `paths-ignore` and ref-keyed cancellation brought steady state down to **200–400 min/day**. An agent that pushes five rapid edits should not trigger five redundant 20-minute builds.
+
+## Optimize the denominator
+
+You can shave 20% off your bill by downgrading a model tier and silently lose 3× on retries and review time.
+
+Measure the whole run, keep context transparent by source, bound MCP schemas, cancel stale CI, and route only routine steps to smaller models — leaving stronger models where first-pass correctness pays for itself.

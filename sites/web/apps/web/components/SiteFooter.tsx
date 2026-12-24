@@ -3,6 +3,13 @@
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { ThemeToggle } from '@kb-labs/web-site-ui';
+import {
+  DISCORD_URL,
+  DOCS_URL,
+  FOUNDER_GITHUB_URL,
+  GITHUB_URL,
+  X_URL,
+} from '@/lib/site-config';
 
 export function SiteFooter() {
   const locale = useLocale();
@@ -10,15 +17,26 @@ export function SiteFooter() {
 
   const lp = (path: string) => `/${locale}${path}`;
 
-  /* ── Row 1: Product ─────────────────────────────────────────────── */
+  /* ── Row 1: Platform, Tools, Solutions, Docs, Marketplace, Resources ── */
   const row1 = [
     {
       title: t('footer.sections.platform.title'),
       links: [
-        { label: t('footer.sections.platform.workflowEngine'), href: lp('/product/workflows') },
-        { label: t('footer.sections.platform.pluginSystem'), href: lp('/product/plugins') },
+        { label: t('footer.sections.platform.overview'), href: lp('/') },
+        { label: t('footer.sections.platform.studio'), href: lp('/product/studio') },
+        { label: t('footer.sections.platform.workflows'), href: lp('/product/workflows') },
+        { label: t('footer.sections.platform.plugins'), href: lp('/product/plugins') },
+        { label: t('footer.sections.platform.gateway'), href: lp('/product/gateway') },
         { label: t('footer.sections.platform.stateBroker'), href: lp('/product/state-broker') },
-        { label: t('footer.sections.platform.productOverview'), href: lp('/') },
+      ],
+    },
+    {
+      title: t('footer.sections.tools.title'),
+      links: [
+        { label: t('footer.sections.tools.kbDev'), href: lp('/product/kb-dev') },
+        { label: t('footer.sections.tools.kbDevkit'), href: lp('/product/kb-devkit') },
+        { label: t('footer.sections.tools.kbDeploy'), href: lp('/product/kb-deploy') },
+        { label: t('footer.sections.tools.kbMonitor'), href: lp('/product/kb-monitor') },
       ],
     },
     {
@@ -28,7 +46,6 @@ export function SiteFooter() {
         { label: t('footer.sections.solutions.codeIntelligence'), href: lp('/solutions/code-intelligence') },
         { label: t('footer.sections.solutions.codeQuality'), href: lp('/solutions/code-quality') },
         { label: t('footer.sections.solutions.monorepoOps'), href: lp('/solutions/monorepo-ops') },
-        { label: t('footer.sections.solutions.aiGateway'), href: lp('/product/gateway') },
         { label: t('footer.sections.solutions.platformApi'), href: lp('/solutions/platform-api') },
         { label: t('footer.sections.solutions.observability'), href: lp('/solutions/observability') },
       ],
@@ -36,12 +53,11 @@ export function SiteFooter() {
     {
       title: t('footer.sections.developers.title'),
       links: [
-        { label: t('footer.sections.build.docs'), href: 'https://docs.kblabs.ru' },
-        { label: t('footer.sections.developers.sdk'), href: 'https://docs.kblabs.ru/sdk' },
-        { label: t('footer.sections.developers.cli'), href: 'https://docs.kblabs.ru/reference/cli' },
-        { label: t('footer.sections.developers.restApi'), href: 'https://docs.kblabs.ru/reference/rest-api' },
-        { label: t('footer.sections.build.studio'), href: 'https://docs.kblabs.ru/services/studio' },
-        { label: t('footer.sections.developers.kbDev'), href: lp('/product/kb-dev') },
+        { label: t('footer.sections.developers.docs'), href: DOCS_URL },
+        { label: t('footer.sections.developers.sdk'), href: `${DOCS_URL}/sdk` },
+        { label: t('footer.sections.developers.cli'), href: `${DOCS_URL}/reference/cli` },
+        { label: t('footer.sections.developers.restApi'), href: `${DOCS_URL}/reference/rest-api` },
+        { label: t('footer.sections.developers.studioGuide'), href: `${DOCS_URL}/services/studio` },
       ],
     },
     {
@@ -50,47 +66,40 @@ export function SiteFooter() {
         { label: t('footer.sections.marketplace.browse'), href: lp('/product/marketplace') },
         { label: t('footer.sections.marketplace.official'), href: lp('/product/marketplace#official') },
         { label: t('footer.sections.marketplace.community'), href: lp('/product/marketplace#community') },
+        { label: t('footer.sections.marketplace.extensions'), href: lp('/extensions') },
       ],
     },
     {
       title: t('footer.sections.resources.title'),
       links: [
-        { label: t('footer.sections.start.pricing'), href: lp('/pricing') },
-        { label: t('footer.sections.start.enterprise'), href: lp('/enterprise') },
+        { label: t('footer.sections.resources.blog'), href: lp('/blog') },
         { label: t('footer.sections.resources.useCases'), href: lp('/use-cases') },
-        { label: t('footer.sections.compare'), href: lp('/compare') },
-      ],
-    },
-    {
-      title: t('footer.sections.learn.title'),
-      links: [
-        { label: t('footer.sections.learn.blog'), href: lp('/blog') },
-        { label: t('footer.sections.learn.changelog'), href: lp('/changelog') },
-        { label: t('footer.sections.learn.roadmap'), href: lp('/roadmap') },
-        { label: t('footer.sections.learn.demo'), href: lp('/demo') },
+        { label: t('footer.sections.resources.compare'), href: lp('/compare') },
+        { label: t('footer.sections.resources.changelog'), href: lp('/changelog') },
+        { label: t('footer.sections.resources.roadmap'), href: lp('/roadmap') },
       ],
     },
   ];
 
-  /* ── Row 2: Company & Community ─────────────────────────────────── */
+  /* ── Row 2: Get Started, Trust & Legal, Company, Community ─────────── */
   const row2 = [
     {
       title: t('footer.sections.getStarted.title'),
       links: [
         { label: t('footer.sections.getStarted.install'), href: lp('/install') },
+        { label: t('footer.sections.getStarted.demo'), href: lp('/demo') },
         { label: t('footer.sections.getStarted.pricing'), href: lp('/pricing') },
         { label: t('footer.sections.getStarted.enterprise'), href: lp('/enterprise') },
-        { label: t('footer.sections.getStarted.demo'), href: lp('/demo') },
       ],
     },
     {
-      title: t('footer.sections.secure.title'),
+      title: t('footer.sections.legal.title'),
       links: [
-        { label: t('footer.sections.secure.security'), href: lp('/security') },
-        { label: t('footer.sections.secure.privacy'), href: lp('/legal/privacy') },
-        { label: t('footer.sections.secure.terms'), href: lp('/legal/terms') },
-        { label: t('footer.sections.secure.dpa'), href: lp('/legal/dpa') },
-        { label: t('footer.sections.secure.cookies'), href: lp('/legal/cookies') },
+        { label: t('footer.sections.legal.security'), href: lp('/security') },
+        { label: t('footer.sections.legal.privacy'), href: lp('/legal/privacy') },
+        { label: t('footer.sections.legal.terms'), href: lp('/legal/terms') },
+        { label: t('footer.sections.legal.dpa'), href: lp('/legal/dpa') },
+        { label: t('footer.sections.legal.cookies'), href: lp('/legal/cookies') },
       ],
     },
     {
@@ -98,15 +107,15 @@ export function SiteFooter() {
       links: [
         { label: t('footer.sections.company.about'), href: lp('/about') },
         { label: t('footer.sections.company.contact'), href: lp('/contact') },
-        { label: t('footer.sections.company.blog'), href: lp('/blog') },
-        { label: t('footer.sections.roadmap'), href: lp('/roadmap') },
       ],
     },
     {
       title: t('footer.sections.community.title'),
       links: [
-        { label: t('footer.sections.community.github'), href: 'https://github.com/kb-labs-team/kb-labs', icon: 'github' },
-        { label: t('footer.sections.community.founder'), href: 'https://k-baranov.ru' },
+        { label: t('footer.sections.community.github'), href: GITHUB_URL, icon: 'github' },
+        { label: t('footer.sections.community.x'), href: X_URL, icon: 'x' },
+        { label: t('footer.sections.community.discord'), href: DISCORD_URL, icon: 'discord' },
+        { label: t('footer.sections.community.founder'), href: FOUNDER_GITHUB_URL },
       ],
     },
   ];

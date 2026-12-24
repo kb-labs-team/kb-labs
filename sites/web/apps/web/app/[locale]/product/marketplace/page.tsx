@@ -5,6 +5,7 @@ import { setRequestLocale, getTranslations, getMessages } from 'next-intl/server
 import { routing } from '@/i18n/routing';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
+import { DOCS_URL } from '@/lib/site-config';
 import {
   AnimateOnScroll,
   BorderBeam,
@@ -100,7 +101,7 @@ export default async function MarketplacePage({ params }: Props) {
                     {t('marketplace.cta.description')}
                   </p>
                   <div className="flex flex-wrap justify-center gap-3">
-                    <Button variant="primary" size="lg" href="https://docs.kblabs.ru/guides/first-plugin" target="_blank" rel="noopener noreferrer">
+                    <Button variant="primary" size="lg" href={`${DOCS_URL}/guides/first-plugin`} target="_blank" rel="noopener noreferrer">
                       {t('marketplace.cta.pluginGuide')}
                     </Button>
                     <Button variant="secondary" size="lg" href={`/${locale}/install`}>

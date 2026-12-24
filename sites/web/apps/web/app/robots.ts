@@ -1,4 +1,5 @@
 import type { MetadataRoute } from 'next';
+import { SITE_URL } from '@/lib/site-config';
 
 export default function robots(): MetadataRoute.Robots {
   return {
@@ -9,7 +10,6 @@ export default function robots(): MetadataRoute.Robots {
         disallow: ['/demo', '/signup', '/api/'],
       },
     ],
-    sitemap: 'https://kblabs.ru/sitemap.xml',
-    host: 'https://kblabs.ru',
+    sitemap: `${SITE_URL}/sitemap.xml`,
   };
 }
