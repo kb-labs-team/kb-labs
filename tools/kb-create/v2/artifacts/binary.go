@@ -16,10 +16,11 @@ import (
 // Binaries installs immutable platform tools after verifying their release
 // checksum. Files are private to the V2 platform root, never global PATH.
 type Binaries struct {
-	Root      string
-	CacheRoot string
-	Offline   bool
-	Client    *http.Client
+	Root            string
+	CacheRoot       string
+	Offline         bool
+	Client          *http.Client
+	FallbackBaseURL string
 }
 
 func (b Binaries) Install(items []contracts.Artifact) error {
@@ -99,7 +100,8 @@ func (b Binaries) download(item contracts.Artifact) ([]byte, error) {
 		}
 		return data, nil
 	}
-	return fetchArtifact(b.Client, item, item.ResolvedURL)
+	data, _, err := FetchBinaryWithFallback(b.Client, item, item.ResolvedURL, b.FallbackBaseURL)
+	return data, err
 
 }
 

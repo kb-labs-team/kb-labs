@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -298,10 +299,82 @@ func mergeExplicitMarketplaceSources(request contracts.InstallRequest, explicit 
 	return request
 }
 
+func isLoopbackURL(raw string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Hostname() == "" {
+		return false
+	}
+	hostname := parsed.Hostname()
+	if strings.EqualFold(hostname, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(hostname)
+	return ip != nil && ip.IsLoopback()
+}
+
+func dropStaleLoopbackMarketplace(request contracts.InstallRequest) contracts.InstallRequest {
+	if request.MarketplaceSources != nil && isLoopbackURL(request.MarketplaceSources.NpmURL) {
+		copy := *request.MarketplaceSources
+		copy.NpmURL = ""
+		if copy.RegistryURL == "" && copy.SigningPublicKeyEnv == "" && copy.RegistryTokenEnv == "" {
+			request.MarketplaceSources = nil
+		} else {
+			request.MarketplaceSources = &copy
+		}
+	}
+	if raw, ok := request.Values["marketplace.sources"]; ok {
+		var entries []map[string]any
+		if err := json.Unmarshal([]byte(raw), &entries); err == nil {
+			filtered := make([]map[string]any, 0, len(entries))
+			removed := false
+			for _, entry := range entries {
+				kind, _ := entry["kind"].(string)
+				endpoint, _ := entry["url"].(string)
+				if kind == "npm" && isLoopbackURL(endpoint) {
+					removed = true
+					continue
+				}
+				filtered = append(filtered, entry)
+			}
+			if removed {
+				if len(filtered) == 0 {
+					delete(request.Values, "marketplace.sources")
+				} else if encoded, marshalErr := json.Marshal(filtered); marshalErr == nil {
+					request.Values["marketplace.sources"] = string(encoded)
+				}
+			}
+		}
+	}
+	return request
+}
+
+func isMutuallyExclusivePlatformFlags(input planInput, field, message string) bool {
+	return field == "platform" &&
+		strings.Contains(message, "cannot specify both version and channel") &&
+		strings.TrimSpace(input.Direct.PlatformVersion) != "" &&
+		strings.TrimSpace(input.Direct.PlatformChannel) != ""
+}
+
+const mutuallyExclusivePlatformFlagsHint = "Pass either --platform-channel <channel> or --platform-version <version>, not both, then retry."
+
+func preferredRefreshSelector(input planInput) contracts.VersionSelector {
+	if version := strings.TrimSpace(input.Direct.PlatformVersion); version != "" {
+		return contracts.VersionSelector{Version: version}
+	}
+	if channel := strings.TrimSpace(input.Direct.PlatformChannel); channel != "" {
+		return contracts.VersionSelector{Channel: contracts.Channel(channel)}
+	}
+	if input.Request != nil && (input.Request.Platform.Version != "" || input.Request.Platform.Channel != "") {
+		return input.Request.Platform
+	}
+	return contracts.VersionSelector{}
+}
+
 // resolvePlan performs the shared, read-only request and release resolution
 // used by plan, apply, update, and install. The caller owns operation-specific
 // validation and mutation after resolution.
 func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
+	explicitIndex := input.Index != ""
 	if input.Index == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -327,9 +400,53 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 		}
 		input.Direct.PlatformRoot = resolvedRoot
 	}
+	binarySource, sourceErr := selectBinarySource(input.Direct.BinarySource)
+	if sourceErr != nil {
+		return resolvedPlan{}, failure(contracts.CodeInputRequired, "binary source is invalid", "Pass an HTTP(S) base URL without credentials using --binary-source or set "+artifacts.BinarySourceEnv+", then rerun the command.", sourceErr)
+	}
 	source, err := catalog.LoadFile(input.Index)
 	if err != nil {
-		return resolvedPlan{}, indexFailure(err, "supply a valid immutable V2 release index")
+		if !explicitIndex && !input.Direct.Offline && binarySource != "" {
+			selector := preferredRefreshSelector(input)
+			if selector.Version == "" && selector.Channel == "" {
+				selector.Channel = contracts.ChannelStable
+				candidateRoot := strings.TrimSpace(input.Direct.PlatformRoot)
+				if candidateRoot == "" {
+					candidateRoot = strings.TrimSpace(config.PlatformRoot)
+				}
+				if candidateRoot != "" {
+					if activeRoot, activeErr := activePlatformRoot(candidateRoot); activeErr == nil {
+						if active, readErr := receipt.Read(activeRoot); readErr == nil {
+							if active.Plan.PlatformChannel != "" {
+								selector.Channel = contracts.Channel(active.Plan.PlatformChannel)
+							} else if active.Plan.Request.Platform.Channel != "" {
+								selector.Channel = active.Plan.Request.Platform.Channel
+							}
+						}
+					}
+				}
+			}
+			refreshed, refreshErr := refreshSavedReleaseIndex(input.Index, binarySource, selector, releaseIndexFallbackBaseURL)
+			if refreshErr == nil {
+				source = refreshed
+				err = nil
+			} else {
+				hint := fmt.Sprintf("Auto-refresh from %s failed (%s). Pass a valid --index file or check network access.", binarySource, refreshErr.Error())
+				failure := indexFailure(err, hint)
+				failure.Hint = hint
+				return resolvedPlan{}, failure
+			}
+		}
+		if err != nil {
+			return resolvedPlan{}, indexFailure(err, "supply a valid immutable V2 release index")
+		}
+	} else if !explicitIndex && !input.Direct.Offline && binarySource != "" {
+		selector := preferredRefreshSelector(input)
+		if (selector.Version != "" || selector.Channel != "") && !catalogHasPlatformSelector(source, selector) {
+			if refreshed, refreshErr := refreshSavedReleaseIndex(input.Index, binarySource, selector, releaseIndexFallbackBaseURL); refreshErr == nil {
+				source = refreshed
+			}
+		}
 	}
 	registryRoot := input.Direct.PlatformRoot
 	var requestData []byte
@@ -363,11 +480,12 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 	marketplaceNpmFromPackageRegistry := input.Direct.Registry != ""
 	marketplaceNpmURL := ""
 	var activePlan *contracts.ResolvedInstallPlan
-	if registrySource == "" {
-		registrySource = os.Getenv("npm_config_registry")
+	ambientRegistry := os.Getenv("npm_config_registry")
+	if ambientRegistry == "" {
+		ambientRegistry = os.Getenv("NPM_CONFIG_REGISTRY")
 	}
 	if registrySource == "" {
-		registrySource = os.Getenv("NPM_CONFIG_REGISTRY")
+		registrySource = ambientRegistry
 	}
 	if registryRoot != "" && (registrySource == "" || input.Operation == "update" || input.Direct.Registry == "") {
 		activeRoot, activeErr := activePlatformRoot(registryRoot)
@@ -387,13 +505,24 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 			return resolvedPlan{}, unsupportedPlatformLayout(registryRoot, activeErr)
 		}
 	}
+	explicitNonLoopbackRegistry := input.Direct.Registry != "" && !isLoopbackURL(input.Direct.Registry)
+	switchedToStable := activePlan != nil &&
+		strings.EqualFold(strings.TrimSpace(input.Direct.PlatformChannel), string(contracts.ChannelStable)) &&
+		activePlan.PlatformChannel != string(contracts.ChannelStable) &&
+		activePlan.Request.Platform.Channel != contracts.ChannelStable
+	dropLoopbackMarketplace := input.Operation == "update" && input.Direct.MarketplaceNpmURL == "" &&
+		(explicitNonLoopbackRegistry || (switchedToStable && (input.Direct.Registry == "" || !isLoopbackURL(input.Direct.Registry))))
+	if dropLoopbackMarketplace {
+		if isLoopbackURL(marketplaceNpmURL) {
+			marketplaceNpmURL = ""
+		}
+		if switchedToStable && input.Direct.Registry == "" && ambientRegistry == "" && isLoopbackURL(registrySource) {
+			registrySource = ""
+		}
+	}
 	registrySource, registryErr := artifacts.NormalizeSourceURL(registrySource)
 	if registryErr != nil {
 		return resolvedPlan{}, failure(contracts.CodeInputRequired, "registry source is invalid", "Pass --registry or set npm_config_registry, then rerun the command.", registryErr)
-	}
-	binarySource, sourceErr := selectBinarySource(input.Direct.BinarySource)
-	if sourceErr != nil {
-		return resolvedPlan{}, failure(contracts.CodeInputRequired, "binary source is invalid", "Pass an HTTP(S) base URL without credentials using --binary-source or set "+artifacts.BinarySourceEnv+", then rerun the command.", sourceErr)
 	}
 	planOptions := resolve.Options{LauncherVersion: buildVersion, ProjectRootSelection: input.Operation != "update", BinarySource: binarySource, Registry: registrySource, MarketplaceNpmFromPackageRegistry: marketplaceNpmFromPackageRegistry, MarketplaceNpmURL: marketplaceNpmURL}
 	if input.Operation == "update" {
@@ -409,7 +538,11 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 			// the request would give it explicit precedence over future --registry.
 			planOptions.ResolvedMarketplaceNpmURL = &marketplaceNpmURL
 		}
-		return mergeUpdateRequestDefaults(request, *activePlan)
+		updated := mergeUpdateRequestDefaults(request, *activePlan)
+		if dropLoopbackMarketplace {
+			updated = dropStaleLoopbackMarketplace(updated)
+		}
+		return updated
 	}
 	var response transport.PlanResponse
 	var pendingScenario *compiledScenarioState
@@ -695,6 +828,10 @@ func setRequestRetryHint(diagnostic *diag.Diag, input planInput, field string) {
 		diagnostic.Meta = make(map[string]any)
 	}
 	diagnostic.Meta["field"] = field
+	if isMutuallyExclusivePlatformFlags(input, field, diagnostic.Message) {
+		diagnostic.Hint = mutuallyExclusivePlatformFlagsHint
+		return
+	}
 	if len(input.Arguments) == 0 {
 		return
 	}

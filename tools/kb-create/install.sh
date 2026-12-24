@@ -3,9 +3,11 @@ set -eu
 
 REPO="kb-labs-team/kb-labs"
 BINARY="kb-create"
+GITHUB_DOWNLOAD_BASE_URL="https://github.com/${REPO}/releases/download"
 # Override only the release download origin (for local candidate testing).
 # Unset, public installs continue to download from GitHub Releases.
-DOWNLOAD_BASE_URL="${KB_CREATE_DOWNLOAD_BASE_URL:-https://github.com/${REPO}/releases/download}"
+DOWNLOAD_BASE_URL="${KB_CREATE_DOWNLOAD_BASE_URL:-$GITHUB_DOWNLOAD_BASE_URL}"
+ACTIVE_DOWNLOAD_BASE_URL="$DOWNLOAD_BASE_URL"
 DEST="${HOME}/.local/bin/${BINARY}"
 INDEX_DEST="${XDG_DATA_HOME:-${HOME}/.local/share}/${BINARY}/release-index.json"
 VERSION="latest"
@@ -164,28 +166,55 @@ case "$CHANNEL" in
     ;;
 esac
 
+curl_download_with_fallback() {
+  rel_path="$1"
+  out_path="$2"
+  primary_url="${ACTIVE_DOWNLOAD_BASE_URL}/${rel_path}"
+  rm -f "$out_path"
+  http_code="$(curl -sSL -w '%{http_code}' -o "$out_path" "$primary_url" 2>/dev/null)" || http_code=""
+  case "$http_code" in
+    2[0-9][0-9]|"")
+      if [ -s "$out_path" ]; then
+        return 0
+      fi
+      ;;
+  esac
+  if [ "$ACTIVE_DOWNLOAD_BASE_URL" != "$GITHUB_DOWNLOAD_BASE_URL" ] && [ "$http_code" = "404" ]; then
+    fallback_url="${GITHUB_DOWNLOAD_BASE_URL}/${rel_path}"
+    warn "Mirror returned HTTP 404 for ${rel_path}; falling back to GitHub Releases."
+    if curl -fsSL "$fallback_url" -o "$out_path" && [ -s "$out_path" ]; then
+      ACTIVE_DOWNLOAD_BASE_URL="$GITHUB_DOWNLOAD_BASE_URL"
+      return 0
+    fi
+  fi
+  return 1
+}
+
 if [ "$VERSION" = "latest" ]; then
   # `binaries-stable`/`binaries-canary` are tiny mutable GitHub Release assets
   # maintained by the workflow-engine release delivery path. Resolve it from
-  # the same origin as the versioned assets.
-  CHANNEL_JSON="$(curl -fsSL "${DOWNLOAD_BASE_URL}/binaries-${CHANNEL}/channel.json" 2>/dev/null)" || {
+  # the same origin as the versioned assets, falling back to GitHub Releases
+  # only when a non-GitHub mirror returns HTTP 404.
+  TMP_CHANNEL="$(mktemp)"
+  if ! curl_download_with_fallback "binaries-${CHANNEL}/channel.json" "$TMP_CHANNEL"; then
+    rm -f "$TMP_CHANNEL"
     err "Unable to resolve the ${CHANNEL} binaries channel from the configured download base."
     exit 1
-  }
+  fi
+  CHANNEL_JSON="$(cat "$TMP_CHANNEL")"
+  rm -f "$TMP_CHANNEL"
   RESOLVED_VERSION="$(printf '%s\n' "$CHANNEL_JSON" | sed -n 's/.*"tag":[[:space:]]*"\([^"]*-binaries\)".*/\1/p' | head -n 1)"
   if [ -z "$RESOLVED_VERSION" ]; then
     err "No binary release was found for ${REPO}."
     exit 1
   fi
-  BASE_URL="${DOWNLOAD_BASE_URL}/${RESOLVED_VERSION}"
 else
   RESOLVED_VERSION="$VERSION"
-  BASE_URL="${DOWNLOAD_BASE_URL}/${RESOLVED_VERSION}"
 fi
 
 BINARY_FILE="${BINARY}-${OS}-${ARCH}"
-BINARY_URL="${BASE_URL}/${BINARY_FILE}"
-CHECKSUMS_URL="${BASE_URL}/checksums.txt"
+BINARY_REL_PATH="${RESOLVED_VERSION}/${BINARY_FILE}"
+CHECKSUMS_REL_PATH="${RESOLVED_VERSION}/checksums.txt"
 
 print_banner
 info "Repository: ${REPO}"
@@ -209,10 +238,10 @@ cleanup() {
 trap cleanup EXIT
 
 info "Downloading ${BINARY_FILE}..."
-curl -fsSL "$BINARY_URL" -o "$TMP_BIN"
+curl_download_with_fallback "$BINARY_REL_PATH" "$TMP_BIN"
 
 info "Downloading checksums..."
-curl -fsSL "$CHECKSUMS_URL" -o "$TMP_SUM"
+curl_download_with_fallback "$CHECKSUMS_REL_PATH" "$TMP_SUM"
 
 EXPECTED="$(grep "  ${BINARY_FILE}$" "$TMP_SUM" | awk '{print $1}' | head -n 1)"
 if [ -z "$EXPECTED" ]; then
@@ -246,9 +275,9 @@ mkdir -p "$(dirname "$INDEX_DEST")"
 # GitHub Release, verified with the same checksums.txt as the binary above —
 # not every candidate is required to publish one (release-index.json is
 # platform-flow only), so a missing file is a soft skip, not a fatal error.
-INDEX_URL="${BASE_URL}/release-index.json"
+INDEX_REL_PATH="${RESOLVED_VERSION}/release-index.json"
 TMP_INDEX="$(mktemp)"
-if curl -fsSL "$INDEX_URL" -o "$TMP_INDEX" 2>/dev/null; then
+if curl_download_with_fallback "$INDEX_REL_PATH" "$TMP_INDEX" 2>/dev/null; then
   EXPECTED_INDEX="$(grep '  release-index.json$' "$TMP_SUM" | awk '{print $1}' | head -n 1)"
   if [ -n "$EXPECTED_INDEX" ]; then
     if command -v sha256sum >/dev/null 2>&1; then
@@ -265,7 +294,7 @@ if curl -fsSL "$INDEX_URL" -o "$TMP_INDEX" 2>/dev/null; then
     fi
     mkdir -p "$(dirname "$INDEX_DEST")"
     mv "$TMP_INDEX" "$INDEX_DEST"
-    (umask 077; printf '%s\n' "$DOWNLOAD_BASE_URL" > "$(dirname "$INDEX_DEST")/binary-source")
+    (umask 077; printf '%s\n' "$ACTIVE_DOWNLOAD_BASE_URL" > "$(dirname "$INDEX_DEST")/binary-source")
     chmod 600 "$(dirname "$INDEX_DEST")/binary-source"
   else
     rm -f "$TMP_INDEX"
