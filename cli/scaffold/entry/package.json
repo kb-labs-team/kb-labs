@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/scaffold",
   "description": "Built-in commands for scaffolding KB Labs plugins and adapters.",
-  "version": "2.121.0",
+  "version": "2.122.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
