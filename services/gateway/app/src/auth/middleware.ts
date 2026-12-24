@@ -67,7 +67,7 @@ export function isPlatformPublicRoute(
 ): boolean {
   const authEnabled = options.authEnabled ?? true;
   if (PUBLIC_ROUTES.get(routePath)?.has(method)) { return true; }
-  if (method === 'GET' && isRegistryPublicReadRoute(routePath)) { return true; }
+  if (['GET', 'HEAD'].includes(method) && isRegistryPublicReadRoute(routePath)) { return true; }
   const oauthSegments = routePath.split('/').filter(Boolean);
   if (oauthSegments[0] === 'auth' && oauthSegments[1] === 'oauth' && oauthSegments.length === 4) {
     const action = oauthSegments[3] ?? '';
@@ -88,11 +88,11 @@ export function isPlatformPublicRoute(
 
 function isRegistryPublicReadRoute(routePath: string): boolean {
   const path = routePath.replace(/\/+$/, '') || '/';
-  const catalogReads = '(?:packages|packages/[^/]+/[^/]+)';
-  const reads = '(?:api/v1/resolve|api/v1/packages|api/v1/packages/[^/]+/[^/]+(?:/stats|/[^/]+/tarball)?)';
-  return new RegExp(`^/api/v1/registry/${catalogReads}$`).test(path) ||
-    new RegExp(`^/api/v1/marketplace-registry/${reads}$`).test(path) ||
-    new RegExp(`^/api/v1/projects/[^/]+/marketplace-registry/${reads}$`).test(path);
+  const publicReads = '(?:resolve|packages|packages/[^/]+/[^/]+(?:/stats|/channels|/[^/]+/tarball)?)';
+  const apiReads = `api/v1/${publicReads}`;
+  return new RegExp(`^/api/v1/registry/${publicReads}$`).test(path) ||
+    new RegExp(`^/api/v1/marketplace-registry/${apiReads}$`).test(path) ||
+    new RegExp(`^/api/v1/projects/[^/]+/marketplace-registry/${apiReads}$`).test(path);
 }
 
 function isStudioFallbackRoute(routePath: string): boolean {
@@ -243,7 +243,7 @@ export function createAuthMiddleware(
       claimedProxyHeaders.length > 0 &&
       isTrustedProxyRemoteAddress(request.raw.socket?.remoteAddress, trustedCidrs);
 
-    const registryPublicRead = request.method === 'GET' && isRegistryPublicReadRoute(routePath);
+    const registryPublicRead = ['GET', 'HEAD'].includes(request.method) && isRegistryPublicReadRoute(routePath);
     const query = request.query as Record<string, string | undefined>;
     const isAuthenticatedOauthStart =
       request.method === 'GET' &&

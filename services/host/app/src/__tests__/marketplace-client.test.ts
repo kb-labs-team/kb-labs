@@ -25,6 +25,7 @@ describe("MarketplaceClient", () => {
     await client.listPackages({ kind: "plugin", scope: "project", projectRoot: "/project-a" });
     await client.setEnabled({ packageId: "@kb-labs/commit", scope: "project", projectRoot: "/project-a" }, true);
     await client.installPackages({ specs: ["@kb-labs/commit"], scope: "project", projectRoot: "/project-a" });
+    await client.updatePackages({ packageIds: ["@kb-labs/commit"], scope: "project", projectRoot: "/project-a" });
     await client.uninstallPackages({ packageIds: ["@kb-labs/commit"], scope: "project", projectRoot: "/project-a" });
 
     const paths = fetchMock.mock.calls.map(([input]) => new URL(String(input)).pathname);
@@ -32,6 +33,7 @@ describe("MarketplaceClient", () => {
       "/api/v1/marketplace/packages",
       "/api/v1/marketplace/packages/enable",
       "/api/v1/marketplace/packages/install",
+      "/api/v1/marketplace/packages/update",
       "/api/v1/marketplace/packages/uninstall",
     ]);
   });

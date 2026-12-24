@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { usePlatformAdapters, useProjectPlugins } from '@kb-labs/studio-data-client';
-import { UIAlert, UIButton } from '@kb-labs/studio-ui-kit';
+import { usePlatformAdapters, useProjectPlugins, useUpdateProjectPlugin } from '@kb-labs/studio-data-client';
+import { UIAlert, UIButton, UIMessage } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
 import { useDataSources } from '@/providers/data-sources-provider';
@@ -10,7 +10,7 @@ import { useProjectContext } from '@/providers/project-context-provider';
 import { useRegistryV2 } from '@/providers/registry-v2-provider';
 import { useAuth } from '@/auth/auth-provider';
 import {
-  filterCatalogItems, gatewayCatalogItems, getKindDescriptor, registryCatalogItems,
+  filterCatalogItems, gatewayCatalogItems, getKindDescriptor, isUpdateAvailable, registryCatalogItems,
   type CatalogItem, type KindFilter, type SourceFilter,
 } from '../model/marketplace-catalog';
 import { MarketplaceInstallDialog, type MarketplaceInstallRequest } from './marketplace-install-dialog';
@@ -40,6 +40,8 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
   const { registry: studioRegistry } = useRegistryV2();
   const installedPlugins = useProjectPlugins(sources.projectPlugins, projectId);
   const installedAdapters = usePlatformAdapters(sources.marketplaceInventory);
+  const updatePlugin = useUpdateProjectPlugin(sources.projectPlugins, projectId);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [registryQuery, setRegistryQuery] = useState(query.trim());
   useEffect(() => {
     const timer = setTimeout(() => setRegistryQuery(query.trim()), 250);
@@ -94,6 +96,19 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
     const icon = resolvePackageIcon(item.icon, registered?.menus[0]?.icon, registered?.pages[0]?.icon);
     const permitted = auth.status === 'authenticated' && auth.permissions.has(descriptor.writePermission);
     return { entry, page, icon, permitted, available: inventory.isSuccess };
+  }
+
+  async function handleUpdate(item: CatalogItem) {
+    if (updatingId || !projectId || item.kind !== 'plugin') return;
+    setUpdatingId(item.identity);
+    try {
+      await updatePlugin.mutateAsync(item.identity);
+      UIMessage.success(t('plugins.discover.updatedToast', { name: item.name, version: item.version }, 'Updated {name} to v{version}'));
+    } catch {
+      UIMessage.error(t('plugins.discover.updateError', { name: item.name }, 'Could not update {name}. Try again.'));
+    } finally {
+      setUpdatingId(null);
+    }
   }
 
   async function install(item: CatalogItem) {
@@ -169,10 +184,27 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
             <div className={styles.meta}>
               <span>{kindLabel}</span>
               <span>v{item.version}</span><span>{sourceLabel}</span>
+              {state.entry && item.kind === 'plugin' && isUpdateAvailable(state.entry.version, item.version) && (
+                <span className={styles.updateBadge}>{t('plugins.discover.updateAvailable', undefined, 'Update available')}</span>
+              )}
             </div>
             {state.entry ? (
               <div className={styles.actions}>
-                {state.page ? <UIButton size="small" onClick={() => navigate(state.page!.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton> : <span>{t('plugins.common.installed', undefined, 'Installed')}</span>}
+                {item.kind === 'plugin' && isUpdateAvailable(state.entry.version, item.version) && (
+                  <UIButton
+                    size="small"
+                    variant="primary"
+                    aria-label={t('plugins.discover.updateAria', { name: item.name, version: item.version }, 'Update {name} to v{version}')}
+                    disabled={!state.permitted || !projectId}
+                    loading={updatingId === item.identity}
+                    onClick={() => { void handleUpdate(item); }}
+                  >
+                    {t('plugins.common.update', undefined, 'Update')}
+                  </UIButton>
+                )}
+                {state.page ? <UIButton size="small" onClick={() => navigate(state.page!.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton>
+                  : !(item.kind === 'plugin' && isUpdateAvailable(state.entry.version, item.version))
+                    && <span>{t('plugins.common.installed', undefined, 'Installed')}</span>}
               </div>
             ) : !state.available ? <span className={styles.meta}>{t('plugins.discover.statusUnavailable', undefined, 'Installation status unavailable')}</span>
               : <UIButton size="small" aria-label={t('plugins.discover.installAria', { name: item.name }, 'Install {name}')}

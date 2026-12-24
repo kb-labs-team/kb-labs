@@ -24,6 +24,9 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
+    "@kb-labs/adapters-fs": "workspace:*",
+    "@kb-labs/adapters-redis": "workspace:*",
+    "@kb-labs/adapters-s3": "workspace:*",
     "@kb-labs/plugin-contracts": "workspace:*",
     "@kb-labs/plugin-runtime": "workspace:*",
     "@kb-labs/shared-daemon": "workspace:*",

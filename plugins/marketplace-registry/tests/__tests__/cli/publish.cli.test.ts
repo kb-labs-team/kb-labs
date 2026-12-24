@@ -159,6 +159,27 @@ describe('marketplace:publish', () => {
     expect(patchPath).toContain('from-creds');
   });
 
+  it('PB-12: --meta-only URL-encodes scoped package names in PATCH path', async () => {
+    mockedReadFile.mockResolvedValue(JSON.stringify({
+      name: '@scope/my-plugin',
+      version: '1.0.0',
+      description: 'Scoped plugin',
+      kb: { manifest: { id: '@scope/my-plugin' } },
+    }) as any);
+    mockedPatch.mockResolvedValue(undefined);
+    mockedResolveHandle.mockResolvedValue('kirill');
+
+    const { ui } = createCapturedUI();
+    const ctx = createCtxWithHandle(ui);
+    await publishCommand.execute(ctx, mockCLIInput({ flags: { metaOnly: true } }));
+
+    expect(mockedPatch).toHaveBeenCalledWith(
+      '/packages/kirill/%40scope%2Fmy-plugin/meta',
+      expect.objectContaining({ name: '@scope/my-plugin' }),
+      expect.anything(),
+    );
+  });
+
   it('PB-08: packPlugin failure — exitCode 1, error shown', async () => {
     mockedPackPlugin.mockRejectedValue(new Error('pnpm pack failed'));
     const { ui, captured } = createCapturedUI();
