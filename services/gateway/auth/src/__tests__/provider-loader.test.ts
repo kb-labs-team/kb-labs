@@ -26,6 +26,17 @@ import type {
   IdentityUserRecord,
   IdentityCredentialRecord,
 } from '@kb-labs/core-contracts';
+import { createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
+import { AuthProviderInstancesStore } from '../auth-provider-instances-store.js';
+import { CredentialsStore } from '../credentials-store.js';
+import { MembershipsStore } from '../memberships-store.js';
+import { PolicyRevisionsStore } from '../policy-revisions-store.js';
+import { runRbacStartupMigration } from '../rbac-migration.js';
+import { RoleBindingsStore } from '../role-bindings-store.js';
+import { RolesStore } from '../roles-store.js';
+import { SecurityAuditStore } from '../security-audit-store.js';
+import { UserIdentitiesStore } from '../user-identities-store.js';
+import { UsersStore } from '../users-store.js';
 import { loadIdentityProviders } from '../provider-loader.js';
 
 const TENANT = 'tenant-a';
@@ -152,5 +163,63 @@ describe('loadIdentityProviders', () => {
         makeDeps(),
       ),
     ).rejects.toThrow(/already registered/);
+  });
+
+  it('aligns explicit email-password issuerOrDirectoryId with runRbacStartupMigration seed without conflict', async () => {
+    const now = Date.now();
+    const docs = createInMemoryDocumentDatabase();
+    const users = new UsersStore(docs);
+    const credentials = new CredentialsStore(docs);
+    const memberships = new MembershipsStore(docs);
+    const policyRevisions = new PolicyRevisionsStore(docs);
+    const roles = new RolesStore(docs, { policyRevisions });
+    const roleBindings = new RoleBindingsStore(docs, { policyRevisions });
+    const authProviderInstances = new AuthProviderInstancesStore(docs, { policyRevisions });
+    const userIdentities = new UserIdentitiesStore(docs, () => now);
+    const audit = new SecurityAuditStore(docs, () => now);
+
+    await users.create({
+      userId: 'u-boot',
+      tenantId: TENANT,
+      email: 'admin@example.com',
+      status: 'active',
+      bootstrapManaged: true,
+    });
+    await credentials.setCredential({ userId: 'u-boot', providerId: 'email-password', hash: 'h1' });
+    await memberships.addMembership({ userId: 'u-boot', tenantId: TENANT, groupId: 'tenant-admin' });
+
+    await runRbacStartupMigration({
+      docs,
+      users,
+      credentials,
+      memberships,
+      roles,
+      roleBindings,
+      policyRevisions,
+      authProviderInstances,
+      userIdentities,
+      audit,
+    });
+
+    const registry = await loadIdentityProviders(
+      {
+        'email-password': { type: 'email-password' },
+        corp: {
+          type: 'oidc',
+          issuer: 'https://idp.example.com',
+          clientId: 'client-abc',
+          clientSecret: 'shh',
+        },
+      },
+      makeDeps(),
+      { authProviderInstances },
+    );
+
+    expect(registry.list()).toEqual([
+      { id: 'email-password', kind: 'password' },
+      { id: 'corp', kind: 'redirect' },
+    ]);
+    const seeded = await authProviderInstances.getByProviderId(TENANT, 'email-password');
+    expect(seeded?.issuerOrDirectoryId).toBe(`local:email-password:${TENANT}`);
   });
 });

@@ -13,8 +13,8 @@ export function activityIdentity(auth: AuthContext, projectId: string) {
     actorType: local || auth.type === 'machine' ? 'machine' as const
       : auth.type === 'user' && auth.source === 'browser-session' ? 'human' as const : 'shared' as const,
     permissions: local ? ['*'] : auth.permissions
-      .filter(permission => /^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/.test(permission))
-      .map(permission => permission.replace(':', '.')) ,
+      .filter(permission => permission === '*' || /^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/.test(permission))
+      .map(permission => (permission === '*' ? '*' : permission.replace(':', '.'))),
   };
 }
 

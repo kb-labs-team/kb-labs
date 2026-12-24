@@ -94,7 +94,7 @@ export async function createServer(options: CreateServerOptions): Promise<Fastif
           callback(null, true);
           return;
         }
-        if (allowedOrigins.includes(origin)) { callback(null, true); } else { callback(new Error(`Origin ${origin} not allowed by CORS`), false); }
+        if (allowedOrigins.includes(origin)) { callback(null, true); } else { callback(null, false); }
       },
     },
 

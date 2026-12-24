@@ -148,6 +148,14 @@ const HOP_BY_HOP = new Set([
   "upgrade",
 ]);
 
+const STRIPPED_UPSTREAM_CORS = new Set([
+  "access-control-allow-origin",
+  "access-control-allow-credentials",
+  "access-control-allow-headers",
+  "access-control-allow-methods",
+  "access-control-expose-headers",
+]);
+
 function buildRequestHeaders(
   request: FastifyRequest,
   upstream: ProjectUpstream,
@@ -1271,7 +1279,13 @@ export async function registerProjectRoutes(
         if ((response.statusCode ?? 502) >= 400) {
           for (const [name, value] of Object.entries(response.headers)) {
             const lowerName = name.toLowerCase();
-            if (value !== undefined && !HOP_BY_HOP.has(lowerName) && lowerName !== "content-length" && lowerName !== "content-type") {
+            if (
+              value !== undefined &&
+              !HOP_BY_HOP.has(lowerName) &&
+              !STRIPPED_UPSTREAM_CORS.has(lowerName) &&
+              lowerName !== "content-length" &&
+              lowerName !== "content-type"
+            ) {
               reply.header(name, value);
             }
           }
@@ -1371,7 +1385,8 @@ export async function registerProjectRoutes(
         }
 
         for (const [name, value] of Object.entries(response.headers)) {
-          if (value !== undefined && !HOP_BY_HOP.has(name.toLowerCase())) {
+          const lowerName = name.toLowerCase();
+          if (value !== undefined && !HOP_BY_HOP.has(lowerName) && !STRIPPED_UPSTREAM_CORS.has(lowerName)) {
             reply.header(name, value);
           }
         }

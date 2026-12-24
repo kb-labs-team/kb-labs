@@ -1381,4 +1381,74 @@ describe("registerProjectRoutes", () => {
     expect(registryFetches).toBe(1);
     expect(leaseReleases).toBe(2);
   });
+
+  it("strips upstream CORS headers from proxied project responses", async () => {
+    const server = createServer((req, res) => {
+      const status = req.url?.includes("missing") ? 404 : 200;
+      res.writeHead(status, {
+        "content-type": status === 404 ? "text/plain" : "application/javascript",
+        "access-control-allow-origin": "http://localhost:3000",
+        "access-control-allow-credentials": "true",
+        "access-control-allow-headers": "authorization",
+        "access-control-allow-methods": "GET, POST",
+        "access-control-expose-headers": "x-custom",
+        "cache-control": "private, no-store",
+      });
+      res.end(status === 404 ? "not found" : "export default {};");
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("Expected TCP address");
+    }
+    const localApp = Fastify();
+    localApp.addHook("onRequest", async (request) => {
+      request.authContext = {
+        type: "machine",
+        userId: "local-admin",
+        namespaceId: "local",
+        tier: "enterprise",
+        permissions: ["*"],
+      };
+    });
+    await registerProjectRoutes(
+      localApp,
+      PROJECT_SERVICES,
+      {
+        resolveProjectService: async () => ({
+          baseUrl: `http://127.0.0.1:${address.port}`,
+          pathPrefix: "/rest",
+          headers: {},
+          release: () => undefined,
+        }),
+      },
+      30_000,
+      { authEnabled: false },
+    );
+    await localApp.ready();
+
+    try {
+      for (const path of ["remoteEntry.js", "missing.js"]) {
+        const res = await localApp.inject({
+          method: "GET",
+          url: `/api/v1/projects/prj_a/rest/plugins/test/widgets/${path}`,
+          headers: { origin: "http://localhost:3000" },
+        });
+        expect(res.statusCode).toBe(path === "missing.js" ? 404 : 200);
+        expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+        expect(res.headers["access-control-allow-credentials"]).toBeUndefined();
+        expect(res.headers["access-control-allow-headers"]).toBeUndefined();
+        expect(res.headers["access-control-allow-methods"]).toBeUndefined();
+        expect(res.headers["access-control-expose-headers"]).toBeUndefined();
+        expect(res.headers["cache-control"]).toBe("private, no-store");
+      }
+    } finally {
+      await localApp.close();
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+    }
+  });
 });

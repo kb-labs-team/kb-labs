@@ -97,7 +97,7 @@ test('MW-05: remoteEntry.js has short Cache-Control (must-revalidate)', async ({
   const cc = res.headers()['cache-control'] ?? ''
   // remoteEntry.js must NOT be cached long-term (would break plugin updates)
   // max-age must be ≤ 60 seconds or must-revalidate must be present
-  const hasShortTTL = cc.includes('must-revalidate') || cc.includes('no-cache') || cc.includes('max-age=0')
+  const hasShortTTL = cc.includes('must-revalidate') || cc.includes('no-cache') || cc.includes('no-store') || cc.includes('max-age=0')
   expect(hasShortTTL).toBe(true)
 })
 
