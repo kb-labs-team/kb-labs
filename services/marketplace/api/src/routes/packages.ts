@@ -432,6 +432,14 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     const body = request.body as { packageId: string } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
     if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    if (
+      ctx.scope === 'platform' &&
+      !isOwnerReauthenticatedHeaders(request.headers) &&
+      await existingPlatformEntryProvidesAuthProvider(app, body.packageId)
+    ) {
+      requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
+      return;
+    }
     await app.observability.observeOperation(
       'marketplace.enable',
       () => app.marketplace.enable(ctx, body.packageId),
@@ -457,6 +465,14 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     const body = request.body as { packageId: string } & Record<string, unknown>;
     const ctx = parseMutatingScope(body);
     if (!requireMutatingScopeIdentity(ctx.scope, request.headers, reply)) { return; }
+    if (
+      ctx.scope === 'platform' &&
+      !isOwnerReauthenticatedHeaders(request.headers) &&
+      await existingPlatformEntryProvidesAuthProvider(app, body.packageId)
+    ) {
+      requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
+      return;
+    }
     await app.observability.observeOperation(
       'marketplace.disable',
       () => app.marketplace.disable(ctx, body.packageId),

@@ -7,15 +7,28 @@ import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
 import { runMarketplaceOperation } from './marketplace-operation';
 import { useAuth } from '@/auth/auth-provider';
-import { canManagePackage } from '../model/marketplace-access';
+import { canManageInstalledPackage } from '../model/marketplace-access';
+import { formatAdapterSlotLabel, type PackageKind } from '../model/marketplace-catalog';
+
+export interface MarketplaceRemovalRequest {
+  identity: string;
+  name: string;
+  kind?: PackageKind;
+  scope?: 'project' | 'platform';
+  activeSlots?: string[];
+}
 
 export function MarketplaceRemovalDialog({ request, onClose }: {
-  request: { identity: string; name: string } | null;
+  request: MarketplaceRemovalRequest | null;
   onClose: () => void;
 }) {
   const { t } = useLocale();
   const sources = useDataSources();
-  const canRemove = canManagePackage(useAuth(), 'plugin');
+  const auth = useAuth();
+  const kind: PackageKind = request?.kind ?? 'plugin';
+  const scope: 'project' | 'platform' = request?.scope ?? 'project';
+  const isPlatform = scope === 'platform' || kind === 'adapter';
+  const canRemove = canManageInstalledPackage(auth, kind, isPlatform ? 'platform' : 'project');
   const { projectId } = useProjectContext();
   const { data: projects } = useProjects(sources.projects);
   const queryClient = useQueryClient();
@@ -29,6 +42,8 @@ export function MarketplaceRemovalDialog({ request, onClose }: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const projectName = projects?.find((project) => project.id === projectId)?.name ?? projectId;
+  const targetReady = isPlatform || !!projectId;
+  const activeSlots = request?.activeSlots ?? [];
 
   const close = () => {
     generation.current += 1;
@@ -39,26 +54,55 @@ export function MarketplaceRemovalDialog({ request, onClose }: {
   };
 
   const confirm = async () => {
-    if (!request || !projectId || !canRemove || submitted.current) return;
-    const target = projectId;
+    if (!request || !targetReady || !canRemove || submitted.current) return;
+    const targetScope = isPlatform ? 'platform' : projectId!;
     const current = ++generation.current;
-    const operationKey = `remove:${target}:${request.identity}`;
+    const operationKey = `remove:${targetScope}:${request.identity}`;
     submitted.current = true;
     setPending(true);
     setError(null);
     const targetProject = projectName ?? t('plugins.remove.selectedProject', undefined, 'the selected project');
-    UIMessage.open({ key: operationKey, type: 'loading', content: t('plugins.remove.removing', { name: request.name, project: targetProject }, 'Removing {name} from {project}'), duration: 0 });
+    UIMessage.open({
+      key: operationKey,
+      type: 'loading',
+      content: isPlatform
+        ? t('plugins.remove.removingPlatform', { name: request.name }, 'Removing {name} from the platform')
+        : t('plugins.remove.removing', { name: request.name, project: targetProject }, 'Removing {name} from {project}'),
+      duration: 0,
+    });
     try {
-      await runMarketplaceOperation(operationKey,
-        () => sources.projectPlugins.uninstallPlugin(target, request.identity),
-        () => {
-          void queryClient.invalidateQueries({ queryKey: ['projectPlugins', target] });
-          void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
-        });
-      UIMessage.open({ key: operationKey, type: 'success', content: t('plugins.remove.removed', { name: request.name, project: targetProject }, 'Removed {name} from {project}') });
+      const execute = () => {
+        if (isPlatform) {
+          if (!sources.marketplaceInventory.uninstallPlatformPackage) {
+            return Promise.reject(new Error('Platform package removal is not supported by this data source.'));
+          }
+          return sources.marketplaceInventory.uninstallPlatformPackage(request.identity);
+        }
+        return sources.projectPlugins.uninstallPlugin(targetScope, request.identity);
+      };
+      await runMarketplaceOperation(operationKey, execute, () => {
+        if (isPlatform) {
+          void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'plugins'] });
+          void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'adapters'] });
+        }
+        if (projectId) {
+          void queryClient.invalidateQueries({ queryKey: ['projectPlugins', projectId] });
+        }
+        void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
+      });
+      UIMessage.open({
+        key: operationKey,
+        type: 'success',
+        content: isPlatform
+          ? t('plugins.remove.removedPlatform', { name: request.name }, 'Removed {name} from the platform')
+          : t('plugins.remove.removed', { name: request.name, project: targetProject }, 'Removed {name} from {project}'),
+      });
       if (mounted.current && generation.current === current) onClose();
     } catch (err) {
-      const message = err instanceof Error ? err.message : t('plugins.remove.failed', undefined, 'Could not remove the plugin.');
+      const fallback = kind === 'adapter'
+        ? t('plugins.remove.failedAdapter', undefined, 'Could not remove the adapter.')
+        : t('plugins.remove.failed', undefined, 'Could not remove the plugin.');
+      const message = err instanceof Error ? err.message : fallback;
       UIMessage.open({ key: operationKey, type: 'error', content: t('plugins.remove.couldNotRemove', { name: request.name, message }, 'Could not remove {name}: {message}'), duration: 8 });
       if (mounted.current && generation.current === current) setError(message);
     } finally {
@@ -69,15 +113,43 @@ export function MarketplaceRemovalDialog({ request, onClose }: {
     }
   };
 
+  const targetLabel = isPlatform
+    ? t('plugins.remove.thePlatform', undefined, 'the platform')
+    : projectName ?? t('plugins.remove.selectedProject', undefined, 'the selected project');
+
   return <UIModal open={!!request} title={t('plugins.remove.title', { name: request?.name ?? t('plugins.kind.plugin', undefined, 'plugin') }, 'Remove {name}?')}
     onCancel={close} closable maskClosable={!pending}
     footer={<>
       <UIButton onClick={close}>{pending ? t('plugins.common.continueInBackground', undefined, 'Continue in background') : t('plugins.common.cancel', undefined, 'Cancel')}</UIButton>
-      <UIButton danger variant="primary" loading={pending} disabled={!projectId || !canRemove} onClick={() => { void confirm(); }}>{t('plugins.remove.confirm', undefined, 'Confirm removal')}</UIButton>
+      <UIButton danger variant="primary" loading={pending} disabled={!targetReady || !canRemove} onClick={() => { void confirm(); }}>{t('plugins.remove.confirm', undefined, 'Confirm removal')}</UIButton>
     </>}>
     {request && <>
-      <p>{t('plugins.remove.confirmPrefix', undefined, 'Remove ')}<strong>{request.name}</strong>{t('plugins.remove.confirmMiddle', undefined, ' from ')}<strong>{projectName ?? t('plugins.remove.selectedProject', undefined, 'the selected project')}</strong>?</p>
+      <p>{t('plugins.remove.confirmPrefix', undefined, 'Remove ')}<strong>{request.name}</strong>{t('plugins.remove.confirmMiddle', undefined, ' from ')}<strong>{targetLabel}</strong>?</p>
       <p><code>{request.identity}</code></p>
+      {isPlatform && (
+        <UIAlert
+          variant="warning"
+          showIcon
+          message={t('plugins.remove.platformWarningTitle', undefined, 'Platform-wide removal')}
+          description={kind === 'adapter'
+            ? t('plugins.remove.platformAdapterWarning', undefined, 'This adapter is installed at platform scope. Removing it affects the entire platform.')
+            : t('plugins.remove.platformPluginWarning', undefined, 'This plugin is installed at platform scope and shared across projects. Removing it affects the entire platform.')}
+          style={{ marginBottom: 12 }}
+        />
+      )}
+      {activeSlots.length > 0 && (
+        <UIAlert
+          variant="warning"
+          showIcon
+          message={t('plugins.remove.boundSlotWarningTitle', undefined, 'Bound to active platform slot')}
+          description={t(
+            'plugins.remove.boundSlotWarning',
+            { slots: activeSlots.map(formatAdapterSlotLabel).join(', ') },
+            'Currently bound to: {slots}. Unbind active slots first (`kb adapter unbind <slot>`) before uninstalling.',
+          )}
+          style={{ marginBottom: 12 }}
+        />
+      )}
       {error && <UIAlert variant="error" message={error} showIcon />}
     </>}
   </UIModal>;

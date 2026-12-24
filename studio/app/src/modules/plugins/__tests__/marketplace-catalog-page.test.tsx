@@ -15,7 +15,10 @@ function renderDetail(kind: 'plugin' | 'adapter', trusted = true) {
   const sources = {
     projects: { listProjects: vi.fn().mockResolvedValue([{ id: 'project-a', name: 'Project A' }]) },
     projectPlugins: { listPlugins: vi.fn().mockResolvedValue([]) },
-    marketplaceInventory: { listPlatformAdapters: vi.fn().mockResolvedValue([]) },
+    marketplaceInventory: {
+      listPlatformAdapters: vi.fn().mockResolvedValue([]),
+      listPlatformPlugins: vi.fn().mockResolvedValue([]),
+    },
     marketplaceRegistry: {
       getPackage: vi.fn().mockResolvedValue({
         name: 'display-name', authorHandle: 'kb-labs', primaryKind: kind,

@@ -3,7 +3,7 @@ import styles from '../components/marketplace-detail.module.css';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { UIAlert, UIButton, UICard, UIEmptyState, UIIcon, UIPage, UIPageHeader, UISkeleton, UITabs } from '@kb-labs/studio-ui-kit';
-import { useProjectPlugins } from '@kb-labs/studio-data-client';
+import { usePlatformAdapters, usePlatformPlugins, useProjectPlugins, type MarketplaceInstalledPackage } from '@kb-labs/studio-data-client';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
@@ -31,11 +31,8 @@ export function RegistryPackageDetailPage() {
   const pkg = useQuery({ queryKey: ['marketplace', 'registry', handle, name], queryFn: () => marketplaceRegistry.getPackage(handle, name) });
   const trust = useQuery({ queryKey: ['marketplace', 'registry', 'status'], queryFn: () => marketplaceRegistry.getStatus() });
   const plugins = useProjectPlugins(projectPlugins, pkg.data?.primaryKind === 'plugin' ? projectId : null);
-  const adapters = useQuery({
-    queryKey: ['marketplace', 'inventory', 'platform', 'adapters'],
-    queryFn: () => marketplaceInventory.listPlatformAdapters(),
-    enabled: pkg.data?.primaryKind === 'adapter',
-  });
+  const platformPlugins = usePlatformPlugins(marketplaceInventory, { enabled: pkg.data?.primaryKind === 'plugin' });
+  const adapters = usePlatformAdapters(marketplaceInventory, { enabled: pkg.data?.primaryKind === 'adapter' });
 
   const pkgKind = pkg.data ? getPackageKind(pkg.data.primaryKind) : null;
   const localizedDisplay = pkg.data && pkgKind === 'plugin' && locale !== 'en'
@@ -51,12 +48,23 @@ export function RegistryPackageDetailPage() {
   const kind = getPackageKind(item.primaryKind);
   const displayName = localizedDisplay?.name || item.meta.name;
   const displayDescription = localizedDisplay?.description || item.meta.description;
-  const installed = kind === 'plugin' ? plugins.data?.find((entry) => entry.id === item.meta.identity)
+  const mergedPlugins = new Map<string, MarketplaceInstalledPackage>();
+  for (const entry of platformPlugins.data ?? []) {
+    mergedPlugins.set(entry.id, entry);
+  }
+  for (const entry of plugins.data ?? []) {
+    mergedPlugins.set(entry.id, entry);
+  }
+  const installed = kind === 'plugin'
+    ? mergedPlugins.get(item.meta.identity)
     : adapters.data?.find((entry) => entry.id === item.meta.identity);
+  const installedPath = kind ? `/marketplace/installed/${kind}/${encodeURIComponent(item.meta.identity)}` : undefined;
   const page = kind === 'plugin' && installed?.enabled
     ? registry.plugins.find((entry) => entry.pluginId === item.meta.identity)?.pages.find((entry) => !entry.route.includes(':'))
     : undefined;
-  const inventoryReady = kind === 'plugin' ? !!projectId && !plugins.isLoading && !plugins.isError : !adapters.isLoading && !adapters.isError;
+  const inventoryReady = kind === 'plugin'
+    ? (!!projectId && !plugins.isLoading && !plugins.isError) || (!platformPlugins.isLoading && !platformPlugins.isError)
+    : !adapters.isLoading && !adapters.isError;
   const kindLabel = kind === 'plugin'
     ? t('plugins.kind.plugin', undefined, 'Plugin')
     : kind === 'adapter'
@@ -77,11 +85,16 @@ export function RegistryPackageDetailPage() {
     <UIPage className={styles.page}>
       <MarketplaceBackLink />
       <UIPageHeader title={displayName} description={displayDescription}
-        actions={page ? <UIButton variant="primary" onClick={() => navigate(page.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton> : (
-          <UIButton variant="primary" disabled={!kind || !!installed || !inventoryReady || !trust.data?.trustedInstallAvailable || !canManagePackage(auth, kind)}
+        actions={installed ? (
+          <>
+            {page && <UIButton variant="primary" onClick={() => navigate(page.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton>}
+            {installedPath && <UIButton variant={page ? 'default' : 'primary'} onClick={() => navigate(installedPath)}>{t('plugins.common.manage', undefined, 'Manage')}</UIButton>}
+          </>
+        ) : (
+          <UIButton variant="primary" disabled={!kind || !inventoryReady || !trust.data?.trustedInstallAvailable || !canManagePackage(auth, kind)}
             onClick={() => { if (kind) setRequest({ kind, identity: item.meta.identity, name: displayName, version: item.meta.version,
               permissions: item.meta.permissions, source: 'registry', trusted: trust.data?.trustedInstallAvailable }); }}>
-            {installed ? t('plugins.common.installed', undefined, 'Installed') : t('plugins.detail.installKind', { kind: locale === 'en' ? installKindLabel : localizedInstallKind }, 'Install {kind}')}
+            {t('plugins.detail.installKind', { kind: locale === 'en' ? installKindLabel : localizedInstallKind }, 'Install {kind}')}
           </UIButton>
         )}
         tabs={<UITabs items={[
