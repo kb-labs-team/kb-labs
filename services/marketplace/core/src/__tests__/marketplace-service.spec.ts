@@ -2837,7 +2837,7 @@ describe('MarketplaceService Registry signature policy', () => {
     expect(installSpy).not.toHaveBeenCalled();
   });
 
-  // case: S-182.8, S-182.18
+  // case: S-182.8, S-342.11
   it('enriches listed platform adapters with manifest metadata, activeSlots, and redacted configHints', async () => {
     const adapterDir = path.join(tmpDir, 'adapters', 'openai-llm');
     await fs.mkdir(adapterDir, { recursive: true });

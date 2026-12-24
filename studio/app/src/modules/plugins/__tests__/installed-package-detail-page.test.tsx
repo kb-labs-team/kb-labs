@@ -28,7 +28,7 @@ describe('InstalledPackageDetailPage', () => {
     })));
   }
 
-  // case: S-182.17
+  // case: S-342.10
   it('opens a platform-scoped plugin detail page by merging project and platform inventories', async () => {
     stubMatchMedia();
     localStorage.setItem('kb-studio-active-project', 'project-a');
@@ -110,7 +110,7 @@ describe('InstalledPackageDetailPage', () => {
     await waitFor(() => expect(uninstallPlatformPackage).toHaveBeenCalledWith('@kb-labs/agents'));
   });
 
-  // case: S-182.18
+  // case: S-342.11
   it('renders rich adapter details, active slots, config metadata, and bound-slot removal warning', async () => {
     stubMatchMedia();
     const sources = {
