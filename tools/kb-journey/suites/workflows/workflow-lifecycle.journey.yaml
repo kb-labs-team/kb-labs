@@ -112,10 +112,10 @@ scenarios:
           contains:
             - KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND
             - journey-run-does-not-exist
-            - "Run \"kb workflow runs list\" to inspect available runs."
           jsonPath:
             ok: false
             error.code: KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND
+            error.hint: 'Run "kb workflow runs list" to inspect available runs.'
           noSecret: true
       - id: write-failing-workflow
         name: Write deliberate failing shell workflow fixture
@@ -190,6 +190,27 @@ scenarios:
     cases:
       - S-351.1
     steps:
+      - id: write-input-workflow-fixture
+        name: Write journey-hello workflow fixture accepting input payload
+        cases:
+          - S-351.1
+        fs:
+          action: write
+          path: "${{ vars.repoPath }}/.kb/workflows/journey-hello.yml"
+          content: |
+            name: journey-hello
+            version: 1.0.0
+            on:
+              manual: true
+            jobs:
+              hello:
+                runsOn: local
+                steps:
+                  - name: Echo greeting input
+                    id: greet
+                    uses: builtin:shell
+                    with:
+                      command: "echo journey-hello-input-ok"
       - id: verify-input-workflow-fixture
         name: Confirm installed journey-hello workflow fixture is discovered
         cases:

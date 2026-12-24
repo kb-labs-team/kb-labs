@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test, expect } from '@playwright/test';
 import { runProcessSync } from '../../../kb-command';
@@ -96,12 +96,16 @@ test('live Studio Russian locale renders zero raw i18n keys and translates prima
 });
 
 test('CLI output remains English regardless of Studio locale @S-397.12', async () => {
-  const cliBin = join(repoRoot, 'cli/bin/dist/bin.js');
-  const versionRaw = runProcessSync(process.execPath, [cliBin, 'version', '--json']);
+  const localCliEntry = join(repoRoot, 'cli/bin/dist/bin.js');
+  const useInstalledCli = Boolean(process.env.KB_JOURNEY_CLI_PATH?.trim()) || !existsSync(localCliEntry);
+  const cmd = useInstalledCli ? (process.env.KB_JOURNEY_CLI_PATH?.trim() || 'kb') : process.execPath;
+  const prefix = useInstalledCli ? [] : [localCliEntry];
+
+  const versionRaw = runProcessSync(cmd, [...prefix, 'version', '--json']);
   const versionJson = JSON.parse(versionRaw) as { ok?: boolean };
   expect(versionJson.ok).toBe(true);
 
-  const helpOut = runProcessSync(process.execPath, [cliBin, '--help']);
+  const helpOut = runProcessSync(cmd, [...prefix, '--help']);
   expect(helpOut).toMatch(/Usage|Commands/i);
   expect(helpOut).not.toMatch(/[А-Яа-яЁё]/);
 });

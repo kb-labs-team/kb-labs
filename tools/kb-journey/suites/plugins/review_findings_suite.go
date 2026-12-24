@@ -126,9 +126,6 @@ func runInspectReviewFindings(ctx *cases.Context, cfg Config) error {
 	}
 	if exitCode != 0 && strings.Contains(stdout+stderr, "KB_RUNTIME_UNKNOWN_COMMAND") {
 		installArgs := []string{"marketplace", "install", "@kb-labs/review", "--json"}
-		if regURL := lookupEnv(cfg.Env, "KB_TEST_REGISTRY_URL"); regURL != "" {
-			installArgs = append(installArgs, "--registry", regURL)
-		}
 		instCode, instOut, instErr, instExecErr := runCLI(installArgs)
 		if instExecErr != nil {
 			return instExecErr

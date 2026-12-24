@@ -59,6 +59,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - "${{ vars.unknownCommand }}"
+            - --json
         expect:
           contains:
             - KB_RUNTIME_UNKNOWN_COMMAND
@@ -101,6 +102,7 @@ scenarios:
           command: "${{ vars.kbCreateBin }}"
           args:
             - "${{ vars.unknownCommand }}"
+            - --json
         expect:
           contains:
             - KB_RUNTIME_UNKNOWN_COMMAND
