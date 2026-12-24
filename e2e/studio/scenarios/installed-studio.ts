@@ -1,6 +1,6 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
 import { loginAdmin, unwrapGatewaySuccess } from '@kb-labs/e2e-shared/auth.js'
-import { GATEWAY } from '@kb-labs/e2e-shared/urls.js'
+import { GATEWAY, REST } from '@kb-labs/e2e-shared/urls.js'
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path'
 
 const projectId = process.env.KB_PROJECT_ID
@@ -58,7 +58,8 @@ export async function openInstalledStudio(page: Page, path: string): Promise<voi
 
 export async function readStudioRegistry(request: APIRequestContext) {
   await connectToInstalledStudio(request)
-  const response = await request.get(`${GATEWAY}/api/v1/studio/registry`)
+  const registryUrl = projectId ? `${REST}/studio/registry` : `${GATEWAY}/api/v1/studio/registry`
+  const response = await request.get(registryUrl)
   expect(response.status(), 'The installed Gateway must serve the Studio registry').toBe(200)
   const registry = unwrapGatewaySuccess<{ plugins: { pluginId: string; remoteEntryUrl: string }[] }>(await response.json())
   expect(Array.isArray(registry.plugins)).toBe(true)

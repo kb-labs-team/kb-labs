@@ -1259,4 +1259,126 @@ describe("registerProjectRoutes", () => {
     expect(missingRes.statusCode).toBe(403);
     expect(refreshCount).toBe(1);
   });
+
+  it("discovers project-scoped plugins from the project REST registry on surface_not_found while preserving RBAC", async () => {
+    const qualityManifest = {
+      schema: "kb.plugin/3" as const,
+      id: "@kb-labs/quality",
+      version: "1.0.0",
+      display: { name: "Quality" },
+      rest: {
+        basePath: "/v1/plugins/quality",
+        routes: [{ method: "GET" as const, path: "/health", handler: "./health.js#default" }],
+      },
+    } satisfies import("@kb-labs/plugin-contracts").ManifestV3;
+
+    let registryFetches = 0;
+    let leaseReleases = 0;
+    upstream = createServer((req, res) => {
+      if (req.url === "/rest/api/v1/plugins/registry") {
+        registryFetches += 1;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          ok: true,
+          data: { manifests: [{ pluginId: "@kb-labs/quality", manifest: qualityManifest }] },
+        }));
+        return;
+      }
+      if (req.url === "/rest/api/v1/plugins/quality/health") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end('{"score":98,"grade":"A"}');
+        return;
+      }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end('{"ok":false}');
+    });
+    await new Promise<void>((resolve) => {
+      upstream!.listen(0, "127.0.0.1", resolve);
+    });
+    const port = (upstream.address() as { port: number }).port;
+
+    app = Fastify();
+    app.addHook("onRequest", async (req) => {
+      const userId = String(req.headers["x-test-user"] ?? "allowed");
+      req.authContext = {
+        type: "user",
+        userId,
+        namespaceId: "tenant-a",
+        tier: "enterprise",
+        source: "browser-session",
+        permissions: userId === "allowed"
+          ? [PERMISSIONS.PROJECTS_READ, pluginAccessPermissionId("@kb-labs/quality")]
+          : [PERMISSIONS.PROJECTS_READ],
+      };
+    });
+    await registerProjectRoutes(
+      app,
+      PROJECT_SERVICES,
+      {
+        resolveProjectService: async () => ({
+          baseUrl: `http://127.0.0.1:${port}`,
+          pathPrefix: "/rest",
+          headers: {},
+          release: () => {
+            leaseReleases += 1;
+          },
+        }),
+      },
+      30_000,
+      { authEnabled: true },
+      undefined,
+      {
+        catalog: {
+          snapshot: () => ({ manifests: [], diagnostics: [] }),
+          refresh: async () => undefined,
+        } as unknown as import("@kb-labs/plugin-contracts").IEntityRegistry,
+        pdp: {
+          can: async ({ permission }: { permission: string }) => permission === PERMISSIONS.PROJECTS_READ,
+          enumeratePermissions: async ({ userId }: { userId: string }) =>
+            userId === "allowed"
+              ? [PERMISSIONS.PROJECTS_READ, pluginAccessPermissionId("@kb-labs/quality")]
+              : [PERMISSIONS.PROJECTS_READ],
+          enumerateScopedPermissions: async (principal: { userId?: string }) => ({
+            permissions:
+              principal.userId === "allowed"
+                ? [PERMISSIONS.PROJECTS_READ, pluginAccessPermissionId("@kb-labs/quality")]
+                : [PERMISSIONS.PROJECTS_READ],
+            policyRevision: 1,
+          }),
+          evaluate: async () => ({
+            allow: true,
+            effect: "allow",
+            reason: "test",
+            policyRevision: 1,
+          }),
+        } as unknown as import("@kb-labs/gateway-auth").UnifiedPolicyDecisionPoint,
+      },
+    );
+    await app.ready();
+
+    const allowedRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/projects/prj_a/rest/plugins/quality/health",
+      headers: { "x-test-user": "allowed" },
+    });
+    expect(allowedRes.statusCode).toBe(200);
+    expect(registryFetches).toBe(1);
+
+    const deniedRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/projects/prj_a/rest/plugins/quality/health",
+      headers: { "x-test-user": "denied" },
+    });
+    expect(deniedRes.statusCode).toBe(403);
+    expect(registryFetches).toBe(1);
+
+    const missingRes = await app.inject({
+      method: "GET",
+      url: "/api/v1/projects/prj_a/rest/plugins/nonexistent/health",
+      headers: { "x-test-user": "allowed" },
+    });
+    expect(missingRes.statusCode).toBe(403);
+    expect(registryFetches).toBe(1);
+    expect(leaseReleases).toBe(2);
+  });
 });

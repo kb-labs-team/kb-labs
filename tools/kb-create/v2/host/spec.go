@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	defaultReadyTimeout = 30 * time.Second
+	defaultReadyTimeout = 90 * time.Second
 	defaultStopGrace    = 10 * time.Second
 )
 

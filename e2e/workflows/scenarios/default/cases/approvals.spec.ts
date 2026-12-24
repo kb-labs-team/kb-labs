@@ -41,8 +41,8 @@ test('WA-01: approval run pauses at waiting_approval, approve resumes to success
   const { jobId, stepId } = pending[0]!;
 
   // Approve
-  const { status } = await resolveApproval(request, runId, jobId, stepId, 'approve');
-  expect(status).toBe(200);
+  const { status, body } = await resolveApproval(request, runId, jobId, stepId, 'approve');
+  expect(status, JSON.stringify(body)).toBe(200);
 
   // Run should reach a terminal state after approval
   await expect
@@ -70,8 +70,8 @@ test('WA-02: approval run pauses, reject transitions run to failed/completed @S-
   const { jobId, stepId } = pending[0]!;
 
   // Reject
-  const { status } = await resolveApproval(request, runId, jobId, stepId, 'reject', 'Rejected by e2e test');
-  expect(status).toBe(200);
+  const { status, body } = await resolveApproval(request, runId, jobId, stepId, 'reject', 'Rejected by e2e test');
+  expect(status, JSON.stringify(body)).toBe(200);
 
   // Run must reach a terminal state regardless of rejection semantics
   await expect

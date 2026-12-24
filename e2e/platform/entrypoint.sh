@@ -179,7 +179,13 @@ if [ "${OIDC_E2E_ENABLED:-false}" = "true" ]; then
     printf 'ERROR: Fixture OAuth config command failed (%s)\n' "${OIDC_CONFIG_CODE:-no error code}" >&2
     exit 1
   fi
-  kb-create restart --platform-root "$PLATFORM_ROOT"
+  if ! kb-create restart --platform-root "$PLATFORM_ROOT"; then
+    for name in host.log supervisor.log; do
+      python3 /workspace/e2e-host/scripts/summarize_safe_log.py \
+        --file "$PLATFORM_ROOT/installer/host/$name" --source "$name" >&2 || true
+    done
+    exit 1
+  fi
 fi
 
 echo "==> Waiting for gateway process to start (/health)..."
