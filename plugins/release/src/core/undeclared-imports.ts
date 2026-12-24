@@ -12,6 +12,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { join } from 'node:path';
+import ts from 'typescript';
 
 export interface ManifestDeps {
   name?: string;
@@ -23,65 +24,49 @@ export interface ManifestDeps {
   bundleDependencies?: unknown;
 }
 
-/**
- * Blank out comments so commented-out imports are not reported. Strings are
- * skipped correctly (`//` inside "http://x" is not a comment).
- *
- * Known limitations of this cheap scanner: a regex literal containing a quote
- * character and `${}` nesting inside template literals can desynchronise it.
- * The worst case is a missed or an extra specifier in that one file;
- * `undeclaredImportAllowlist` covers false positives. Text inside a string
- * that looks like `from 'x'` is also reported.
- */
-export function stripJsComments(src: string): string {
-  let out = '';
-  let i = 0;
-  const n = src.length;
-  while (i < n) {
-    const c = src[i]!;
-    const d = src[i + 1];
-    if (c === '/' && d === '/') {
-      while (i < n && src[i] !== '\n') { i++; }
-    } else if (c === '/' && d === '*') {
-      i += 2;
-      while (i < n && !(src[i] === '*' && src[i + 1] === '/')) { i++; }
-      i += 2;
-      out += ' ';
-    } else if (c === '"' || c === "'" || c === '`') {
-      out += c;
-      i++;
-      while (i < n && src[i] !== c) {
-        if (src[i] === '\\') { out += src[i]!; i++; }
-        if (i < n) { out += src[i]!; i++; }
-        if (c !== '`' && src[i] === '\n') { break; }
-      }
-      if (i < n) { out += src[i]!; i++; }
-    } else {
-      out += c;
-      i++;
-    }
-  }
-  return out;
+function isBareSpecifier(spec: string): boolean {
+  return !spec.startsWith('.') && !spec.startsWith('/') && !spec.startsWith('#') && !/^[a-z][a-z0-9+.-]*:/i.test(spec);
 }
 
-const SPECIFIER_PATTERNS: RegExp[] = [
-  /\bfrom\s*(['"])([^'"\n]+)\1/g, // import x from 'a' / export * from 'a'
-  /\bimport\s*(['"])([^'"\n]+)\1/g, // import 'a'
-  /\bimport\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g, // import('a')
-  /\brequire\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g, // require('a')
-];
+function staticStringArg(node: ts.Expression | undefined): string | undefined {
+  if (!node) return undefined;
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    return node.text;
+  }
+  return undefined;
+}
 
-/** Bare import specifiers of one JS source; relative, absolute, `#imports` and URL-like ones are dropped. */
-export function extractBareSpecifiers(source: string): string[] {
-  const code = stripJsComments(source);
+/**
+ * Bare import specifiers of one JS source using the TypeScript AST so comments,
+ * string literals, template literals, and regex literals never produce false
+ * positives. Relative, absolute, `#imports` and URL-like ones are dropped.
+ */
+export function extractBareSpecifiers(source: string, fileName = 'file.js'): string[] {
+  const sourceFile = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const found = new Set<string>();
-  for (const re of SPECIFIER_PATTERNS) {
-    for (const m of code.matchAll(re)) {
-      const spec = m[2]!;
-      if (spec.startsWith('.') || spec.startsWith('/') || spec.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(spec)) { continue; }
+
+  const record = (spec: string | undefined) => {
+    if (spec && isBareSpecifier(spec)) {
       found.add(spec);
     }
-  }
+  };
+
+  const visit = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      record(node.moduleSpecifier.text);
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      record(node.moduleSpecifier.text);
+    } else if (ts.isCallExpression(node)) {
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        record(staticStringArg(node.arguments[0]));
+      } else if (ts.isIdentifier(node.expression) && node.expression.text === 'require') {
+        record(staticStringArg(node.arguments[0]));
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sourceFile);
   return [...found];
 }
 
@@ -130,7 +115,7 @@ export function findUndeclaredImports(dir: string, manifest: ManifestDeps, allow
   for (const file of listDistScripts(dir)) {
     let source: string;
     try { source = readFileSync(join(dir, file), 'utf8'); } catch { continue; }
-    for (const spec of extractBareSpecifiers(source)) {
+    for (const spec of extractBareSpecifiers(source, file)) {
       const name = packageNameOfSpecifier(spec);
       if (name === self || BUILTINS.has(name) || BUILTINS.has(spec) || declared.has(name)) { continue; }
       if (allowed.has(name) || allowed.has(spec) || allowed.has(`${self}:${name}`)) { continue; }

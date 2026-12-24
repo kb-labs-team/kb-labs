@@ -43,6 +43,7 @@ on:
 permissions:
   contents: write
   actions: read
+  id-token: write
 
 concurrency:
   group: release-delivery-${{ inputs.candidate_id }}-${{ inputs.channel }}
