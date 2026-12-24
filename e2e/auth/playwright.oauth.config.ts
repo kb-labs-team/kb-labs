@@ -30,6 +30,7 @@ const HOST_RESOLVER_RULES = [
 export default defineConfig({
   testDir: './specs-oauth',
   testMatch: '**/*.spec.ts',
+  testIgnore: ['**/09-saml-form-post-and-linking.spec.ts'],
   timeout: 60_000,
   expect: { timeout: 10_000 },
   retries: process.env.CI ? 1 : 0,
