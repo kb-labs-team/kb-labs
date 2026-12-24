@@ -18,7 +18,7 @@
   },
   "status": {
     "folderMissing": "Папка отсутствует",
-    "keptRunningSchedules": "{count, plural, one {# расписание поддерживает запуск} few {# расписания поддерживают запуск} many {# расписаний поддерживают запуск} other {# расписаний поддерживают запуск}}",
+    "keptRunningSchedules": "{count, plural, one {Активно · # расписание} few {Активно · # расписания} many {Активно · # расписаний} other {Активно · # расписания}}",
     "never": "Никогда",
     "current": "Текущий"
   },
@@ -32,6 +32,16 @@
     "unregister": "Отменить регистрацию",
     "cancel": "Отмена",
     "menuAria": "Действия для {name}"
+  },
+  "drawer": {
+    "ariaLabel": "Детали проекта: {name}",
+    "path": "Путь",
+    "runtime": "Среда выполнения",
+    "declaration": "Конфигурация .kb/",
+    "schedules": "Активные расписания",
+    "schedulesLink": "Открыть расписания",
+    "lastUsed": "Последнее использование",
+    "noActiveSchedules": "Нет активных расписаний"
   },
   "dialogs": {
     "renameTitle": "Переименовать проект",

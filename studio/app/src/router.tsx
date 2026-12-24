@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { createBrowserRouter, matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { createBrowserRouter, matchPath, Navigate, Outlet, useLocation, useMatches, useNavigate } from 'react-router-dom';
 // Use real auth provider (ADR-0020); old providers/auth-provider kept for migration.
 import { useAuth } from './auth/auth-provider';
 import { RequireAuth, RequirePermission } from './auth/guards';
@@ -54,7 +54,7 @@ import { ProjectContextSelector } from './components/project-context-selector';
 import { ProjectBootstrapGate } from './providers/project-bootstrap-gate';
 import { useProjectContext } from './providers/project-context-provider';
 import { AVAILABLE_ICONS, KBPageLayout, PluginMonogram, type NavigationItem } from '@/components/ui';
-import { ShellBackProvider, useHostBridge, useLocale } from '@kb-labs/studio-hooks';
+import { ShellBackProvider, useHostBridge, useLocale, useViewport } from '@kb-labs/studio-hooks';
 import sidebarStyles from '@/components/ui/kb-sidebar.module.css';
 
 // Module routes
@@ -114,7 +114,10 @@ function LayoutContent() {
   const auth = useAuth();
   const access = React.useMemo(() => getStudioAccess(auth), [auth]);
   const location = useLocation();
+  const matches = useMatches();
   const navigate = useNavigate();
+  const { isMobile } = useViewport();
+  const isNotFound = matches.some((m) => Boolean((m.handle as { notFound?: boolean } | undefined)?.notFound));
   const marketplaceActive = location.pathname === '/plugins'
     || location.pathname === '/marketplace'
     || location.pathname.startsWith('/marketplace/');
@@ -269,9 +272,13 @@ function LayoutContent() {
       const actions = [
         {
           key: 'pin',
-          label: isPinned
-            ? (locale === 'ru' ? 'Открепить от панели' : 'Unpin from sidebar')
-            : (locale === 'ru' ? 'Закрепить в панели' : 'Pin to sidebar'),
+          label: isMobile
+            ? (isPinned
+                ? t('shell.unpinFromDock', undefined, 'Unpin from dock')
+                : t('shell.pinToDock', undefined, 'Pin to dock'))
+            : (isPinned
+                ? t('shell.unpinFromSidebar', undefined, 'Unpin from sidebar')
+                : t('shell.pinToSidebar', undefined, 'Pin to sidebar')),
           onClick: togglePin,
         },
         {
@@ -301,7 +308,9 @@ function LayoutContent() {
         { type: 'divider' as const, key: 'customize-divider' },
         {
           key: 'customize',
-          label: locale === 'ru' ? 'Настроить панель…' : 'Customize sidebar…',
+          label: isMobile
+            ? t('shell.customizeMenu', undefined, 'Customize menu…')
+            : t('shell.customizeSidebar', undefined, 'Customize sidebar…'),
           onClick: () => navigate('/settings/navigation'),
         },
       ];
@@ -330,7 +339,7 @@ function LayoutContent() {
 
       return [{ item, section: model.section }];
     });
-  }, [pluginNavModel, settings.navigation, orderedSections, updateSettings, navigate, locale, t]);
+  }, [pluginNavModel, settings.navigation, orderedSections, updateSettings, navigate, locale, t, isMobile]);
 
   const appItems = React.useMemo(() => appEntries.map((entry) => entry.item), [appEntries]);
   const appEntryByKey = React.useMemo(
@@ -547,6 +556,7 @@ function LayoutContent() {
   return (
     <NavigationItemsProvider items={availableNavItems}>
       <KBPageLayout
+        breadcrumbTitle={isNotFound ? t('shell.notFound', undefined, 'Not Found') : undefined}
         sidebarProps={{
           items: navigationItems,
           width: 261,
@@ -592,7 +602,9 @@ function LayoutContent() {
           onLogout: access.isMachine ? undefined : () => { void handleLogout(); },
           profileMenuItems: access.isMachine
             ? [
-                { key: 'shortcuts', label: t('shell.keyboardShortcuts', undefined, 'Keyboard shortcuts'), onClick: () => setShortcutsOpen(true) },
+                ...(!isMobile
+                  ? [{ key: 'shortcuts', label: t('shell.keyboardShortcuts', undefined, 'Keyboard shortcuts'), onClick: () => setShortcutsOpen(true) }]
+                  : []),
                 ...(hostBridge.openServerSwitcher
                   ? [{ key: 'switch-server', label: locale === 'ru' ? 'Сменить сервер…' : 'Switch server…', onClick: () => hostBridge.openServerSwitcher?.() }]
                   : []),
@@ -603,7 +615,9 @@ function LayoutContent() {
                 { key: 'sessions', label: locale === 'ru' ? 'Сессии' : 'Sessions', onClick: () => navigate('/account/sessions') },
                 { key: 'password', label: locale === 'ru' ? 'Сменить пароль' : 'Change password', onClick: () => navigate('/account/password') },
                 { key: 'tokens', label: locale === 'ru' ? 'API-токены' : 'API tokens', onClick: () => navigate('/account/tokens') },
-                { key: 'shortcuts', label: t('shell.keyboardShortcuts', undefined, 'Keyboard shortcuts'), onClick: () => setShortcutsOpen(true) },
+                ...(!isMobile
+                  ? [{ key: 'shortcuts', label: t('shell.keyboardShortcuts', undefined, 'Keyboard shortcuts'), onClick: () => setShortcutsOpen(true) }]
+                  : []),
                 ...(hostBridge.openServerSwitcher
                   ? [{ key: 'switch-server', label: locale === 'ru' ? 'Сменить сервер…' : 'Switch server…', onClick: () => hostBridge.openServerSwitcher?.() }]
                   : []),
@@ -612,8 +626,8 @@ function LayoutContent() {
           userName: auth.status === 'authenticated' ? auth.user.email : '',
           onOpenSearch: commandPalette.open,
           onOpenShortcuts: () => setShortcutsOpen(true),
-          mobileProjectSelector: () => <ProjectContextSelector variant="compact" />,
-          barProjectSelector: () => <ProjectContextSelector variant="bar" />,
+          mobileProjectSelector: () => <ProjectContextSelector variant="compact" onManageProjects={() => navigate('/projects')} />,
+          barProjectSelector: () => <ProjectContextSelector variant="bar" onManageProjects={() => navigate('/projects')} />,
           notifications,
           pendingRequests: projectId ? close => <PendingRequests key={activityScope} source={sources.activity}
             close={close} onDestination={activityNavigation.openDestination} /> : undefined,
@@ -779,6 +793,7 @@ export const router = createBrowserRouter([
       {
         path: '*',
         element: <NotFoundPage />,
+        handle: { notFound: true },
       },
     ],
   },

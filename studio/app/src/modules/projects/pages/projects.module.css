@@ -18,11 +18,65 @@
 
 .declaration { color: var(--text-secondary); font-size: 12px; text-transform: capitalize; }
 
+.clickableRow { cursor: pointer; }
+.clickableRow:hover td { background: var(--bg-hover); }
+
+.detailDrawer {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.detailSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.detailLabel {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.detailValue {
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.detailLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--link);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.detailLink:hover {
+  color: var(--link-hover);
+  text-decoration: underline;
+}
+
+.detailActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-primary);
+}
+
 .mobileCard {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  cursor: pointer;
 }
 
 .mobileCardHeader {

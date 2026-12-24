@@ -633,6 +633,13 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
     return list;
   }, [items]);
 
+  const menuTopLevelLinks = React.useMemo(
+    () => ['observability', 'plugins', 'admin']
+      .map((key) => findItem(items, key))
+      .filter((item): item is NavigationItem => Boolean(item)),
+    [items],
+  );
+
   const profileItems: MenuProps['items'] = profileMenuItems || [
     { key: 'settings', label: t('nav.settings', undefined, 'Settings'), onClick: () => navigateAndClose('/settings') },
     ...(onLogout ? [{ key: 'logout', label: t('shell.signOut', undefined, 'Logout'), danger: true, onClick: onLogout }] : []),
@@ -1114,6 +1121,43 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
             </div>
           </div>
 
+          {menuTopLevelLinks.length > 0 && (
+            <div className={styles.sheetSection} role="menu" aria-label={t('shell.workspaceSections', undefined, 'Workspace sections')}>
+              <div className={styles.groupedList}>
+                {menuTopLevelLinks.map((item) => {
+                  const dest = item.path ?? firstPath(item);
+                  const isActive =
+                    activeRailKey === item.key ||
+                    Boolean(currentLeaf && containsItem(item, currentLeaf.key));
+                  return (
+                    <div key={item.key} className={styles.groupedItem}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label={item.label}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`${styles.linkButton} ${styles.linkButtonNoActions}`}
+                        onClick={() => {
+                          if (dest) {
+                            navigateAndClose(dest);
+                          }
+                        }}
+                      >
+                        <span className={styles.linkIconWell}>
+                          <RailIcon item={item} />
+                        </span>
+                        <span className={styles.linkLabel}>{item.label}</span>
+                        <span className={styles.chevron} aria-hidden="true">
+                          <ChevronRight size={15} />
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className={styles.groupedList}>
             <div className={styles.groupedItem}>
               <button
@@ -1153,7 +1197,7 @@ export function KBMobileChrome({ sidebarProps }: KBMobileChromeProps) {
                 return null;
               }
               const keyStr = String(entry.key ?? '');
-              if (keyStr === 'settings') {
+              if (keyStr === 'settings' || keyStr === 'shortcuts') {
                 return null;
               }
               const isDanger = Boolean(entry.danger);
@@ -1274,7 +1318,7 @@ export function KBMobileShell({ sidebarProps, children }: KBMobileShellProps) {
   return (
     <div className={styles.root}>
       <KBMobileChrome sidebarProps={sidebarProps} />
-      <main className={styles.content}>{children}</main>
+      <div className={styles.content}>{children}</div>
     </div>
   );
 }

@@ -33,6 +33,16 @@
     "cancel": "Cancel",
     "menuAria": "Actions for {name}"
   },
+  "drawer": {
+    "ariaLabel": "Project details: {name}",
+    "path": "Path",
+    "runtime": "Runtime",
+    "declaration": ".kb/ configuration",
+    "schedules": "Active schedules",
+    "schedulesLink": "View schedules",
+    "lastUsed": "Last used",
+    "noActiveSchedules": "No schedules keeping runtime warm"
+  },
   "dialogs": {
     "renameTitle": "Rename project",
     "confirmTitle": "{action} {name}?",

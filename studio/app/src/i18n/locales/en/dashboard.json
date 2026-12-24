@@ -18,6 +18,7 @@
     "copied": "Copied"
   },
   "status": {
+    "active": "Active",
     "healthy": "healthy",
     "degraded": "degraded",
     "unhealthy": "unhealthy",

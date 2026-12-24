@@ -267,6 +267,16 @@ export function KBSidebar({
     }
   }, [overlayPanel]);
 
+  const prevPathRef = React.useRef(currentPath);
+  React.useEffect(() => {
+    if (prevPathRef.current !== currentPath) {
+      prevPathRef.current = currentPath;
+      if (overlayPanel && !collapsed) {
+        setCollapsed(true);
+      }
+    }
+  }, [overlayPanel, currentPath, collapsed]);
+
   const navigateWithOverlay = React.useCallback(
     (path: string) => {
       onNavigate?.(path);
@@ -299,26 +309,42 @@ export function KBSidebar({
       return;
     }
     setSectionOverride(undefined);
-    const previous = history.current.get(JSON.stringify([scope, item.key])) ?? readNavigationHistory(undefined, scope, item.key);
+    const isHomeSubroute = item.key === 'home' && activeRailKey === 'home' && Boolean(currentPath && currentPath !== '/');
+    const previous = isHomeSubroute
+      ? undefined
+      : (history.current.get(JSON.stringify([scope, item.key])) ?? readNavigationHistory(undefined, scope, item.key));
     const match = previous && findCurrent([item], previous.url.split(/[?#]/)[0]);
-    const path = previous && match?.at(-1)?.key === previous.key ? previous.url : firstPath(item);
+    const path = isHomeSubroute
+      ? '/'
+      : (previous && match?.at(-1)?.key === previous.key ? previous.url : firstPath(item));
     if (path && path !== selectedUrl) onNavigate?.(path);
     if (collapsed && !overlayPanel) setCollapsed(false);
-    if (overlayPanel && item.children?.length) setCollapsed(false);
+    if (overlayPanel) {
+      if (item.children?.length && !isHomeSubroute) {
+        setCollapsed(false);
+      } else {
+        setCollapsed(true);
+      }
+    }
   };
 
-  const railButton = (item: NavigationItem) => (
-    <UITooltip key={item.key} title={item.label} placement="right" trigger={['hover', 'focus']}>
-      <button type="button" role="menuitem" aria-label={item.label}
-        aria-current={containsItem(item, activeRailKey) ? 'page' : undefined}
-        aria-description={item.attentionLabel}
-        className={[styles.railButton, containsItem(item, activeRailKey) && styles.railButtonActive].filter(Boolean).join(' ')}
-        onClick={() => selectRail(item)}>
-        <RailIcon item={item} />
-        {item.attentionLabel && <span className={styles.attentionIndicator} aria-hidden="true" />}
-      </button>
-    </UITooltip>
-  );
+  const railButton = (item: NavigationItem) => {
+    const tooltipTitle = item.attentionLabel
+      ? `${item.label} — ${item.attentionLabel}`
+      : item.label;
+    return (
+      <UITooltip key={item.key} title={tooltipTitle} placement="right" trigger={['hover', 'focus']}>
+        <button type="button" role="menuitem" aria-label={item.label}
+          aria-current={containsItem(item, activeRailKey) ? 'page' : undefined}
+          aria-description={item.attentionLabel}
+          className={[styles.railButton, containsItem(item, activeRailKey) && styles.railButtonActive].filter(Boolean).join(' ')}
+          onClick={() => selectRail(item)}>
+          <RailIcon item={item} />
+          {item.attentionLabel && <span className={styles.attentionIndicator} aria-hidden="true" />}
+        </button>
+      </UITooltip>
+    );
+  };
 
   const renderActionsButton = (item: NavigationItem) => {
     if (!item.actions?.length) { return null; }

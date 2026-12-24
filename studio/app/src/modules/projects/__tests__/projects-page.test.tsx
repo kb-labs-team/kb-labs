@@ -113,6 +113,29 @@ describe('ProjectsPage', () => {
     await waitFor(() => expect(screen.getByText('Reloading')).toBeDefined());
   });
 
+  it('opens a project detail drawer when clicking a row and links to schedules', async () => {
+    const listProjects = vi.fn().mockResolvedValue([
+      makeEntry({
+        id: 'prj_detail',
+        name: 'workspace-alpha',
+        path: '/work/workspace-alpha',
+        declaration: 'present',
+        runtime: { state: 'ready', restarts: 0, keptRunningSchedules: 2 },
+      }),
+    ]);
+    renderPage({ projects: { listProjects } as never });
+
+    await waitFor(() => expect(screen.getByText('workspace-alpha')).toBeDefined());
+    fireEvent.click(screen.getByText('workspace-alpha'));
+
+    const drawer = await screen.findByTestId('project-detail-drawer');
+    expect(drawer.textContent).toContain('/work/workspace-alpha');
+    expect(drawer.textContent).toContain('present');
+    expect(drawer.textContent).toContain('2 schedules keep it running');
+    const schedulesLink = screen.getByRole('link', { name: 'View schedules' });
+    expect(schedulesLink.getAttribute('href')).toBe('/p/workflows/crons');
+  });
+
   it('removes a project via the actions menu and confirmation modal', async () => {
     const listProjects = vi.fn().mockResolvedValue([makeEntry({})]);
     const removeProject = vi.fn().mockResolvedValue({ id: 'prj_1' });

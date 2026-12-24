@@ -15,6 +15,7 @@ afterEach(() => {
 describe('ProjectContextSelector collapsed dropdown', () => {
   // case: S-362.6
   it('renders full project names in a menu beside the collapsed sidebar without a covering tooltip', async () => {
+    const onManageProjects = vi.fn();
     const projectName = 'kestrel-labs-workspace';
     const sources = { projects: { listProjects: vi.fn().mockResolvedValue([
       { id: 'project-a', name: projectName },
@@ -25,18 +26,23 @@ describe('ProjectContextSelector collapsed dropdown', () => {
       <QueryClientProvider client={client}>
         <DataSourcesContext.Provider value={sources as never}>
           <ProjectContextProvider>
-            <ProjectContextSelector collapsed />
+            <ProjectContextSelector collapsed onManageProjects={onManageProjects} />
           </ProjectContextProvider>
         </DataSourcesContext.Provider>
       </QueryClientProvider>,
     );
 
-    await userEvent.setup().click(await screen.findByRole('button', { name: /Active project/ }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Active project/ }));
     const projectItem = await screen.findByRole('menuitem', { name: projectName });
     expect(projectItem.textContent).toBe(projectName);
     expect(screen.queryByRole('tooltip')).toBeNull();
     expect(projectItem.closest('.ant-dropdown-menu-inline-collapsed-noicon')).toBeNull();
-    await userEvent.setup().click(screen.getByRole('menuitem', { name: 'another-project-with-a-long-name' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Manage projects' }));
+    expect(onManageProjects).toHaveBeenCalledTimes(1);
+
+    await user.click(await screen.findByRole('button', { name: /Active project/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'another-project-with-a-long-name' }));
     expect(await screen.findByRole('button', { name: /Active project: another-project-with-a-long-name/ })).toBeTruthy();
   });
 });

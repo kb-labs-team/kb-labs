@@ -191,11 +191,21 @@ export function KBNotificationBell({
     </div>
   );
 
+  const unreadLabel = t(
+    'shell.unreadLogsLabel',
+    { count: unreadCount },
+    unreadCount === 0
+      ? 'Notifications, no unread notifications'
+      : unreadCount === 1
+        ? 'Notifications, 1 unread notification'
+        : `Notifications, ${unreadCount} unread notifications`,
+  );
+
   const triggerButton = (
     <button
       type="button"
       className={styles.railTrigger}
-      aria-label={t('shell.unreadLogsLabel', { count: unreadCount }, 'Notifications, {count} unread logs')}
+      aria-label={unreadLabel}
       title={t('shell.notifications', undefined, 'Notifications')}
       onClick={isMobile ? () => setOpen(true) : undefined}
     >
@@ -214,7 +224,7 @@ export function KBNotificationBell({
         <button
           type="button"
           className={styles.mobileTrigger}
-          aria-label={t('shell.unreadLogsLabel', { count: unreadCount }, 'Notifications, {count} unread logs')}
+          aria-label={unreadLabel}
           title={t('shell.notifications', undefined, 'Notifications')}
           onClick={() => setOpen(true)}
         >
