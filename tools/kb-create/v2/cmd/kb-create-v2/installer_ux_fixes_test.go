@@ -73,7 +73,7 @@ func sealedCatalogBytes(t *testing.T, version string, channel contracts.Channel)
 	return data
 }
 
-// case: S-023.24
+// case: S-285.22
 func TestUpdateAutoRefreshesStaleOrInvalidSavedReleaseIndex(t *testing.T) {
 	t.Run("corrupt cached index refreshes with verified checksum and seal", func(t *testing.T) {
 		home := t.TempDir()
@@ -238,7 +238,7 @@ func TestUpdateAutoRefreshesStaleOrInvalidSavedReleaseIndex(t *testing.T) {
 	})
 }
 
-// case: S-023.25
+// case: S-285.23
 func TestUpdateDropsStaleLoopbackMarketplaceURL(t *testing.T) {
 	home := installCanaryIndex(t)
 	index := savedReleaseIndex(home)
