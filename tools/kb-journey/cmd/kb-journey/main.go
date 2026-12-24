@@ -454,11 +454,16 @@ func newRunCommand() *cobra.Command {
 				if ctx == nil {
 					ctx = context.Background()
 				}
+				var provisionEnv map[string]string
+				if regURL := strings.TrimSpace(os.Getenv("KB_TEST_REGISTRY_URL")); regURL != "" {
+					provisionEnv = map[string]string{"KB_TEST_REGISTRY_URL": regURL}
+				}
 				var err error
 				managed, err = host.ProvisionManagedHost(ctx, host.ManagedHostConfig{
 					SnapshotDir:  provisionFrom,
 					PlatformRoot: effectiveInstallRoot,
 					DossierDir:   dossierDir,
+					Env:          provisionEnv,
 				})
 				timing.ProvisionMs = time.Since(provisionStart).Milliseconds()
 				if err != nil {
@@ -885,9 +890,14 @@ func runShardSpecIsolated(
 		dossierDir = filepath.Join(opts.ReportDir, "host-dossier")
 	}
 	provisionStart := time.Now()
+	var provisionEnv map[string]string
+	if regURL := strings.TrimSpace(os.Getenv("KB_TEST_REGISTRY_URL")); regURL != "" {
+		provisionEnv = map[string]string{"KB_TEST_REGISTRY_URL": regURL}
+	}
 	specManaged, err := host.ProvisionManagedHost(ctx, host.ManagedHostConfig{
 		SnapshotDir: provisionFrom,
 		DossierDir:  dossierDir,
+		Env:         provisionEnv,
 	})
 	timing.ProvisionMs += time.Since(provisionStart).Milliseconds()
 	if err != nil {

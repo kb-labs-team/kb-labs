@@ -49,6 +49,20 @@ scenarios:
           message: "feat: add auth and plugin system fixtures"
         expect:
           exitCode: 0
+      - id: register
+        name: Register foreign repository as a project
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
+      - id: install-mind
+        name: Install @kb-labs/mind in project scope
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "${{ vars.pluginRef }}"
+          expectedPluginId: "${{ vars.pluginRef }}"
+          cwd: "${{ vars.repoPath }}"
       - id: index-update
         name: Update Mind index on the foreign repository
         cases:

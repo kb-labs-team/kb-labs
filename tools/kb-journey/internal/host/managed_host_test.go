@@ -749,6 +749,101 @@ func TestManagedHostRebindsGeneratedRuntimeConfig(t *testing.T) {
 	}
 }
 
+func TestManagedHostRebindsLoopbackMarketplaceSources(t *testing.T) {
+	src := t.TempDir()
+	versionDir := filepath.Join(src, "versions", "1.0.0")
+	genPath := filepath.Join(versionDir, contracts.GeneratedRuntimeConfigPath())
+	if err := os.MkdirAll(filepath.Dir(genPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	origGen := `{
+  "marketplace": {
+    "sources": [
+      { "kind": "npm", "url": "http://127.0.0.1:38888" },
+      { "kind": "registry", "url": "http://localhost:39999/" },
+      { "kind": "npm", "url": "https://registry.npmjs.org" },
+      { "kind": "npm", "url": "http://verdaccio:4873" }
+    ]
+  }
+}
+`
+	if err := os.WriteFile(genPath, []byte(origGen), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "state"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	stateCfg := filepath.Join(src, "state", "kb.config.json")
+	if err := os.WriteFile(stateCfg, []byte(origGen), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("versions", "1.0.0"), filepath.Join(src, "current")); err != nil {
+		t.Fatal(err)
+	}
+
+	targetRegistry := "http://127.0.0.1:42979"
+	mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+		SnapshotDir: src,
+		Env: map[string]string{
+			"KB_TEST_REGISTRY_URL": targetRegistry,
+		},
+	})
+	if err != nil {
+		t.Fatalf("ProvisionManagedHost: %v", err)
+	}
+	defer func() { _ = mh.Close(context.Background()) }()
+
+	if got := mh.EnvMap()["KB_TEST_REGISTRY_URL"]; got != targetRegistry {
+		t.Fatalf("EnvMap KB_TEST_REGISTRY_URL = %q, want %q", got, targetRegistry)
+	}
+
+	for _, rel := range []string{
+		filepath.Join("current", contracts.GeneratedRuntimeConfigPath()),
+		filepath.Join("state", "kb.config.json"),
+	} {
+		raw, err := os.ReadFile(filepath.Join(mh.PlatformRoot, rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		var doc struct {
+			Marketplace struct {
+				Sources []struct {
+					Kind string `json:"kind"`
+					URL  string `json:"url"`
+				} `json:"sources"`
+			} `json:"marketplace"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("decode %s: %v", rel, err)
+		}
+		got := []string{
+			doc.Marketplace.Sources[0].URL,
+			doc.Marketplace.Sources[1].URL,
+			doc.Marketplace.Sources[2].URL,
+			doc.Marketplace.Sources[3].URL,
+		}
+		want := []string{
+			targetRegistry,
+			targetRegistry,
+			"https://registry.npmjs.org",
+			"http://verdaccio:4873",
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("%s source[%d].url = %q, want %q", rel, i, got[i], want[i])
+			}
+		}
+	}
+
+	srcAfter, err := os.ReadFile(genPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(srcAfter), `"http://127.0.0.1:38888"`) {
+		t.Fatalf("source snapshot marketplace.sources was mutated: %s", string(srcAfter))
+	}
+}
+
 func TestManagedHostReceiptIdentityRebindAndEphemeralSecrets(t *testing.T) {
 	isHex64 := func(s string) bool {
 		if len(s) != 64 {

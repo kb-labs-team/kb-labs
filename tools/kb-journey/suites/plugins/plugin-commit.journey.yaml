@@ -40,6 +40,21 @@ scenarios:
         with:
           kbBin: "${{ vars.kbBin }}"
           projectDir: "${{ vars.repoPath }}"
+      - id: ensure-absent-platform
+        name: Ensure @kb-labs/commit is absent from platform scope before project-scoped lifecycle
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - uninstall
+            - "${{ vars.pluginPkg }}"
+            - --scope
+            - platform
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          noSecret: true
       - id: unknown-service-404
         name: Confirm unknown project service returns KB_PROJECT_SERVICE_NOT_FOUND
         cases:
