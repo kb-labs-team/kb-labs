@@ -1,31 +1,32 @@
 /**
- * Versions & Channels tab — live view of synced published versions, channel pointers,
- * recent GitHub Actions release runs, smoke verification, and approval-gated promotion.
+ * Versions & Channels tab — calm hairline view of synced published versions,
+ * channel pointers, recent GitHub Actions release runs, smoke checks, and
+ * approval-gated promotion.
  */
 
 import * as React from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
+  MEDIA_QUERIES,
   UIAlert,
   UIButton,
-  UICard,
-  UICol,
   UIEmptyState,
+  UIErrorState,
   UIField,
   UIInput,
-  UIMetricCard,
   UIModal,
-  UIRow,
   UISegmented,
   UISkeleton,
   UISpace,
+  UIStatusMark,
   UITable,
   UITag,
-  UITitle,
-  UITypographyText,
+  UITimestamp,
   formatErrorMessage,
   useAsyncAction,
   useData,
   useFormatters,
+  useMediaQuery,
   useMutateData,
   usePluginI18n,
 } from '@kb-labs/sdk/studio';
@@ -43,16 +44,23 @@ import type {
 } from '../../contracts/index.js';
 import {
   canPromoteVersion,
-  channelTagColor,
   computeBrowserPromoteDigest,
   filterVersionsByChannel,
-  smokeTagColor,
   type VersionChannelFilter,
 } from './versions-logic';
+import {
+  channelSemanticVariant,
+  formatArtifactLabels,
+  formatVersionDisplay,
+  smokeSemanticVariant,
+} from './release-ui-logic';
 
 export function VersionsTab() {
   const { t } = usePluginI18n('@kb-labs/release');
   const { formatRelativeTime } = useFormatters();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isMobile = useMediaQuery(MEDIA_QUERIES.mobile, false);
+
   const [channelFilter, setChannelFilter] = React.useState<VersionChannelFilter>('all');
   const [promoteTarget, setPromoteTarget] = React.useState<PublishedVersionRecord | null>(null);
   const [candidateRunId, setCandidateRunId] = React.useState('');
@@ -96,6 +104,37 @@ export function VersionsTab() {
     'POST',
   );
 
+  const openPromoteModal = React.useCallback((record: PublishedVersionRecord) => {
+    setPromoteTarget(record);
+    setCandidateRunId(record.workflowRunId ?? '');
+    setCandidateId(record.githubReleaseTag ? `platform-${record.version}` : '');
+    setCommitSha(record.commitSha && record.commitSha.length === 40 ? record.commitSha : '');
+    setExpectedDigest('');
+    setApprovedBy('');
+  }, []);
+
+  // Support deep-link from Release Reading Drawer (`?tab=versions&promote=<version>`)
+  React.useEffect(() => {
+    const promoteParam = searchParams.get('promote');
+    if (!promoteParam || !versionsData?.versions?.length) {
+      return;
+    }
+    const matched = versionsData.versions.find(
+      (v) => v.version === promoteParam && canPromoteVersion(v),
+    );
+    if (matched) {
+      openPromoteModal(matched);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('promote');
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }, [searchParams, versionsData?.versions, openPromoteModal, setSearchParams]);
+
   const syncAction = useAsyncAction(
     async () => {
       const res = await syncVersions({});
@@ -105,7 +144,11 @@ export function VersionsTab() {
     {
       errorMode: 'inline',
       successMessage: (res) =>
-        t('versions.syncSuccess', { count: res.versionsSynced }, `Synced ${res.versionsSynced} version(s)`),
+        t(
+          'versions.syncSuccess',
+          { count: res.versionsSynced },
+          '{count, plural, =0 {Synced 0 versions} one {Synced # version} other {Synced # versions}}',
+        ),
     },
   );
 
@@ -119,7 +162,7 @@ export function VersionsTab() {
     {
       errorMode: 'inline',
       successMessage: (res) =>
-        t('versions.smokeSuccess', { version: res.version, runId: res.runId }, `Smoke run #${res.runId} queued for ${res.version}`),
+        t('versions.smokeSuccess', { version: res.version, runId: res.runId }, `Smoke check #${res.runId} queued for ${res.version}`),
     },
   );
 
@@ -160,17 +203,28 @@ export function VersionsTab() {
     {
       errorMode: 'inline',
       successMessage: (res) =>
-        t('versions.promoteSuccess', { version: res.version, runId: res.runId }, `Promotion run #${res.runId} queued for ${res.version}`),
+        t('versions.promoteSuccess', { version: res.version, runId: res.runId }, `Promotion #${res.runId} queued for ${res.version}`),
     },
   );
 
-  const openPromoteModal = (record: PublishedVersionRecord) => {
-    setPromoteTarget(record);
-    setCandidateRunId(record.workflowRunId ?? '');
-    setCandidateId(record.githubReleaseTag ? `platform-${record.version}` : '');
-    setCommitSha(record.commitSha && record.commitSha.length === 40 ? record.commitSha : '');
-    setExpectedDigest('');
-    setApprovedBy('');
+  const smokeLabel = (status: PublishedVersionRecord['smokeStatus']) => {
+    const fallbacks: Record<PublishedVersionRecord['smokeStatus'], string> = {
+      passed: 'Passed',
+      failed: 'Failed',
+      pending: 'Pending',
+      unknown: 'Unverified',
+    };
+    return t(`versions.smoke.${status}`, undefined, fallbacks[status]);
+  };
+
+  const channelLabel = (channel: PublishedVersionRecord['channel']) => {
+    const fallbacks: Record<PublishedVersionRecord['channel'], string> = {
+      stable: 'Stable',
+      canary: 'Canary',
+      rc: 'RC',
+      candidate: 'Candidate',
+    };
+    return t(`versions.channel.${channel}`, undefined, fallbacks[channel]);
   };
 
   if (versionsLoading && !versionsData) {
@@ -188,7 +242,7 @@ export function VersionsTab() {
       title: t('versions.col.version', undefined, 'Version'),
       dataIndex: 'version',
       key: 'version',
-      render: (value: string) => <code style={{ fontSize: 12.5 }}>{value}</code>,
+      render: (value: string) => <span className="kb-rel-mono">{formatVersionDisplay(value)}</span>,
     },
     {
       title: t('versions.col.channel', undefined, 'Channel'),
@@ -196,61 +250,61 @@ export function VersionsTab() {
       key: 'channel',
       width: 110,
       render: (channel: PublishedVersionRecord['channel']) => (
-        <UITag color={channelTagColor(channel)}>{channel}</UITag>
+        <UITag variant={channelSemanticVariant(channel)}>{channelLabel(channel)}</UITag>
       ),
     },
     {
       title: t('versions.col.artifacts', undefined, 'Artifacts'),
       key: 'artifacts',
-      width: 220,
-      render: (_: unknown, record: PublishedVersionRecord) => (
-        <UISpace size={4} wrap>
-          {record.artifacts?.npm && <UITag>npm</UITag>}
-          {record.artifacts?.binaries && <UITag>binaries</UITag>}
-          {record.artifacts?.images && <UITag>GHCR</UITag>}
-          {record.artifacts?.native && <UITag>macOS</UITag>}
-        </UISpace>
-      ),
+      width: 210,
+      render: (_: unknown, record: PublishedVersionRecord) => {
+        const labels = formatArtifactLabels(record.artifacts);
+        return labels.length > 0 ? (
+          <UISpace size={4} wrap>
+            {labels.map((label) => (
+              <UITag key={label} variant="default">{label}</UITag>
+            ))}
+          </UISpace>
+        ) : (
+          <span className="kb-rel-surface-count">—</span>
+        );
+      },
     },
     {
       title: t('versions.col.smoke', undefined, 'Smoke'),
       dataIndex: 'smokeStatus',
       key: 'smokeStatus',
-      width: 110,
-      render: (status: PublishedVersionRecord['smokeStatus'], record: PublishedVersionRecord) =>
-        record.smokeRunUrl ? (
-          <a href={record.smokeRunUrl} target="_blank" rel="noreferrer">
-            <UITag color={smokeTagColor(status)}>{status}</UITag>
-          </a>
-        ) : (
-          <UITag color={smokeTagColor(status)}>{status}</UITag>
-        ),
+      width: 130,
+      render: (status: PublishedVersionRecord['smokeStatus'], record: PublishedVersionRecord) => {
+        const badge = (
+          <UITag variant={smokeSemanticVariant(status)}>{smokeLabel(status)}</UITag>
+        );
+        return record.smokeRunUrl ? (
+          <a href={record.smokeRunUrl} target="_blank" rel="noreferrer">{badge}</a>
+        ) : badge;
+      },
     },
     {
       title: t('versions.col.published', undefined, 'Published'),
       dataIndex: 'publishedAt',
       key: 'publishedAt',
-      width: 150,
-      render: (ts: string) => (
-        <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-          {ts ? formatRelativeTime(ts) : '-'}
-        </UITypographyText>
-      ),
+      width: 140,
+      render: (ts: string) => <UITimestamp value={ts} mode="relative" />,
     },
     {
       title: t('versions.col.links', undefined, 'Links'),
       key: 'links',
-      width: 140,
+      width: 130,
       render: (_: unknown, record: PublishedVersionRecord) => (
-        <UISpace size={8}>
+        <UISpace size={10}>
           {record.githubReleaseUrl && (
-            <a href={record.githubReleaseUrl} target="_blank" rel="noreferrer" style={{ fontSize: 12 }}>
-              Release
+            <a href={record.githubReleaseUrl} target="_blank" rel="noreferrer" className="kb-rel-link">
+              {t('versions.link.release', undefined, 'Release')}
             </a>
           )}
           {record.workflowRunUrl && (
-            <a href={record.workflowRunUrl} target="_blank" rel="noreferrer" style={{ fontSize: 12 }}>
-              CI
+            <a href={record.workflowRunUrl} target="_blank" rel="noreferrer" className="kb-rel-link">
+              {t('versions.link.ci', undefined, 'CI')}
             </a>
           )}
         </UISpace>
@@ -259,7 +313,7 @@ export function VersionsTab() {
     {
       title: t('versions.col.actions', undefined, 'Actions'),
       key: 'actions',
-      width: 220,
+      width: 210,
       render: (_: unknown, record: PublishedVersionRecord) => (
         <UISpace size={8} wrap>
           <UIButton
@@ -267,10 +321,10 @@ export function VersionsTab() {
             loading={smokeAction.isPending && smokingVersion === record.version}
             onClick={() => void smokeAction.run(record.version)}
           >
-            {t('versions.action.smoke', undefined, 'Run Smoke')}
+            {t('versions.action.smoke', undefined, 'Run smoke')}
           </UIButton>
           {canPromoteVersion(record) && (
-            <UIButton size="small" variant="primary" onClick={() => openPromoteModal(record)}>
+            <UIButton size="small" onClick={() => openPromoteModal(record)}>
               {t('versions.action.promote', undefined, 'Promote to Stable')}
             </UIButton>
           )}
@@ -286,7 +340,7 @@ export function VersionsTab() {
       key: 'runId',
       width: 130,
       render: (runId: string, record: ReleaseCiRunRecord) => (
-        <a href={record.runUrl} target="_blank" rel="noreferrer" style={{ fontSize: 12.5 }}>
+        <a href={record.runUrl} target="_blank" rel="noreferrer" className="kb-rel-link kb-rel-mono">
           #{runId}
         </a>
       ),
@@ -301,68 +355,62 @@ export function VersionsTab() {
       title: t('versions.col.version', undefined, 'Version'),
       dataIndex: 'version',
       key: 'version',
-      width: 190,
-      render: (v?: string) => (v ? <code style={{ fontSize: 12 }}>{v}</code> : '-'),
+      width: 180,
+      render: (v?: string) => (v ? <span className="kb-rel-mono">{formatVersionDisplay(v)}</span> : '—'),
     },
     {
       title: t('versions.runs.col.status', undefined, 'Status'),
       key: 'status',
-      width: 160,
+      width: 150,
       render: (_: unknown, record: ReleaseCiRunRecord) => {
         const label = record.conclusion ?? record.status;
-        const color =
+        const variant =
           record.conclusion === 'success'
             ? 'success'
             : record.conclusion === 'failure'
               ? 'error'
-              : 'processing';
-        return <UITag color={color}>{label}</UITag>;
+              : 'info';
+        return <UITag variant={variant}>{label}</UITag>;
       },
     },
     {
       title: t('versions.runs.col.updated', undefined, 'Updated'),
       dataIndex: 'updatedAt',
       key: 'updatedAt',
-      width: 150,
-      render: (ts: string) => (
-        <UITypographyText type="secondary" style={{ fontSize: 12 }}>
-          {ts ? formatRelativeTime(ts) : '-'}
-        </UITypographyText>
-      ),
+      width: 140,
+      render: (ts: string) => <UITimestamp value={ts} mode="relative" />,
     },
   ];
 
   return (
-    <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <UITitle level={4} style={{ margin: 0 }}>
-            {t('versions.title', undefined, 'Published Versions & Channels')}
-          </UITitle>
-          <UITypographyText type="secondary" style={{ fontSize: 12.5 }}>
-            {versionsData?.syncedAt
-              ? t(
-                  'versions.syncedMeta',
-                  { time: formatRelativeTime(versionsData.syncedAt), source: versionsData.source },
-                  `Last synced ${formatRelativeTime(versionsData.syncedAt)} · ${versionsData.source}`,
-                )
-              : t('versions.neverSynced', undefined, 'Not synced yet — click Sync now to pull npm, GitHub Releases, and Actions')}
-          </UITypographyText>
-        </div>
-        <UIButton
-          variant="primary"
-          loading={syncAction.isPending}
-          onClick={() => void syncAction.run()}
-        >
-          {t('versions.sync', undefined, 'Sync now')}
+    <div className="kb-rel-stack">
+      <div className="kb-rel-inline-meta">
+        <span className="kb-rel-approval-desc">
+          {versionsData?.syncedAt
+            ? t(
+                'versions.syncedMeta',
+                { time: formatRelativeTime(versionsData.syncedAt), source: versionsData.source },
+                `Synced ${formatRelativeTime(versionsData.syncedAt)} · ${versionsData.source}`,
+              )
+            : t(
+                'versions.neverSynced',
+                undefined,
+                'Not synced yet. Sync to pull npm, GitHub Releases, and Actions data.',
+              )}
+        </span>
+        <UIButton loading={syncAction.isPending} onClick={() => void syncAction.run()}>
+          {t('versions.sync', undefined, 'Sync')}
         </UIButton>
       </div>
 
       {versionsError && (
-        <UIAlert
-          variant="error"
-          showIcon
-          message={formatErrorMessage(versionsError)}
+        <UIErrorState
+          layout="panel"
+          title={t('versions.loadError', undefined, 'Could not load published versions')}
+          description={formatErrorMessage(versionsError)}
+          showRetry
+          retryText={t('common.retry', undefined, 'Retry')}
+          onRetry={() => void refetchVersions()}
         />
       )}
       {syncAction.error && (
@@ -372,26 +420,59 @@ export function VersionsTab() {
         <UIAlert variant="error" showIcon message={formatErrorMessage(smokeAction.error)} />
       )}
 
-      <UIRow gutter={[12, 12]}>
-        <UICol xs={24} md={12}>
-          <UIMetricCard
-            label={t('versions.channel.stable', undefined, 'Stable')}
-            value={stableChannel?.currentVersion ?? '—'}
-            status={stableChannel?.currentVersion ? 'success' : 'default'}
-          />
-        </UICol>
-        <UICol xs={24} md={12}>
-          <UIMetricCard
-            label={t('versions.channel.canary', undefined, 'Canary')}
-            value={canaryChannel?.currentVersion ?? '—'}
-            status={canaryChannel?.currentVersion ? 'info' : 'default'}
-          />
-        </UICol>
-      </UIRow>
+      {/* Channel pointers strip — single L1 hairline container */}
+      <section className={`kb-rel-channels${isMobile ? ' kb-rel-channels--stacked' : ''}`} style={isMobile ? undefined : { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+        <div className="kb-rel-channel-cell">
+          <div className="kb-rel-channel-top">
+            <span className="kb-rel-channel-label">{t('versions.channel.stable', undefined, 'Stable')}</span>
+            <UIStatusMark
+              tone={stableChannel?.currentVersion ? 'success' : 'default'}
+              label={stableChannel?.currentVersion
+                ? t('channels.status.live', undefined, 'Live')
+                : t('channels.status.notPublished', undefined, 'Not published')}
+              muted={!stableChannel?.currentVersion}
+            />
+          </div>
+          <div className={`kb-rel-channel-version${!stableChannel?.currentVersion ? ' kb-rel-channel-version--empty' : ''}`}>
+            {stableChannel?.currentVersion ? formatVersionDisplay(stableChannel.currentVersion) : '—'}
+          </div>
+          {stableChannel?.updatedAt && (
+            <div className="kb-rel-channel-foot">
+              <UITimestamp value={stableChannel.updatedAt} mode="relative" />
+            </div>
+          )}
+        </div>
 
-      <UICard
-        size="small"
-        extra={
+        <div className="kb-rel-channel-cell">
+          <div className="kb-rel-channel-top">
+            <span className="kb-rel-channel-label">{t('versions.channel.canary', undefined, 'Canary')}</span>
+            <UIStatusMark
+              tone={canaryChannel?.currentVersion ? 'info' : 'default'}
+              label={canaryChannel?.currentVersion
+                ? t('channels.status.live', undefined, 'Live')
+                : t('channels.status.notPublished', undefined, 'Not published')}
+              muted={!canaryChannel?.currentVersion}
+            />
+          </div>
+          <div className={`kb-rel-channel-version${!canaryChannel?.currentVersion ? ' kb-rel-channel-version--empty' : ''}`}>
+            {canaryChannel?.currentVersion ? formatVersionDisplay(canaryChannel.currentVersion) : '—'}
+          </div>
+          {canaryChannel?.updatedAt && (
+            <div className="kb-rel-channel-foot">
+              <UITimestamp value={canaryChannel.updatedAt} mode="relative" />
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Published Versions Table — single L1 hairline container */}
+      <section className="kb-rel-surface">
+        <div className="kb-rel-surface-header">
+          <div className="kb-rel-surface-title-group">
+            <h2 className="kb-rel-surface-title">{t('versions.title', undefined, 'Published versions')}</h2>
+            <span className="kb-rel-surface-count">{filteredVersions.length}</span>
+          </div>
+
           <UISegmented
             size="small"
             value={channelFilter}
@@ -404,76 +485,138 @@ export function VersionsTab() {
               { label: t('versions.channel.candidate', undefined, 'Candidate'), value: 'candidate' },
             ]}
           />
-        }
-      >
+        </div>
+
         {filteredVersions.length === 0 ? (
-          <UIEmptyState
-            description={t('versions.empty', undefined, 'No versions found for this filter')}
-            image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
-          />
+          <div className="kb-rel-empty-wrap">
+            <UIEmptyState description={t('versions.empty', undefined, 'No versions match this filter')} />
+          </div>
         ) : (
-          <UITable
-            rowKey={(r: PublishedVersionRecord) => `${r.scope}:${r.version}`}
+          <UITable<PublishedVersionRecord>
+            rowKey={(r) => `${r.scope}:${r.version}`}
             columns={versionColumns}
             dataSource={filteredVersions}
-            pagination={{ pageSize: 15 }}
+            pagination={filteredVersions.length > 15 ? { pageSize: 15 } : false}
             size="small"
+            scroll={{ x: 'max-content' }}
+            mobileCardRender={(record) => (
+              <div className="kb-rel-mobile-card">
+                <div className="kb-rel-mobile-card-top">
+                  <span className="kb-rel-mono">{formatVersionDisplay(record.version)}</span>
+                  <UITag variant={channelSemanticVariant(record.channel)}>{channelLabel(record.channel)}</UITag>
+                </div>
+                <UISpace size={6} wrap>
+                  <UITag variant={smokeSemanticVariant(record.smokeStatus)}>{smokeLabel(record.smokeStatus)}</UITag>
+                  <UITimestamp value={record.publishedAt} mode="relative" />
+                </UISpace>
+                <UISpace size={8} wrap>
+                  <UIButton
+                    size="small"
+                    loading={smokeAction.isPending && smokingVersion === record.version}
+                    onClick={() => void smokeAction.run(record.version)}
+                  >
+                    {t('versions.action.smoke', undefined, 'Run smoke')}
+                  </UIButton>
+                  {canPromoteVersion(record) && (
+                    <UIButton size="small" onClick={() => openPromoteModal(record)}>
+                      {t('versions.action.promote', undefined, 'Promote to Stable')}
+                    </UIButton>
+                  )}
+                </UISpace>
+              </div>
+            )}
           />
         )}
-      </UICard>
+      </section>
 
-      <UICard size="small" title={t('versions.runs.title', undefined, 'Recent GitHub Actions Release Runs')}>
+      {/* Recent GitHub Actions Release Runs */}
+      <section className="kb-rel-surface">
+        <div className="kb-rel-surface-header">
+          <div className="kb-rel-surface-title-group">
+            <h2 className="kb-rel-surface-title">{t('versions.runs.title', undefined, 'Recent release runs')}</h2>
+            <span className="kb-rel-surface-count">{runs.length}</span>
+          </div>
+        </div>
+
         {runsLoading && runs.length === 0 ? (
-          <UISkeleton active lines={3} />
+          <div className="kb-rel-empty-wrap">
+            <UISkeleton active lines={3} />
+          </div>
         ) : runs.length === 0 ? (
-          <UIEmptyState
-            description={t('versions.runs.empty', undefined, 'No tracked release runs yet')}
-            image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
-          />
+          <div className="kb-rel-empty-wrap">
+            <UIEmptyState description={t('versions.runs.empty', undefined, 'No tracked GitHub Actions runs yet')} />
+          </div>
         ) : (
-          <UITable
+          <UITable<ReleaseCiRunRecord>
             rowKey="runId"
             columns={runColumns}
             dataSource={runs}
-            pagination={{ pageSize: 10 }}
+            pagination={runs.length > 10 ? { pageSize: 10 } : false}
             size="small"
+            scroll={{ x: 'max-content' }}
+            mobileCardRender={(record) => (
+              <div className="kb-rel-mobile-card">
+                <div className="kb-rel-mobile-card-top">
+                  <a href={record.runUrl} target="_blank" rel="noreferrer" className="kb-rel-link kb-rel-mono">
+                    #{record.runId}
+                  </a>
+                  <UITag
+                    variant={
+                      record.conclusion === 'success'
+                        ? 'success'
+                        : record.conclusion === 'failure'
+                          ? 'error'
+                          : 'info'
+                    }
+                  >
+                    {record.conclusion ?? record.status}
+                  </UITag>
+                </div>
+                <span className="kb-rel-approval-desc">{record.workflow}</span>
+                <UISpace size={8} wrap>
+                  {record.version && <span className="kb-rel-mono">{formatVersionDisplay(record.version)}</span>}
+                  <UITimestamp value={record.updatedAt} mode="relative" />
+                </UISpace>
+              </div>
+            )}
           />
         )}
-      </UICard>
+      </section>
 
       <UIModal
         open={Boolean(promoteTarget)}
         title={t(
           'versions.promote.modalTitle',
           { version: promoteTarget?.version ?? '' },
-          `Promote ${promoteTarget?.version ?? ''} to Stable`,
+          `Promote ${promoteTarget?.version ?? ''} to Stable?`,
         )}
         onCancel={() => setPromoteTarget(null)}
         onOk={() => void promoteAction.run()}
         confirmLoading={promoteAction.isPending}
         okText={t('versions.action.promote', undefined, 'Promote to Stable')}
+        cancelText={t('common.cancel', undefined, 'Cancel')}
       >
         <UISpace direction="vertical" size="small" style={{ width: '100%' }}>
           {promoteAction.error && (
             <UIAlert variant="error" showIcon message={formatErrorMessage(promoteAction.error)} />
           )}
-          <UIField label={t('versions.promote.candidateRunId', undefined, 'Candidate Build Run ID')}>
+          <UIField label={t('versions.promote.candidateRunId', undefined, 'Candidate build run ID')}>
             <UIInput value={candidateRunId} onChange={setCandidateRunId} placeholder="51224047962" />
           </UIField>
           <UIField label={t('versions.promote.candidateId', undefined, 'Candidate ID')}>
             <UIInput value={candidateId} onChange={setCandidateId} placeholder="platform-2.122.0-stable-..." />
           </UIField>
-          <UIField label={t('versions.promote.commit', undefined, 'Full 40-char Commit SHA')}>
+          <UIField label={t('versions.promote.commit', undefined, 'Commit SHA (40 chars)')}>
             <UIInput value={commitSha} onChange={setCommitSha} placeholder="09a93d9abd..." />
           </UIField>
-          <UIField label={t('versions.promote.digest', undefined, 'Bundle SHA-256 Digest')}>
+          <UIField label={t('versions.promote.digest', undefined, 'Bundle SHA-256 digest')}>
             <UIInput value={expectedDigest} onChange={setExpectedDigest} placeholder="64-char hex sha256" />
           </UIField>
-          <UIField label={t('versions.promote.approvedBy', undefined, 'Approved By')}>
+          <UIField label={t('versions.promote.approvedBy', undefined, 'Approved by')}>
             <UIInput value={approvedBy} onChange={setApprovedBy} placeholder="operator-name" />
           </UIField>
         </UISpace>
       </UIModal>
-    </UISpace>
+    </div>
   );
 }

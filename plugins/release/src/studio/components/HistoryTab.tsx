@@ -106,7 +106,7 @@ function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps
             {new Date(reportData.report.ts).toLocaleString(locale)}
           </UIDescriptionsItem>
           <UIDescriptionsItem label={t('history.report.status', undefined, 'Status')}>
-            <UITag color={reportData.report.result?.ok ? 'success' : 'error'}>
+            <UITag variant={reportData.report.result?.ok ? 'success' : 'error'}>
               {reportData.report.result?.ok ? t('status.success', undefined, 'Success') : t('status.failed', undefined, 'Failed')}
             </UITag>
           </UIDescriptionsItem>
