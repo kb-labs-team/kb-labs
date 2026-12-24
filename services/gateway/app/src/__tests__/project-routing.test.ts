@@ -1057,6 +1057,7 @@ describe("registerProjectRoutes", () => {
       schema: "kb.plugin/3" as const,
       id: "@scope/name",
       version: "1.0.0",
+      display: { name: "Scope Name" },
       rest: {
         basePath: "/v1/plugins/short",
         routes: [{ method: "GET" as const, path: "/ping", handler: "./ping.js#default" }],
@@ -1066,7 +1067,7 @@ describe("registerProjectRoutes", () => {
         remoteName: "scopeNamePlugin",
         pages: [{ id: "scope.home", title: "Home", route: "/p/short/home", entry: "./Home" }],
       },
-    };
+    } satisfies import("@kb-labs/plugin-contracts").ManifestV3;
     const seen: string[] = [];
     upstream = createServer((req, res) => {
       seen.push(req.url ?? "");
@@ -1174,11 +1175,12 @@ describe("registerProjectRoutes", () => {
       schema: "kb.plugin/3" as const,
       id: "@kb-labs/quality",
       version: "1.0.0",
+      display: { name: "Quality" },
       rest: {
         basePath: "/v1/plugins/quality",
         routes: [{ method: "GET" as const, path: "/health", handler: "./health.js#default" }],
       },
-    };
+    } satisfies import("@kb-labs/plugin-contracts").ManifestV3;
     let manifests: Array<{ pluginId: string; manifest: typeof qualityManifest }> = [];
     let refreshCount = 0;
     const catalog = {
