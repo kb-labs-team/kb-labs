@@ -59,6 +59,7 @@ import {
 } from "@kb-labs/plugin-contracts";
 import { createUxFailureResult, createUxSuccessResult } from "@kb-labs/core-platform/ux-result";
 import { authContextToPrincipal } from "./auth/session-assurance.js";
+import { LOCAL_ADMIN_CONTEXT } from "./auth/middleware.js";
 import { gatewayRequestUrl } from "./auth/tokens.js";
 import { isTrustedGatewayOrigin, type ProjectOriginTrustOptions } from "./project-origin.js";
 
@@ -766,6 +767,110 @@ export async function registerProjectRoutes(
         return false;
       }
     };
+    type ManifestEntry = { pluginId: string; manifest: ManifestV3 };
+    const projectManifestCache = new Map<string, { manifests: readonly ManifestEntry[]; fetchedAt: number }>();
+    const inflightProjectManifests = new Map<string, Promise<readonly ManifestEntry[]>>();
+    const PROJECT_MANIFEST_CACHE_MS = 2_000;
+    const mergeManifests = (
+      base: readonly ManifestEntry[],
+      override: readonly ManifestEntry[],
+    ): ManifestEntry[] => {
+      const byId = new Map<string, ManifestEntry>();
+      for (const entry of base) { byId.set(entry.pluginId, entry); }
+      for (const entry of override) { byId.set(entry.pluginId, entry); }
+      return [...byId.values()];
+    };
+    const fetchProjectRestManifests = async (projectId: string): Promise<readonly ManifestEntry[]> => {
+      if (!services.some((candidate) => candidate.serviceId === "rest")) {
+        return [];
+      }
+      const cached = projectManifestCache.get(projectId);
+      if (cached && Date.now() - cached.fetchedAt < PROJECT_MANIFEST_CACHE_MS) {
+        return cached.manifests;
+      }
+      let inflight = inflightProjectManifests.get(projectId);
+      if (!inflight) {
+        inflight = (async () => {
+          let upstream: ProjectServiceConnectionInfo | undefined;
+          try {
+            upstream = await projectTransport.resolveProjectService(projectId, "rest");
+            if (!upstream) { return []; }
+            const parsedUrl = new URL(upstream.baseUrl);
+            const path = `${upstream.pathPrefix ?? ""}/api/v1/plugins/registry`;
+            const headers: IncomingHttpHeaders = {
+              ...(upstream.headers ?? {}),
+              ...(rbacOptions?.internalSecret
+                ? forwardedIdentityHeaders(LOCAL_ADMIN_CONTEXT, rbacOptions.internalSecret)
+                : {}),
+              host: upstream.socketPath ? parsedUrl.host : parsedUrl.hostname,
+              accept: "application/json",
+            };
+            const rawBody = await new Promise<string>((resolve, reject) => {
+              const req = httpRequest(
+                upstream!.socketPath
+                  ? { socketPath: upstream!.socketPath, method: "GET", path, headers }
+                  : {
+                      hostname: parsedUrl.hostname,
+                      port: Number(parsedUrl.port || (parsedUrl.protocol === "https:" ? 443 : 80)),
+                      method: "GET",
+                      path,
+                      headers,
+                    },
+                (res) => {
+                  if ((res.statusCode ?? 500) < 200 || (res.statusCode ?? 500) >= 300) {
+                    res.resume();
+                    reject(new Error(`Project registry returned HTTP ${res.statusCode}`));
+                    return;
+                  }
+                  const chunks: Buffer[] = [];
+                  res.on("data", (chunk: Buffer) => chunks.push(chunk));
+                  res.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+                },
+              );
+              req.setTimeout(5_000, () => {
+                req.destroy(new Error("Project registry fetch timed out"));
+              });
+              req.once("error", reject);
+              req.end();
+            });
+            const parsed = JSON.parse(rawBody) as {
+              ok?: boolean;
+              data?: { manifests?: unknown };
+              manifests?: unknown;
+            };
+            const rawManifests = Array.isArray(parsed?.data?.manifests)
+              ? parsed.data.manifests
+              : Array.isArray(parsed?.manifests)
+                ? parsed.manifests
+                : [];
+            const manifests: ManifestEntry[] = [];
+            for (const item of rawManifests) {
+              if (!item || typeof item !== "object") { continue; }
+              const record = item as { pluginId?: unknown; manifest?: unknown };
+              const manifest = record.manifest as ManifestV3 | undefined;
+              if (
+                typeof record.pluginId === "string" &&
+                manifest &&
+                typeof manifest === "object" &&
+                manifest.schema === "kb.plugin/3"
+              ) {
+                manifests.push({ pluginId: record.pluginId, manifest });
+              }
+            }
+            projectManifestCache.set(projectId, { manifests, fetchedAt: Date.now() });
+            return manifests;
+          } catch {
+            return [];
+          } finally {
+            upstream?.release?.();
+          }
+        })().finally(() => {
+          inflightProjectManifests.delete(projectId);
+        });
+        inflightProjectManifests.set(projectId, inflight);
+      }
+      return inflight;
+    };
     const enforcePluginCatalog = originTrust.authEnabled !== false && isUnifiedPdp(rbacOptions?.pdp);
 
     const authorizeAndStampProjectIdentity = async (
@@ -982,6 +1087,32 @@ export async function registerProjectRoutes(
             fallbackPluginId = extractProjectPluginIdFromSuffix(
               suffixForAuth,
               manifestResolutionForAuth.ok ? manifestResolutionForAuth.manifests : undefined,
+              "sse",
+            );
+            sseSurfacePerms = resolvePluginSurfaceRequiredPermissions(
+              manifestResolutionForAuth,
+              fallbackPluginId,
+              suffixForAuth,
+              "sse",
+              enforcePluginCatalog,
+              request.method,
+            );
+          }
+        }
+        if (
+          !sseSurfacePerms.ok &&
+          sseSurfacePerms.reason === "surface_not_found" &&
+          serviceId === "rest" &&
+          enforcePluginCatalog
+        ) {
+          const projectManifests = await fetchProjectRestManifests(projectId);
+          if (projectManifests.length > 0) {
+            const baseManifests = manifestResolutionForAuth.ok ? manifestResolutionForAuth.manifests : [];
+            const mergedManifests = mergeManifests(baseManifests, projectManifests);
+            manifestResolutionForAuth = { ok: true, manifests: mergedManifests };
+            fallbackPluginId = extractProjectPluginIdFromSuffix(
+              suffixForAuth,
+              mergedManifests,
               "sse",
             );
             sseSurfacePerms = resolvePluginSurfaceRequiredPermissions(
@@ -1312,6 +1443,32 @@ export async function registerProjectRoutes(
                 fallbackWsPluginId = extractProjectPluginIdFromSuffix(
                   wsSuffix,
                   wsManifestResolution.ok ? wsManifestResolution.manifests : undefined,
+                  "ws",
+                );
+                wsSurfacePerms = resolvePluginSurfaceRequiredPermissions(
+                  wsManifestResolution,
+                  fallbackWsPluginId,
+                  wsSuffix,
+                  "ws",
+                  enforcePluginCatalog,
+                  "GET",
+                );
+              }
+            }
+            if (
+              !wsSurfacePerms.ok &&
+              wsSurfacePerms.reason === "surface_not_found" &&
+              request.params.serviceId === "rest" &&
+              enforcePluginCatalog
+            ) {
+              const projectManifests = await fetchProjectRestManifests(request.params.projectId);
+              if (projectManifests.length > 0) {
+                const baseManifests = wsManifestResolution.ok ? wsManifestResolution.manifests : [];
+                const mergedManifests = mergeManifests(baseManifests, projectManifests);
+                wsManifestResolution = { ok: true, manifests: mergedManifests };
+                fallbackWsPluginId = extractProjectPluginIdFromSuffix(
+                  wsSuffix,
+                  mergedManifests,
                   "ws",
                 );
                 wsSurfacePerms = resolvePluginSurfaceRequiredPermissions(
