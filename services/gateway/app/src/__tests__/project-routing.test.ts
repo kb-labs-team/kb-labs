@@ -1396,7 +1396,9 @@ describe("registerProjectRoutes", () => {
       });
       res.end(status === 404 ? "not found" : "export default {};");
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
     const address = server.address();
     if (!address || typeof address === "string") {
       throw new Error("Expected TCP address");
@@ -1444,7 +1446,9 @@ describe("registerProjectRoutes", () => {
       }
     } finally {
       await localApp.close();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
     }
   });
 });
