@@ -216,7 +216,7 @@ export function configuredMarketplaceSources(configuredSources, overrideURL) {
   return [{ kind: 'npm', url: url.href.replace(/\/$/, '') }];
 }
 
-function stripJsonComments(source) {
+export function stripJsonComments(source) {
   let output = '';
   let inString = false;
   let escaped = false;
