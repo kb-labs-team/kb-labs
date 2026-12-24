@@ -50,7 +50,7 @@ export default defineCommand({
               items:
                 res.runs.length > 0
                   ? res.runs.map((r) => `#${r.runId} [${r.status}/${r.conclusion ?? '-'}] ${r.workflow}${r.version ? ` (${r.version})` : ''}`)
-                  : ['No CI runs recorded yet — run `kb release versions sync`'],
+                  : ['No CI runs recorded yet — run `kb release versions update`'],
             },
           ],
           status: 'success',

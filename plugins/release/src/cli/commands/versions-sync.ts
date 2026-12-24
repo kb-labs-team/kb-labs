@@ -1,5 +1,5 @@
 /**
- * `kb release versions sync` — sync published versions, channel pointers, and CI runs
+ * `kb release versions update` — sync published versions, channel pointers, and CI runs
  * from npm dist-tags, GitHub Releases, and GitHub Actions.
  */
 

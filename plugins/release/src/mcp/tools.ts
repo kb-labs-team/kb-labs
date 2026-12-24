@@ -295,7 +295,7 @@ export const RELEASE_VERSIONS_MCP_TOOLS: readonly ReleaseVersionsMcpToolSpec[] =
       'Sync published versions, channel pointers, and GitHub Actions release runs from npm, GitHub Releases, and Actions.',
     mutating: false,
     requiresHumanApproval: false,
-    commandPath: 'release versions sync',
+    commandPath: 'release versions update',
     async execute(ctx, rawInput) {
       assertNoCredentialFields(rawInput);
       const input = VersionsSyncRequestSchema.parse(rawInput ?? {});
@@ -321,7 +321,7 @@ export const RELEASE_VERSIONS_MCP_TOOLS: readonly ReleaseVersionsMcpToolSpec[] =
       'Dispatch non-mutating public registry smoke check (release-public-canary.yml) for a published version.',
     mutating: false,
     requiresHumanApproval: false,
-    commandPath: 'release versions smoke',
+    commandPath: 'release versions validate',
     async execute(ctx, rawInput) {
       assertNoCredentialFields(rawInput);
       const record = (rawInput ?? {}) as Record<string, unknown>;
@@ -336,7 +336,7 @@ export const RELEASE_VERSIONS_MCP_TOOLS: readonly ReleaseVersionsMcpToolSpec[] =
       'Dispatch approval-bound promotion workflow (release-deliver-candidate.yml) for a candidate version. Requires explicit human approval.',
     mutating: true,
     requiresHumanApproval: true,
-    commandPath: 'release versions promote',
+    commandPath: 'release versions publish',
     async execute(ctx, rawInput) {
       assertNoCredentialFields(rawInput);
       const record = (rawInput ?? {}) as Record<string, unknown>;

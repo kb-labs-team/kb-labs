@@ -176,7 +176,7 @@ JOURNEY_RESOURCE_LAYOUTS = {
 
 def resource_root() -> Path:
     """Return the repository root mirrored by the runner image."""
-    return Path(__file__).resolve().parents[2]
+    return Path(__file__).resolve().parents[3]
 
 
 def workspace_resource(*parts: str) -> Path:

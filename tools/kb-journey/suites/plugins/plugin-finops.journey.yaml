@@ -67,7 +67,7 @@ scenarios:
         expect:
           noSecret: true
       - id: finops-due-json
-        name: Invoke kb finops due --json and confirm structured output without leaking secrets
+        name: Invoke kb finops due list --json and confirm structured output without leaking secrets
         cases:
           - S-405.5
         cli:
@@ -75,12 +75,13 @@ scenarios:
           args:
             - finops
             - due
+            - list
             - --json
           cwd: "${{ vars.repoPath }}"
         expect:
           noSecret: true
       - id: finops-anomalies-json
-        name: Invoke kb finops anomalies --json and confirm structured output without leaking secrets
+        name: Invoke kb finops anomalies list --json and confirm structured output without leaking secrets
         cases:
           - S-405.5
         cli:
@@ -88,6 +89,7 @@ scenarios:
           args:
             - finops
             - anomalies
+            - list
             - --json
           cwd: "${{ vars.repoPath }}"
         expect:

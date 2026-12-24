@@ -52,7 +52,7 @@
     "overview.title": "FinOps",
     "overview.subtitle": "Продления инфраструктуры, ежемесячный расход и дорогие места в GitHub Actions.",
     "overview.unavailable": "Данные FinOps недоступны",
-    "overview.unavailableHint": "Настройте plugins.finops в kb.config.local.jsonc и выполните kb finops sync.",
+    "overview.unavailableHint": "Настройте plugins.finops в kb.config.local.jsonc и выполните kb finops update.",
     "overview.metrics.monthlyBurn": "Расход в месяц",
     "overview.metrics.dueNext14d": "К оплате за 14 дн",
     "overview.metrics.ciBillable": "CI billable мин",

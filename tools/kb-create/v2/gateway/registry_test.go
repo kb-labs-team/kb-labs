@@ -18,7 +18,7 @@ import (
 )
 
 func TestJourneySchema2FixtureRoundTripsThroughRegistryReaderAndWriter(t *testing.T) {
-	fixturePath := filepath.Join("..", "..", "..", "..", "e2e", "journey", "testdata", "gateway-roots-schema2.json")
+	fixturePath := filepath.Join("..", "..", "..", "..", "scripts", "ci", "testdata", "gateway-roots-schema2.json")
 	original, err := os.ReadFile(fixturePath)
 	if err != nil {
 		t.Fatal(err)

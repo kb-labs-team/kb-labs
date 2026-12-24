@@ -34,8 +34,14 @@ export async function resolveApproval(
   action: 'approve' | 'reject',
   comment?: string,
 ): Promise<{ status: number; body: unknown }> {
+  const { cookies } = await request.storageState();
+  const csrf = cookies.find((cookie) => cookie.name === 'kb_csrf')?.value;
   const res = await request.post(`${WORKFLOW}${WORKFLOW_API_PREFIX}/runs/${runId}/approvals/resolve`, {
     data: { jobId, stepId, action, comment },
+    headers: {
+      'Sec-Fetch-Site': 'same-origin',
+      ...(csrf ? { 'x-csrf-token': csrf } : {}),
+    },
   });
   return { status: res.status(), body: await res.json() };
 }

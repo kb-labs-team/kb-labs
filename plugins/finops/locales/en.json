@@ -52,7 +52,7 @@
     "overview.title": "FinOps",
     "overview.subtitle": "Infrastructure renewals, monthly burn rate, and GitHub Actions cost hotspots.",
     "overview.unavailable": "FinOps data unavailable",
-    "overview.unavailableHint": "Configure plugins.finops in kb.config.local.jsonc and run kb finops sync.",
+    "overview.unavailableHint": "Configure plugins.finops in kb.config.local.jsonc and run kb finops update.",
     "overview.metrics.monthlyBurn": "Monthly burn",
     "overview.metrics.dueNext14d": "Due next 14d",
     "overview.metrics.ciBillable": "CI billable min",
