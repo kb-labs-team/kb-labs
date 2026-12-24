@@ -1,9 +1,10 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { DataSources, ProjectPluginEntry } from '@kb-labs/studio-data-client';
+import { KBError } from '@kb-labs/studio-data-client';
 import { DataSourcesContext } from '@/providers/data-sources-provider';
 import { AuthContext } from '@/auth/auth-provider';
 import { ProjectContextProvider } from '@/providers/project-context-provider';
@@ -21,22 +22,36 @@ describe('Marketplace', () => {
   function renderMarketplace(
     path = '/marketplace',
     installed: ProjectPluginEntry[] = [],
-    options?: { platformPlugins?: ProjectPluginEntry[] },
+    options?: {
+      platformPlugins?: ProjectPluginEntry[];
+      platformAdapters?: ProjectPluginEntry[];
+      permissions?: string[];
+      withPlatformMutations?: boolean;
+      registryError?: unknown;
+    },
   ) {
+    const enablePlatformPackage = vi.fn().mockResolvedValue({ id: 'pkg', enabled: true, scope: 'platform' });
+    const disablePlatformPackage = vi.fn().mockResolvedValue({ id: 'pkg', enabled: false, scope: 'platform' });
+    const uninstallPlatformPackage = vi.fn().mockResolvedValue(undefined);
+    const listPackages = vi.fn().mockRejectedValue(options?.registryError ?? new Error('Unavailable'));
     const sources = {
+      projects: { listProjects: vi.fn().mockResolvedValue([{ id: 'project-a', name: 'Project A' }]) },
       projectPlugins: { listPlugins: vi.fn().mockResolvedValue(installed) },
       marketplaceInventory: {
-        listPlatformAdapters: vi.fn().mockResolvedValue([{
+        listPlatformAdapters: vi.fn().mockResolvedValue(options?.platformAdapters ?? [{
           id: '@kb-labs/adapters-fs', version: '1.0.0', source: 'registry',
           primaryKind: 'adapter', provides: ['adapter'], enabled: true, scope: 'platform',
         }]),
         ...(options?.platformPlugins !== undefined
           ? { listPlatformPlugins: vi.fn().mockResolvedValue(options.platformPlugins) }
           : {}),
+        ...(options?.withPlatformMutations
+          ? { enablePlatformPackage, disablePlatformPackage, uninstallPlatformPackage }
+          : {}),
       },
       plugins: { getPlugins: vi.fn().mockResolvedValue({ manifests: [] }) },
       marketplaceRegistry: {
-        listPackages: vi.fn().mockRejectedValue(new Error('Unavailable')),
+        listPackages,
         getStatus: vi.fn().mockResolvedValue({ trustedInstallAvailable: false }),
       },
     } as unknown as DataSources;
@@ -46,7 +61,7 @@ describe('Marketplace', () => {
         <DataSourcesContext.Provider value={sources}>
           <AuthContext.Provider value={{
             status: 'authenticated', user: { userId: 'test', email: 'test', tenantId: 'test' },
-            permissions: new Set(['plugins:write', 'platform-settings:write']),
+            permissions: new Set(options?.permissions ?? ['plugins:write', 'platform-settings:write']),
             login: vi.fn(), logout: vi.fn(),
           }}>
           <ProjectContextProvider>
@@ -56,7 +71,7 @@ describe('Marketplace', () => {
         </DataSourcesContext.Provider>
       </QueryClientProvider>,
     );
-    return sources;
+    return { sources, listPackages, enablePlatformPackage, disablePlatformPackage, uninstallPlatformPackage };
   }
 
   // case: S-182.1
@@ -182,5 +197,135 @@ describe('Marketplace', () => {
     expect(await screen.findByText('Registry unavailable')).toBeDefined();
     expect(await screen.findByText('No Gateway packages found')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined();
+  });
+
+  // case: S-182.8
+  it('renders rich adapter metadata, slot badges, and platform management controls when permitted', async () => {
+    const { disablePlatformPackage } = renderMarketplace('/marketplace?kind=adapter', [], {
+      withPlatformMutations: true,
+      platformAdapters: [
+        {
+          id: '@kb-labs/adapters-openai',
+          version: '1.2.0',
+          source: 'registry',
+          primaryKind: 'adapter',
+          provides: ['adapter'],
+          enabled: true,
+          scope: 'platform',
+          displayName: 'OpenAI LLM',
+          description: 'Chat and embeddings via OpenAI API',
+          adapterMeta: { activeSlots: ['llm', 'embeddings'] },
+        },
+        {
+          id: '@kb-labs/adapters-redis',
+          version: '1.0.0',
+          source: 'registry',
+          primaryKind: 'adapter',
+          provides: ['adapter'],
+          enabled: false,
+          scope: 'platform',
+          displayName: 'Redis Cache',
+          adapterMeta: { activeSlots: [] },
+        },
+      ],
+    });
+    const openaiRow = (await screen.findByTitle('@kb-labs/adapters-openai')).closest('article')!;
+    expect(within(openaiRow).getByText('OpenAI LLM')).toBeDefined();
+    expect(within(openaiRow).getByText('Chat and embeddings via OpenAI API')).toBeDefined();
+    expect(within(openaiRow).getByText('LLM')).toBeDefined();
+    expect(within(openaiRow).getByText('Embeddings')).toBeDefined();
+    fireEvent.click(within(openaiRow).getByRole('switch'));
+    await waitFor(() => expect(disablePlatformPackage).toHaveBeenCalledWith('@kb-labs/adapters-openai'));
+
+    const redisRow = screen.getByTitle('@kb-labs/adapters-redis').closest('article')!;
+    expect(within(redisRow).getByText('Unbound')).toBeDefined();
+  });
+
+  // case: S-182.16
+  it('exposes platform plugin toggle and remove controls when caller has platform-settings:write', async () => {
+    renderMarketplace('/marketplace?kind=plugin', [], {
+      withPlatformMutations: true,
+      platformPlugins: [{
+        id: '@kb-labs/agents', version: '1.0.0', source: 'registry',
+        primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'platform',
+      }],
+    });
+    const row = (await screen.findByTitle('@kb-labs/agents')).closest('article')!;
+    expect(within(row).getByRole('switch')).toBeDefined();
+    expect(within(row).getByRole('button', { name: 'More actions for Agents' })).toBeDefined();
+  });
+
+  // case: S-342.8
+  it('shows non-retryable config error message and hint without Retry and stops refetching on keystrokes', async () => {
+    const configError = new KBError(
+      'KB_CONFIG_INVALID',
+      'Configuration value marketplace.sources is invalid.',
+      400,
+      undefined,
+      'Provide a valid value for marketplace.sources; "kb config get marketplace.sources" shows the current one.',
+      'corr-1',
+      { retryable: false },
+    );
+    const { listPackages } = renderMarketplace('/marketplace?tab=discover&source=registry', [], {
+      registryError: configError,
+    });
+    expect(await screen.findByText('Configuration value marketplace.sources is invalid.')).toBeDefined();
+    expect(screen.getByText(/kb config get marketplace\.sources/)).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.queryByText('Registry unavailable')).toBeNull();
+    expect(listPackages).toHaveBeenCalledTimes(1);
+
+    const search = screen.getByPlaceholderText('Search packages');
+    fireEvent.change(search, { target: { value: 'commit' } });
+    await new Promise(resolve => setTimeout(resolve, 350));
+    expect(listPackages).toHaveBeenCalledTimes(1);
+  });
+
+  // case: S-342.9
+  it('shows Installed and Manage instead of disabled Install for already-installed platform plugins on Discover', async () => {
+    const sources = {
+      projects: { listProjects: vi.fn().mockResolvedValue([{ id: 'project-a', name: 'Project A' }]) },
+      projectPlugins: { listPlugins: vi.fn().mockResolvedValue([]) },
+      marketplaceInventory: {
+        listPlatformAdapters: vi.fn().mockResolvedValue([]),
+        listPlatformPlugins: vi.fn().mockResolvedValue([{
+          id: '@kb-labs/agents', version: '1.0.0', source: 'marketplace',
+          primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'platform',
+        }]),
+      },
+      plugins: {
+        getPlugins: vi.fn().mockResolvedValue({
+          manifests: [{
+            pluginId: '@kb-labs/agents',
+            manifest: { schema: 'kb.plugin/3', id: '@kb-labs/agents', version: '1.0.0', display: { name: 'Agent System' } },
+            pluginRoot: '/marketplace/agents',
+            source: 'marketplace',
+          }],
+        }),
+      },
+      marketplaceRegistry: {
+        listPackages: vi.fn().mockResolvedValue([]),
+        getStatus: vi.fn().mockResolvedValue({ trustedInstallAvailable: true }),
+      },
+    } as unknown as DataSources;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DataSourcesContext.Provider value={sources}>
+          <AuthContext.Provider value={{
+            status: 'authenticated', user: { userId: 'test', email: 'test', tenantId: 'test' },
+            permissions: new Set(['plugins:write']),
+            login: vi.fn(), logout: vi.fn(),
+          }}>
+            <ProjectContextProvider>
+              <MemoryRouter initialEntries={['/marketplace?tab=discover&source=gateway']}><PluginsPage /></MemoryRouter>
+            </ProjectContextProvider>
+          </AuthContext.Provider>
+        </DataSourcesContext.Provider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('Installed')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Manage' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Install/i })).toBeNull();
   });
 });
