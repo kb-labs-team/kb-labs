@@ -132,3 +132,35 @@ esac
 		t.Fatalf("expected suite to pass, steps=%+v", res.Report.Steps)
 	}
 }
+
+func TestP0CoreRunCLIForwardsCfgEnv(t *testing.T) {
+	dir := t.TempDir()
+	cliScript := filepath.Join(dir, "env-kb.sh")
+	script := `#!/bin/sh
+printf '%s|%s|%s' "${KB_GATEWAY_URL:-}" "${KB_HOME:-}" "${KB_EXTRA:-}"
+`
+	if err := os.WriteFile(cliScript, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := normalizeP0CoreConfig(P0CoreConfig{
+		CLIBin: cliScript,
+		Env: map[string]string{
+			"KB_GATEWAY_URL": "http://127.0.0.1:45679",
+			"KB_HOME":        "/tmp/p0-isolated-home",
+		},
+	})
+	res, err := runP0CLI(&cases.Context{Ctx: context.Background()}, cfg, cliScript, dir, "probe")
+	if err != nil {
+		t.Fatalf("runP0CLI error: %v", err)
+	}
+	if res.stdout != "http://127.0.0.1:45679|/tmp/p0-isolated-home|" {
+		t.Fatalf("runP0CLI stdout = %q, want cfg.Env forwarded", res.stdout)
+	}
+	resExtra, err := runP0CLIWithEnv(&cases.Context{Ctx: context.Background()}, cfg, cliScript, dir, []string{"KB_EXTRA=override"}, "probe")
+	if err != nil {
+		t.Fatalf("runP0CLIWithEnv error: %v", err)
+	}
+	if resExtra.stdout != "http://127.0.0.1:45679|/tmp/p0-isolated-home|override" {
+		t.Fatalf("runP0CLIWithEnv stdout = %q, want cfg.Env + extraEnv forwarded", resExtra.stdout)
+	}
+}

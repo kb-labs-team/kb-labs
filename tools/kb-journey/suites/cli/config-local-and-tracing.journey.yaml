@@ -8,6 +8,7 @@ cases:
   - S-404.4
 vars:
   kbBin: kb
+  repoPath: config-local-repo
   platformRoot: "${{ env.KB_PLATFORM_ROOT }}"
   localConfigPath: "${{ env.KB_PLATFORM_ROOT }}/.kb/kb.config.local.jsonc"
   overrideConfigPath: "${{ env.KB_PLATFORM_ROOT }}/.kb/kb.config.override.json"
@@ -23,6 +24,20 @@ scenarios:
       - S-404.3
       - S-404.4
     steps:
+      - id: init-repo
+        name: Initialize foreign repository for config provenance checks
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# Config Local Layer Fixture Repository\n"
+          commitMessage: "chore: initialize config local fixture repo"
+      - id: register-repo
+        name: Register fixture repository as a project
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
       - id: write-local-config-override
         name: Write platform local config overriding model and apiKey
         cases:
@@ -54,7 +69,7 @@ scenarios:
             - show
             - --trace
             - --json
-          cwd: "${{ vars.platformRoot }}"
+          cwd: "${{ vars.repoPath }}"
         expect:
           exitCode: 0
           contains:
@@ -78,7 +93,7 @@ scenarios:
             - platform.adapterOptions.llm.model
             - --trace
             - --json
-          cwd: "${{ vars.platformRoot }}"
+          cwd: "${{ vars.repoPath }}"
         expect:
           exitCode: 0
           contains:
@@ -100,7 +115,7 @@ scenarios:
             - --field
             - adapterOptions.llm
             - --json
-          cwd: "${{ vars.platformRoot }}"
+          cwd: "${{ vars.repoPath }}"
         expect:
           exitCode: 0
           contains:
@@ -139,7 +154,7 @@ scenarios:
             - --field
             - adapterOptions.llm.model
             - --json
-          cwd: "${{ vars.platformRoot }}"
+          cwd: "${{ vars.repoPath }}"
         expect:
           exitCode: 0
           contains:
@@ -168,7 +183,7 @@ scenarios:
             - config
             - show
             - --json
-          cwd: "${{ vars.platformRoot }}"
+          cwd: "${{ vars.repoPath }}"
         expect:
           exitCode: 1
           contains:

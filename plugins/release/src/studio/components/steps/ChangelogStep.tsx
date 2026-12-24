@@ -166,9 +166,9 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
       title={
         <UISpace>
           {hasUnsavedChanges ? (
-            <UITag color="warning">{t('changelog.unsaved', undefined, 'Unsaved')}</UITag>
+            <UITag variant="warning">{t('changelog.unsaved', undefined, 'Unsaved')}</UITag>
           ) : (
-            <UITag color="success">{t('changelog.saved', undefined, 'Saved')}</UITag>
+            <UITag variant="success">{t('changelog.saved', undefined, 'Saved')}</UITag>
           )}
           <span>{t('changelog.title', undefined, 'Changelog')}</span>
         </UISpace>
