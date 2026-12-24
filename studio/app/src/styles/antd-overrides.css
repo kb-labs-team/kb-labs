@@ -161,6 +161,46 @@
   border-color: var(--border-control, var(--border-secondary));
 }
 
+/* Crisp theme-aware radio circles inside UIChoiceGroup (prevents solid white fill on unselected dark-mode radios) */
+[data-choice-card] input[type='radio'] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-control, var(--border-secondary));
+  background: transparent;
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
+}
+
+[data-choice-card] input[type='radio']::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: scale(0);
+  background: var(--text-primary);
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+[data-choice-card] input[type='radio']:checked {
+  border-color: var(--text-primary);
+  background: transparent;
+}
+
+[data-choice-card] input[type='radio']:checked::before {
+  transform: scale(1);
+}
+
+[data-choice-card] input[type='radio']:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
 /* Restrained alert geometry */
 .ant-alert {
   border-radius: 10px;

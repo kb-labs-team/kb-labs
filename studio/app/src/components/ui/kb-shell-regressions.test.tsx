@@ -1,0 +1,154 @@
+/** @vitest-environment jsdom */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { KBSidebar, type NavigationItem } from './kb-sidebar';
+import { KBMobileChrome, KBMobileShell } from './kb-mobile-shell';
+import { KBPageLayout } from './kb-page-layout';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+const BASE_ITEMS: NavigationItem[] = [
+  {
+    key: 'home',
+    label: 'Home',
+    children: [
+      { key: 'dashboard', label: 'Dashboard', path: '/' },
+      { key: 'projects', label: 'Projects', path: '/projects' },
+      { key: 'activity', label: 'Activity', path: '/p/activity' },
+    ],
+  },
+  {
+    key: 'observability',
+    label: 'Observability',
+    children: [
+      { key: 'metrics', label: 'Metrics', path: '/observability/prometheus-metrics' },
+      { key: 'logs', label: 'Logs', path: '/observability/logs' },
+    ],
+  },
+  {
+    key: 'plugins',
+    label: 'Marketplace',
+    path: '/marketplace',
+  },
+  {
+    key: 'admin',
+    label: 'Administration',
+    path: '/admin',
+  },
+  {
+    key: 'apps',
+    label: 'Apps',
+    attentionLabel: '1 plugin needs attention',
+    children: [
+      { key: 'plugin-demo', label: 'Demo', path: '/p/demo' },
+    ],
+  },
+];
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
+
+describe('Studio shell regressions', () => {
+  it('layers tablet overlay panel strictly above overlay backdrop in CSS', () => {
+    const css = readFileSync(resolve(HERE, 'kb-sidebar.module.css'), 'utf8');
+    expect(css).toMatch(/\.overlayBackdrop\s*\{[^}]*z-index:\s*calc\(var\(--z-overlay\)\s*-\s*1\)/);
+    expect(css).toMatch(/\.overlayPanel\s*\{[^}]*z-index:\s*var\(--z-overlay\)/);
+  });
+
+  it('auto-closes overlay panel when currentPath changes', () => {
+    const onCollapse = vi.fn();
+    const { rerender } = render(
+      <KBSidebar
+        items={BASE_ITEMS}
+        currentPath="/"
+        overlayPanel
+        collapsed={false}
+        onCollapse={onCollapse}
+        onNavigate={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('studio-tablet-overlay-panel')).toBeDefined();
+    rerender(
+      <KBSidebar
+        items={BASE_ITEMS}
+        currentPath="/projects"
+        overlayPanel
+        collapsed={false}
+        onCollapse={onCollapse}
+        onNavigate={vi.fn()}
+      />,
+    );
+
+    expect(onCollapse).toHaveBeenCalledWith(true);
+  });
+
+  it('navigates to / Dashboard when clicking Home rail button from a Home sub-route', () => {
+    const onNavigate = vi.fn();
+    render(
+      <KBSidebar
+        items={BASE_ITEMS}
+        currentPath="/projects"
+        onNavigate={onNavigate}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Home' }));
+    expect(onNavigate).toHaveBeenCalledWith('/');
+  });
+
+  it('exposes Observability, Marketplace, and Administration in mobile Menu sheet and omits Keyboard shortcuts', () => {
+    const onNavigate = vi.fn();
+    render(
+      <KBMobileChrome
+        sidebarProps={{
+          items: BASE_ITEMS,
+          currentPath: '/',
+          onNavigate,
+          profileMenuItems: [
+            { key: 'settings', label: 'Settings', onClick: vi.fn() },
+            { key: 'shortcuts', label: 'Keyboard shortcuts', onClick: vi.fn() },
+            { key: 'logout', label: 'Sign out', danger: true, onClick: vi.fn() },
+          ],
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+    const drawer = screen.getByTestId('studio-menu-drawer');
+    expect(drawer.textContent).toContain('Observability');
+    expect(drawer.textContent).toContain('Marketplace');
+    expect(drawer.textContent).toContain('Administration');
+    expect(drawer.textContent).not.toContain('Keyboard shortcuts');
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Observability' }));
+    expect(onNavigate).toHaveBeenCalledWith('/observability/prometheus-metrics');
+  });
+
+  it('does not render a nested shell <main> landmark in KBMobileShell or KBPageLayout', () => {
+    const { container: mobileContainer } = render(
+      <KBMobileShell sidebarProps={{ items: BASE_ITEMS, currentPath: '/' }}>
+        <main>Page content</main>
+      </KBMobileShell>,
+    );
+    expect(mobileContainer.querySelectorAll('main')).toHaveLength(1);
+
+    cleanup();
+
+    const { container: layoutContainer } = render(
+      <KBPageLayout
+        breadcrumbTitle="Not Found"
+        sidebarProps={{ items: BASE_ITEMS, currentPath: '/missing' }}
+      >
+        <main>404 body</main>
+      </KBPageLayout>,
+    );
+    expect(layoutContainer.querySelectorAll('main')).toHaveLength(1);
+    expect(screen.getByTestId('studio-workspace-bar').textContent).toContain('Not Found');
+  });
+});

@@ -18,8 +18,8 @@
   min-height: calc(var(--studio-topbar-height, 52px) + var(--safe-top, 0px));
   padding: var(--safe-top, 0px) max(12px, var(--safe-right, 0px)) 0 max(12px, var(--safe-left, 0px));
   background: var(--surface-glass, var(--bg-secondary));
-  backdrop-filter: blur(18px) saturate(180%);
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
   border-bottom: 1px solid var(--border-hairline, var(--border-primary));
   width: 100%;
   min-width: 0;
@@ -175,8 +175,8 @@
   min-height: calc(var(--studio-bottombar-height, 60px) + var(--safe-bottom, 0px));
   padding: 5px max(8px, var(--safe-right, 0px)) max(6px, var(--safe-bottom, 0px)) max(8px, var(--safe-left, 0px));
   background: var(--surface-glass-strong, var(--bg-secondary));
-  backdrop-filter: blur(24px) saturate(200%);
-  -webkit-backdrop-filter: blur(24px) saturate(200%);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
   border-top: 1px solid var(--border-hairline, var(--border-primary));
 }
 

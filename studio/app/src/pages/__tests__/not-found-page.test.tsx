@@ -20,6 +20,7 @@ describe('NotFoundPage', () => {
       </MemoryRouter>,
     );
 
+    expect(screen.getByRole('main')).toBeTruthy();
     expect(screen.getByText('404')).toBeTruthy();
     expect(screen.getByText('Route not found')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Page not found' })).toBeTruthy();
@@ -28,13 +29,13 @@ describe('NotFoundPage', () => {
     expect(screen.getByRole('button', { name: 'Go to Dashboard' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Dashboard' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Projects' }).getAttribute('href')).toBe('/projects');
-    expect(screen.getByRole('link', { name: 'Plugins' }).getAttribute('href')).toBe('/plugins');
+    expect(screen.getByRole('link', { name: 'Marketplace' }).getAttribute('href')).toBe('/marketplace');
     expect(screen.getByRole('link', { name: 'Metrics' }).getAttribute('href')).toBe('/observability/prometheus-metrics');
     expect(screen.getByRole('link', { name: 'Logs' }).getAttribute('href')).toBe('/observability/logs');
-    expect(screen.queryByRole('button', { name: 'Open Plugins' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Install a plugin' })).toBeNull();
   });
 
-  it('renders plugin-specific context and Open Plugins action for /p/* routes', () => {
+  it('renders plugin-specific context and Install a plugin action pointing to /marketplace for /p/* routes', () => {
     render(
       <MemoryRouter initialEntries={['/p/unknown-plugin/overview']}>
         <NotFoundPage />
@@ -42,11 +43,11 @@ describe('NotFoundPage', () => {
     );
 
     expect(screen.getByText('Plugin route unavailable')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Open Plugins' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Install a plugin' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Go to Dashboard' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Dashboard' }).getAttribute('href')).toBe('/');
     expect(screen.getByRole('link', { name: 'Projects' }).getAttribute('href')).toBe('/projects');
-    expect(screen.queryByRole('link', { name: 'Plugins' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Marketplace' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Metrics' }).getAttribute('href')).toBe('/observability/prometheus-metrics');
     expect(screen.getByRole('link', { name: 'Logs' }).getAttribute('href')).toBe('/observability/logs');
     expect(screen.getByText('/p/unknown-plugin/overview')).toBeTruthy();

@@ -18,6 +18,7 @@
     "copied": "Скопировано"
   },
   "status": {
+    "active": "Активно",
     "healthy": "исправно",
     "degraded": "деградация",
     "unhealthy": "неисправно",
@@ -42,7 +43,7 @@
     "rss": "RSS",
     "heapUsed": "Занятая куча",
     "uptime": "Время работы",
-    "eventLoopLag": "Задержка event loop",
+    "eventLoopLag": "Задержка цикла событий",
     "activeOperations": "Активные операции",
     "topOperations": "Топ операций",
     "noSamples": "Нет доступных замеров операций"

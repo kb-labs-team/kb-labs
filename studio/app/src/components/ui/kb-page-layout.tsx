@@ -17,12 +17,11 @@ import { KBMobileChrome } from './kb-mobile-shell';
 import { resolveShellBack } from './resolve-shell-back';
 import styles from './kb-page-layout.module.css';
 
-const { Content: AntContent } = AntLayout;
-
 export interface KBPageLayoutProps {
   sidebarProps: Omit<KBSidebarProps, 'collapsed' | 'onCollapse'>;
   sidebarCollapsed?: boolean;
   onSidebarCollapse?: (collapsed: boolean) => void;
+  breadcrumbTitle?: string;
   children?: React.ReactNode;
 }
 
@@ -30,6 +29,7 @@ export function KBPageLayout({
   sidebarProps,
   sidebarCollapsed,
   onSidebarCollapse,
+  breadcrumbTitle,
   children,
 }: KBPageLayoutProps) {
   const { isMobile, isTablet } = useViewport();
@@ -48,8 +48,8 @@ export function KBPageLayout({
   const activeSection = findItem(sidebarProps.items, sidebarProps.contextKey) ?? current[0] ?? sidebarProps.items[0];
   const sectionKey = activeSection?.key;
   const currentLeaf = current[current.length - 1];
-  const barSectionTitle = activeSection?.label ?? t('shell.studio', undefined, 'Studio');
-  const barLeafTitle = currentLeaf?.label && currentLeaf.label !== barSectionTitle
+  const barSectionTitle = breadcrumbTitle ?? activeSection?.label ?? t('shell.studio', undefined, 'Studio');
+  const barLeafTitle = !breadcrumbTitle && currentLeaf?.label && currentLeaf.label !== barSectionTitle
     ? currentLeaf.label
     : undefined;
   const activeBack = useActiveShellBack();
@@ -211,7 +211,7 @@ export function KBPageLayout({
             })()}
           </header>
         )}
-        <AntContent className={isMobile ? styles.mobileContent : styles.content}>{children}</AntContent>
+        <div className={isMobile ? styles.mobileContent : styles.content}>{children}</div>
       </AntLayout>
     </AntLayout>
   );

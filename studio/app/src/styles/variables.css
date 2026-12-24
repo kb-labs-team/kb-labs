@@ -1,6 +1,7 @@
 /* KB Labs UI Color Kit */
 
 :root {
+  color-scheme: light;
   /* Backgrounds — crisp neutral paper matching dark graphite scale */
   --bg-primary: #FAFAFA;
   --bg-secondary: #FFFFFF;
@@ -82,7 +83,7 @@
   --studio-bottom-inset: 0px;
 
   /* Translucent glass, hairline borders & sheet elevation (light) */
-  --surface-glass: rgba(250, 250, 250, 0.90);
+  --surface-glass: rgba(250, 250, 250, 0.94);
   --surface-glass-strong: rgba(255, 255, 255, 0.96);
   --surface-grouped: #F5F6F8;
   --border-hairline: rgba(9, 9, 11, 0.08);
@@ -105,6 +106,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   /* Backgrounds — matches kblabs.ru dark neutral scale */
   --bg-primary: #09090B;
   --bg-secondary: #0F1014;
@@ -149,8 +151,8 @@
   --shadow-elevated: rgba(255, 255, 255, 0.05); /* Subtle white glow for elevation */
 
   /* Translucent glass, hairline borders & sheet elevation (dark) */
-  --surface-glass: rgba(14, 15, 19, 0.90);
-  --surface-glass-strong: rgba(14, 15, 19, 0.95);
+  --surface-glass: rgba(14, 15, 19, 0.94);
+  --surface-glass-strong: rgba(14, 15, 19, 0.96);
   --surface-grouped: #111218;
   --border-hairline: rgba(255, 255, 255, 0.08);
   --border-hairline-strong: rgba(255, 255, 255, 0.14);

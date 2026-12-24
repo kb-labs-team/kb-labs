@@ -86,6 +86,13 @@
   "experimental": {
     "heading": "Переключатели функций",
     "description": "Дополнительная диагностика и функции в разработке, хранимые на этом устройстве.",
-    "learnMore": "Подробнее"
+    "learnMore": "Подробнее",
+    "flags": {
+      "devtools-panel": {
+        "name": "Панель DevTools",
+        "description": "Плавающая панель диагностики плагинов и EventBus (Ctrl+Shift+D).",
+        "details": "Записывает события загрузки Module Federation и трафик EventBus. Полезна при разработке и отладке плагинов."
+      }
+    }
   }
 }
