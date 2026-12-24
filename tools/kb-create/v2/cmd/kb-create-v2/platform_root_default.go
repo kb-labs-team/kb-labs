@@ -11,6 +11,7 @@ import (
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/gateway"
 	"github.com/kb-labs/create/v2/receipt"
+	"github.com/kb-labs/create/v2/shim"
 	"github.com/kb-labs/create/v2/versionroot"
 )
 
@@ -25,8 +26,9 @@ const platformRootEnv = "KB_PLATFORM_ROOT"
 //     - Corrupt or unreadable index propagates KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE (S-025.10).
 //     - Exactly one canonical root returns that root.
 //     - Two or more canonical roots fail closed with KB_INSTALL_INPUT_REQUIRED listing each root.
-//  4. defaultPlatformRoot() (~/kb-platform).
-func resolvePlatformRoot(explicit, _ string) (string, *diag.Diag) {
+//  4. Validated installation owning the adjacent managed kb shim, when executable is known.
+//  5. defaultPlatformRoot() (~/kb-platform).
+func resolvePlatformRoot(explicit, executable string) (string, *diag.Diag) {
 	if strings.TrimSpace(explicit) != "" {
 		return explicit, nil
 	}
@@ -42,6 +44,11 @@ func resolvePlatformRoot(explicit, _ string) (string, *diag.Diag) {
 	case 1:
 		return canonical[0], nil
 	case 0:
+		if executable != "" {
+			if owner, ok := shim.Owner(executable); ok {
+				return owner, nil
+			}
+		}
 		return defaultPlatformRoot(), nil
 	default:
 		return "", multiplePlatformRootsDiagnostic(canonical)

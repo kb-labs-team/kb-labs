@@ -482,6 +482,118 @@ test_channel_from_configured_base() {
   pass "configured channel base: pointer and assets use the same origin"
 }
 
+# case: S-285.21
+test_mirror_404_falls_back_to_github() {
+  RUN_HOME="$(mktemp -d)"
+  local fakebin log
+  fakebin="$(mktemp -d)"
+  log="$RUN_HOME/curl.log"
+  cat >"$fakebin/curl" <<'SHIM'
+#!/bin/bash
+set -e
+url=""
+outfile=""
+writefmt=""
+args=("$@")
+n=${#args[@]}
+for ((i = 0; i < n; i++)); do
+  case "${args[i]}" in
+    -o) outfile="${args[$((i + 1))]}" ;;
+    -w) writefmt="${args[$((i + 1))]}" ;;
+    http*) url="${args[i]}" ;;
+  esac
+done
+printf '%s\n' "$url" >> "$FAKE_CURL_LOG"
+case "$url" in
+  https://releases.kblabs.ru/*)
+    if [ -n "$outfile" ]; then printf 'not found' >"$outfile"; fi
+    if [ "$writefmt" = '%{http_code}' ]; then printf '404'; fi
+    exit 0
+    ;;
+  https://github.com/kb-labs-team/kb-labs/releases/download/*/checksums.txt)
+    out="$FAKE_CHECKSUM_LINE"
+    ;;
+  https://github.com/kb-labs-team/kb-labs/releases/download/*/release-index.json)
+    out="$FAKE_BIN_CONTENT"
+    ;;
+  https://github.com/kb-labs-team/kb-labs/releases/download/*)
+    out="$FAKE_BIN_CONTENT"
+    ;;
+  *)
+    exit 22
+    ;;
+esac
+if [ -n "$outfile" ]; then printf '%s' "$out" >"$outfile"; else printf '%s' "$out"; fi
+if [ "$writefmt" = '%{http_code}' ]; then printf '200'; fi
+SHIM
+  chmod +x "$fakebin/curl"
+  curated_path "$fakebin"
+  local checksums
+  checksums="$(printf '%s  %s\n%s  release-index.json' "$FAKE_SHA256" "$BINARY_FILE" "$FAKE_SHA256")"
+  RUN_OUT="$(HOME="$RUN_HOME" PATH="$fakebin" FAKE_CURL_LOG="$log" \
+    FAKE_CHECKSUM_LINE="$checksums" FAKE_BIN_CONTENT="$FAKE_BIN_CONTENT" \
+    KB_CREATE_DOWNLOAD_BASE_URL="https://releases.kblabs.ru" \
+    "$SYS_BASH" "$INSTALL_SH" --version v2.122.0-binaries 2>&1)"
+  RUN_CODE=$?
+  if [ "$RUN_CODE" -ne 0 ]; then
+    fail "mirror 404 fallback" "expected exit 0, got $RUN_CODE. Output:\n$RUN_OUT"
+    return
+  fi
+  if ! grep -Fq "https://releases.kblabs.ru/v2.122.0-binaries/$BINARY_FILE" "$log" || \
+     ! grep -Fq "https://github.com/kb-labs-team/kb-labs/releases/download/v2.122.0-binaries/$BINARY_FILE" "$log"; then
+    fail "mirror 404 fallback" "did not try mirror then GitHub Releases. URLs:\n$(cat "$log")"
+    return
+  fi
+  if [ "$(cat "$RUN_HOME/.local/share/kb-create/binary-source" 2>/dev/null)" != "https://github.com/kb-labs-team/kb-labs/releases/download" ]; then
+    fail "mirror 404 fallback" "binary-source did not record working fallback base"
+    return
+  fi
+  pass "mirror 404 fallback: falls back to GitHub Releases and verifies checksum"
+}
+
+# case: S-285.21
+test_mirror_500_does_not_fall_back() {
+  RUN_HOME="$(mktemp -d)"
+  local fakebin log
+  fakebin="$(mktemp -d)"
+  log="$RUN_HOME/curl.log"
+  cat >"$fakebin/curl" <<'SHIM'
+#!/bin/bash
+set -e
+url=""
+outfile=""
+writefmt=""
+args=("$@")
+n=${#args[@]}
+for ((i = 0; i < n; i++)); do
+  case "${args[i]}" in
+    -o) outfile="${args[$((i + 1))]}" ;;
+    -w) writefmt="${args[$((i + 1))]}" ;;
+    http*) url="${args[i]}" ;;
+  esac
+done
+printf '%s\n' "$url" >> "$FAKE_CURL_LOG"
+if [ -n "$outfile" ]; then printf 'server error' >"$outfile"; fi
+if [ "$writefmt" = '%{http_code}' ]; then printf '500'; fi
+exit 0
+SHIM
+  chmod +x "$fakebin/curl"
+  curated_path "$fakebin"
+  RUN_OUT="$(HOME="$RUN_HOME" PATH="$fakebin" FAKE_CURL_LOG="$log" \
+    KB_CREATE_DOWNLOAD_BASE_URL="https://releases.kblabs.ru" \
+    "$SYS_BASH" "$INSTALL_SH" --version v2.122.0-binaries 2>&1)"
+  RUN_CODE=$?
+  if [ "$RUN_CODE" -eq 0 ]; then
+    fail "mirror 500 no fallback" "expected non-zero exit on HTTP 500"
+    return
+  fi
+  if grep -Fq "github.com" "$log"; then
+    fail "mirror 500 no fallback" "unexpected fallback to GitHub on HTTP 500. URLs:\n$(cat "$log")"
+    return
+  fi
+  pass "mirror 500 no fallback: fails closed without falling back"
+}
+
 # ── run everything ───────────────────────────────────────────────────────────
 
 if [ ! -f "$INSTALL_SH" ]; then
@@ -498,6 +610,8 @@ case "$(uname -s)" in
 esac
 
 test_channel_from_configured_base
+test_mirror_404_falls_back_to_github
+test_mirror_500_does_not_fall_back
 test_success_path
 test_xdg_saved_index
 test_download_base_override

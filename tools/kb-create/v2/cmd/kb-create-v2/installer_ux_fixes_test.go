@@ -1,0 +1,385 @@
+package v2cli
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	clikitcommand "github.com/kb-labs/clikit/command"
+	"github.com/kb-labs/create/v2/catalog"
+	"github.com/kb-labs/create/v2/contracts"
+	"github.com/kb-labs/create/v2/shim"
+)
+
+// case: S-285.20
+func TestMutuallyExclusivePlatformFlagsHintAndNoRetry(t *testing.T) {
+	home := installCanaryIndex(t)
+	root := filepath.Join(home, "platform")
+	for _, verb := range []string{"plan", "update"} {
+		t.Run(verb, func(t *testing.T) {
+			args := []string{verb, "--platform-root", root, "--platform-channel", "stable", "--platform-version", "2.122.0"}
+			var out, stderr bytes.Buffer
+			code := clikitcommand.Execute(newRootCommand(), args, &out, &stderr)
+			if code.Code() == 0 {
+				t.Fatalf("%s unexpectedly succeeded", verb)
+			}
+			visible := out.String() + stderr.String()
+			if !strings.Contains(visible, contracts.CodeInputRequired) {
+				t.Fatalf("missing %s: %s", contracts.CodeInputRequired, visible)
+			}
+			if !strings.Contains(visible, "--platform-channel") || !strings.Contains(visible, "--platform-version") {
+				t.Fatalf("hint must mention both CLI flags: %s", visible)
+			}
+			if strings.Contains(visible, "request JSON") {
+				t.Fatalf("CLI flag error leaked internal 'request JSON' wording: %s", visible)
+			}
+			if strings.Contains(visible, "Retry:") {
+				t.Fatalf("contradictory Retry hint echoed the invalid command: %s", visible)
+			}
+		})
+	}
+}
+
+func sealedCatalogBytes(t *testing.T, version string, channel contracts.Channel) []byte {
+	t.Helper()
+	cat := testReleaseCatalog(t, version)
+	cat.Channels = map[contracts.Channel]string{channel: version}
+	cat.Platforms[0].Config = []catalog.ConfigRequirement{
+		{ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`},
+	}
+	cat.Platforms[0].Host = testHostOnFreePort(t)
+	for i := range cat.Platforms[0].Binaries {
+		asset := cat.Platforms[0].Binaries[i].ID
+		cat.Platforms[0].Binaries[i].URL = fmt.Sprintf("https://example.test/v%s-binaries/%s", version, asset)
+	}
+	cat.Platforms[0].Profiles = map[string]contracts.ServiceGraph{
+		"default": {PlatformVersion: version, Services: []contracts.Service{{ID: "gateway", Command: "gateway", Port: freeLoopbackPort(t)}}},
+	}
+	sealed, err := sealTestCatalog(t, cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// case: S-285.22
+func TestUpdateAutoRefreshesStaleOrInvalidSavedReleaseIndex(t *testing.T) {
+	t.Run("corrupt cached index refreshes with verified checksum and seal", func(t *testing.T) {
+		home := t.TempDir()
+		xdg := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_DATA_HOME", xdg)
+		indexPath := savedReleaseIndex(home)
+		if err := os.MkdirAll(filepath.Dir(indexPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(indexPath, []byte("{corrupt"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fresh := sealedCatalogBytes(t, "2.122.0", contracts.ChannelStable)
+		sum := fmt.Sprintf("%x", sha256.Sum256(fresh))
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v2.122.0-binaries/checksums.txt":
+				_, _ = fmt.Fprintf(w, "%s  release-index.json\n", sum)
+			case "/v2.122.0-binaries/release-index.json":
+				_, _ = w.Write(fresh)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+		t.Setenv("KB_CREATE_DOWNLOAD_BASE_URL", server.URL)
+
+		resolved, failure := resolvePlan(planInput{
+			Operation: "update",
+			Direct:    directRequest{PlatformRoot: filepath.Join(home, "platform"), PlatformVersion: "2.122.0"},
+		})
+		if failure != nil {
+			t.Fatalf("expected auto-refresh to succeed, got: %+v (%v)", failure, failure.Cause)
+		}
+		if resolved.Plan.ServiceGraph.PlatformVersion != "2.122.0" {
+			t.Fatalf("resolved version = %q, want 2.122.0", resolved.Plan.ServiceGraph.PlatformVersion)
+		}
+		saved, err := os.ReadFile(indexPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(saved, fresh) {
+			t.Fatal("cached release-index.json was not updated atomically")
+		}
+	})
+
+	t.Run("missing version triggers refresh with HTTP 404 fallback", func(t *testing.T) {
+		home := t.TempDir()
+		xdg := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_DATA_HOME", xdg)
+		indexPath := savedReleaseIndex(home)
+		if err := os.MkdirAll(filepath.Dir(indexPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		stale := sealedCatalogBytes(t, "2.121.0", contracts.ChannelStable)
+		if err := os.WriteFile(indexPath, stale, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fresh := sealedCatalogBytes(t, "2.122.0", contracts.ChannelStable)
+		sum := fmt.Sprintf("%x", sha256.Sum256(fresh))
+		fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v2.122.0-binaries/checksums.txt":
+				_, _ = fmt.Fprintf(w, "%s  release-index.json\n", sum)
+			case "/v2.122.0-binaries/release-index.json":
+				_, _ = w.Write(fresh)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer fallback.Close()
+		mirror := httptest.NewServer(http.NotFoundHandler())
+		defer mirror.Close()
+
+		prevFallback := releaseIndexFallbackBaseURL
+		releaseIndexFallbackBaseURL = fallback.URL
+		defer func() { releaseIndexFallbackBaseURL = prevFallback }()
+		t.Setenv("KB_CREATE_DOWNLOAD_BASE_URL", mirror.URL)
+
+		resolved, failure := resolvePlan(planInput{
+			Operation: "update",
+			Direct:    directRequest{PlatformRoot: filepath.Join(home, "platform"), PlatformVersion: "2.122.0"},
+		})
+		if failure != nil {
+			t.Fatalf("expected missing-version refresh with fallback to succeed, got: %+v (%v)", failure, failure.Cause)
+		}
+		if resolved.Plan.ServiceGraph.PlatformVersion != "2.122.0" {
+			t.Fatalf("resolved version = %q, want 2.122.0", resolved.Plan.ServiceGraph.PlatformVersion)
+		}
+	})
+
+	t.Run("checksum mismatch fails closed and preserves cached file", func(t *testing.T) {
+		home := t.TempDir()
+		xdg := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_DATA_HOME", xdg)
+		indexPath := savedReleaseIndex(home)
+		if err := os.MkdirAll(filepath.Dir(indexPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(indexPath, []byte("{corrupt"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fresh := sealedCatalogBytes(t, "2.122.0", contracts.ChannelStable)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v2.122.0-binaries/checksums.txt":
+				_, _ = fmt.Fprintln(w, "0000000000000000000000000000000000000000000000000000000000000000  release-index.json")
+			case "/v2.122.0-binaries/release-index.json":
+				_, _ = w.Write(fresh)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+		t.Setenv("KB_CREATE_DOWNLOAD_BASE_URL", server.URL)
+
+		_, failure := resolvePlan(planInput{
+			Operation: "update",
+			Direct:    directRequest{PlatformRoot: filepath.Join(home, "platform"), PlatformVersion: "2.122.0"},
+		})
+		if failure == nil || failure.Code != contracts.CodeReleaseIndexInvalid {
+			t.Fatalf("expected %s on checksum mismatch, got: %#v", contracts.CodeReleaseIndexInvalid, failure)
+		}
+		if !strings.Contains(failure.Hint, "checksum mismatch") {
+			t.Fatalf("hint omitted checksum mismatch detail: %q", failure.Hint)
+		}
+		data, err := os.ReadFile(indexPath)
+		if err != nil || string(data) != "{corrupt" {
+			t.Fatalf("failed refresh mutated cached index: %q (%v)", string(data), err)
+		}
+	})
+
+	t.Run("explicit --index never auto-refreshes", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		explicit := filepath.Join(t.TempDir(), "explicit-bad.json")
+		if err := os.WriteFile(explicit, []byte("{bad"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		hits := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits++
+			http.NotFound(w, r)
+		}))
+		defer server.Close()
+		t.Setenv("KB_CREATE_DOWNLOAD_BASE_URL", server.URL)
+
+		_, failure := resolvePlan(planInput{
+			Operation: "update",
+			Index:     explicit,
+			Direct:    directRequest{PlatformRoot: filepath.Join(home, "platform"), PlatformVersion: "2.122.0"},
+		})
+		if failure == nil || failure.Code != contracts.CodeReleaseIndexInvalid {
+			t.Fatalf("expected %s, got: %#v", contracts.CodeReleaseIndexInvalid, failure)
+		}
+		if hits != 0 {
+			t.Fatalf("explicit --index triggered %d network requests", hits)
+		}
+	})
+}
+
+// case: S-285.23
+func TestUpdateDropsStaleLoopbackMarketplaceURL(t *testing.T) {
+	home := installCanaryIndex(t)
+	index := savedReleaseIndex(home)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	const loopbackURL = "http://127.0.0.1:4873"
+	const publicRegistry = "https://registry.npmjs.org"
+
+	writeActive := func(t *testing.T, channel contracts.Channel) string {
+		t.Helper()
+		root := filepath.Join(t.TempDir(), "platform")
+		active := contracts.ResolvedInstallPlan{
+			PlatformChannel:   string(channel),
+			Registry:          loopbackURL,
+			MarketplaceNpmURL: loopbackURL,
+			Request: contracts.InstallRequest{
+				Platform: contracts.VersionSelector{Channel: channel},
+				MarketplaceSources: &contracts.MarketplaceSources{
+					NpmURL: loopbackURL,
+				},
+			},
+		}
+		writeVersionedReceipt(t, root, contracts.InstallReceipt{ID: "loopback-before-update", Plan: active})
+		return root
+	}
+
+	t.Run("explicit non-loopback --registry drops stale loopback npmUrl", func(t *testing.T) {
+		root := writeActive(t, contracts.ChannelCanary)
+		resolved, failure := resolvePlan(planInput{
+			Operation: "update",
+			Index:     index,
+			Direct:    directRequest{PlatformRoot: root, PlatformVersion: "2.121.0-canary.cec6dacc6", Registry: publicRegistry},
+		})
+		if failure != nil {
+			t.Fatalf("resolve update: %+v (%v)", failure, failure.Cause)
+		}
+		if resolved.Plan.MarketplaceNpmURL != publicRegistry {
+			t.Fatalf("MarketplaceNpmURL = %q, want %q", resolved.Plan.MarketplaceNpmURL, publicRegistry)
+		}
+		if resolved.Plan.Request.MarketplaceSources != nil && resolved.Plan.Request.MarketplaceSources.NpmURL != "" {
+			t.Fatalf("stale loopback npmUrl persisted: %+v", resolved.Plan.Request.MarketplaceSources)
+		}
+	})
+
+	t.Run("switching to stable drops stale loopback npmUrl and registry", func(t *testing.T) {
+		stableIndex := filepath.Join(t.TempDir(), "stable.json")
+		if err := os.WriteFile(stableIndex, sealedCatalogBytes(t, "2.122.0", contracts.ChannelStable), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		root := writeActive(t, contracts.ChannelCanary)
+		resolved, failure := resolvePlan(planInput{
+			Operation: "update",
+			Index:     stableIndex,
+			Direct:    directRequest{PlatformRoot: root, PlatformChannel: "stable"},
+		})
+		if failure != nil {
+			t.Fatalf("resolve update: %+v (%v)", failure, failure.Cause)
+		}
+		if isLoopbackURL(resolved.Plan.MarketplaceNpmURL) || isLoopbackURL(resolved.Plan.Registry) {
+			t.Fatalf("stale loopback URL persisted: registry=%q marketplaceNpm=%q", resolved.Plan.Registry, resolved.Plan.MarketplaceNpmURL)
+		}
+		if resolved.Plan.Request.MarketplaceSources != nil && isLoopbackURL(resolved.Plan.Request.MarketplaceSources.NpmURL) {
+			t.Fatalf("stale loopback MarketplaceSources persisted: %+v", resolved.Plan.Request.MarketplaceSources)
+		}
+	})
+
+	t.Run("staying on canary without non-loopback --registry keeps recorded URL", func(t *testing.T) {
+		root := writeActive(t, contracts.ChannelCanary)
+		resolved, failure := resolvePlan(planInput{
+			Operation: "update",
+			Index:     index,
+			Direct:    directRequest{PlatformRoot: root, PlatformVersion: "2.121.0-canary.cec6dacc6"},
+		})
+		if failure != nil {
+			t.Fatalf("resolve update: %+v (%v)", failure, failure.Cause)
+		}
+		if resolved.Plan.MarketplaceNpmURL != loopbackURL {
+			t.Fatalf("MarketplaceNpmURL = %q, want preserved %q", resolved.Plan.MarketplaceNpmURL, loopbackURL)
+		}
+	})
+}
+
+// case: PC-003.2, S-025.12
+func TestDoctorMissingReceiptOmitsRawOSErrorAndShimFallbackResolvesOwner(t *testing.T) {
+	t.Run("doctor missing receipt hides raw open error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		args := []string{"doctor", "--platform-root", filepath.Join(t.TempDir(), "absent-root"), "--json"}
+		if code := clikitcommand.Execute(newRootCommand(), args, &stdout, &stderr); code.Code() != 1 {
+			t.Fatalf("exit = %d, want 1", code.Code())
+		}
+		visible := stdout.String() + stderr.String()
+		if !strings.Contains(visible, contracts.CodeReceiptUnavailable) {
+			t.Fatalf("missing %s: %s", contracts.CodeReceiptUnavailable, visible)
+		}
+		if strings.Contains(visible, "no such file or directory") || strings.Contains(visible, "receipt.json:") {
+			t.Fatalf("raw OS receipt error leaked: %s", visible)
+		}
+	})
+
+	t.Run("empty gateway index falls back to validated shim owner", func(t *testing.T) {
+		isolateLauncherEnv(t)
+		root := filepath.Join(t.TempDir(), "owned-platform")
+		writeVersionedReceipt(t, root, contracts.InstallReceipt{
+			ID: "shim-owner-receipt",
+			Plan: contracts.ResolvedInstallPlan{
+				ServiceGraph: contracts.ServiceGraph{PlatformVersion: "2.122.0"},
+			},
+		})
+		layoutRoot, err := activePlatformRoot(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binDir := t.TempDir()
+		launcher := filepath.Join(binDir, "kb-create")
+		if err := os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cliEntry := filepath.Join(layoutRoot, "node_modules", "@kb-labs", "cli-bin", "dist", "bin.js")
+		if err := os.MkdirAll(filepath.Dir(cliEntry), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cliEntry, []byte(""), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := shim.Ensure(launcher, layoutRoot); err != nil {
+			t.Fatal(err)
+		}
+		got, failure := resolvePlatformRoot("", launcher)
+		if failure != nil {
+			t.Fatalf("unexpected failure: %v", failure)
+		}
+		wantCanonical, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			wantCanonical = root
+		}
+		gotCanonical, err := filepath.EvalSymlinks(got)
+		if err != nil {
+			gotCanonical = got
+		}
+		if gotCanonical != wantCanonical {
+			t.Fatalf("got %q, want shim owner %q", got, root)
+		}
+	})
+}

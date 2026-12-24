@@ -76,7 +76,7 @@ It uses the release index saved by `install.sh` and defaults the platform root
 to `~/kb-platform`. It gathers scenario answers, resolves and displays the
 plan, then applies that plan through the same engine used by CI. Local access
 is the default; secured access remains available in the scenario. After
-installation, run `cd ~/any-project && kb commit`.
+installation, run `kb project add <path>`.
 
 ## Scenarios
 
