@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/shared-daemon",
   "description": "Universal process-lifecycle bootstrapper for KB Labs daemon services",
-  "version": "2.121.0",
+  "version": "2.122.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

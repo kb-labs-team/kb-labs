@@ -4,7 +4,7 @@
   "kbLabs": {
     "catalogRole": "owner"
   },
-  "version": "2.121.0",
+  "version": "2.122.0",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",

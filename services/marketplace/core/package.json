@@ -4,7 +4,7 @@
     "catalogRole": "writer"
   },
   "description": "Marketplace service — unified install/uninstall/enable/disable for all entity types",
-  "version": "2.121.0",
+  "version": "2.122.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

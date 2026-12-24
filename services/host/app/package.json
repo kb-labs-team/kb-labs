@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/host-app",
   "description": "Machine-level host: one process running gateway, marketplace and state daemon; plus the kb-recover account recovery tool",
-  "version": "2.121.0",
+  "version": "2.122.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

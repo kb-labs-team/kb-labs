@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/core-ipc",
   "description": "IPC transport layer for KB Labs platform (Unix sockets, process IPC)",
-  "version": "2.121.0",
+  "version": "2.122.0",
   "type": "module",
   "author": {
     "name": "Kirill Baranov",
