@@ -167,7 +167,8 @@ if [ "${OIDC_E2E_ENABLED:-false}" = "true" ]; then
       "email-password": {type: "email-password"},
       corp: {
         type: "oidc", issuer: $issuer, clientId: $clientId,
-        clientSecretEnv: "OIDC_CORP_CLIENT_SECRET", scopes: ["openid", "email"], pkce: true
+        clientSecretEnv: "OIDC_CORP_CLIENT_SECRET", scopes: ["openid", "email"], pkce: true,
+        assurance: { allowVerifiedEmailLinking: true }
       }
     }')
   # The writer treats the provider name and clientSecretEnv field as secret keys.

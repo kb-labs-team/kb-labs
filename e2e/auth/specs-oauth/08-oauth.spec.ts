@@ -16,17 +16,68 @@ import { test, expect } from '@playwright/test'
 import { unwrapGatewaySuccess } from '@kb-labs/e2e-shared/auth.js'
 import {
   ADMIN_EMAIL,
+  ADMIN_PASSWORD,
+  loginAs,
   waitForDashboard,
   waitForCookies,
   cookieMap,
 } from '../fixtures/auth.js'
 
-// The gateway maps the IdP-asserted email onto an existing active user (DD-7:
-// no JIT provisioning). The bootstrap admin already exists with this email, so
-// it is the natural identity to drive the happy-path login with.
-const OIDC_EMAIL = ADMIN_EMAIL
+// Under ADR-0063, verified-email OIDC auto-linking is intentionally refused for
+// bootstrap Owner accounts. Create and activate a dedicated non-owner member in
+// beforeAll so the happy-path OIDC round-trip exercises real verified linking.
+const OIDC_EMAIL = `oidc-member-${Date.now()}@kb-cloud.test`
+const STUDIO_HTTPS = process.env.OAUTH_STUDIO_URL ?? 'https://kb-cloud.kblabs.ru'
 
 test.describe('OAuth/OIDC redirect login', () => {
+  test.beforeAll(async ({ browser }) => {
+    const adminCtx = await browser.newContext({
+      baseURL: STUDIO_HTTPS,
+      ignoreHTTPSErrors: true,
+    })
+    let memberCtx: Awaited<ReturnType<typeof browser.newContext>> | undefined
+    try {
+      const adminPage = await adminCtx.newPage()
+      await loginAs(adminPage, ADMIN_EMAIL, ADMIN_PASSWORD)
+      await waitForDashboard(adminPage, 15_000)
+      await waitForCookies(adminCtx, ['kb_access', 'kb_csrf'], 10_000)
+      const adminCookies = await cookieMap(adminCtx)
+      const csrf = adminCookies['kb_csrf'] ?? ''
+
+      const inviteRes = await adminPage.request.post('/api/auth/invites', {
+        data: { email: OIDC_EMAIL, role: 'member' },
+        headers: {
+          'Sec-Fetch-Site': 'same-origin',
+          'X-CSRF-Token': csrf,
+          'Content-Type': 'application/json',
+        },
+      })
+      expect(inviteRes.ok(), `invite failed: ${inviteRes.status()} ${await inviteRes.text()}`).toBe(true)
+      const inviteBody = unwrapGatewaySuccess<{ activationUrl: string }>(await inviteRes.json())
+      const parsed = new URL(inviteBody.activationUrl)
+      const token =
+        parsed.searchParams.get('token') ||
+        parsed.pathname.split('/').filter(Boolean).at(-1) ||
+        ''
+      expect(token, 'invite activation token must be present').toBeTruthy()
+
+      memberCtx = await browser.newContext({
+        baseURL: STUDIO_HTTPS,
+        ignoreHTTPSErrors: true,
+      })
+      const memberPage = await memberCtx.newPage()
+      await memberPage.goto(`/activate/${token}`)
+      await memberPage.waitForSelector('input[id="activate-password"]')
+      await memberPage.fill('input[id="activate-password"]', 'OidcMemberPass123!')
+      await memberPage.fill('input[id="activate-confirm"]', 'OidcMemberPass123!')
+      await memberPage.click('button[type="submit"]')
+      await waitForDashboard(memberPage, 15_000)
+    } finally {
+      await memberCtx?.close()
+      await adminCtx.close()
+    }
+  })
+
   test('shows a "Continue with corp" button discovered from /auth/providers', async ({ page }) => {
     await page.goto('/login')
     const link = page.getByRole('link', { name: /continue with corp/i })
