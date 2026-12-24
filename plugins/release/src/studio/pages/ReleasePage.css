@@ -1,0 +1,466 @@
+/* Scoped styles for Release Manager Studio product UI.
+ * Uses only Studio CSS design tokens from variables.css (Light + Dark).
+ * Zero hardcoded colors, zero ad-hoc pixel media queries.
+ */
+
+.kb-rel-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+}
+
+/* ── Tier 2: Pending Approval Banner ───────────────────────────────────────── */
+
+.kb-rel-approval {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 16px 20px;
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-hairline-strong);
+  box-shadow: var(--shadow-card-subtle);
+}
+
+.kb-rel-approval--breaking {
+  background: var(--status-warning-bg);
+  border-color: var(--status-warning-border);
+}
+
+.kb-rel-approval--compact {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 14px 16px;
+  gap: 12px;
+}
+
+.kb-rel-approval-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.kb-rel-approval-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kb-rel-approval-title {
+  font-family: var(--font-heading);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-rel-approval-desc {
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.kb-rel-approval-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ── Tier 2: Calm 3-Channel Status Strip (single L1 container) ─────────────── */
+
+.kb-rel-channels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-hairline);
+  overflow: hidden;
+}
+
+.kb-rel-channels--stacked {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.kb-rel-channel-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 20px;
+  min-width: 0;
+}
+
+.kb-rel-channel-cell + .kb-rel-channel-cell {
+  border-left: 1px solid var(--border-hairline);
+}
+
+.kb-rel-channels--stacked .kb-rel-channel-cell + .kb-rel-channel-cell {
+  border-left: none;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.kb-rel-channel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kb-rel-channel-label {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.kb-rel-channel-version {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-rel-channel-version--empty {
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+
+.kb-rel-channel-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-rel-dot-sep {
+  color: var(--text-tertiary);
+  user-select: none;
+}
+
+/* ── Tier 3: Continuous Release Timeline & Changelog Surface ───────────────── */
+
+.kb-rel-surface {
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-hairline);
+  overflow: hidden;
+}
+
+.kb-rel-surface-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.kb-rel-surface-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.kb-rel-surface-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.kb-rel-surface-count {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-rel-timeline-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.kb-rel-row-wrap {
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.kb-rel-row-wrap:last-child {
+  border-bottom: none;
+}
+
+.kb-rel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 14px 20px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.kb-rel-row:hover {
+  background: var(--bg-hover);
+}
+
+.kb-rel-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.kb-rel-row--compact {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 14px 16px;
+}
+
+.kb-rel-row-primary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.kb-rel-row-version {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-rel-row-scope {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-rel-row-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-rel-row--compact .kb-rel-row-right {
+  justify-content: space-between;
+  width: 100%;
+}
+
+.kb-rel-row-preview {
+  padding: 0 20px 14px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kb-rel-row-preview--compact {
+  padding: 0 16px 14px 16px;
+}
+
+.kb-rel-surface-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+/* ── Grouped Changelog Reader ──────────────────────────────────────────────── */
+
+.kb-rel-changelog-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.kb-rel-changelog-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-rel-changelog-heading {
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.kb-rel-changelog-heading--breaking {
+  color: var(--warning-text);
+}
+
+.kb-rel-changelog-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--text-primary);
+}
+
+.kb-rel-changelog-preview-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+/* ── Drawer Layout ─────────────────────────────────────────────────────────── */
+
+.kb-rel-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.kb-rel-drawer-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-rel-drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kb-rel-drawer-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kb-rel-drawer-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+/* ── Tier 4: Quiet Technical Disclosure ────────────────────────────────────── */
+
+.kb-rel-disclosure {
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-secondary);
+  overflow: hidden;
+}
+
+.kb-rel-mono {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-rel-sha-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ── Header actions & Versions strip ───────────────────────────────────────── */
+
+.kb-rel-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kb-rel-inline-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.kb-rel-link {
+  font-size: 12px;
+  color: var(--link);
+  text-decoration: none;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.kb-rel-link:hover {
+  color: var(--link-hover);
+  text-decoration: underline;
+}
+
+.kb-rel-mobile-card {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-rel-mobile-card:last-child {
+  border-bottom: none;
+}
+
+.kb-rel-mobile-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kb-rel-empty-wrap {
+  padding: 28px 16px;
+}

@@ -1,37 +1,45 @@
 /**
- * Release Manager main page with scope-based workflow
+ * Releases — human-first Studio product screen.
+ *
+ * Hierarchy:
+ *   Tier 1: Typographic header, quiet scope switcher, single inverse primary CTA
+ *   Tier 2: Pending approval banner (when real data exists) + 3-channel status strip
+ *   Tier 3: Release timeline & changelog reader (Overview) / Versions / Prepare
+ *   Tier 4: Technical details collapsed inside drawers & accordions
  */
 
 import * as React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  UIPage,
-  UIPageHeader,
-  UITabs,
-  UISelect,
-  UISegmented,
-  UISpace,
   UIAccordion,
+  UIButton,
   UIDescriptions,
   UIDescriptionsItem,
+  UIPage,
+  UIPageHeader,
+  UISegmented,
+  UISelect,
+  UISpace,
+  UITabs,
   UITag,
   useData,
   usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import { ReleaseStepper } from '../components/ReleaseStepper';
 import { ReleaseTrainStepper } from '../components/train/ReleaseTrainStepper';
-import { HistoryTab } from '../components/HistoryTab';
 import { OverviewTab } from '../components/OverviewTab';
 import { VersionsTab } from '../components/VersionsTab';
+import { resolveReleaseTab, type ReleasePageTab } from '../components/release-ui-logic';
 import type { ScopesResponse } from '../../contracts/index.js';
+import './ReleasePage.css';
 
-const DEFAULT_TAB = 'overview';
 type FlowMode = 'train' | 'legacy';
 
 function ReleasePage() {
   const { t } = usePluginI18n('@kb-labs/release');
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedScope = searchParams.get('scope') ?? '';
+  const activeTab = resolveReleaseTab(searchParams.get('tab'));
   const flowMode: FlowMode = searchParams.get('mode') === 'legacy' ? 'legacy' : 'train';
 
   const setFlowMode = (mode: FlowMode) => {
@@ -55,28 +63,47 @@ function ReleasePage() {
     });
   };
 
-  const setActiveTab = (tab: string) => {
+  const setActiveTab = (tab: ReleasePageTab) => {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
-      if (tab === DEFAULT_TAB) {
+      if (tab === 'overview') {
         next.delete('tab');
       } else {
         next.set('tab', tab);
       }
+      next.delete('promote');
       return next;
     });
   };
 
-  const goToFlow = () => {
+  const goToPrepare = () => {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
-      next.set('tab', 'flow');
+      next.set('tab', 'prepare');
       next.delete('step');
       return next;
     });
   };
 
-  const goToHistory = () => setActiveTab('history');
+  const goToTrainApproval = (trainId: string) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('tab', 'prepare');
+      next.set('trainId', trainId);
+      next.set('trainStep', 'approval');
+      next.delete('mode');
+      return next;
+    });
+  };
+
+  const goToPromote = (version: string) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('tab', 'versions');
+      next.set('promote', version);
+      return next;
+    });
+  };
 
   const { data: scopesData, isLoading: scopesLoading } = useData<ScopesResponse>('/v1/plugins/release/scopes');
 
@@ -86,13 +113,23 @@ function ReleasePage() {
       const firstScope = scopesData.scopes[0];
       setSelectedScope(rootScope?.id ?? firstScope?.id ?? '');
     }
-  }, [scopesData]);
+  }, [scopesData, selectedScope]);
 
   const currentScope = scopesData?.scopes?.find((s) => s.id === selectedScope);
 
+  const scopeOptions = React.useMemo(
+    () =>
+      scopesData?.scopes?.map((s) => ({
+        label: s.id === 'root' ? 'Platform' : s.name,
+        value: s.id,
+      })) ?? [],
+    [scopesData?.scopes],
+  );
+
   const tabs = (
     <UITabs
-      syncUrl="search"
+      activeKey={activeTab}
+      onChange={(key) => setActiveTab(resolveReleaseTab(key))}
       items={[
         {
           key: 'overview',
@@ -102,68 +139,10 @@ function ReleasePage() {
               scope={currentScope}
               selectedScope={selectedScope}
               scopesLoading={scopesLoading}
-              onStartRelease={goToFlow}
-              onViewHistory={goToHistory}
+              onPrepareRelease={goToPrepare}
+              onOpenTrainApproval={goToTrainApproval}
+              onOpenPromote={goToPromote}
             />
-          ),
-        },
-        {
-          key: 'flow',
-          label: t('page.tabs.train', undefined, 'Release Train'),
-          children: (
-            <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <UISegmented
-                  size="small"
-                  value={flowMode}
-                  onChange={(val) => setFlowMode(val as FlowMode)}
-                  options={[
-                    { label: t('page.flowMode.train', undefined, '6-step Release Train'), value: 'train' },
-                    { label: t('page.flowMode.legacy', undefined, 'Legacy Package Flow'), value: 'legacy' },
-                  ]}
-                />
-              </div>
-
-              {flowMode === 'train' ? (
-                <ReleaseTrainStepper />
-              ) : (
-                <>
-                  {currentScope && (
-                    <UIAccordion
-                      size="small"
-                      style={{ marginBottom: 16 }}
-                      items={[
-                        {
-                          key: 'scope-info',
-                          label: currentScope.currentVersion
-                            ? `${currentScope.name} v${currentScope.currentVersion}`
-                            : currentScope.name,
-                          extra: <UITag>{currentScope.type}</UITag>,
-                          children: (
-                            <UIDescriptions size="small" column={1} bordered>
-                              <UIDescriptionsItem label={t('page.scope.packageName', undefined, 'Package Name')}>{currentScope.id}</UIDescriptionsItem>
-                              {currentScope.currentVersion && (
-                                <UIDescriptionsItem label={t('page.scope.currentVersion', undefined, 'Current Version')}>{currentScope.currentVersion}</UIDescriptionsItem>
-                              )}
-                              {currentScope.description && (
-                                <UIDescriptionsItem label={t('page.scope.description', undefined, 'Description')}>{currentScope.description}</UIDescriptionsItem>
-                              )}
-                              <UIDescriptionsItem label={t('page.scope.path', undefined, 'Path')}>
-                                <code style={{ fontSize: 12 }}>{currentScope.path}</code>
-                              </UIDescriptionsItem>
-                              <UIDescriptionsItem label={t('page.scope.type', undefined, 'Type')}>
-                                <UITag>{currentScope.type}</UITag>
-                              </UIDescriptionsItem>
-                            </UIDescriptions>
-                          ),
-                        },
-                      ]}
-                    />
-                  )}
-                  <ReleaseStepper selectedScope={selectedScope} selectedScopePath={currentScope?.path} />
-                </>
-              )}
-            </UISpace>
           ),
         },
         {
@@ -172,9 +151,78 @@ function ReleasePage() {
           children: <VersionsTab />,
         },
         {
-          key: 'history',
-          label: t('page.tabs.history', undefined, 'History'),
-          children: <HistoryTab selectedScope={selectedScope} />,
+          key: 'prepare',
+          label: t('page.tabs.prepare', undefined, 'Prepare'),
+          children: (
+            <div className="kb-rel-stack">
+              <div className="kb-rel-inline-meta">
+                <span className="kb-rel-approval-desc">
+                  {t(
+                    'page.prepare.subtitle',
+                    undefined,
+                    'Configure scope, review changes, rehearse safely, and approve before publishing.',
+                  )}
+                </span>
+                <UISegmented
+                  size="small"
+                  value={flowMode}
+                  onChange={(val) => setFlowMode(val as FlowMode)}
+                  options={[
+                    { label: t('page.flowMode.train', undefined, 'Release Train'), value: 'train' },
+                    { label: t('page.flowMode.legacy', undefined, 'Package flow'), value: 'legacy' },
+                  ]}
+                />
+              </div>
+
+              {flowMode === 'train' ? (
+                <ReleaseTrainStepper />
+              ) : (
+                <UISpace direction="vertical" size="middle" style={{ width: '100%' }}>
+                  {currentScope && (
+                    <div className="kb-rel-disclosure">
+                      <UIAccordion
+                        ghost
+                        size="small"
+                        items={[
+                          {
+                            key: 'scope-info',
+                            label: currentScope.currentVersion
+                              ? `${currentScope.name} v${currentScope.currentVersion}`
+                              : currentScope.name,
+                            extra: <UITag>{currentScope.type}</UITag>,
+                            children: (
+                              <UIDescriptions size="small" column={1} bordered>
+                                <UIDescriptionsItem label={t('page.scope.packageName', undefined, 'Package name')}>
+                                  {currentScope.id}
+                                </UIDescriptionsItem>
+                                {currentScope.currentVersion && (
+                                  <UIDescriptionsItem label={t('page.scope.currentVersion', undefined, 'Current version')}>
+                                    <span className="kb-rel-mono">{currentScope.currentVersion}</span>
+                                  </UIDescriptionsItem>
+                                )}
+                                {currentScope.description && (
+                                  <UIDescriptionsItem label={t('page.scope.description', undefined, 'Description')}>
+                                    {currentScope.description}
+                                  </UIDescriptionsItem>
+                                )}
+                                <UIDescriptionsItem label={t('page.scope.path', undefined, 'Path')}>
+                                  <span className="kb-rel-mono">{currentScope.path}</span>
+                                </UIDescriptionsItem>
+                                <UIDescriptionsItem label={t('page.scope.type', undefined, 'Type')}>
+                                  <UITag>{currentScope.type}</UITag>
+                                </UIDescriptionsItem>
+                              </UIDescriptions>
+                            ),
+                          },
+                        ]}
+                      />
+                    </div>
+                  )}
+                  <ReleaseStepper selectedScope={selectedScope} selectedScopePath={currentScope?.path} />
+                </UISpace>
+              )}
+            </div>
+          ),
         },
       ]}
     />
@@ -183,26 +231,31 @@ function ReleasePage() {
   return (
     <UIPage>
       <UIPageHeader
-        title={t('page.title', undefined, 'Release Manager')}
-        description={t('page.description', undefined, 'Plan, execute, and audit releases across your workspace')}
+        title={t('page.title', undefined, 'Releases')}
+        description={t('page.description', undefined, 'Channel health, recent changes, and release approvals')}
         actions={
-          <UISelect
-            style={{ width: 'min(320px, 100%)' }}
-            placeholder={t('page.scopePlaceholder', undefined, 'Select scope (package or monorepo)')}
-            value={selectedScope || undefined}
-            onChange={(v) => setSelectedScope(v as string)}
-            loading={scopesLoading}
-            showSearch
-            optionFilterProp="label"
-            options={scopesData?.scopes?.map((s) => ({
-              label: `${s.name} (${s.type})`,
-              value: s.id,
-            })) ?? []}
-          />
+          <div className="kb-rel-header-actions">
+            <UISelect
+              style={{ width: 'min(220px, 100%)' }}
+              placeholder={t('page.scopePlaceholder', undefined, 'Select scope')}
+              value={selectedScope || undefined}
+              onChange={(v) => setSelectedScope(v as string)}
+              loading={scopesLoading}
+              showSearch
+              optionFilterProp="label"
+              options={scopeOptions}
+            />
+            {activeTab !== 'prepare' && (
+              <UIButton variant="primary" onClick={goToPrepare}>
+                {t('page.cta.prepare', undefined, 'Prepare release')}
+              </UIButton>
+            )}
+          </div>
         }
         tabs={tabs}
       />
     </UIPage>
   );
 }
+
 export default ReleasePage;
