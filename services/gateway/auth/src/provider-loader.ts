@@ -554,7 +554,9 @@ export async function loadIdentityProviders(
             ? entry.issuer
             : typeof entry.directoryId === 'string' && entry.directoryId.trim() !== ''
               ? entry.directoryId
-              : `${entry.type}:${id}:${deps.tenantId}`;
+              : entry.type === 'email-password'
+                ? ['local', 'email-password', deps.tenantId].join(':')
+                : `${entry.type}:${id}:${deps.tenantId}`;
 
         await options.authProviderInstances.registerOrVerifyInstance({
           ...(typeof entry.providerNamespaceId === 'string'

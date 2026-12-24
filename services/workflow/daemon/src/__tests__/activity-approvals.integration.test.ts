@@ -631,4 +631,31 @@ describe('Activity single-decision approvals across workflow REST and Activity s
     const finalPull = await harness.activity.execute(ownerContext, 'activity.interaction.pull', { id: interactionId });
     expect(finalPull.records).toHaveLength(0);
   });
+
+  it('allows a secured-mode browser-session admin with wildcard permission to resolve an approval via REST', async () => {
+    process.env.GATEWAY_INTERNAL_SECRET = INTERNAL_SECRET;
+    const harness = await createHarness();
+    activeHarnesses.push(harness);
+    const { runId, jobId, stepId } = await startWaitingApproval(harness.engine);
+
+    const adminAuth: AuthContext = {
+      type: 'user',
+      userId: 'admin-user',
+      namespaceId: TENANT_ID,
+      tier: 'enterprise',
+      source: 'browser-session',
+      permissions: ['*'],
+    };
+
+    const res = await harness.app.inject({
+      method: 'POST',
+      url: `/api/v1/runs/${runId}/approvals/resolve`,
+      headers: forwardedIdentityHeaders(adminAuth, INTERNAL_SECRET),
+      payload: { jobId, stepId, action: 'approve', comment: 'admin approved' },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ ok: true, data: { runId, jobId, stepId, action: 'approve', resolved: true } });
+    const updated = await harness.engine.getRun(runId);
+    expect(updated?.jobs[0]?.steps[0]?.status).toBe('success');
+  });
 });

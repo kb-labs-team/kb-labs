@@ -42,3 +42,28 @@ it('marks only the explicitly verified local operator', () => {
   expect(activityIdentity({ ...local, userId: 'other', source: 'local-studio' }, 'project'))
     .not.toHaveProperty('localOperator');
 });
+
+it('preserves wildcard permission for a verified admin principal without elevating empty permissions', () => {
+  expect(activityIdentity({
+    type: 'user',
+    userId: 'admin',
+    namespaceId: 'tenant',
+    tier: 'enterprise',
+    source: 'browser-session',
+    permissions: ['*'],
+  }, 'project')).toMatchObject({
+    actorType: 'human',
+    permissions: ['*'],
+  });
+  expect(activityIdentity({
+    type: 'user',
+    userId: 'viewer',
+    namespaceId: 'tenant',
+    tier: 'free',
+    source: 'browser-session',
+    permissions: [],
+  }, 'project')).toMatchObject({
+    actorType: 'human',
+    permissions: [],
+  });
+});
