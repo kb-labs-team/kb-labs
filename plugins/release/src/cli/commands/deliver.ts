@@ -17,7 +17,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { defineCommand, type CLIInput, type PluginCommandContextV3, useLoader, useConfig, useEnv, type CommandResult } from '@kb-labs/sdk';
 import { createErrorEnvelope } from '@kb-labs/sdk/errors';
@@ -27,9 +27,14 @@ import {
   resolveDeliveryTargets,
   findTestDeliveryTarget,
   verifyAgainstRegistry,
+  parseMarketplaceTarget,
+  publishToMarketplaceRegistry,
+  MarketplacePublishError,
+  type CompatibilityMatrix,
   type ReleaseConfig,
   type PublishablePackage,
 } from '../../core/index.js';
+import { emitReleaseActivity, RELEASE_ACTIVITY_EVENTS } from '../../infra/activity.js';
 import { isReservedRcCandidateId } from '../../core/candidate-identity.js';
 import { verifyPackageTarball } from '../../core/verifier.js';
 import { findRepoRoot } from '../../shared/utils';
@@ -137,6 +142,13 @@ interface DeliverFlags extends FlowResolvableFlags {
   otp?: string;
   access?: string;
   'dry-run'?: boolean;
+  'package-dir'?: string;
+  tarball?: string;
+  'registry-url'?: string;
+  'author-handle'?: string;
+  channel?: 'canary' | 'stable';
+  'compatibility-matrix'?: string;
+  'allow-breaking'?: boolean;
   json?: boolean;
 }
 
@@ -200,6 +212,102 @@ export default defineCommand({
 
       const fileConfig = await useConfig<ReleaseConfig>();
       const baseConfig: ReleaseConfig = fileConfig ?? {};
+      const dryRun = flags['dry-run'];
+      const targetName = flags.target;
+
+      // Independent plugin/adapter releases publish ONLY to the Marketplace Registry
+      // (never touching `release-index.json` or npm).
+      const marketplaceTarget = parseMarketplaceTarget(targetName);
+      if (marketplaceTarget) {
+        const version = flags.version;
+        if (!version) {
+          return {
+            ok: false,
+            error: {
+              code: 'KB_RUNTIME_INPUT_INVALID',
+              message: `Marketplace publish for ${targetName} requires --version.`,
+              hint: `Pass --version <semver> with --target ${targetName}.`,
+            },
+          };
+        }
+        const registryUrl = flags['registry-url'] ?? useEnv('KB_REGISTRY_URL') ?? '';
+        const token = useEnv('KB_REGISTRY_TOKEN') ?? '';
+        const signingKey = useEnv('KB_REGISTRY_SIGNING_KEY') ?? undefined;
+        const authorHandle = flags['author-handle'] ?? useEnv('KB_REGISTRY_AUTHOR_HANDLE') ?? undefined;
+
+        let compatibilityMatrix: CompatibilityMatrix | undefined;
+        if (flags['compatibility-matrix']) {
+          try {
+            const raw = readFileSync(resolve(repoRoot, flags['compatibility-matrix']), 'utf-8');
+            compatibilityMatrix = JSON.parse(raw) as CompatibilityMatrix;
+          } catch (err) {
+            return {
+              ok: false,
+              error: {
+                code: 'KB_RUNTIME_INPUT_INVALID',
+                message: `Failed to read --compatibility-matrix "${flags['compatibility-matrix']}": ${err instanceof Error ? err.message : String(err)}`,
+                hint: 'Provide a valid JSON file containing a CompatibilityMatrix object.',
+              },
+            };
+          }
+        }
+
+        try {
+          const published = await publishToMarketplaceRegistry({
+            target: marketplaceTarget,
+            version,
+            packageDir: flags['package-dir'] ? resolve(repoRoot, flags['package-dir']) : undefined,
+            tarballPath: flags.tarball ? resolve(repoRoot, flags.tarball) : undefined,
+            registryUrl,
+            token,
+            authorHandle,
+            channel: flags.channel,
+            signingKey,
+            compatibilityMatrix,
+            allowBreaking: Boolean(flags['allow-breaking']),
+            dryRun: Boolean(dryRun),
+          });
+
+          if (!dryRun) {
+            await emitReleaseActivity(
+              RELEASE_ACTIVITY_EVENTS.DELIVERED,
+              `Delivered ${published.target}@${published.version} to Marketplace Registry`,
+              {
+                logger: ctx.platform?.logger,
+                references: [
+                  { kind: marketplaceTarget.kind, id: marketplaceTarget.id, label: published.packageName },
+                  { kind: 'version', id: published.version, label: published.version },
+                  { kind: 'registry', id: published.registryUrl, label: published.registryUrl },
+                ],
+              },
+            );
+          }
+
+          return {
+            success: true,
+            registry: published.registryUrl,
+            published: [{ name: published.packageName, version: published.version }],
+          };
+        } catch (err) {
+          if (err instanceof MarketplacePublishError) {
+            return {
+              ok: false,
+              error: {
+                code: 'KB_RUNTIME_COMMAND_FAILED',
+                message: `[${err.code}] ${err.message}`,
+                ...(err.hint ? { hint: err.hint } : {}),
+              },
+            };
+          }
+          return {
+            ok: false,
+            error: {
+              code: 'KB_RUNTIME_COMMAND_FAILED',
+              message: err instanceof Error ? err.message : String(err),
+            },
+          };
+        }
+      }
 
       const flowResult = resolveFlowName(baseConfig, flags);
       if (typeof flowResult !== 'string') {
@@ -208,8 +316,6 @@ export default defineCommand({
       }
       const config: ReleaseConfig = mergeConfigWithFlow(baseConfig, flowResult);
 
-      const dryRun = flags['dry-run'];
-      const targetName = flags.target;
       const targets = resolveDeliveryTargets(baseConfig, flowResult);
       const target = targetName ? targets[targetName] : undefined;
       if (!targetName || !target) {
@@ -451,6 +557,17 @@ export default defineCommand({
         ].join('\n'));
       } else {
         verifyLoader.succeed('Delivery verified against the registry');
+        await emitReleaseActivity(
+          RELEASE_ACTIVITY_EVENTS.DELIVERED,
+          `Delivered ${publishResult.results.length} package(s) for ${flowResult}@${version} to ${targetName}`,
+          {
+            logger: ctx.platform?.logger,
+            references: [
+              { kind: 'release-candidate', id: candidateId, label: `${flowResult}@${version}` },
+              { kind: 'target', id: targetName, label: registry },
+            ],
+          },
+        );
       }
 
       if (flags.json) {

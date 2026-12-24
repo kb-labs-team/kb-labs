@@ -318,7 +318,49 @@ export interface PackagesFilter {
   exclude?: string[];
 }
 
+export interface ReleaseBrandingConfig {
+  /** Product/ecosystem name shown in changelogs and Release PR bodies. */
+  productName?: string;
+  /** Tool attribution label (default: '@kb-labs/release'). */
+  toolName?: string;
+  /** Tool attribution URL (default: 'https://github.com/kb-labs/kb-labs'). */
+  toolUrl?: string;
+  /** Optional license/copyright footer line. */
+  licenseLine?: string;
+}
+
+export interface ReleaseControlPlaneConfig {
+  /** GitHub repository (`owner/repo`) hosting release workflows and tags. */
+  repository?: string;
+  /** Primary npm package used to collect platform dist-tags and versions. */
+  platformPackage?: string;
+  /** Optional allowlist of GitHub Actions workflow filenames tracked in Control Plane. */
+  workflowFiles?: string[];
+  /** Workflow filename used for promotion dispatch (default: 'release-deliver-candidate.yml'). */
+  promoteWorkflow?: string;
+  /** Workflow filename used for smoke verification dispatch (default: 'release-public-canary.yml'). */
+  smokeWorkflow?: string;
+}
+
+export interface ReleaseTargetConfig {
+  /** Logical target identifier (e.g. 'platform', 'plugin:my-plugin', 'adapter:my-adapter'). */
+  id: string;
+  kind: 'platform' | 'plugin' | 'adapter' | 'image' | 'native';
+  package?: string;
+  registry?: string;
+  configPath?: string;
+  description?: string;
+}
+
 export interface ReleaseConfig {
+  /** Default GitHub repository (`owner/repo`) for release metadata, PRs, and workflows. */
+  repository?: string;
+  /** Optional branding/attribution overrides for changelogs and Release PR bodies. */
+  branding?: ReleaseBrandingConfig;
+  /** Optional Control Plane overrides for any repository using `@kb-labs/release`. */
+  controlPlane?: ReleaseControlPlaneConfig;
+  /** Optional declared release targets (platform, plugins, adapters, images, native). */
+  targets?: ReleaseTargetConfig[];
   /** Registry for stable publishing and promotion. Default: 'https://registry.npmjs.org'. */
   registry?: string;
   strategy?: 'semver';

@@ -15,6 +15,7 @@ import {
   type TrainRunOutput,
 } from '../../../core/train/index.js';
 import { findRepoRoot } from '../../../shared/utils';
+import { emitReleaseActivity, RELEASE_ACTIVITY_EVENTS } from '../../../infra/activity.js';
 import { formatTrainError, loadApprovalInput } from './helpers.js';
 
 export interface TrainRunFlags {
@@ -45,6 +46,20 @@ export default defineCommand({
           repoRoot,
           logger: ctx.platform?.logger,
         });
+
+        if (result.state === 'promoted') {
+          await emitReleaseActivity(
+            RELEASE_ACTIVITY_EVENTS.PROMOTED,
+            `Promoted release train ${result.trainId} (${plan.channel})`,
+            {
+              logger: ctx.platform?.logger,
+              references: [
+                { kind: 'release-train', id: result.trainId, label: result.trainId },
+                { kind: 'version', id: plan.version, label: plan.version },
+              ],
+            },
+          );
+        }
 
         if (flags.json) {
           return result;
