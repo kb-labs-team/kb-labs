@@ -25,6 +25,7 @@ import { PermissionsView } from '../components/plugin-detail/permissions-view';
 import { CapabilitiesTab } from '../components/plugin-detail/capabilities-tab';
 import { RawManifestDrawer } from '../components/plugin-detail/raw-manifest-drawer';
 import { PluginAIAssistantModal } from '../components/plugin-ai-assistant-modal';
+import { SharePluginModal } from '../components/share-plugin-modal';
 import { useAuth } from '@/auth/auth-provider';
 import { canManageInstalledPackage } from '../model/marketplace-access';
 import { formatAdapterSlotLabel, getAdapterDisplayName, type PackageKind } from '../model/marketplace-catalog';
@@ -66,6 +67,7 @@ export function InstalledPackageDetailPage() {
   });
   const [rawOpen, setRawOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [changing, setChanging] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -336,6 +338,7 @@ export function InstalledPackageDetailPage() {
     <UIPageHeader title={name} description={description}
       actions={<>
         {page && <UIButton variant="primary" onClick={() => navigate(page.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton>}
+        <UIButton icon={<UIIcon name="export" />} onClick={() => setShareOpen(true)}>{t('plugins.detail.share', undefined, 'Share')}</UIButton>
         {canRemove && <UIButton danger onClick={() => setRemoving(true)}>{t('plugins.common.remove', undefined, 'Remove')}</UIButton>}
         {manifestEntry && <UIButton icon={<UIIcon name="QuestionCircleOutlined" />} onClick={() => setAiOpen(true)}>{t('plugins.common.aiAssistant', undefined, 'AI Assistant')}</UIButton>}
       </>}
@@ -348,6 +351,19 @@ export function InstalledPackageDetailPage() {
       <PluginAIAssistantModal open={aiOpen} onClose={() => setAiOpen(false)} pluginId={packageId} pluginName={name}
         onAsk={(question) => sources.plugins.askAboutPlugin(packageId, { question })} />
     </>}
+    <SharePluginModal
+      open={shareOpen}
+      onClose={() => setShareOpen(false)}
+      packageId={entry.id}
+      name={name}
+      version={entry.version || manifest?.version}
+      kind={packageKind}
+      scope={isPlatform ? 'platform' : 'project'}
+      permissions={manifest?.permissions}
+      manifest={manifest}
+      adapterCapabilities={adapterCapabilities}
+      adapterImplements={adapterMeta?.implements}
+    />
     {removing && <MarketplaceRemovalDialog
       request={{ identity: packageId, name, kind: packageKind, scope: isPlatform ? 'platform' : 'project', activeSlots: isAdapter ? adapterActiveSlots : undefined }}
       onClose={() => setRemoving(false)}
