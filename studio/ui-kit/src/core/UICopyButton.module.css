@@ -21,9 +21,31 @@
   animation: copyPop var(--motion-fast, 140ms) var(--ease-spring, cubic-bezier(0.22, 1.12, 0.36, 1));
 }
 
+.copiedInverse {
+  color: currentColor;
+  animation: copyPop var(--motion-fast, 140ms) var(--ease-spring, cubic-bezier(0.22, 1.12, 0.36, 1));
+}
+
+.failed {
+  color: var(--error);
+  animation: copyPop var(--motion-fast, 140ms) var(--ease-spring, cubic-bezier(0.22, 1.12, 0.36, 1));
+}
+
+.buttonCopied {
+  border-color: var(--status-success-border, var(--success));
+  color: var(--success-text, var(--text-primary));
+}
+
+.buttonFailed {
+  border-color: var(--status-error-border, var(--error));
+  color: var(--error-text, var(--text-primary));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .icon,
-  .copied {
+  .copied,
+  .copiedInverse,
+  .failed {
     animation: none;
     transition: none;
   }

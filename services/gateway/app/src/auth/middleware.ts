@@ -14,7 +14,13 @@ import {
 } from '@kb-labs/gateway-auth';
 import type { ManifestV3 } from '@kb-labs/plugin-contracts';
 import { PERMISSIONS, WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
-import { authRejectionEnvelope, gatewayRequestUrl, resolveToken, extractBearerToken } from './tokens.js';
+import {
+  authRejectionEnvelope,
+  gatewayRequestUrl,
+  resolveToken,
+  extractBearerToken,
+  type HostTokenResolver,
+} from './tokens.js';
 import {
   authenticatePatRequest,
   createUserAuthMiddleware,
@@ -155,6 +161,32 @@ function isHostRunnerAllowedRoute(method: string, routePath: string, hostId: str
   if ((method === 'GET' || method === 'DELETE') && routePath === ownHostPath) {
     return true;
   }
+  if (method === 'POST' && routePath === `${ownHostPath}/leases/claim`) {
+    return true;
+  }
+  if (method === 'POST' && routePath === `${ownHostPath}/logs`) {
+    return true;
+  }
+  if (
+    method === 'POST' &&
+    routePath.startsWith(`${ownHostPath}/leases/`) &&
+    (routePath.endsWith('/complete') || routePath.endsWith('/renew'))
+  ) {
+    const suffix = routePath.endsWith('/complete') ? '/complete' : '/renew';
+    const leaseSegment = routePath.slice(`${ownHostPath}/leases/`.length, -suffix.length);
+    if (leaseSegment.length > 0 && !leaseSegment.includes('/')) {
+      return true;
+    }
+  }
+  if (
+    (method === 'PUT' || method === 'GET') &&
+    routePath.startsWith(`${ownHostPath}/snapshots/`)
+  ) {
+    const parts = routePath.slice(`${ownHostPath}/snapshots/`.length).split('/');
+    if (parts.length === 2 && parts[0]!.length > 0 && parts[1]!.length > 0) {
+      return true;
+    }
+  }
   if (/^\/api\/v1\/projects\/[^/]+\/mcp(?:\/.*)?$/.test(routePath)) {
     return true;
   }
@@ -210,6 +242,7 @@ export function createAuthMiddleware(
     webhookManifests?: WebhookManifest[];
     studioEnabled?: boolean;
     studioPublicAsset?: (method: string, path: string) => Promise<boolean>;
+    hostTokenResolver?: HostTokenResolver;
     localSimulatePermissions?: readonly string[];
     getLocalSimulatePermissions?: () => Promise<readonly string[] | undefined> | readonly string[] | undefined;
   } = {},
@@ -265,6 +298,57 @@ export function createAuthMiddleware(
           return;
         }
         const trimmedBearer = bearerToken.trim();
+        if (
+          request.method === 'POST' &&
+          routePath === '/hosts/register' &&
+          trimmedBearer.startsWith('kbl_enroll_')
+        ) {
+          return;
+        }
+        if (trimmedBearer.startsWith('kbl_host_')) {
+          const verification = await resolveToken(
+            trimmedBearer,
+            cache,
+            jwtConfig,
+            options.hostTokenResolver,
+          );
+          if (!verification.ok || verification.payload.type !== 'machine') {
+            request.log.warn(
+              {
+                event: 'gateway.auth.rejected',
+                requestId: String(request.id),
+                reason: verification.ok ? 'invalid' : verification.reason,
+              },
+              'Gateway authentication rejected',
+            );
+            return reply.code(401).send({
+              ok: false,
+              error: authRejectionEnvelope(
+                verification.ok ? 'invalid' : verification.reason,
+                gatewayRequestUrl(request),
+                String(request.id),
+              ),
+            });
+          }
+          request.authContext = verification.payload;
+          request.principal = {
+            kind: 'machine',
+            machineId: verification.payload.userId,
+            tenantId: verification.payload.namespaceId,
+            ...(verification.payload.tokenId ? { tokenId: verification.payload.tokenId } : {}),
+            ...(verification.payload.projectId ? { projectId: verification.payload.projectId } : {}),
+            allowedPermissions: verification.payload.permissions,
+          };
+          if (!isHostRunnerAllowedRoute(request.method, routePath, request.authContext.userId)) {
+            return sendForbidden(
+              reply,
+              'host runner route',
+              `Host runner credentials cannot access "${routePath}".`,
+            );
+          }
+          Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
+          return;
+        }
         if (trimmedBearer.startsWith('kbl_pat_')) {
           if (!options.userAuth) {
             reply.code(503).send({
@@ -427,7 +511,7 @@ export function createAuthMiddleware(
       }
       return unauthorized();
     }
-    const verification = await resolveToken(token, cache, jwtConfig);
+    const verification = await resolveToken(token, cache, jwtConfig, options.hostTokenResolver);
     if (!verification.ok) {
       request.log.warn({
         event: 'gateway.auth.rejected',

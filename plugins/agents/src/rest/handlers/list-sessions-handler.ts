@@ -3,7 +3,7 @@
  */
 
 import { defineHandler, rethrowForRest, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
-import { SessionManager } from '../../core/index.js';
+import { createProjectSessionManager } from '../../core/index.js';
 import type { ListSessionsRequest, ListSessionsResponse } from '../../contracts/index.js';
 import { describeSession } from '../session-organization.js';
 
@@ -14,7 +14,7 @@ export default defineHandler({
   ): Promise<ListSessionsResponse> {
     try {
       const query = input.query as ListSessionsRequest | undefined;
-      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
+      const sessionManager = createProjectSessionManager(ctx);
 
       // List all sessions (optionally filtered by status)
       const result = await sessionManager.listSessions({

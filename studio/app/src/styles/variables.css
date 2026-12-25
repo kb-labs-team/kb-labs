@@ -22,7 +22,7 @@
 
   /* Typography */
   --font-body: 'Geist Sans', 'Inter', 'Segoe UI', sans-serif;
-  --font-heading: 'Plus Jakarta Sans', 'Geist Sans', sans-serif;
+  --font-heading: 'Geist Sans', -apple-system, BlinkMacSystemFont, sans-serif;
 
   /* Interactive */
   --link: #0c66ff;

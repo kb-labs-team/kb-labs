@@ -86,3 +86,49 @@ it('restores a remote live snapshot and disconnects on a different worker', asyn
     expect(sessionScope({ ...ctx, tenantId: 'tenant-b' })).not.toBe(sessionScope(ctx));
   } finally { release(); projection.mockRestore(); controls.mockRestore(); }
 });
+
+describe('remote project-isolated sessionScope', () => {
+  // case: S-420.3
+  it('isolates distinct projectIds sharing /workspace and aligns the same projectId across cwds', async () => {
+    const bus = new InMemoryEventBus();
+    const transport = new SessionTransport(bus);
+    const makeCtx = (overrides: Partial<PluginContextV3>): PluginContextV3 => ({
+      cwd: '/workspace',
+      tenantId: 'tenant-a',
+      hostContext: { tenantId: 'tenant-a' },
+      platform: { eventBus: bus, logger: { info: vi.fn(), error: vi.fn() } },
+      ...overrides,
+    } as unknown as PluginContextV3);
+
+    const alphaNode = makeCtx({ projectId: 'prj_alpha', cwd: '/workspace' });
+    const betaNode = makeCtx({ projectId: 'prj_beta', cwd: '/workspace' });
+    const alphaControlPlane = makeCtx({ projectId: 'prj_alpha', cwd: '/srv/control-plane' });
+    const legacyA = makeCtx({ projectId: undefined, cwd: '/local/a' });
+    const legacyB = makeCtx({ projectId: '_platform', cwd: '/local/b' });
+
+    expect(sessionScope(alphaNode)).not.toBe(sessionScope(betaNode));
+    expect(sessionScope(alphaNode)).toBe(sessionScope(alphaControlPlane));
+    expect(sessionScope(legacyA)).not.toBe(sessionScope(legacyB));
+    expect(sessionScope(makeCtx({ projectId: '_platform', cwd: '/local/a' }))).toBe(sessionScope(legacyA));
+
+    const alphaEvents: string[] = [];
+    const betaEvents: string[] = [];
+    const unsubAlpha = transport.subscribe(sessionScope(alphaControlPlane), 's-1', 'c-alpha', payload => {
+      alphaEvents.push(payload.kind);
+    });
+    const unsubBeta = transport.subscribe(sessionScope(betaNode), 's-1', 'c-beta', payload => {
+      betaEvents.push(payload.kind);
+    });
+    try {
+      await transport.publish(sessionScope(alphaNode), 's-1', {
+        kind: 'run:completed', runId: 'r-1', success: true, summary: '', durationMs: 1, seq: 1,
+      });
+      expect(alphaEvents).toEqual(['run:completed']);
+      expect(betaEvents).toEqual([]);
+    } finally {
+      unsubAlpha();
+      unsubBeta();
+      transport.close();
+    }
+  });
+});

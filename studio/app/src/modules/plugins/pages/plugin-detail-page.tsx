@@ -247,10 +247,13 @@ export function PluginDetailPage() {
                   name: displayName,
                   version: manifest.version,
                   permissions: permissionLabels(permissions),
+                  ...(installed ? { previousPermissions: [] } : {}),
                   source: 'gateway',
                 })}
               >
-                {t('plugins.detail.installName', { name: displayName }, 'Install {name}')}
+                {installed
+                  ? t('plugins.detail.updateName', { name: displayName }, 'Update {name}')
+                  : t('plugins.detail.installName', { name: displayName }, 'Install {name}')}
               </UIButton>
             )}
             <UIButton

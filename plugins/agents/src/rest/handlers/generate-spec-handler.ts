@@ -4,7 +4,7 @@
  */
 
 import { defineHandler, rethrowForRest, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
-import { SessionManager, SpecModeHandler, createSessionMemoryBridge } from '../../core/index.js';
+import { createProjectSessionManager, SpecModeHandler, createSessionMemoryBridge } from '../../core/index.js';
 import { createDefaultResponseRequirementsSelector } from '../../runtime/index.js';
 import { IncrementalTraceWriter, resolveTraceDir } from '../../tracing/index.js';
 import { createToolRegistry } from '../../tools/index.js';
@@ -44,14 +44,14 @@ export default defineHandler({
         throw new Error('Session ID is required');
       }
 
-      const baseManager = new SessionManager(ctx.cwd, ctx.tenantId);
+      const baseManager = createProjectSessionManager(ctx);
       const session = await baseManager.loadSession(sessionId);
       if (!session) {
         throw agentSessionNotFound(sessionId);
       }
 
       const workingDir = session.workingDir || ctx.cwd;
-      const sessionManager = new SessionManager(workingDir, ctx.tenantId);
+      const sessionManager = createProjectSessionManager(ctx, workingDir);
       const planPath = sessionManager.getSessionPlanPath(sessionId);
 
       let plan: TaskPlan;
@@ -84,6 +84,9 @@ export default defineHandler({
       const responseRequirementsSelector = createDefaultResponseRequirementsSelector();
       const toolRegistry = createToolRegistry({
         workingDir,
+        tenantId: ctx.tenantId,
+        projectId: ctx.projectId,
+        documentDatabase: ctx.platform?.documentDatabase,
         currentTask: `Generate spec for plan ${plan.id}`,
         sessionId,
         sessionMemory,
@@ -116,6 +119,9 @@ export default defineHandler({
         try {
           const result = await specHandler.execute(plan, {
             workingDir,
+            tenantId: ctx.tenantId,
+            projectId: ctx.projectId,
+            documentDatabase: ctx.platform?.documentDatabase,
             sessionId,
             agentId: `spec-${sessionId}`,
             maxIterations: plan.phases.length * 8,

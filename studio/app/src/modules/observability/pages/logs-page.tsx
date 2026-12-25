@@ -127,8 +127,10 @@ export function LogsPage() {
     () => (searchParams.get('level') ?? '').split(',').map((s) => s.trim()).filter(Boolean),
     [searchParams],
   );
+  const levelParam = selectedLevels.join(',');
   const pluginFilter = searchParams.get('plugin');
   const serviceFilter = searchParams.get('service');
+  const nodeIdFilter = searchParams.get('nodeId');
   const traceIdFilter = searchParams.get('traceId');
   const requestIdFilter = searchParams.get('requestId');
   const runIdFilter = searchParams.get('runId');
@@ -139,7 +141,7 @@ export function LogsPage() {
 
   const [searchInput, setSearchInput] = useState(urlSearch);
   const [customTimeRange, setCustomTimeRange] = useState<[Dayjs, Dayjs] | null>(null);
-  const [groupBy, setGroupBy] = useState<'none' | 'trace' | 'execution' | 'plugin'>('none');
+  const [groupBy, setGroupBy] = useState<'none' | 'trace' | 'execution' | 'plugin' | 'node'>('none');
   const [inspectedLog, setInspectedLog] = useState<LogRecord | null>(null);
 
   const updateParams = React.useCallback(
@@ -182,10 +184,38 @@ export function LogsPage() {
 
   const streamFilters = useMemo(
     () =>
-      runIdFilter || executionIdFilter
-        ? { runId: runIdFilter ?? undefined, executionId: executionIdFilter ?? undefined }
+      levelParam ||
+      pluginFilter ||
+      serviceFilter ||
+      nodeIdFilter ||
+      traceIdFilter ||
+      requestIdFilter ||
+      runIdFilter ||
+      executionIdFilter ||
+      reasonCodeFilter
+        ? {
+            level: levelParam || undefined,
+            plugin: pluginFilter ?? undefined,
+            service: serviceFilter ?? undefined,
+            nodeId: nodeIdFilter ?? undefined,
+            traceId: traceIdFilter ?? undefined,
+            requestId: requestIdFilter ?? undefined,
+            runId: runIdFilter ?? undefined,
+            executionId: executionIdFilter ?? undefined,
+            reasonCode: reasonCodeFilter ?? undefined,
+          }
         : undefined,
-    [runIdFilter, executionIdFilter],
+    [
+      levelParam,
+      pluginFilter,
+      serviceFilter,
+      nodeIdFilter,
+      traceIdFilter,
+      requestIdFilter,
+      runIdFilter,
+      executionIdFilter,
+      reasonCodeFilter,
+    ],
   );
   const { logs: streamLogs, isConnected, error: streamError, clearLogs } = useLogStream(
     sources.observability,
@@ -196,6 +226,9 @@ export function LogsPage() {
   const [historyRefreshToken, setHistoryRefreshToken] = useState(0);
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPageSize, setHistoryPageSize] = useState(50);
+  const [historyScanCursor, setHistoryScanCursor] = useState<number | undefined>(undefined);
+  const [historyIncomplete, setHistoryIncomplete] = useState(false);
+  const [historyNextScanCursor, setHistoryNextScanCursor] = useState<number | undefined>(undefined);
   const [historyLogs, setHistoryLogs] = useState<LogRecord[]>([]);
   const [historyProjectId, setHistoryProjectId] = useState<string | null>(null);
   const [historyTotal, setHistoryTotal] = useState(0);
@@ -226,16 +259,16 @@ export function LogsPage() {
   const [summarizing, setSummarizing] = useState(false);
   const [summaryResult, setSummaryResult] = useState<LogSummarizeResponse | null>(null);
 
-  const levelParam = selectedLevels.join(',');
-
   useEffect(() => {
     if (viewMode !== 'history' || !selectedProjectId) return;
     setHistoryPage(1);
+    setHistoryScanCursor(undefined);
   }, [
     viewMode,
     levelParam,
     pluginFilter,
     serviceFilter,
+    nodeIdFilter,
     traceIdFilter,
     requestIdFilter,
     runIdFilter,
@@ -262,9 +295,11 @@ export function LogsPage() {
           limit: historyPageSize,
           offset: (historyPage - 1) * historyPageSize,
         };
+        if (historyScanCursor !== undefined) query.scanCursor = historyScanCursor;
         if (levelParam) query.level = levelParam;
         if (pluginFilter) query.plugin = pluginFilter;
         if (serviceFilter) query.service = serviceFilter;
+        if (nodeIdFilter) query.nodeId = nodeIdFilter;
         if (traceIdFilter) query.traceId = traceIdFilter;
         if (requestIdFilter) query.requestId = requestIdFilter;
         if (runIdFilter) query.runId = runIdFilter;
@@ -281,11 +316,15 @@ export function LogsPage() {
         const result = (await sources.observability.queryLogs(query)) as unknown as {
           logs?: LogRecord[];
           total?: number;
+          incomplete?: boolean;
+          nextScanCursor?: number;
           source?: string;
           stats?: { persistence?: { totalLogs?: number } };
           data?: {
             logs?: LogRecord[];
             total?: number;
+            incomplete?: boolean;
+            nextScanCursor?: number;
             source?: string;
             stats?: { persistence?: { totalLogs?: number } };
           };
@@ -297,6 +336,10 @@ export function LogsPage() {
         setHistoryProjectId(requestProjectId);
         setHistoryLogs(nextLogs);
         setHistoryTotal(typeof data.total === 'number' ? data.total : nextLogs.length);
+        setHistoryIncomplete(Boolean(data.incomplete));
+        setHistoryNextScanCursor(
+          typeof data.nextScanCursor === 'number' ? data.nextScanCursor : undefined,
+        );
         setHistorySource(typeof data.source === 'string' ? data.source : undefined);
         setHistoryStats(data.stats ?? null);
       } catch (err: unknown) {
@@ -320,6 +363,7 @@ export function LogsPage() {
     levelParam,
     pluginFilter,
     serviceFilter,
+    nodeIdFilter,
     traceIdFilter,
     requestIdFilter,
     runIdFilter,
@@ -329,6 +373,7 @@ export function LogsPage() {
     customTimeRange,
     urlSearch,
     historyRefreshToken,
+    historyScanCursor,
     sources.observability,
     selectedProjectId,
   ]);
@@ -346,6 +391,7 @@ export function LogsPage() {
     }
     if (pluginFilter) filtered = filtered.filter((log) => log.plugin === pluginFilter);
     if (serviceFilter) filtered = filtered.filter((log) => getLogServiceId(log) === serviceFilter);
+    if (nodeIdFilter) filtered = filtered.filter((log) => log.nodeId === nodeIdFilter);
     if (traceIdFilter) filtered = filtered.filter((log) => getLogTraceId(log) === traceIdFilter);
     if (requestIdFilter) filtered = filtered.filter((log) => log.requestId === requestIdFilter);
     if (runIdFilter) filtered = filtered.filter((log) => log.runId === runIdFilter);
@@ -390,6 +436,7 @@ export function LogsPage() {
     selectedLevels,
     pluginFilter,
     serviceFilter,
+    nodeIdFilter,
     traceIdFilter,
     requestIdFilter,
     runIdFilter,
@@ -428,6 +475,7 @@ export function LogsPage() {
     const chips: Array<{ key: string; label: string }> = [];
     if (levelParam) chips.push({ key: 'level', label: `level: ${levelParam}` });
     if (serviceFilter) chips.push({ key: 'service', label: `service: ${serviceFilter}` });
+    if (nodeIdFilter) chips.push({ key: 'nodeId', label: `nodeId: ${nodeIdFilter}` });
     if (pluginFilter) chips.push({ key: 'plugin', label: `plugin: ${pluginFilter}` });
     if (traceIdFilter) chips.push({ key: 'traceId', label: `traceId: ${traceIdFilter}` });
     if (requestIdFilter) chips.push({ key: 'requestId', label: `requestId: ${requestIdFilter}` });
@@ -451,6 +499,7 @@ export function LogsPage() {
     updateParams({
       level: null,
       service: null,
+      nodeId: null,
       plugin: null,
       traceId: null,
       requestId: null,
@@ -469,6 +518,7 @@ export function LogsPage() {
     if (groupBy === 'none') return null;
     if (groupBy === 'trace') return groupLogsByField(filteredLogs, getLogTraceId);
     if (groupBy === 'execution') return groupLogsByField(filteredLogs, (l) => l.executionId);
+    if (groupBy === 'node') return groupLogsByField(filteredLogs, (l) => l.nodeId);
     return groupLogsByField(filteredLogs, (l) => l.plugin);
   }, [filteredLogs, groupBy]);
 
@@ -483,6 +533,7 @@ export function LogsPage() {
         filters: {
           level: levelParam || undefined,
           plugin: pluginFilter || undefined,
+          nodeId: nodeIdFilter || undefined,
           runId: runIdFilter || undefined,
           traceId: traceIdFilter || undefined,
           executionId: executionIdFilter || undefined,
@@ -677,11 +728,12 @@ export function LogsPage() {
               <UISelect
                 style={{ width: '100%', minWidth: 124 }}
                 value={groupBy}
-                onChange={(v) => setGroupBy(v as 'none' | 'trace' | 'plugin' | 'execution')}
+                onChange={(v) => setGroupBy(v as 'none' | 'trace' | 'plugin' | 'execution' | 'node')}
                 options={[
                   { label: t('observability.logs.groupNone', undefined, 'No group'), value: 'none' },
                   { label: t('observability.logs.groupTrace', undefined, 'Trace ID'), value: 'trace' },
                   { label: t('observability.logs.groupExecution', undefined, 'Execution'), value: 'execution' },
+                  { label: t('observability.logs.groupNode', undefined, 'Node'), value: 'node' },
                   { label: t('observability.logs.groupPlugin', undefined, 'Plugin'), value: 'plugin' },
                 ]}
               />
@@ -776,16 +828,89 @@ export function LogsPage() {
                 <UISkeleton active lines={5} />
               </div>
             ) : filteredLogs.length === 0 ? (
-              <UIEmptyState
-                title={t('observability.logs.emptyTitle', undefined, 'No logs match current filters')}
-                description={
-                  viewMode === 'history'
-                    ? t('observability.logs.emptyHistoryDescription', undefined, 'Adjust filters or widen the time range to see more stored records.')
-                    : t('observability.logs.emptyLiveDescription', undefined, 'Waiting for new log records matching the active filters.')
-                }
-              />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
+                <UIEmptyState
+                  title={t('observability.logs.emptyTitle', undefined, 'No logs match current filters')}
+                  description={
+                    viewMode === 'history'
+                      ? historyIncomplete && historyNextScanCursor !== undefined
+                        ? t(
+                            'observability.logs.emptyScanWindow',
+                            undefined,
+                            'No matches in the scanned window. Continue searching in older logs.',
+                          )
+                        : t('observability.logs.emptyHistoryDescription', undefined, 'Adjust filters or widen the time range to see more stored records.')
+                      : t('observability.logs.emptyLiveDescription', undefined, 'Waiting for new log records matching the active filters.')
+                  }
+                />
+                {viewMode === 'history' && ((historyIncomplete && historyNextScanCursor !== undefined) || historyScanCursor !== undefined) && (
+                  <UISpace>
+                    {historyScanCursor !== undefined && (
+                      <UIButton
+                        size="small"
+                        onClick={() => {
+                          setHistoryScanCursor(undefined);
+                          setHistoryPage(1);
+                        }}
+                      >
+                        {t('observability.logs.backToNewest', undefined, 'Back to newest window')}
+                      </UIButton>
+                    )}
+                    {historyIncomplete && historyNextScanCursor !== undefined && (
+                      <UIButton
+                        size="small"
+                        variant="primary"
+                        onClick={() => {
+                          setHistoryScanCursor(historyNextScanCursor);
+                          setHistoryPage(1);
+                        }}
+                      >
+                        {t('observability.logs.scanOlder', undefined, 'Scan older logs')}
+                      </UIButton>
+                    )}
+                  </UISpace>
+                )}
+              </div>
             ) : groupBy === 'none' ? (
               <div className={styles.logScroll}>
+                {viewMode === 'history' && ((historyIncomplete && historyNextScanCursor !== undefined) || historyScanCursor !== undefined) && (
+                  <UIAlert
+                    variant="info"
+                    showIcon
+                    style={{ marginBottom: 12 }}
+                    message={t(
+                      'observability.logs.incompleteScanNotice',
+                      undefined,
+                      'Showing results from a partial scan window. More matching records may exist in older logs.',
+                    )}
+                    action={
+                      <UISpace>
+                        {historyScanCursor !== undefined && (
+                          <UIButton
+                            size="small"
+                            onClick={() => {
+                              setHistoryScanCursor(undefined);
+                              setHistoryPage(1);
+                            }}
+                          >
+                            {t('observability.logs.backToNewest', undefined, 'Back to newest window')}
+                          </UIButton>
+                        )}
+                        {historyIncomplete && historyNextScanCursor !== undefined && (
+                          <UIButton
+                            size="small"
+                            onClick={() => {
+                              setHistoryScanCursor(historyNextScanCursor);
+                              setHistoryPage(1);
+                            }}
+                          >
+                            {t('observability.logs.scanOlder', undefined, 'Scan older logs')}
+                          </UIButton>
+                        )}
+                      </UISpace>
+                    }
+                  />
+                )}
                 <UIList
                   split={false}
                   dataSource={filteredLogs}

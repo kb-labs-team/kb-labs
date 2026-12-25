@@ -282,6 +282,22 @@ export async function createWorkflowWorker(
       const owner = await rbac.users.getById(ref.initiatorUserId ?? token.userId);
       return Boolean(owner && owner.status === 'active' && owner.tenantId === ref.tenantId);
     }
+    if (ref.principalKind === 'proxy-session') {
+      const userId = ref.initiatorUserId ?? ref.principalId;
+      const user = await rbac.users.getById(userId);
+      if (!user || user.status !== 'active' || user.tenantId !== ref.tenantId) {
+        return false;
+      }
+      const authorityValidUntil =
+        'authorityValidUntil' in ref && typeof ref.authorityValidUntil === 'number'
+          ? ref.authorityValidUntil
+          : undefined;
+      return (
+        authorityValidUntil !== undefined &&
+        Number.isFinite(authorityValidUntil) &&
+        Date.now() < authorityValidUntil
+      );
+    }
     if (ref.principalKind === 'human') {
       const userId = ref.initiatorUserId ?? ref.principalId;
       const user = await rbac.users.getById(userId);
@@ -289,12 +305,20 @@ export async function createWorkflowWorker(
         return false;
       }
       if (ref.credentialId.startsWith('proxy:') || ref.credentialId.startsWith('user:')) {
-        return true;
+        const authorityValidUntil =
+          'authorityValidUntil' in ref && typeof ref.authorityValidUntil === 'number'
+            ? ref.authorityValidUntil
+            : undefined;
+        return (
+          authorityValidUntil !== undefined &&
+          Number.isFinite(authorityValidUntil) &&
+          Date.now() < authorityValidUntil
+        );
       }
-      if (rbac.sessions) {
-        return rbac.sessions.hasActiveFamily(ref.credentialId, userId);
+      if (!rbac.sessions) {
+        return false;
       }
-      return true;
+      return rbac.sessions.hasActiveFamily(ref.credentialId, userId);
     }
     if (ref.principalKind === 'local') {
       return !isSecuredMode;

@@ -10,7 +10,7 @@ const roots: string[] = [];
 async function makeRepository(): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), 'worktree-patch-owner-'));
   roots.push(root);
-  execFileSync('git', ['init', '-q', root]);
+  execFileSync('git', ['init', '-b', 'main', '-q', root]);
   execFileSync('git', ['-C', root, 'config', 'user.email', 'patch@example.test']);
   execFileSync('git', ['-C', root, 'config', 'user.name', 'Patch Test']);
   await writeFile(path.join(root, 'tracked.txt'), 'before\n');

@@ -51,10 +51,10 @@ describe('Administration navigation', () => {
     expect(item.key).toBe('admin');
     expect(item.path).toBeUndefined();
     expect(item.children?.map(child => child.label)).toEqual([
-      'Platform overview', 'Adapters', 'Configuration', 'API routes', 'Platform apps', 'Access', 'Diagnostics',
+      'Platform overview', 'Nodes', 'Adapters', 'Configuration', 'API routes', 'Platform apps', 'Access', 'Diagnostics',
     ]);
-    expect(item.children?.slice(0, 5).map(child => child.path)).toEqual([
-      PLATFORM_ADMIN_PATHS.OVERVIEW, PLATFORM_ADMIN_PATHS.ADAPTERS,
+    expect(item.children?.slice(0, 6).map(child => child.path)).toEqual([
+      PLATFORM_ADMIN_PATHS.OVERVIEW, PLATFORM_ADMIN_PATHS.NODES, PLATFORM_ADMIN_PATHS.ADAPTERS,
       PLATFORM_ADMIN_PATHS.CONFIGURATION, PLATFORM_ADMIN_PATHS.API_ROUTES,
       PLATFORM_ADMIN_PATHS.APPS,
     ]);
@@ -96,5 +96,12 @@ describe('Administration navigation', () => {
     expect(item.children?.find(child => child.key === 'admin-access')?.label).toBe('Доступ');
     expect(item.children?.find(child => child.key === 'admin-access')?.children?.map(c => c.label)).toEqual(['Роли']);
     expect(item.children?.find(child => child.key === 'admin-diagnostics')?.label).toBe('Диагностика');
+  });
+
+  it('provides concise Russian shortLabel for Nodes to prevent sidebar truncation', () => {
+    const item = adminNavigation(access(new Set(['platform-settings:read']), { namespaceId: 'local' }), 'ru');
+    const nodes = item.children?.find(child => child.key === 'admin-platform-nodes');
+    expect(nodes?.label).toBe('Вычислительные ноды');
+    expect(nodes?.shortLabel).toBe('Ноды');
   });
 });

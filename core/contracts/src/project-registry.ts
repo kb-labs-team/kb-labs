@@ -28,6 +28,9 @@ export type ProjectStatus = 'active' | 'disabled';
 /** Whether the project folder carries a `.kb/` declaration directory (computed, never stored). */
 export type ProjectDeclarationState = 'present' | 'missing';
 
+/** Execution residency policy controlling whether a project may register or sync with cloud hosts. */
+export type ProjectExecutionResidency = 'local-only' | 'prefer-local' | 'prefer-cloud';
+
 /** One registered project as stored on disk. */
 export interface ProjectRecord {
   id: ProjectId;
@@ -38,6 +41,8 @@ export interface ProjectRecord {
   /** Human alias, unique within the registry. */
   name: string;
   status: ProjectStatus;
+  /** Execution residency lock/preference for cloud registration, sync, and routing. */
+  executionResidency?: ProjectExecutionResidency;
   /** ISO-8601 timestamp. */
   addedAt: string;
   /** ISO-8601 timestamp of the last runtime use, or `null` if never used. */
@@ -68,6 +73,8 @@ export type ProjectRegistryErrorCode =
 export interface AddProjectOptions {
   /** Alias; defaults to the folder name (deduplicated with a numeric suffix). */
   name?: string;
+  /** Optional execution residency lock/preference persisted in `projects.json`. */
+  executionResidency?: ProjectExecutionResidency;
   /** Validate and compute the record exactly as `add` would, but persist nothing. */
   dryRun?: boolean;
 }
@@ -97,6 +104,8 @@ export interface ProjectSummary {
   id: ProjectId;
   name: string;
   status: ProjectStatus;
+  /** Execution residency lock/preference for cloud registration, sync, and routing. */
+  executionResidency?: ProjectExecutionResidency;
   declaration: ProjectDeclarationState;
   pathExists: boolean;
   addedAt: string;

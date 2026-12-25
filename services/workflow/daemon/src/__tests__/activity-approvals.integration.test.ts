@@ -10,6 +10,7 @@ import {
   type IDocumentDatabase,
   type IStorage,
 } from '@kb-labs/core-platform';
+import { PERMISSIONS, type InitiatingPrincipalRef } from '@kb-labs/core-contracts';
 import { InMemoryCache, InMemoryEventBus } from '@kb-labs/core-platform/inmemory';
 import { forwardedIdentityHeaders, type AuthContext } from '@kb-labs/gateway-contracts';
 import { mockLogger } from '@kb-labs/shared-testing';
@@ -18,6 +19,7 @@ import { HttpObservabilityCollector } from '@kb-labs/shared-http';
 import { registerApprovalsAPI } from '../api/approvals-api.js';
 import { WorkflowHostService } from '../host/workflow-host-service.js';
 import type { JobBroker } from '../job-broker.js';
+import { createWorkflowDaemonRbacDeps } from '../rbac-deps.js';
 
 const PROJECT_ID = 'prj_0000000000000355';
 const TENANT_ID = 'local';
@@ -176,6 +178,7 @@ async function createHarness(options?: {
     const app = Fastify({ logger: false });
     const jobBroker = { engine } as unknown as JobBroker;
     const hostService = new WorkflowHostService({ engine, jobBroker, logger });
+    const rbac = createWorkflowDaemonRbacDeps(db, undefined, { defaultTenantId: TENANT_ID });
     registerApprovalsAPI({
       server: app,
       hostService,
@@ -183,6 +186,7 @@ async function createHarness(options?: {
       logger,
       observability,
       projectId: PROJECT_ID,
+      rbac,
     });
     return app;
   };
@@ -527,6 +531,31 @@ describe('Activity single-decision approvals across workflow REST and Activity s
       }),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
+    const rbacForSeed = createWorkflowDaemonRbacDeps(harness.db, undefined, { defaultTenantId: TENANT_ID });
+    await rbacForSeed.roles.ensureBuiltInRoles(TENANT_ID);
+    await rbacForSeed.users.create({
+      userId: 'user:viewer',
+      tenantId: TENANT_ID,
+      email: 'viewer@example.com',
+      status: 'active',
+      isOwner: true,
+    });
+    const viewerInitiating: InitiatingPrincipalRef & { authorityValidUntil: number } = {
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      principalKind: 'human',
+      principalId: 'user:viewer',
+      credentialId: 'user:user:viewer',
+      initiatorUserId: 'user:viewer',
+      submittedExecutionCeiling: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.WORKFLOWS_WRITE],
+      authorityValidUntil: Date.now() + 60 * 60 * 1000,
+    };
+    await harness.engine.updateRun(runId, (draft) => {
+      draft.metadata = {
+        ...(draft.metadata ?? {}),
+        initiatingPrincipal: viewerInitiating,
+      };
+    });
     const readOnlyAuth: AuthContext = {
       type: 'user',
       userId: 'user:viewer',
@@ -638,6 +667,31 @@ describe('Activity single-decision approvals across workflow REST and Activity s
     activeHarnesses.push(harness);
     const { runId, jobId, stepId } = await startWaitingApproval(harness.engine);
 
+    const rbacForAdmin = createWorkflowDaemonRbacDeps(harness.db, undefined, { defaultTenantId: TENANT_ID });
+    await rbacForAdmin.roles.ensureBuiltInRoles(TENANT_ID);
+    await rbacForAdmin.users.create({
+      userId: 'admin-user',
+      tenantId: TENANT_ID,
+      email: 'admin@example.com',
+      status: 'active',
+      isOwner: true,
+    });
+    const adminInitiating: InitiatingPrincipalRef & { authorityValidUntil: number } = {
+      tenantId: TENANT_ID,
+      projectId: PROJECT_ID,
+      principalKind: 'human',
+      principalId: 'admin-user',
+      credentialId: 'user:admin-user',
+      initiatorUserId: 'admin-user',
+      submittedExecutionCeiling: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.WORKFLOWS_WRITE],
+      authorityValidUntil: Date.now() + 60 * 60 * 1000,
+    };
+    await harness.engine.updateRun(runId, (draft) => {
+      draft.metadata = {
+        ...(draft.metadata ?? {}),
+        initiatingPrincipal: adminInitiating,
+      };
+    });
     const adminAuth: AuthContext = {
       type: 'user',
       userId: 'admin-user',

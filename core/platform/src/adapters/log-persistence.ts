@@ -206,6 +206,65 @@ export interface ILogPersistence {
    * @returns Promise that resolves when all pending writes are flushed
    */
   close?(): Promise<void>;
+
+  /**
+   * Explicitly flush all buffered records to durable storage.
+   */
+  flush?(): Promise<void>;
+
+  /**
+   * Atomically commit a batch of externally attributed log records with
+   * length-prefixed idempotency deduplication `(tenantId, nodeId, clientEventId)`
+   * and monotonic server `commitSeq` assignment.
+   */
+  ingestCommittedBatch?(
+    items: readonly CommittedLogIngestItem[],
+  ): Promise<CommittedLogIngestResult>;
+
+  /**
+   * Return records committed strictly after `afterCommitSeq` in ascending `commitSeq` order.
+   */
+  queryAfterSeq?(
+    afterCommitSeq: number,
+    filters?: LogQuery,
+    limit?: number,
+  ): Promise<LogRecord[]>;
+
+  /**
+   * Return the highest assigned server `commitSeq` (0 when no logs have been committed yet).
+   */
+  getLatestCommitSeq?(): Promise<number>;
+}
+
+export interface CommittedLogIngestItem {
+  /** Pre-assigned canonical ULID log record. */
+  record: LogRecord;
+  /** Tenant owning the authenticated source node. */
+  tenantId: string;
+  /** Authenticated execution node ID (`hostId`). */
+  nodeId: string;
+  /** Client-generated idempotency event ID unique within `(tenantId, nodeId)`. */
+  clientEventId: string;
+  /** SHA-256 fingerprint of canonical pre-server-timestamp record payload. */
+  payloadFingerprint: string;
+}
+
+export interface CommittedLogIngestResult {
+  /** Newly persisted records enriched with `_commitSeq` in `fields`. */
+  accepted: LogRecord[];
+  /** Client event IDs already persisted with matching payload fingerprint. */
+  duplicates: string[];
+  /** Client event IDs already persisted with a different payload fingerprint. */
+  conflicts: string[];
+}
+
+/**
+ * Internal server-side interface for durable log ingestion.
+ */
+export interface ILogIngestor {
+  ingestCommittedBatch(
+    items: readonly CommittedLogIngestItem[],
+  ): Promise<CommittedLogIngestResult>;
 }
 
 /**
@@ -233,9 +292,15 @@ export interface LogRetentionPolicy {
 
   /**
    * Max age for info logs in milliseconds.
-   * @default 1800000 (30 minutes)
+   * @default 259200000 (72 hours)
    */
   maxAgeInfo?: number;
+
+  /**
+   * Max age for node lifecycle info logs in milliseconds.
+   * @default 604800000 (7 days)
+   */
+  maxAgeLifecycle?: number;
 
   /**
    * How often to run retention cleanup in milliseconds.
@@ -254,6 +319,13 @@ export interface LogPersistenceConfig {
    * the rest of the platform uses for any structured data.
    */
   documentDatabase: IDocumentDatabase;
+
+  /**
+   * Whether this adapter instance owns periodic retention cleanup.
+   * Set to `false` in child `kb-project-runtime` and CLI processes sharing a DB.
+   * @default true (unless `KB_LOG_RETENTION_OWNER=false`)
+   */
+  retentionOwner?: boolean;
 
   /**
    * Collection name for logs.

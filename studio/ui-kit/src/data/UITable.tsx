@@ -14,6 +14,7 @@ import { UISkeletonTable } from '../feedback/UISkeleton';
 import { UISpinIndicator } from '../feedback/UISpin';
 import { toAntSize } from '../core/UISize';
 import { useUiKitMediaQuery } from '../internal/use-media-query';
+import { useUIKitLocale } from '../i18n/locale-context';
 import styles from './UITable.module.css';
 import type { UICompatibleSize } from '../core/UISize';
 
@@ -136,6 +137,7 @@ export function UITable<T extends Record<string, any> = any>({
   mobileCardRender,
   mobileBreakpoint = breakpoints.md,
 }: UITableProps<T>) {
+  const { messages } = useUIKitLocale();
   const isMobile = useUiKitMediaQuery(`(max-width: ${mobileBreakpoint - 1}px)`, false);
   const initialLoading = Boolean(loading && dataSource.length === 0);
   const skeletonColumns = columns.map((column) => {
@@ -145,12 +147,12 @@ export function UITable<T extends Record<string, any> = any>({
 
   if (mobileCardRender && isMobile) {
     if (initialLoading) {
-      return <UISkeletonTable columns={['1fr']} rows={4} showHeader={false} label="Loading table" />;
+      return <UISkeletonTable columns={['1fr']} rows={4} showHeader={false} label={messages.table.loading} />;
     }
     if (dataSource.length === 0) {
       return (
         <div className={className} style={{ padding: '24px 12px', textAlign: 'center', color: 'var(--text-secondary)' }}>
-          No data
+          {messages.table.empty}
         </div>
       );
     }
@@ -190,7 +192,7 @@ export function UITable<T extends Record<string, any> = any>({
         rowKey={rowKey}
         loading={loading && !initialLoading ? { spinning: true, indicator: <UISpinIndicator size="small" /> } : false}
         locale={initialLoading ? {
-          emptyText: <UISkeletonTable columns={skeletonColumns} rows={5} showHeader={false} label="Loading table" />,
+          emptyText: <UISkeletonTable columns={skeletonColumns} rows={5} showHeader={false} label={messages.table.loading} />,
         } : undefined}
         pagination={pagination}
         rowSelection={rowSelection}

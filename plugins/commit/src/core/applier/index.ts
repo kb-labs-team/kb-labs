@@ -4,4 +4,5 @@
  */
 
 export { applyCommitPlan, formatCommitMessage } from './apply';
-export { pushCommits } from './push';
+export { pushCommits, shouldRequireVaultPush } from './push';
+export type { PushCommitsOptions, VaultPushPolicyContext } from './push';

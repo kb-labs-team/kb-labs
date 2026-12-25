@@ -166,6 +166,9 @@ export interface PlatformRequirements {
 /**
  * CLI command flag definition
  */
+/** Declarative workspace filesystem requirement for a plugin handler. */
+export type HandlerWorkspaceMode = "none" | "read" | "write";
+
 /**
  * CLI command declaration.
  *
@@ -187,6 +190,8 @@ export interface CliCommandDecl {
   examples?: string[];
   /** Handler file path relative to plugin root (e.g., './dist/commands/hello.js') */
   handler: string;
+  /** Optional explicit workspace filesystem mode (`'none' | 'read' | 'write'`). */
+  workspace?: HandlerWorkspaceMode;
   /** Command-specific permissions (overrides plugin defaults) */
   permissions?: PermissionSpec;
   /** Required caller RBAC capabilities (short slugs or canonical permission IDs). */
@@ -257,6 +262,8 @@ export interface RestRouteDecl {
   errors?: ErrorSpec[];
   /** Handler file path relative to plugin root (e.g., './dist/rest/search.js') */
   handler: string;
+  /** Optional explicit workspace filesystem mode (`'none' | 'read' | 'write'`). */
+  workspace?: HandlerWorkspaceMode;
   /** Security requirements */
   security?: ("none" | "user" | "token" | "oauth")[];
   /** Route-specific permissions (overrides plugin defaults) */
@@ -271,6 +278,8 @@ export interface SseStreamDecl {
   description?: string;
   /** Handler file path relative to the plugin root. */
   handler: string;
+  /** Optional explicit workspace filesystem mode (`'none' | 'read' | 'write'`). */
+  workspace?: HandlerWorkspaceMode;
   timeoutMs?: number;
   keepAliveMs?: number;
   /** Security requirements, matching ordinary REST route declarations. */
@@ -328,6 +337,8 @@ export interface WebSocketChannelDecl {
 
   /** Handler file path relative to plugin root (e.g., './dist/ws/live-handler.js') */
   handler: string;
+  /** Optional explicit workspace filesystem mode (`'none' | 'read' | 'write'`). */
+  workspace?: HandlerWorkspaceMode;
 
   /** Input message schema (client → server) */
   inputMessage?: SchemaRef;
@@ -387,6 +398,8 @@ export interface WorkflowHandlerDecl {
   describe?: string;
   /** Handler file path relative to plugin root (e.g., './dist/workflows/sync.js') */
   handler: string;
+  /** Optional explicit workspace filesystem mode (`'none' | 'read' | 'write'`). */
+  workspace?: HandlerWorkspaceMode;
   /** Input schema */
   input?: SchemaRef;
   /** Output schema */
@@ -475,6 +488,8 @@ export interface WebhookHandlerDecl {
   describe?: string;
   /** Handler file path relative to plugin root (e.g., './dist/webhooks/github.js#default') */
   handler: string;
+  /** Optional explicit workspace filesystem mode (`'none' | 'read' | 'write'`). */
+  workspace?: HandlerWorkspaceMode;
   /**
    * Auth configuration — REQUIRED.
    * Omitting auth causes the gateway to refuse startup with a descriptive error.
@@ -555,6 +570,8 @@ export interface JobHandlerDecl {
 
   /** Handler file path relative to plugin root (e.g., './dist/jobs/send-email.js') */
   handler: string;
+  /** Optional explicit workspace filesystem mode (`'none' | 'read' | 'write'`). */
+  workspace?: HandlerWorkspaceMode;
 
   /** Input schema for validation */
   input?: SchemaRef;
@@ -637,6 +654,8 @@ export interface CronDecl {
 
   /** Timezone for cron expression (default: UTC) */
   timezone?: string;
+  /** Optional explicit workspace filesystem mode (`'none' | 'read' | 'write'`). */
+  workspace?: HandlerWorkspaceMode;
 
   /** Cron-specific permissions */
   permissions?: PermissionSpec;
@@ -910,7 +929,7 @@ export function isManifestV3(manifest: unknown): manifest is ManifestV3 {
  */
 export function getHandlerPath(
   manifest: ManifestV3,
-  host: HostType,
+  host: HostType | "job",
   id: string,
 ): string | undefined {
   switch (host) {
@@ -929,6 +948,8 @@ export function getHandlerPath(
       return manifest.workflows?.handlers.find((h) => h.id === id)?.handler;
     case "webhook":
       return manifest.webhooks?.handlers.find((h) => h.event === id)?.handler;
+    case "job":
+      return manifest.jobs?.handlers.find((j) => j.id === id)?.handler;
     default:
       return undefined;
   }
@@ -939,7 +960,7 @@ export function getHandlerPath(
  */
 export function getHandlerPermissions(
   manifest: ManifestV3,
-  host: HostType,
+  host: HostType | "job",
   id: string,
 ): PermissionSpec {
   // Get handler-specific permissions
@@ -973,6 +994,9 @@ export function getHandlerPermissions(
         (h) => h.event === id,
       )?.permissions;
       break;
+    case "job":
+      handlerPerms = manifest.jobs?.handlers.find((j) => j.id === id)?.permissions;
+      break;
   }
 
   // Merge with plugin-wide defaults
@@ -980,6 +1004,69 @@ export function getHandlerPermissions(
     ...manifest.permissions,
     ...handlerPerms,
   };
+}
+
+/**
+ * Resolve the effective workspace filesystem mode for a specific manifest handler.
+ *
+ * Explicit `workspace` on the handler declaration wins over inherited plugin-wide
+ * `permissions.fs`. When omitted, derives `'write'` if `fs.write` or `shell.allow`
+ * is non-empty, `'read'` if `fs.read` is non-empty, and `'none'` otherwise.
+ */
+export function getHandlerWorkspaceMode(
+  manifest: ManifestV3,
+  host: HostType | "job",
+  id: string,
+): HandlerWorkspaceMode {
+  let declared: HandlerWorkspaceMode | undefined;
+  let cronPerms: PermissionSpec | undefined;
+
+  switch (host) {
+    case "cli":
+      declared = manifest.cli?.commands.find((cmd) => cmd.path === id)?.workspace;
+      break;
+    case "rest":
+      declared =
+        manifest.rest?.routes.find(
+          (route) => `${route.method} ${route.path}` === id,
+        )?.workspace ??
+        manifest.sse?.streams.find((stream) => stream.path === id)?.workspace;
+      break;
+    case "ws":
+      declared = manifest.ws?.channels.find((ch) => ch.path === id)?.workspace;
+      break;
+    case "workflow":
+      declared = manifest.workflows?.handlers.find((h) => h.id === id)?.workspace;
+      break;
+    case "webhook":
+      declared = manifest.webhooks?.handlers.find((h) => h.event === id)?.workspace;
+      break;
+    case "job":
+      declared = manifest.jobs?.handlers.find((j) => j.id === id)?.workspace;
+      break;
+    case "cron": {
+      const schedule = manifest.cron?.schedules.find((s) => s.id === id);
+      declared = schedule?.workspace;
+      cronPerms = schedule?.permissions;
+      break;
+    }
+  }
+
+  if (declared !== undefined) {
+    return declared;
+  }
+
+  const effective = host === "cron"
+    ? { ...manifest.permissions, ...cronPerms }
+    : getHandlerPermissions(manifest, host, id);
+
+  if ((effective.fs?.write?.length ?? 0) > 0 || (effective.shell?.allow?.length ?? 0) > 0) {
+    return "write";
+  }
+  if ((effective.fs?.read?.length ?? 0) > 0) {
+    return "read";
+  }
+  return "none";
 }
 
 /**

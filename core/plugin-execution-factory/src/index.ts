@@ -109,3 +109,16 @@ export type { NormalizedExecutionResult } from './normalized-result.js';
 
 // Platform transport factories
 export { IPCPlatformTransportFactory } from './platform-transport/index.js';
+
+// Pure container execution primitives (backend construction stays on ./construct)
+export {
+  containerUnavailableError,
+  requireAttachedEnvironmentProvider,
+  ContainerProviderUnavailableError,
+} from './isolated-backend.js';
+export { StdioExecutionTransport } from './backends/stdio-execution-transport.js';
+export {
+  assertContainerNetworkPermissionsSupported,
+  createContainerExecutionSpec,
+} from './container-spec.js';
+export type { ContainerExecutionSpec, ContainerExecutionInputs } from './container-spec.js';

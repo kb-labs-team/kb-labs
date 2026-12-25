@@ -42,3 +42,6 @@ export * from "./project-registry.js";
 
 // Optional platform capabilities (local component selection).
 export * from "./platform-components.js";
+
+// Execution-node hardware passport contracts (ADR-0064).
+export * from "./hardware-passport.js";

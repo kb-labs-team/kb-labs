@@ -79,8 +79,61 @@
   color: var(--text-secondary);
 }
 
+.noticeStack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.trustDisclosure {
+  padding: 12px 14px;
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  border-radius: 8px;
+  background: var(--surface-grouped, var(--bg-tertiary));
+}
+
+.trustDisclosureTitle {
+  margin: 0 0 8px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.trustMatrix {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.trustRow {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.trustRow dt {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.trustRow dd {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.diffApproval {
+  margin-top: 12px;
+}
+
 @media (max-width: 480px) {
-  .fact {
+  .fact,
+  .trustRow {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
   }

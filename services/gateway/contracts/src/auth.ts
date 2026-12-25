@@ -26,6 +26,7 @@ export const AuthContextSchema = z.object({
   type: AuthContextTypeSchema,
   userId: z.string(),
   tokenId: z.string().min(1).optional(),
+  sessionFamilyId: z.string().min(1).optional(),
   source: AuthContextSourceSchema.optional(),
   assurance: HumanAssuranceSchema.optional(),
   namespaceId: z.string(),

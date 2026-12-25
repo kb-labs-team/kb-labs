@@ -15,6 +15,7 @@ import type {
   ToolCapability,
 } from '../contracts/index.js';
 import type { ICache } from '@kb-labs/sdk/types';
+import type { IDocumentDatabase } from '@kb-labs/sdk';
 import type { IWorkspaceProvider } from './workspace-provider.js';
 
 /**
@@ -76,6 +77,9 @@ export interface IArchiveMemory {
 export interface ToolContext {
   workingDir: string;
   securedMode?: boolean;
+  tenantId?: string;
+  projectId?: string;
+  documentDatabase?: IDocumentDatabase;
   mcp?: import('../mcp/project-service.js').ProjectMcpService;
   /** Optional Host endpoint configuration for proposal-only plugin enable requests. */
   pluginEnableEndpoint?: {

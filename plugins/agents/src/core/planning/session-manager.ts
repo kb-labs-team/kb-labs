@@ -5,10 +5,102 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
+import type { BaseDocument, IDocumentDatabase, PluginContextV3 } from '@kb-labs/sdk';
 import type { AgentSession, AgentSessionInfo, AgentMode, AgentEvent, Turn, TurnDelta, FileChangeSummary } from '../../contracts/index.js';
 import { SessionArtifactStore } from '../../store/index.js';
 import { TurnAssembler } from './turn-assembler.js';
 import { diffTurn } from './turn-diff.js';
+
+export const AGENT_SESSIONS_COLLECTION = 'agent_sessions';
+export const AGENT_TURNS_COLLECTION = 'agent_turns';
+export const DEFAULT_PROJECT_KEY = '_default';
+
+export interface SessionManagerOptions {
+  documentDatabase?: IDocumentDatabase;
+  projectId?: string;
+}
+
+/**
+ * Create a SessionManager scoped to the active request context's tenant, project, and DB.
+ */
+export function createProjectSessionManager(
+  ctx: PluginContextV3,
+  cwdOverride?: string,
+): SessionManager {
+  return new SessionManager(cwdOverride ?? ctx.cwd, ctx.tenantId, {
+    documentDatabase: ctx.platform?.documentDatabase,
+    projectId: ctx.projectId,
+  });
+}
+
+interface SessionDocument extends BaseDocument {
+  tenantKey: string;
+  projectId: string;
+  sessionId: string;
+  session: StoredSession;
+}
+
+interface TurnDocument extends BaseDocument {
+  tenantKey: string;
+  projectId: string;
+  sessionId: string;
+  turnId: string;
+  sequence: number;
+  turn: Turn;
+}
+
+const ensuredSessionDbs = new WeakSet<IDocumentDatabase>();
+
+function isConfirmedTurn(turn: Turn): boolean {
+  return turn.status === 'completed' || turn.status === 'failed';
+}
+
+function getConfirmedRevision(turns: Turn[]): { count: number; maxSeq: number; maxTimestampMs: number } {
+  let count = 0;
+  let maxSeq = -1;
+  let maxTimestampMs = -1;
+  for (const turn of turns) {
+    if (!isConfirmedTurn(turn)) {
+      continue;
+    }
+    count += 1;
+    if (turn.sequence > maxSeq) {
+      maxSeq = turn.sequence;
+    }
+    const ts = Date.parse(turn.completedAt ?? turn.startedAt);
+    if (Number.isFinite(ts) && ts > maxTimestampMs) {
+      maxTimestampMs = ts;
+    }
+  }
+  return { count, maxSeq, maxTimestampMs };
+}
+
+function isDbTurnsNewer(localTurns: Turn[], dbTurns: Turn[]): boolean {
+  if (dbTurns.length === 0) {
+    return false;
+  }
+  const localRev = getConfirmedRevision(localTurns);
+  const dbRev = getConfirmedRevision(dbTurns);
+  if (dbRev.count > localRev.count) {
+    return true;
+  }
+  if (dbRev.maxSeq > localRev.maxSeq) {
+    return true;
+  }
+  return dbRev.count === localRev.count && dbRev.maxSeq === localRev.maxSeq && dbRev.maxTimestampMs > localRev.maxTimestampMs;
+}
+
+function isDbSessionNewer(localSession: StoredSession, dbSession: StoredSession): boolean {
+  const localMs = Date.parse(localSession.updatedAt);
+  const dbMs = Date.parse(dbSession.updatedAt);
+  if (!Number.isFinite(dbMs)) {
+    return false;
+  }
+  if (!Number.isFinite(localMs)) {
+    return true;
+  }
+  return dbMs > localMs;
+}
 
 // Readers can run in a different worker. A partial snapshot would incorrectly
 // trigger legacy migration, which cannot reconstruct user turns from events.
@@ -31,6 +123,7 @@ interface StoredSession extends AgentSession {
   agentId: string;
   name?: string;
   tenantId?: string;
+  projectId?: string;
 }
 
 /**
@@ -113,7 +206,9 @@ export interface SessionKpiBaseline {
 export class SessionManager {
   private workingDir: string;
   private readonly tenantId?: string;
+  private readonly projectId?: string;
   private readonly artifactStore: SessionArtifactStore;
+  private documentDatabase?: IDocumentDatabase;
 
   /**
    * In-memory cache of the per-session monotonic event sequence counter
@@ -144,10 +239,171 @@ export class SessionManager {
   /** Write queue per session for KPI baseline updates */
   private kpiWriteQueues = new Map<string, Promise<void>>();
 
-  constructor(workingDir: string, tenantId?: string) {
+  constructor(workingDir: string, tenantId?: string, options?: SessionManagerOptions) {
     this.workingDir = workingDir;
     this.tenantId = tenantId;
+    this.projectId = options?.projectId;
     this.artifactStore = new SessionArtifactStore(workingDir);
+    this.documentDatabase = options?.documentDatabase;
+  }
+
+  /**
+   * Attach or detach an IDocumentDatabase backing for cross-node durability.
+   */
+  setDocumentDatabase(db: IDocumentDatabase | undefined): void {
+    this.documentDatabase = db;
+  }
+
+  private get tenantKey(): string {
+    return this.tenantId ?? 'local';
+  }
+
+  private get projectKey(): string {
+    return this.projectId ?? DEFAULT_PROJECT_KEY;
+  }
+
+  private stateKey(sessionId: string): string {
+    return `${this.tenantKey}:${this.projectKey}:${sessionId}`;
+  }
+
+  private matchesScope(session: Pick<StoredSession, 'tenantId' | 'projectId'>): boolean {
+    if (this.tenantId && this.tenantId !== 'local' && (session.tenantId ?? 'local') !== this.tenantId) {
+      return false;
+    }
+    if (this.projectId && this.projectId !== DEFAULT_PROJECT_KEY && session.projectId !== undefined && session.projectId !== this.projectId) {
+      return false;
+    }
+    return true;
+  }
+
+  private async getEnsuredDb(): Promise<IDocumentDatabase | undefined> {
+    const db = this.documentDatabase;
+    if (!db) {
+      return undefined;
+    }
+    if (!ensuredSessionDbs.has(db)) {
+      await db.ensureCollection(AGENT_SESSIONS_COLLECTION, {
+        indexes: [{ path: 'tenantKey' }, { path: 'projectId' }, { path: 'sessionId' }],
+      });
+      await db.ensureCollection(AGENT_TURNS_COLLECTION, {
+        indexes: [{ path: 'tenantKey' }, { path: 'projectId' }, { path: 'sessionId' }, { path: 'turnId' }],
+      });
+      ensuredSessionDbs.add(db);
+    }
+    return db;
+  }
+
+  private async persistSessionToDb(session: StoredSession | AgentSession): Promise<void> {
+    const db = await this.getEnsuredDb();
+    if (!db) {
+      return;
+    }
+    const stored: StoredSession = {
+      ...(session as StoredSession),
+      ...(this.tenantId && !(session as StoredSession).tenantId ? { tenantId: this.tenantId } : {}),
+      ...(this.projectId && !(session as StoredSession).projectId ? { projectId: this.projectId } : {}),
+    };
+    await db.updateOne<SessionDocument>(
+      AGENT_SESSIONS_COLLECTION,
+      { tenantKey: this.tenantKey, projectId: this.projectKey, sessionId: stored.id },
+      {
+        $set: {
+          tenantKey: this.tenantKey,
+          projectId: this.projectKey,
+          sessionId: stored.id,
+          session: stored,
+        },
+      },
+      { upsert: true },
+    );
+  }
+
+  private async persistTurnToDb(sessionId: string, turn: Turn): Promise<void> {
+    if (!isConfirmedTurn(turn)) {
+      return;
+    }
+    const db = await this.getEnsuredDb();
+    if (!db) {
+      return;
+    }
+    await db.updateOne<TurnDocument>(
+      AGENT_TURNS_COLLECTION,
+      { tenantKey: this.tenantKey, projectId: this.projectKey, sessionId, turnId: turn.id },
+      {
+        $set: {
+          tenantKey: this.tenantKey,
+          projectId: this.projectKey,
+          sessionId,
+          turnId: turn.id,
+          sequence: turn.sequence,
+          turn,
+        },
+      },
+      { upsert: true },
+    );
+  }
+
+  private async loadSessionFromDb(sessionId: string): Promise<StoredSession | null> {
+    const db = await this.getEnsuredDb();
+    if (!db) {
+      return null;
+    }
+    const [doc] = await db.find<SessionDocument>(
+      AGENT_SESSIONS_COLLECTION,
+      { tenantKey: this.tenantKey, projectId: this.projectKey, sessionId },
+      { limit: 1 },
+    );
+    if (!doc) {
+      return null;
+    }
+    if ((doc.projectId ?? DEFAULT_PROJECT_KEY) !== this.projectKey) {
+      return null;
+    }
+    const session = doc.session;
+    if (!this.matchesScope(session)) {
+      return null;
+    }
+    return session;
+  }
+
+  private async listSessionIdsFromDb(): Promise<string[]> {
+    const db = await this.getEnsuredDb();
+    if (!db) {
+      return [];
+    }
+    const docs = await db.find<SessionDocument>(
+      AGENT_SESSIONS_COLLECTION,
+      { tenantKey: this.tenantKey, projectId: this.projectKey },
+    );
+    return docs
+      .filter((doc) => (doc.projectId ?? DEFAULT_PROJECT_KEY) === this.projectKey && Boolean(doc.session) && this.matchesScope(doc.session))
+      .map((doc) => doc.sessionId);
+  }
+
+  private async loadTurnsFromDb(sessionId: string): Promise<Turn[]> {
+    const db = await this.getEnsuredDb();
+    if (!db) {
+      return [];
+    }
+    const docs = await db.find<TurnDocument>(
+      AGENT_TURNS_COLLECTION,
+      { tenantKey: this.tenantKey, projectId: this.projectKey, sessionId },
+    );
+    if (docs.length === 0) {
+      return [];
+    }
+    const seen = new Set<string>();
+    return docs
+      .filter((doc) => (doc.projectId ?? DEFAULT_PROJECT_KEY) === this.projectKey)
+      .sort((a, b) => a.sequence - b.sequence)
+      .map((doc) => doc.turn)
+      .filter((turn) => {
+        if (seen.has(turn.id)) {
+          return false;
+        }
+        seen.add(turn.id);
+        return true;
+      });
   }
 
   /**
@@ -176,6 +432,7 @@ export class SessionManager {
       branchSource: config.branchSource,
       workspaceOwnerRunId: config.workspaceOwnerRunId,
       ...(this.tenantId ? { tenantId: this.tenantId } : {}),
+      ...(this.projectId ? { projectId: this.projectId } : {}),
       workingDir: this.workingDir,
       createdAt: now,
       updatedAt: now,
@@ -219,7 +476,7 @@ export class SessionManager {
   }
 
   /**
-   * Save session to disk
+   * Save session to disk (and IDocumentDatabase when configured)
    */
   async saveSession(session: StoredSession | AgentSession): Promise<void> {
     const sessionDir = this.getSessionDir(session.id);
@@ -228,23 +485,47 @@ export class SessionManager {
     const sessionFile = path.join(sessionDir, 'session.json');
     await fs.writeFile(sessionFile, JSON.stringify(session, null, 2), 'utf-8');
     await this.artifactStore.saveSessionMetadata(session as AgentSession & Record<string, unknown>);
+    await this.persistSessionToDb(session);
   }
 
   /**
-   * Load session from disk
+   * Load session from disk, reconciling with IDocumentDatabase by confirmed updatedAt revision.
    */
   async loadSession(sessionId: string): Promise<StoredSession | null> {
+    let sessionDir: string;
     try {
-      const sessionFile = path.join(this.getSessionDir(sessionId), 'session.json');
-      const content = await fs.readFile(sessionFile, 'utf-8');
-      const session = JSON.parse(content) as StoredSession;
-      if (this.tenantId && this.tenantId !== 'local' && (session.tenantId ?? 'local') !== this.tenantId) {
-        return null;
-      }
-      return session;
+      sessionDir = this.getSessionDir(sessionId);
     } catch {
       return null;
     }
+
+    let localSession: StoredSession | null = null;
+    let diskBelongsToOtherScope = false;
+    try {
+      const sessionFile = path.join(sessionDir, 'session.json');
+      const content = await fs.readFile(sessionFile, 'utf-8');
+      const parsed = JSON.parse(content) as StoredSession;
+      if (this.matchesScope(parsed)) {
+        localSession = parsed;
+      } else {
+        diskBelongsToOtherScope = true;
+      }
+    } catch {
+      localSession = null;
+    }
+
+    const dbSession = await this.loadSessionFromDb(sessionId);
+
+    if (dbSession && (!localSession || isDbSessionNewer(localSession, dbSession))) {
+      if (!diskBelongsToOtherScope) {
+        await fs.mkdir(sessionDir, { recursive: true });
+        await fs.writeFile(path.join(sessionDir, 'session.json'), JSON.stringify(dbSession, null, 2), 'utf-8');
+        await this.artifactStore.saveSessionMetadata({ ...dbSession });
+      }
+      return dbSession;
+    }
+
+    return localSession;
   }
 
   /**
@@ -255,13 +536,34 @@ export class SessionManager {
     if (!session) {return null;}
 
     const events = await this.getSessionEvents(sessionId);
-    const runCount = events.filter((e) => e.type === 'agent:start').length;
-    const lastLlmEvent = [...events].reverse().find((e) => e.type === 'llm:end');
-    const lastMessage = lastLlmEvent?.data?.content as string | undefined;
-    const lastEvent = events[events.length - 1];
-    const lastActivityAt = lastEvent
-      ? new Date(lastEvent.timestamp).toISOString()
-      : session.updatedAt;
+    if (events.length > 0) {
+      const runCount = events.filter((e) => e.type === 'agent:start').length;
+      const lastLlmEvent = [...events].reverse().find((e) => e.type === 'llm:end');
+      const lastMessage = lastLlmEvent?.data?.content as string | undefined;
+      const lastEvent = events[events.length - 1];
+      const lastActivityAt = lastEvent
+        ? new Date(lastEvent.timestamp).toISOString()
+        : session.updatedAt;
+
+      return this.toSessionInfo(session, runCount, lastMessage?.slice(0, 100), lastActivityAt);
+    }
+
+    const turns = await this.getTurns(sessionId);
+    const sortedTurns = [...turns].sort((a, b) => a.sequence - b.sequence);
+    const assistantTurns = sortedTurns.filter((turn) => turn.type === 'assistant');
+    const runCount = assistantTurns.length;
+    const latestAssistantTurn = assistantTurns.at(-1);
+    const lastMessage = latestAssistantTurn ? this.extractAssistantText(latestAssistantTurn) : undefined;
+    const latestTurn = sortedTurns.at(-1);
+    const latestTurnAt = latestTurn?.completedAt ?? latestTurn?.startedAt;
+    let lastActivityAt = session.updatedAt;
+    if (latestTurnAt) {
+      const sessionMs = Date.parse(session.updatedAt);
+      const turnMs = Date.parse(latestTurnAt);
+      if (!Number.isFinite(sessionMs) || (Number.isFinite(turnMs) && turnMs > sessionMs)) {
+        lastActivityAt = latestTurnAt;
+      }
+    }
 
     return this.toSessionInfo(session, runCount, lastMessage?.slice(0, 100), lastActivityAt);
   }
@@ -296,12 +598,23 @@ export class SessionManager {
     const sessionsRoot = path.join(this.workingDir, '.kb', 'agents', 'sessions');
 
     try {
-      const entries = await fs.readdir(sessionsRoot, { withFileTypes: true });
-      const sessionDirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+      let sessionDirs: string[] = [];
+      try {
+        const entries = await fs.readdir(sessionsRoot, { withFileTypes: true });
+        sessionDirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          throw error;
+        }
+        sessionDirs = [];
+      }
+
+      const dbSessionIds = await this.listSessionIdsFromDb();
+      const sessionIds = [...new Set([...sessionDirs, ...dbSessionIds])];
 
       // Load session info in parallel for better performance
       const sessionInfos = await Promise.all(
-        sessionDirs.map((sessionId) => this.getSessionInfo(sessionId))
+        sessionIds.map((sessionId) => this.getSessionInfo(sessionId))
       );
 
       // Filter out null results and apply user filters
@@ -313,6 +626,12 @@ export class SessionManager {
           if (this.tenantId && this.tenantId !== 'local') {
             const sessionTenantId = (info as StoredSession).tenantId;
             if (sessionTenantId !== this.tenantId) {
+              return false;
+            }
+          }
+          if (this.projectId && this.projectId !== DEFAULT_PROJECT_KEY) {
+            const sessionProjectId = (info as StoredSession).projectId;
+            if (sessionProjectId !== undefined && sessionProjectId !== this.projectId) {
               return false;
             }
           }
@@ -366,7 +685,8 @@ export class SessionManager {
    * per-session scheme, so it's a safe bootstrap either way.
    */
   private async ensureSessionSeqBootstrapped(sessionId: string): Promise<void> {
-    if (this.sessionSeqCounters.has(sessionId)) { return; }
+    const key = this.stateKey(sessionId);
+    if (this.sessionSeqCounters.has(key)) { return; }
     let lineCount = 0;
     try {
       const content = await fs.readFile(this.getEventsPath(sessionId), 'utf-8');
@@ -374,13 +694,14 @@ export class SessionManager {
     } catch {
       // File doesn't exist yet - start from 0
     }
-    this.sessionSeqCounters.set(sessionId, lineCount);
+    this.sessionSeqCounters.set(key, lineCount);
   }
 
   private async getNextSessionSeq(sessionId: string): Promise<number> {
     await this.ensureSessionSeqBootstrapped(sessionId);
-    const next = this.sessionSeqCounters.get(sessionId)! + 1;
-    this.sessionSeqCounters.set(sessionId, next);
+    const key = this.stateKey(sessionId);
+    const next = this.sessionSeqCounters.get(key)! + 1;
+    this.sessionSeqCounters.set(key, next);
     return next;
   }
 
@@ -391,7 +712,7 @@ export class SessionManager {
    */
   async getCurrentSessionSeq(sessionId: string): Promise<number> {
     await this.ensureSessionSeqBootstrapped(sessionId);
-    return this.sessionSeqCounters.get(sessionId)!;
+    return this.sessionSeqCounters.get(this.stateKey(sessionId))!;
   }
 
   /**
@@ -406,13 +727,14 @@ export class SessionManager {
    * tool:end to be processed before tool:start in TurnAssembler.
    */
   async addEvent(sessionId: string, event: AgentEvent): Promise<TurnDelta[]> {
-    const prev = this.eventQueues.get(sessionId) ?? Promise.resolve();
+    const key = this.stateKey(sessionId);
+    const prev = this.eventQueues.get(key) ?? Promise.resolve();
     // Chain this event after prev, but store a "silenced" tail that always resolves
     // (never rejects and holds no references to prior chain links after completion).
     // This prevents unbounded promise chain growth which causes OOM on long runs.
     const next = prev.then(() => this._addEventInternal(sessionId, event));
     const tail = next.then(() => {}, () => {});
-    this.eventQueues.set(sessionId, tail);
+    this.eventQueues.set(key, tail);
     return next;
   }
 
@@ -753,10 +1075,11 @@ export class SessionManager {
    * Serializes writes per session to prevent race-condition duplicates
    */
   async storeTurnSnapshot(sessionId: string, turn: Turn): Promise<void> {
+    const key = this.stateKey(sessionId);
     // Chain writes for same session so concurrent calls don't race
-    const prev = this.writeQueues.get(sessionId) ?? Promise.resolve();
+    const prev = this.writeQueues.get(key) ?? Promise.resolve();
     const next = prev.then(() => this._writeTurnSnapshot(sessionId, turn));
-    this.writeQueues.set(sessionId, next.catch(() => {})); // swallow to keep chain alive
+    this.writeQueues.set(key, next.catch(() => {})); // swallow to keep chain alive
     return next;
   }
 
@@ -782,6 +1105,7 @@ export class SessionManager {
     }
 
     await publishTurns(turnsPath, turns);
+    await this.persistTurnToDb(sessionId, turn);
   }
 
   /**
@@ -793,9 +1117,10 @@ export class SessionManager {
     runId: string,
     fileChanges: FileChangeSummary[]
   ): Promise<void> {
-    const prev = this.writeQueues.get(sessionId) ?? Promise.resolve();
+    const key = this.stateKey(sessionId);
+    const prev = this.writeQueues.get(key) ?? Promise.resolve();
     const next = prev.then(() => this._attachFileChangesToTurn(sessionId, runId, fileChanges));
-    this.writeQueues.set(sessionId, next.catch(() => {}));
+    this.writeQueues.set(key, next.catch(() => {}));
     return next;
   }
 
@@ -824,6 +1149,7 @@ export class SessionManager {
 
     turns[turnIndex]!.metadata.fileChanges = fileChanges;
     await publishTurns(turnsPath, turns);
+    await this.persistTurnToDb(sessionId, turns[turnIndex]!);
   }
 
   /**
@@ -855,28 +1181,65 @@ export class SessionManager {
       patchMap.has(c.changeId) ? { ...c, ...patchMap.get(c.changeId) } : c
     );
     await publishTurns(turnsPath, turns);
+    await this.persistTurnToDb(sessionId, turns[turnIndex]!);
   }
 
   /**
-   * Load turn snapshots for session
+   * Load turn snapshots for session, reconciling local disk against newer confirmed
+   * IDocumentDatabase state (by confirmed turn count, highest confirmed seq, and completion time).
    */
   async getTurns(sessionId: string): Promise<Turn[]> {
+    const sessionDir = this.getSessionDir(sessionId);
     const turnsPath = this.getTurnsPath(sessionId);
 
+    let diskBelongsToOtherScope = false;
     try {
-      const content = await fs.readFile(turnsPath, 'utf-8');
-      const raw: Turn[] = JSON.parse(content);
-      // Deduplicate by id (guard against race-condition duplicates in existing files)
-      const seen = new Set<string>();
-      return raw.filter((t) => {
-        if (seen.has(t.id)) {return false;}
-        seen.add(t.id);
-        return true;
-      });
+      const sessionContent = await fs.readFile(path.join(sessionDir, 'session.json'), 'utf-8');
+      const parsedSession = JSON.parse(sessionContent) as StoredSession;
+      if (!this.matchesScope(parsedSession)) {
+        diskBelongsToOtherScope = true;
+      }
     } catch {
-      // File doesn't exist - try lazy migration from events
-      return this.migrateTurnsFromEvents(sessionId);
+      // No local session metadata yet
     }
+
+    let localTurns: Turn[] | null = null;
+    if (!diskBelongsToOtherScope) {
+      try {
+        const content = await fs.readFile(turnsPath, 'utf-8');
+        const raw: Turn[] = JSON.parse(content);
+        // Deduplicate by id (guard against race-condition duplicates in existing files)
+        const seen = new Set<string>();
+        localTurns = raw.filter((t) => {
+          if (seen.has(t.id)) { return false; }
+          seen.add(t.id);
+          return true;
+        });
+      } catch {
+        localTurns = null;
+      }
+    }
+
+    const dbTurns = await this.loadTurnsFromDb(sessionId);
+
+    if (dbTurns.length > 0 && (localTurns === null || isDbTurnsNewer(localTurns, dbTurns))) {
+      if (!diskBelongsToOtherScope) {
+        await fs.mkdir(sessionDir, { recursive: true });
+        await publishTurns(turnsPath, dbTurns);
+      }
+      return dbTurns;
+    }
+
+    if (localTurns !== null) {
+      return localTurns;
+    }
+
+    if (diskBelongsToOtherScope) {
+      return [];
+    }
+
+    // File doesn't exist - try lazy migration from events
+    return this.migrateTurnsFromEvents(sessionId);
   }
 
   /**
@@ -979,17 +1342,18 @@ export class SessionManager {
    */
   private async reserveNextTurnSequence(sessionId: string): Promise<number> {
     let reserved = 1;
-    const prev = this.writeQueues.get(sessionId) ?? Promise.resolve();
+    const key = this.stateKey(sessionId);
+    const prev = this.writeQueues.get(key) ?? Promise.resolve();
     const next = prev.then(async () => {
-      if (!this.turnSeqCounters.has(sessionId)) {
+      if (!this.turnSeqCounters.has(key)) {
         const turns = await this.getTurns(sessionId);
         const maxSequence = turns.length === 0 ? 0 : Math.max(...turns.map((t) => t.sequence));
-        this.turnSeqCounters.set(sessionId, maxSequence);
+        this.turnSeqCounters.set(key, maxSequence);
       }
-      reserved = (this.turnSeqCounters.get(sessionId) ?? 0) + 1;
-      this.turnSeqCounters.set(sessionId, reserved);
+      reserved = (this.turnSeqCounters.get(key) ?? 0) + 1;
+      this.turnSeqCounters.set(key, reserved);
     });
-    this.writeQueues.set(sessionId, next.catch(() => {}));
+    this.writeQueues.set(key, next.catch(() => {}));
     await next;
     return reserved;
   }

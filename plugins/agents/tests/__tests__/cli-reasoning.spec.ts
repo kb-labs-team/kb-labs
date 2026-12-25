@@ -14,15 +14,22 @@ vi.mock('@kb-labs/sdk', async original => ({
   } }),
   useActivity: () => undefined, useAnalytics: () => null, useCache: () => null, useConfig: async () => undefined,
 }));
-vi.mock('../../src/core/index.js', () => ({
-  SessionManager: class {
+vi.mock('../../src/core/index.js', () => {
+  class MockSessionManager {
     async createSession() { return { id: 'session' }; }
     async createUserTurn() {}
     async addEvent() {}
-  },
-  PlanDocumentService: class {}, SpecModeHandler: class {}, bootstrapAgentSDK() {},
-  createSessionMemoryBridge: () => ({}), createCoreToolPack: () => ({}),
-}));
+  }
+  return {
+    SessionManager: MockSessionManager,
+    createProjectSessionManager: () => new MockSessionManager(),
+    PlanDocumentService: class {},
+    SpecModeHandler: class {},
+    bootstrapAgentSDK() {},
+    createSessionMemoryBridge: () => ({}),
+    createCoreToolPack: () => ({}),
+  };
+});
 vi.mock('../../src/sdk/index.js', () => ({ AgentSDK: class {
   register() {}
   createRunner(config: typeof harness.runnerConfig) {

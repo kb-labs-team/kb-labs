@@ -368,6 +368,18 @@
     "platformWriteRequired": "Platform write permission is required.",
     "pluginWriteRequired": "Plugin write permission is required."
   },
+  "trust": {
+    "title": "Plugin trust model",
+    "enforcedLabel": "Enforced",
+    "enforcedText": "backend execution runs under OS cell containment governed by manifest.json permissions.",
+    "notIsolatedLabel": "Not isolated",
+    "notIsolatedText": "Studio UI plugin widgets share the same browser origin without <iframe sandbox>. Only install trusted UI plugins.",
+    "diffAria": "Permission changes for update",
+    "diffHeading": "Permission changes",
+    "addedWarning": "Update requests {count} new permission{pluralSuffix}",
+    "removedLabel": "Removed",
+    "approveCheckbox": "I understand and approve these new permissions"
+  },
   "remove": {
     "title": "Remove {name}?",
     "confirmPrefix": "Remove ",

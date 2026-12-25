@@ -1,13 +1,22 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   SECURITY_HEADERS,
+  buildStudioCspHeader,
   buildStudioRuntimeConfig,
+  handleStudioProbeRequest,
+  installGracefulShutdown,
   resolveDistPath,
   resolveLocalPluginWidgetPath,
   serializeJsonForHtml,
   stripInternalHeaders,
 } from './server.js';
+
+const APP_DIR = fileURLToPath(new URL('.', import.meta.url));
 
 describe('S-381.5 — Studio server security helpers', () => {
   // case: S-381.5
@@ -16,7 +25,7 @@ describe('S-381.5 — Studio server security helpers', () => {
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'strict-origin-when-cross-origin',
-      'Content-Security-Policy': "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+      'Content-Security-Policy': buildStudioCspHeader(),
     });
   });
 
@@ -168,5 +177,140 @@ describe('S-381.5 — Studio server security helpers', () => {
     expect(resolveLocalPluginWidgetPath(pluginsDir, '/plugins/@kb-labs/../etc/widgets/a.js')).toBeNull();
     expect(resolveLocalPluginWidgetPath(null, '/plugins/@kb-labs/commit/widgets/remoteEntry.js')).toBeNull();
     expect(resolveLocalPluginWidgetPath('', '/plugins/@kb-labs/commit/widgets/remoteEntry.js')).toBeNull();
+  });
+});
+
+describe('S-425.3 — Self-hosted fonts and strict CSP', () => {
+  // case: S-425.3
+  it('removes external Google Fonts links from index.html and uses self-hosted Geist Sans', () => {
+    const html = readFileSync(resolve(APP_DIR, 'index.html'), 'utf-8');
+    expect(html).not.toContain('fonts.googleapis.com');
+    expect(html).not.toContain('fonts.gstatic.com');
+    expect(html).not.toContain('Plus+Jakarta+Sans');
+
+    const vars = readFileSync(resolve(APP_DIR, 'src/styles/variables.css'), 'utf-8');
+    expect(vars).toContain("--font-heading: 'Geist Sans', -apple-system, BlinkMacSystemFont, sans-serif;");
+  });
+
+  // case: S-425.3
+  it('builds strict self-hosted CSP header with optional sha256 script hash and cross-origin connect-src', () => {
+    const baseline = buildStudioCspHeader();
+    expect(baseline).toBe(
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+    );
+
+    const scriptBody = 'window.__KB_STUDIO_CONFIG__ = {"KB_API_BASE_URL":"/api/v1"};';
+    const hash = createHash('sha256').update(scriptBody, 'utf8').digest('base64');
+    const withHashAndOrigins = buildStudioCspHeader({
+      scriptSha256: hash,
+      connectOrigins: [
+        'https://api.example.com',
+        'wss://api.example.com',
+        'https://api.example.com',
+        'https://events.example.com',
+        'wss://events.example.com',
+      ],
+    });
+    expect(withHashAndOrigins).toBe(
+      `default-src 'self'; script-src 'self' 'sha256-${hash}'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' https://api.example.com wss://api.example.com https://events.example.com wss://events.example.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'`,
+    );
+  });
+
+  // case: S-425.3
+  it('normalizes cross-origin http/https/ws/wss URLs to matching HTTP+WS origins and ignores relative or invalid URLs', () => {
+    const header = buildStudioCspHeader({
+      connectOrigins: [
+        '/api/v1',
+        './events',
+        "'self'",
+        '',
+        'http://api.local:4000/api/v1',
+        'https://events.example.com/stream',
+        'ws://api.local:4000/ws',
+        'wss://live.example.com/socket',
+        'ftp://ignored.example.com',
+        'not a url',
+      ],
+    });
+    expect(header).toContain(
+      "connect-src 'self' http://api.local:4000 ws://api.local:4000 https://events.example.com wss://events.example.com wss://live.example.com https://live.example.com;",
+    );
+  });
+
+  // case: S-425.3
+  it('adds HTML-level script sha256 and cross-origin API/events connect origins in server.js', () => {
+    const serverSource = readFileSync(resolve(APP_DIR, 'server.js'), 'utf-8');
+    expect(serverSource).toContain("createHash('sha256')");
+    expect(serverSource).toContain('buildStudioCspHeader({');
+    expect(serverSource).toContain('KB_API_BASE_URL');
+    expect(serverSource).toContain('KB_EVENTS_BASE_URL');
+    expect(serverSource).toContain("'wss:'");
+    expect(serverSource).toContain("'ws:'");
+  });
+});
+
+describe('S-425.4 — Cloud container runtime config, probes, and graceful shutdown', () => {
+  // case: S-425.4
+  it('defaults KB_API_BASE_URL to same-origin /api/v1 in production and localhost in development', () => {
+    const prod = buildStudioRuntimeConfig({ NODE_ENV: 'production' });
+    expect(prod.KB_API_BASE_URL).toBe('/api/v1');
+    expect(buildStudioCspHeader({ connectOrigins: [prod.KB_API_BASE_URL] })).toContain(
+      "connect-src 'self';",
+    );
+
+    const dev = buildStudioRuntimeConfig({ NODE_ENV: 'development' });
+    expect(dev.KB_API_BASE_URL).toBe('http://localhost:4000/api/v1');
+  });
+
+  // case: S-425.4
+  it('serves /health and /ready probes with no-store and security headers and ignores other routes', () => {
+    const makeRes = () => {
+      const state = { status: 0, headers: {}, body: '' };
+      return {
+        state,
+        writeHead(status, headers) {
+          state.status = status;
+          state.headers = headers;
+        },
+        end(chunk = '') {
+          state.body = String(chunk);
+        },
+      };
+    };
+
+    for (const url of ['/health', '/ready?probe=1']) {
+      const res = makeRes();
+      expect(handleStudioProbeRequest({ method: 'GET', url }, res)).toBe(true);
+      expect(res.state.status).toBe(200);
+      expect(res.state.headers['Cache-Control']).toBe('no-store');
+      expect(res.state.headers['X-Content-Type-Options']).toBe('nosniff');
+      expect(JSON.parse(res.state.body)).toEqual({
+        ok: true,
+        status: 'healthy',
+        service: 'kb-studio',
+      });
+    }
+
+    const headRes = makeRes();
+    expect(handleStudioProbeRequest({ method: 'HEAD', url: '/health' }, headRes)).toBe(true);
+    expect(headRes.state.status).toBe(200);
+    expect(headRes.state.body).toBe('');
+
+    expect(handleStudioProbeRequest({ method: 'GET', url: '/' }, makeRes())).toBe(false);
+    expect(handleStudioProbeRequest({ method: 'GET', url: '/assets/app.js' }, makeRes())).toBe(false);
+    expect(handleStudioProbeRequest({ method: 'POST', url: '/health' }, makeRes())).toBe(false);
+  });
+
+  // case: S-425.4
+  it('closes the HTTP server and exits 0 cleanly on SIGTERM and SIGINT', () => {
+    for (const signal of ['SIGTERM', 'SIGINT']) {
+      const proc = Object.assign(new EventEmitter(), { exit: vi.fn() });
+      const close = vi.fn((cb) => cb());
+      installGracefulShutdown({ close }, proc, 100);
+      proc.emit(signal);
+      proc.emit(signal);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(proc.exit).toHaveBeenCalledWith(0);
+    }
   });
 });

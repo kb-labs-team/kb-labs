@@ -4,11 +4,183 @@ import { withUxErrorResponses } from './route-schema.js';
  * Live log streaming and querying endpoints
  */
 
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { platform } from "@kb-labs/core-runtime";
-import type { LogQuery, LogRecord, LogLevel } from "@kb-labs/core-platform";
+import {
+  type ILogPersistence,
+  type LogLevel,
+  type LogQuery,
+  type LogRecord,
+} from "@kb-labs/core-platform";
+import {
+  PERMISSIONS,
+  permissionSetAllows,
+  pluginAccessPermissionId,
+  WILDCARD_PERMISSION,
+} from "@kb-labs/core-contracts";
+import { readForwardedIdentity } from "@kb-labs/gateway-contracts";
 import { createSseStream } from "@kb-labs/shared-http";
 import { requireRestOperatorWhenSecured } from "./operator-authorization.js";
+
+interface LogAccessScope {
+  readonly tenantId?: string;
+  readonly projectId?: string;
+  readonly secured: boolean;
+  readonly permissions: readonly string[];
+  readonly wildcard: boolean;
+}
+
+function resolveLogAccessScope(request: FastifyRequest): LogAccessScope {
+  const secured = Boolean(process.env.GATEWAY_INTERNAL_SECRET) || process.env.KB_SECURED_MODE === "true";
+  const runtimeProjectId = process.env.KB_PROJECT_ID?.trim() || undefined;
+  if (!secured) {
+    return {
+      projectId: runtimeProjectId,
+      secured: false,
+      permissions: [WILDCARD_PERMISSION],
+      wildcard: true,
+    };
+  }
+  const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
+  if (identity.kind !== "identity") {
+    return {
+      projectId: runtimeProjectId,
+      secured: true,
+      permissions: [],
+      wildcard: false,
+    };
+  }
+  return {
+    tenantId: identity.auth.namespaceId,
+    projectId: runtimeProjectId ?? identity.auth.projectId,
+    secured: true,
+    permissions: identity.auth.permissions,
+    wildcard: identity.auth.permissions.includes(WILDCARD_PERMISSION),
+  };
+}
+
+function isScopedLogCaller(scope: LogAccessScope): boolean {
+  return Boolean(scope.projectId || (scope.secured && (scope.tenantId || !scope.wildcard)));
+}
+
+function isRecordAllowedInScope(record: LogRecord, scope: LogAccessScope): boolean {
+  if (scope.secured && !scope.tenantId) {
+    return false;
+  }
+  const recordProjectId =
+    typeof record.fields.projectId === "string" && record.fields.projectId.length > 0
+      ? record.fields.projectId
+      : undefined;
+  if (scope.projectId) {
+    if (record.fields.logKind === "lifecycle") {
+      return false;
+    }
+    if (recordProjectId !== scope.projectId) {
+      return false;
+    }
+  }
+  if (scope.secured && scope.tenantId && record.fields.tenantId !== undefined && record.fields.tenantId !== scope.tenantId) {
+    return false;
+  }
+  if (scope.secured && !scope.wildcard) {
+    if (recordProjectId !== undefined || record.fields.logKind === "execution") {
+      if (!scope.projectId || recordProjectId !== scope.projectId) {
+        return false;
+      }
+      if (!permissionSetAllows(scope.permissions, PERMISSIONS.PROJECTS_READ)) {
+        return false;
+      }
+    } else if (scope.projectId && !permissionSetAllows(scope.permissions, PERMISSIONS.PROJECTS_READ)) {
+      return false;
+    }
+    const pluginId = typeof record.fields.pluginId === "string"
+      ? record.fields.pluginId
+      : typeof record.fields.plugin === "string"
+        ? record.fields.plugin
+        : undefined;
+    if (pluginId && !permissionSetAllows(scope.permissions, pluginAccessPermissionId(pluginId))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function matchesRequestLogFilters(
+  raw: LogRecord,
+  levelSet: ReadonlySet<LogLevel> | null,
+  queryParams: {
+    service?: string;
+    traceId?: string;
+    requestId?: string;
+    reasonCode?: string;
+  },
+): boolean {
+  if (levelSet && !levelSet.has(raw.level)) {
+    return false;
+  }
+  if (queryParams.service) {
+    const serviceValue = String(raw.fields.serviceId ?? raw.source ?? "");
+    if (serviceValue !== queryParams.service) {
+      return false;
+    }
+  }
+  if (queryParams.traceId) {
+    const traceValue = String(raw.fields.traceId ?? raw.fields.trace ?? "");
+    if (traceValue !== queryParams.traceId) {
+      return false;
+    }
+  }
+  if (queryParams.requestId && String(raw.fields.requestId ?? "") !== queryParams.requestId) {
+    return false;
+  }
+  if (queryParams.reasonCode && String(raw.fields.reasonCode ?? "") !== queryParams.reasonCode) {
+    return false;
+  }
+  return true;
+}
+
+async function scanAuthorizedLogs(
+  query: LogQuery,
+  scope: LogAccessScope,
+  options: {
+    maxAuthorized: number;
+    pageSize?: number;
+    predicate?: (rec: LogRecord) => boolean;
+  },
+): Promise<LogRecord[]> {
+  const pageSize = options.pageSize ?? 500;
+  const collected: LogRecord[] = [];
+  let scanOffset = 0;
+  const maxScanRows = 20_000;
+  while (collected.length < options.maxAuthorized && scanOffset < maxScanRows) {
+    const batch = await platform.logs.query(
+      query,
+      scanOffset === 0 ? { limit: pageSize } : { limit: pageSize, offset: scanOffset },
+    );
+    for (const rec of batch.logs) {
+      if (!isRecordAllowedInScope(rec, scope)) {
+        continue;
+      }
+      if (options.predicate && !options.predicate(rec)) {
+        continue;
+      }
+      collected.push(rec);
+      if (collected.length >= options.maxAuthorized) {
+        break;
+      }
+    }
+    if (!batch.hasMore || batch.logs.length === 0) {
+      break;
+    }
+    scanOffset += batch.logs.length;
+  }
+  return collected;
+}
+
+function getLogPersistence(): ILogPersistence | undefined {
+  const candidate = platform.getAdapter<ILogPersistence>("logPersistence");
+  return candidate && typeof candidate.queryAfterSeq === "function" ? candidate : undefined;
+}
 
 /** Frontend-shaped log record returned by toFrontendLogRecord */
 interface FrontendLogRecord {
@@ -36,7 +208,7 @@ interface TopError {
 }
 
 const logRecordSchema = { type: 'object', properties: { id: { type: 'string' }, time: { type: 'string', format: 'date-time' }, level: { type: 'string' }, msg: { type: 'string' }, plugin: { type: 'string' } }, required: ['id', 'time', 'level', 'msg'], additionalProperties: true } as const;
-const logQuerySchema = { type: 'object', properties: { level: { type: 'string', pattern: '^(trace|debug|info|warn|error|fatal|TRACE|DEBUG|INFO|WARN|ERROR|FATAL)(,(trace|debug|info|warn|error|fatal|TRACE|DEBUG|INFO|WARN|ERROR|FATAL))*$' }, plugin: { type: 'string' }, service: { type: 'string', minLength: 1 }, traceId: { type: 'string', minLength: 1 }, requestId: { type: 'string', minLength: 1 }, reasonCode: { type: 'string', minLength: 1 }, runId: { type: 'string', minLength: 1 }, executionId: { type: 'string', minLength: 1 }, from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' }, search: { type: 'string', minLength: 1 }, limit: { type: 'string', pattern: '^[1-9][0-9]*$' }, offset: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' } }, additionalProperties: false } as const;
+const logQuerySchema = { type: 'object', properties: { level: { type: 'string', pattern: '^(trace|debug|info|warn|error|fatal|TRACE|DEBUG|INFO|WARN|ERROR|FATAL)(,(trace|debug|info|warn|error|fatal|TRACE|DEBUG|INFO|WARN|ERROR|FATAL))*$' }, plugin: { type: 'string' }, service: { type: 'string', minLength: 1 }, nodeId: { type: 'string', minLength: 1 }, traceId: { type: 'string', minLength: 1 }, requestId: { type: 'string', minLength: 1 }, reasonCode: { type: 'string', minLength: 1 }, runId: { type: 'string', minLength: 1 }, executionId: { type: 'string', minLength: 1 }, from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' }, search: { type: 'string', minLength: 1 }, limit: { type: 'string', pattern: '^[1-9][0-9]*$' }, offset: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' }, scanCursor: { type: 'string', pattern: '^(0|[1-9][0-9]*)$' } }, additionalProperties: false } as const;
 
 /**
  * Map Pino numeric level to string level
@@ -69,12 +241,8 @@ function mapPinoLevelToString(level: number | string): string {
  * Convert internal LogRecord to frontend LogRecord format
  */
 function toFrontendLogRecord(record: LogRecord): FrontendLogRecord {
-  // Extract level from fields if it's a Pino log (numeric level)
-  const pinoLevel = record.fields.level;
-  const levelStr =
-    typeof pinoLevel === "number"
-      ? mapPinoLevelToString(pinoLevel)
-      : record.level;
+  // Always trust canonical record.level; never let untrusted fields.level overwrite it.
+  const levelStr = record.level;
 
   // Ensure message is a string
   const messageStr =
@@ -82,17 +250,27 @@ function toFrontendLogRecord(record: LogRecord): FrontendLogRecord {
       ? record.message
       : JSON.stringify(record.message);
 
-  // Remove 'level' and 'time' from fields to avoid overwriting our converted values
-  const { level: _level, time: _time, ...restFields } = record.fields;
+  // Remove reserved canonical keys from fields to prevent read-side spoofing/overwrite.
+  const {
+    id: _id,
+    level: _level,
+    time: _time,
+    msg: _msg,
+    message: _message,
+    source: _source,
+    ...restFields
+  } = record.fields;
   const pluginId = record.fields.pluginId ?? record.fields.plugin;
 
   return {
-    id: record.id, // Include ID for navigation to detail page
+    ...restFields,
+    ...(typeof pluginId === 'string' ? { plugin: pluginId } : {}),
+    // Canonical fields placed LAST so untrusted fields can never overwrite them.
+    id: record.id,
     time: new Date(record.timestamp).toISOString(),
     level: levelStr,
     msg: messageStr,
-    ...restFields,
-    ...(typeof pluginId === 'string' ? { plugin: pluginId } : {}),
+    source: record.source,
   };
 }
 
@@ -208,51 +386,45 @@ function extractCorrelationKeys(log: LogRecord): {
  */
 async function findRelatedLogs(
   targetLog: LogRecord,
+  scope: LogAccessScope,
 ): Promise<FrontendLogRecord[]> {
   const correlationKeys = extractCorrelationKeys(targetLog);
   const timeWindow = 60000; // 1 minute before/after
 
-  // Strategy 1: Find by correlation IDs (most precise)
+  // Strategy 1: Find by correlation IDs (NEVER put nodeId in the OR predicate)
   if (
     correlationKeys.requestId ||
     correlationKeys.traceId ||
     correlationKeys.executionId
   ) {
-    const relatedLogs: LogRecord[] = [];
-
-    // Query all logs in time window
-    const result = await platform.logs.query(
+    const relatedLogs = await scanAuthorizedLogs(
       {
         from: targetLog.timestamp - timeWindow,
         to: targetLog.timestamp + timeWindow,
+        ...(scope.projectId ? { projectId: scope.projectId } : {}),
+        ...(scope.secured && scope.tenantId ? { tenantId: scope.tenantId } : {}),
       },
+      scope,
       {
-        limit: 1000,
+        maxAuthorized: 200,
+        predicate: (log) => {
+          if (log.id === targetLog.id) {
+            return false;
+          }
+          const logKeys = extractCorrelationKeys(log);
+          return Boolean(
+            (correlationKeys.requestId &&
+              logKeys.requestId === correlationKeys.requestId) ||
+              (correlationKeys.traceId &&
+                logKeys.traceId === correlationKeys.traceId) ||
+              (correlationKeys.executionId &&
+                logKeys.executionId === correlationKeys.executionId) ||
+              (correlationKeys.sessionId &&
+                logKeys.sessionId === correlationKeys.sessionId),
+          );
+        },
       },
     );
-
-    // Filter in-memory by correlation keys
-    for (const log of result.logs) {
-      if (log.id === targetLog.id) {
-        continue;
-      } // Skip self
-
-      const logKeys = extractCorrelationKeys(log);
-
-      // Match any correlation key
-      if (
-        (correlationKeys.requestId &&
-          logKeys.requestId === correlationKeys.requestId) ||
-        (correlationKeys.traceId &&
-          logKeys.traceId === correlationKeys.traceId) ||
-        (correlationKeys.executionId &&
-          logKeys.executionId === correlationKeys.executionId) ||
-        (correlationKeys.sessionId &&
-          logKeys.sessionId === correlationKeys.sessionId)
-      ) {
-        relatedLogs.push(log);
-      }
-    }
 
     if (relatedLogs.length > 0) {
       return relatedLogs
@@ -261,20 +433,23 @@ async function findRelatedLogs(
     }
   }
 
-  // Strategy 2: Fallback to time window + same source
-  const result = await platform.logs.query(
+  // Strategy 2: Fallback to time window + same source within scope (RBAC before limit)
+  const fallbackLogs = await scanAuthorizedLogs(
     {
       source: targetLog.source,
       from: targetLog.timestamp - timeWindow,
       to: targetLog.timestamp + timeWindow,
+      ...(scope.projectId ? { projectId: scope.projectId } : {}),
+      ...(scope.secured && scope.tenantId ? { tenantId: scope.tenantId } : {}),
     },
+    scope,
     {
-      limit: 50,
+      maxAuthorized: 50,
+      predicate: (log) => log.id !== targetLog.id,
     },
   );
 
-  return result.logs
-    .filter((log) => log.id !== targetLog.id)
+  return fallbackLogs
     .sort((a, b) => a.timestamp - b.timestamp)
     .map(toFrontendLogRecord);
 }
@@ -348,6 +523,7 @@ export async function registerLogRoutes(
       level?: string;
       plugin?: string;
       service?: string;
+      nodeId?: string;
       traceId?: string;
       requestId?: string;
       reasonCode?: string;
@@ -357,15 +533,17 @@ export async function registerLogRoutes(
       search?: string;
       limit?: string;
       offset?: string;
+      scanCursor?: string;
     };
   }>(
     "/api/v1/logs",
-    { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "Query logs with filters", querystring: logQuerySchema, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { logs: { type: 'array', items: logRecordSchema }, total: { type: 'integer' }, hasMore: { type: 'boolean' }, filters: { type: 'object', properties: { level: { type: 'string' }, plugin: { type: 'string' }, service: { type: 'string' }, traceId: { type: 'string' }, requestId: { type: 'string' }, reasonCode: { type: 'string' }, runId: { type: 'string' }, executionId: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, search: { type: 'string' }, limit: { type: 'string' }, offset: { type: 'string' } }, additionalProperties: false }, source: { type: 'string' }, stats: { type: 'object', properties: { buffer: { type: 'object', properties: { size: { type: 'integer' }, maxSize: { type: 'integer' }, oldest: { type: 'string' }, newest: { type: 'string' } }, required: ['size', 'maxSize'], additionalProperties: false }, persistence: { type: 'object', properties: { totalLogs: { type: 'integer' }, oldestTimestamp: { type: 'string' }, newestTimestamp: { type: 'string' }, sizeBytes: { type: 'integer' } }, required: ['totalLogs', 'sizeBytes'], additionalProperties: false } }, additionalProperties: false } }, required: ['logs', 'total', 'hasMore', 'filters', 'stats'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
+    { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "Query logs with filters", querystring: logQuerySchema, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { logs: { type: 'array', items: logRecordSchema }, total: { type: 'integer' }, hasMore: { type: 'boolean' }, incomplete: { type: 'boolean' }, nextScanCursor: { type: 'integer' }, filters: { type: 'object', properties: { level: { type: 'string' }, plugin: { type: 'string' }, service: { type: 'string' }, nodeId: { type: 'string' }, traceId: { type: 'string' }, requestId: { type: 'string' }, reasonCode: { type: 'string' }, runId: { type: 'string' }, executionId: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, search: { type: 'string' }, limit: { type: 'string' }, offset: { type: 'string' }, scanCursor: { type: 'string' } }, additionalProperties: false }, source: { type: 'string' }, stats: { type: 'object', properties: { buffer: { type: 'object', properties: { size: { type: 'integer' }, maxSize: { type: 'integer' }, oldest: { type: 'string' }, newest: { type: 'string' } }, required: ['size', 'maxSize'], additionalProperties: false }, persistence: { type: 'object', properties: { totalLogs: { type: 'integer' }, oldestTimestamp: { type: 'string' }, newestTimestamp: { type: 'string' }, sizeBytes: { type: 'integer' } }, required: ['totalLogs', 'sizeBytes'], additionalProperties: false } }, additionalProperties: false } }, required: ['logs', 'total', 'hasMore', 'filters', 'stats'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
     async (request, reply) => {
       await requireRestOperatorWhenSecured(request, reply);
       if (reply.sent) {
         return;
       }
+      const scope = resolveLogAccessScope(request);
       try {
         // Parse numeric query params (Fastify doesn't parse them automatically)
         const limit = request.query.limit
@@ -375,21 +553,32 @@ export async function registerLogRoutes(
           ? parseInt(request.query.offset, 10)
           : 0;
         const requestedLevels = request.query.level
-          ? request.query.level.split(',').map((l) => l.trim().toLowerCase()).filter(Boolean)
+          ? request.query.level
+              .split(',')
+              .map((l) => l.trim().toLowerCase())
+              .filter((l): l is LogLevel =>
+                ['trace', 'debug', 'info', 'warn', 'error', 'fatal'].includes(l),
+              )
           : [];
         const hasMultiLevel = requestedLevels.length > 1;
-        const needsPostFilter = Boolean(
-          hasMultiLevel ||
-          request.query.service ||
-          request.query.traceId ||
-          request.query.requestId ||
-          request.query.reasonCode,
-        );
+        const levelSet = requestedLevels.length > 0 ? new Set<LogLevel>(requestedLevels) : null;
+        // Push nodeId, projectId, tenantId, requestId, traceId, reasonCode, and levels
+        // straight into LogQuery so storage handles full pagination without truncation!
+        // Only `service` keeps a fallback post-filter because it matches `serviceId ?? source`.
+        const needsRbacFilter = scope.secured && !scope.wildcard;
+        const needsPostFilter = Boolean(request.query.service || needsRbacFilter);
 
-        // Build query from request params
+        // Build query from request params + mandatory server scope
         const query: LogQuery = {
-          level: requestedLevels.length === 1 ? (requestedLevels[0] as LogLevel) : undefined,
+          level: requestedLevels.length === 1 ? requestedLevels[0] : undefined,
+          levels: hasMultiLevel ? requestedLevels : undefined,
           pluginId: request.query.plugin,
+          nodeId: request.query.nodeId,
+          projectId: scope.projectId,
+          tenantId: scope.secured ? scope.tenantId : undefined,
+          traceId: request.query.traceId,
+          requestId: request.query.requestId,
+          reasonCode: request.query.reasonCode,
           runId: request.query.runId,
           executionId: request.query.executionId,
           from: request.query.from
@@ -400,70 +589,84 @@ export async function registerLogRoutes(
             : undefined,
         };
 
-        const queryLimit = needsPostFilter
-          ? Math.min(Math.max((offset + limit) * 4, 200), 1000)
-          : limit;
-        const queryOffset = needsPostFilter ? 0 : offset;
+        let frontendLogs: FrontendLogRecord[];
+        let total: number;
+        let hasMore: boolean;
+        let incomplete = false;
+        let nextScanCursor: number | undefined;
+        let resultSource: string | undefined;
 
-        // Query logs using unified service
-        let result;
-        if (request.query.search) {
-          // Use full-text search if search query provided
-          result = await platform.logs.search(request.query.search, {
-            limit: queryLimit,
-            offset: queryOffset,
-            filters: query,
-          });
+        if (!needsPostFilter) {
+          const result = request.query.search
+            ? await platform.logs.search(request.query.search, { limit, offset, filters: query })
+            : await platform.logs.query(query, { limit, offset });
+          const needsDefensiveFilter = result.logs.some(
+            (raw) => !matchesRequestLogFilters(raw, levelSet, request.query),
+          );
+          if (needsDefensiveFilter) {
+            const filteredRaw = result.logs.filter((raw) =>
+              matchesRequestLogFilters(raw, levelSet, request.query),
+            );
+            frontendLogs = filteredRaw.map(toFrontendLogRecord);
+            total = !result.hasMore && offset === 0 ? filteredRaw.length : result.total;
+          } else {
+            frontendLogs = result.logs.map(toFrontendLogRecord);
+            total = result.total;
+          }
+          hasMore = result.hasMore;
+          resultSource =
+            "source" in result && typeof result.source === "string"
+              ? result.source
+              : undefined;
         } else {
-          // Regular query with filters
-          result = await platform.logs.query(query, {
-            limit: queryLimit,
-            offset: queryOffset,
-          });
+          // Resumable paginated scan with RBAC applied BEFORE search/slicing so hidden matches
+          // never crowd out authorized records, act as a search oracle, or silently truncate.
+          const collected: LogRecord[] = [];
+          const searchLower = request.query.search?.trim().toLowerCase() ?? "";
+          const initialScanOffset = request.query.scanCursor
+            ? Number.parseInt(request.query.scanCursor, 10) || 0
+            : 0;
+          let scanOffset = initialScanOffset;
+          const pageSize = 500;
+          const maxScanRows = 20_000;
+          const scanLimit = initialScanOffset + maxScanRows;
+          let lastBatchHasMore = false;
+          while (scanOffset < scanLimit) {
+            const batch = await platform.logs.query(query, { limit: pageSize, offset: scanOffset });
+            resultSource =
+              "source" in batch && typeof batch.source === "string"
+                ? batch.source
+                : resultSource;
+            for (const raw of batch.logs) {
+              if (
+                !isRecordAllowedInScope(raw, scope) ||
+                !matchesRequestLogFilters(raw, levelSet, request.query)
+              ) {
+                continue;
+              }
+              if (searchLower && !raw.message.toLowerCase().includes(searchLower)) {
+                continue;
+              }
+              collected.push(raw);
+            }
+            lastBatchHasMore = batch.hasMore;
+            if (!batch.hasMore || batch.logs.length === 0) {
+              break;
+            }
+            scanOffset += batch.logs.length;
+          }
+          if (lastBatchHasMore && scanOffset >= scanLimit) {
+            incomplete = true;
+            nextScanCursor = scanOffset;
+          }
+          total = collected.length;
+          frontendLogs = collected.slice(offset, offset + limit).map(toFrontendLogRecord);
+          hasMore = incomplete || offset + limit < total;
         }
 
-        let frontendLogs = result.logs.map(toFrontendLogRecord);
-        let total = result.total;
-        let hasMore = result.hasMore;
-
-        if (needsPostFilter) {
-          const levelSet = requestedLevels.length > 0 ? new Set(requestedLevels) : null;
-          const filtered = frontendLogs.filter((entry, idx) => {
-            const raw = result.logs[idx];
-            if (levelSet && !levelSet.has(entry.level)) {
-              return false;
-            }
-            if (request.query.service) {
-              const serviceValue = String(raw?.fields.serviceId ?? raw?.source ?? '');
-              if (serviceValue !== request.query.service) {
-                return false;
-              }
-            }
-            if (request.query.traceId) {
-              const traceValue = String(raw?.fields.traceId ?? raw?.fields.trace ?? '');
-              if (traceValue !== request.query.traceId) {
-                return false;
-              }
-            }
-            if (request.query.requestId) {
-              if (String(raw?.fields.requestId ?? '') !== request.query.requestId) {
-                return false;
-              }
-            }
-            if (request.query.reasonCode) {
-              if (String(raw?.fields.reasonCode ?? '') !== request.query.reasonCode) {
-                return false;
-              }
-            }
-            return true;
-          });
-          total = filtered.length;
-          frontendLogs = filtered.slice(offset, offset + limit);
-          hasMore = offset + limit < total;
-        }
-
-        // Get stats for response metadata
-        const stats = await platform.logs.getStats();
+        // Do not leak global cross-tenant/cross-project persistence stats to scoped callers.
+        const isScopedCaller = isScopedLogCaller(scope);
+        const stats = isScopedCaller ? {} : await platform.logs.getStats();
 
         return {
           ok: true,
@@ -471,8 +674,10 @@ export async function registerLogRoutes(
             logs: frontendLogs,
             total,
             hasMore,
+            incomplete,
+            ...(nextScanCursor !== undefined ? { nextScanCursor } : {}),
             filters: request.query,
-            source: "source" in result ? result.source : undefined,
+            source: resultSource,
             stats: {
               buffer: stats.buffer
                 ? {
@@ -530,10 +735,11 @@ export async function registerLogRoutes(
       if (reply.sent) {
         return;
       }
+      const scope = resolveLogAccessScope(request);
       try {
         const log = await platform.logs.getById(request.params.id);
 
-        if (!log) {
+        if (!log || !isRecordAllowedInScope(log, scope)) {
           return reply.code(404).send({
             ok: false,
             error: "Log not found",
@@ -546,7 +752,7 @@ export async function registerLogRoutes(
         // Optionally include related logs
         let relatedLogs: FrontendLogRecord[] = [];
         if (request.query.includeRelated === "true") {
-          relatedLogs = await findRelatedLogs(log);
+          relatedLogs = await findRelatedLogs(log, scope);
         }
 
         return {
@@ -587,10 +793,11 @@ export async function registerLogRoutes(
       if (reply.sent) {
         return;
       }
+      const scope = resolveLogAccessScope(request);
       try {
         const log = await platform.logs.getById(request.params.id);
 
-        if (!log) {
+        if (!log || !isRecordAllowedInScope(log, scope)) {
           return reply.code(404).send({
             ok: false,
             error: "Log not found",
@@ -598,7 +805,7 @@ export async function registerLogRoutes(
           });
         }
 
-        const relatedLogs = await findRelatedLogs(log);
+        const relatedLogs = await findRelatedLogs(log, scope);
 
         return {
           ok: true,
@@ -624,17 +831,24 @@ export async function registerLogRoutes(
    */
   server.get<{
     Querystring: {
+      level?: string;
+      plugin?: string;
+      nodeId?: string;
+      traceId?: string;
+      requestId?: string;
+      reasonCode?: string;
       runId?: string;
       executionId?: string;
     };
   }>(
     "/api/v1/logs/stream",
-    { config: { ux: 'raw' }, schema: { hide: true, querystring: { type: 'object', properties: { runId: { type: 'string', minLength: 1 }, executionId: { type: 'string', minLength: 1 } }, additionalProperties: false } } },
+    { config: { ux: 'raw' }, schema: { hide: true, querystring: { type: 'object', properties: { level: { type: 'string', minLength: 1 }, plugin: { type: 'string', minLength: 1 }, nodeId: { type: 'string', minLength: 1 }, traceId: { type: 'string', minLength: 1 }, requestId: { type: 'string', minLength: 1 }, reasonCode: { type: 'string', minLength: 1 }, runId: { type: 'string', minLength: 1 }, executionId: { type: 'string', minLength: 1 } }, additionalProperties: false } } },
     async (request, reply) => {
       await requireRestOperatorWhenSecured(request, reply);
       if (reply.sent) {
         return;
       }
+      const scope = resolveLogAccessScope(request);
       // Check if streaming is supported
       const caps = platform.logs.getCapabilities();
       if (!caps.hasStreaming) {
@@ -664,16 +878,142 @@ export async function registerLogRoutes(
         headers,
       });
 
-      // Subscribe to log stream using unified service
-      const unsubscribe = platform.logs.subscribe((log) => {
-        // Frontend expects event name 'log'. Do not emit per-event telemetry:
-        // otherwise this log stream would subscribe to its own telemetry.
-        stream.send("log", toFrontendLogRecord(log));
-      }, {
+      const seenIds = new Set<string>();
+      const levelValues = request.query.level
+        ? request.query.level
+            .split(',')
+            .map((l) => l.trim().toLowerCase())
+            .filter((l): l is LogLevel =>
+              ['trace', 'debug', 'info', 'warn', 'error', 'fatal'].includes(l),
+            )
+        : [];
+      const streamFilter: LogQuery = {
+        level: levelValues.length === 1 ? levelValues[0] : undefined,
+        levels: levelValues.length > 1 ? levelValues : undefined,
+        pluginId: request.query.plugin,
+        nodeId: request.query.nodeId,
+        projectId: scope.projectId,
+        tenantId: scope.secured ? scope.tenantId : undefined,
+        traceId: request.query.traceId,
+        requestId: request.query.requestId,
+        reasonCode: request.query.reasonCode,
         runId: request.query.runId,
         executionId: request.query.executionId,
-      });
-      stream.onCleanup(unsubscribe);
+      };
+      const emitScopedLog = (log: LogRecord): void => {
+        if (seenIds.has(log.id) || !isRecordAllowedInScope(log, scope)) {
+          return;
+        }
+        seenIds.add(log.id);
+        if (seenIds.size > 2000) {
+          const oldest = seenIds.values().next().value;
+          if (oldest) {
+            seenIds.delete(oldest);
+          }
+        }
+        const seq = typeof log.fields._commitSeq === "number" ? String(log.fields._commitSeq) : undefined;
+        stream.send("log", toFrontendLogRecord(log), seq);
+      };
+
+      // Subscribe BEFORE cursor initialization / replay, register cleanup immediately,
+      // and check closure after every awaited step so early disconnects never leak timers.
+      let closed = false;
+      let replaying = true;
+      let tailTimer: ReturnType<typeof setInterval> | undefined;
+      const bufferedLive: LogRecord[] = [];
+      const handleStreamLog = (log: LogRecord): void => {
+        if (closed) {
+          return;
+        }
+        if (replaying) {
+          bufferedLive.push(log);
+          return;
+        }
+        emitScopedLog(log);
+      };
+      const unsubscribe = platform.logs.subscribe(handleStreamLog, streamFilter);
+      const cleanup = (): void => {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        if (tailTimer) {
+          clearInterval(tailTimer);
+          tailTimer = undefined;
+        }
+        unsubscribe();
+      };
+      stream.onCleanup(cleanup);
+      request.raw.on("close", cleanup);
+      reply.raw.on("close", cleanup);
+      reply.raw.on("error", cleanup);
+
+      // Cross-process committed-log tailer (ONLY active while this SSE client is open!)
+      const persistence = getLogPersistence();
+      if (persistence?.queryAfterSeq) {
+        const lastEventIdHeader = request.headers["last-event-id"];
+        const hasLastEventId =
+          typeof lastEventIdHeader === "string" && /^\d+$/.test(lastEventIdHeader.trim());
+        let cursor = hasLastEventId
+          ? Number.parseInt(lastEventIdHeader.trim(), 10)
+          : (await persistence.getLatestCommitSeq?.().catch(() => 0)) ?? 0;
+
+        if (closed || reply.raw.writableEnded || reply.raw.destroyed) {
+          cleanup();
+          return;
+        }
+
+        let polling = false;
+        const pollCommitted = async (drainAll = false): Promise<void> => {
+          if (closed || polling || reply.raw.writableEnded || reply.raw.destroyed) {
+            return;
+          }
+          polling = true;
+          try {
+            const pageSize = 200;
+            do {
+              const committed = await persistence.queryAfterSeq!(cursor, streamFilter, pageSize);
+              if (closed || reply.raw.writableEnded || reply.raw.destroyed) {
+                break;
+              }
+              for (const rec of committed) {
+                const seq = rec.fields._commitSeq;
+                if (typeof seq === "number" && seq > cursor) {
+                  cursor = seq;
+                }
+                emitScopedLog(rec);
+              }
+              if (!drainAll || committed.length < pageSize || closed || reply.raw.writableEnded) {
+                break;
+              }
+            } while (!closed && !reply.raw.writableEnded && !reply.raw.destroyed);
+          } catch {
+            // Keep SSE open across transient read hiccups without advancing cursor.
+          } finally {
+            polling = false;
+          }
+        };
+        if (hasLastEventId) {
+          await pollCommitted(true);
+          if (closed || reply.raw.writableEnded || reply.raw.destroyed) {
+            cleanup();
+            return;
+          }
+        }
+        tailTimer = setInterval(() => {
+          void pollCommitted(true);
+        }, 500);
+        tailTimer.unref?.();
+      }
+
+      while (bufferedLive.length > 0 && !closed && !reply.raw.writableEnded && !reply.raw.destroyed) {
+        const batch = bufferedLive.splice(0, bufferedLive.length);
+        for (const rec of batch) {
+          emitScopedLog(rec);
+        }
+      }
+      replaying = false;
+
       await stream.closed;
     },
   );
@@ -690,8 +1030,10 @@ export async function registerLogRoutes(
       if (reply.sent) {
         return;
       }
+      const scope = resolveLogAccessScope(request);
+      const isScopedCaller = isScopedLogCaller(scope);
       try {
-        const stats = await platform.logs.getStats();
+        const stats = isScopedCaller ? {} : await platform.logs.getStats();
         const caps = platform.logs.getCapabilities();
 
         return {
@@ -752,11 +1094,12 @@ export async function registerLogRoutes(
       filters?: {
         level?: string;
         plugin?: string;
+        nodeId?: string;
         runId?: string;
         traceId?: string;
         executionId?: string;
       };
-      groupBy?: "trace" | "execution" | "plugin";
+      groupBy?: "trace" | "execution" | "plugin" | "node";
       question?: string;
       includeContext?: {
         errors?: boolean;
@@ -768,20 +1111,24 @@ export async function registerLogRoutes(
     };
   }>(
     "/api/v1/logs/summarize",
-    { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "AI-powered log summarization", querystring: { type: 'object', additionalProperties: false }, body: { type: 'object', properties: { timeRange: { type: 'object', properties: { from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' } }, additionalProperties: false }, filters: { type: 'object', properties: { level: { type: 'string' }, plugin: { type: 'string' }, runId: { type: 'string' }, traceId: { type: 'string' }, executionId: { type: 'string' } }, additionalProperties: false }, groupBy: { enum: ['trace', 'execution', 'plugin'] }, question: { type: 'string' }, includeContext: { type: 'object', properties: { errors: { type: 'boolean' }, warnings: { type: 'boolean' }, info: { type: 'boolean' }, metadata: { type: 'boolean' }, stackTraces: { type: 'boolean' } }, additionalProperties: false } }, additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { summary: { type: 'object', properties: { question: { type: 'string' }, timeRange: { type: 'object', properties: { from: { type: ['string', 'null'] }, to: { type: ['string', 'null'] } }, required: ['from', 'to'], additionalProperties: false }, total: { type: 'integer' }, stats: { type: 'object' }, groups: { type: ['object', 'null'] } }, required: ['question', 'timeRange', 'total', 'stats'], additionalProperties: false }, aiSummary: { type: ['string', 'null'] }, message: { type: ['string', 'null'] } }, required: ['summary', 'aiSummary', 'message'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
+    { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "AI-powered log summarization", querystring: { type: 'object', additionalProperties: false }, body: { type: 'object', properties: { timeRange: { type: 'object', properties: { from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' } }, additionalProperties: false }, filters: { type: 'object', properties: { level: { type: 'string' }, plugin: { type: 'string' }, nodeId: { type: 'string' }, runId: { type: 'string' }, traceId: { type: 'string' }, executionId: { type: 'string' } }, additionalProperties: false }, groupBy: { enum: ['trace', 'execution', 'plugin', 'node'] }, question: { type: 'string' }, includeContext: { type: 'object', properties: { errors: { type: 'boolean' }, warnings: { type: 'boolean' }, info: { type: 'boolean' }, metadata: { type: 'boolean' }, stackTraces: { type: 'boolean' } }, additionalProperties: false } }, additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { summary: { type: 'object', properties: { question: { type: 'string' }, timeRange: { type: 'object', properties: { from: { type: ['string', 'null'] }, to: { type: ['string', 'null'] } }, required: ['from', 'to'], additionalProperties: false }, total: { type: 'integer' }, stats: { type: 'object' }, groups: { type: ['object', 'null'] } }, required: ['question', 'timeRange', 'total', 'stats'], additionalProperties: false }, aiSummary: { type: ['string', 'null'] }, message: { type: ['string', 'null'] } }, required: ['summary', 'aiSummary', 'message'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
     async (request, reply) => {
       await requireRestOperatorWhenSecured(request, reply);
       if (reply.sent) {
         return;
       }
+      const scope = resolveLogAccessScope(request);
       const { timeRange, filters, groupBy, question, includeContext } =
         request.body;
 
       try {
-        // Build query from request
+        // Build query from request + mandatory server scope
         const query: LogQuery = {
           level: filters?.level as LogLevel,
-          source: filters?.plugin,
+          pluginId: filters?.plugin,
+          nodeId: filters?.nodeId,
+          projectId: scope.projectId,
+          tenantId: scope.secured ? scope.tenantId : undefined,
           from: timeRange?.from
             ? new Date(timeRange.from).getTime()
             : undefined,
@@ -791,9 +1138,12 @@ export async function registerLogRoutes(
           traceId: filters?.traceId,
         };
 
-        // Query logs using unified service
-        const result = await platform.logs.query(query, { limit: 1000 });
-        const frontendLogs = result.logs.map(toFrontendLogRecord);
+        // Paginate and filter by RBAC BEFORE applying the summary candidate limit
+        const authorizedLogs = await scanAuthorizedLogs(query, scope, {
+          maxAuthorized: 1000,
+          pageSize: 1000,
+        });
+        const frontendLogs = authorizedLogs.map(toFrontendLogRecord);
 
         const filteredLogs = frontendLogs;
         // Calculate aggregated statistics
@@ -842,6 +1192,7 @@ export async function registerLogRoutes(
             trace: "traceId",
             execution: "executionId",
             plugin: "plugin",
+            node: "nodeId",
           };
 
           const groupMap = new Map<string, FrontendLogRecord[]>();

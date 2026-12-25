@@ -159,6 +159,7 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
       if (filters.level) {params.append('level', filters.level);}
       if (filters.plugin) {params.append('plugin', filters.plugin);}
       if (filters.service) {params.append('service', filters.service);}
+      if (filters.nodeId) {params.append('nodeId', filters.nodeId);}
       if (filters.traceId) {params.append('traceId', filters.traceId);}
       if (filters.requestId) {params.append('requestId', filters.requestId);}
       if (filters.reasonCode) {params.append('reasonCode', filters.reasonCode);}
@@ -168,6 +169,7 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
       if (filters.search) {params.append('search', filters.search);}
       if (filters.limit !== undefined) {params.append('limit', String(filters.limit));}
       if (filters.offset !== undefined) {params.append('offset', String(filters.offset));}
+      if (filters.scanCursor !== undefined) {params.append('scanCursor', String(filters.scanCursor));}
 
       const queryString = params.toString();
       const url = this.path(queryString ? `/logs?${queryString}` : '/logs');
@@ -186,7 +188,8 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
   subscribeToLogs(
     onLog: (log: LogRecord) => void,
     onError: (error: Error) => void,
-    filters?: LogQuery
+    filters?: LogQuery,
+    onOpen?: () => void,
   ): () => void {
     if (!this.projectId) {
       onError(new Error('Select a project to view project logs.'));
@@ -196,6 +199,10 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
     const params = new URLSearchParams();
     if (filters?.level) {params.append('level', filters.level);}
     if (filters?.plugin) {params.append('plugin', filters.plugin);}
+    if (filters?.nodeId) {params.append('nodeId', filters.nodeId);}
+    if (filters?.traceId) {params.append('traceId', filters.traceId);}
+    if (filters?.requestId) {params.append('requestId', filters.requestId);}
+    if (filters?.reasonCode) {params.append('reasonCode', filters.reasonCode);}
     if (filters?.runId) {params.append('runId', filters.runId);}
     if (filters?.executionId) {params.append('executionId', filters.executionId);}
     if (filters?.tenantId) {params.append('tenantId', filters.tenantId);}
@@ -208,6 +215,10 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
       : `${streamBase}/logs/stream`;
 
     const eventSource = new EventSource(url);
+
+    eventSource.onopen = () => {
+      onOpen?.();
+    };
 
     eventSource.addEventListener('log', (e) => {
       try {

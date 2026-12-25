@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { UIKitLocaleProvider } from '../i18n/locale-context';
 import { UICodeBlock } from './UICodeBlock';
 
 describe('UICodeBlock', () => {
@@ -16,5 +17,18 @@ describe('UICodeBlock', () => {
     expect(wrapButton).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(wrapButton);
     expect(screen.getByRole('button', { name: 'No wrap' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('localizes wrap toggle and copy button aria-label in Russian', () => {
+    render(
+      <UIKitLocaleProvider locale="ru">
+        <UICodeBlock title="Конфигурация" code='{"ok":true}' />
+      </UIKitLocaleProvider>,
+    );
+
+    expect(screen.getByRole('button', { name: 'Копировать код' })).toBeInTheDocument();
+    const wrapButton = screen.getByRole('button', { name: 'Переносить строки' });
+    fireEvent.click(wrapButton);
+    expect(screen.getByRole('button', { name: 'Без переноса' })).toHaveAttribute('aria-pressed', 'true');
   });
 });

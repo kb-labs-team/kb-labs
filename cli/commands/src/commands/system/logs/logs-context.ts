@@ -17,6 +17,8 @@ type Flags = {
   "execution-id": { type: "string"; description?: string };
   "trace-id": { type: "string"; description?: string };
   "request-id": { type: "string"; description?: string };
+  "node-id": { type: "string"; description?: string };
+  "project-id": { type: "string"; description?: string };
   limit: { type: "number"; description?: string };
   json: { type: "boolean"; description?: string };
 };
@@ -52,6 +54,8 @@ export const logsContext = defineSystemCommand<Flags, LogContextResult>({
     "execution-id": { type: "string", description: "Filter by execution ID" },
     "trace-id": { type: "string", description: "Filter by trace ID" },
     "request-id": { type: "string", description: "Filter by request ID" },
+    "node-id": { type: "string", description: "Filter by execution node ID (hostId)" },
+    "project-id": { type: "string", description: "Filter by project ID" },
     limit: { type: "number", description: "Max records (default: 200)" },
     json: { type: "boolean", description: "Output in JSON format" },
   },
@@ -64,14 +68,16 @@ export const logsContext = defineSystemCommand<Flags, LogContextResult>({
     const executionId = flags["execution-id"];
     const traceId = flags["trace-id"];
     const requestId = flags["request-id"];
+    const nodeId = flags["node-id"];
+    const projectId = flags["project-id"];
 
-    if (!executionId && !traceId && !requestId) {
-      throwSystemCommandError("At least one correlation key required: --execution-id, --trace-id, or --request-id", "Run `kb logs context --help` to review valid inputs and recovery steps, then retry.");
+    if (!executionId && !traceId && !requestId && !nodeId) {
+      throwSystemCommandError("At least one correlation key required: --execution-id, --trace-id, --request-id, or --node-id", "Run `kb logs context --help` to review valid inputs and recovery steps, then retry.");
     }
 
     const maxLogs = flags.limit ?? 200;
     const result = await reader.query(
-      { executionId, traceId, requestId },
+      { executionId, traceId, requestId, nodeId, projectId },
       { limit: maxLogs, sortOrder: "asc" },
     );
     const matched = result.logs;
@@ -92,10 +98,12 @@ export const logsContext = defineSystemCommand<Flags, LogContextResult>({
 
       data: {
         correlationKey: executionId
-          ? { executionId }
+          ? { executionId, ...(nodeId ? { nodeId } : {}), ...(projectId ? { projectId } : {}) }
           : traceId
-            ? { traceId }
-            : { requestId },
+            ? { traceId, ...(nodeId ? { nodeId } : {}), ...(projectId ? { projectId } : {}) }
+            : requestId
+              ? { requestId, ...(nodeId ? { nodeId } : {}), ...(projectId ? { projectId } : {}) }
+              : { nodeId, ...(projectId ? { projectId } : {}) },
         timeline: {
           total: matched.length,
           from: firstTs ? new Date(firstTs).toISOString() : null,

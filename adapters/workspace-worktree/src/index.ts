@@ -379,7 +379,8 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
       }
 
       // Stage 3: Install dependencies
-      if (this.installDeps) {
+      const shouldInstallDeps = request.installDeps ?? this.installDeps;
+      if (shouldInstallDeps) {
         progress('dependencies', 'Installing dependencies (pnpm install)...', 65);
         await this.execFile(
           'pnpm',

@@ -1,12 +1,10 @@
 import * as React from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIButton } from '@kb-labs/studio-ui-kit';
+import { UIButton, UICopyButton } from '@kb-labs/studio-ui-kit';
 import {
   ArrowLeft,
   Blocks,
-  Check,
-  Copy,
   Folder,
   Home,
   LayoutDashboard,
@@ -37,8 +35,6 @@ export function NotFoundPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const commandPalette = useOptionalCommandPalette();
-  const [copied, setCopied] = React.useState(false);
-  const resetTimerRef = React.useRef<number | undefined>(undefined);
 
   const fullPath = `${location.pathname}${location.search}`;
   const isPluginRoute = location.pathname.startsWith('/p/');
@@ -61,29 +57,6 @@ export function NotFoundPage() {
     [primaryTarget, t],
   );
   const shortcutLabel = React.useMemo(() => getShortcutLabel(), []);
-
-  React.useEffect(() => {
-    return () => {
-      if (resetTimerRef.current !== undefined) {
-        window.clearTimeout(resetTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleCopyPath = async () => {
-    try {
-      await navigator.clipboard.writeText(fullPath);
-      setCopied(true);
-      if (resetTimerRef.current !== undefined) {
-        window.clearTimeout(resetTimerRef.current);
-      }
-      resetTimerRef.current = window.setTimeout(() => {
-        setCopied(false);
-      }, 1800);
-    } catch {
-      // Clipboard API can be unavailable in restricted contexts.
-    }
-  };
 
   return (
     <div className={styles.page}>
@@ -113,19 +86,12 @@ export function NotFoundPage() {
         {location.pathname !== '/' && (
           <div className={styles.pathBar}>
             <code className={styles.pathCode}>{fullPath}</code>
-            <button
-              type="button"
-              className={styles.copyBtn}
-              onClick={handleCopyPath}
-              aria-label={copied
-                ? t('auth.notFound.pathCopied', undefined, 'Path copied')
-                : t('auth.notFound.copyPath', undefined, 'Copy path')}
-              title={copied
-                ? t('auth.notFound.pathCopied', undefined, 'Path copied')
-                : t('auth.notFound.copyPath', undefined, 'Copy path')}
-            >
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-            </button>
+            <UICopyButton
+              value={fullPath}
+              size="small"
+              aria-label={t('auth.notFound.copyPath', undefined, 'Copy path')}
+              copiedLabel={t('auth.notFound.pathCopied', undefined, 'Path copied')}
+            />
           </div>
         )}
 

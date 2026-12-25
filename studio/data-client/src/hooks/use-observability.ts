@@ -126,21 +126,39 @@ export function useLogStream(source: ObservabilityDataSource, filters?: LogQuery
   const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
-    if (!enabled) {return;}
-    setIsConnected(true);
+    if (!enabled) {
+      setIsConnected(false);
+      return;
+    }
+    setLogs([]);
+    setIsConnected(false);
     setError(null);
 
-    const cleanup = source.subscribeToLogs(
+    const cleanup = (source.subscribeToLogs as (
+      onLog: (log: LogRecord) => void,
+      onError: (err: Error) => void,
+      filters?: LogQuery,
+      onOpen?: () => void,
+    ) => () => void)(
       (log) => {
-        // Add log to beginning (most recent first)
-        // Keep max 500 logs in memory for performance
-        setLogs((prev) => [log, ...prev].slice(0, 500));
+        setIsConnected(true);
+        // Add log to beginning (most recent first), deduplicating by id
+        setLogs((prev) => {
+          if (log.id && prev.some((item) => item.id === log.id)) {
+            return prev;
+          }
+          return [log, ...prev].slice(0, 500);
+        });
       },
       (err) => {
         setIsConnected(false);
         setError(err);
       },
-      filters
+      filters,
+      () => {
+        setIsConnected(true);
+        setError(null);
+      },
     );
 
     return () => {

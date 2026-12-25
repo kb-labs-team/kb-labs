@@ -106,7 +106,17 @@ const buildPluginPermissions = () => combinePermissions()
   })
   .withPlatform({
     activity: { publish: true, update: true },
-    database: { document: { collections: ['tool_approvals', 'agent_thread_profiles'] } },
+    database: {
+      document: {
+        collections: [
+          'tool_approvals',
+          'agent_thread_profiles',
+          'agent_sessions',
+          'agent_turns',
+          'agent_managed_processes',
+        ],
+      },
+    },
     workspace: { materialize: true, read: true },
     llm: true,  // Full LLM access for agent execution
     cache: ['agent:'], // Cache namespace prefix

@@ -1,5 +1,5 @@
 import { defineHandler, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
-import { SessionManager } from '../../core/index.js';
+import { createProjectSessionManager } from '../../core/index.js';
 import { SessionControls } from '../session-controls.js';
 import { DEFAULT_MODEL_SETTINGS, resolveModelSettings } from '../model-routing.js';
 import { describeSession } from '../session-organization.js';
@@ -9,7 +9,7 @@ import { assertHumanOperator } from './operator-gate.js';
 
 async function sessionFor(ctx: PluginContextV3, input: RestInput) {
   const id = validSessionId((input.params as Record<string, unknown> | undefined)?.sessionId);
-  const session = await new SessionManager(ctx.cwd, ctx.tenantId).getSessionInfo(id);
+  const session = await createProjectSessionManager(ctx).getSessionInfo(id);
   if (!session) { throw new Error('Session not found'); }
   return session;
 }

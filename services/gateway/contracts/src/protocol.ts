@@ -19,6 +19,34 @@ export const PluginInfoSchema = z.object({
   version: z.string(),
 });
 
+// Hardware runtime engines advertised by a node
+export const NodeRuntimeEngineSchema = z.enum([
+  'docker',
+  'sysbox',
+  'firecracker',
+  'kata',
+  'process',
+]);
+
+// GPU descriptor in a node hardware passport
+export const NodeGpuPassportSchema = z.object({
+  vendor: z.string(),
+  model: z.string(),
+  vramMb: z.number().positive().optional(),
+  count: z.number().int().positive(),
+});
+
+// Hardware passport advertised by an execution node
+export const NodeHardwarePassportSchema = z.object({
+  cpuCores: z.number().positive(),
+  memoryMb: z.number().positive(),
+  diskGb: z.number().positive(),
+  gpu: NodeGpuPassportSchema.optional(),
+  runtimes: z.array(NodeRuntimeEngineSchema).default(['docker']),
+  arch: z.string().optional(),
+  os: z.string().optional(),
+});
+
 // Host → Gateway: первое сообщение после подключения
 export const HelloMessageSchema = z.object({
   type: z.literal('hello'),
@@ -29,6 +57,9 @@ export const HelloMessageSchema = z.object({
   hostType: z.enum(['local', 'cloud']).optional(), // Workspace Agent type
   workspaces: z.array(WorkspaceInfoSchema).optional(), // advertised workspaces
   plugins: z.array(PluginInfoSchema).optional(), // installed plugins inventory
+  hardware: NodeHardwarePassportSchema.optional(),
+  drainingAt: z.number().optional(),
+  leaseEpoch: z.number().int().nonnegative().optional(),
 });
 
 // Gateway → Host: подтверждение подключения
@@ -266,10 +297,38 @@ export const ExecuteRequestSchema = z.object({
   exportName: z.string().optional(),
   projectId: z.string().min(1).optional(),
   commandPath: z.string().min(1).optional(),
-  surfaceKind: z.enum(['cli', 'workflow', 'job', 'rest', 'webhook']).optional(),
+  surfaceKind: z.enum(['cli', 'workflow', 'job', 'rest', 'webhook', 'sse', 'ws', 'cron']).optional(),
   surfaceId: z.string().min(1).optional(),
   input: z.unknown(),
   timeoutMs: z.number().int().positive().optional(),
+  queueIfOffline: z.boolean().optional(),
+  sourceSnapshotKey: z.string().min(1).optional(),
+  sourceRevision: z.string().min(1).optional(),
+});
+
+// ── Preview tunnel schemas (S-424) ──
+
+export const PreviewTunnelRecordSchema = z.object({
+  tunnelId: z.string().min(1),
+  projectId: z.string().min(1),
+  namespaceId: z.string().min(1),
+  hostId: z.string().min(1),
+  targetPort: z.number().int().min(1).max(65535),
+  subdomain: z.string().min(1),
+  publicUrl: z.string().url(),
+  createdByUserId: z.string().min(1),
+  createdAt: z.number(),
+  expiresAt: z.number(),
+  ttlMs: z.number().int().positive(),
+});
+
+export const CreatePreviewTunnelRequestSchema = z.object({
+  projectId: z.string().min(1),
+  namespaceId: z.string().min(1).optional(),
+  hostId: z.string().min(1).optional(),
+  targetPort: z.number().int().min(1).max(65535),
+  subdomain: z.string().min(1).optional(),
+  ttlMs: z.number().int().positive(),
 });
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ['1.0'] as const;
@@ -296,6 +355,11 @@ export type CancelMessage = z.infer<typeof CancelMessageSchema>;
 export type SubscribeMessage = z.infer<typeof SubscribeMessageSchema>;
 export type UnsubscribeMessage = z.infer<typeof UnsubscribeMessageSchema>;
 export type ExecuteRequest = z.infer<typeof ExecuteRequestSchema>;
+export type NodeRuntimeEngine = z.infer<typeof NodeRuntimeEngineSchema>;
+export type NodeGpuPassport = z.infer<typeof NodeGpuPassportSchema>;
+export type NodeHardwarePassport = z.infer<typeof NodeHardwarePassportSchema>;
+export type PreviewTunnelRecord = z.infer<typeof PreviewTunnelRecordSchema>;
+export type CreatePreviewTunnelRequest = z.infer<typeof CreatePreviewTunnelRequestSchema>;
 export type WorkspaceInfo = z.infer<typeof WorkspaceInfoSchema>;
 export type PluginInfo = z.infer<typeof PluginInfoSchema>;
 export type SerializedError = z.infer<typeof SerializedErrorSchema>;

@@ -10,12 +10,39 @@ export const TokenPairSchema = z.object({
 
 /** Execution configuration for Workspace Agent */
 export const ExecutionConfigSchema = z.object({
-  /** Execution mode: in-process (fast, trust) or subprocess (fault-isolated child process; not an OS sandbox) */
-  mode: z.enum(['in-process', 'subprocess']).default('in-process'),
+  /** Execution mode: in-process (local trust only), subprocess (fault-isolated child process), or container (OS-isolated runtime; required for untrusted cloud execution) */
+  mode: z.enum(['in-process', 'subprocess', 'container']).default('in-process'),
   /** Overall execution timeout in ms */
   timeoutMs: z.number().positive().default(120_000),
   /** Plugin allowlist. Empty/undefined = all plugins allowed. */
   allowedPlugins: z.array(z.string()).optional(),
+  /** Optional container image reference (digest-pinned @sha256:<64-hex> required on cloud nodes). */
+  containerImage: z.string().min(1).optional(),
+  /** Approved Marketplace plugin pins required for verified cloud plugin resolution. */
+  approvedPluginPins: z.array(z.object({
+    package: z.string().min(1),
+    version: z.string().min(1),
+    integrity: z.string().min(1),
+    treeIntegrity: z.string().min(1).optional(),
+    signature: z.string().min(1).optional(),
+    signatureSubject: z.string().min(1).optional(),
+  })).optional(),
+  /** Optional Ed25519 SPKI PEM public key trusting runner and plugin provenance signatures. */
+  trustedPublicKeyPem: z.string().min(1).optional(),
+  /** Optional base64 Ed25519 signature attesting runner image, bootstrap digest, and platform digest. */
+  runtimeProvenanceSignature: z.string().min(1).optional(),
+  /** Optional expected SHA-256 full-tree digest (sha256-<base64>) when platformRoot is mounted on cloud nodes. */
+  platformIntegrity: z.string().min(1).optional(),
+  /** Optional path to marketplace.lock (kb.marketplace/3) verified on cloud plugin execution. */
+  marketplaceLockPath: z.string().min(1).optional(),
+  /** Optional extension store root override for verified plugin resolution. */
+  extensionStoreRoot: z.string().min(1).optional(),
+  /** Optional host platform root mounted read-only at /kb-platform inside containers. */
+  platformRoot: z.string().min(1).optional(),
+  /** Optional expected SHA-256 integrity digest (sha256-<base64>) for runtime bootstrap.js. */
+  runtimeBootstrapIntegrity: z.string().min(1).optional(),
+  /** Optional explicit mapping from projectId to host workspace root (must reside inside workspacePaths). */
+  projectRootsById: z.record(z.string().min(1), z.string().min(1)).optional(),
 });
 
 /** Workspace entry — describes a project directory managed by this agent */
@@ -32,8 +59,9 @@ export const WorkspaceEntrySchema = z.object({
  * ~/.kb/agent.json — persisted on the developer's machine after `kb workspace register`
  */
 export const AgentConfigSchema = z.object({
-  clientId: z.string(),
-  clientSecret: z.string(),
+  clientId: z.string().min(1).optional(),
+  clientSecret: z.string().min(1).optional(),
+  machineToken: z.string().min(1).optional(),
   hostId: z.string(),
   gatewayUrl: z.string().url().refine(
     (url) => url.startsWith('https://') || url.startsWith('http://localhost') || url.startsWith('http://127.0.0.1'),
@@ -59,7 +87,10 @@ export const AgentConfigSchema = z.object({
   workspaces: z.array(WorkspaceEntrySchema).optional(),
   /** Execution configuration for plugin execution capability */
   execution: ExecutionConfigSchema.prefault({}),
-});
+}).refine(
+  (cfg) => Boolean(cfg.machineToken) || Boolean(cfg.clientId && cfg.clientSecret),
+  { message: 'Agent config requires either machineToken or clientId + clientSecret' },
+);
 
 export type ExecutionConfig = z.infer<typeof ExecutionConfigSchema>;
 export type WorkspaceEntry = z.infer<typeof WorkspaceEntrySchema>;

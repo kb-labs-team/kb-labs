@@ -130,6 +130,9 @@ export type { ILogRingBuffer, LogRingBufferConfig } from "./log-ring-buffer.js";
 export { LOG_PERSISTENCE_ERROR_FLUSH_TIMEOUT_MS } from "./log-persistence.js";
 export type {
   ILogPersistence,
+  ILogIngestor,
+  CommittedLogIngestItem,
+  CommittedLogIngestResult,
   LogPersistenceConfig,
   LogRetentionPolicy,
 } from "./log-persistence.js";

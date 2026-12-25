@@ -54,4 +54,67 @@ describe('ExecutionHandler subprocess transport', () => {
       handler.stop();
     }
   });
+
+  // case: S-421.1
+  it('preserves #exportName and stamps executionHostType for subprocess and in-process modes', async () => {
+    const proxyPlatform = { cache: { get: vi.fn() } };
+    mocks.createProxyPlatform.mockResolvedValue(proxyPlatform);
+    mocks.resolvePlugin.mockResolvedValue({ pluginRoot: '/plugins/sample', handlerPath: '/plugins/sample/handler.js' });
+    mocks.runInSubprocess.mockResolvedValue({ data: 'sub-ok' });
+    mocks.runInProcess.mockResolvedValue({ data: 'inproc-ok' });
+
+    const subHandler = new ExecutionHandler({
+      gatewayTransport: { send: vi.fn(), close: vi.fn() } as never,
+      allowedPaths: ['/plugins'],
+      executionMode: 'subprocess',
+      timeoutMs: 5000,
+    });
+
+    try {
+      await subHandler.handle({
+        type: 'call', requestId: 'req-sub-exp', adapter: 'execution', method: 'execute',
+        args: [{
+          executionId: 'exec-sub-exp', pluginId: '@test/sample', handlerRef: 'handler.js#myExport', input: {},
+          descriptor: {
+            hostType: 'cli', pluginId: '@test/sample', pluginVersion: '1.0.0', requestId: 'req-sub-exp',
+            handlerId: 'sample:handler', permissions: { platform: { cache: true } },
+            hostContext: { host: 'cli', binaryName: 'kb', argv: [], flags: {} },
+          },
+        }],
+      });
+      expect(mocks.resolvePlugin).toHaveBeenCalledWith('@test/sample', 'handler.js', undefined);
+      expect(mocks.runInSubprocess).toHaveBeenCalledWith(expect.objectContaining({
+        handlerPath: '/plugins/sample/handler.js#myExport',
+        descriptor: expect.objectContaining({ executionHostType: 'local' }),
+      }));
+    } finally {
+      subHandler.stop();
+    }
+
+    const inProcHandler = new ExecutionHandler({
+      gatewayTransport: { send: vi.fn(), close: vi.fn() } as never,
+      allowedPaths: ['/plugins'],
+      executionMode: 'in-process',
+      timeoutMs: 5000,
+    });
+    try {
+      await inProcHandler.handle({
+        type: 'call', requestId: 'req-inproc-exp', adapter: 'execution', method: 'execute',
+        args: [{
+          executionId: 'exec-inproc-exp', pluginId: '@test/sample', handlerRef: 'handler.js', exportName: 'namedExec', input: {},
+          descriptor: {
+            hostType: 'cli', pluginId: '@test/sample', pluginVersion: '1.0.0', requestId: 'req-inproc-exp',
+            handlerId: 'sample:handler', permissions: { platform: { cache: true } },
+            hostContext: { host: 'cli', binaryName: 'kb', argv: [], flags: {} },
+          },
+        }],
+      });
+      expect(mocks.runInProcess).toHaveBeenCalledWith(expect.objectContaining({
+        handlerPath: '/plugins/sample/handler.js#namedExec',
+        descriptor: expect.objectContaining({ executionHostType: 'local' }),
+      }));
+    } finally {
+      inProcHandler.stop();
+    }
+  });
 });

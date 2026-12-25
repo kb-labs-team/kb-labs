@@ -176,6 +176,9 @@ export { LOG_CONTEXT_FIELDS } from "./adapters/logger.js";
 export { LOG_PERSISTENCE_ERROR_FLUSH_TIMEOUT_MS } from "./adapters/log-persistence.js";
 export type {
   ILogPersistence,
+  ILogIngestor,
+  CommittedLogIngestItem,
+  CommittedLogIngestResult,
   LogPersistenceConfig,
   LogRetentionPolicy,
 } from "./adapters/log-persistence.js";
@@ -197,7 +200,21 @@ export {
   type PlatformLogContext,
   type PluginLogContext,
 } from "./logging/context.js";
-export { createSensitiveStreamCapture, createSensitiveTextStream, redactSensitiveText, type SensitiveStreamCapture, type SensitiveTextStream } from "./logging/sensitive-stream.js";
+export {
+  createSensitiveStreamCapture,
+  createSensitiveTextStream,
+  createBoundedRedactingLineCapture,
+  redactSensitiveText,
+  redactLogText,
+  stripUnsafeControlChars,
+  sanitizeUntrustedLogMeta,
+  RESERVED_LOG_KEYS,
+  DEFAULT_MAX_LINE_BUFFER_BYTES,
+  type SensitiveStreamCapture,
+  type SensitiveTextStream,
+  type BoundedRedactingLineCaptureOptions,
+  type SanitizeUntrustedLogMetaOptions,
+} from "./logging/sensitive-stream.js";
 export { logUnexpectedCliError } from "./logging/unexpected-error.js";
 export {
   logDiagnosticEvent,

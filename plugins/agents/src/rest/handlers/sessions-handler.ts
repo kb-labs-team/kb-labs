@@ -3,7 +3,7 @@
  */
 
 import { defineHandler, PluginError, rethrowForRest, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
-import { globalAgentRegistry, SessionManager } from '../../core/index.js';
+import { globalAgentRegistry, createProjectSessionManager } from '../../core/index.js';
 import type {
   ListSessionsRequest,
   ListSessionsResponse,
@@ -24,7 +24,7 @@ export const listSessionsHandler = defineHandler({
   ): Promise<ListSessionsResponse> {
     try {
       const query = input.query as ListSessionsRequest | undefined;
-      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
+      const sessionManager = createProjectSessionManager(ctx);
 
       const result = await sessionManager.listSessions({
         agentId: query?.agentId,
@@ -59,7 +59,7 @@ export const getSessionHandler = defineHandler({
         throw new Error('Session ID is required');
       }
 
-      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
+      const sessionManager = createProjectSessionManager(ctx);
       const session = await sessionManager.getSessionInfo(sessionId);
 
       if (!session) {
@@ -96,7 +96,7 @@ export const createSessionHandler = defineHandler({
         );
       }
 
-      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
+      const sessionManager = createProjectSessionManager(ctx);
 
       const session = await sessionManager.createSession({
         mode: 'execute',

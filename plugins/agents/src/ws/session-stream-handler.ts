@@ -29,7 +29,7 @@ import type {
   ConversationSnapshotMessage,
 } from '../contracts/index.js';
 import { RunManager, type SessionBroadcastPayload } from '../rest/run-manager.js';
-import { SessionManager } from '../core/index.js';
+import { createProjectSessionManager } from '../core/index.js';
 import { SessionControls } from '../rest/session-controls.js';
 import { resolve } from 'node:path';
 import { resolveLiveSessionRun, sessionScope, sessionTransport } from '../rest/session-transport.js';
@@ -75,7 +75,7 @@ export default defineWebSocket<unknown, ClientMessage, ServerMessage>({
           : `[session-ws] Client connected to session ${sessionId}`
       );
 
-      const sessionManager = new SessionManager(ctx.cwd);
+      const sessionManager = createProjectSessionManager(ctx);
 
       // Send connection:ready immediately
       try {

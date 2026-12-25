@@ -78,8 +78,11 @@ export class LogRingBuffer implements ILogBuffer {
       results = results.filter((r) => r.source === query.source);
     }
 
-    // Filter by level (minimum level)
-    if (query.level !== undefined) {
+    // Filter by level (exact set takes precedence over minimum level)
+    if (query.levels && query.levels.length > 0) {
+      const levelSet = new Set(query.levels);
+      results = results.filter((r) => levelSet.has(r.level));
+    } else if (query.level !== undefined) {
       const levels: LogLevel[] = [
         "trace",
         "debug",
@@ -92,6 +95,17 @@ export class LogRingBuffer implements ILogBuffer {
       results = results.filter((r) => {
         const recordLevelIndex = levels.indexOf(r.level);
         return recordLevelIndex >= minLevelIndex;
+      });
+    }
+
+    if (query.reasonCode !== undefined) {
+      results = results.filter((r) => r.fields.reasonCode === query.reasonCode);
+    }
+
+    if (query.afterCommitSeq !== undefined) {
+      results = results.filter((r) => {
+        const seq = r.fields._commitSeq;
+        return typeof seq === "number" && seq > query.afterCommitSeq!;
       });
     }
 

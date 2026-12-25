@@ -16,6 +16,7 @@ const { Sider: AntSider } = Layout;
 export interface NavigationItem {
   key: string;
   label: string;
+  shortLabel?: string;
   icon?: React.ReactNode;
   path?: string;
   children?: NavigationItem[];
@@ -172,14 +173,16 @@ export function filterApps(entries: NavigationItem[], rawQuery: string): Navigat
       }
       continue;
     }
-    const labelMatches = item.label.toLowerCase().includes(query);
+    const labelMatches = item.label.toLowerCase().includes(query)
+      || Boolean(item.shortLabel?.toLowerCase().includes(query));
     if (labelMatches) {
       result.push(item);
       continue;
     }
     if (item.children?.length) {
       const matchingChildren = item.children.filter((child) =>
-        child.label.toLowerCase().includes(query),
+        child.label.toLowerCase().includes(query)
+        || Boolean(child.shortLabel?.toLowerCase().includes(query)),
       );
       if (matchingChildren.length > 0) {
         result.push({ ...item, children: matchingChildren });
@@ -383,6 +386,7 @@ export function KBSidebar({
               type="button"
               role="menuitem"
               aria-label={item.label}
+              title={item.shortLabel && item.shortLabel !== item.label ? item.label : undefined}
               aria-expanded={isExpanded}
               className={styles.panelLink}
               onClick={() => toggleExpanded(item.key)}
@@ -391,7 +395,7 @@ export function KBSidebar({
                 {isExpanded ? <ChevronDown size={13} strokeWidth={1.8} /> : <ChevronRight size={13} strokeWidth={1.8} />}
               </span>
               {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
-              <span className={styles.panelLinkLabel}>{item.label}</span>
+              <span className={styles.panelLinkLabel}>{item.shortLabel ?? item.label}</span>
             </button>
             {renderActionsButton(item)}
           </div>
@@ -410,10 +414,12 @@ export function KBSidebar({
         : styles.groupLabel;
       return <div key={item.key} className={styles.linkGroup}>
         {item.path
-          ? <button type="button" role="menuitem" aria-label={item.label} className={styles.panelLink}
+          ? <button type="button" role="menuitem" aria-label={item.label}
+              title={item.shortLabel && item.shortLabel !== item.label ? item.label : undefined}
+              className={styles.panelLink}
               aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
-              onClick={() => { setSectionOverride(undefined); navigateWithOverlay(item.path!); }}>{item.label}</button>
-          : <div className={groupClass}>{item.label}</div>}
+              onClick={() => { setSectionOverride(undefined); navigateWithOverlay(item.path!); }}>{item.shortLabel ?? item.label}</button>
+          : <div className={groupClass}>{item.shortLabel ?? item.label}</div>}
         <div className={depth > 0 ? styles.nestedLinks : undefined}>{renderLinks(item.children ?? [], depth + 1)}</div>
       </div>;
     }
@@ -421,22 +427,26 @@ export function KBSidebar({
     if (item.actions?.length) {
       return (
         <div key={item.key} className={styles.linkRow}>
-          <button type="button" role="menuitem" aria-label={item.label} className={styles.panelLink}
+          <button type="button" role="menuitem" aria-label={item.label}
+            title={item.shortLabel && item.shortLabel !== item.label ? item.label : undefined}
+            className={styles.panelLink}
             aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
             onClick={() => { setSectionOverride(undefined); if (item.path) { navigateWithOverlay(item.path); } }}>
             {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
-            <span className={styles.panelLinkLabel}>{item.label}</span>
+            <span className={styles.panelLinkLabel}>{item.shortLabel ?? item.label}</span>
           </button>
           {renderActionsButton(item)}
         </div>
       );
     }
 
-    return <button key={item.key} type="button" role="menuitem" aria-label={item.label} className={styles.panelLink}
+    return <button key={item.key} type="button" role="menuitem" aria-label={item.label}
+      title={item.shortLabel && item.shortLabel !== item.label ? item.label : undefined}
+      className={styles.panelLink}
       aria-current={currentLeaf?.key === item.key ? 'page' : undefined}
       onClick={() => { setSectionOverride(undefined); if (item.path) { navigateWithOverlay(item.path); } }}>
       {item.icon && <span className={styles.panelLinkIcon}>{item.icon}</span>}
-      <span className={styles.panelLinkLabel}>{item.label}</span>
+      <span className={styles.panelLinkLabel}>{item.shortLabel ?? item.label}</span>
     </button>;
   });
 

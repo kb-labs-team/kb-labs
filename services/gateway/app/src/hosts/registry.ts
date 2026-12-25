@@ -1,6 +1,11 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { ICache } from '@kb-labs/core-platform';
-import type { HostDescriptor, HostRegistration, IHostStore } from '@kb-labs/gateway-contracts';
+import type {
+  HostDescriptor,
+  HostRegistration,
+  IHostStore,
+  NodeHardwarePassport,
+} from '@kb-labs/gateway-contracts';
 
 export interface HostRegisterResult {
   descriptor: HostDescriptor;
@@ -12,6 +17,7 @@ export interface HostEnrollmentRecord {
   createdBy: string;
   createdAt: number;
   expiresAt: number;
+  projectIds?: string[];
 }
 
 export interface HostEnrollmentResult {
@@ -133,6 +139,9 @@ export class HostRegistry {
       hostType: reg.hostType,
       ...(trimmedProjectId ? { projectId: trimmedProjectId } : {}),
       ...(normalizedProjectIds.length > 0 ? { projectIds: normalizedProjectIds } : {}),
+      ...(reg.hardware !== undefined ? { hardware: reg.hardware } : {}),
+      ...(reg.drainingAt !== undefined ? { drainingAt: reg.drainingAt } : {}),
+      ...(reg.leaseEpoch !== undefined ? { leaseEpoch: reg.leaseEpoch } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -159,17 +168,20 @@ export class HostRegistry {
     namespaceId: string;
     createdBy: string;
     ttlMs?: number;
+    projectIds?: readonly string[];
   }): Promise<HostEnrollmentResult> {
     const now = Date.now();
     const rawTtl = input.ttlMs ?? DEFAULT_ENROLLMENT_TTL_MS;
     const effectiveTtlMs = Math.min(Math.max(1, rawTtl), MAX_ENROLLMENT_TTL_MS);
     const expiresAt = now + effectiveTtlMs;
     const token = `${ENROLLMENT_TOKEN_PREFIX}${randomBytes(24).toString('base64url')}`;
+    const normalizedProjectIds = normalizeProjectIds(undefined, input.projectIds);
     const record: HostEnrollmentRecord = {
       namespaceId: input.namespaceId,
       createdBy: input.createdBy,
       createdAt: now,
       expiresAt,
+      ...(normalizedProjectIds.length > 0 ? { projectIds: normalizedProjectIds } : {}),
     };
     await this.cache.set(this.enrollmentKey(token), record, effectiveTtlMs);
     return { token, namespaceId: input.namespaceId, expiresAt };
@@ -220,9 +232,10 @@ export class HostRegistry {
       this.graceTimers.delete(graceKey);
     }
 
+    const preserveDraining = host.drainingAt !== undefined || host.status === 'draining';
     const updated = {
       ...host,
-      status: 'online' as const,
+      status: preserveDraining ? ('draining' as const) : ('online' as const),
       lastSeen: Date.now(),
       connections: [connectionId],
     };
@@ -300,7 +313,7 @@ export class HostRegistry {
     if (!stored) {return null;}
 
     // Warm cache
-    await this.cache.set(this.tokenKey(token), stored);
+    await this.cache.set(this.tokenKey(token), { ...stored, kind: 'host-runner' as const });
     return stored;
   }
 
@@ -340,12 +353,94 @@ export class HostRegistry {
     return exists;
   }
 
+  async setProjectAssignments(
+    hostId: string,
+    namespaceId: string,
+    projectIds: readonly string[],
+  ): Promise<HostDescriptor | null> {
+    const host = await this.get(hostId, namespaceId);
+    if (!host) {
+      return null;
+    }
+    const normalized = normalizeProjectIds(undefined, projectIds);
+    const { projectId: _prevProjectId, ...rest } = host;
+    const updated: HostDescriptor = {
+      ...rest,
+      projectIds: normalized,
+      updatedAt: Date.now(),
+    };
+    if (this.store) {
+      await this.store.save(updated);
+    }
+    await this.cache.set(this.hostKey(namespaceId, hostId), updated);
+    return updated;
+  }
+
+  async setDraining(
+    hostId: string,
+    namespaceId: string,
+    draining: boolean,
+    leaseEpoch?: number,
+  ): Promise<HostDescriptor | null> {
+    const host = await this.get(hostId, namespaceId);
+    if (!host) {
+      return null;
+    }
+    const now = Date.now();
+    const { drainingAt: _prevDrainingAt, ...rest } = host;
+    const updated: HostDescriptor = draining
+      ? {
+          ...rest,
+          status: 'draining',
+          drainingAt: now,
+          ...(leaseEpoch !== undefined ? { leaseEpoch } : {}),
+          updatedAt: now,
+        }
+      : {
+          ...rest,
+          status: host.connections.length > 0 ? 'online' : 'offline',
+          ...(leaseEpoch !== undefined ? { leaseEpoch } : {}),
+          updatedAt: now,
+        };
+    if (this.store) {
+      await this.store.save(updated);
+    }
+    await this.cache.set(this.hostKey(namespaceId, hostId), updated);
+    return updated;
+  }
+
+  async updateHardware(
+    hostId: string,
+    namespaceId: string,
+    hardware: NodeHardwarePassport,
+  ): Promise<HostDescriptor | null> {
+    const host = await this.get(hostId, namespaceId);
+    if (!host) {
+      return null;
+    }
+    const updated: HostDescriptor = {
+      ...host,
+      hardware,
+      updatedAt: Date.now(),
+    };
+    if (this.store) {
+      await this.store.save(updated);
+    }
+    await this.cache.set(this.hostKey(namespaceId, hostId), updated);
+    return updated;
+  }
+
   async ensureRegistered(
     hostId: string,
     namespaceId: string,
     name: string,
     capabilities: HostDescriptor['capabilities'] = [],
     projectIds?: string[],
+    extra?: {
+      hardware?: NodeHardwarePassport;
+      drainingAt?: number;
+      leaseEpoch?: number;
+    },
   ): Promise<void> {
     const normalizedProjectIds = normalizeProjectIds(undefined, projectIds);
     const existing = await this.get(hostId, namespaceId);
@@ -353,10 +448,20 @@ export class HostRegistry {
       const capabilitiesChanged =
         capabilities.length > 0 &&
         JSON.stringify(existing.capabilities) !== JSON.stringify(capabilities);
-      if (capabilitiesChanged) {
+      const hardwareChanged =
+        extra?.hardware !== undefined &&
+        JSON.stringify(existing.hardware) !== JSON.stringify(extra.hardware);
+      const drainingChanged =
+        extra?.drainingAt !== undefined && existing.drainingAt !== extra.drainingAt;
+      const leaseEpochChanged =
+        extra?.leaseEpoch !== undefined && existing.leaseEpoch !== extra.leaseEpoch;
+      if (capabilitiesChanged || hardwareChanged || drainingChanged || leaseEpochChanged) {
         const updated: HostDescriptor = {
           ...existing,
-          capabilities,
+          ...(capabilitiesChanged ? { capabilities } : {}),
+          ...(extra?.hardware !== undefined ? { hardware: extra.hardware } : {}),
+          ...(extra?.drainingAt !== undefined ? { drainingAt: extra.drainingAt } : {}),
+          ...(extra?.leaseEpoch !== undefined ? { leaseEpoch: extra.leaseEpoch } : {}),
           updatedAt: Date.now(),
         };
         if (this.store) {await this.store.save(updated);}
@@ -375,6 +480,9 @@ export class HostRegistry {
       lastSeen: now,
       connections: [],
       ...(normalizedProjectIds.length > 0 ? { projectIds: normalizedProjectIds } : {}),
+      ...(extra?.hardware !== undefined ? { hardware: extra.hardware } : {}),
+      ...(extra?.drainingAt !== undefined ? { drainingAt: extra.drainingAt } : {}),
+      ...(extra?.leaseEpoch !== undefined ? { leaseEpoch: extra.leaseEpoch } : {}),
       createdAt: now,
       updatedAt: now,
     };

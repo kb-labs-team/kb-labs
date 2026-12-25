@@ -10,6 +10,11 @@ import { useAuth } from '@/auth/auth-provider';
 import { runMarketplaceOperation } from './marketplace-operation';
 import { canManagePackage } from '../model/marketplace-access';
 import { getKindDescriptor, type PackageKind } from '../model/marketplace-catalog';
+import {
+  PermissionDiffGate,
+  PluginTrustMatrixNotice,
+  computePermissionDiff,
+} from './permission-diff-gate';
 import styles from './marketplace-install-dialog.module.css';
 
 export interface MarketplaceInstallRequest {
@@ -18,6 +23,7 @@ export interface MarketplaceInstallRequest {
   name: string;
   version?: string;
   permissions?: string[];
+  previousPermissions?: string[];
   source: 'gateway' | 'registry' | 'direct';
   trusted?: boolean;
 }
@@ -100,8 +106,9 @@ export function MarketplaceInstallReview({ request, projectName, projectId }: {
   </div>;
 }
 
-export function MarketplaceInstallDialog({ request, onClose }: {
+export function MarketplaceInstallDialog({ request, previousPermissions, onClose }: {
   request: MarketplaceInstallRequest | null;
+  previousPermissions?: string[];
   onClose: () => void;
 }) {
   const { t } = useLocale();
@@ -112,6 +119,12 @@ export function MarketplaceInstallDialog({ request, onClose }: {
   const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const approvalKey = request ? `${request.identity}@${request.version ?? 'latest'}` : null;
+  const [approvedKey, setApprovedKey] = useState<string | null>(null);
+  const diffApproved = approvalKey !== null && approvedKey === approvalKey;
+  useEffect(() => {
+    setApprovedKey(null);
+  }, [approvalKey]);
   const submitted = useRef(false);
   const generation = useRef(0);
   const mounted = useRef(true);
@@ -119,17 +132,26 @@ export function MarketplaceInstallDialog({ request, onClose }: {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  const effectivePreviousPermissions = previousPermissions ?? request?.previousPermissions;
+  const hasPreviousPermissions = effectivePreviousPermissions !== undefined;
+  const permissionDiff = computePermissionDiff(
+    effectivePreviousPermissions ?? [],
+    request?.permissions ?? [],
+  );
+  const requiresDiffApproval = hasPreviousPermissions && permissionDiff.added.length > 0;
   const projectName = projects?.find((project) => project.id === projectId)?.name ?? projectId;
   const allowed = !!request && (getKindDescriptor(request.kind).targetScope === 'platform' || !!projectId)
     && canManagePackage(auth, request.kind)
     && (request.source !== 'registry' || request.trusted === true)
-    && (request.kind !== 'adapter' || request.source === 'registry');
+    && (request.kind !== 'adapter' || request.source === 'registry')
+    && (!requiresDiffApproval || diffApproved);
 
   const close = () => {
     generation.current += 1;
     submitted.current = false;
     setPending(false);
     setError(null);
+    setApprovedKey(null);
     onClose();
   };
 
@@ -177,7 +199,10 @@ export function MarketplaceInstallDialog({ request, onClose }: {
     try {
       await runMarketplaceOperation(operationKey, execute, refresh);
       UIMessage.open({ key: operationKey, type: 'success', content: t('plugins.install.installed', { name: request.name, destination }, 'Installed {name} for {destination}') });
-      if (mounted.current && generation.current === current) onClose();
+      if (mounted.current && generation.current === current) {
+        setApprovedKey(null);
+        onClose();
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : t('plugins.install.failed', undefined, 'Package installation failed.');
       reportFailure(err, !mounted.current || generation.current !== current);
@@ -201,10 +226,22 @@ export function MarketplaceInstallDialog({ request, onClose }: {
       </>}>
       {request && <>
         <MarketplaceInstallReview request={request} projectName={projectName} projectId={projectId} />
-        {request.source === 'registry' && request.trusted !== true && <UIAlert variant="warning" message={t('plugins.detail.installUnavailable', undefined, 'Installation unavailable')} description={t('plugins.detail.trustedRegistryRequired', undefined, 'A trusted Registry URL and signing key are required.')} showIcon />}
-        {getKindDescriptor(request.kind).targetScope === 'project' && !projectId && <UIAlert variant="warning" message={t('plugins.install.selectProjectBefore', undefined, 'Select a project before installing.')} showIcon />}
-        {!canManagePackage(auth, request.kind) && <UIAlert variant="warning" message={request.kind === 'adapter' ? t('plugins.install.platformWriteRequired', undefined, 'Platform write permission is required.') : t('plugins.install.pluginWriteRequired', undefined, 'Plugin write permission is required.')} showIcon />}
-        {error && <UIAlert variant="error" message={error} showIcon />}
+        <div className={styles.noticeStack}>
+          {hasPreviousPermissions && (
+            <PermissionDiffGate
+              key={approvalKey ?? undefined}
+              previousPermissions={effectivePreviousPermissions}
+              nextPermissions={request.permissions ?? []}
+              approved={diffApproved}
+              onApprovalChange={(next) => setApprovedKey(next && approvalKey ? approvalKey : null)}
+            />
+          )}
+          <PluginTrustMatrixNotice />
+          {request.source === 'registry' && request.trusted !== true && <UIAlert variant="warning" message={t('plugins.detail.installUnavailable', undefined, 'Installation unavailable')} description={t('plugins.detail.trustedRegistryRequired', undefined, 'A trusted Registry URL and signing key are required.')} showIcon />}
+          {getKindDescriptor(request.kind).targetScope === 'project' && !projectId && <UIAlert variant="warning" message={t('plugins.install.selectProjectBefore', undefined, 'Select a project before installing.')} showIcon />}
+          {!canManagePackage(auth, request.kind) && <UIAlert variant="warning" message={request.kind === 'adapter' ? t('plugins.install.platformWriteRequired', undefined, 'Platform write permission is required.') : t('plugins.install.pluginWriteRequired', undefined, 'Plugin write permission is required.')} showIcon />}
+          {error && <UIAlert variant="error" message={error} showIcon />}
+        </div>
       </>}
     </UIModal>
   );

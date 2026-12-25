@@ -12,6 +12,7 @@ import { Drawer as AntDrawer, type DrawerProps as AntDrawerProps } from 'antd';
 import { MEDIA_QUERIES } from '@kb-labs/studio-ui-core';
 import clsx from 'clsx';
 import { useUiKitMediaQuery } from '../internal/use-media-query';
+import { useUIKitLocale } from '../i18n/locale-context';
 import styles from './UIDrawer.module.css';
 
 export interface UIDrawerProps extends AntDrawerProps {
@@ -67,6 +68,7 @@ export function UIDrawer({
   children,
   ...props
 }: UIDrawerProps) {
+  const { messages } = useUIKitLocale();
   const isMobile = useUiKitMediaQuery(MEDIA_QUERIES.mobile, false);
   const useSheet = mobileBottomSheet && isMobile;
   const isLeftSwipeDrawer = isMobile && !useSheet && placement === 'left';
@@ -438,7 +440,7 @@ export function UIDrawer({
         className={styles.grabHandleZone}
         data-testid="ui-drawer-handle"
         data-sheet-detent={hasSnaps ? detent : 'auto'}
-        aria-label={hasSnaps ? (detent === 'full' ? 'Collapse sheet' : 'Expand sheet') : 'Dismiss sheet'}
+        aria-label={hasSnaps ? (detent === 'full' ? messages.drawer.collapseSheet : messages.drawer.expandSheet) : messages.drawer.dismissSheet}
         onClick={handleGrabClick}
       >
         <span className={styles.grabHandlePill} aria-hidden="true" />

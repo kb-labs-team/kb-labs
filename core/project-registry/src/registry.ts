@@ -6,6 +6,7 @@ import type {
   AddProjectOptions,
   AddProjectResult,
   ProjectDeclarationState,
+  ProjectExecutionResidency,
   ProjectId,
   ProjectRecord,
   ProjectRegistryFile,
@@ -18,6 +19,7 @@ import { projectErrorEnvelope } from './envelope.js';
 import { withFileLock, type FileLockOptions } from './file-lock.js';
 import { canonicalizeProjectPath, deriveProjectId, isProjectId } from './project-id.js';
 import { withRegistryDirectoryLock } from './registry-directory-lock.js';
+import { isProjectExecutionResidency, PROJECT_EXECUTION_RESIDENCIES } from './residency-policy.js';
 
 export const PROJECT_REGISTRY_SCHEMA_VERSION = 1;
 export const PROJECT_REGISTRY_FILE = 'projects.json';
@@ -73,12 +75,19 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function invalidResidency(): ProjectRegistryError {
+  return new ProjectRegistryError(
+    { code: 'KB_RUNTIME_INPUT_INVALID', details: { field: 'executionResidency' } },
+    `Invalid executionResidency: expected one of ${PROJECT_EXECUTION_RESIDENCIES.join(', ')}.`,
+  );
+}
+
 function parseRecord(value: unknown, file: string, index: number): ProjectRecord {
   const at = `projects[${index}]`;
   if (!isObject(value)) {
     throw corrupt(file, `${at} is not an object`);
   }
-  const { id, path, name, status, addedAt, lastUsedAt, registrationId } = value;
+  const { id, path, name, status, addedAt, lastUsedAt, registrationId, executionResidency } = value;
   if (typeof id !== 'string' || !isProjectId(id)) {
     throw corrupt(file, `${at}.id is not a project id`);
   }
@@ -100,6 +109,9 @@ function parseRecord(value: unknown, file: string, index: number): ProjectRecord
   if (registrationId !== undefined && (typeof registrationId !== 'string' || !REGISTRATION_PATTERN.test(registrationId))) {
     throw corrupt(file, `${at}.registrationId is invalid`);
   }
+  if (executionResidency !== undefined && !isProjectExecutionResidency(executionResidency)) {
+    throw corrupt(file, `${at}.executionResidency is invalid`);
+  }
   if (deriveProjectId(path) !== id) {
     throw new ProjectRecordIdentityMismatch(file, index, {
       id,
@@ -108,11 +120,13 @@ function parseRecord(value: unknown, file: string, index: number): ProjectRecord
       status: status as ProjectStatus,
       addedAt,
       lastUsedAt,
+      ...(executionResidency !== undefined ? { executionResidency } : {}),
     });
   }
   return {
     id, path, name, status: status as ProjectStatus, addedAt, lastUsedAt,
     ...(registrationId !== undefined ? { registrationId } : {}),
+    ...(executionResidency !== undefined ? { executionResidency } : {}),
   };
 }
 
@@ -371,6 +385,9 @@ export function createProjectRegistry(options: ProjectRegistryOptions = {}): Pro
       if (requestedName !== undefined && !NAME_PATTERN.test(requestedName)) {
         throw new ProjectRegistryError({ code: 'KB_RUNTIME_INPUT_INVALID', details: { field: 'name' } }, `Invalid project name "${requestedName}": use letters, digits, ".", "_" or "-" (max 64, starting with a letter or digit).`);
       }
+      if (addOptions.executionResidency !== undefined && !isProjectExecutionResidency(addOptions.executionResidency)) {
+        throw invalidResidency();
+      }
       const id = deriveProjectId(canonical);
       const apply = addOptions.dryRun ? preview : mutate;
       let alreadyExisted = false;
@@ -396,6 +413,7 @@ export function createProjectRegistry(options: ProjectRegistryOptions = {}): Pro
           path: canonical,
           name: requestedName ?? uniqueName(basename(canonical), taken),
           status: 'active',
+          ...(addOptions.executionResidency !== undefined ? { executionResidency: addOptions.executionResidency } : {}),
           ...(addOptions.dryRun ? {} : { registrationId: randomUUID() }),
           addedAt: now().toISOString(),
           lastUsedAt: null,
@@ -484,6 +502,25 @@ export function createProjectRegistry(options: ProjectRegistryOptions = {}): Pro
           throw new ProjectRegistryError({ code: 'KB_PROJECT_NAME_TAKEN', details: { name: requestedName } }, `Project name "${requestedName}" is taken.`);
         }
         project.name = requestedName;
+        return { ...project };
+      });
+      return view(record);
+    },
+
+    async setExecutionResidency(id: ProjectId, residency: ProjectExecutionResidency | null): Promise<ProjectView> {
+      if (residency !== null && !isProjectExecutionResidency(residency)) {
+        throw invalidResidency();
+      }
+      const record = await mutate((file) => {
+        const project = file.projects.find((entry) => entry.id === id);
+        if (!project) {
+          throw unknown(id);
+        }
+        if (residency === null) {
+          delete project.executionResidency;
+        } else {
+          project.executionResidency = residency;
+        }
         return { ...project };
       });
       return view(record);

@@ -40,11 +40,91 @@ import { LLMProxy } from './adapters/llm.js';
 import { CacheProxy } from './adapters/cache.js';
 import { VectorStoreProxy } from './adapters/vector-store.js';
 import { AnalyticsProxy } from './adapters/analytics.js';
-import { ActivityClient } from './adapters/activity.js';
+import {
+  ActivityClient,
+  assertSenderCloudSyncAllowed,
+  filterSenderCloudMetadataPaths,
+  isLoopbackEndpoint,
+  resolveEffectiveResidency,
+} from './adapters/activity.js';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return false;
+  }
+  return Object.getOwnPropertySymbols(value).length === 0;
+}
+
+const ALLOWED_SYNC_METADATA_KEYS = new Set(['projectId', 'paths', 'entries']);
+
+function validateAndSanitizeMetadataSyncArgs(
+  args: readonly unknown[],
+  executionResidency?: KBPlatformOptions['executionResidency'],
+): [{ projectId: string; paths?: string[]; entries?: Record<string, unknown> }] {
+  assertSenderCloudSyncAllowed(executionResidency);
+  if (args.length !== 1) {
+    throw new Error('projects.syncMetadata requires exactly one payload object argument.');
+  }
+  const firstArg = args[0];
+  if (!isPlainObject(firstArg)) {
+    throw new Error('projects.syncMetadata payload must be a plain object.');
+  }
+  for (const key of Object.keys(firstArg)) {
+    if (!ALLOWED_SYNC_METADATA_KEYS.has(key)) {
+      throw new Error(`Unsupported projects.syncMetadata field "${key}".`);
+    }
+  }
+  if (typeof firstArg.projectId !== 'string' || firstArg.projectId.trim().length === 0) {
+    throw new Error('projects.syncMetadata requires a non-empty string projectId.');
+  }
+  if (firstArg.paths === undefined && firstArg.entries === undefined) {
+    throw new Error('projects.syncMetadata requires at least one of "paths" or "entries".');
+  }
+
+  let filteredPaths: string[] | undefined;
+  if (firstArg.paths !== undefined) {
+    if (!Array.isArray(firstArg.paths) || firstArg.paths.some((item) => typeof item !== 'string')) {
+      throw new Error('projects.syncMetadata "paths" must be an array of strings.');
+    }
+    filteredPaths = filterSenderCloudMetadataPaths(firstArg.paths, executionResidency);
+  }
+
+  let filteredEntries: Record<string, unknown> | undefined;
+  if (firstArg.entries !== undefined) {
+    if (!isPlainObject(firstArg.entries)) {
+      throw new Error('projects.syncMetadata "entries" must be a plain object.');
+    }
+    const allowedKeys = filterSenderCloudMetadataPaths(
+      Object.keys(firstArg.entries),
+      executionResidency,
+    );
+    filteredEntries = {};
+    for (const key of allowedKeys) {
+      filteredEntries[key] = firstArg.entries[key];
+    }
+  }
+
+  return [
+    {
+      projectId: firstArg.projectId.trim(),
+      ...(filteredPaths !== undefined ? { paths: filteredPaths } : {}),
+      ...(filteredEntries !== undefined ? { entries: filteredEntries } : {}),
+    },
+  ];
+}
 
 export class KBPlatform {
   private readonly endpoint: string;
   private readonly apiKey: string;
+  private readonly executionResidency?: KBPlatformOptions['executionResidency'];
   private readonly onError?: (error: Error) => void;
 
   /** LLM adapter — complete(), chatWithTools() */
@@ -59,6 +139,7 @@ export class KBPlatform {
   constructor(options: KBPlatformOptions) {
     this.endpoint = options.endpoint.replace(/\/+$/, '');
     this.apiKey = options.apiKey;
+    this.executionResidency = options.executionResidency;
     this.onError = options.onError;
 
     const boundCall = this.call.bind(this);
@@ -80,7 +161,39 @@ export class KBPlatform {
 
   /** Create a client bound to one registered project. */
   activity(projectId: string): ActivityClient {
-    return new ActivityClient(this.endpoint, this.apiKey, projectId);
+    return new ActivityClient(this.endpoint, this.apiKey, projectId, {
+      executionResidency: this.executionResidency,
+    });
+  }
+
+  /**
+   * Sync allowlisted project metadata entries to the platform with sender-side
+   * residency enforcement and strict path filtering.
+   */
+  async syncProjectMetadata<T = unknown>(
+    projectId: string,
+    entries: Readonly<Record<string, unknown>>,
+  ): Promise<{ syncedPaths: string[]; excludedPaths: string[]; response: T | null }> {
+    assertSenderCloudSyncAllowed(this.executionResidency);
+    const allPaths = Object.keys(entries);
+    const syncedPaths = filterSenderCloudMetadataPaths(allPaths, this.executionResidency);
+    const syncedSet = new Set(syncedPaths);
+    const excludedPaths = allPaths.filter((path) => !syncedSet.has(path));
+
+    if (syncedPaths.length === 0) {
+      return { syncedPaths: [], excludedPaths, response: null };
+    }
+
+    const filteredEntries: Record<string, unknown> = {};
+    for (const path of syncedPaths) {
+      filteredEntries[path] = entries[path];
+    }
+
+    const response = await this.call<T>('projects', 'syncMetadata', {
+      projectId,
+      entries: filteredEntries,
+    });
+    return { syncedPaths, excludedPaths, response };
   }
 
   /**
@@ -88,6 +201,18 @@ export class KBPlatform {
    * `POST /platform/v1/{adapter}/{method}`
    */
   async call<T = unknown>(adapter: string, method: string, ...args: unknown[]): Promise<T> {
+    let requestArgs = args;
+    if (adapter === 'projects' && method === 'syncMetadata') {
+      requestArgs = validateAndSanitizeMetadataSyncArgs(args, this.executionResidency);
+    }
+    if (
+      resolveEffectiveResidency(this.executionResidency) === 'local-only' &&
+      !isLoopbackEndpoint(this.endpoint)
+    ) {
+      throw new Error(
+        'Remote platform egress refused: project execution residency is locked to local-only.',
+      );
+    }
     const url = `${this.endpoint}/platform/v1/${adapter}/${method}`;
 
     const response = await fetch(url, {
@@ -96,7 +221,7 @@ export class KBPlatform {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${this.apiKey}`,
       },
-      body: JSON.stringify({ args }),
+      body: JSON.stringify({ args: requestArgs }),
     });
 
     const text = await response.text();
@@ -122,6 +247,11 @@ export class KBPlatform {
    * `POST /telemetry/v1/ingest`
    */
   private async sendTelemetry(events: TelemetryEvent[]): Promise<void> {
+    if (resolveEffectiveResidency(this.executionResidency) === 'local-only') {
+      throw new Error(
+        'Telemetry egress refused: project execution residency is locked to local-only.',
+      );
+    }
     const url = `${this.endpoint}/telemetry/v1/ingest`;
 
     const response = await fetch(url, {

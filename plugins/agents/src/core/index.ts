@@ -44,3 +44,12 @@ export {
   projectKernelPrompt,
 } from '../kernel/index.js';
 export { createSessionMemoryBridge } from './core/session-memory-bridge.js';
+export {
+  ManagedProcessStore,
+  MANAGED_PROCESSES_COLLECTION,
+  type ManagedProcessStatus,
+  type ManagedProcessRecord,
+  type ManagedProcessSummary,
+  type StartManagedProcessInput,
+  type ManagedProcessStoreOptions,
+} from './managed-processes.js';

@@ -52,16 +52,123 @@ export class ActivityRequestError extends Error {
   }
 }
 
+export function resolveEffectiveResidency(configured?: string): string | undefined {
+  const envValue =
+    typeof process !== 'undefined' ? process.env.KB_PROJECT_EXECUTION_RESIDENCY?.trim() : undefined;
+  if (envValue === 'local-only') {
+    return 'local-only';
+  }
+  const value = configured?.trim() || envValue;
+  return value || undefined;
+}
+
+const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/;
+const ALLOWED_PLUGIN_SEGMENT = '[A-Za-z0-9][A-Za-z0-9._-]{0,63}';
+const ALLOWED_SYNC_PATH_PATTERNS: readonly RegExp[] = [
+  /^project\.json$/,
+  /^package\.json$/,
+  new RegExp(`^manifests/(?:@${ALLOWED_PLUGIN_SEGMENT}/)?${ALLOWED_PLUGIN_SEGMENT}/manifest\\.json$`),
+  new RegExp(`^plugins/(?:@${ALLOWED_PLUGIN_SEGMENT}/)?${ALLOWED_PLUGIN_SEGMENT}/dist/manifest\\.json$`),
+];
+const DENIED_BASENAME_PATTERNS: readonly RegExp[] = [
+  /^\.env(?:\.|$)/i,
+  /\.pem$/i,
+  /\.key$/i,
+  /\.p12$/i,
+  /^id_rsa/i,
+  /^\.(?:git-credentials|npmrc|netrc)$/i,
+];
+
+export function assertSenderCloudSyncAllowed(configuredResidency?: string): void {
+  if (resolveEffectiveResidency(configuredResidency) === 'local-only') {
+    throw new Error(
+      'Cloud sync refused: project execution residency is locked to local-only.',
+    );
+  }
+}
+
+export function isAllowedSenderCloudMetadataPath(relativePath: string): boolean {
+  if (typeof relativePath !== 'string' || relativePath.length === 0 || relativePath.trim() !== relativePath) {
+    return false;
+  }
+  if (relativePath.includes('\0') || relativePath.includes('\\')) {
+    return false;
+  }
+  if (relativePath.startsWith('/') || WINDOWS_DRIVE_PREFIX.test(relativePath)) {
+    return false;
+  }
+  if (relativePath.endsWith('/') || relativePath.includes('//')) {
+    return false;
+  }
+
+  const segments = relativePath.split('/');
+  for (const segment of segments) {
+    if (segment.length === 0 || segment === '.' || segment === '..') {
+      return false;
+    }
+    const lower = segment.toLowerCase();
+    if (lower === '.kb' || lower === '.git') {
+      return false;
+    }
+    if (DENIED_BASENAME_PATTERNS.some((pattern) => pattern.test(segment))) {
+      return false;
+    }
+  }
+
+  return ALLOWED_SYNC_PATH_PATTERNS.some((pattern) => pattern.test(relativePath));
+}
+
+export function filterSenderCloudMetadataPaths(
+  paths: readonly string[],
+  configuredResidency?: string,
+): string[] {
+  assertSenderCloudSyncAllowed(configuredResidency);
+  return paths.filter((entry) => isAllowedSenderCloudMetadataPath(entry));
+}
+
+export function isLoopbackEndpoint(endpoint: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  return (
+    hostname === '127.0.0.1' ||
+    hostname === 'localhost' ||
+    hostname === '::1' ||
+    hostname === '[::1]'
+  );
+}
+
 /** Project-scoped client for the shared Activity REST operations. */
 export class ActivityClient {
+  private readonly endpoint: string;
   private readonly base: string;
+  private readonly executionResidency?: string;
 
-  constructor(endpoint: string, private readonly apiKey: string, projectId: string) {
+  constructor(
+    endpoint: string,
+    private readonly apiKey: string,
+    projectId: string,
+    options?: { executionResidency?: string },
+  ) {
     if (!projectId.trim()) { throw new Error('A project ID is required for Activity.'); }
-    this.base = endpoint.replace(/\/+$/, '') + '/api/v1/projects/' + encodeURIComponent(projectId) + '/rest/activity/';
+    this.endpoint = endpoint.replace(/\/+$/, '');
+    this.executionResidency = options?.executionResidency;
+    this.base = this.endpoint + '/api/v1/projects/' + encodeURIComponent(projectId) + '/rest/activity/';
   }
 
   private async request<T>(operation: string, input: unknown): Promise<T> {
+    if (
+      resolveEffectiveResidency(this.executionResidency) === 'local-only' &&
+      !isLoopbackEndpoint(this.endpoint)
+    ) {
+      throw new Error(
+        'Remote platform egress refused: project execution residency is locked to local-only.',
+      );
+    }
     const response = await fetch(this.base + operation, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + this.apiKey },

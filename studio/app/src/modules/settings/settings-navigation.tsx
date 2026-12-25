@@ -1,4 +1,4 @@
-import { FlaskConical, KeyRound, ListTree, Lock, Monitor, Palette, Shield, Users } from 'lucide-react';
+import { Cpu, FlaskConical, KeyRound, ListTree, Lock, Monitor, Palette, Shield, Users } from 'lucide-react';
 import type { StudioAccess } from '@/auth/studio-access';
 import type { NavigationItem } from '@/components/ui';
 import { settingsNavigation } from './routes';
@@ -18,6 +18,7 @@ export function buildSettingsNavigation(options: {
 
   const children: NavigationItem[] = [
     { key: 'appearance', path: '/settings', label: t('nav.settingsTabs.appearance', undefined, 'Appearance'), icon: <Palette size={16} /> },
+    { key: 'execution', path: '/settings/execution', label: t('nav.settingsTabs.execution', undefined, 'Execution'), icon: <Cpu size={16} /> },
     { key: 'navigation', path: '/settings/navigation', label: t('nav.settingsTabs.navigation', undefined, 'Navigation'), icon: <ListTree size={16} /> },
     { key: 'privacy', path: '/settings/privacy', label: t('nav.settingsTabs.privacy', undefined, 'Data & Privacy'), icon: <Shield size={16} /> },
     { key: 'experimental', path: '/settings/experimental', label: t('nav.settingsTabs.experimental', undefined, 'Experimental'), icon: <FlaskConical size={16} /> },

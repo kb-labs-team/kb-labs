@@ -1,12 +1,12 @@
 import { defineHandler, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
 import type { QueueMutationResult } from '../../contracts/index.js';
-import { SessionManager } from '../../core/index.js';
+import { createProjectSessionManager } from '../../core/index.js';
 import { publishSession } from '../session-transport.js';
 import { RunManager } from '../run-manager.js';
 import { SessionControls } from '../session-controls.js';
 
 async function assertSessionAccess(ctx: PluginContextV3, sessionId: string): Promise<void> {
-  const session = await new SessionManager(ctx.cwd, ctx.tenantId).loadSession(sessionId);
+  const session = await createProjectSessionManager(ctx).loadSession(sessionId);
   if (!session) {
     throw new Error('Session not found');
   }

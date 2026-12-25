@@ -1,0 +1,65 @@
+{
+  "schema": "kb.plugin-i18n/1",
+  "locale": "en",
+  "manifest": {
+    "display": {
+      "name": "Preview",
+      "description": "Expose loopback development services on temporary preview URLs"
+    },
+    "studio": {
+      "pages": {
+        "preview.overview": {
+          "title": "Preview"
+        }
+      },
+      "menus": {
+        "preview": {
+          "label": "Preview",
+          "shortLabel": "Preview"
+        }
+      }
+    }
+  },
+  "ui": {
+    "title": "Preview",
+    "subtitle": "Manage temporary HTTPS preview URLs for local project ports.",
+    "refresh": "Refresh",
+    "retry": "Retry",
+    "start": "Start preview",
+    "createModalTitle": "Start preview tunnel",
+    "createSubmit": "Start preview",
+    "cancel": "Cancel",
+    "port": "Port",
+    "portHint": "Loopback port on the running project (1–65535).",
+    "name": "Name",
+    "nameHint": "Optional short label shown in the URL list.",
+    "ttl": "TTL (minutes)",
+    "ttlHint": "Tunnel automatically expires after 5–1440 minutes.",
+    "activeUrls": "Preview URLs",
+    "empty": "No preview URLs yet",
+    "emptyDescription": "Start a tunnel here or ask an Agent via MCP to expose a local dev server port.",
+    "errorTitle": "Failed to load preview tunnels",
+    "invalidPort": "Port must be an integer between 1 and 65535.",
+    "invalidTtl": "TTL must be between 5 and 1440 minutes.",
+    "stop": "Stop",
+    "stopConfirmTitle": "Stop preview {name}?",
+    "stopConfirmDescription": "The temporary URL will immediately stop serving traffic.",
+    "metrics": {
+      "active": "Active",
+      "expired": "Expired",
+      "stopped": "Stopped"
+    },
+    "col": {
+      "name": "Name",
+      "url": "Preview URL",
+      "target": "Local target",
+      "status": "Status",
+      "expiresAt": "Expires"
+    },
+    "status": {
+      "active": "Active",
+      "expired": "Expired",
+      "stopped": "Stopped"
+    }
+  }
+}

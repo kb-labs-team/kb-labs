@@ -298,4 +298,42 @@ describe('WorktreeWorkspaceAdapter', () => {
       expect(vi.mocked(symlinkSync)).not.toHaveBeenCalled();
     });
   });
+
+  describe('per-request installDeps override', () => {
+    // case: S-420.4
+    it('skips pnpm install when request.installDeps is false and runs it by default when omitted', async () => {
+      const { execFile } = await import('node:child_process');
+      const execFileMock = vi.mocked(execFile);
+      execFileMock.mockClear();
+      vi.mocked(existsSync).mockReturnValue(false);
+
+      const adapter = new WorktreeWorkspaceAdapter({
+        initSubmodules: false,
+        installDeps: true,
+        toolDistPaths: [],
+      });
+
+      await adapter.materialize({
+        workspaceId: 'wt_no_install',
+        sourceRef: 'main',
+        projectRoot: '/consumer/repo',
+        installDeps: false,
+      }).catch(() => {});
+
+      const noInstallCalls = execFileMock.mock.calls.filter(([file]) => String(file) === 'pnpm');
+      expect(noInstallCalls).toHaveLength(0);
+
+      execFileMock.mockClear();
+      await adapter.materialize({
+        workspaceId: 'wt_default_install',
+        sourceRef: 'main',
+        projectRoot: '/consumer/repo',
+      }).catch(() => {});
+
+      const defaultInstallCalls = execFileMock.mock.calls.filter(
+        ([file, args]) => String(file) === 'pnpm' && Array.isArray(args) && args.includes('install'),
+      );
+      expect(defaultInstallCalls).toHaveLength(1);
+    });
+  });
 });

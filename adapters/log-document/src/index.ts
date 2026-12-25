@@ -26,6 +26,8 @@
 import { LOG_CONTEXT_FIELDS } from "@kb-labs/sdk/adapters";
 import type {
   ILogPersistence,
+  CommittedLogIngestItem,
+  CommittedLogIngestResult,
   LogPersistenceConfig,
   LogRetentionPolicy,
   LogRecord,
@@ -45,6 +47,24 @@ interface LogDoc extends BaseDocument {
   message: string;
   fields: Record<string, unknown>;
   source: string;
+  commitSeq?: number;
+  dedupKey?: string;
+  payloadFingerprint?: string;
+}
+
+interface LogMetaDoc extends BaseDocument {
+  counterKey: string;
+  value: number;
+}
+
+const META_COLLECTION = "log_meta";
+
+export function encodeLogDedupKey(
+  tenantId: string,
+  nodeId: string,
+  clientEventId: string,
+): string {
+  return `${tenantId.length}:${tenantId}|${nodeId.length}:${nodeId}|${clientEventId.length}:${clientEventId}`;
 }
 
 const LEVEL_ORDER: Record<LogLevel, number> = {
@@ -69,6 +89,7 @@ const DEFAULT_RETENTION: Required<
     | "maxAgeFatal"
     | "maxAgeError"
     | "maxAgeWarn"
+    | "maxAgeLifecycle"
     | "maxAgeDebug"
     | "maxAgeInfo"
     | "cleanupIntervalMs"
@@ -77,22 +98,34 @@ const DEFAULT_RETENTION: Required<
   maxAgeFatal: 30 * 24 * 60 * 60 * 1000,
   maxAgeError: 14 * 24 * 60 * 60 * 1000,
   maxAgeWarn: 7 * 24 * 60 * 60 * 1000,
+  maxAgeLifecycle: 7 * 24 * 60 * 60 * 1000,
   maxAgeDebug: 30 * 60 * 1000,
-  maxAgeInfo: 30 * 60 * 1000,
+  maxAgeInfo: 72 * 60 * 60 * 1000,
   cleanupIntervalMs: 5 * 60 * 1000, // 5 minutes
 };
+
+function isUniqueConstraintError(err: unknown): boolean {
+  if (!(err instanceof Error)) {
+    return false;
+  }
+  const msg = err.message.toLowerCase();
+  return msg.includes("unique") || msg.includes("constraint") || msg.includes("duplicate");
+}
 
 export class DocumentLogPersistence implements ILogPersistence {
   private readonly docs: IDocumentDatabase;
   private readonly collection: string;
   private readonly batchSize: number;
   private readonly flushIntervalMs: number;
+  private readonly retentionOwner: boolean;
+  private readonly counterKey: string;
   private readonly retention: Required<
     Pick<
       LogRetentionPolicy,
       | "maxAgeFatal"
       | "maxAgeError"
       | "maxAgeWarn"
+      | "maxAgeLifecycle"
       | "maxAgeDebug"
       | "maxAgeInfo"
       | "cleanupIntervalMs"
@@ -104,31 +137,106 @@ export class DocumentLogPersistence implements ILogPersistence {
   private retentionTimer: NodeJS.Timeout | null = null;
   private closed = false;
   private flushing: Promise<void> | null = null;
+  private seqFloor = 0;
   private initialised: Promise<void>;
 
   constructor(config: LogPersistenceConfig) {
     this.docs = config.documentDatabase;
+    if (typeof this.docs.transaction !== "function") {
+      throw new Error(
+        "DocumentLogPersistence requires an IDocumentDatabase with transactional support (docs.transaction).",
+      );
+    }
     this.collection = config.collection ?? "logs";
     this.batchSize = config.batchSize ?? 100;
     this.flushIntervalMs = config.flushInterval ?? 5_000;
+    this.counterKey = `commitSeq:${this.collection}`;
+    this.retentionOwner =
+      config.retentionOwner ?? process.env.KB_LOG_RETENTION_OWNER !== "false";
     this.retention = { ...DEFAULT_RETENTION, ...(config.retention ?? {}) };
 
-    this.initialised = this.docs.ensureCollection(this.collection, {
-      indexes: [
-        { path: "logId", unique: true },
-        { path: "timestamp" },
-        { path: "level" },
-        { path: "source" },
-        ...LOG_CONTEXT_FIELDS.map((field) => ({ path: `fields.${field}` })),
-      ],
-    });
+    this.initialised = this.initializeCollections();
 
     this.flushTimer = setInterval(() => {
       this.scheduleFlush();
     }, this.flushIntervalMs).unref();
-    this.retentionTimer = setInterval(() => {
-      void this.runRetention();
-    }, this.retention.cleanupIntervalMs).unref();
+    if (this.retentionOwner) {
+      this.retentionTimer = setInterval(() => {
+        void this.runRetention();
+      }, this.retention.cleanupIntervalMs).unref();
+    }
+  }
+
+  private async initializeCollections(): Promise<void> {
+    await this.docs.ensureCollection(this.collection, {
+      indexes: [
+        { path: "logId", unique: true },
+        { path: "commitSeq" },
+        { path: "dedupKey", unique: true, sparse: true },
+        { path: "timestamp" },
+        { path: "level" },
+        { path: "source" },
+        { path: "fields.reasonCode" },
+        { path: "fields.logKind" },
+        ...LOG_CONTEXT_FIELDS.map((field) => ({ path: `fields.${field}` })),
+      ],
+    });
+    await this.docs.ensureCollection(META_COLLECTION, {
+      indexes: [{ path: "counterKey", unique: true }],
+    });
+    const existingCounter = await this.docs.find<LogMetaDoc>(
+      META_COLLECTION,
+      { counterKey: { $eq: this.counterKey } },
+      { limit: 1 },
+    );
+    if (!existingCounter[0]) {
+      const latest = await this.docs.find<LogDoc>(
+        this.collection,
+        { commitSeq: { $exists: true } },
+        { sort: { commitSeq: -1 }, limit: 1 },
+      );
+      const startValue = typeof latest[0]?.commitSeq === "number" ? latest[0].commitSeq : 0;
+      try {
+        await this.docs.insertOne<LogMetaDoc>(META_COLLECTION, {
+          counterKey: this.counterKey,
+          value: startValue,
+        });
+        this.seqFloor = startValue;
+      } catch (err) {
+        if (!isUniqueConstraintError(err)) {
+          throw err;
+        }
+      }
+    } else {
+      this.seqFloor = existingCounter[0].value;
+    }
+  }
+
+  private async runInTx<T>(fn: (db: IDocumentDatabase) => Promise<T>): Promise<T> {
+    if (typeof this.docs.transaction !== "function") {
+      throw new Error(
+        "DocumentLogPersistence requires an IDocumentDatabase with transactional support (docs.transaction).",
+      );
+    }
+    return this.docs.transaction(async (tx) => fn(tx as unknown as IDocumentDatabase));
+  }
+
+  private async allocateCommitSeqRangeIn(db: IDocumentDatabase, count: number): Promise<number> {
+    if (count <= 0) {
+      return this.seqFloor;
+    }
+    const updated = await db.updateOne<LogMetaDoc>(
+      META_COLLECTION,
+      { counterKey: { $eq: this.counterKey } },
+      { $inc: { value: count } },
+    );
+    if (updated && typeof updated.value === "number") {
+      this.seqFloor = Math.max(this.seqFloor, updated.value);
+      return updated.value - count + 1;
+    }
+    throw new Error(
+      `Failed to atomically allocate commitSeq range in "${META_COLLECTION}" for "${this.counterKey}".`,
+    );
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -162,7 +270,7 @@ export class DocumentLogPersistence implements ILogPersistence {
     }
   }
 
-  private async flush(): Promise<void> {
+  async flush(): Promise<void> {
     while (this.flushing || this.buffer.length > 0) {
       if (this.flushing) {
         await this.flushing;
@@ -173,17 +281,91 @@ export class DocumentLogPersistence implements ILogPersistence {
       this.flushing = (async () => {
         try {
           await this.initialised;
-          await this.docs.insertMany<LogDoc>(
-            this.collection,
-            batch.map((r) => ({
-              logId: r.id,
-              timestamp: r.timestamp,
-              level: r.level,
-              message: r.message,
-              fields: r.fields,
-              source: r.source,
-            })),
-          );
+          // Deduplicate within the in-memory batch first.
+          const deduped: LogRecord[] = [];
+          const seenLogIds = new Set<string>();
+          for (const record of batch) {
+            if (seenLogIds.has(record.id)) {
+              continue;
+            }
+            seenLogIds.add(record.id);
+            deduped.push(record);
+          }
+
+          let committed = false;
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            try {
+              await this.runInTx(async (db) => {
+                const candidateIds = deduped.map((r) => r.id);
+                const existing = await db.find<LogDoc>(
+                  this.collection,
+                  { logId: { $in: candidateIds } },
+                  { limit: candidateIds.length },
+                );
+                const existingIds = new Set(existing.map((doc) => doc.logId));
+                const toWrite = deduped.filter((r) => !existingIds.has(r.id));
+                if (toWrite.length === 0) {
+                  return;
+                }
+                const firstSeq = await this.allocateCommitSeqRangeIn(db, toWrite.length);
+                const docs = toWrite.map((r, idx) => {
+                  const commitSeq = firstSeq + idx;
+                  return {
+                    logId: r.id,
+                    timestamp: r.timestamp,
+                    level: r.level,
+                    message: r.message,
+                    fields: { ...r.fields, _commitSeq: commitSeq },
+                    source: r.source,
+                    commitSeq,
+                  };
+                });
+                await db.insertMany<LogDoc>(this.collection, docs);
+              });
+              committed = true;
+              break;
+            } catch (err) {
+              if (!isUniqueConstraintError(err)) {
+                throw err;
+              }
+              // Concurrent unique race aborted the transaction; retry cleanly in a fresh tx.
+            }
+          }
+
+          if (!committed) {
+            // Final fallback: resolve each record in its own fresh transaction.
+            for (const record of deduped) {
+              for (let singleAttempt = 0; singleAttempt < 2; singleAttempt += 1) {
+                try {
+                  await this.runInTx(async (db) => {
+                    const existing = await db.find<LogDoc>(
+                      this.collection,
+                      { logId: { $eq: record.id } },
+                      { limit: 1 },
+                    );
+                    if (existing.length > 0) {
+                      return;
+                    }
+                    const firstSeq = await this.allocateCommitSeqRangeIn(db, 1);
+                    await db.insertOne<LogDoc>(this.collection, {
+                      logId: record.id,
+                      timestamp: record.timestamp,
+                      level: record.level,
+                      message: record.message,
+                      fields: { ...record.fields, _commitSeq: firstSeq },
+                      source: record.source,
+                      commitSeq: firstSeq,
+                    });
+                  });
+                  break;
+                } catch (singleErr) {
+                  if (!isUniqueConstraintError(singleErr)) {
+                    throw singleErr;
+                  }
+                }
+              }
+            }
+          }
         } catch (err) {
           // Re-queue on failure so the next attempt picks up the lost batch.
           this.buffer.unshift(...batch);
@@ -194,6 +376,268 @@ export class DocumentLogPersistence implements ILogPersistence {
       })();
       await this.flushing;
     }
+  }
+
+  /**
+   * Durable, idempotent batch ingestion for externally attributed node logs.
+   * Deduplicates inside the transaction by length-prefixed `(tenantId, nodeId, clientEventId)`
+   * and `logId`. Retries duplicate races in a fresh transaction (safe for MongoDB/Postgres
+   * where constraint errors abort the active transaction).
+   */
+  async ingestCommittedBatch(
+    items: readonly CommittedLogIngestItem[],
+  ): Promise<CommittedLogIngestResult> {
+    await this.initialised;
+    if (items.length === 0) {
+      return { accepted: [], duplicates: [], conflicts: [] };
+    }
+
+    const keyed = items.map((item) => ({
+      item,
+      dedupKey: encodeLogDedupKey(item.tenantId, item.nodeId, item.clientEventId),
+    }));
+    const uniqueKeys = [...new Set(keyed.map((entry) => entry.dedupKey))];
+    const uniqueLogIds = [...new Set(keyed.map((entry) => entry.item.record.id))];
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await this.runInTx(async (db) => {
+          const [existingByDedupRows, existingByLogIdRows] = await Promise.all([
+            db.find<LogDoc>(
+              this.collection,
+              { dedupKey: { $in: uniqueKeys } },
+              { limit: uniqueKeys.length },
+            ),
+            db.find<LogDoc>(
+              this.collection,
+              { logId: { $in: uniqueLogIds } },
+              { limit: uniqueLogIds.length },
+            ),
+          ]);
+          const existingByKey = new Map<string, LogDoc>();
+          for (const doc of existingByDedupRows) {
+            if (doc.dedupKey) {
+              existingByKey.set(doc.dedupKey, doc);
+            }
+          }
+          const existingByLogId = new Map<string, LogDoc>();
+          for (const doc of existingByLogIdRows) {
+            existingByLogId.set(doc.logId, doc);
+          }
+
+          const accepted: LogRecord[] = [];
+          const duplicates: string[] = [];
+          const conflicts: string[] = [];
+          const pending: typeof keyed = [];
+          const seenInBatch = new Map<string, string>();
+          const seenLogIds = new Map<string, { dedupKey: string; fingerprint: string }>();
+
+          for (const entry of keyed) {
+            const existing = existingByKey.get(entry.dedupKey);
+            if (existing) {
+              if (existing.payloadFingerprint === entry.item.payloadFingerprint) {
+                duplicates.push(entry.item.clientEventId);
+              } else {
+                conflicts.push(entry.item.clientEventId);
+              }
+              continue;
+            }
+            const existingById = existingByLogId.get(entry.item.record.id);
+            if (existingById) {
+              if (
+                existingById.dedupKey === entry.dedupKey &&
+                existingById.payloadFingerprint === entry.item.payloadFingerprint
+              ) {
+                duplicates.push(entry.item.clientEventId);
+              } else {
+                conflicts.push(entry.item.clientEventId);
+              }
+              continue;
+            }
+            const inBatchFingerprint = seenInBatch.get(entry.dedupKey);
+            if (inBatchFingerprint !== undefined) {
+              if (inBatchFingerprint === entry.item.payloadFingerprint) {
+                duplicates.push(entry.item.clientEventId);
+              } else {
+                conflicts.push(entry.item.clientEventId);
+              }
+              continue;
+            }
+            const inBatchLogId = seenLogIds.get(entry.item.record.id);
+            if (inBatchLogId !== undefined) {
+              if (
+                inBatchLogId.dedupKey === entry.dedupKey &&
+                inBatchLogId.fingerprint === entry.item.payloadFingerprint
+              ) {
+                duplicates.push(entry.item.clientEventId);
+              } else {
+                conflicts.push(entry.item.clientEventId);
+              }
+              continue;
+            }
+            seenInBatch.set(entry.dedupKey, entry.item.payloadFingerprint);
+            seenLogIds.set(entry.item.record.id, {
+              dedupKey: entry.dedupKey,
+              fingerprint: entry.item.payloadFingerprint,
+            });
+            pending.push(entry);
+          }
+
+          if (pending.length === 0) {
+            return { accepted, duplicates, conflicts };
+          }
+
+          const firstSeq = await this.allocateCommitSeqRangeIn(db, pending.length);
+          const docs: Array<Omit<LogDoc, "id" | "createdAt" | "updatedAt">> =
+            pending.map((entry, idx) => {
+              const commitSeq = firstSeq + idx;
+              return {
+                logId: entry.item.record.id,
+                timestamp: entry.item.record.timestamp,
+                level: entry.item.record.level,
+                message: entry.item.record.message,
+                fields: { ...entry.item.record.fields, _commitSeq: commitSeq },
+                source: entry.item.record.source,
+                commitSeq,
+                dedupKey: entry.dedupKey,
+                payloadFingerprint: entry.item.payloadFingerprint,
+              };
+            });
+
+          await db.insertMany<LogDoc>(this.collection, docs);
+          for (const doc of docs) {
+            accepted.push(toLogRecord(doc as LogDoc));
+          }
+          return { accepted, duplicates, conflicts };
+        });
+      } catch (err) {
+        if (!isUniqueConstraintError(err)) {
+          throw err;
+        }
+        // Concurrent unique race aborted the transaction; retry cleanly in a fresh tx.
+      }
+    }
+
+    // Final fallback: resolve each item independently in its own fresh transaction.
+    const accepted: LogRecord[] = [];
+    const duplicates: string[] = [];
+    const conflicts: string[] = [];
+    const seenInBatch = new Map<string, string>();
+    const seenLogIds = new Map<string, { dedupKey: string; fingerprint: string }>();
+
+    for (const entry of keyed) {
+      const inBatchFp = seenInBatch.get(entry.dedupKey);
+      if (inBatchFp !== undefined) {
+        if (inBatchFp === entry.item.payloadFingerprint) {
+          duplicates.push(entry.item.clientEventId);
+        } else {
+          conflicts.push(entry.item.clientEventId);
+        }
+        continue;
+      }
+      const inBatchId = seenLogIds.get(entry.item.record.id);
+      if (inBatchId !== undefined) {
+        if (
+          inBatchId.dedupKey === entry.dedupKey &&
+          inBatchId.fingerprint === entry.item.payloadFingerprint
+        ) {
+          duplicates.push(entry.item.clientEventId);
+        } else {
+          conflicts.push(entry.item.clientEventId);
+        }
+        continue;
+      }
+      seenInBatch.set(entry.dedupKey, entry.item.payloadFingerprint);
+      seenLogIds.set(entry.item.record.id, {
+        dedupKey: entry.dedupKey,
+        fingerprint: entry.item.payloadFingerprint,
+      });
+
+      let resolved = false;
+      for (let singleAttempt = 0; singleAttempt < 2; singleAttempt += 1) {
+        try {
+          const outcome = await this.runInTx(async (db) => {
+            const byKey = await db.find<LogDoc>(
+              this.collection,
+              { dedupKey: { $eq: entry.dedupKey } },
+              { limit: 1 },
+            );
+            if (byKey[0]) {
+              return byKey[0].payloadFingerprint === entry.item.payloadFingerprint
+                ? { kind: "duplicate" as const }
+                : { kind: "conflict" as const };
+            }
+            const byLogId = await db.find<LogDoc>(
+              this.collection,
+              { logId: { $eq: entry.item.record.id } },
+              { limit: 1 },
+            );
+            if (byLogId[0]) {
+              return byLogId[0].dedupKey === entry.dedupKey &&
+                byLogId[0].payloadFingerprint === entry.item.payloadFingerprint
+                ? { kind: "duplicate" as const }
+                : { kind: "conflict" as const };
+            }
+            const commitSeq = await this.allocateCommitSeqRangeIn(db, 1);
+            const doc: Omit<LogDoc, "id" | "createdAt" | "updatedAt"> = {
+              logId: entry.item.record.id,
+              timestamp: entry.item.record.timestamp,
+              level: entry.item.record.level,
+              message: entry.item.record.message,
+              fields: { ...entry.item.record.fields, _commitSeq: commitSeq },
+              source: entry.item.record.source,
+              commitSeq,
+              dedupKey: entry.dedupKey,
+              payloadFingerprint: entry.item.payloadFingerprint,
+            };
+            await db.insertOne<LogDoc>(this.collection, doc);
+            return { kind: "accepted" as const, record: toLogRecord(doc as LogDoc) };
+          });
+          if (outcome.kind === "accepted") {
+            accepted.push(outcome.record);
+          } else if (outcome.kind === "duplicate") {
+            duplicates.push(entry.item.clientEventId);
+          } else {
+            conflicts.push(entry.item.clientEventId);
+          }
+          resolved = true;
+          break;
+        } catch (singleErr) {
+          if (!isUniqueConstraintError(singleErr)) {
+            throw singleErr;
+          }
+        }
+      }
+      if (!resolved) {
+        conflicts.push(entry.item.clientEventId);
+      }
+    }
+
+    return { accepted, duplicates, conflicts };
+  }
+
+  async getLatestCommitSeq(): Promise<number> {
+    await this.initialised;
+    const rows = await this.docs.find<LogMetaDoc>(
+      META_COLLECTION,
+      { counterKey: { $eq: this.counterKey } },
+      { limit: 1 },
+    );
+    return typeof rows[0]?.value === "number" ? rows[0].value : 0;
+  }
+
+  async queryAfterSeq(
+    afterCommitSeq: number,
+    filters: LogQuery = {},
+    limit = 100,
+  ): Promise<LogRecord[]> {
+    await this.initialised;
+    const filter = buildFilter({ ...filters, afterCommitSeq });
+    const docs = await this.docs.find<LogDoc>(this.collection, filter, {
+      sort: { commitSeq: 1 },
+      limit,
+    });
+    return docs.map(toLogRecord);
   }
 
   private scheduleFlush(): void {
@@ -226,7 +670,7 @@ export class DocumentLogPersistence implements ILogPersistence {
     const [total, docs] = await Promise.all([
       this.docs.count<LogDoc>(this.collection, filter),
       this.docs.find<LogDoc>(this.collection, filter, {
-        sort: { [sortField]: sortDir },
+        sort: { [sortField]: sortDir, logId: sortDir },
         limit,
         skip: offset,
       }),
@@ -361,7 +805,24 @@ export class DocumentLogPersistence implements ILogPersistence {
     const now = Date.now();
     try {
       await this.expire(["trace", "debug"], this.retention.maxAgeDebug, now);
-      await this.expire(["info"], this.retention.maxAgeInfo, now);
+      // Keep node lifecycle info records longer than general execution info logs.
+      const infoCutoff = this.retention.maxAgeInfo > 0 ? now - this.retention.maxAgeInfo : now + 1;
+      await this.docs.deleteMany<LogDoc>(this.collection, {
+        $and: [
+          { level: { $eq: "info" } },
+          { ["fields.logKind"]: { $ne: "lifecycle" } } as DocumentFilter<LogDoc>,
+          { timestamp: { $lt: infoCutoff } },
+        ],
+      });
+      const lifecycleCutoff =
+        this.retention.maxAgeLifecycle > 0 ? now - this.retention.maxAgeLifecycle : now + 1;
+      await this.docs.deleteMany<LogDoc>(this.collection, {
+        $and: [
+          { level: { $eq: "info" } },
+          { ["fields.logKind"]: { $eq: "lifecycle" } } as DocumentFilter<LogDoc>,
+          { timestamp: { $lt: lifecycleCutoff } },
+        ],
+      });
       await this.expire(["warn"], this.retention.maxAgeWarn, now);
       await this.expire(["error"], this.retention.maxAgeError, now);
       await this.expire(["fatal"], this.retention.maxAgeFatal, now);
@@ -384,8 +845,16 @@ export class DocumentLogPersistence implements ILogPersistence {
 
 const buildFilter = (query: LogQuery): DocumentFilter<LogDoc> => {
   const clauses: Array<DocumentFilter<LogDoc>> = [];
-  if (query.level !== undefined) {
+  if (query.levels && query.levels.length > 0) {
+    clauses.push({ level: { $in: query.levels } });
+  } else if (query.level !== undefined) {
     clauses.push({ level: { $in: LEVELS_AT_OR_ABOVE(query.level) } });
+  }
+  if (query.reasonCode !== undefined) {
+    clauses.push({ ["fields.reasonCode"]: { $eq: query.reasonCode } } as DocumentFilter<LogDoc>);
+  }
+  if (query.afterCommitSeq !== undefined) {
+    clauses.push({ commitSeq: { $gt: query.afterCommitSeq } });
   }
   if (query.source !== undefined) {
     clauses.push({ source: { $eq: query.source } });
@@ -416,7 +885,10 @@ const toLogRecord = (doc: LogDoc): LogRecord => ({
   timestamp: doc.timestamp,
   level: doc.level,
   message: doc.message,
-  fields: doc.fields,
+  fields:
+    typeof doc.commitSeq === "number" && doc.fields._commitSeq === undefined
+      ? { ...doc.fields, _commitSeq: doc.commitSeq }
+      : doc.fields,
   source: doc.source,
 });
 

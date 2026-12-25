@@ -19,6 +19,9 @@ export const LOG_CONTEXT_FIELDS = [
   "serviceId",
   "instanceId",
   "layer",
+  "tenantId",
+  "projectId",
+  "nodeId",
   "pluginId",
   "component",
   "operation",
@@ -78,6 +81,12 @@ export interface LogRecord {
 export interface LogQuery extends Partial<Record<LogContextField, string>> {
   /** Minimum log level (inclusive) */
   level?: LogLevel;
+  /** Exact set of log levels to include (takes precedence over `level` when non-empty) */
+  levels?: LogLevel[];
+  /** Filter by structured diagnostic reason code */
+  reasonCode?: string;
+  /** Return only records committed strictly after this monotonic server sequence */
+  afterCommitSeq?: number;
   /** Filter by source */
   source?: string;
   /** Start timestamp (milliseconds since epoch) */
