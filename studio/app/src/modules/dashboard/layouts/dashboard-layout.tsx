@@ -8,8 +8,8 @@ export function DashboardLayout() {
   return (
     <UIPage>
       <UIPageHeader
-        title={t('dashboard.layout.title', undefined, 'Intelligence Dashboard')}
-        description={t('dashboard.layout.description', undefined, 'Real-time platform observability and performance analytics')}
+        title={t('dashboard.layout.title', undefined, 'Overview')}
+        description={t('dashboard.layout.description', undefined, 'Active project, system health, and installed apps')}
       />
 
       <Outlet />

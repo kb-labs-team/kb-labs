@@ -4,7 +4,7 @@
  */
 
 import React from 'react'
-import { useMutateData, useShellBack, useSSE, useData, useLocale } from '@kb-labs/studio-hooks';
+import { useMutateData, useShellBack, useSSE, useData, useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import { UIPage, UIPageSection, UIDrawer } from '@kb-labs/studio-ui-kit';
 import { useMemo, useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useLocation, Link } from 'react-router-dom'
@@ -16,6 +16,7 @@ import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api'
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes'
 import { useProjectContext } from '@/providers/project-context-provider';
 import { WorkflowStatusBadge } from '../components/shared/WorkflowStatusBadge'
+import { formatWorkflowDate } from '../components/shared/format-date'
 import { formatWorkflowDuration } from '../components/shared/format-duration'
 import { resolveRunTrigger } from '../components/shared/run-trigger'
 import { ApprovalModal } from '../components/ApprovalModal'
@@ -642,7 +643,8 @@ export default function WorkflowRunDetail() {
 }
 
 function WorkflowRunDetailContent({ projectId, runId, hasProjects, workflowName }: { projectId: string; runId: string | null; hasProjects: boolean; workflowName?: string }) {
-  const { locale, t } = useLocale()
+  const { t } = useLocale()
+  const { formatDate } = useFormatters()
   const { search } = useLocation()
   const requestedStep = new URLSearchParams(search).get('stepId')
   const [localRun, setLocalRun] = useState<WorkflowRun | null>(null)
@@ -792,8 +794,8 @@ function WorkflowRunDetailContent({ projectId, runId, hasProjects, workflowName 
           <dl className={styles.detailsList}>
             <dt>{t('workflow.runDetail.details.runId', undefined, 'Run ID')}</dt><dd><code title={runId ?? undefined}>{runId}</code>{runId && <UIButton size="small" onClick={() => void navigator.clipboard?.writeText(runId)}>{t('workflow.actions.copyId', undefined, 'Copy ID')}</UIButton>}</dd>
             <dt>{t('workflow.runDetail.details.workflow', undefined, 'Workflow')}</dt><dd><Link to={`/p/workflows/definitions/${encodeURIComponent(run.name)}`}>{run.name} · v{run.version}</Link></dd>
-            {run.startedAt && <><dt>{t('workflow.runDetail.details.started', undefined, 'Started')}</dt><dd>{new Date(run.startedAt).toLocaleString(locale)}</dd></>}
-            {run.finishedAt && <><dt>{t('workflow.runDetail.details.finished', undefined, 'Finished')}</dt><dd>{new Date(run.finishedAt).toLocaleString(locale)}</dd></>}
+            {run.startedAt && <><dt>{t('workflow.runDetail.details.started', undefined, 'Started')}</dt><dd>{formatWorkflowDate(formatDate, run.startedAt)}</dd></>}
+            {run.finishedAt && <><dt>{t('workflow.runDetail.details.finished', undefined, 'Finished')}</dt><dd>{formatWorkflowDate(formatDate, run.finishedAt)}</dd></>}
             {run.trigger && (() => {
               const resolved = resolveRunTrigger(run, t);
               return (

@@ -1,0 +1,152 @@
+import { createElement, useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import { Blocks } from 'lucide-react';
+import { usePlatformAdapters, usePluginsRegistry } from '@kb-labs/studio-data-client';
+import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
+import {
+  UICard,
+  UIEmptyState,
+  UIErrorState,
+  UIIcon,
+  UISkeleton,
+} from '@kb-labs/studio-ui-kit';
+import { AVAILABLE_ICONS } from '@/components/ui';
+import { getInventoryKind, packageDisplayName } from '@/modules/plugins/model/marketplace-catalog';
+import { useManifestI18nBundle } from '../../../i18n/use-manifest-i18n';
+import { useDataSources } from '../../../providers/data-sources-provider';
+import { useOptionalProjectContext } from '../../../providers/project-context-provider';
+import { useRegistryV2 } from '../../../providers/registry-v2-provider';
+import styles from './InstalledAppsWidget.module.css';
+
+interface InstalledAppItem {
+  pluginId: string;
+  name: string;
+  version?: string;
+  route: string;
+  iconKey?: string;
+}
+
+function resolveIconKey(...candidates: Array<string | undefined>): string | undefined {
+  return candidates.find((candidate) => candidate !== undefined && Boolean(AVAILABLE_ICONS[candidate]));
+}
+
+export function InstalledAppsWidget() {
+  const { locale, t } = useLocale();
+  const { compareText } = useFormatters();
+  const sources = useDataSources();
+  const projectCtx = useOptionalProjectContext();
+  const manifestI18n = useManifestI18nBundle(projectCtx?.projectId ?? null, locale);
+  const { registry, loading: registryLoading, error: registryError, refreshRegistry } = useRegistryV2();
+  const pluginsQuery = usePluginsRegistry(sources.plugins);
+  const adaptersQuery = usePlatformAdapters(sources.marketplaceInventory);
+
+  const apps = useMemo<InstalledAppItem[]>(() => {
+    const items: InstalledAppItem[] = [];
+    for (const plugin of registry.plugins) {
+      const staticPage = plugin.pages.find((page) => !page.route.includes(':'));
+      if (!staticPage) {
+        continue;
+      }
+      const localizedName = locale !== 'en'
+        ? manifestI18n[plugin.pluginId]?.manifest?.display?.name
+        : undefined;
+      const name = localizedName
+        ?? plugin.displayName
+        ?? packageDisplayName(plugin.pluginId, 'plugin');
+      items.push({
+        pluginId: plugin.pluginId,
+        name,
+        version: plugin.pluginVersion,
+        route: staticPage.route,
+        iconKey: resolveIconKey(plugin.menus[0]?.icon, plugin.pages[0]?.icon),
+      });
+    }
+    return items.sort((a, b) => compareText(a.name, b.name));
+  }, [registry.plugins, manifestI18n, locale, compareText]);
+
+  const pluginsCount = !pluginsQuery.isError && Array.isArray(pluginsQuery.data?.manifests)
+    ? pluginsQuery.data.manifests.length
+    : null;
+  const adaptersCount = !adaptersQuery.isError && Array.isArray(adaptersQuery.data)
+    ? adaptersQuery.data.filter((item) => getInventoryKind(item.primaryKind, 'adapter') === 'adapter').length
+    : null;
+
+  const summaryParts: string[] = [];
+  if (pluginsCount !== null) {
+    summaryParts.push(
+      t(
+        'dashboard.apps.pluginsCount',
+        { count: pluginsCount },
+        `${pluginsCount} ${pluginsCount === 1 ? 'plugin' : 'plugins'}`,
+      ),
+    );
+  }
+  if (adaptersCount !== null) {
+    summaryParts.push(
+      t(
+        'dashboard.apps.adaptersCount',
+        { count: adaptersCount },
+        `${adaptersCount} ${adaptersCount === 1 ? 'adapter' : 'adapters'}`,
+      ),
+    );
+  }
+
+  const title = (
+    <div className={styles.header}>
+      <span className={styles.title}>{t('dashboard.apps.title', undefined, 'Apps')}</span>
+      {summaryParts.length > 0 && (
+        <span className={styles.summary}>{summaryParts.join(' · ')}</span>
+      )}
+    </div>
+  );
+
+  return (
+    <UICard title={title} className={styles.card} data-testid="dashboard-installed-apps">
+      {registryLoading && apps.length === 0 ? (
+        <UISkeleton active lines={4} />
+      ) : registryError && apps.length === 0 ? (
+        <UIErrorState
+          title={t('dashboard.apps.errorTitle', undefined, 'Apps unavailable')}
+          description={t('dashboard.apps.errorDescription', undefined, 'Installed Studio apps could not be loaded.')}
+          showRetry
+          retryText={t('dashboard.common.retry', undefined, 'Retry')}
+          onRetry={() => { void refreshRegistry(); }}
+        />
+      ) : apps.length === 0 ? (
+        <UIEmptyState
+          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+          description={t('dashboard.apps.empty', undefined, 'No Studio apps installed for this project yet.')}
+        />
+      ) : (
+        <div className={styles.list}>
+          {apps.map((app) => {
+            const Icon = app.iconKey ? AVAILABLE_ICONS[app.iconKey] : undefined;
+            return (
+              <Link key={app.pluginId} to={app.route} className={styles.row}>
+                <span className={styles.rowIcon} aria-hidden="true">
+                  {Icon ? createElement(Icon) : <Blocks size={15} strokeWidth={1.7} />}
+                </span>
+                <span className={styles.identity}>
+                  <span className={styles.name}>{app.name}</span>
+                  <span className={styles.meta} title={app.pluginId}>{app.pluginId}</span>
+                </span>
+                {app.version && <span className={styles.version}>{app.version}</span>}
+                <UIIcon name="arrow-right" size="xs" />
+              </Link>
+            );
+          })}
+        </div>
+      )}
+
+      <footer className={styles.footer}>
+        <span className={styles.footerNote}>
+          {t('dashboard.apps.footerNote', undefined, 'CLI plugins and adapters live in Marketplace')}
+        </span>
+        <Link to="/marketplace" className={styles.footerLink}>
+          <span>{t('dashboard.apps.openMarketplace', undefined, 'Open Marketplace')}</span>
+          <UIIcon name="arrow-right" size="xs" />
+        </Link>
+      </footer>
+    </UICard>
+  );
+}

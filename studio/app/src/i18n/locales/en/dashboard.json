@@ -1,7 +1,29 @@
 {
   "layout": {
-    "title": "Intelligence Dashboard",
-    "description": "Real-time platform observability and performance analytics"
+    "title": "Overview",
+    "description": "Active project, system health, and installed apps"
+  },
+  "overview": {
+    "activeProject": "Active project",
+    "noProject": "No project selected",
+    "projectsUnavailable": "Projects list unavailable",
+    "manageProjects": "Projects"
+  },
+  "healthStrip": {
+    "label": "System health",
+    "gateway": "Gateway",
+    "cpu": "CPU",
+    "openObservability": "Open Observability"
+  },
+  "apps": {
+    "title": "Apps",
+    "pluginsCount": "{count, plural, one {# plugin} other {# plugins}}",
+    "adaptersCount": "{count, plural, one {# adapter} other {# adapters}}",
+    "errorTitle": "Apps unavailable",
+    "errorDescription": "Installed Studio apps could not be loaded.",
+    "empty": "No Studio apps installed for this project yet.",
+    "footerNote": "CLI plugins and adapters live in Marketplace",
+    "openMarketplace": "Open Marketplace"
   },
   "common": {
     "unavailable": "Unavailable",
