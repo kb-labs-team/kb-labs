@@ -26,7 +26,7 @@ import { isSecuredMode } from './operator-gate.js';
 import { effectiveInstructions } from '../../workspace/project-settings.js';
 import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
 import { getAgentWorkspace, materializeAgentWorkspace, rememberAgentWorkspace } from '../../workspace/agent-workspace.js';
-import { PluginError, defineHandler, getHostServiceAddress, rethrowForRest, useActivity, useAnalytics, useCache, useConfig, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
+import { PluginError, defineHandler, rethrowForRest, useActivity, useAnalytics, useCache, useConfig, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
 import { SessionManager, createProjectSessionManager, createCoreToolPack, bootstrapAgentSDK, createSessionMemoryBridge } from '../../core/index.js';
 import { createDefaultResponseRequirementsSelector } from '../../runtime/index.js';
 import { IncrementalTraceWriter, resolveTraceDir } from '../../tracing/index.js';
@@ -408,7 +408,11 @@ const runHandler = defineHandler({
       } : {}),
     });
     const rawHeaders =
-      'headers' in ctx.hostContext && ctx.hostContext.headers && typeof ctx.hostContext.headers === 'object'
+      ctx.hostContext &&
+      typeof ctx.hostContext === 'object' &&
+      'headers' in ctx.hostContext &&
+      ctx.hostContext.headers &&
+      typeof ctx.hostContext.headers === 'object'
         ? ctx.hostContext.headers
         : undefined;
     const forwardedAuthHeaders: Record<string, string> = {};
@@ -426,7 +430,7 @@ const runHandler = defineHandler({
     }
     const pluginEnableEndpoint = {
       projectId: ctx.projectId,
-      gatewayUrl: getHostServiceAddress('gateway') ?? process.env.KB_GATEWAY_URL,
+      ...(process.env.KB_GATEWAY_URL ? { gatewayUrl: process.env.KB_GATEWAY_URL } : {}),
       ...(Object.keys(forwardedAuthHeaders).length > 0 ? { headers: forwardedAuthHeaders } : {}),
     };
     const toolRegistry = createToolRegistry({

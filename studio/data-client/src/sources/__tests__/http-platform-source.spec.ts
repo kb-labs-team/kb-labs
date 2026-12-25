@@ -70,8 +70,9 @@ describe('HttpPlatformSource MCP methods', () => {
   });
 
   it('builds stable query keys for platform MCP servers', () => {
-    expect(qk.platform.mcpServers('platform')).toEqual(['platform', 'mcp-servers', 'platform', '']);
-    expect(qk.platform.mcpServers('project', 'proj-1')).toEqual(['platform', 'mcp-servers', 'project', 'proj-1']);
+    expect(qk.platform.mcpServers('platform')).toEqual(['platform', 'mcp-servers', 'platform', '', '']);
+    expect(qk.platform.mcpServers('project', 'proj-1')).toEqual(['platform', 'mcp-servers', 'project', 'proj-1', '']);
+    expect(qk.platform.mcpServers('user', 'proj-1', 't1:u1')).toEqual(['platform', 'mcp-servers', 'user', 'proj-1', 't1:u1']);
   });
 });
 
