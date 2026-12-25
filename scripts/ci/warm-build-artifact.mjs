@@ -1,12 +1,26 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const validSha = value => /^[0-9a-f]{40}$/.test(value);
-const fileSha = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+const fileSha = file => {
+  const hash = createHash('sha256');
+  const buf = Buffer.allocUnsafe(1024 * 1024);
+  const fd = openSync(file, 'r');
+  try {
+    for (;;) {
+      const bytesRead = readSync(fd, buf, 0, buf.length, null);
+      if (bytesRead === 0) break;
+      hash.update(buf.subarray(0, bytesRead));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest('hex');
+};
 const TOOLCHAIN_FIELDS = ['node', 'go', 'pnpm', 'os', 'arch', 'imageOS', 'imageVersion'];
 
 export class WarmBuildImageVersionMismatch extends Error {
