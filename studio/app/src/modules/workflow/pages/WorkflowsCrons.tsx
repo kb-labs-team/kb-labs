@@ -5,10 +5,11 @@
 
 import * as React from 'react';
 import { Link } from 'react-router-dom';
-import { useMutateData, useData, useLocale } from '@kb-labs/studio-hooks';
-import { formatCompactDateTime, UITable, UITypographyText, UIButton, UIIcon, UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
+import { useMutateData, useData, useFormatters, useLocale } from '@kb-labs/studio-hooks';
+import { UITable, UITypographyText, UIButton, UIIcon, UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
 import { useProjectContext } from '@/providers/project-context-provider';
+import { formatWorkflowDate } from '../components/shared/format-date';
 import styles from './workflow-collections.module.css';
 
 export interface CronInfo {
@@ -123,13 +124,23 @@ export function describeSchedule(expression: string, t: TranslateFn): string {
   return expression;
 }
 
-function formatDate(date: string | undefined, timezone: string, noRunYetLabel: string) {
+function formatDateValue(
+  formatDate: ReturnType<typeof useFormatters>['formatDate'],
+  date: string | undefined,
+  timezone: string,
+  noRunYetLabel: string,
+) {
   if (!date) return noRunYetLabel;
-  const formatted = formatCompactDateTime(date, timezone);
+  const formatted = formatWorkflowDate(formatDate, date, timezone);
   return formatted === '—' ? date : formatted;
 }
 
-function renderLastRun(cron: CronInfo, t: TranslateFn, noRunYetLabel: string) {
+function renderLastRun(
+  cron: CronInfo,
+  t: TranslateFn,
+  formatDate: ReturnType<typeof useFormatters>['formatDate'],
+  noRunYetLabel: string,
+) {
   if (!cron.lastRun) {
     return (
       <UITypographyText className="typo-caption text-secondary" style={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>
@@ -141,7 +152,7 @@ function renderLastRun(cron: CronInfo, t: TranslateFn, noRunYetLabel: string) {
   const statusLabel = statusKey
     ? t(statusKey, undefined, cron.lastRun.status.toUpperCase())
     : cron.lastRun.status.toUpperCase();
-  const value = `${statusLabel} · ${formatDate(cron.lastRun.time, cron.timezone || 'UTC', noRunYetLabel)}`;
+  const value = `${statusLabel} · ${formatDateValue(formatDate, cron.lastRun.time, cron.timezone || 'UTC', noRunYetLabel)}`;
   const isFailed = cron.lastRun.status === 'failed' || cron.lastRun.status === 'dlq';
   return (
     <UITypographyText className="typo-caption text-secondary" style={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>
@@ -161,6 +172,7 @@ function renderLastRun(cron: CronInfo, t: TranslateFn, noRunYetLabel: string) {
 
 export default function WorkflowsCrons() {
   const { t } = useLocale();
+  const { formatDate } = useFormatters();
   const { projectId: selectedProjectId } = useProjectContext();
   const projectId = selectedProjectId ?? '';
   const hasProjects = Boolean(selectedProjectId);
@@ -168,7 +180,7 @@ export default function WorkflowsCrons() {
   const crons = cronsData?.crons ?? [];
   const noRunYetLabel = t('workflow.crons.noRunYet', undefined, 'No run yet');
   const formatNext = (cron: CronInfo) => cron.nextFireAt
-    ? formatDate(cron.nextFireAt, cron.timezone || 'UTC', noRunYetLabel)
+    ? formatDateValue(formatDate, cron.nextFireAt, cron.timezone || 'UTC', noRunYetLabel)
     : cron.enabled
       ? t('workflow.crons.notAvailable', undefined, 'Not available')
       : t('workflow.crons.notScheduled', undefined, 'Not scheduled');
@@ -207,7 +219,7 @@ export default function WorkflowsCrons() {
             <UITypographyText className="typo-caption" strong style={{ display: 'block', color: enabled ? 'var(--success-text, var(--text-primary))' : 'var(--text-tertiary)' }}>
               {enabled ? t('workflow.status.enabled', undefined, 'Enabled') : t('workflow.status.disabled', undefined, 'Disabled')}
             </UITypographyText>
-            {renderLastRun(cron, t, noRunYetLabel)}
+            {renderLastRun(cron, t, formatDate, noRunYetLabel)}
             <UITypographyText className="typo-caption text-tertiary" style={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>
               {t('workflow.crons.nextLabel', { value: nextValue }, `Next: ${nextValue}`)}
             </UITypographyText>
@@ -267,7 +279,7 @@ export default function WorkflowsCrons() {
                 <span>· {cron.timezone || 'UTC'}</span>
               </div>
               <div className={styles.mobileCardMeta}>
-                {renderLastRun(cron, t, noRunYetLabel)}
+                {renderLastRun(cron, t, formatDate, noRunYetLabel)}
               </div>
               <div className={styles.mobileCardMeta}>
                 <span>{t('workflow.crons.nextLabel', { value: nextValue }, `Next: ${nextValue}`)}</span>

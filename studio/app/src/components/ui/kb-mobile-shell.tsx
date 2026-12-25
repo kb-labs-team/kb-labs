@@ -1318,7 +1318,7 @@ export function KBMobileShell({ sidebarProps, children }: KBMobileShellProps) {
   return (
     <div className={styles.root}>
       <KBMobileChrome sidebarProps={sidebarProps} />
-      <div className={styles.content}>{children}</div>
+      <main className={styles.content}>{children}</main>
     </div>
   );
 }

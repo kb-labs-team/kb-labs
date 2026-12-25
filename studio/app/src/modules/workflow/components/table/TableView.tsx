@@ -4,20 +4,16 @@
  */
 
 import { useMemo } from 'react';
-import { useLocale } from '@kb-labs/studio-hooks';
+import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import {
   UITable, UITypographyText } from '@kb-labs/studio-ui-kit';
 import type { UITableColumn } from '@kb-labs/studio-ui-kit';
 import type { WorkflowRun } from '@kb-labs/workflow-contracts';
 import { WorkflowStatusBadge } from '../shared/WorkflowStatusBadge';
+import { formatWorkflowDate } from '../shared/format-date';
 import { formatWorkflowDuration } from '../shared/format-duration';
 import { resolveRunTrigger } from '../shared/run-trigger';
 import styles from '../../pages/workflow-collections.module.css';
-
-function formatDate(dateStr: string | undefined, locale: string) {
-  if (!dateStr) { return '-'; }
-  return new Date(dateStr).toLocaleString(locale);
-}
 
 function formatDuration(run: WorkflowRun, locale: string) {
   if (!run.startedAt) { return '-'; }
@@ -34,6 +30,7 @@ interface TableViewProps {
 
 export function TableView({ runs, loading, onRunClick }: TableViewProps) {
   const { locale, t } = useLocale();
+  const { formatDate } = useFormatters();
   const columns = useMemo<UITableColumn<WorkflowRun>[]>(
     () => [
       {
@@ -88,7 +85,7 @@ export function TableView({ runs, loading, onRunClick }: TableViewProps) {
         width: 156,
         render: (val: string) => (
           <UITypographyText className="typo-caption" style={{ fontVariantNumeric: 'tabular-nums' }}>
-            {formatDate(val, locale)}
+            {val ? formatWorkflowDate(formatDate, val) : '-'}
           </UITypographyText>
         ),
       },
@@ -99,7 +96,7 @@ export function TableView({ runs, loading, onRunClick }: TableViewProps) {
         width: 156,
         render: (value?: string) => (
           <UITypographyText className="typo-caption" style={{ fontVariantNumeric: 'tabular-nums' }}>
-            {value ? <time dateTime={value}>{formatDate(value, locale)}</time> : '-'}
+            {value ? <time dateTime={value}>{formatWorkflowDate(formatDate, value)}</time> : '-'}
           </UITypographyText>
         ),
       },
@@ -114,7 +111,7 @@ export function TableView({ runs, loading, onRunClick }: TableViewProps) {
         ),
       },
     ],
-    [locale, t],
+    [formatDate, locale, t],
   );
 
   return (
@@ -154,7 +151,7 @@ export function TableView({ runs, loading, onRunClick }: TableViewProps) {
               {record.startedAt && (
                 <>
                   <span>·</span>
-                  <span>{formatDate(record.startedAt, locale)}</span>
+                  <span>{formatWorkflowDate(formatDate, record.startedAt)}</span>
                 </>
               )}
             </div>

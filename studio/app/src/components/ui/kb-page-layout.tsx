@@ -211,7 +211,7 @@ export function KBPageLayout({
             })()}
           </header>
         )}
-        <div className={isMobile ? styles.mobileContent : styles.content}>{children}</div>
+        <main className={isMobile ? styles.mobileContent : styles.content}>{children}</main>
       </AntLayout>
     </AntLayout>
   );

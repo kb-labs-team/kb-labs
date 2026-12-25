@@ -86,7 +86,7 @@ export function NotFoundPage() {
   };
 
   return (
-    <main className={styles.page}>
+    <div className={styles.page}>
       <section className={styles.surface} aria-labelledby="not-found-title">
         <div className={styles.eyebrow}>
           <span className={styles.statusCode}>404</span>
@@ -178,6 +178,6 @@ export function NotFoundPage() {
           </div>
         </nav>
       </section>
-    </main>
+    </div>
   );
 }
