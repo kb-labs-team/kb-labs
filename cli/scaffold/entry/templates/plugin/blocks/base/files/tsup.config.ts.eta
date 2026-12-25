@@ -1,12 +1,6 @@
-import { defineConfig } from 'tsup';
-import nodePreset from '@kb-labs/devkit/tsup/node';
+import { createPluginConfig } from '@kb-labs/devkit/tsup/plugin';
 
-export default defineConfig({
-  ...nodePreset,
-  tsconfig: 'tsconfig.json',
-  entry: ['src/index.ts', 'src/manifest.ts', 'src/**/*.ts', '!src/**/*.test.ts'<%= it.blocks.includes('studio') ? ", '!src/studio/**'" : '' %>],
-  external: ['@kb-labs/sdk'],
-  dts: { resolve: <%= it.mode === 'standalone' ? 'true' : 'false' %>, skipLibCheck: true },
-  clean: true,
-  sourcemap: true,
+export default createPluginConfig({
+  entry: ['src/index.ts', 'src/manifest.ts', 'src/**/*.ts', '!src/**/*.test.ts'<%= it.blocks.includes('studio') ? ", '!src/studio/**'" : '' %>],<% if (it.mode === 'standalone') { %>
+  dts: { resolve: true },<% } %>
 });

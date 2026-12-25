@@ -36,11 +36,29 @@
     "./tsup/": "./tsup/",
     "./tsup/bin.js": "./tsup/bin.js",
     "./tsup/dual.js": "./tsup/dual.js",
-    "./tsup/node.js": "./tsup/node.js",
+    "./tsup/node.js": {
+      "types": "./tsup/node.d.ts",
+      "import": "./tsup/node.js",
+      "default": "./tsup/node.js"
+    },
+    "./tsup/plugin.js": {
+      "types": "./tsup/plugin.d.ts",
+      "import": "./tsup/plugin.js",
+      "default": "./tsup/plugin.js"
+    },
     "./tsup/react-lib.js": "./tsup/react-lib.js",
     "./tsup/sdk.js": "./tsup/sdk.js",
     "./tsup/css-modules-plugin.js": "./tsup/css-modules-plugin.js",
-    "./tsup/node": "./tsup/node.js",
+    "./tsup/node": {
+      "types": "./tsup/node.d.ts",
+      "import": "./tsup/node.js",
+      "default": "./tsup/node.js"
+    },
+    "./tsup/plugin": {
+      "types": "./tsup/plugin.d.ts",
+      "import": "./tsup/plugin.js",
+      "default": "./tsup/plugin.js"
+    },
     "./tsup/react-lib": "./tsup/react-lib.js",
     "./tsup/bin": "./tsup/bin.js",
     "./tsup/sdk": "./tsup/sdk.js",
