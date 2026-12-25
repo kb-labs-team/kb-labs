@@ -99,7 +99,6 @@ import {
 import { attachGatewayWs, type SocketWsUpstream } from "./ws/gateway-ws.js";
 import { GatewayObservabilityCollector } from "./observability/collector.js";
 import { gatewayObservabilityHealthResponseSchema } from "./observability/health-response-schema.js";
-import { createHash, randomUUID } from "node:crypto";
 import { registerGatewayUxBoundary } from './ux-boundary.js';
 import { registerInternalRoutes } from "./internal/routes.js";
 import {
