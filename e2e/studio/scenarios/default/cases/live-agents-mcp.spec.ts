@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test';
 import { GATEWAY } from '@kb-labs/e2e-shared/urls.js';
-import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path';
 import { connectToInstalledStudio, openInstalledStudio, readStudioRegistry } from '../../installed-studio';
 
 function requireActiveProjectId(): string {
@@ -10,7 +9,7 @@ function requireActiveProjectId(): string {
 }
 
 function mcpServersUrl(projectId: string): string {
-  return `${GATEWAY.replace(/\/+$/, '')}${projectServicePath(projectId, 'rest', 'plugins/agents/settings/mcp/servers')}`;
+  return `${GATEWAY.replace(/\/+$/, '')}/api/v1/platform/mcp/servers?scope=project&projectId=${encodeURIComponent(projectId)}`;
 }
 
 const enabled = process.env.KB_LIVE_AGENTS_MCP_JOURNEY === '1';
@@ -26,9 +25,9 @@ test('live agents MCP settings load cleanly without auto-connecting or leaking s
   const projectId = requireActiveProjectId();
   await connectToInstalledStudio(request);
 
-  // Verify the real mounted project-scoped REST route (no page.route mocks).
+  // Verify the real mounted platform MCP route (no page.route mocks).
   const initialRes = await request.get(mcpServersUrl(projectId));
-  expect(initialRes.status(), 'GET /plugins/agents/settings/mcp/servers must succeed').toBe(200);
+  expect(initialRes.status(), 'GET /api/v1/platform/mcp/servers must succeed').toBe(200);
   const initialRaw = await initialRes.text();
   expect(initialRaw).not.toMatch(/Bearer\s+[A-Za-z0-9._-]+|sk-[A-Za-z0-9]+|gh[pousr]_[A-Za-z0-9]+/i);
   const initialBody = JSON.parse(initialRaw) as {
@@ -45,10 +44,7 @@ test('live agents MCP settings load cleanly without auto-connecting or leaking s
   page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
   page.on('pageerror', err => pageErrors.push(err.message));
 
-  await openInstalledStudio(page, '/p/agent');
-  await page.getByRole('button', { name: 'Agent settings' }).click();
-  await expect(page.getByRole('heading', { name: 'Agent settings' })).toBeVisible();
-  await page.getByRole('tab', { name: 'MCP servers' }).click();
+  await openInstalledStudio(page, '/admin/platform/mcp?scope=project');
   await expect(page.getByRole('heading', { name: 'MCP servers' })).toBeVisible();
 
   // If the server exposes built-in metadata and kb-labs is not yet enabled,
@@ -92,9 +88,11 @@ test('live agents MCP test endpoint preserves allowlist contract without secret 
   // When a live large-catalog MCP server URL is configured, probe it through the real test route.
   const liveMcpUrl = process.env.KB_LIVE_LARGE_MCP_URL;
   if (liveMcpUrl) {
-    const testUrl = `${GATEWAY.replace(/\/+$/, '')}${projectServicePath(projectId, 'rest', 'plugins/agents/settings/mcp/test')}`;
+    const testUrl = `${GATEWAY.replace(/\/+$/, '')}/api/v1/platform/mcp/test`;
     const testRes = await request.post(testUrl, {
       data: {
+        scope: 'project',
+        projectId,
         config: {
           id: 'live-probe',
           name: 'Live probe',
@@ -105,7 +103,7 @@ test('live agents MCP test endpoint preserves allowlist contract without secret 
         },
       },
     });
-    expect(testRes.status(), 'POST /plugins/agents/settings/mcp/test must succeed against live MCP').toBe(200);
+    expect(testRes.status(), 'POST /api/v1/platform/mcp/test must succeed against live MCP').toBe(200);
     const body = await testRes.json() as {
       data?: { discovery?: { tools?: unknown[] } };
       discovery?: { tools?: unknown[] };
@@ -123,8 +121,8 @@ test('live agents MCP test endpoint preserves allowlist contract without secret 
     expect((verifyBody.data ?? verifyBody).servers ?? []).toEqual(servers);
   } else {
     // Verify the live endpoint rejects malformed test requests without mutating saved servers.
-    const testUrl = `${GATEWAY.replace(/\/+$/, '')}${projectServicePath(projectId, 'rest', 'plugins/agents/settings/mcp/test')}`;
-    const badRes = await request.post(testUrl, { data: {} });
+    const testUrl = `${GATEWAY.replace(/\/+$/, '')}/api/v1/platform/mcp/test`;
+    const badRes = await request.post(testUrl, { data: { scope: 'project', projectId } });
     expect(badRes.ok(), 'Empty MCP test payload must fail loudly').toBe(false);
     const verifyRes = await request.get(mcpServersUrl(projectId));
     expect(verifyRes.status()).toBe(200);

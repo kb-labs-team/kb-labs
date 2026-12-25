@@ -1,10 +1,37 @@
 /**
  * HTTP implementation of ProjectPluginsDataSource, over the host's
- * `/api/v1/plugins` API.
+ * `/api/v1/plugins` and `/api/v1/plugins/settings` APIs.
  */
 
 import type { HttpClient } from '../client/http-client';
-import type { ProjectPluginEntry, ProjectPluginsDataSource } from './project-plugins-source';
+import type {
+  PatchPluginSettingsInput,
+  PluginSettingsDocument,
+  PluginSettingsScope,
+  ProjectPluginEntry,
+  ProjectPluginsDataSource,
+} from './project-plugins-source';
+
+type PluginSettingsWirePayload = Partial<PluginSettingsDocument> & {
+  ownLayer?: Record<string, unknown>;
+  effective?: Record<string, unknown>;
+  expectedRevision?: string;
+  fileRevision?: string;
+};
+
+/**
+ * Normalizes Host `/api/v1/plugins/settings` wire format
+ * (`ownLayer`, `effective`, `expectedRevision`/`fileRevision`) into the
+ * Studio `PluginSettingsDocument` shape (`values`, `effectiveValues`, `revision`).
+ */
+export function normalizePluginSettingsDocument(raw: PluginSettingsWirePayload): PluginSettingsDocument {
+  return {
+    ...(raw as PluginSettingsDocument),
+    values: raw.values ?? raw.ownLayer ?? {},
+    effectiveValues: raw.effectiveValues ?? raw.effective ?? {},
+    revision: raw.revision ?? raw.expectedRevision ?? raw.fileRevision ?? '',
+  };
+}
 
 export class HttpProjectPluginsSource implements ProjectPluginsDataSource {
   constructor(private readonly client: HttpClient) {}
@@ -39,5 +66,24 @@ export class HttpProjectPluginsSource implements ProjectPluginsDataSource {
       method: 'POST',
       data: { projectId, packageId },
     });
+  }
+
+  async getPluginSettings(
+    projectId: string,
+    pluginId: string,
+    scope: PluginSettingsScope,
+  ): Promise<PluginSettingsDocument> {
+    const raw = await this.client.fetch<PluginSettingsWirePayload>('/plugins/settings', {
+      params: { projectId, pluginId, scope },
+    });
+    return normalizePluginSettingsDocument(raw);
+  }
+
+  async patchPluginSettings(input: PatchPluginSettingsInput): Promise<PluginSettingsDocument> {
+    const raw = await this.client.fetch<PluginSettingsWirePayload>('/plugins/settings', {
+      method: 'PATCH',
+      data: input,
+    });
+    return normalizePluginSettingsDocument(raw);
   }
 }

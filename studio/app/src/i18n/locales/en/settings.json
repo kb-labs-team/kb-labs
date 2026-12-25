@@ -90,12 +90,11 @@
   "experimental": {
     "heading": "Feature switches",
     "description": "Optional diagnostics and in-progress controls stored on this device.",
-    "learnMore": "Learn more",
     "flags": {
       "devtools-panel": {
         "name": "DevTools panel",
-        "description": "Show a floating DevTools drawer (Ctrl+Shift+D) for plugin and EventBus diagnostics.",
-        "details": "Captures Module Federation loading events and EventBus traffic. Useful when developing or debugging plugins."
+        "description": "Floating diagnostics drawer for inspecting plugin loading events and live EventBus traffic (Ctrl+Shift+D).",
+        "details": "Records event history and registered plugin channels for debugging. Stored locally on this device."
       }
     }
   },

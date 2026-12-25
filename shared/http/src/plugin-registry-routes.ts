@@ -427,6 +427,12 @@ export function manifestToStudioRegistryEntry(
     (callerPermissions === undefined || surfaceAllowedForCaller(manifest.id, studio.panel, callerPermissions))
       ? studio.panel
       : undefined;
+  const settingsRef =
+    studio.settings && pages.some((page) => page.id === studio.settings!.pageId)
+      ? studio.settings
+      : undefined;
+  const hasSettingsSchema = Boolean(manifest.configSection && manifest.settings?.schema);
+  const hasUserOverridableSettings = Boolean(manifest.settings?.userOverridable?.length);
 
   const widgetBundleDir = join(pluginRoot, 'dist', 'widgets');
   const widgetVersion = `${encodeURIComponent(manifest.version)}-${remoteEntryVersion(widgetBundleDir)}`;
@@ -443,6 +449,9 @@ export function manifestToStudioRegistryEntry(
       ? { navigation: { section: normalizeStudioNavigationSection(studio.navigation.section) } }
       : {}),
     ...(panel ? { panel } : {}),
+    ...(settingsRef ? { settings: settingsRef } : {}),
+    ...(hasSettingsSchema ? { hasSettingsSchema: true } : {}),
+    ...(hasUserOverridableSettings ? { hasUserOverridableSettings: true } : {}),
     ...(i18n ? { i18n } : {}),
   };
 }
@@ -629,6 +638,17 @@ const studioRegistrySchema = {
             required: ['entry'],
             additionalProperties: false,
           },
+          settings: {
+            type: 'object',
+            properties: {
+              pageId: { type: 'string' },
+              query: { type: 'object', additionalProperties: { type: 'string' } },
+            },
+            required: ['pageId'],
+            additionalProperties: false,
+          },
+          hasSettingsSchema: { type: 'boolean' },
+          hasUserOverridableSettings: { type: 'boolean' },
           i18n: {
             type: 'object',
             properties: {

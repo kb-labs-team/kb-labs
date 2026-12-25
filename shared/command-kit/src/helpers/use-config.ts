@@ -76,8 +76,18 @@
  * const workflowConfig = await useConfig('workflow', 'production');
  * ```
  */
+import { platformContext } from '@kb-labs/plugin-contracts';
+
 export async function useConfig<T = any>(productId?: string, profileId?: string): Promise<T | undefined> {
-  // Auto-detect productId from manifest.configSection if not provided
+  // Always prefer the execution-scoped governed `platform.config` stored in
+  // `platformContext` ALS (ADR-0065). This eliminates cross-plugin and
+  // cross-user races on process globals and enforces section isolation.
+  const activePlatform = platformContext.getStore();
+  if (activePlatform?.config) {
+    return (await activePlatform.config.getConfig(productId, profileId)) as T | undefined;
+  }
+
+  // Fallback for standalone CLI / unit tests running outside `platformContext`.
   let effectiveProductId = productId;
   if (!effectiveProductId) {
     effectiveProductId = (globalThis as typeof globalThis & { __KB_CONFIG_SECTION__?: string }).__KB_CONFIG_SECTION__;
@@ -87,20 +97,6 @@ export async function useConfig<T = any>(productId?: string, profileId?: string)
     return undefined;
   }
 
-  // ── EXPLICIT OVERRIDE (2026-06-07) ──────────────────────────────────────────
-  // Config is read DIRECTLY from the global the service already loaded
-  // (`service-bootstrap` sets `__KB_RAW_CONFIG__` / `__KB_EFFECTIVE_CONFIG__`),
-  // NOT through the `platform.config` adapter.
-  //
-  // Rationale: in-process the adapter was pure indirection over this same global,
-  // and on the isolated/worker path it crashed — config is attached post-assembly
-  // only on the parent path, so `platform.config` was undefined in worker handlers
-  // (the "F2" bug). The global IS populated even in those workers, so reading it
-  // directly is correct AND removes the adapter from the hot path.
-  //
-  // The `platform.config` proxy is kept ONLY as a fallback for a genuinely remote
-  // worker that has no shared memory (future client/server execution).
-  // ────────────────────────────────────────────────────────────────────────────
   const g = globalThis as typeof globalThis & {
     __KB_EFFECTIVE_CONFIG__?: Record<string, unknown>;
     __KB_RAW_CONFIG__?: Record<string, unknown>;
@@ -111,30 +107,36 @@ export async function useConfig<T = any>(productId?: string, profileId?: string)
     return selectProductSection<T>(rawConfig, effectiveProductId, profileId);
   }
 
-  // Fallback: no global in this process (genuinely remote/isolated worker without
-  // shared memory) → use the platform.config IPC proxy if present.
-  const { usePlatform } = await import('./use-platform.js');
-  const platform = usePlatform();
-  if (platform?.config) {
-    return (await platform.config.getConfig(effectiveProductId, profileId)) as T | undefined;
-  }
-
   return undefined;
 }
 
 /**
  * Select a product's config section from the raw kb.config.json object.
  *
- * Mirrors core-runtime `ConfigAdapter.getConfig`: Profiles v2 first
- * (`profiles[].products[productId]`), then the legacy flat structure
- * (top-level key, with the `mind` → `knowledge` alias). Returns ONLY the
- * product-specific section, never the whole config.
+ * Canonical order (ADR-0052 / ADR-0065):
+ *   1. `plugins[productId]` (ADR-0052 plugin settings store)
+ *   2. Profiles v2 (`profiles[].products[productId]`)
+ *   3. Legacy flat structure (top-level key, with `mind` -> `knowledge` alias)
  */
 function selectProductSection<T = any>(
   rawConfig: Record<string, unknown>,
   productId: string,
   profileId?: string,
 ): T | undefined {
+  // Canonical ADR-0052 plugin settings structure
+  const pluginsField = (rawConfig as { plugins?: unknown }).plugins;
+  if (
+    pluginsField !== null &&
+    typeof pluginsField === 'object' &&
+    !Array.isArray(pluginsField) &&
+    Object.prototype.hasOwnProperty.call(pluginsField, productId)
+  ) {
+    const value = (pluginsField as Record<string, unknown>)[productId];
+    if (value !== undefined) {
+      return value as T;
+    }
+  }
+
   const effectiveProfileId = profileId ?? process.env.KB_PROFILE ?? 'default';
 
   // Profiles v2 structure

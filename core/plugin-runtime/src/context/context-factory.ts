@@ -39,6 +39,11 @@ import type { LoadedMiddleware } from "../platform/pipeline.js";
 import { normalizeExecutionScope } from "../platform/execution-scope.js";
 import { createStreamingLogger } from "./streaming-logger.js";
 import { createStreamingUI } from "./streaming-ui.js";
+import {
+  createExecutionScopedConfig,
+  getExecutionConfigResolver,
+  resolveEligibleConfigUserId,
+} from "./execution-config.js";
 
 export interface CreateContextOptions {
   /**
@@ -89,6 +94,15 @@ export interface CreateContextOptions {
 
   /** True when the host already applied ExecutionScope prefixing over IPC. */
   alreadyGoverned?: boolean;
+
+  /** Host-only platform root for execution-scoped config resolution (ADR-0065). */
+  platformRoot?: string;
+
+  /** Pre-resolved immutable config snapshot for this execution (ADR-0065). */
+  resolvedConfigSnapshot?: unknown;
+
+  /** True when `resolvedConfigSnapshot` was explicitly supplied (even if `undefined`). */
+  hasResolvedConfigSnapshot?: boolean;
 
   /**
    * Resolved adapter middlewares from loaded adapter manifests.
@@ -277,8 +291,34 @@ export function createPluginContextV3<TConfig = unknown>(
       }
     : streamedUI;
 
+  const configResolver = getExecutionConfigResolver();
+  const eligibleConfigUserId = resolveEligibleConfigUserId(
+    descriptor,
+    caller,
+    executionScope.userId,
+  );
+  const scopedConfig = createExecutionScopedConfig({
+    descriptor,
+    upstreamConfig: governedPlatform.config,
+    initialSnapshot: options.resolvedConfigSnapshot,
+    hasInitialSnapshot: options.hasResolvedConfigSnapshot,
+    resolveSnapshot: configResolver && descriptor.configSection
+      ? () => configResolver({
+          descriptor,
+          configSection: descriptor.configSection!,
+          cwd,
+          platformRoot: options.platformRoot,
+          mode,
+          tenantId: executionScope.tenantId,
+          projectId: executionScope.projectId,
+          userId: eligibleConfigUserId,
+        })
+      : undefined,
+  });
+
   const enrichedPlatform: PluginServices = {
     ...governedPlatform,
+    config: scopedConfig.config,
     logger: finalLogger,
   };
 
@@ -367,7 +407,7 @@ export function createPluginContextV3<TConfig = unknown>(
     ...(descriptor.executionHostType ? { executionHostType: descriptor.executionHostType } : {}),
     cwd,
     outdir: finalOutdir,
-    config: undefined, // Config comes from platform.config, not descriptor
+    config: scopedConfig.getCachedSnapshot() as TConfig | undefined,
     caller,
 
     // Cancellation

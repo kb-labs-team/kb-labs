@@ -4,6 +4,7 @@ import { PluginDetailPage } from '../pages/plugin-detail-page';
 import { InstalledPackageDetailPage } from '../pages/installed-package-detail-page';
 import { RegistryPackageDetailPage } from '../pages/registry-package-detail-page';
 import { DirectInstallPage } from '../pages/direct-install-page';
+import { PluginSettingsPage } from '../pages/plugin-settings-page';
 import { ErrorBoundary } from '../../../components/error-boundary';
 import { renderIcon } from '../../../routes/helpers';
 import type { NavigationItem } from '@/components/ui';
@@ -22,6 +23,7 @@ export const pluginsRoutes: RouteObject[] = [
   { path: '/marketplace/registry', element: <CatalogRedirect source="registry" /> },
   { path: '/marketplace/registry/:handle/:name', element: <RegistryPackageDetailPage />, errorElement: <ErrorBoundary /> },
   { path: '/marketplace/installed/:kind/:packageId', element: <InstalledPackageDetailPage />, errorElement: <ErrorBoundary /> },
+  { path: '/marketplace/settings', element: <PluginSettingsPage />, errorElement: <ErrorBoundary /> },
   { path: '/plugins', element: <DirectInstallPage />, errorElement: <ErrorBoundary /> },
   { path: '/marketplace/:pluginId', element: <PluginDetailPage />, errorElement: <ErrorBoundary /> },
   { path: '/marketplace/:pluginId/:tab', element: <PluginDetailPage />, errorElement: <ErrorBoundary /> },

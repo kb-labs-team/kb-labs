@@ -88,7 +88,8 @@ import { registerLLMGatewayRoutes } from "./llm/routes.js";
 import { createLlmBudgetGuard } from "./llm/budget-guard.js";
 import { registerTelemetryRoutes } from "./telemetry/routes.js";
 import { registerPlatformRoutes } from "./platform/routes.js";
-import { registerGatewayAdminRoutes } from "./platform/admin-routes.js";
+import { registerGatewayAdminRoutes, type PlatformAdminMeta } from "./platform/admin-routes.js";
+import { createHash, randomUUID } from "node:crypto";
 import { registerAggregatedDocsRoutes } from "./docs/routes.js";
 import { HostRegistry } from "./hosts/registry.js";
 import {
@@ -98,7 +99,6 @@ import {
 import { attachGatewayWs, type SocketWsUpstream } from "./ws/gateway-ws.js";
 import { GatewayObservabilityCollector } from "./observability/collector.js";
 import { gatewayObservabilityHealthResponseSchema } from "./observability/health-response-schema.js";
-import { createHash, randomUUID } from "node:crypto";
 import { registerGatewayUxBoundary } from './ux-boundary.js';
 import { registerInternalRoutes } from "./internal/routes.js";
 import {
@@ -232,6 +232,12 @@ export function resolveTrustProxy(raw: string | undefined): boolean | string | s
   return value;
 }
 
+export interface GatewayPlatformAdminOptions {
+  bootId?: string;
+  activeConfigRevision?: string;
+  getAdminMeta?: () => Promise<PlatformAdminMeta>;
+}
+
 export interface DistributedExecutionServerOptions {
   readonly docs?: IDocumentDatabase;
   readonly leaseQueue?: ExecutionLeaseQueue;
@@ -269,8 +275,13 @@ export async function createServer(
   stateDaemonSecret?: string,
   internalSecret?: string,
   distributedExecution?: DistributedExecutionServerOptions,
+  platformAdmin?: GatewayPlatformAdminOptions,
 ) {
   const effectiveInternalSecret = internalSecret ?? process.env.GATEWAY_INTERNAL_SECRET;
+  const bootId = platformAdmin?.bootId ?? randomUUID();
+  const activeConfigRevision =
+    platformAdmin?.activeConfigRevision ??
+    createHash("sha256").update(JSON.stringify(platformConfig ?? {})).digest("hex").slice(0, 16);
   const gatewayLogger = createHttpLogger(logger, {
     serviceId: "gateway",
     layer: "service",
@@ -693,12 +704,14 @@ export async function createServer(
     const HEALTH_CACHE_TTL = 15_000; // 15s cache to prevent health DDoS
     const startupTime = Date.now();
 
-    const collectHealthSnapshot = async () => {
-      const cached = await cache
-        .get<Record<string, unknown>>(HEALTH_CACHE_KEY)
-        .catch(() => null);
-      if (cached) {
-        return cached;
+    const collectHealthSnapshot = async (bypassCache = false) => {
+      if (!bypassCache) {
+        const cached = await cache
+          .get<Record<string, unknown>>(HEALTH_CACHE_KEY)
+          .catch(() => null);
+        if (cached) {
+          return cached;
+        }
       }
 
       const adapterNames = [
@@ -807,6 +820,8 @@ export async function createServer(
       const snapshot = {
         status: llmOk ? (allOk ? "healthy" : "degraded") : "unhealthy",
         version: "1.0",
+        bootId,
+        activeConfigRevision,
         uptime: Math.floor((Date.now() - startupTime) / 1000),
         timestamp: new Date().toISOString(),
         adapters,
@@ -827,14 +842,17 @@ export async function createServer(
       }),
     );
 
-    scope.get(
+    scope.get<{ Querystring: { fresh?: string } }>(
       "/health",
-      { config: { kbRequestKind: "probe" }, schema: { tags: ["System"], summary: "Gateway health check", querystring: { type: 'object', properties: {}, additionalProperties: false }, response: { 200: { type: 'object', properties: { studio: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false }, status: { type: 'string', enum: ['healthy', 'degraded', 'unhealthy'] }, version: { type: 'string' }, uptime: { type: 'number' }, timestamp: { type: 'string', format: 'date-time' }, adapters: { type: 'object', additionalProperties: { type: 'object', properties: { available: { type: 'boolean' }, latencyMs: { type: 'number' } }, required: ['available'] } }, upstreams: { type: 'object', additionalProperties: { type: 'object', properties: { status: { type: 'string' }, latencyMs: { type: 'number' } }, required: ['status'] } }, projectRuntimes: { type: 'object', properties: { limit: { type: 'number' }, active: { type: 'number' }, runtimes: { type: 'array', items: { type: 'object', properties: { projectId: { type: 'string' }, state: { type: 'string' }, lastUsedAt: { type: 'string', format: 'date-time' }, inflight: { type: 'number' }, restarts: { type: 'number' }, keptRunningSchedules: { type: 'number' } }, required: ['projectId', 'state', 'lastUsedAt', 'inflight', 'restarts'], additionalProperties: false } } }, required: ['limit', 'active', 'runtimes'], additionalProperties: false } }, required: ['status', 'version', 'uptime', 'timestamp', 'adapters', 'upstreams'] } } } },
+      { config: { kbRequestKind: "probe" }, schema: { tags: ["System"], summary: "Gateway health check", querystring: { type: 'object', properties: { fresh: { type: 'string' } }, additionalProperties: false }, response: { 200: { type: 'object', properties: { studio: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false }, status: { type: 'string', enum: ['healthy', 'degraded', 'unhealthy'] }, version: { type: 'string' }, bootId: { type: 'string' }, activeConfigRevision: { type: 'string' }, uptime: { type: 'number' }, timestamp: { type: 'string', format: 'date-time' }, adapters: { type: 'object', additionalProperties: { type: 'object', properties: { available: { type: 'boolean' }, latencyMs: { type: 'number' } }, required: ['available'] } }, upstreams: { type: 'object', additionalProperties: { type: 'object', properties: { status: { type: 'string' }, latencyMs: { type: 'number' } }, required: ['status'] } }, projectRuntimes: { type: 'object', properties: { limit: { type: 'number' }, active: { type: 'number' }, runtimes: { type: 'array', items: { type: 'object', properties: { projectId: { type: 'string' }, state: { type: 'string' }, lastUsedAt: { type: 'string', format: 'date-time' }, inflight: { type: 'number' }, restarts: { type: 'number' }, keptRunningSchedules: { type: 'number' } }, required: ['projectId', 'state', 'lastUsedAt', 'inflight', 'restarts'], additionalProperties: false } } }, required: ['limit', 'active', 'runtimes'], additionalProperties: false } }, required: ['status', 'version', 'bootId', 'activeConfigRevision', 'uptime', 'timestamp', 'adapters', 'upstreams'] } } } },
       async (request, reply) => {
         if (readinessControlAddress) {reply.header("x-kb-host-active-work-address", readinessControlAddress);}
-        const snapshot = await collectHealthSnapshot();
+        const bypassCache = request.query?.fresh === '1' || request.query?.fresh === 'true';
+        const snapshot = await collectHealthSnapshot(bypassCache);
         return {
           ...snapshot,
+          bootId,
+          activeConfigRevision,
           ...(studioStatic ? { studio: { url: `${request.protocol}://${request.host}/` } } : {}),
           ...(projectRouting ? { projectRuntimes: projectRouting.status() } : {}),
         };
@@ -2812,6 +2830,9 @@ export async function createServer(
     registerGatewayAdminRoutes(scope as unknown as Parameters<typeof registerGatewayAdminRoutes>[0], {
       platformConfig,
       executionMode: platform.hasExecutionBackend ? platform.executionBackend.executionMode : 'unavailable',
+      bootId,
+      activeConfigRevision,
+      ...(platformAdmin?.getAdminMeta ? { getAdminMeta: platformAdmin.getAdminMeta } : {}),
       getDocument: () => (app as unknown as { swagger(): { paths?: Record<string, unknown> } }).swagger(),
     });
 

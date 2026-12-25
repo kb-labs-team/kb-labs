@@ -12,9 +12,10 @@
  *   5. `container`  `<platformRoot>/.kb/kb.config.override.json` (Helm/container topology)
  *   6. `project`    `$KB_HOME/state/<projectId>/config.jsonc`
  *   7. `overlay`    `$KB_HOME/state/<projectId>/overlays/*.jsonc`
+ *   8. `user`       `$KB_HOME/state/<projectId>/users/<userKey>/config.jsonc` (opt-in preferences, ADR-0065)
  *
- * The user config files are written ONLY by `setUserConfigValue` and
- * `unsetUserConfigValue`. One writer per file.
+ * The user config files are written ONLY by `setUserConfigValue`,
+ * `unsetUserConfigValue`, and `patchUserConfigDocument`. One writer per file.
  */
 
 import { promises as fsp } from 'node:fs';
@@ -24,10 +25,10 @@ import { readJsonWithDiagnostics } from '../runtime/runtime.js';
 import { mergeOverlay } from '../overlay/merge.js';
 import type { Diagnostic } from '../types/index.js';
 
-export type ConfigLayerName = 'manifest' | 'generated' | 'platform' | 'local' | 'container' | 'project' | 'overlay';
+export type ConfigLayerName = 'manifest' | 'generated' | 'platform' | 'local' | 'container' | 'project' | 'overlay' | 'user';
 
 /** Layer names ordered from the lowest to the highest precedence. */
-export const CONFIG_LAYER_ORDER: readonly ConfigLayerName[] = ['manifest', 'generated', 'platform', 'local', 'container', 'project', 'overlay'];
+export const CONFIG_LAYER_ORDER: readonly ConfigLayerName[] = ['manifest', 'generated', 'platform', 'local', 'container', 'project', 'overlay', 'user'];
 
 /** Directory (relative to a root) that holds installer-written config. */
 export const GENERATED_CONFIG_DIR = path.join('.kb', 'generated');

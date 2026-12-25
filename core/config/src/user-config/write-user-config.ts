@@ -45,7 +45,8 @@ export type ConfigWriteErrorCode =
   | 'KB_ADAPTER_NOT_INSTALLED'
   | 'KB_ADAPTER_SLOT_MISMATCH'
   | 'KB_PLUGIN_SETTINGS_INVALID'
-  | 'KB_PLUGIN_SETTINGS_SCHEMA_INVALID';
+  | 'KB_PLUGIN_SETTINGS_SCHEMA_INVALID'
+  | 'KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN';
 
 /** A config write was refused. `details` are catalogue fields; `metadata` stays internal. */
 export class ConfigWriteError<C extends ConfigWriteErrorCode = ConfigWriteErrorCode> extends Error {
@@ -458,6 +459,211 @@ export async function unsetUserConfigValue(options: UnsetUserConfigOptions): Pro
   };
 
   if (options.dryRun) {return run();}
+  try {
+    return await withFileLock(filePath, run, options.lock);
+  } catch (error) {
+    if (error instanceof FileLockTimeoutError) {
+      throw new ConfigWriteError('KB_CONFIG_CONFLICT', `${filePath} is locked by another writer`, { path: filePath });
+    }
+    throw error;
+  }
+}
+
+export interface PatchUserConfigEntry {
+  path: readonly string[];
+  value: unknown;
+}
+
+export interface PatchUserConfigOptions {
+  /** Absolute path of the user config file. Created when missing if `set` is non-empty. */
+  filePath: string;
+  /** Entries to set atomically in order. */
+  set?: readonly PatchUserConfigEntry[];
+  /** Key paths to remove atomically before applying `set`. */
+  unset?: readonly (readonly string[])[];
+  /** Schema of the whole document; when omitted only syntax is checked. */
+  schema?: ZodTypeAny;
+  /** Semantic validation executed once on the final merged document. */
+  validate?: (document: Record<string, unknown>) => ConfigIssue[] | Promise<ConfigIssue[]>;
+  /** Store raw secret values instead of demanding an `${ENV_VAR}` reference. */
+  allowPlainSecret?: boolean;
+  /** Accept `${ENV_VAR}` secret references whose variable is currently unset. */
+  allowMissingEnv?: boolean;
+  /** Environment used to check secret references. Defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
+  /** Compute and validate, but do not touch the file. */
+  dryRun?: boolean;
+  /** Revision (see `revisionOf`) the caller last read; a different file is a conflict. */
+  expectedRevision?: string;
+  lock?: FileLockOptions;
+}
+
+export interface PatchUserConfigResult {
+  filePath: string;
+  created: boolean;
+  changed: boolean;
+  dryRun: boolean;
+  revisionBefore: string;
+  revisionAfter: string;
+  document: Record<string, unknown>;
+  text: string;
+}
+
+/**
+ * Atomically apply a batch of `unset` and `set` edits to a single JSONC user
+ * config file under one lock, one revision check, and one full validation pass.
+ */
+export async function patchUserConfigDocument(options: PatchUserConfigOptions): Promise<PatchUserConfigResult> {
+  let filePath = path.resolve(options.filePath);
+  try {
+    filePath = await fsp.realpath(filePath);
+  } catch {
+    // Missing file: keep the resolved path.
+  }
+
+  const run = async (): Promise<PatchUserConfigResult> => {
+    const existing = await readIfExists(filePath);
+    const text = existing ?? '';
+    const revisionBefore = revisionOf(text);
+
+    if (options.expectedRevision !== undefined && options.expectedRevision !== revisionBefore) {
+      throw new ConfigWriteError('KB_CONFIG_CONFLICT', `${filePath} changed since it was read`, {
+        path: filePath,
+      });
+    }
+
+    const env = options.env ?? process.env;
+    const before = parseDocument(text, filePath);
+    const unsetEntries = options.unset ?? [];
+    const setEntries = options.set ?? [];
+
+    for (const keyPath of unsetEntries) {
+      if (keyPath.length === 0 || keyPath.some((segment) => segment === '')) {
+        throw new ConfigWriteError('KB_CONFIG_INVALID', 'The key path is empty or has an empty segment', { path: dotted(keyPath) });
+      }
+      if (options.schema) {
+        const resolution = resolveKeyPath(options.schema, keyPath);
+        if (resolution.status === 'unknown') {
+          throw new ConfigWriteError('KB_CONFIG_UNKNOWN_KEY', `Unknown configuration key ${dotted(keyPath)}`, {
+            path: dotted(keyPath),
+            suggestion: resolution.suggestion ?? '',
+          }, {
+            key: resolution.key,
+            parent: resolution.parentPath,
+            knownKeys: resolution.knownKeys.join(','),
+          });
+        }
+      }
+    }
+
+    for (const entry of setEntries) {
+      const keyName = dotted(entry.path);
+      if (entry.path.length === 0 || entry.path.some((segment) => segment === '')) {
+        throw new ConfigWriteError('KB_CONFIG_INVALID', 'The key path is empty or has an empty segment', { path: keyName });
+      }
+      if (options.schema) {
+        const resolution = resolveKeyPath(options.schema, entry.path);
+        if (resolution.status === 'unknown') {
+          throw new ConfigWriteError('KB_CONFIG_UNKNOWN_KEY', `Unknown configuration key ${keyName}`, {
+            path: keyName,
+            suggestion: resolution.suggestion ?? '',
+          }, {
+            key: resolution.key,
+            parent: resolution.parentPath,
+            knownKeys: resolution.knownKeys.join(','),
+          });
+        }
+      }
+      if (!options.allowPlainSecret) {
+        const plain = findPlainSecrets(entry.path, entry.value)[0];
+        if (plain) {
+          throw new ConfigWriteError(
+            'KB_CONFIG_SECRET_PLAINTEXT',
+            `Refusing to store a plain secret at ${dotted(plain.path)}`,
+            { path: dotted(plain.path), example: `kb config set ${dotted(plain.path)} '\${ENV_VAR}'` },
+            { reason: plain.reason },
+          );
+        }
+      }
+      if (!options.allowMissingEnv) {
+        const missing = findSecretReferences(entry.path, entry.value).find((ref) => env[ref.variable] === undefined);
+        if (missing) {
+          throw new ConfigWriteError(
+            'KB_CONFIG_SECRET_MISSING',
+            `${dotted(missing.path)} references ${missing.variable}, which is not set`,
+            { variable: missing.variable },
+            { path: dotted(missing.path) },
+          );
+        }
+      }
+    }
+
+    let nextText = text;
+    try {
+      for (const keyPath of unsetEntries) {
+        nextText = deleteJsoncValue(nextText, keyPath);
+      }
+      for (const entry of setEntries) {
+        nextText = setJsoncValue(nextText, entry.path, entry.value);
+      }
+    } catch (error) {
+      if (error instanceof JsoncPathError) {
+        const fallback = error.blockedAt.length > 0 ? error.blockedAt : (setEntries[0]?.path ?? unsetEntries[0] ?? []);
+        throw new ConfigWriteError('KB_CONFIG_INVALID', error.message, {
+          path: dotted(fallback),
+        });
+      }
+      if (error instanceof JsoncSyntaxError) {
+        throw new ConfigWriteError('KB_CONFIG_INVALID', error.message, { path: path.basename(filePath) });
+      }
+      throw error;
+    }
+
+    const after = parseDocument(nextText, filePath);
+    const touchedPaths = [...unsetEntries, ...setEntries.map((entry) => entry.path)];
+    const knownBefore = new Set(
+      [...schemaIssues(options.schema, before), ...((await options.validate?.(before)) ?? [])].map(issueKey),
+    );
+    const introduced = [...schemaIssues(options.schema, after), ...((await options.validate?.(after)) ?? [])].filter(
+      (issue) => touchedPaths.some((keyPath) => issueOverlapsWritePath(issue, keyPath)) || !knownBefore.has(issueKey(issue)),
+    );
+    const first = introduced[0];
+    if (first) {
+      const fallbackPath = dotted(touchedPaths[0] ?? []);
+      throw new ConfigWriteError(first.code ?? 'KB_CONFIG_INVALID', `${first.path || fallbackPath}: ${first.message}`, {
+        path: first.path || fallbackPath,
+        ...(first.code === 'KB_CONFIG_INVALID' ? {} : first.details ?? {}),
+      }, { ...(first.details ?? {}), ...(first.hint ? { hint: first.hint } : {}) });
+    }
+
+    const changed = nextText !== text;
+    const base: Omit<PatchUserConfigResult, 'revisionAfter'> = {
+      filePath,
+      created: existing === undefined && changed,
+      changed,
+      dryRun: Boolean(options.dryRun),
+      revisionBefore,
+      document: after,
+      text: nextText,
+    };
+
+    if (!changed || options.dryRun) {
+      return { ...base, revisionAfter: changed ? revisionOf(nextText) : revisionBefore };
+    }
+
+    const current = (await readIfExists(filePath)) ?? '';
+    if (revisionOf(current) !== revisionBefore) {
+      throw new ConfigWriteError('KB_CONFIG_CONFLICT', `${filePath} changed while the edit was prepared`, {
+        path: filePath,
+      });
+    }
+    await writeAtomicKeepingMode(filePath, nextText);
+    return { ...base, revisionAfter: revisionOf(nextText) };
+  };
+
+  if (options.dryRun) {
+    return run();
+  }
   try {
     return await withFileLock(filePath, run, options.lock);
   } catch (error) {

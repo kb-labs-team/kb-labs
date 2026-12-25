@@ -31,6 +31,7 @@ export {
   projectStateDir,
   type ProjectRegistryOptions,
   type ProjectRegistry,
+  type ProjectRegistration,
 } from './registry.js';
 export {
   resolvePlatformDataPath,

@@ -84,6 +84,13 @@ export type {
   LoadPlatformConfigResult,
 } from "./config-loader.js";
 
+// Live execution-scoped plugin settings resolver (ADR-0065).
+export { createProjectExecutionConfigResolver } from "./execution-config-resolver.js";
+export type {
+  CreateExecutionConfigResolverOptions,
+  ExecutionConfigManifestEntry,
+} from "./execution-config-resolver.js";
+
 // Zod schemas for platform config sections (used by `kb config set`, ADR-0047).
 export {
   AdapterValueSchema,

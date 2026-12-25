@@ -147,16 +147,17 @@ export function createPushHandler(options?: PushHandlerOptions) {
         const config = resolveCommitConfig(fileConfig ?? {});
         const scopeCwd = resolveScopePath(ctx.cwd, scope, config.scope?.scopes);
 
-        // Push commits (git runs FROM scopeCwd)
-        const vaultPush = options?.vaultPush ?? resolveDefaultVaultPushDelegate();
-        const requireVaultPush = shouldRequireVaultPush(ctx);
-        const result = await pushCommits(scopeCwd, {
-          remote,
-          force,
-          scope,
-          requireVaultPush,
-          ...(vaultPush ? { vaultPush } : {}),
-        });
+      // Push commits (git runs FROM scopeCwd)
+      const vaultPush = options?.vaultPush ?? resolveDefaultVaultPushDelegate();
+      const requireVaultPush = shouldRequireVaultPush(ctx);
+      const result = await pushCommits(scopeCwd, {
+        remote,
+        force,
+        scope,
+        protectedBranches: config.git?.protectedBranches,
+        requireVaultPush,
+        ...(vaultPush ? { vaultPush } : {}),
+      });
 
         // After successful push, save to history and clear the plan
         if (result.success && plan) {

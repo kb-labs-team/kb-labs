@@ -10,6 +10,7 @@ function makeAccess(overrides: Partial<StudioAccess>): StudioAccess {
   return {
     canAdminister: false,
     canViewPlatform: false,
+    canViewMcp: false,
     canViewUsers: false,
     canViewInvites: false,
     isMachine: false,

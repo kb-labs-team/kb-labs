@@ -25,6 +25,34 @@ export interface KBPageLayoutProps {
   children?: React.ReactNode;
 }
 
+function normalizePath(path: string | undefined): string {
+  if (!path) {
+    return '';
+  }
+  const withoutQuery = path.split(/[?#]/, 1)[0] ?? '';
+  return withoutQuery.length > 1 ? withoutQuery.replace(/\/+$/, '') : withoutQuery;
+}
+
+function isGlobalScopePath(currentPath: string | undefined): boolean {
+  const path = normalizePath(currentPath);
+  if (!path) {
+    return false;
+  }
+  if (path === '/settings/access' || path.startsWith('/settings/access/')) {
+    return false;
+  }
+  return (
+    path === '/admin/platform' ||
+    path.startsWith('/admin/platform/') ||
+    path === '/admin/api-routes' ||
+    path.startsWith('/admin/api-routes/') ||
+    path === '/account' ||
+    path.startsWith('/account/') ||
+    path === '/settings' ||
+    path.startsWith('/settings/')
+  );
+}
+
 export function KBPageLayout({
   sidebarProps,
   sidebarCollapsed,
@@ -187,7 +215,7 @@ export function KBPageLayout({
                   <span className={styles.workspaceBarLeaf}>{barLeafTitle}</span>
                 </>
               )}
-              {sidebarProps.barProjectSelector && (
+              {sidebarProps.barProjectSelector && !isGlobalScopePath(sidebarProps.currentPath) && (
                 <>
                   <span className={styles.workspaceBarSlash} aria-hidden="true">/</span>
                   {sidebarProps.barProjectSelector()}

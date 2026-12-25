@@ -225,6 +225,7 @@ export default defineCommand({
         const pushLoader = useLoader('Pushing commits...');
         pushLoader.start();
         const pushResult = await pushCommits(scopeCwd, {
+          protectedBranches: config.git?.protectedBranches,
           requireVaultPush: shouldRequireVaultPush(ctx),
         });
 

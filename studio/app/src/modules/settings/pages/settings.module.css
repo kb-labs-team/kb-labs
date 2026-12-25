@@ -205,14 +205,124 @@
   border-bottom: 1px solid var(--border-primary);
 }
 
+/* Unified L1 hairline panel rhythm (matching /admin/platform/adapters & /marketplace/settings) */
+.panelSection {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panelSection + .panelSection {
+  margin-top: 24px;
+}
+
+.panelSectionHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.panelSectionHeader h2 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.panelSectionHeader p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.panel {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.panelDanger {
+  border-color: var(--status-error-border);
+}
+
+.panelRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.panelRow:last-child {
+  border-bottom: 0;
+}
+
+.panelRowContent {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.panelRowContent h3 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.panelRowContent p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.panelRowContent .panelRowNote {
+  margin: 2px 0 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.panelRowControl {
+  flex-shrink: 0;
+}
+
+.panelRowFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+.panelEmpty {
+  padding: 20px 16px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 19px;
+}
+
 .sectionRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  min-height: 44px;
-  padding: 6px 0;
+  gap: 12px;
+  min-height: 52px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--border-primary);
+}
+
+.sectionRow:last-child {
+  border-bottom: 0;
 }
 
 .sectionRowLabel {
@@ -223,6 +333,7 @@
   min-width: 0;
   color: var(--text-primary);
   font-size: 14px;
+  line-height: 20px;
   font-weight: 500;
 }
 
@@ -240,20 +351,26 @@
 
 .appRow {
   display: grid;
-  grid-template-columns: minmax(140px, 1fr) 190px 64px 72px;
+  grid-template-columns: minmax(120px, 1fr) minmax(200px, 248px) 124px 104px;
   align-items: center;
-  gap: 12px;
-  padding: 12px 0;
+  gap: 12px 16px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--border-primary);
 }
 
+.appRow:last-child {
+  border-bottom: 0;
+}
+
 .appRowHeader {
-  padding: 12px 0 6px;
+  padding: 10px 16px;
   color: var(--text-tertiary);
   font-size: 11px;
+  line-height: 16px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .srOnly {
@@ -278,6 +395,7 @@
 .appRowTitle {
   color: var(--text-primary);
   font-size: 14px;
+  line-height: 20px;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -293,6 +411,11 @@
   min-width: 0;
 }
 
+.appRowCheckbox {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .pinRow {
   display: flex;
   align-items: center;
@@ -303,7 +426,6 @@
   color: var(--text-primary);
   cursor: pointer;
 }
-
 
 .categoryHeader, .actions {
   display: flex;
@@ -319,7 +441,7 @@
 }
 
 .actions {
-  margin-top: 16px;
+  margin-top: 4px;
 }
 
 .policyNotice {
@@ -366,23 +488,27 @@
   .appRow {
     grid-template-columns: 1fr;
     gap: 10px;
-    padding: 12px;
-    border: 1px solid var(--border-hairline-strong, var(--border-primary));
-    border-radius: 10px;
-    background: var(--bg-secondary);
-    margin-bottom: 8px;
+    padding: 14px 16px;
   }
   .appRowControls {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px 14px;
+    gap: 10px 20px;
   }
-  .appRowSelect { width: 100%; }
+  .appRowSelect {
+    flex: 1 0 100%;
+    width: 100%;
+  }
 }
 
 @media (max-width: 600px) {
   .row { flex-wrap: wrap; gap: 8px; }
+  .panelRowWrap {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
   .overrideRowHeader {
     display: none;
   }

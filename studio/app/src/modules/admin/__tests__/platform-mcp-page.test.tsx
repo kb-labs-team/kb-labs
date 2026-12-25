@@ -1,0 +1,224 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AuthContext, type AuthState } from '@/auth/auth-provider';
+import { DataSourcesContext } from '@/providers/data-sources-provider';
+import type { DataSources, PlatformMcpServerConfig } from '@kb-labs/studio-data-client';
+import { PlatformMcpPage } from '../platform-mcp-page';
+
+vi.mock('@/providers/project-context-provider', () => ({
+  useProjectContext: () => ({
+    projectId: 'prj_demo',
+    isSwitchingProject: false,
+    setProjectId: vi.fn(),
+    finishProjectSwitch: vi.fn(),
+  }),
+  useOptionalProjectContext: () => ({
+    projectId: 'prj_demo',
+    isSwitchingProject: false,
+    setProjectId: vi.fn(),
+    finishProjectSwitch: vi.fn(),
+  }),
+}));
+
+function makeAuth(permissions: string[] = ['*']): AuthState {
+  return {
+    status: 'authenticated',
+    user: {
+      userId: 'u-1',
+      email: 'owner@example.com',
+      tenantId: 'default',
+      displayName: 'Owner',
+      principalKind: 'local',
+      accessMode: 'local',
+    },
+    permissions: new Set(permissions),
+    proxyLogoutNotice: false,
+    login: vi.fn(),
+    logout: vi.fn(),
+    refresh: vi.fn(),
+    setAuthState: vi.fn(),
+  } as unknown as AuthState;
+}
+
+function renderPage(opts: {
+  initialEntry?: string;
+  permissions?: string[];
+  platformServers?: PlatformMcpServerConfig[];
+  projectServers?: PlatformMcpServerConfig[];
+  saveMcpServer?: ReturnType<typeof vi.fn>;
+  testMcpServer?: ReturnType<typeof vi.fn>;
+} = {}) {
+  const saveMcpServer = opts.saveMcpServer ?? vi.fn(async (input) => ({
+    scope: input.scope,
+    projectId: input.projectId ?? undefined,
+    server: input.config,
+  }));
+  const removeMcpServer = vi.fn(async (input) => ({
+    scope: input.scope,
+    projectId: input.projectId ?? undefined,
+    id: input.id,
+    removed: true,
+  }));
+  const testMcpServer = opts.testMcpServer ?? vi.fn(async () => ({
+    discovery: {
+      serverId: 'linear',
+      tools: Array.from({ length: 24 }, (_, idx) => ({
+        name: `tool_${idx}`,
+        description: `Tool ${idx}`,
+        inputSchema: {},
+        definitionTokens: 10,
+      })),
+      definitionTokens: 240,
+    },
+  }));
+
+  const platformServers = opts.platformServers ?? [
+    {
+      id: 'shared-docs',
+      name: 'Shared Docs',
+      transport: 'http',
+      url: 'https://docs.example.com/mcp',
+      enabled: true,
+      allowedTools: ['search'],
+    },
+  ];
+  const projectServers = opts.projectServers ?? [];
+
+  const getMcpServers = vi.fn(async (scope: 'platform' | 'project', projectId?: string | null) => ({
+    scope,
+    ...(projectId ? { projectId } : {}),
+    servers: scope === 'platform' ? platformServers : projectServers,
+    inheritedPlatformServers: scope === 'project' ? platformServers : [],
+    effectiveServers:
+      scope === 'project'
+        ? [
+            ...platformServers.map((s) => ({ ...s, source: 'platform' as const })),
+            ...projectServers.map((s) => ({ ...s, source: 'project' as const })),
+          ]
+        : undefined,
+    builtin:
+      scope === 'project'
+        ? {
+            id: 'kb-labs' as const,
+            name: 'KB Labs' as const,
+            transport: 'http' as const,
+            url: `http://127.0.0.1:4020/api/v1/projects/${projectId ?? 'prj_demo'}/mcp`,
+          }
+        : undefined,
+    securedMode: false,
+    mcpAuthRequired: true,
+    canMintTokens: true,
+  }));
+
+  const sources = {
+    projects: {
+      list: vi.fn(async () => [
+        { id: 'prj_demo', name: 'Demo Project', path: '/tmp/demo', status: 'active' },
+      ]),
+    },
+    platform: {
+      getConfig: vi.fn(),
+      getMcpServers,
+      saveMcpServer,
+      removeMcpServer,
+      testMcpServer,
+    },
+  } as unknown as DataSources;
+
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <AuthContext.Provider value={makeAuth(opts.permissions)}>
+        <DataSourcesContext.Provider value={sources}>
+          <MemoryRouter initialEntries={[opts.initialEntry ?? '/admin/platform/mcp']}>
+            <PlatformMcpPage />
+          </MemoryRouter>
+        </DataSourcesContext.Provider>
+      </AuthContext.Provider>
+    </QueryClientProvider>,
+  );
+
+  return { saveMcpServer, removeMcpServer, testMcpServer, getMcpServers };
+}
+
+describe('PlatformMcpPage (ADR-0067 / S-374.3 / S-374.9 / S-413.2)', () => {
+  beforeEach(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: undefined,
+    });
+  });
+
+  // case: S-374.9
+  it('routes built-in KB Labs MCP activation through explicit confirmation and supports clipboard fallback', async () => {
+    const { saveMcpServer } = renderPage({ initialEntry: '/admin/platform/mcp?scope=project' });
+
+    await waitFor(() => expect(screen.getByText('Connect built-in KB Labs MCP')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Copy MCP config' }));
+    await waitFor(() => expect(screen.getByText(/Clipboard access is unavailable/i)).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect built-in KB Labs MCP' }));
+    await waitFor(() => expect(screen.getByText('Enable this server for agent use?')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(saveMcpServer).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect built-in KB Labs MCP' }));
+    await waitFor(() => expect(screen.getByText('Enable this server for agent use?')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Enable server' }));
+    await waitFor(() =>
+      expect(saveMcpServer).toHaveBeenCalledWith({
+        scope: 'project',
+        projectId: 'prj_demo',
+        config: {
+          id: 'kb-labs',
+          name: 'KB Labs',
+          transport: 'http',
+          url: 'http://127.0.0.1:4020/api/v1/projects/prj_demo/mcp',
+          enabled: true,
+          allowedTools: [],
+        },
+      }),
+    );
+  });
+
+  // case: S-374.3
+  it('tests a draft server only after confirmation and paginates discovered tools', async () => {
+    const { testMcpServer } = renderPage();
+
+    await waitFor(() => expect(screen.getByText('Shared Docs')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Add server' }));
+    fireEvent.change(screen.getByPlaceholderText('Linear'), { target: { value: 'Linear' } });
+    fireEvent.change(screen.getByPlaceholderText('linear'), { target: { value: 'linear' } });
+    fireEvent.change(screen.getByPlaceholderText('npx'), { target: { value: 'linear-mcp' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+    await waitFor(() => expect(screen.getByText('Test this MCP connection?')).toBeTruthy());
+    expect(testMcpServer).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm connection' }));
+    await waitFor(() => expect(screen.getByText('Connected')).toBeTruthy());
+    expect(screen.getByText(/0 \/ 24 selected/)).toBeTruthy();
+    expect(screen.getByText('1 / 2')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(screen.getByText('2 / 2')).toBeTruthy());
+  });
+
+  // case: S-413.2
+  it('renders external agent onboarding snippets on connect tab with UI Kit controls', async () => {
+    renderPage({ initialEntry: '/admin/platform/mcp?tab=connect&scope=project' });
+
+    await waitFor(() => expect(screen.getByText('External coding agent setup')).toBeTruthy());
+    expect(screen.getByText('Endpoint')).toBeTruthy();
+    fireEvent.click(screen.getByText('Codex CLI'));
+    expect(screen.getByText(/bearer_token_env_var = "KB_MCP_TOKEN"/)).toBeTruthy();
+    expect(screen.getByText('~/.codex/config.toml')).toBeTruthy();
+    expect(screen.getByText('Create MCP token')).toBeTruthy();
+  });
+});

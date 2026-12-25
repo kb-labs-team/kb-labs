@@ -57,3 +57,10 @@ export * from './error-envelope.js';
 // ADR-0052 platform-owned per-project plugin settings store.
 export * from './project-settings-store.js';
 export * from './plugin-settings-schema.js';
+
+// ADR-0066 staged platform adapter configuration and secret-ref hygiene.
+export * from './platform-adapter-config.js';
+
+// ADR-0067 platform-owned MCP server registry, layering, and target policy.
+export * from './mcp-servers-store.js';
+export * from './mcp-target-policy.js';

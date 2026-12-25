@@ -152,6 +152,36 @@ export function assertHumanOperator(ctx: PluginContextV3): void {
   }
 }
 
+/**
+ * Enforces `plugins:write` on shared project settings routes in secured mode
+ * (ADR-0065 / S-417.6). In local mode, access stays unrestricted.
+ */
+export function assertProjectPluginsWrite(ctx: PluginContextV3): void {
+  if (!isSecuredMode(ctx)) {
+    return;
+  }
+  const caller = ctx.caller;
+  if (!caller || caller.authenticated === false) {
+    throw new PluginError(
+      'Authenticated project administrator session required to access project plugin settings.',
+      'KB_AUTH_FORBIDDEN',
+      { permission: 'plugins:write' },
+    );
+  }
+  if (typeof caller.requirePermission === 'function') {
+    caller.requirePermission('plugins:write');
+    return;
+  }
+  if (typeof caller.hasPermission === 'function' && caller.hasPermission('plugins:write')) {
+    return;
+  }
+  throw new PluginError(
+    'Missing required permission "plugins:write" for project plugin settings.',
+    'KB_AUTH_FORBIDDEN',
+    { permission: 'plugins:write' },
+  );
+}
+
 function isBlockedIpv4Octets(a: number, b: number, c: number, d: number, securedMode: boolean): string | undefined {
   const ip = `${a}.${b}.${c}.${d}`;
   if (CLOUD_METADATA_HOSTS.has(ip)) {

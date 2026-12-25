@@ -17,6 +17,7 @@ export type {
   StudioPageEntry,
   StudioMenuEntry,
   StudioPanelEntry,
+  StudioSettingsRef,
 } from './manifest.js';
 
 export {
@@ -44,6 +45,7 @@ import type {
   StudioNavigationSection,
   StudioPageEntry,
   StudioPanelEntry,
+  StudioSettingsRef,
 } from './manifest.js';
 import type { LocalizedText, StudioPluginI18nV2 } from './i18n.js';
 
@@ -58,6 +60,12 @@ export interface StudioPluginEntryV2 {
   menus: StudioMenuEntry[];
   navigation?: { section: StudioNavigationSection };
   panel?: StudioPanelEntry;
+  /** Custom Settings page reference validated against declared `pages` (ADR-0065). */
+  settings?: StudioSettingsRef;
+  /** True when the plugin declares `configSection` and `settings.schema`. */
+  hasSettingsSchema?: boolean;
+  /** True when the plugin explicitly opts scalar keys into `settings.userOverridable`. */
+  hasUserOverridableSettings?: boolean;
   i18n?: StudioPluginI18nV2;
 }
 

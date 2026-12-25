@@ -17,10 +17,11 @@ import {
   type RegisteredServiceCommandOperation,
   type ServiceManifest,
 } from "@kb-labs/plugin-contracts";
-import { requireProjectContext, type PlatformAssemblyHook } from "@kb-labs/core-runtime";
+import { createProjectExecutionConfigResolver, requireProjectContext, type PlatformAssemblyHook } from "@kb-labs/core-runtime";
 import {
   installPlatformResolveHook,
   makeAssemblyHook,
+  setExecutionConfigResolver,
   type PlatformResolveHook,
 } from "@kb-labs/plugin-runtime";
 import { setup as setupRest } from "@kb-labs/rest-api-app";
@@ -200,6 +201,7 @@ export async function createProjectRuntimeConfig(
   // runtime in the same process (as in tests) can then install its own.
   let resolveHook: PlatformResolveHook | undefined;
   const releaseResolveHook = (): void => {
+    setExecutionConfigResolver(undefined);
     resolveHook?.deregister();
     resolveHook = undefined;
   };
@@ -209,6 +211,14 @@ export async function createProjectRuntimeConfig(
       anchors: options.moduleUrl ? [options.moduleUrl] : [],
       logger: ctx.logger.forComponent("platform-resolve"),
     });
+    setExecutionConfigResolver(
+      createProjectExecutionConfigResolver({
+        platformRoot: ctx.platformRoot,
+        projectId: options.projectId,
+        storeRoot: process.env.KB_HOME,
+        getManifests: () => ctx.runtime.catalog.snapshot().manifests,
+      }),
+    );
   };
 
   const serviceModules = modules.map((spec, index) =>

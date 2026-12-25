@@ -65,6 +65,7 @@ export const manifest = {
   configSection: 'commit',
   settings: {
     defaults: defaultCommitConfig,
+    userOverridable: ['llm.temperature'] as const,
     schema: {
       type: 'object',
       properties: {

@@ -105,16 +105,36 @@ export async function getCurrentBranch(cwd: string): Promise<string> {
   return branch.trim();
 }
 
+export const MANDATORY_PROTECTED_BRANCHES = [
+  "main",
+  "master",
+  "develop",
+  "release",
+  "production",
+] as const;
+
+function matchesBranchPattern(branch: string, pattern: string): boolean {
+  const normalizedBranch = branch.toLowerCase();
+  const normalizedPattern = pattern.trim().toLowerCase();
+  if (!normalizedPattern) {
+    return false;
+  }
+  if (normalizedPattern.endsWith("/*")) {
+    return normalizedBranch.startsWith(normalizedPattern.slice(0, -1));
+  }
+  return normalizedBranch === normalizedPattern;
+}
+
 /**
- * Check if branch is protected (main/master)
+ * Check if branch is protected by mandatory platform branches unioned with
+ * configured project/platform protected branches (ADR-0065).
  */
-export function isProtectedBranch(branch: string): boolean {
-  const protectedBranches = [
-    "main",
-    "master",
-    "develop",
-    "release",
-    "production",
-  ];
-  return protectedBranches.includes(branch.toLowerCase());
+export function isProtectedBranch(
+  branch: string,
+  configuredBranches?: readonly string[],
+): boolean {
+  if (MANDATORY_PROTECTED_BRANCHES.some((entry) => matchesBranchPattern(branch, entry))) {
+    return true;
+  }
+  return (configuredBranches ?? []).some((entry) => matchesBranchPattern(branch, entry));
 }

@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { declaredAdapterManifestPath, declaredManifestPath, loadAdapterManifest } from './adapter-manifest-loader.js';
+import {
+  declaredAdapterManifestPath,
+  declaredManifestPath,
+  loadAdapterManifest,
+  resolveInstalledAdapterPackageRoot,
+} from './adapter-manifest-loader.js';
 
 describe('package manifest declarations', () => {
   it('reads only the plugin package manifest declaration', () => {
@@ -148,5 +153,49 @@ describe('loadAdapterManifest', () => {
     await expect(loadAdapterManifest({ packageRoot })).resolves.toMatchObject({
       kind: 'failed', reason: expect.stringContaining('adapter manifest must declare schema "kb.adapter/1"'),
     });
+  });
+
+  it('resolves enabled lockfile-linked adapters and rejects disabled or escaping entries', async () => {
+    tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-adapter-manifest-lock-'));
+    const outsideRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-adapter-manifest-outside-'));
+    try {
+      const qdrantRoot = path.join(tempRoot, 'adapters', 'qdrant');
+      await fs.mkdir(qdrantRoot, { recursive: true });
+      await fs.writeFile(path.join(qdrantRoot, 'package.json'), JSON.stringify({
+        name: '@kb-labs/adapters-qdrant', type: 'module', kb: { adapter: { manifest: './manifest.mjs' } },
+      }));
+      await fs.writeFile(path.join(qdrantRoot, 'manifest.mjs'), `export const manifest = ${JSON.stringify({
+        schema: 'kb.adapter/1', manifestVersion: '1.0.0', id: 'qdrant', name: 'Qdrant Vector Store', version: '1.0.0',
+        type: 'core', implements: 'IVectorStore', networkRequired: true, configSchema: { url: { type: 'string' } },
+      })};`);
+
+      const disabledRoot = path.join(tempRoot, 'adapters', 'disabled');
+      await fs.mkdir(disabledRoot, { recursive: true });
+      await fs.writeFile(path.join(disabledRoot, 'package.json'), JSON.stringify({ name: '@kb-labs/adapters-disabled' }));
+
+      await fs.writeFile(path.join(outsideRoot, 'package.json'), JSON.stringify({ name: '@kb-labs/adapters-escape' }));
+      const escapeRel = path.relative(tempRoot, outsideRoot);
+
+      await fs.mkdir(path.join(tempRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(tempRoot, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        adapters: {
+          '@kb-labs/adapters-qdrant': { resolvedPath: './adapters/qdrant', enabled: true, source: 'platform' },
+          '@kb-labs/adapters-disabled': { resolvedPath: './adapters/disabled', enabled: false, source: 'platform' },
+          '@kb-labs/adapters-escape': { resolvedPath: escapeRel, enabled: true, source: 'platform' },
+        },
+      }));
+
+      expect(resolveInstalledAdapterPackageRoot('@kb-labs/adapters-qdrant', tempRoot)).toBe(qdrantRoot);
+      const loaded = await loadAdapterManifest({ spec: '@kb-labs/adapters-qdrant', platformRoot: tempRoot });
+      expect(loaded).toMatchObject({ kind: 'adapter', manifest: { id: 'qdrant' } });
+
+      expect(resolveInstalledAdapterPackageRoot('@kb-labs/adapters-disabled', tempRoot))
+        .toBe(path.join(tempRoot, 'node_modules', '@kb-labs', 'adapters-disabled'));
+      expect(resolveInstalledAdapterPackageRoot('@kb-labs/adapters-escape', tempRoot))
+        .toBe(path.join(tempRoot, 'node_modules', '@kb-labs', 'adapters-escape'));
+    } finally {
+      await fs.rm(outsideRoot, { recursive: true, force: true });
+    }
   });
 });

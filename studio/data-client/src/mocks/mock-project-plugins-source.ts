@@ -4,7 +4,13 @@
  */
 
 import { KBError, errorCodes } from '../errors/kb-error';
-import type { ProjectPluginEntry, ProjectPluginsDataSource } from '../sources/project-plugins-source';
+import type {
+  PatchPluginSettingsInput,
+  PluginSettingsDocument,
+  PluginSettingsScope,
+  ProjectPluginEntry,
+  ProjectPluginsDataSource,
+} from '../sources/project-plugins-source';
 
 export class MockProjectPluginsSource implements ProjectPluginsDataSource {
   private readonly byProject = new Map<string, ProjectPluginEntry[]>();
@@ -79,5 +85,41 @@ export class MockProjectPluginsSource implements ProjectPluginsDataSource {
 
   async disablePlugin(projectId: string, packageId: string): Promise<{ id: string; enabled: boolean }> {
     return this.setEnabled(projectId, packageId, false);
+  }
+
+  async getPluginSettings(
+    projectId: string,
+    pluginId: string,
+    scope: PluginSettingsScope,
+  ): Promise<PluginSettingsDocument> {
+    return {
+      pluginId,
+      projectId,
+      configSection: pluginId.replace(/^@[^/]+\//, ''),
+      scope,
+      schemaMode: 'json-schema',
+      schema: null,
+      values: {},
+      effectiveValues: {},
+      provenance: {},
+      revision: 'mock-rev-1',
+      userOverridable: [],
+    };
+  }
+
+  async patchPluginSettings(input: PatchPluginSettingsInput): Promise<PluginSettingsDocument> {
+    return {
+      pluginId: input.pluginId,
+      projectId: input.projectId,
+      configSection: input.pluginId.replace(/^@[^/]+\//, ''),
+      scope: input.scope,
+      schemaMode: 'json-schema',
+      schema: null,
+      values: { ...(input.set ?? {}) },
+      effectiveValues: { ...(input.set ?? {}) },
+      provenance: {},
+      revision: `mock-rev-${Date.now()}`,
+      userOverridable: [],
+    };
   }
 }

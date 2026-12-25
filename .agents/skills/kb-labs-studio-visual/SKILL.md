@@ -47,6 +47,8 @@ Keep a stable place for project selection, navigation and global status. Let the
 
 Run the 3-second scan test and apply the 4-tier hierarchy pyramid in [ux-hierarchy.md](references/ux-hierarchy.md): anchor context quietly (Tier 1), spotlight 1–2 dominant signals (Tier 2), give rows clean 3-level contrast (Tier 3), and progressively disclose raw IDs, JSON, and rare controls (Tier 4). Keep a strict attention budget — max 1 solid inverse primary CTA per active decision region, and reserve semantic color strictly for meaning, anomalies, and data series.
 
+- Follow **Section 6 — Human-First Interface Explanations & Microcopy** in [ux-hierarchy.md](references/ux-hierarchy.md): translate raw config/CLI keys into plain same-locale labels and 1-line outcome explanations, state scope/provenance/effect timing/secret rules right in place, fold `Withheld` walls into Tier-4 disclosures, and keep nested JSON inside styled `L2` accordions.
+
 ## SHOULD write native, outcome-led copy
 
 Follow [copy-and-localization.md](references/copy-and-localization.md) when drafting or translating EN/RU strings: transcreate rather than translating word-for-word, keep canonical technical terms (`Docker`, `Git`, `PR`, `CI/CD`, `Workflow`, `CLI`, `API`, `SDK`, `Canary`, `Stable`) intact, reserve raw flags and error codes for Tier 4 disclosures, design for 25–35% Russian string expansion, and use 3-form Slavic pluralization (`1 пакет` / `2 пакета` / `5 пакетов`). Use [kb-labs-product-copy](../kb-labs-product-copy/SKILL.md) for anti-slop checks on onboarding flows, empty states, modals, and error copy. Public website and docs work (`sites/web/**`) belongs to [kb-labs-web-visual](../kb-labs-web-visual/SKILL.md).

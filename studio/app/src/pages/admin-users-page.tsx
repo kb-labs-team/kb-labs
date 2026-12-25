@@ -25,6 +25,7 @@ import {
 } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '@/auth/auth-provider';
 import { RequirePermission } from '@/auth/guards';
+import { getStudioAccess } from '@/auth/studio-access';
 import { authClient } from '../auth/shared-client.js';
 import { AdminInvitesPage } from './admin-invites-page.js';
 import type { RoleRecord } from './admin-roles-page.js';
@@ -557,6 +558,51 @@ function UsersList() {
 }
 
 export function AdminUsersPage() {
+  const { t } = useLocale();
+  const auth = useAuth();
+  const access = getStudioAccess(auth);
+
+  if (access.isMachine) {
+    const isLocal = auth.status === 'authenticated' && (
+      auth.user.namespaceId === 'local' || auth.user.accessMode === 'local'
+    );
+    return (
+      <UIPage width="narrow">
+        <UIPageHeader
+          title={t('admin.users.title', undefined, 'Users')}
+          description={t(
+            'admin.users.description',
+            undefined,
+            'Manage workspace members, assign roles, and control account access.',
+          )}
+        />
+        <section className={`${styles.panel} ${styles.noticePanel}`}>
+          <div className={styles.noticeHeader}>
+            <UIIcon name="lock" size="sm" />
+            <h2 className={styles.noticeTitle}>
+              {isLocal
+                ? t('admin.users.securedModeTitle', undefined, 'Secured mode required')
+                : t('admin.users.humanAccountTitle', undefined, 'Human account required')}
+            </h2>
+          </div>
+          <p className={styles.noticeDescription}>
+            {isLocal
+              ? t(
+                  'admin.users.securedModeDescription',
+                  undefined,
+                  'User management controls member accounts, role assignments, and password resets. Secured mode is required because local mode runs with a single operator session without individual user accounts.',
+                )
+              : t(
+                  'admin.users.humanAccountDescription',
+                  undefined,
+                  'Sign in with a human administrator account to manage users and their roles.',
+                )}
+          </p>
+        </section>
+      </UIPage>
+    );
+  }
+
   return (
     <RequirePermission permission="users:read">
       <UsersList />

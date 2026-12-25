@@ -27,6 +27,11 @@ import { RawManifestDrawer } from '../components/plugin-detail/raw-manifest-draw
 import { PluginAIAssistantModal } from '../components/plugin-ai-assistant-modal';
 import { SharePluginModal } from '../components/share-plugin-modal';
 import { useAuth } from '@/auth/auth-provider';
+import {
+  canOpenPluginSettings,
+  resolveEffectivePluginSettingsMeta,
+  resolvePluginSettingsTarget,
+} from '../utils/plugin-settings-navigation';
 import { canManageInstalledPackage } from '../model/marketplace-access';
 import { formatAdapterSlotLabel, getAdapterDisplayName, type PackageKind } from '../model/marketplace-catalog';
 
@@ -338,6 +343,29 @@ export function InstalledPackageDetailPage() {
     <UIPageHeader title={name} description={description}
       actions={<>
         {page && <UIButton variant="primary" onClick={() => navigate(page.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton>}
+        {isPlugin && (() => {
+          const manifestSettings = manifest
+            ? {
+                ...(manifest.studio?.settings?.pageId ? { customPageId: manifest.studio.settings.pageId } : {}),
+                ...(manifest.studio?.settings?.query ? { customQuery: manifest.studio.settings.query } : {}),
+                hasSchema: Boolean(manifest.configSection && manifest.settings?.schema),
+                hasUserOverridable: Boolean(manifest.settings?.userOverridable?.length),
+              }
+            : undefined;
+          const effectiveMeta = resolveEffectivePluginSettingsMeta({
+            pluginId: entry.id,
+            settingsMeta: entry.settingsMeta,
+            registryPlugins: registry.plugins,
+            manifestSettings,
+            permissions: auth.status === 'authenticated' ? auth.permissions : undefined,
+            authEnabled: auth.status === 'authenticated' && Boolean(auth.enforcePluginAccess),
+          });
+          return canOpenPluginSettings(effectiveMeta) ? (
+            <UIButton onClick={() => navigate(resolvePluginSettingsTarget(entry.id, effectiveMeta, registry.plugins))}>
+              {t('plugins.settings.openButton', undefined, 'Settings')}
+            </UIButton>
+          ) : null;
+        })()}
         <UIButton icon={<UIIcon name="export" />} onClick={() => setShareOpen(true)}>{t('plugins.detail.share', undefined, 'Share')}</UIButton>
         {canRemove && <UIButton danger onClick={() => setRemoving(true)}>{t('plugins.common.remove', undefined, 'Remove')}</UIButton>}
         {manifestEntry && <UIButton icon={<UIIcon name="QuestionCircleOutlined" />} onClick={() => setAiOpen(true)}>{t('plugins.common.aiAssistant', undefined, 'AI Assistant')}</UIButton>}

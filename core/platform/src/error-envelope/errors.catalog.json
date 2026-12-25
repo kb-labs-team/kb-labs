@@ -686,6 +686,17 @@
       "httpStatus": 500
     },
     {
+      "code": "KB_CONFIG_READ_ONLY",
+      "area": "config",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Platform configuration is read-only in this deployment.",
+      "hint": "Manage platform configuration through your deployment or GitOps workflow.",
+      "httpStatus": 403
+    },
+    {
       "code": "KB_CONFIG_SECRET_MISSING",
       "httpStatus": 400,
       "area": "config",
@@ -1179,6 +1190,17 @@
       "message": "The host responds but module {module} is unhealthy.",
       "hint": "Run \"kb-create restart\" or \"kb-create doctor\".",
       "httpStatus": 500
+    },
+    {
+      "code": "KB_RESTART_UNAVAILABLE",
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Automatic host restart is unavailable in this environment.",
+      "hint": "Restart the host manually using your process supervisor or deployment tool.",
+      "httpStatus": 503
     },
     {
       "code": "KB_RESTART_WORK_IN_FLIGHT",
@@ -2285,7 +2307,18 @@
       "processExitClass": "operation-failure",
       "message": "Plugin setting {path} is invalid.",
       "hint": "Correct {path} to match the plugin's declared settings schema, then retry.",
-      "httpStatus": 500
+      "httpStatus": 400
+    },
+    {
+      "code": "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN",
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Plugin setting {path} cannot be overridden at user scope.",
+      "hint": "Only settings listed in the plugin manifest's userOverridable list may be customized per user.",
+      "httpStatus": 403
     },
     {
       "code": "KB_PLUGIN_SETTINGS_SCHEMA_INVALID",

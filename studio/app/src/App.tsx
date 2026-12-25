@@ -36,7 +36,9 @@ export function App() {
                   <DevToolsProvider>
                     <EventBusProvider>
                       <RouterProvider router={router} />
-                      <ReactQueryDevtools initialIsOpen={false} />
+                      {typeof window !== 'undefined' && window.localStorage.getItem('kb-studio-rq-devtools') === '1' && (
+                        <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-left" />
+                      )}
                     </EventBusProvider>
                     <DevToolsPanel />
                   </DevToolsProvider>

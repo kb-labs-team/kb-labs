@@ -7,7 +7,7 @@ describe('registry command access', () => {
     const config = {
       navigate: vi.fn(), resolvedTheme: 'light' as const, toggleTheme: vi.fn(),
       refreshRegistry: vi.fn(), invalidateCache: vi.fn(), copyRegistryUrl: vi.fn(),
-      access: { canAdminister: false, canViewPlatform: false, canViewUsers: false, canViewInvites: false, isMachine: false },
+      access: { canAdminister: false, canViewPlatform: false, canViewMcp: false, canViewUsers: false, canViewInvites: false, isMachine: false },
     };
     expect(getCommands({ ...config, canInvalidateCache: false }).some(item => item.id === 'action-invalidate-cache')).toBe(false);
     expect(getCommands({ ...config, canInvalidateCache: true }).some(item => item.id === 'action-invalidate-cache')).toBe(true);

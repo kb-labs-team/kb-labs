@@ -36,7 +36,7 @@ function formatShortIntegrity(integrity: string | undefined): string | null {
   return digest ? `${algo}:${digest}` : null;
 }
 
-export function PackageRow({ kind, name, identity, version, integrity, source, scope, icon, description, badges, detailPath, enabled, pending, openPath, onToggle, onRemove }: {
+export function PackageRow({ kind, name, identity, version, integrity, source, scope, icon, description, badges, detailPath, enabled, pending, openPath, settingsPath, onToggle, onRemove }: {
   kind: PackageKind;
   name: string;
   identity: string;
@@ -51,6 +51,7 @@ export function PackageRow({ kind, name, identity, version, integrity, source, s
   enabled?: boolean;
   pending?: boolean;
   openPath?: string;
+  settingsPath?: string;
   onToggle?: (enabled: boolean) => void;
   onRemove?: () => void;
 }) {
@@ -87,6 +88,9 @@ export function PackageRow({ kind, name, identity, version, integrity, source, s
       </div>
       <div className={styles.rowActions}>
         {onToggle && <UISwitch aria-label={t('plugins.installed.enableAria', { name }, 'Enable {name}')} checked={enabled} loading={pending} onChange={onToggle} />}
+        {settingsPath && <UIButton variant="default" size="sm" onClick={() => navigate(settingsPath)}>
+          {t('plugins.settings.openButton', undefined, 'Settings')}
+        </UIButton>}
         {openPath && <UIButton variant="default" size="sm" onClick={() => navigate(openPath)}>
           {t('plugins.common.open', undefined, 'Open')} <UIIcon name="arrow-right" size="xs" />
         </UIButton>}

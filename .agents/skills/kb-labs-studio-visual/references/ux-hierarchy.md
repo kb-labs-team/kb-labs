@@ -70,3 +70,17 @@ Let the job of the screen dictate its reading order and dominant accent:
 - **Template Sameness:** Swapping the title turns one plugin into another because every screen blindly stacks `Title → Slogan → 4 KPI boxes → Filter bar → Boxed table`. Shape the page around its actual decision.
 - **Unbounded Preview Lists (>6 rows) & Asymmetric Card Rows:** Dumping 17+ items into a dashboard card stretches its sibling into a black void and breaks scanning. Cap summary lists at 5–6 priority-sorted rows with `Show all (N)` / `View all →`, and stretch horizontal card rows to equal height with 2-line clamped descriptions.
 - **Phantom Viewport Overflow (`100vh` inside shell):** Using `100vh`/`100dvh` inside `.content` adds an unnecessary 44px scrollbar on short or full-bleed screens (like chat workspaces). Always size inner containers to `min-height: 100%` / `flex: 1`.
+
+---
+
+## 6. Human-First Interface Explanations & Microcopy (UI ≠ CLI)
+
+Studio is a product for people, not a graphical wrapper over JSON/CLI keys. Every configuration screen, drawer, and state banner must explain *what changes*, *where it applies*, and *when it takes effect* in plain human language.
+
+- **Translate config and CLI identifiers into user outcomes:** Never expose raw camelCase or dotted keys (`llm.maxTokens`, `logPersistence.flushInterval`, `adapter:llm`, `Save llm`, `Url`) or internal protocol/schema jargon (`Enable Messages output_config.effort…`) as primary labels, CTA verbs, or helper text. Pair a concise human label (`URL`, `Timeout (ms)`, `Log level`, `Save`) with a single-line description of what the option changes for the user — strictly in the same locale as the rest of the screen (zero RU-label + EN-description mixes).
+- **Explain scope, provenance, effect timing, and security in place:**
+  - **Effect timing:** State clearly whether edits apply immediately (`Changes apply on the next run — no host restart required`) or stay isolated until activation (`Changes stay isolated until you restart the host`).
+  - **Inline provenance:** Show quiet muted inline notes (`Inherited from platform`, `Customized` + `Reset to inherited`) instead of noisy status tag soup.
+  - **Secrets without plaintext:** For secret options, show an `${ENV_VAR}` placeholder, a read-only presence dot (`Set in host environment (VAR)` / `Not set in host environment (VAR)`), and one short sentence explaining that plaintext secrets are never stored.
+  - **Withheld parameters (no `Withheld` walls):** Never drown visible configuration values under a wall of repeated `Withheld` / `Скрыто` rows above the fold. Render readable settings with explicit units (`5000 ms`, `tabular-nums`) and collapse hidden paths into one Tier-4 disclosure (`Withheld parameters (N)`) explaining why they are hidden plus a direct link to the screen where providers are managed (`Open Adapters →`).
+- **Progressive disclosure and clean formatting:** Keep nested JSON objects inside styled `L2` `Advanced (JSON)` accordions (never `[object Object]`). Infer clean numeric input steps so integer timeouts display as `120000` (never `120000.0`). Omit duplicate package ID captions beneath selects that already show the package name. Never render literal markdown backticks in prose copy.

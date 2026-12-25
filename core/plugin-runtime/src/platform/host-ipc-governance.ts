@@ -203,13 +203,14 @@ export function createHostGovernedIpcPlatform(
     const rawConfig = rawPlatform.config;
     config = {
       getConfig: async (productId, profileId) => {
-        if (productId !== allowedSection) {
+        const target = productId ?? allowedSection;
+        if (target !== allowedSection) {
           throw new PermissionError(
-            `Config section '${productId}' is not permitted; only '${allowedSection}' is allowed`,
+            `Config section '${target}' is not permitted; only '${allowedSection}' is allowed`,
             { plugin: descriptor.pluginId, permission: 'config' },
           );
         }
-        return rawConfig.getConfig(productId, profileId);
+        return rawConfig.getConfig(target, profileId);
       },
       getRawConfig: async () => {
         throw new PermissionError(

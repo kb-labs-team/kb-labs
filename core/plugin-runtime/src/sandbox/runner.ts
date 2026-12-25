@@ -119,15 +119,10 @@ export async function runInProcess<T = unknown>(
     cwd,
     outdir,
     environment,
+    platformRoot: hostPlatformRoot ?? process.env.KB_PLATFORM_ROOT,
     adapterMiddlewares,
     alreadyGoverned,
   });
-
-  // Set __KB_CONFIG_SECTION__ for useConfig() auto-detection (in-process mode)
-  if (descriptor.configSection) {
-    const globalWithConfig = globalThis as typeof globalThis & { __KB_CONFIG_SECTION__?: string };
-    globalWithConfig.__KB_CONFIG_SECTION__ = descriptor.configSection;
-  }
 
   // Analytics scope injection for plugin execution
   // Save original source before overriding (for in-process mode)
@@ -183,8 +178,16 @@ export async function runInProcess<T = unknown>(
       );
     }
 
+    // Pre-resolve immutable execution-scoped config snapshot before invoking handler
+    // so both `ctx.config` and `await useConfig()` see the same snapshot with zero
+    // cross-plugin / cross-user global state mutation (ADR-0065).
+    if (descriptor.configSection && context.platform.config) {
+      const snapshot = await context.platform.config.getConfig(descriptor.configSection);
+      (context as { config?: unknown }).config = snapshot;
+    }
+
     // Execute handler within platform + runtime contexts (AsyncLocalStorage).
-    // platformContext → usePlatform()/useLLM()/etc. return governed platform
+    // platformContext → usePlatform()/useLLM()/useConfig()/etc. return governed platform
     // runtimeContext → useEnv()/useFS()/useFetch() return sandboxed shims
     const handlerInput = descriptor.hostType === 'ws'
       ? rehydrateWSInput(input as WSInputReference, platform.websocket)

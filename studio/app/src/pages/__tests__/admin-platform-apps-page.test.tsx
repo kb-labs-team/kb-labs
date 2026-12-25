@@ -301,4 +301,32 @@ describe('AdminPlatformAppsPage', () => {
     expect(screen.queryByRole('button', { name: 'Register app' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull();
   });
+
+  it('renders its own Platform apps title and secured-mode notice without an inline Back link in local mode', () => {
+    const fetch = vi.fn().mockResolvedValue({ apps: [] });
+    _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
+
+    render(
+      <AuthContext.Provider value={makeAuth({
+        user: {
+          userId: 'local-admin',
+          email: 'local-admin',
+          tenantId: 'local',
+          namespaceId: 'local',
+          accessMode: 'local',
+          principalKind: 'local',
+        },
+        permissions: new Set(['*']),
+      })}>
+        <MemoryRouter>
+          <AdminPlatformAppsPage />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Platform apps' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Secured mode required' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Back/i })).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });

@@ -40,11 +40,65 @@ type QueueSummary struct {
 
 // StatusResponse is the body of GET /v1/status.
 type StatusResponse struct {
-	OK             bool         `json:"ok"`
-	Protocol       int          `json:"protocol"`
-	Launcher       LauncherInfo `json:"launcher"`
-	Host           host.Status  `json:"host"`
-	UpdateRequests QueueSummary `json:"updateRequests"`
+	OK                   bool              `json:"ok"`
+	Protocol             int               `json:"protocol"`
+	Launcher             LauncherInfo      `json:"launcher"`
+	Host                 host.Status       `json:"host"`
+	UpdateRequests       QueueSummary      `json:"updateRequests"`
+	LastRestartOperation *RestartOperation `json:"lastRestartOperation,omitempty"`
+}
+
+// RestartOperation describes a durable two-phase async host restart (ADR-0066).
+type RestartOperation struct {
+	OperationID          string     `json:"operationId"`
+	Status               string     `json:"status"`
+	Interrupt            bool       `json:"interrupt,omitempty"`
+	PriorBootID          string     `json:"priorBootId,omitempty"`
+	NewBootID            string     `json:"newBootId,omitempty"`
+	TargetConfigRevision string     `json:"targetConfigRevision,omitempty"`
+	ActiveConfigRevision string     `json:"activeConfigRevision,omitempty"`
+	RolledBack           bool       `json:"rolledBack,omitempty"`
+	FailureReason        string     `json:"failureReason,omitempty"`
+	NextCommand          string     `json:"nextCommand,omitempty"`
+	RequestedBy          string     `json:"requestedBy,omitempty"`
+	StartedAt            time.Time  `json:"startedAt"`
+	UpdatedAt            time.Time  `json:"updatedAt"`
+	FinishedAt           *time.Time `json:"finishedAt,omitempty"`
+}
+
+// PrepareRestartRequest is the body of POST /v1/host/restart/prepare.
+type PrepareRestartRequest struct {
+	Interrupt            bool   `json:"interrupt,omitempty"`
+	PriorBootID          string `json:"priorBootId,omitempty"`
+	TargetConfigRevision string `json:"targetConfigRevision,omitempty"`
+	RequestedBy          string `json:"requestedBy,omitempty"`
+}
+
+// PrepareRestartResponse is the 200 body of POST /v1/host/restart/prepare.
+type PrepareRestartResponse struct {
+	OK           bool             `json:"ok"`
+	Protocol     int              `json:"protocol"`
+	Deduplicated bool             `json:"deduplicated"`
+	Operation    RestartOperation `json:"operation"`
+}
+
+// CommitRestartRequest is the body of POST /v1/host/restart/commit.
+type CommitRestartRequest struct {
+	OperationID string `json:"operationId"`
+}
+
+// CommitRestartResponse is the 202 body of POST /v1/host/restart/commit.
+type CommitRestartResponse struct {
+	OK        bool             `json:"ok"`
+	Protocol  int              `json:"protocol"`
+	Operation RestartOperation `json:"operation"`
+}
+
+// RestartOperationResponse is the 200 body of GET /v1/host/restart/{id}.
+type RestartOperationResponse struct {
+	OK        bool             `json:"ok"`
+	Protocol  int              `json:"protocol"`
+	Operation RestartOperation `json:"operation"`
 }
 
 // RestartRequest controls whether the caller explicitly interrupts active work.

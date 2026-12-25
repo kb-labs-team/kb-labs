@@ -8,10 +8,17 @@
 export {
   createPluginContextV3,
   materializeCallerContext,
+  createExecutionScopedConfig,
+  freezeConfigSnapshot,
+  getExecutionConfigResolver,
+  resolveEligibleConfigUserId,
+  setExecutionConfigResolver,
   createTraceContext,
   createStreamingUI,
   type CreateContextOptions,
   type CreateContextResult,
+  type ExecutionConfigResolver,
+  type ExecutionConfigResolverInput,
   type CreateTraceContextOptions,
 } from './context/index.js';
 

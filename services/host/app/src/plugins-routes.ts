@@ -26,6 +26,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   PERMISSIONS,
   permissionSetAllows,
+  pluginAccessPermissionId,
   type AuthenticatedPrincipal,
 } from "@kb-labs/core-contracts";
 import {
@@ -73,6 +74,8 @@ export interface PluginsRoutesOptions {
   getRbac?: () => PluginsRbacDeps | undefined;
   /** Optional shared proposal service (allows Host to reconcile Activity Center answers across runtimes). */
   proposalService?: PluginEnableProposalService;
+  /** Optional callback to inspect installed plugin manifests for settings metadata. */
+  getCatalogManifests?: () => ReadonlyArray<PluginCatalogManifestEntry>;
 }
 
 interface EnableDisableBody {
@@ -441,7 +444,46 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
           const data = await (auth
             ? marketplace.listPackages(params, auth)
             : marketplace.listPackages(params));
-          return sendData(reply, data.entries);
+          const catalogManifests = options.getCatalogManifests?.() ?? options.getRbac?.()?.getCatalogManifests?.() ?? [];
+          const manifestById = new Map(catalogManifests.map((m) => [m.pluginId, m.manifest]));
+          const callerPerms = auth?.permissions;
+          const entries = (Array.isArray(data.entries) ? data.entries : []).map((entry) => {
+            const pkg = entry as { id?: string };
+            const manifest = pkg.id ? (manifestById.get(pkg.id) as {
+              configSection?: string;
+              settings?: { schema?: unknown; userOverridable?: readonly string[] };
+              studio?: {
+                pages?: ReadonlyArray<{ id: string }>;
+                settings?: { pageId: string; query?: Record<string, string> };
+              };
+            } | undefined) : undefined;
+            if (!manifest || !pkg.id) {
+              return entry;
+            }
+            const hasAccess = !authEnabled || (callerPerms ? permissionSetAllows(callerPerms, pluginAccessPermissionId(pkg.id), pkg.id) : false);
+            const canEditProject = !authEnabled || (hasAccess && Boolean(callerPerms && permissionSetAllows(callerPerms, PERMISSIONS.PLUGINS_WRITE, pkg.id)));
+            const hasUserOverridable = Boolean(manifest.settings?.userOverridable?.length);
+            const canEditUser = hasAccess && hasUserOverridable;
+            const customRef = manifest.studio?.settings;
+            const hasValidCustomPage = Boolean(
+              customRef?.pageId && manifest.studio?.pages?.some((p) => p.id === customRef.pageId),
+            );
+            const hasSchema = Boolean(manifest.configSection && manifest.settings?.schema);
+            if (!hasValidCustomPage && !hasSchema) {
+              return entry;
+            }
+            return {
+              ...entry,
+              settingsMeta: {
+                mode: hasValidCustomPage ? "custom" : "schema",
+                ...(hasValidCustomPage && customRef ? { pageId: customRef.pageId, ...(customRef.query ? { query: customRef.query } : {}) } : {}),
+                ...(hasSchema ? { configSection: manifest.configSection, hasUserOverridable } : {}),
+                canEditProject,
+                canEditUser,
+              },
+            };
+          });
+          return sendData(reply, entries);
         } catch (error) {
           if (error instanceof MarketplaceClientError) {
             return sendPluginError(request, reply, marketplaceErrorEnvelope(error), error);

@@ -13,7 +13,7 @@ import {
   type IServiceTransport,
 } from "@kb-labs/core-platform";
 import { requireProjectContext, resolveDeploymentTopology } from "@kb-labs/core-runtime";
-import { loadEffectiveConfig } from "@kb-labs/core-config";
+import { loadEffectiveConfig, readLivePlatformConfigRevision } from "@kb-labs/core-config";
 import {
   createInMemoryDocumentDatabase,
   createInMemoryKVStore,
@@ -72,7 +72,7 @@ import {
 import { loadGatewayConfig } from "./config.js";
 import { assertDeploymentAuth, resolveAccess, resolveBootstrapTenantId } from "./access.js";
 import { resolveGatewayPressureConfig } from "@kb-labs/gateway-contracts";
-import { createServer, type DistributedExecutionServerOptions, type UserAuthServerDeps } from "./server.js";
+import { createServer, type DistributedExecutionServerOptions, type GatewayPlatformAdminOptions, type UserAuthServerDeps } from "./server.js";
 import { HostRegistry } from "./hosts/registry.js";
 import { globalDispatcher } from "./hosts/dispatcher.js";
 import { stripPreviewTokenFromUrl } from "./preview/routes.js";
@@ -145,6 +145,8 @@ export interface GatewayEmbedOptions {
   ) => Promise<boolean>;
   /** Callback invoked once ADR-0063 stores and PolicyPDP are initialized so embedding host routes share them. */
   onUserAuthReady?: (userAuth: UserAuthServerDeps) => void;
+  /** Optional host-supplied bootId, activeConfigRevision, and live admin capabilities metadata (ADR-0066). */
+  platformAdmin?: GatewayPlatformAdminOptions;
   /** Optional project residency lookup (`local-only` / `prefer-local` / `prefer-cloud`). */
   resolveProjectResidency?: DistributedExecutionServerOptions['resolveProjectResidency'];
   /** Optional override for control-plane `workspace: 'none'` execution. */
@@ -772,6 +774,10 @@ export async function startGateway(
     }));
   }
 
+  const liveRevision = await readLivePlatformConfigRevision(platformRoot)
+    .then((snap) => snap.revision)
+    .catch(() => undefined);
+
   const distributedFlag = process.env.KB_DISTRIBUTED_EXECUTION === "true";
   const allowEphemeralDistributedQueue =
     process.env.KB_ALLOW_EPHEMERAL_DISTRIBUTED_QUEUE === "true";
@@ -1091,6 +1097,10 @@ export async function startGateway(
     options.stateDaemonSecret,
     options.internalSecret,
     distributedExecution,
+    {
+      ...options.platformAdmin,
+      activeConfigRevision: options.platformAdmin?.activeConfigRevision ?? liveRevision,
+    },
   );
 
   // 11. Listen

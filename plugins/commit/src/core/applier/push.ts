@@ -53,7 +53,7 @@ export async function pushCommits(cwd: string, options?: PushCommitsOptions): Pr
     const branch = await getCurrentBranch(cwd);
 
     // Warn about protected branches with force push
-    if (options?.force && isProtectedBranch(branch)) {
+    if (options?.force && isProtectedBranch(branch, options?.protectedBranches)) {
       return {
         success: false,
         remote,

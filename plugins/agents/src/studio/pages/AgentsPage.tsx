@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, useReducer, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   useData, useMutateData, useWebSocket, usePluginI18n,
   UIInput, UIInputTextArea, UIDropzone, UIButton, UIMenu, UIDropdown, UIPopover, UIModal, useUIMessage, useProjectScope,
@@ -18,7 +18,7 @@ import { ToolApprovals } from '../components/ToolApprovals';
 import { RunActivity } from '../components/RunActivity';
 import { ConversationView } from '../components/ConversationView';
 import { AgentProjectSettings, useProjectSkills } from '../components/AgentProjectSettings';
-import { McpProposals } from '../components/McpSettings';
+import { McpProposals } from '../components/McpProposals';
 import {
   createInitialState, loadProjection, setTurn, advanceSeq, applyDelta, reconcileOptimistic,
   type TurnReducerState,
@@ -208,6 +208,7 @@ function AgentsPage() {
     return () => media.removeEventListener('change', update);
   }, []);
 
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(
     () => searchParams.get('session'),
@@ -1156,7 +1157,7 @@ function AgentsPage() {
               <WorkspaceChoice workspace={workspace} onWorkspace={setWorkspace} disabled={isRunning}
                 open={workspaceOpen} onOpenChange={setWorkspaceOpen} />
               <AccessProfileChoice value={accessProfile} onChange={setAccessProfile} disabled={isRunning} />
-              <UIButton size="small" variant="text" onClick={() => openSettings('connect')}
+              <UIButton size="small" variant="text" onClick={() => navigate('/admin/platform/mcp?tab=connect')}
                 icon={<UIIcon name="ApiOutlined" size="sm" />}>
                 {t('page.connectExternalMcp', undefined, 'Connect external agent')}
               </UIButton>

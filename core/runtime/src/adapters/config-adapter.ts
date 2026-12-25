@@ -43,7 +43,10 @@ export class ConfigAdapter implements IConfig {
    * const workflowConfig = await config.getConfig('workflow', 'production');
    * ```
    */
-  async getConfig(productId: string, profileId?: string): Promise<unknown> {
+  async getConfig(productId?: string, profileId?: string): Promise<unknown> {
+    if (!productId) {
+      return undefined;
+    }
     // Prefer the effective config (raw + platform-owned project overlays) so
     // scenario overlays reach plugin config sections; fall back to raw when
     // no overlays applied.
@@ -53,20 +56,34 @@ export class ConfigAdapter implements IConfig {
       return undefined;
     }
 
+    // Canonical ADR-0052 plugin settings structure: plugins.<configSection>.
+    const pluginsSection = (rawConfig as { plugins?: unknown }).plugins;
+    if (
+      pluginsSection !== null &&
+      typeof pluginsSection === 'object' &&
+      !Array.isArray(pluginsSection) &&
+      Object.prototype.hasOwnProperty.call(pluginsSection, productId)
+    ) {
+      const section = (pluginsSection as Record<string, unknown>)[productId];
+      if (section !== undefined) {
+        return section;
+      }
+    }
+
     const effectiveProfileId = profileId ?? process.env.KB_PROFILE ?? 'default';
 
-    // Try profiles v2 structure first
+    // Try profiles v2 structure next
     if (rawConfig.profiles && Array.isArray(rawConfig.profiles)) {
       type RawProfile = { id?: string; products?: Record<string, unknown> };
       const profiles = rawConfig.profiles as RawProfile[];
       const profile = profiles.find((p) => p.id === effectiveProfileId) ?? profiles[0];
-      if (profile?.products?.[productId]) {
+      if (profile?.products?.[productId] !== undefined) {
         return profile.products[productId];
       }
     }
 
-    // Fallback to legacy structure
-    if (rawConfig[productId]) {
+    // Fallback to legacy flat structure (exact key match)
+    if (rawConfig[productId] !== undefined) {
       return rawConfig[productId];
     }
 

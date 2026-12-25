@@ -11,12 +11,13 @@
  * config. See ADR-0043 and docs/architecture/target/04-topology.md.
  */
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import type { HttpServiceTransport } from "@kb-labs/shared-http/service-transport";
 import {
   loadEffectiveConfig,
+  readLivePlatformConfigRevision,
   validatePlatformAdapterOptions,
 } from "@kb-labs/core-config";
 import {
@@ -78,6 +79,11 @@ import { createProjectRouting } from "./project-runtime/routing.js";
 import { findScheduledProjects } from "./project-runtime/workflow-schedules.js";
 import { createProjectsRoutes, buildHostPrincipalFromRequest, type HostRbacDeps } from "./projects-routes.js";
 import { createPluginsRoutes, syncHostPluginRbacCatalog } from "./plugins-routes.js";
+import { createPluginSettingsRoutes } from "./plugin-settings-routes.js";
+import { createLauncherControlClient, type LauncherControlClient } from "./launcher-control-client.js";
+import { buildPlatformAdminMeta, createPlatformAdaptersRoutes } from "./platform-adapters-routes.js";
+import { createPlatformMcpRoutes } from "./platform-mcp-routes.js";
+import { discoverAdapters } from "@kb-labs/core-runtime";
 import { createOnboardingRoute } from "./onboarding-route.js";
 import { createPluginEnableProposalService } from "./plugin-enable-proposals.js";
 import { sendData, sendEnvelope } from "./envelope.js";
@@ -353,6 +359,8 @@ export interface HostOptions {
   /** Machine-level project registry; defaults to the one under `KB_HOME` (`~/.kb`). */
   projectRegistry?: IProjectRegistry & Partial<Pick<ProjectRegistry, "openRegistration" | "withActiveRegistration">>;
   projectRuntime?: ProjectRuntimeOverrides;
+  /** Optional launcher control client override (used in tests). */
+  launcherClient?: LauncherControlClient;
 }
 
 /** The `kb-project-runtime` executable that ships with this install. */
@@ -749,6 +757,13 @@ export async function createHostConfig(
           })
         : undefined;
       const stopPluginEnablePoller = pluginEnableProposals?.startPolling();
+      const pluginSettingsRoutes = createPluginSettingsRoutes({
+        platformRoot: ctx.platformRoot,
+        registry,
+        authEnabled,
+        getManifests: () => ctx.runtime.catalog.snapshot().manifests,
+        getRbac: getPluginsRbac,
+      });
       const pluginsRoutes = pluginMarketplace
         ? [
             createPluginsRoutes({
@@ -759,6 +774,7 @@ export async function createHostConfig(
               marketplace: pluginMarketplace,
               authEnabled,
               getRbac: getPluginsRbac,
+              getCatalogManifests: () => ctx.runtime.catalog.snapshot().manifests,
             }),
           ]
         : [];
@@ -829,11 +845,77 @@ export async function createHostConfig(
         manager,
         logger,
       });
+      const bootId = randomUUID();
+      const activeConfigRevision = await readLivePlatformConfigRevision(ctx.platformRoot)
+        .then((snap) => snap.revision)
+        .catch(() => "unknown");
+      const launcherClient =
+        options.launcherClient ??
+        createLauncherControlClient({ platformRoot: ctx.platformRoot });
+      const platformAdaptersRoutes = createPlatformAdaptersRoutes({
+        platformRoot: ctx.platformRoot,
+        bootId,
+        authEnabled,
+        launcherClient,
+        activity: pluginActivity,
+        platformConfig: ctx.runtime.effectiveConfig as Record<string, unknown> | undefined,
+        getRbac: () =>
+          hostRbacDeps
+            ? {
+                pdp: hostRbacDeps.pdp,
+                securityAudit: hostRbacDeps.securityAudit,
+                bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
+              }
+            : undefined,
+        listInstalledAdapters: async () => {
+          const discovered = await discoverAdapters(ctx.platformRoot);
+          return [...discovered.values()].map((entry) => ({
+            packageName: entry.packageName,
+            manifest: entry.module.manifest,
+          }));
+        },
+        getActiveConfigRevision: async () => activeConfigRevision,
+      });
+
+      const resolveGatewayOrigin = (): string => {
+        const explicit = process.env.KB_GATEWAY_URL?.trim();
+        if (explicit) {
+          return explicit;
+        }
+        const rawPort = Number(process.env.GATEWAY_PORT);
+        const port = Number.isInteger(rawPort) && rawPort > 0 ? rawPort : 4000;
+        return `http://127.0.0.1:${port}`;
+      };
+
+      const platformMcpRoutes = createPlatformMcpRoutes({
+        platformRoot: ctx.platformRoot,
+        registry,
+        authEnabled,
+        getGatewayOrigin: resolveGatewayOrigin,
+        getRbac: () =>
+          hostRbacDeps
+            ? {
+                pdp: hostRbacDeps.pdp,
+                bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
+              }
+            : undefined,
+      });
+
       const stopGateway = await startGateway(
         { ...ctx, logger: ctx.logger.forComponent("gateway") },
         {
           configScope: GATEWAY_CONFIG_SCOPE,
           documentDatabase: sharedDocs,
+          platformAdmin: {
+            bootId,
+            activeConfigRevision,
+            getAdminMeta: () =>
+              buildPlatformAdminMeta({
+                platformRoot: ctx.platformRoot,
+                platformConfig: ctx.runtime.effectiveConfig as Record<string, unknown> | undefined,
+                launcherClient,
+              }),
+          },
           persistentDocumentDatabase: Boolean(configuredDocsAdapter),
           projectExists: async (_tenantId, projectId) => {
             try {
@@ -903,6 +985,9 @@ export async function createHostConfig(
             createProjectsRoutes({ registry, manager, authEnabled, getRbac }),
             createOnboardingRoute({ platformRoot: ctx.platformRoot }),
             pluginRegistryRoutes,
+            pluginSettingsRoutes,
+            platformAdaptersRoutes,
+            platformMcpRoutes,
             ...pluginsRoutes,
           ),
           ...(activeWorkControl

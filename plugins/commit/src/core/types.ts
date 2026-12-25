@@ -94,6 +94,8 @@ export interface PushOptions {
   remote?: string;
   /** Scope pattern to filter files (e.g., '@kb-labs/workflow', 'packages/core/**') */
   scope?: string;
+  /** Configured protected branch names/patterns unioned with mandatory platform branches. */
+  protectedBranches?: readonly string[];
   /** Optional Control-Plane vault push delegate for credential-free remote pushes */
   vaultPush?: VaultPushDelegate;
 }
