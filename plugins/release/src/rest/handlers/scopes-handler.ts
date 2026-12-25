@@ -9,6 +9,7 @@ import { defineHandler, findRepoRoot, discoverSubRepoPaths, rethrowForRest } fro
 import type { ScopesResponse, ReleaseScopeInfo } from '../../contracts/index.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { resolveScopeCurrentVersion } from './resolve-scope-version.js';
 
 export default defineHandler({
   async execute(ctx): Promise<ScopesResponse> {
@@ -24,11 +25,18 @@ export default defineHandler({
         await readFile(join(repoRoot, 'package.json'), 'utf-8')
       );
 
+      const currentVersion = await resolveScopeCurrentVersion({
+        repoRoot,
+        scope: 'root',
+        packageVersion: rootPackageJson.version,
+        isPrivate: Boolean(rootPackageJson.private),
+      });
+
       scopes.push({
         id: 'root',
         name: rootPackageJson.name || 'Root',
         path: repoRoot,
-        currentVersion: rootPackageJson.version,
+        currentVersion,
         description: rootPackageJson.description,
         type: 'root',
       });

@@ -93,8 +93,11 @@ function ReleaseInlinePreview({
   compact: boolean;
 }) {
   const { t } = usePluginI18n('@kb-labs/release');
-  const url = `/v1/plugins/release/history/${encodeURIComponent(entry.scope)}/${encodeURIComponent(entry.id)}/changelog`;
-  const { data } = useData<HistoryChangelogResponse>(url, { staleTime: 60_000 });
+  const url =
+    entry.scope && entry.id
+      ? `/v1/plugins/release/history/${encodeURIComponent(entry.scope)}/${encodeURIComponent(entry.id)}/changelog`
+      : '';
+  const { data } = useData<HistoryChangelogResponse>(url, { enabled: Boolean(url), staleTime: 60_000 });
 
   const parsed = React.useMemo(() => parseChangelogGroups(data?.markdown), [data?.markdown]);
 

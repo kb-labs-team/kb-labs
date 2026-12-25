@@ -44,6 +44,14 @@
   overflow-wrap: anywhere;
 }
 
+.runNameRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .runName {
   font-size: 14px;
   font-weight: 600;

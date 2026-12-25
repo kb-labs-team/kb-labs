@@ -4,13 +4,14 @@
  */
 
 import * as React from 'react';
+import { Link } from 'react-router-dom';
 import { useMutateData, useData, useLocale } from '@kb-labs/studio-hooks';
 import { formatCompactDateTime, UITable, UITypographyText, UIButton, UIIcon, UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
 import { useProjectContext } from '@/providers/project-context-provider';
 import styles from './workflow-collections.module.css';
 
-interface CronInfo {
+export interface CronInfo {
   id: string;
   source: 'user' | 'plugin';
   schedule: string;
@@ -21,16 +22,82 @@ interface CronInfo {
   nextFireAt?: string;
 }
 
-type TranslateFn = (key: string, params?: Record<string, string | number>, fallback?: string) => string;
+export type TranslateFn = (key: string, params?: Record<string, string | number>, fallback?: string) => string;
 
-function describeSchedule(expression: string, t: TranslateFn): string {
+const STATUS_BADGE_KEYS: Record<string, string> = {
+  queued: 'workflow.status.badge.queued',
+  running: 'workflow.status.badge.running',
+  success: 'workflow.status.badge.success',
+  failed: 'workflow.status.badge.failed',
+  cancelled: 'workflow.status.badge.cancelled',
+  skipped: 'workflow.status.badge.skipped',
+  waiting_approval: 'workflow.status.badge.waiting_approval',
+  waiting_child: 'workflow.status.badge.waiting_child',
+  interrupted: 'workflow.status.badge.interrupted',
+  dlq: 'workflow.status.badge.dlq',
+};
+
+function pluralEn(count: number, singular: string, plural: string): string {
+  return count === 1 ? singular : plural;
+}
+
+export function describeSchedule(expression: string, t: TranslateFn): string {
   const fields = expression.trim().split(/\s+/);
   if (fields.length !== 5) return expression;
   const [minute, hour, day, month, weekday] = fields;
   if (!minute || !hour || !day || !month || !weekday) return expression;
+
+  if (day === '*' && month === '*' && weekday === '*') {
+    if (hour === '*' && minute === '*') {
+      return t('workflow.crons.cadence.everyMinute', undefined, 'Every minute');
+    }
+
+    const minuteStepMatch = /^\*\/(\d+)$/.exec(minute);
+    if (hour === '*' && minuteStepMatch) {
+      const count = Number.parseInt(minuteStepMatch[1]!, 10);
+      if (Number.isFinite(count) && count > 0) {
+        if (count === 1) {
+          return t('workflow.crons.cadence.everyMinute', undefined, 'Every minute');
+        }
+        return t(
+          'workflow.crons.cadence.everyNMinutes',
+          { count },
+          `Every ${count} ${pluralEn(count, 'minute', 'minutes')}`,
+        );
+      }
+    }
+
+    const hourStepMatch = /^\*\/(\d+)$/.exec(hour);
+    if (hourStepMatch && /^\d+$/.test(minute)) {
+      const count = Number.parseInt(hourStepMatch[1]!, 10);
+      const minNum = Number.parseInt(minute, 10);
+      if (Number.isFinite(count) && count > 0) {
+        if (minNum === 0) {
+          return t(
+            'workflow.crons.cadence.everyNHours',
+            { count },
+            count === 1 ? 'Every hour' : `Every ${count} hours`,
+          );
+        }
+        const paddedMin = String(minNum).padStart(2, '0');
+        return t(
+          'workflow.crons.cadence.everyNHoursAtMinute',
+          { count, minute: paddedMin },
+          count === 1 ? `Every hour at :${paddedMin}` : `Every ${count} hours at :${paddedMin}`,
+        );
+      }
+    }
+
+    if (hour === '*' && /^\d+$/.test(minute)) {
+      const minNum = Number.parseInt(minute, 10);
+      if (minNum === 0) {
+        return t('workflow.crons.cadence.everyHour', undefined, 'Every hour');
+      }
+      return t('workflow.crons.cadence.everyHourAtMinute', { minute }, `Every hour at minute ${minute}`);
+    }
+  }
+
   if (day === '*' && month === '*') {
-    if (hour === '*' && minute === '*') return t('workflow.crons.cadence.everyMinute', undefined, 'Every minute');
-    if (hour === '*') return t('workflow.crons.cadence.everyHourAtMinute', { minute }, `Every hour at minute ${minute}`);
     if (/^\d+$/.test(hour) && /^\d+$/.test(minute)) {
       const time = `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`;
       if (weekday === '*') return t('workflow.crons.cadence.everyDayAt', { time }, `Every day at ${time}`);
@@ -52,6 +119,7 @@ function describeSchedule(expression: string, t: TranslateFn): string {
       }
     }
   }
+
   return expression;
 }
 
@@ -59,6 +127,36 @@ function formatDate(date: string | undefined, timezone: string, noRunYetLabel: s
   if (!date) return noRunYetLabel;
   const formatted = formatCompactDateTime(date, timezone);
   return formatted === '—' ? date : formatted;
+}
+
+function renderLastRun(cron: CronInfo, t: TranslateFn, noRunYetLabel: string) {
+  if (!cron.lastRun) {
+    return (
+      <UITypographyText className="typo-caption text-secondary" style={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>
+        {t('workflow.crons.lastLabel', { value: noRunYetLabel }, `Last: ${noRunYetLabel}`)}
+      </UITypographyText>
+    );
+  }
+  const statusKey = STATUS_BADGE_KEYS[cron.lastRun.status.toLowerCase()];
+  const statusLabel = statusKey
+    ? t(statusKey, undefined, cron.lastRun.status.toUpperCase())
+    : cron.lastRun.status.toUpperCase();
+  const value = `${statusLabel} · ${formatDate(cron.lastRun.time, cron.timezone || 'UTC', noRunYetLabel)}`;
+  const isFailed = cron.lastRun.status === 'failed' || cron.lastRun.status === 'dlq';
+  return (
+    <UITypographyText className="typo-caption text-secondary" style={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>
+      <Link
+        to={`/p/workflows/runs/${encodeURIComponent(cron.lastRun.id)}`}
+        style={{
+          color: isFailed ? 'var(--error-text, var(--error))' : 'var(--color-link, inherit)',
+          textDecoration: 'none',
+        }}
+        onClick={(event) => event.stopPropagation()}
+      >
+        {t('workflow.crons.lastLabel', { value }, `Last: ${value}`)}
+      </Link>
+    </UITypographyText>
+  );
 }
 
 export default function WorkflowsCrons() {
@@ -69,9 +167,6 @@ export default function WorkflowsCrons() {
   const { data: cronsData, isLoading, refetch } = useData<{ crons: CronInfo[] }>(projectWorkflowEndpoint(projectId, 'crons'), { enabled: hasProjects });
   const crons = cronsData?.crons ?? [];
   const noRunYetLabel = t('workflow.crons.noRunYet', undefined, 'No run yet');
-  const formatLast = (cron: CronInfo) => cron.lastRun
-    ? `${cron.lastRun.status.toUpperCase()} · ${formatDate(cron.lastRun.time, cron.timezone || 'UTC', noRunYetLabel)}`
-    : noRunYetLabel;
   const formatNext = (cron: CronInfo) => cron.nextFireAt
     ? formatDate(cron.nextFireAt, cron.timezone || 'UTC', noRunYetLabel)
     : cron.enabled
@@ -79,7 +174,7 @@ export default function WorkflowsCrons() {
       : t('workflow.crons.notScheduled', undefined, 'Not scheduled');
   const columns = [
     {
-      title: t('workflow.crons.columns.schedule', undefined, 'Schedule'), dataIndex: 'id', key: 'id', width: '32%',
+      title: t('workflow.crons.columns.schedule', undefined, 'Schedule'), dataIndex: 'id', key: 'id', width: '28%',
       render: (id: string, cron: CronInfo) => (
         <div>
           <UITypographyText className="typo-body" strong style={{ display: 'block' }}>{id}</UITypographyText>
@@ -92,7 +187,7 @@ export default function WorkflowsCrons() {
       ),
     },
     {
-      title: t('workflow.crons.columns.cadence', undefined, 'Cadence'), dataIndex: 'schedule', key: 'schedule', width: '24%',
+      title: t('workflow.crons.columns.cadence', undefined, 'Cadence'), dataIndex: 'schedule', key: 'schedule', width: '23%',
       render: (schedule: string, cron: CronInfo) => (
         <div>
           <UITypographyText className="typo-body" style={{ display: 'block' }}>{describeSchedule(schedule, t)}</UITypographyText>
@@ -104,47 +199,47 @@ export default function WorkflowsCrons() {
       ),
     },
     {
-      title: t('workflow.crons.columns.execution', undefined, 'Execution'), dataIndex: 'enabled', key: 'enabled', width: '27%',
+      title: t('workflow.crons.columns.execution', undefined, 'Execution'), dataIndex: 'enabled', key: 'enabled', width: '26%',
       render: (enabled: boolean, cron: CronInfo) => {
-        const lastValue = formatLast(cron);
         const nextValue = formatNext(cron);
         return (
-        <div>
-          <UITypographyText className="typo-caption" strong style={{ display: 'block', color: enabled ? 'var(--success-text, var(--text-primary))' : 'var(--text-tertiary)' }}>
-            {enabled ? t('workflow.status.enabled', undefined, 'Enabled') : t('workflow.status.disabled', undefined, 'Disabled')}
-          </UITypographyText>
-          <UITypographyText className="typo-caption text-secondary" style={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>
-            {t('workflow.crons.lastLabel', { value: lastValue }, `Last: ${lastValue}`)}
-          </UITypographyText>
-          <UITypographyText className="typo-caption text-tertiary" style={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>
-            {t('workflow.crons.nextLabel', { value: nextValue }, `Next: ${nextValue}`)}
-          </UITypographyText>
-        </div>
+          <div>
+            <UITypographyText className="typo-caption" strong style={{ display: 'block', color: enabled ? 'var(--success-text, var(--text-primary))' : 'var(--text-tertiary)' }}>
+              {enabled ? t('workflow.status.enabled', undefined, 'Enabled') : t('workflow.status.disabled', undefined, 'Disabled')}
+            </UITypographyText>
+            {renderLastRun(cron, t, noRunYetLabel)}
+            <UITypographyText className="typo-caption text-tertiary" style={{ display: 'block', fontVariantNumeric: 'tabular-nums' }}>
+              {t('workflow.crons.nextLabel', { value: nextValue }, `Next: ${nextValue}`)}
+            </UITypographyText>
+          </div>
         );
       },
     },
     {
-      title: t('workflow.crons.columns.owner', undefined, 'Owner'), key: 'action', width: '17%',
+      title: t('workflow.crons.columns.owner', undefined, 'Owner'), key: 'owner', width: '10%',
       render: (_: unknown, cron: CronInfo) => (
-        <div>
-          <UITypographyText className="typo-caption text-secondary" style={{ display: 'block' }}>{cron.source === 'plugin' ? t('workflow.source.plugin', undefined, 'Plugin') : t('workflow.source.project', undefined, 'Project')}</UITypographyText>
-          {cron.source === 'user'
-            ? <CronToggle projectId={projectId} cron={cron} onSuccess={() => void refetch()} />
-            : <UITypographyText className="typo-caption text-tertiary" title={t('workflow.crons.readOnlyTitle', undefined, 'Managed by the plugin that registered this schedule')}>{t('workflow.crons.readOnly', undefined, 'Read only')}</UITypographyText>}
-        </div>
+        <UITypographyText className="typo-caption text-secondary">
+          {cron.source === 'plugin' ? t('workflow.source.plugin', undefined, 'Plugin') : t('workflow.source.project', undefined, 'Project')}
+        </UITypographyText>
+      ),
+    },
+    {
+      title: t('workflow.crons.columns.actions', undefined, 'Actions'), key: 'action', width: '13%',
+      render: (_: unknown, cron: CronInfo) => (
+        cron.source === 'user'
+          ? <CronToggle projectId={projectId} cron={cron} onSuccess={() => void refetch()} />
+          : <UITypographyText className="typo-caption text-tertiary" title={t('workflow.crons.readOnlyTitle', undefined, 'Managed by the plugin that registered this schedule')}>{t('workflow.crons.readOnly', undefined, 'Read only')}</UITypographyText>
       ),
     },
   ];
 
   return (
     <UIPage>
-      <UIPageHeader title={t('workflow.crons.title', undefined, 'Workflow Crons')} description={t('workflow.crons.description', undefined, 'Schedules registered for the selected project')}
+      <UIPageHeader
+        title={t('workflow.crons.title', undefined, 'Workflow Crons')}
+        description={t('workflow.crons.description', undefined, 'Schedules registered for the selected project')}
         actions={<UIButton aria-label={t('workflow.actions.refreshSchedules', undefined, 'Refresh schedules')} icon={<UIIcon name="ReloadOutlined" spin={isLoading} />} onClick={() => void refetch()} />}
-        breadcrumbs={[
-          { title: t('workflow.breadcrumbs.home', undefined, 'Home'), href: '/' },
-          { title: t('workflow.breadcrumbs.workflows', undefined, 'Workflows'), href: '/p/workflows/runs' },
-          { title: t('workflow.breadcrumbs.crons', undefined, 'Crons') },
-        ]} />
+      />
       <UITable
         dataSource={crons}
         columns={columns}
@@ -152,41 +247,40 @@ export default function WorkflowsCrons() {
         rowKey="id"
         pagination={false}
         mobileCardRender={(cron: CronInfo) => {
-          const lastValue = formatLast(cron);
           const nextValue = formatNext(cron);
           return (
-          <div className={styles.mobileCard}>
-            <div className={styles.mobileCardHeader}>
-              <span className={styles.mobileCardTitle}>{cron.id}</span>
-              <UITypographyText className="typo-caption" strong style={{ color: cron.enabled ? 'var(--success-text, var(--text-primary))' : 'var(--text-tertiary)' }}>
-                {cron.enabled ? t('workflow.status.enabled', undefined, 'Enabled') : t('workflow.status.disabled', undefined, 'Disabled')}
-              </UITypographyText>
+            <div className={styles.mobileCard}>
+              <div className={styles.mobileCardHeader}>
+                <span className={styles.mobileCardTitle}>{cron.id}</span>
+                <UITypographyText className="typo-caption" strong style={{ color: cron.enabled ? 'var(--success-text, var(--text-primary))' : 'var(--text-tertiary)' }}>
+                  {cron.enabled ? t('workflow.status.enabled', undefined, 'Enabled') : t('workflow.status.disabled', undefined, 'Disabled')}
+                </UITypographyText>
+              </div>
+              <div className={styles.mobileCardDesc}>
+                {'workflow' in cron.target
+                  ? t('workflow.crons.targetWorkflow', { name: cron.target.workflow }, `Workflow · ${cron.target.workflow}`)
+                  : t('workflow.crons.targetJob', { name: cron.target.handler }, `Job · ${cron.target.handler}`)}
+              </div>
+              <div className={styles.mobileCardMeta}>
+                <span>{describeSchedule(cron.schedule, t)}</span>
+                <span className={styles.mobileCardCode}>{cron.schedule}</span>
+                <span>· {cron.timezone || 'UTC'}</span>
+              </div>
+              <div className={styles.mobileCardMeta}>
+                {renderLastRun(cron, t, noRunYetLabel)}
+              </div>
+              <div className={styles.mobileCardMeta}>
+                <span>{t('workflow.crons.nextLabel', { value: nextValue }, `Next: ${nextValue}`)}</span>
+              </div>
+              <div className={styles.mobileCardFooter}>
+                <span className={styles.mobileCardMeta}>{cron.source === 'plugin' ? t('workflow.source.plugin', undefined, 'Plugin') : t('workflow.source.project', undefined, 'Project')}</span>
+                {cron.source === 'user' ? (
+                  <CronToggle projectId={projectId} cron={cron} onSuccess={() => void refetch()} />
+                ) : (
+                  <UITypographyText className="typo-caption text-tertiary">{t('workflow.crons.readOnly', undefined, 'Read only')}</UITypographyText>
+                )}
+              </div>
             </div>
-            <div className={styles.mobileCardDesc}>
-              {'workflow' in cron.target
-                ? t('workflow.crons.targetWorkflow', { name: cron.target.workflow }, `Workflow · ${cron.target.workflow}`)
-                : t('workflow.crons.targetJob', { name: cron.target.handler }, `Job · ${cron.target.handler}`)}
-            </div>
-            <div className={styles.mobileCardMeta}>
-              <span>{describeSchedule(cron.schedule, t)}</span>
-              <span className={styles.mobileCardCode}>{cron.schedule}</span>
-              <span>· {cron.timezone || 'UTC'}</span>
-            </div>
-            <div className={styles.mobileCardMeta}>
-              <span>{t('workflow.crons.lastLabel', { value: lastValue }, `Last: ${lastValue}`)}</span>
-            </div>
-            <div className={styles.mobileCardMeta}>
-              <span>{t('workflow.crons.nextLabel', { value: nextValue }, `Next: ${nextValue}`)}</span>
-            </div>
-            <div className={styles.mobileCardFooter}>
-              <span className={styles.mobileCardMeta}>{cron.source === 'plugin' ? t('workflow.source.plugin', undefined, 'Plugin') : t('workflow.source.project', undefined, 'Project')}</span>
-              {cron.source === 'user' ? (
-                <CronToggle projectId={projectId} cron={cron} onSuccess={() => void refetch()} />
-              ) : (
-                <UITypographyText className="typo-caption text-tertiary">{t('workflow.crons.readOnly', undefined, 'Read only')}</UITypographyText>
-              )}
-            </div>
-          </div>
           );
         }}
       />

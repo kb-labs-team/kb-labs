@@ -121,7 +121,7 @@ export function ReleaseTrainStepper() {
     isLoading: statusLoading,
     error: statusError,
     refetch: refetchStatus,
-  } = useData<TrainStatusResponse>(statusUrl);
+  } = useData<TrainStatusResponse>(statusUrl, { enabled: Boolean(statusUrl) });
 
   const { mutateAsync: resealPlanRequest } = useMutateData<TrainPlanRequest, TrainPlanResponse>(
     '/v1/plugins/release/trains/plan',

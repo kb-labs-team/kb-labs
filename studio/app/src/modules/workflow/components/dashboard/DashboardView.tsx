@@ -7,6 +7,7 @@ import type { WorkflowRun, StepRun } from '@kb-labs/workflow-contracts';
 import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api';
 import { ArtifactViewer } from '../artifacts/ArtifactViewer';
 import { resolveArtifactData } from '../artifacts/resolveArtifactData';
+import { formatWorkflowDuration } from '../shared/format-duration';
 import styles from './dashboard.module.css';
 
 interface DashboardViewProps {
@@ -15,15 +16,28 @@ interface DashboardViewProps {
   onApprove?: (step: StepRun) => void;
 }
 
-function formatDurationMs(ms: number): string {
-  if (ms < 1000) { return `${ms}ms`; }
-  const seconds = ms / 1000;
-  if (seconds < 60) { return `${seconds.toFixed(1)}s`; }
-  return `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`;
+const STEP_STATUS_KEYS: Record<string, string> = {
+  queued: 'workflow.status.queued',
+  running: 'workflow.status.running',
+  success: 'workflow.status.success',
+  failed: 'workflow.status.failed',
+  cancelled: 'workflow.status.cancelled',
+  skipped: 'workflow.status.skipped',
+  waiting_approval: 'workflow.status.waitingApproval',
+  waiting_child: 'workflow.status.waitingChild',
+  interrupted: 'workflow.status.interrupted',
+};
+
+function translateStepStatus(
+  status: string,
+  t: (key: string, params?: Record<string, string | number>, fallback?: string) => string,
+): string {
+  const key = STEP_STATUS_KEYS[status];
+  return key ? t(key, undefined, status) : status;
 }
 
 export function DashboardView({ run, events, onApprove }: DashboardViewProps) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const steps = run.jobs.flatMap(job => job.steps);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [following, setFollowing] = useState(true);
@@ -64,7 +78,7 @@ export function DashboardView({ run, events, onApprove }: DashboardViewProps) {
         const active = selected?.id === step.id;
         return <button key={step.id} type="button" className={`${styles.timelineStep} ${active ? styles.selected : ''} ${step.status === 'failed' ? styles.failed : ''}`} aria-current={active ? 'step' : undefined} onClick={() => selectStep(step.id)}>
           <span className={styles.stepMarker} aria-hidden="true">{step.status === 'success' ? '✓' : step.status === 'failed' ? '!' : step.status === 'running' ? '●' : String(index + 1)}</span>
-          <span className={styles.stepCopy}><span className={styles.stepName}>{step.spec?.summary ?? step.name}</span><span className={styles.stepMeta}>{step.status}{step.durationMs ? ` · ${formatDurationMs(step.durationMs)}` : ''}</span></span>
+          <span className={styles.stepCopy}><span className={styles.stepName}>{step.spec?.summary ?? step.name}</span><span className={styles.stepMeta}>{translateStepStatus(step.status, t)}{step.durationMs ? ` · ${formatWorkflowDuration(step.durationMs, locale, { decimals: true })}` : ''}</span></span>
         </button>;
       })}
     </nav>
@@ -94,7 +108,7 @@ function StepResult({ step, events, onApprove }: { step: StepRun; events: Workfl
   const waiting = step.status === 'waiting_approval';
   const failed = step.status === 'failed';
   return <div className={styles.stepResult}>
-    <header className={styles.resultHeader}><h2>{step.spec?.summary ?? step.name}</h2><UITag>{step.status}</UITag></header>
+    <header className={styles.resultHeader}><h2>{step.spec?.summary ?? step.name}</h2><UITag>{translateStepStatus(step.status, t)}</UITag></header>
     {step.activityId && <Link to={'/p/activity?record=' + encodeURIComponent(step.activityId)}>{t('workflow.actions.openActivity', undefined, 'Open activity')}</Link>}
     {failed && step.error?.message && <div role="alert" className={styles.failureMessage}>{step.error.message}</div>}
     {failed && step.error && !step.error.message && <UIJsonViewer data={step.error} />}

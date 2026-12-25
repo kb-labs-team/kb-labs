@@ -29,8 +29,8 @@ import { ReleaseStepper } from '../components/ReleaseStepper';
 import { ReleaseTrainStepper } from '../components/train/ReleaseTrainStepper';
 import { OverviewTab } from '../components/OverviewTab';
 import { VersionsTab } from '../components/VersionsTab';
-import { resolveReleaseTab, type ReleasePageTab } from '../components/release-ui-logic';
-import type { ScopesResponse } from '../../contracts/index.js';
+import { resolveDisplayCurrentVersion, resolveReleaseTab, type ReleasePageTab } from '../components/release-ui-logic';
+import type { ScopesResponse, VersionsListResponse } from '../../contracts/index.js';
 import './ReleasePage.css';
 
 type FlowMode = 'train' | 'legacy';
@@ -106,6 +106,7 @@ function ReleasePage() {
   };
 
   const { data: scopesData, isLoading: scopesLoading } = useData<ScopesResponse>('/v1/plugins/release/scopes');
+  const { data: versionsData } = useData<VersionsListResponse>('/v1/plugins/release/versions');
 
   React.useEffect(() => {
     if (scopesData?.scopes && scopesData.scopes.length > 0 && !selectedScope) {
@@ -116,6 +117,16 @@ function ReleasePage() {
   }, [scopesData, selectedScope]);
 
   const currentScope = scopesData?.scopes?.find((s) => s.id === selectedScope);
+  const currentScopeVersion = React.useMemo(
+    () =>
+      resolveDisplayCurrentVersion({
+        scopeVersion: currentScope?.currentVersion,
+        scopeType: currentScope?.type,
+        versions: versionsData?.versions,
+        channels: versionsData?.channels,
+      }),
+    [currentScope?.currentVersion, currentScope?.type, versionsData?.versions, versionsData?.channels],
+  );
 
   const scopeOptions = React.useMemo(
     () =>
@@ -186,8 +197,8 @@ function ReleasePage() {
                         items={[
                           {
                             key: 'scope-info',
-                            label: currentScope.currentVersion
-                              ? `${currentScope.name} v${currentScope.currentVersion}`
+                            label: currentScopeVersion
+                              ? `${currentScope.name} v${currentScopeVersion}`
                               : currentScope.name,
                             extra: <UITag>{currentScope.type}</UITag>,
                             children: (
@@ -195,9 +206,9 @@ function ReleasePage() {
                                 <UIDescriptionsItem label={t('page.scope.packageName', undefined, 'Package name')}>
                                   {currentScope.id}
                                 </UIDescriptionsItem>
-                                {currentScope.currentVersion && (
+                                {currentScopeVersion && (
                                   <UIDescriptionsItem label={t('page.scope.currentVersion', undefined, 'Current version')}>
-                                    <span className="kb-rel-mono">{currentScope.currentVersion}</span>
+                                    <span className="kb-rel-mono">{currentScopeVersion}</span>
                                   </UIDescriptionsItem>
                                 )}
                                 {currentScope.description && (

@@ -114,12 +114,10 @@ export default function WorkflowsDefinitions() {
 
   return (
     <UIPage>
-      <UIPageHeader title={t('workflow.definitions.title', undefined, 'Workflow Definitions')} description={t('workflow.definitions.description', undefined, 'Find a workflow, inspect its inputs and run it in this project.')}
-        breadcrumbs={[
-          { title: t('workflow.breadcrumbs.home', undefined, 'Home'), href: '/' },
-          { title: t('workflow.breadcrumbs.workflows', undefined, 'Workflows'), href: '/p/workflows/runs' },
-          { title: t('workflow.breadcrumbs.definitions', undefined, 'Definitions') },
-        ]} />
+      <UIPageHeader
+        title={t('workflow.definitions.title', undefined, 'Workflow Definitions')}
+        description={t('workflow.definitions.description', undefined, 'Find a workflow, inspect its inputs and run it in this project.')}
+      />
       <div className={styles.toolbar}>
         <UIInput aria-label={t('workflow.definitions.searchLabel', undefined, 'Search workflows')} placeholder={t('workflow.definitions.searchPlaceholder', undefined, 'Search workflows')} value={query} onChange={(value) => setQuery(value)} style={{ flex: '1 1 220px', maxWidth: 340, minWidth: 0 }} allowClear />
         <UITypographyText className="typo-caption text-tertiary" style={{ marginLeft: 'auto', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', flexShrink: 0 }}>

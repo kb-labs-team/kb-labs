@@ -671,3 +671,67 @@ export function buildInspectCliCommand(entry: Pick<TimelineEntry, 'scope' | 'id'
   const safeId = entry.id;
   return `kb release report show --scope ${safeScope} --id ${safeId}`;
 }
+
+export function formatReleaseDuration(ms: number | null | undefined, locale?: string): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) {
+    return '—';
+  }
+  const isRu = Boolean(locale && locale.toLowerCase().startsWith('ru'));
+  if (ms < 1000) {
+    return isRu ? `${Math.round(ms)} мс` : `${Math.round(ms)}ms`;
+  }
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < 60) {
+    return isRu ? `${totalSeconds} с` : `${totalSeconds}s`;
+  }
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (totalMinutes < 60) {
+    if (isRu) {
+      return seconds > 0 ? `${totalMinutes} мин ${seconds} с` : `${totalMinutes} мин`;
+    }
+    return seconds > 0 ? `${totalMinutes}m ${seconds}s` : `${totalMinutes}m`;
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (isRu) {
+    return minutes > 0 ? `${hours} ч ${minutes} мин` : `${hours} ч`;
+  }
+  return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+}
+
+export function resolveDisplayCurrentVersion(input: {
+  scopeVersion?: string | null;
+  scopeType?: string;
+  versions?: PublishedVersionRecord[];
+  channels?: ChannelPointerRecord[];
+}): string | undefined {
+  const raw = input.scopeVersion ? normalizeVersionKey(input.scopeVersion) : '';
+  const isPlaceholder =
+    !raw || raw === '0.0.0' || (input.scopeType === 'root' && raw === '0.0.1');
+  if (!isPlaceholder) {
+    return raw;
+  }
+
+  const stablePointer = input.channels?.find((c) => c.channel === 'stable');
+  if (stablePointer?.currentVersion) {
+    const v = normalizeVersionKey(stablePointer.currentVersion);
+    if (v && v !== '0.0.0' && v !== '0.0.1') {
+      return v;
+    }
+  }
+
+  const canaryPointer = input.channels?.find((c) => c.channel === 'canary');
+  if (canaryPointer?.currentVersion) {
+    const v = normalizeVersionKey(canaryPointer.currentVersion);
+    if (v && v !== '0.0.0' && v !== '0.0.1') {
+      return v;
+    }
+  }
+
+  const latestPublished = input.versions?.find((item) => {
+    const v = normalizeVersionKey(item.version);
+    return Boolean(v && v !== '0.0.0' && v !== '0.0.1');
+  });
+  return latestPublished ? normalizeVersionKey(latestPublished.version) : undefined;
+}

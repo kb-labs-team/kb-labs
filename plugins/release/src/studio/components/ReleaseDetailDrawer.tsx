@@ -20,7 +20,6 @@ import {
   UITable,
   UITag,
   UITimestamp,
-  formatDuration,
   formatErrorMessage,
   formatShortSha,
   useData,
@@ -36,6 +35,7 @@ import type {
 import {
   buildInspectCliCommand,
   channelSemanticVariant,
+  formatReleaseDuration,
   formatVersionDisplay,
   parseChangelogGroups,
   type ChangelogGroup,
@@ -71,7 +71,7 @@ export function ReleaseDetailDrawer({
   onClose,
   onPromoteVersion,
 }: ReleaseDetailDrawerProps) {
-  const { t } = usePluginI18n('@kb-labs/release');
+  const { t, locale } = usePluginI18n('@kb-labs/release');
   const [readerMode, setReaderMode] = React.useState<ReaderMode>('summary');
 
   React.useEffect(() => {
@@ -86,18 +86,18 @@ export function ReleaseDetailDrawer({
     data: changelogData,
     isLoading: changelogLoading,
     error: changelogError,
-  } = useData<HistoryChangelogResponse>(`${base}/changelog`, {
-    enabled: Boolean(open && entry),
+  } = useData<HistoryChangelogResponse>(base ? `${base}/changelog` : '', {
+    enabled: Boolean(open && entry && base),
   });
 
   const { data: reportData, isLoading: reportLoading } = useData<HistoryReportResponse>(
-    `${base}/report`,
-    { enabled: Boolean(open && entry) },
+    base ? `${base}/report` : '',
+    { enabled: Boolean(open && entry && base) },
   );
 
   const { data: planData, isLoading: planLoading } = useData<HistoryPlanResponse>(
-    `${base}/plan`,
-    { enabled: Boolean(open && entry) },
+    base ? `${base}/plan` : '',
+    { enabled: Boolean(open && entry && base) },
   );
 
   const parsed = React.useMemo(
@@ -171,7 +171,7 @@ export function ReleaseDetailDrawer({
       {
         key: 'scope',
         label: t('common.scope', undefined, 'Scope'),
-        value: entry.scope,
+        value: entry.scope || reportData?.report?.scope || planData?.plan?.scope || '—',
       },
       {
         key: 'stage',
@@ -180,11 +180,11 @@ export function ReleaseDetailDrawer({
       },
     ];
 
-    if (reportData?.report?.result?.timingMs !== undefined) {
+    if (reportData?.report?.result?.timingMs !== undefined && reportData?.report?.result?.timingMs !== null) {
       items.push({
         key: 'duration',
         label: t('drawer.tech.duration', undefined, 'Duration'),
-        value: formatDuration(reportData.report.result.timingMs),
+        value: formatReleaseDuration(reportData.report.result.timingMs, locale),
       });
     }
 
@@ -236,7 +236,7 @@ export function ReleaseDetailDrawer({
     }
 
     return items;
-  }, [entry, reportData, planData, t]);
+  }, [entry, reportData, planData, t, locale]);
 
   return (
     <UIDrawer
