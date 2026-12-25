@@ -35,6 +35,7 @@ vi.mock('@kb-labs/studio-devtools', () => ({
 // Import after mocks are set up
 import {
   initFederation,
+  registerFederationRemotes,
   syncRemoteEntry,
   loadPageComponent,
   loadPluginModule,
@@ -93,6 +94,79 @@ describe('initFederation', () => {
 
   it('does not call registerRemotes on first init', () => {
     initFederation([makePlugin()]);
+    expect(mockRegisterRemotes).not.toHaveBeenCalled();
+  });
+});
+
+describe('registerFederationRemotes', () => {
+  beforeEach(() => {
+    resetFederation();
+    vi.clearAllMocks();
+  });
+
+  it('ignores an empty initial list', () => {
+    registerFederationRemotes([]);
+    expect(mockInit).not.toHaveBeenCalled();
+    expect(mockRegisterRemotes).not.toHaveBeenCalled();
+  });
+
+  it('initializes federation on first non-empty call without calling registerRemotes', () => {
+    registerFederationRemotes([
+      makePlugin({ remoteName: 'pluginA', remoteEntryUrl: '/a/remoteEntry.js?v=1' }),
+    ]);
+
+    expect(mockInit).toHaveBeenCalledOnce();
+    expect(mockInit).toHaveBeenCalledWith({
+      name: 'studioHost',
+      remotes: [{ name: 'pluginA', entry: '/a/remoteEntry.js?v=1' }],
+    });
+    expect(mockRegisterRemotes).not.toHaveBeenCalled();
+  });
+
+  it('registers only newly added remotes with force: false without re-initializing or overwriting known remotes', () => {
+    registerFederationRemotes([
+      makePlugin({ remoteName: 'pluginA', remoteEntryUrl: '/a/remoteEntry.js?v=1' }),
+    ]);
+    vi.clearAllMocks();
+
+    registerFederationRemotes([
+      makePlugin({ remoteName: 'pluginA', remoteEntryUrl: '/a/remoteEntry.js?v=999' }),
+      makePlugin({ remoteName: 'pluginB', remoteEntryUrl: '/b/remoteEntry.js?v=1' }),
+    ]);
+
+    expect(mockInit).not.toHaveBeenCalled();
+    expect(mockRegisterRemotes).toHaveBeenCalledOnce();
+    expect(mockRegisterRemotes).toHaveBeenCalledWith(
+      [{ name: 'pluginB', entry: '/b/remoteEntry.js?v=1' }],
+      { force: false },
+    );
+
+    vi.clearAllMocks();
+    registerFederationRemotes([
+      makePlugin({ remoteName: 'pluginA', remoteEntryUrl: '/a/remoteEntry.js?v=999' }),
+      makePlugin({ remoteName: 'pluginB', remoteEntryUrl: '/b/remoteEntry.js?v=1' }),
+    ]);
+    expect(mockRegisterRemotes).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid remoteName or untrusted remoteEntryUrl before calling registerRemotes', () => {
+    registerFederationRemotes([
+      makePlugin({ remoteName: 'pluginA', remoteEntryUrl: '/a/remoteEntry.js?v=1' }),
+    ]);
+    vi.clearAllMocks();
+
+    expect(() =>
+      registerFederationRemotes([
+        makePlugin({ remoteName: '../bad', remoteEntryUrl: '/b/remoteEntry.js?v=1' }),
+      ]),
+    ).toThrow('Invalid remoteName: ../bad');
+    expect(mockRegisterRemotes).not.toHaveBeenCalled();
+
+    expect(() =>
+      registerFederationRemotes([
+        makePlugin({ remoteName: 'pluginB', remoteEntryUrl: '//evil.example.com/remoteEntry.js' }),
+      ]),
+    ).toThrow('Untrusted remoteEntryUrl');
     expect(mockRegisterRemotes).not.toHaveBeenCalled();
   });
 });
