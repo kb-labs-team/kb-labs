@@ -27,7 +27,7 @@ import { effectiveInstructions } from '../../workspace/project-settings.js';
 import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
 import { getAgentWorkspace, materializeAgentWorkspace, rememberAgentWorkspace } from '../../workspace/agent-workspace.js';
 import { PluginError, defineHandler, rethrowForRest, useActivity, useAnalytics, useCache, useConfig, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
-import { SessionManager, createCoreToolPack, bootstrapAgentSDK, createSessionMemoryBridge } from '../../core/index.js';
+import { SessionManager, createProjectSessionManager, createCoreToolPack, bootstrapAgentSDK, createSessionMemoryBridge } from '../../core/index.js';
 import { createDefaultResponseRequirementsSelector } from '../../runtime/index.js';
 import { IncrementalTraceWriter, resolveTraceDir } from '../../tracing/index.js';
 
@@ -253,7 +253,7 @@ const runHandler = defineHandler({
       workingDir = wdCheck.resolved;
     }
     const sessionStorageDir = ctx.cwd;
-    const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
+    const sessionManager = createProjectSessionManager(ctx);
     if (!sessionId) {
       // Create new session
       const session = await sessionManager.createSession({
@@ -410,6 +410,9 @@ const runHandler = defineHandler({
     const toolRegistry = createToolRegistry({
       workingDir,
       securedMode,
+      tenantId: ctx.tenantId,
+      projectId: ctx.projectId,
+      documentDatabase: ctx.platform?.documentDatabase,
       threads,
       mcp,
       currentTask: body.task,
@@ -528,6 +531,9 @@ const runHandler = defineHandler({
         sessionId: finalSessionId,
         runId,
         workingDir,
+        tenantId: ctx.tenantId,
+        projectId: ctx.projectId,
+        documentDatabase: ctx.platform?.documentDatabase,
         sessionStorageDir,
         maxIterations: 50,
         temperature: 0.1,

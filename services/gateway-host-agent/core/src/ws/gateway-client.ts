@@ -12,7 +12,7 @@ import { ErrorEnvelopeError, isErrorEnvelope } from '@kb-labs/core-platform';
 import { serialize } from '@kb-labs/core-platform/serializable';
 import type { ErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import WebSocket from 'ws';
-import type { CapabilityCall } from '@kb-labs/host-agent-contracts';
+import type { CapabilityCall, NodeHardwarePassport } from '@kb-labs/host-agent-contracts';
 import type { AdapterCallContext } from '@kb-labs/gateway-contracts';
 
 export type CallHandler = (call: CapabilityCall) => Promise<unknown>;
@@ -57,6 +57,8 @@ export interface GatewayClientOptions {
   workspaces?: Array<{ workspaceId: string; repoFingerprint?: string; branch?: string }>;
   /** Plugin inventory advertised on connect */
   plugins?: Array<{ id: string; version: string }>;
+  /** Hardware passport advertised on connect */
+  hardware?: NodeHardwarePassport;
   /** Optional logger for connection diagnostics */
   logger?: {
     info(msg: string, meta?: Record<string, unknown>): void;
@@ -333,6 +335,7 @@ export class GatewayClient {
       ...(projectIds !== undefined && projectIds.length > 0 ? { projectIds } : {}),
       workspaces: this.opts.workspaces,
       plugins: this.opts.plugins,
+      ...(this.opts.hardware !== undefined ? { hardware: this.opts.hardware } : {}),
     });
 
     // Timeout if no 'connected' reply

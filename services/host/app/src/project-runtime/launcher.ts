@@ -320,12 +320,18 @@ export function createChildProcessLauncher(
       delete env[RUNTIME_TOKEN_ENV];
       Object.assign(env, options.env, {
         KB_PROJECT_ROOT: project.root,
+        KB_PROJECT_ID: project.id,
+        KB_LOG_RETENTION_OWNER: "false",
         ...(previousExitCause ? { KB_RUNTIME_PREVIOUS_EXIT_CAUSE: previousExitCause } : {}),
       });
       delete env[RUNTIME_TOKEN_ENV];
       delete env[PROJECT_RUNTIME_REGISTRATION_ENV];
       if (project.registrationId !== undefined) {
         env[PROJECT_RUNTIME_REGISTRATION_ENV] = project.registrationId;
+      }
+      delete env.KB_PROJECT_EXECUTION_RESIDENCY;
+      if (project.executionResidency !== undefined) {
+        env.KB_PROJECT_EXECUTION_RESIDENCY = project.executionResidency;
       }
 
       const child = spawn(

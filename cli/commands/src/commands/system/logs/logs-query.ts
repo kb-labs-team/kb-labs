@@ -23,6 +23,8 @@ type Flags = {
   "application-id": { type: "string"; description?: string };
   "service-id": { type: "string"; description?: string };
   "plugin-id": { type: "string"; description?: string };
+  "node-id": { type: "string"; description?: string };
+  "project-id": { type: "string"; description?: string };
   component: { type: "string"; description?: string };
   operation: { type: "string"; description?: string };
   "correlation-id": { type: "string"; description?: string };
@@ -67,6 +69,8 @@ export const logsQuery = defineSystemCommand<Flags, LogQueryResult>({
     },
     "service-id": { type: "string", description: "Filter by service ID" },
     "plugin-id": { type: "string", description: "Filter by plugin ID" },
+    "node-id": { type: "string", description: "Filter by execution node ID (hostId)" },
+    "project-id": { type: "string", description: "Filter by project ID" },
     component: { type: "string", description: "Filter by component" },
     operation: { type: "string", description: "Filter by operation" },
     "correlation-id": { type: "string", description: "Filter by error correlation ID" },
@@ -104,6 +108,12 @@ export const logsQuery = defineSystemCommand<Flags, LogQueryResult>({
     }
     if (flags["plugin-id"]) {
       query.pluginId = flags["plugin-id"];
+    }
+    if (flags["node-id"]) {
+      query.nodeId = flags["node-id"];
+    }
+    if (flags["project-id"]) {
+      query.projectId = flags["project-id"];
     }
     if (flags.component) {
       query.component = flags.component;

@@ -15,6 +15,10 @@
     "experimental": {
       "title": "Experimental",
       "description": "Manage access to in-progress Studio features."
+    },
+    "execution": {
+      "title": "Execution",
+      "description": "Control whether runs stay local or prefer remote execution hosts."
     }
   },
   "theme": {
@@ -93,5 +97,32 @@
         "details": "Records event history and registered plugin channels for debugging. Stored locally on this device."
       }
     }
+  },
+  "execution": {
+    "defaultHeading": "Default execution residency",
+    "defaultDescription": "Choose where runs execute by default on this installation.",
+    "defaultLabel": "Execution residency",
+    "modes": {
+      "localOnly": "Local only",
+      "preferLocal": "Prefer local",
+      "preferCloud": "Prefer cloud"
+    },
+    "localOnlyLockTitle": "Local-only lock enabled",
+    "localOnlyLockDescription": "No cloud registration, sync, or telemetry leave this machine. Local overrides in .kb/kb.config.local.jsonc are excluded from cloud sync and commits.",
+    "cloudOutageTitle": "Explicit fallback on cloud outage",
+    "cloudOutageDescription": "If the cloud host is unreachable, Studio asks before running locally. Runs never fall back silently.",
+    "overridesHeading": "Per-project overrides",
+    "overridesDescription": "Override the default residency policy for individual projects.",
+    "emptyProjects": "No projects available for override.",
+    "colProject": "Project",
+    "colMode": "Execution mode",
+    "projectModeAria": "Execution mode for {project}",
+    "inheritDefault": "Default ({mode})",
+    "outageTitle": "Cloud unreachable — run locally?",
+    "outageDescription": "The remote execution host is unreachable. Nothing runs locally until you confirm.",
+    "outageDescriptionWithProject": "The remote execution host is unreachable for {project}. Nothing runs locally until you confirm.",
+    "outageConfirm": "Run locally",
+    "persistError": "Could not save execution residency for {project}: {message}",
+    "persistErrorFallback": "Unexpected error"
   }
 }

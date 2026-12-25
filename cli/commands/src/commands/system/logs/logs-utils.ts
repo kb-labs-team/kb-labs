@@ -53,32 +53,6 @@ export function parseRelativeTime(input: string): number {
 
 // ─── Log Formatting ─────────────────────────────────────────────────────────
 
-/** Map Pino numeric level to string (matches REST API) */
-function mapPinoLevel(level: unknown): string {
-  if (typeof level === "string") {
-    return level;
-  }
-  if (typeof level !== "number") {
-    return "info";
-  }
-  if (level <= 10) {
-    return "trace";
-  }
-  if (level <= 20) {
-    return "debug";
-  }
-  if (level <= 30) {
-    return "info";
-  }
-  if (level <= 40) {
-    return "warn";
-  }
-  if (level <= 50) {
-    return "error";
-  }
-  return "fatal";
-}
-
 const LEVEL_COLORS: Record<string, string> = {
   trace: "\x1b[90m", // gray
   debug: "\x1b[36m", // cyan
@@ -94,41 +68,50 @@ const RESET = "\x1b[0m";
  * [10:23:45] ERROR [rest] Connection refused to localhost:6333
  */
 export function formatLogLine(record: LogRecord): string {
-  const pinoLevel = record.fields.level;
-  const level =
-    typeof pinoLevel === "number" ? mapPinoLevel(pinoLevel) : record.level;
+  const level = record.level;
   const time = new Date(record.timestamp).toISOString().slice(11, 19); // HH:mm:ss
   const levelPad = level.toUpperCase().padEnd(5);
   const color = LEVEL_COLORS[level] ?? "";
   const source = record.source ? ` [${record.source}]` : "";
+  const rawNodeId = typeof record.fields.nodeId === "string" ? record.fields.nodeId : undefined;
+  const nodeTag = rawNodeId
+    ? ` [node=${rawNodeId.length > 14 ? `${rawNodeId.slice(0, 10)}…${rawNodeId.slice(-4)}` : rawNodeId}]`
+    : "";
   const msg =
     typeof record.message === "string"
       ? record.message
       : JSON.stringify(record.message);
 
-  return `${color}[${time}] ${levelPad}${RESET}${source} ${msg}`;
+  return `${color}[${time}] ${levelPad}${RESET}${source}${nodeTag} ${msg}`;
 }
 
 /**
  * Format a LogRecord for JSON output (clean ISO dates, flat structure).
+ * Canonical fields are placed AFTER `...restFields` so untrusted fields cannot overwrite them.
  */
 export function formatLogJson(record: LogRecord): object {
-  const pinoLevel = record.fields.level;
-  const level =
-    typeof pinoLevel === "number" ? mapPinoLevel(pinoLevel) : record.level;
+  const level = record.level;
   const msg =
     typeof record.message === "string"
       ? record.message
       : JSON.stringify(record.message);
-  const { level: _level, time: _time, ...restFields } = record.fields;
+  const {
+    id: _id,
+    level: _level,
+    time: _time,
+    msg: _msg,
+    message: _message,
+    source: _source,
+    ...restFields
+  } = record.fields;
 
   return {
+    ...restFields,
     id: record.id,
     time: new Date(record.timestamp).toISOString(),
     level,
     msg,
     source: record.source,
-    ...restFields,
   };
 }
 
@@ -245,10 +228,7 @@ export function computeLogStats(logs: LogRecord[]): LogDiagnostics {
   let warnings = 0;
 
   for (const log of logs) {
-    const level =
-      typeof log.fields.level === "number"
-        ? mapPinoLevel(log.fields.level)
-        : log.level;
+    const level = log.level;
     const source = log.source || "unknown";
 
     if (!bySource[source]) {
@@ -299,13 +279,7 @@ export function computeLogStats(logs: LogRecord[]): LogDiagnostics {
 
   // Get last 10 error logs
   const recentErrors = logs
-    .filter((l) => {
-      const level =
-        typeof l.fields.level === "number"
-          ? mapPinoLevel(l.fields.level)
-          : l.level;
-      return level === "error" || level === "fatal";
-    })
+    .filter((l) => l.level === "error" || l.level === "fatal")
     .slice(-10)
     .map(formatLogJson);
 

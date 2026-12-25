@@ -64,4 +64,130 @@ describe('PermissionSpec container mapping', () => {
       fs: { read: ['/srv/tenants/other-tenant/**'] },
     }, { environment: {} })).toThrow('Disallowed container mount outside /workspace');
   });
+
+  // case: S-420.2
+  it('rejects unrepresentable leading-wildcard mounts and traversal before normalization', () => {
+    for (const pattern of [
+      '**/*.php',
+      '**/.git/**',
+      '*.json',
+      './*.php',
+      './**/*.php',
+      '/workspace/*.php',
+      '/workspace/./*.php',
+      '/workspace/.//**/*.php',
+      '/workspace/./**/*.php',
+      '/workspace/./**',
+      '/workspace/**/.git/**',
+    ]) {
+      expect(() => createContainerExecutionSpec({
+        fs: { write: [pattern] },
+      }, { environment: {} })).toThrow('Disallowed unrepresentable root wildcard container mount');
+    }
+
+    expect(() => createContainerExecutionSpec({
+      fs: { read: ['src/../**/*.php'] },
+    }, { environment: {} })).toThrow('Disallowed container mount traversal');
+  });
+
+  // case: S-420.2
+  it('preserves explicit root mounts and emits protectedPaths overlays narrowed only by explicit grants', () => {
+    for (const rootPattern of ['.', './', '**', '**/*', './**', './**/*']) {
+      expect(createContainerExecutionSpec({
+        fs: { write: [rootPattern] },
+      }, { environment: {} })).toEqual({
+        mounts: [{ path: '.', access: 'read-write' }],
+        environment: {},
+        protectedPaths: ['.git', '.git/config', '.git/hooks', '.kb'],
+      });
+    }
+
+    for (const absRoot of ['/workspace', '/workspace/', '/workspace/**', '/workspace/**/*']) {
+      expect(createContainerExecutionSpec({
+        fs: { write: [absRoot] },
+      }, { environment: {} })).toEqual({
+        mounts: [{ path: '/workspace', access: 'read-write' }],
+        environment: {},
+        protectedPaths: ['.git', '.git/config', '.git/hooks', '.kb'],
+      });
+    }
+
+    expect(createContainerExecutionSpec({
+      fs: { write: ['**/*', '.git/objects/**'] },
+    }, { environment: {} })).toEqual({
+      mounts: [
+        { path: '.', access: 'read-write' },
+        { path: '.git/objects', access: 'read-write' },
+      ],
+      environment: {},
+      protectedPaths: ['.git', '.git/config', '.git/hooks', '.kb'],
+    });
+
+    expect(createContainerExecutionSpec({
+      fs: { write: ['**/*', '.git/**'] },
+    }, { environment: {} })).toEqual({
+      mounts: [
+        { path: '.', access: 'read-write' },
+        { path: '.git', access: 'read-write' },
+      ],
+      environment: {},
+      protectedPaths: ['.git/config', '.git/hooks', '.kb'],
+    });
+
+    expect(createContainerExecutionSpec({
+      fs: { write: ['/workspace/**', '.kb/**'] },
+    }, { environment: {} })).toEqual({
+      mounts: [
+        { path: '.kb', access: 'read-write' },
+        { path: '/workspace', access: 'read-write' },
+      ],
+      environment: {},
+      protectedPaths: ['.git', '.git/config', '.git/hooks'],
+    });
+  });
+
+  // case: S-420.2
+  it('protects .git/config and .git/hooks for writable .git sub-mounts without root while leaving src/** and .kb/** free of protectedPaths', () => {
+    expect(createContainerExecutionSpec({
+      fs: { write: ['.git/**'] },
+    }, { environment: {} })).toEqual({
+      mounts: [{ path: '.git', access: 'read-write' }],
+      environment: {},
+      protectedPaths: ['.git/config', '.git/hooks'],
+    });
+
+    expect(createContainerExecutionSpec({
+      fs: { write: ['/workspace/.git/**'] },
+    }, { environment: {} })).toEqual({
+      mounts: [{ path: '/workspace/.git', access: 'read-write' }],
+      environment: {},
+      protectedPaths: ['.git/config', '.git/hooks'],
+    });
+
+    expect(createContainerExecutionSpec({
+      fs: { write: ['.git/hooks/**'] },
+    }, { environment: {} })).toEqual({
+      mounts: [{ path: '.git/hooks', access: 'read-write' }],
+      environment: {},
+      protectedPaths: ['.git/config', '.git/hooks'],
+    });
+
+    const srcSpec = createContainerExecutionSpec({
+      fs: { write: ['src/**'] },
+    }, { environment: {} });
+    expect(srcSpec).toEqual({
+      mounts: [{ path: 'src', access: 'read-write' }],
+      environment: {},
+    });
+    expect(srcSpec).not.toHaveProperty('protectedPaths');
+
+    const kbSpec = createContainerExecutionSpec({
+      fs: { write: ['.kb/**'] },
+    }, { environment: {} });
+    expect(kbSpec).toEqual({
+      mounts: [{ path: '.kb', access: 'read-write' }],
+      environment: {},
+    });
+    expect(kbSpec).not.toHaveProperty('protectedPaths');
+  });
 });

@@ -8,6 +8,7 @@ import * as React from 'react';
 import clsx from 'clsx';
 import { UIButton } from '../core/UIButton';
 import { UICopyButton } from '../core/UICopyButton';
+import { useUIKitLocale } from '../i18n/locale-context';
 import styles from './UICodeBlock.module.css';
 
 export interface UICodeBlockProps {
@@ -31,6 +32,7 @@ export function UICodeBlock({
   maxHeight,
   className,
 }: UICodeBlockProps) {
+  const { messages } = useUIKitLocale();
   const [wrapped, setWrapped] = React.useState(defaultWrap);
   const showHeader = Boolean(title || language || wrappable || copyable);
 
@@ -50,10 +52,10 @@ export function UICodeBlock({
                 onClick={() => setWrapped((prev) => !prev)}
                 aria-pressed={wrapped}
               >
-                {wrapped ? 'No wrap' : 'Wrap'}
+                {wrapped ? messages.codeBlock.unwrap : messages.codeBlock.wrap}
               </UIButton>
             )}
-            {copyable && <UICopyButton value={code} aria-label="Copy code" />}
+            {copyable && <UICopyButton value={code} aria-label={messages.codeBlock.copyAria} />}
           </div>
         </div>
       )}

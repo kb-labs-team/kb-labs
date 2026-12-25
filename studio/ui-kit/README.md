@@ -122,7 +122,7 @@ Field rules use Ant Design Form validation rules. `visibleWhen`, `disabledWhen`,
 ## 📊 Component Stats
 
 - **Total Components:** 62
-- **With Tests:** 31/62 (50%)
+- **With Tests:** 32/62 (52%)
 
 **By Category:**
 
@@ -159,7 +159,7 @@ Essential UI components
 | **UIBadge** | Badge component - Status indicator with semantic colors | ✅ |
 | **UIButton** | UIButton component - Action button with semantic variants | ✅ |
 | **UICard** | UICard | ✅ |
-| **UICopyButton** | UICopyButton — one-click copy with built-in visual feedback. | ❌ |
+| **UICopyButton** | UICopyButton — one-click copy with unified visual and accessible feedback. | ✅ |
 | **UIIcon** | UIIcon component - Icon wrapper with proper theming | ✅ |
 | **UIKbd** | UIKbd | ✅ |
 | **UIShimmerText** | UIShimmerText - Animated gradient shimmer on text | ✅ |

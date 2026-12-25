@@ -1,10 +1,13 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PERMISSIONS, type InitiatingPrincipalRef } from '@kb-labs/core-contracts';
+import { createInMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import { forwardedIdentityHeaders } from '@kb-labs/gateway-contracts';
 import { mockLogger } from '@kb-labs/shared-testing';
 import { registerApprovalsAPI } from '../approvals-api.js';
 import { registerJobsAPI } from '../jobs-api.js';
 import { registerWorkflowsAPI } from '../workflows-api.js';
+import { createWorkflowDaemonRbacDeps, type WorkflowDaemonRbacDeps } from '../../rbac-deps.js';
 
 const internalSecret = 'workflow-s381-secret';
 const browserIdentity = forwardedIdentityHeaders({
@@ -40,11 +43,15 @@ const sourcelessIdentity = forwardedIdentityHeaders({
 }, internalSecret);
 const serviceOnlyHeaders = forwardedIdentityHeaders(undefined, internalSecret);
 
-function makeRun(stepOverrides: Record<string, unknown> = {}) {
+function makeRun(
+  stepOverrides: Record<string, unknown> = {},
+  metadata?: Record<string, unknown>,
+) {
   return {
     id: 'r1',
     status: 'running',
     eventSequence: 0,
+    ...(metadata ? { metadata } : {}),
     jobs: [{
       id: 'j1',
       steps: [{
@@ -59,8 +66,11 @@ function makeRun(stepOverrides: Record<string, unknown> = {}) {
   };
 }
 
-function makeDeps(stepOverrides: Record<string, unknown> = {}) {
-  const run = makeRun(stepOverrides);
+function makeDeps(
+  stepOverrides: Record<string, unknown> = {},
+  metadata?: Record<string, unknown>,
+) {
+  const run = makeRun(stepOverrides, metadata);
   const hostService = {
     submitJob: vi.fn(async () => ({ jobId: 'job-1' })),
     getJob: vi.fn(async () => ({ id: 'job-1', status: 'running' })),
@@ -100,10 +110,17 @@ describe('Workflow daemon API auth guards (S-381.2)', () => {
     await Promise.all(apps.splice(0).map((app) => app.close()));
   });
 
-  function setup(options: { projectId?: string; stepOverrides?: Record<string, unknown> } = {}) {
+  function setup(
+    options: {
+      projectId?: string;
+      stepOverrides?: Record<string, unknown>;
+      metadata?: Record<string, unknown>;
+      rbac?: WorkflowDaemonRbacDeps;
+    } = {},
+  ) {
     const app = Fastify({ logger: false });
     apps.push(app);
-    const deps = makeDeps(options.stepOverrides);
+    const deps = makeDeps(options.stepOverrides, options.metadata);
     registerJobsAPI({
       server: app,
       hostService: deps.hostService as unknown as Parameters<typeof registerJobsAPI>[0]['hostService'],
@@ -124,6 +141,7 @@ describe('Workflow daemon API auth guards (S-381.2)', () => {
       logger: deps.logger,
       observability: deps.observability as unknown as Parameters<typeof registerApprovalsAPI>[0]['observability'],
       projectId: options.projectId,
+      rbac: options.rbac,
     });
     return { app, ...deps };
   }
@@ -210,7 +228,31 @@ describe('Workflow daemon API auth guards (S-381.2)', () => {
   // case: S-381.2
   it('requires browser-session identity for legacy non-activity approval resolution when secret is set', async () => {
     vi.stubEnv('GATEWAY_INTERNAL_SECRET', internalSecret);
-    const { app, engine } = setup();
+    const rbac = createWorkflowDaemonRbacDeps(createInMemoryDocumentDatabase(), undefined, {
+      defaultTenantId: 'ns-real',
+    });
+    await rbac.roles.ensureBuiltInRoles('ns-real');
+    await rbac.users.create({
+      userId: 'user-1',
+      tenantId: 'ns-real',
+      email: 'user1@example.com',
+      status: 'active',
+      isOwner: true,
+    });
+    const initiatingPrincipal: InitiatingPrincipalRef & { authorityValidUntil: number } = {
+      tenantId: 'ns-real',
+      projectId: 'p1',
+      principalKind: 'human',
+      principalId: 'user-1',
+      credentialId: 'user:user-1',
+      initiatorUserId: 'user-1',
+      submittedExecutionCeiling: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.WORKFLOWS_WRITE],
+      authorityValidUntil: Date.now() + 60 * 60 * 1000,
+    };
+    const { app, engine } = setup({
+      rbac,
+      metadata: { initiatingPrincipal },
+    });
 
     for (const [label, headers] of [
       ['api-token', apiTokenIdentity],

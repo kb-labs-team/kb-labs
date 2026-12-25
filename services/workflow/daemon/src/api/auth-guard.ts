@@ -187,15 +187,23 @@ export function buildInitiatingPrincipalRef(
       submittedExecutionCeiling: [...auth.permissions],
     };
   }
-  const credentialId =
-    auth.tokenId ??
-    (auth.source === 'proxy-session' ? `proxy:${auth.userId}` : `user:${auth.userId}`);
+  if (auth.source === 'proxy-session') {
+    return {
+      tenantId: auth.namespaceId,
+      projectId: resolvedProjectId,
+      principalKind: 'proxy-session',
+      principalId: auth.userId,
+      credentialId: auth.tokenId ?? `proxy:${auth.userId}`,
+      initiatorUserId: auth.userId,
+      submittedExecutionCeiling: [...auth.permissions],
+    };
+  }
   return {
     tenantId: auth.namespaceId,
     projectId: resolvedProjectId,
     principalKind: 'human',
     principalId: auth.userId,
-    credentialId,
+    credentialId: auth.tokenId ?? `user:${auth.userId}`,
     initiatorUserId: auth.userId,
     submittedExecutionCeiling: [...auth.permissions],
   };

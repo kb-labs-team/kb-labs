@@ -17,6 +17,21 @@ export interface UIKitMessages {
   copy: {
     label: string;
     copied: string;
+    failed: string;
+  };
+  codeBlock: {
+    wrap: string;
+    unwrap: string;
+    copyAria: string;
+  };
+  table: {
+    loading: string;
+    empty: string;
+  };
+  drawer: {
+    expandSheet: string;
+    collapseSheet: string;
+    dismissSheet: string;
   };
   commandPalette: {
     title: string;
@@ -84,6 +99,21 @@ const EN_MESSAGES: UIKitMessages = {
   copy: {
     label: 'Copy',
     copied: 'Copied',
+    failed: 'Copy failed',
+  },
+  codeBlock: {
+    wrap: 'Wrap',
+    unwrap: 'No wrap',
+    copyAria: 'Copy code',
+  },
+  table: {
+    loading: 'Loading table',
+    empty: 'No data',
+  },
+  drawer: {
+    expandSheet: 'Expand sheet',
+    collapseSheet: 'Collapse sheet',
+    dismissSheet: 'Dismiss sheet',
   },
   commandPalette: {
     title: 'Search Studio',
@@ -151,6 +181,21 @@ const RU_MESSAGES: UIKitMessages = {
   copy: {
     label: 'Копировать',
     copied: 'Скопировано',
+    failed: 'Ошибка копирования',
+  },
+  codeBlock: {
+    wrap: 'Переносить строки',
+    unwrap: 'Без переноса',
+    copyAria: 'Копировать код',
+  },
+  table: {
+    loading: 'Загрузка таблицы',
+    empty: 'Нет данных',
+  },
+  drawer: {
+    expandSheet: 'Развернуть панель',
+    collapseSheet: 'Свернуть панель',
+    dismissSheet: 'Закрыть панель',
   },
   commandPalette: {
     title: 'Поиск по Studio',

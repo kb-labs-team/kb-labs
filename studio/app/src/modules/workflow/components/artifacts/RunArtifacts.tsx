@@ -1,6 +1,5 @@
-import { useState } from 'react';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIButton, UIJsonViewer, UITypographyText } from '@kb-labs/studio-ui-kit';
+import { UIButton, UICopyButton, UIJsonViewer, UITypographyText } from '@kb-labs/studio-ui-kit';
 import type { WorkflowRun, StepArtifact } from '@kb-labs/workflow-contracts';
 import { ArtifactViewer } from './ArtifactViewer';
 import { resolveArtifactData } from './resolveArtifactData';
@@ -32,15 +31,6 @@ function downloadJson(label: string, value: unknown) {
 export function RunArtifacts({ run, onOpenLogs }: { run: WorkflowRun; onOpenLogs: () => void }) {
   const { t } = useLocale();
   const artifacts = entriesFor(run);
-  const [copyState, setCopyState] = useState<{ key: string; status: 'copied' | 'failed' } | null>(null);
-  const copyJson = async (key: string, value: unknown) => {
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(value, null, 2));
-      setCopyState({ key, status: 'copied' });
-    } catch {
-      setCopyState({ key, status: 'failed' });
-    }
-  };
   const artifactsAria = t('workflow.artifacts.ariaLabel', undefined, 'Artifacts');
   if (artifacts.length === 0) {
     const outputs = run.jobs.flatMap(job => job.steps.filter(step => step.outputs && Object.keys(step.outputs).length > 0)
@@ -58,16 +48,11 @@ export function RunArtifacts({ run, onOpenLogs }: { run: WorkflowRun; onOpenLogs
   return <section aria-label={artifactsAria} className={styles.runArtifactList}>
     {artifacts.map(({ stepId, stepName, artifact, data }, index) => {
       const actionKey = `${stepId}:${index}`;
-      const copyLabel = copyState?.key === actionKey
-        ? copyState.status === 'copied'
-          ? t('workflow.actions.copied', undefined, 'Copied')
-          : t('workflow.actions.copyFailed', undefined, 'Copy failed')
-        : t('workflow.actions.copyJson', undefined, 'Copy JSON');
       return <article className={styles.runArtifact} key={actionKey}>
       <div className={styles.runArtifactHeader}>
         <div><UITypographyText className="typo-label">{artifact.label}</UITypographyText>
         <UITypographyText className="typo-caption text-secondary">{t('workflow.artifacts.fromStep', { stepName }, `From ${stepName}`)}</UITypographyText></div>
-        {data != null && artifact.type === 'json' && <div className={styles.artifactActions}><UIButton size="small" onClick={() => void copyJson(actionKey, data)}>{copyLabel}</UIButton><UIButton size="small" onClick={() => downloadJson(artifact.label, data)}>{t('workflow.actions.downloadJson', undefined, 'Download JSON')}</UIButton></div>}
+        {data != null && artifact.type === 'json' && <div className={styles.artifactActions}><UICopyButton variant="default" size="small" value={() => JSON.stringify(data, null, 2)} label={t('workflow.actions.copyJson', undefined, 'Copy JSON')} /><UIButton size="small" onClick={() => downloadJson(artifact.label, data)}>{t('workflow.actions.downloadJson', undefined, 'Download JSON')}</UIButton></div>}
       </div>
       {data == null ? <UITypographyText className="text-secondary">{t('workflow.artifacts.sourceUnavailable', { source: artifact.source }, `Source unavailable: ${artifact.source}`)}</UITypographyText> : <ArtifactViewer type={artifact.type} data={data} label={artifact.label} />}
     </article>;

@@ -27,8 +27,8 @@ vi.mock('@kb-labs/sdk', () => ({
   useCache: () => undefined,
   useConfig: async () => undefined,
 }));
-vi.mock('../../src/core/index.js', () => ({
-  SessionManager: class {
+vi.mock('../../src/core/index.js', () => {
+  class MockSessionManager {
     constructor(private root: string) {}
     async createSession() { return { id: 'session' }; }
     async loadSession() { return { id: 'session', workingDir: process.cwd() }; }
@@ -40,13 +40,17 @@ vi.mock('../../src/core/index.js', () => ({
     async attachFileChangesToTurn() {}
     async getTurns() { return []; }
     async getCurrentSessionSeq() { return 1; }
-  },
-  PlanDocumentService: class {},
-  SpecModeHandler: class {},
-  bootstrapAgentSDK: () => {},
-  createSessionMemoryBridge: () => ({}),
-  createCoreToolPack: () => ({}),
-}));
+  }
+  return {
+    SessionManager: MockSessionManager,
+    createProjectSessionManager: (ctx: { cwd: string }) => new MockSessionManager(ctx.cwd),
+    PlanDocumentService: class {},
+    SpecModeHandler: class {},
+    bootstrapAgentSDK: () => {},
+    createSessionMemoryBridge: () => ({}),
+    createCoreToolPack: () => ({}),
+  };
+});
 vi.mock('../../src/sdk/index.js', () => ({
   AgentSDK: class {
     register() { return this; }

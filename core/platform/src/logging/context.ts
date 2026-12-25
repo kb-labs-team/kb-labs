@@ -17,6 +17,8 @@ export interface LogCorrelationContext {
   traceId?: string;
   spanId?: string;
   tenantId?: string;
+  projectId?: string;
+  nodeId?: string;
   runId?: string;
   executionId?: string;
 }
@@ -74,6 +76,8 @@ export interface IContextLogger extends ILogger {
   forPlugin(context: PluginLogContext): IContextLogger;
   /** Register process-sensitive values for redaction in this logger tree. */
   registerSensitiveValues(values: readonly string[]): void;
+  /** Replace values in a named bounded slot (e.g. rotating token pair) without unbounded growth. */
+  setSensitiveSlot?(slotKey: string, values: readonly string[]): void;
   /** Redact values owned by the process before values leave the logging boundary. */
   redactSensitiveValues<T>(value: T): T;
   event(level: LogLevel, event: LogEvent): void;
@@ -89,6 +93,8 @@ const INHERITED_FIELDS = new Set<keyof LogContext>([
   "traceId",
   "spanId",
   "tenantId",
+  "projectId",
+  "nodeId",
   "runId",
   "executionId",
   "pluginId",
@@ -157,13 +163,31 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 class SensitiveValueRegistry {
   private current: readonly string[] = Object.freeze([]);
+  private readonly slots = new Map<string, readonly string[]>();
 
   public get values(): readonly string[] {
-    return this.current;
+    const out = new Set<string>(this.current);
+    for (const slotValues of this.slots.values()) {
+      for (const value of slotValues) {
+        if (value) {
+          out.add(value);
+        }
+      }
+    }
+    return Object.freeze([...out]);
   }
 
   public register(values: readonly string[]): void {
     this.current = Object.freeze([...new Set([...this.current, ...values.filter(Boolean)])]);
+  }
+
+  public setSlot(slotKey: string, values: readonly string[]): void {
+    const filtered = values.filter(Boolean);
+    if (filtered.length === 0) {
+      this.slots.delete(slotKey);
+    } else {
+      this.slots.set(slotKey, Object.freeze([...new Set(filtered)]));
+    }
   }
 
   public redactString(value: string): string {
@@ -171,7 +195,20 @@ class SensitiveValueRegistry {
   }
 
   public activeValues(): readonly string[] {
-    return [...new Set([...this.current, ...(requestSensitiveValues.getStore() ?? [])])];
+    const out = new Set<string>(this.current);
+    for (const slotValues of this.slots.values()) {
+      for (const value of slotValues) {
+        if (value) {
+          out.add(value);
+        }
+      }
+    }
+    for (const value of requestSensitiveValues.getStore() ?? []) {
+      if (value) {
+        out.add(value);
+      }
+    }
+    return [...out];
   }
 
   public redactWithValues(value: string, values: readonly string[]): string {
@@ -232,6 +269,10 @@ class ContextLogger implements IContextLogger {
 
   public registerSensitiveValues(values: readonly string[]): void {
     this.sensitiveValues.register(values);
+  }
+
+  public setSensitiveSlot(slotKey: string, values: readonly string[]): void {
+    this.sensitiveValues.setSlot(slotKey, values);
   }
 
   public redactSensitiveValues<T>(value: T): T {

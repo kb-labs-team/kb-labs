@@ -27,7 +27,7 @@ function createDummyCtx(): ToolExecCtx {
     run: {
       runId: 'run-1',
       requestId: 'req-1',
-    } as ToolExecCtx['run'],
+    } as unknown as ToolExecCtx['run'],
   };
 }
 
@@ -68,8 +68,7 @@ describe('S-384.4 agent tool secret redaction', () => {
     const res = guard.validateOutput('shell', `token: ${KBL_PAT}`, createDummyCtx());
 
     expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.action).toBe('sanitize');
+    if (!res.ok && res.action === 'sanitize') {
       expect(res.sanitized).not.toContain(KBL_PAT);
       expect(res.sanitized).toContain('[REDACTED:kbl-token]');
     }

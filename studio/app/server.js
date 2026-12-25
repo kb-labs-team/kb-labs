@@ -18,6 +18,7 @@
  * This server only serves static files.
  */
 import { createServer, request as httpRequest } from 'node:http';
+import { createHash } from 'node:crypto';
 import { readFile, stat, realpath } from 'node:fs/promises';
 import { join, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,24 +31,129 @@ const DIST = resolve(__dirname, 'dist');
 const PORT = Number(process.env.PORT ?? 3000) + (Number(process.env.KB_NET_OFFSET) || 0);
 const HOST = process.env.HOST ?? '0.0.0.0';
 
+function deriveConnectOrigins(rawUrls = []) {
+  const origins = [];
+  const seen = new Set();
+  const add = (value) => {
+    if (!seen.has(value)) {
+      seen.add(value);
+      origins.push(value);
+    }
+  };
+  for (const raw of rawUrls) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed || !/^(?:https?|wss?):\/\//i.test(trimmed)) continue;
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      // Ignore malformed URLs — runtime config falls back safely.
+      continue;
+    }
+    if (parsed.protocol === 'http:') {
+      add(parsed.origin);
+      add(`ws://${parsed.host}`);
+    } else if (parsed.protocol === 'https:') {
+      add(parsed.origin);
+      add(`wss://${parsed.host}`);
+    } else if (parsed.protocol === 'ws:') {
+      add(parsed.origin);
+      add(`http://${parsed.host}`);
+    } else if (parsed.protocol === 'wss:') {
+      add(parsed.origin);
+      add(`https://${parsed.host}`);
+    }
+  }
+  return origins;
+}
+
+export function buildStudioCspHeader({ scriptSha256, connectOrigins = [] } = {}) {
+  const normalizedOrigins = deriveConnectOrigins(connectOrigins);
+  const scriptSrc = scriptSha256
+    ? `script-src 'self' 'sha256-${scriptSha256}'`
+    : "script-src 'self'";
+  const connectSrc = normalizedOrigins.length > 0
+    ? `connect-src 'self' ${normalizedOrigins.join(' ')}`
+    : "connect-src 'self'";
+  return [
+    "default-src 'self'",
+    scriptSrc,
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self' data:",
+    "img-src 'self' data: blob:",
+    connectSrc,
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+  ].join('; ');
+}
+
+function collectConnectOrigins(config) {
+  return deriveConnectOrigins([config?.KB_API_BASE_URL, config?.KB_EVENTS_BASE_URL]);
+}
+
 export const SECURITY_HEADERS = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'Content-Security-Policy': "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+  'Content-Security-Policy': buildStudioCspHeader(),
 });
 
 export function buildStudioRuntimeConfig(env = process.env) {
   const omitInlineTokens =
     env.NODE_ENV === 'production' && env.KB_STUDIO_ALLOW_INLINE_TOKEN !== 'true';
+  const defaultApiBaseUrl =
+    env.NODE_ENV === 'production' ? '/api/v1' : 'http://localhost:4000/api/v1';
   return Object.fromEntries(
     Object.entries({
-      KB_API_BASE_URL: env.KB_API_BASE_URL ?? 'http://localhost:4000/api/v1',
+      KB_API_BASE_URL: env.KB_API_BASE_URL ?? defaultApiBaseUrl,
       KB_GATEWAY_TOKEN: omitInlineTokens ? undefined : (env.KB_GATEWAY_TOKEN ?? undefined),
       KB_EVENTS_BASE_URL: env.KB_EVENTS_BASE_URL ?? undefined,
       KB_EVENTS_AUTH_TOKEN: omitInlineTokens ? undefined : (env.KB_EVENTS_AUTH_TOKEN ?? undefined),
     }).filter(([, v]) => v !== undefined),
   );
+}
+
+export function handleStudioProbeRequest(req, res) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return false;
+  }
+  const pathOnly = (req.url ?? '/').split('?')[0];
+  if (pathOnly !== '/health' && pathOnly !== '/ready') {
+    return false;
+  }
+  res.writeHead(200, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...SECURITY_HEADERS,
+  });
+  if (req.method === 'HEAD') {
+    res.end();
+  } else {
+    res.end(JSON.stringify({ ok: true, status: 'healthy', service: 'kb-studio' }));
+  }
+  return true;
+}
+
+export function installGracefulShutdown(httpServer, proc = process, timeoutMs = 5_000) {
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceTimer = setTimeout(() => proc.exit(0), timeoutMs);
+    forceTimer.unref?.();
+    httpServer.close(() => {
+      clearTimeout(forceTimer);
+      proc.exit(0);
+    });
+  };
+  proc.on('SIGTERM', shutdown);
+  proc.on('SIGINT', shutdown);
+  return shutdown;
 }
 
 export function serializeJsonForHtml(value) {
@@ -112,7 +218,13 @@ export function stripInternalHeaders(headers) {
 // null values are omitted so the SPA falls back to its own defaults.
 const runtimeConfig = buildStudioRuntimeConfig(process.env);
 
-const configScript = `<script>window.__KB_STUDIO_CONFIG__ = ${serializeJsonForHtml(runtimeConfig)};</script>`;
+const configScriptBody = `window.__KB_STUDIO_CONFIG__ = ${serializeJsonForHtml(runtimeConfig)};`;
+const configScript = `<script>${configScriptBody}</script>`;
+const configScriptSha256 = createHash('sha256').update(configScriptBody, 'utf8').digest('base64');
+const htmlCspHeader = buildStudioCspHeader({
+  scriptSha256: configScriptSha256,
+  connectOrigins: collectConnectOrigins(runtimeConfig),
+});
 
 // Dev proxy: forward /api/* and /plugins/* to the gateway (same-origin mode).
 const proxyTargetCandidate =
@@ -213,7 +325,10 @@ function proxyToGateway(req, res) {
       host: gw.host,
       'x-forwarded-for': xff,
       'x-forwarded-host': req.headers.host ?? '',
-      'x-forwarded-proto': 'http',
+      'x-forwarded-proto':
+        typeof cleaned['x-forwarded-proto'] === 'string' && cleaned['x-forwarded-proto']
+          ? cleaned['x-forwarded-proto']
+          : 'http',
     },
   };
   const proxy = httpRequest(options, (pRes) => {
@@ -248,6 +363,10 @@ const MIME = {
 };
 
 const server = createServer(async (req, res) => {
+  if (handleStudioProbeRequest(req, res)) {
+    return;
+  }
+
   // Dev proxy: forward /api/* and /plugins/* to gateway (disabled in production unless opted in)
   if ((req.url.startsWith('/api/') || req.url.startsWith('/plugins/')) && GATEWAY_ORIGIN) {
     if (!isDevProxyEnabled()) {
@@ -304,7 +423,12 @@ const server = createServer(async (req, res) => {
     if (isHtml) {
       // Inject runtime config before </head> so it's available when the bundle runs
       const html = (await readFile(filePath, 'utf-8')).replace('</head>', `${configScript}</head>`);
-      res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': cache, ...SECURITY_HEADERS });
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Cache-Control': cache,
+        ...SECURITY_HEADERS,
+        'Content-Security-Policy': htmlCspHeader,
+      });
       res.end(html);
     } else {
       const data = await readFile(filePath);
@@ -338,6 +462,7 @@ async function isEntrypoint() {
 }
 
 if (await isEntrypoint()) {
+  installGracefulShutdown(server);
   server.listen(PORT, HOST, () => {
     console.log(`Studio  http://localhost:${PORT}`);
     console.log(`API     ${runtimeConfig.KB_API_BASE_URL}`);

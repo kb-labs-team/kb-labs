@@ -10,3 +10,19 @@
  */
 
 export { startDaemon } from './daemon.js';
+export { collectNodeHardwarePassport } from './hardware-passport.js';
+export type { CollectHardwarePassportOptions, StatFsLike } from './hardware-passport.js';
+export {
+  enrollNodeFromEnv,
+  assertSecureGatewayUrl,
+  ENROLL_TOKEN_ENV,
+  ENROLL_TOKEN_PREFIX,
+} from './enroll.js';
+export type { EnrollNodeOptions, EnrollNodeResult, NodeEnrollCapability } from './enroll.js';
+export { PullLeaseWorker } from './lease-worker.js';
+export type {
+  ClaimedLeaseTask,
+  LeaseTaskExecutionResult,
+  LeasePollOutcome,
+  PullLeaseWorkerOptions,
+} from './lease-worker.js';

@@ -18,6 +18,8 @@ type Flags = {
   "application-id": { type: "string"; description?: string };
   "service-id": { type: "string"; description?: string };
   "plugin-id": { type: "string"; description?: string };
+  "node-id": { type: "string"; description?: string };
+  "project-id": { type: "string"; description?: string };
   component: { type: "string"; description?: string };
   operation: { type: "string"; description?: string };
   "request-id": { type: "string"; description?: string };
@@ -51,6 +53,8 @@ export const logsSearch = defineSystemCommand<Flags, LogSearchResult>({
     "application-id": { type: "string", description: "Filter by application ID" },
     "service-id": { type: "string", description: "Filter by service ID" },
     "plugin-id": { type: "string", description: "Filter by plugin ID" },
+    "node-id": { type: "string", description: "Filter by execution node ID (hostId)" },
+    "project-id": { type: "string", description: "Filter by project ID" },
     component: { type: "string", description: "Filter by component" },
     operation: { type: "string", description: "Filter by operation" },
     "request-id": { type: "string", description: "Filter by request ID" },
@@ -79,6 +83,8 @@ export const logsSearch = defineSystemCommand<Flags, LogSearchResult>({
       ...(flags["application-id"] ? { applicationId: flags["application-id"] } : {}),
       ...(flags["service-id"] ? { serviceId: flags["service-id"] } : {}),
       ...(flags["plugin-id"] ? { pluginId: flags["plugin-id"] } : {}),
+      ...(flags["node-id"] ? { nodeId: flags["node-id"] } : {}),
+      ...(flags["project-id"] ? { projectId: flags["project-id"] } : {}),
       ...(flags.component ? { component: flags.component } : {}),
       ...(flags.operation ? { operation: flags.operation } : {}),
       ...(flags["request-id"] ? { requestId: flags["request-id"] } : {}),

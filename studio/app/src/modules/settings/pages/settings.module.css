@@ -444,6 +444,43 @@
   margin-top: 4px;
 }
 
+.policyNotice {
+  margin-top: 16px;
+}
+
+.overrideRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.overrideRowHeader {
+  padding: 12px 0 6px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.overrideSelect {
+  width: 100%;
+  min-width: 0;
+}
+
+.projectIdMono {
+  color: var(--text-tertiary);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 720px) {
   .appRowHeader {
     display: none;
@@ -471,6 +508,13 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 12px;
+  }
+  .overrideRowHeader {
+    display: none;
+  }
+  .overrideRow {
+    grid-template-columns: 1fr;
+    gap: 8px;
   }
 }
 

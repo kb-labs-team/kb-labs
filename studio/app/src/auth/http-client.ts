@@ -20,6 +20,7 @@
  * jsdom.
  */
 
+import { isOutagePromptHandled } from './cloud-outage.js';
 import { readGatewaySuccess } from './gateway-client.js';
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -204,7 +205,11 @@ export function createAuthHttpClient(opts: AuthHttpClientOptions = {}): AuthHttp
     if (res.status !== 401) {
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status, body });
+        throw Object.assign(new Error(`HTTP ${res.status}`), {
+          status: res.status,
+          body,
+          ...(isOutagePromptHandled(res) ? { outagePromptHandled: true } : {}),
+        });
       }
       return readGatewaySuccess<T>(res);
     }
@@ -246,6 +251,7 @@ export function createAuthHttpClient(opts: AuthHttpClientOptions = {}): AuthHttp
         throw Object.assign(new Error(`HTTP ${retried.status}`), {
           status: retried.status,
           body,
+          ...(isOutagePromptHandled(retried) ? { outagePromptHandled: true } : {}),
         });
       }
       return readGatewaySuccess<T>(retried);

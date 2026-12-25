@@ -22,6 +22,7 @@ import {
   getGitStatus,
   applyCommitPlan,
   pushCommits,
+  shouldRequireVaultPush,
   saveToHistory,
   clearPlan,
 } from '../../core/index.js';
@@ -225,6 +226,7 @@ export default defineCommand({
         pushLoader.start();
         const pushResult = await pushCommits(scopeCwd, {
           protectedBranches: config.git?.protectedBranches,
+          requireVaultPush: shouldRequireVaultPush(ctx),
         });
 
         if (pushResult.success) {

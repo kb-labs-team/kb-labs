@@ -154,6 +154,7 @@ e2e/*/test-results/
 .kb/ai-review/
 .kb/qa/snapshots/
 .kb/run-artifacts/
+.kb/preview/
 # Implementation plan — lives in PR description, not in the repo
 PLAN.md
 

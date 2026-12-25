@@ -48,5 +48,5 @@ export {
 
 export { parseStoreEntry, readStoreEntry, serializeStoreEntry } from './entry.js';
 export { readStaticManifest } from './manifest.js';
-export { PnpmInstaller, type PnpmInstallerOptions } from './pnpm-installer.js';
+export { PnpmInstaller, computePackageTreeIntegrity, type PnpmInstallerOptions } from './pnpm-installer.js';
 export { createExtensionStore, type ExtensionStoreOptions, type IExtensionStore } from './store.js';

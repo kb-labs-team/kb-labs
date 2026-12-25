@@ -3,7 +3,7 @@
 import * as React from 'react';
 import { useRouteError, isRouteErrorResponse, Link } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIButton, UICard, UITypographyText, UITypographyParagraph, UISpace } from '@kb-labs/studio-ui-kit';
+import { UIButton, UICard, UICopyButton, UITypographyText, UITypographyParagraph, UISpace } from '@kb-labs/studio-ui-kit';
 import { normalizeStudioFailure, recordStudioFailure } from '@kb-labs/studio-federation';
 
 export function ErrorBoundary() {
@@ -11,16 +11,10 @@ export function ErrorBoundary() {
   const routeError = useRouteError();
   const error = isRouteErrorResponse(routeError) ? routeError.data : routeError;
   const failure = React.useMemo(() => normalizeStudioFailure(error), [error]);
-  const [copied, setCopied] = React.useState(false);
 
   React.useEffect(() => {
     recordStudioFailure('Studio route failed', failure);
   }, [failure]);
-
-  const copyDiagnostics = async () => {
-    await navigator.clipboard.writeText(`${failure.code}\n${failure.correlationId}`);
-    setCopied(true);
-  };
 
   return (
     <div style={{
@@ -55,11 +49,12 @@ export function ErrorBoundary() {
             <UIButton onClick={() => window.location.reload()}>
               {t('common.retry', undefined, 'Retry')}
             </UIButton>
-            <UIButton onClick={copyDiagnostics}>
-              {copied
-                ? t('common.copied', undefined, 'Copied')
-                : t('common.copyDiagnostics', undefined, 'Copy diagnostics')}
-            </UIButton>
+            <UICopyButton
+              variant="default"
+              size="middle"
+              value={`${failure.code}\n${failure.correlationId}`}
+              label={t('common.copyDiagnostics', undefined, 'Copy diagnostics')}
+            />
           </UISpace>
         </UISpace>
       </UICard>

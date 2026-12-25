@@ -7,7 +7,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { platform } from '@kb-labs/core-runtime';
-import type { ILogger } from '@kb-labs/core-platform';
+import { createErrorEnvelope, type ILogger } from '@kb-labs/core-platform';
 import type { PlatformAppsStore } from '@kb-labs/gateway-auth';
 import { sendAuthError } from '../auth/error-response.js';
 import {
@@ -17,6 +17,10 @@ import {
 
 export interface TelemetryRouteOptions {
   platformApps?: PlatformAppsStore;
+  resolveProjectResidency?: (
+    projectId: string,
+    namespaceId: string,
+  ) => Promise<'local-only' | 'prefer-local' | 'prefer-cloud' | undefined>;
 }
 
 /**
@@ -28,7 +32,7 @@ export function registerTelemetryRoutes(
   logger: ILogger,
   options?: TelemetryRouteOptions,
 ): void {
-  app.post('/telemetry/v1/ingest', { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ['Telemetry'], summary: 'Ingest telemetry events', querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { events: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object', properties: { source: { type: 'string', minLength: 1, maxLength: 128 }, type: { type: 'string', minLength: 1, maxLength: 256 }, timestamp: { type: 'string', format: 'date-time' }, payload: { type: 'object', additionalProperties: {} }, tags: { type: 'object', additionalProperties: { type: 'string' } } }, required: ['source', 'type'], additionalProperties: false } } }, required: ['events'], additionalProperties: false }, response: { 200: { type: 'object', properties: { accepted: { type: 'integer' }, rejected: { type: 'integer' }, errors: { type: 'array', items: { type: 'object', properties: { index: { type: 'integer' }, message: { type: 'string' } }, required: ['index', 'message'] } } }, required: ['accepted', 'rejected'] }, 422: { type: 'object', properties: { accepted: { type: 'integer' }, rejected: { type: 'integer' }, errors: { type: 'array', items: { type: 'object', properties: { index: { type: 'integer' }, message: { type: 'string' } }, required: ['index', 'message'] } } }, required: ['accepted', 'rejected'] }, 400: { type: 'object' }, 401: { type: 'object' }, 503: { type: 'object' } } } }, async (request, reply) => {
+  app.post('/telemetry/v1/ingest', { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ['Telemetry'], summary: 'Ingest telemetry events', querystring: { type: 'object', properties: {}, additionalProperties: false }, body: { type: 'object', properties: { projectId: { type: 'string', minLength: 1 }, events: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object', properties: { source: { type: 'string', minLength: 1, maxLength: 128 }, type: { type: 'string', minLength: 1, maxLength: 256 }, timestamp: { type: 'string', format: 'date-time' }, payload: { type: 'object', additionalProperties: {} }, tags: { type: 'object', additionalProperties: { type: 'string' } } }, required: ['source', 'type'], additionalProperties: false } } }, required: ['events'], additionalProperties: false }, response: { 200: { type: 'object', properties: { accepted: { type: 'integer' }, rejected: { type: 'integer' }, errors: { type: 'array', items: { type: 'object', properties: { index: { type: 'integer' }, message: { type: 'string' } }, required: ['index', 'message'] } } }, required: ['accepted', 'rejected'] }, 422: { type: 'object', properties: { accepted: { type: 'integer' }, rejected: { type: 'integer' }, errors: { type: 'array', items: { type: 'object', properties: { index: { type: 'integer' }, message: { type: 'string' } }, required: ['index', 'message'] } } }, required: ['accepted', 'rejected'] }, 400: { type: 'object' }, 401: { type: 'object' }, 409: { type: 'object', additionalProperties: true }, 503: { type: 'object' } } } }, async (request, reply) => {
     const auth = request.authContext;
     if (!auth) {
       return sendAuthError(reply, 401);
@@ -52,14 +56,53 @@ export function registerTelemetryRoutes(
       });
     }
 
+    const { events } = parsed.data;
+    if (options?.resolveProjectResidency) {
+      const candidateProjectIds = new Set<string>();
+      if (typeof auth.projectId === 'string' && auth.projectId.trim() !== '') {
+        candidateProjectIds.add(auth.projectId.trim());
+      }
+      const rawBody =
+        typeof request.body === 'object' && request.body !== null && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : undefined;
+      if (typeof rawBody?.projectId === 'string' && rawBody.projectId.trim() !== '') {
+        candidateProjectIds.add(rawBody.projectId.trim());
+      }
+      const headerProjectId = request.headers['x-kb-project-id'];
+      if (typeof headerProjectId === 'string' && headerProjectId.trim() !== '') {
+        candidateProjectIds.add(headerProjectId.trim());
+      }
+      for (const event of events) {
+        if (typeof event.tags?.projectId === 'string' && event.tags.projectId.trim() !== '') {
+          candidateProjectIds.add(event.tags.projectId.trim());
+        }
+        const payloadProjectId = event.payload?.projectId;
+        if (typeof payloadProjectId === 'string' && payloadProjectId.trim() !== '') {
+          candidateProjectIds.add(payloadProjectId.trim());
+        }
+      }
+      for (const projectId of candidateProjectIds) {
+        const residency = await options.resolveProjectResidency(projectId, auth.namespaceId);
+        if (residency === 'local-only') {
+          return reply.code(409).send({
+            ok: false,
+            error: createErrorEnvelope('KB_CONFIG_CONFLICT', {
+              correlationId: String(request.id),
+              details: { path: `projects/${projectId}/executionResidency` },
+              message: `Project "${projectId}" is locked to local-only residency; cloud telemetry ingest is refused.`,
+            }),
+          });
+        }
+      }
+    }
+
     const analytics = platform.analytics;
     if (!analytics) {
       return reply.code(503).send({
         error: 'Analytics adapter not configured',
       });
     }
-
-    const { events } = parsed.data;
     let accepted = 0;
     let rejected = 0;
     const errors: Array<{ index: number; message: string }> = [];

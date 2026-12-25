@@ -41,9 +41,11 @@
     "@kb-labs/host-agent-fs": "workspace:*",
     "@kb-labs/host-agent-transport": "workspace:*",
     "@kb-labs/plugin-contracts": "workspace:*",
+    "@kb-labs/plugin-execution-factory": "workspace:*",
     "@kb-labs/plugin-runtime": "workspace:*"
   },
   "devDependencies": {
+    "@kb-labs/adapters-environment-docker": "workspace:*",
     "@kb-labs/devkit": "workspace:*",
     "@types/node": "^24.3.3",
     "rimraf": "^6",

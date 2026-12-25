@@ -34,7 +34,7 @@ export {
 } from './generator';
 
 // Applier
-export { applyCommitPlan, formatCommitMessage, pushCommits } from './applier';
+export { applyCommitPlan, formatCommitMessage, pushCommits, shouldRequireVaultPush } from './applier';
 
 // Validator
 export { validatePlanIntegrity, checkPlanStaleness, groupFilesByRepo } from './validator';

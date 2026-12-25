@@ -47,3 +47,12 @@ export {
   type ProjectRegistrationBinding,
   type ProjectRecordV2,
 } from './project-registry-v2.js'
+export {
+  CLOUD_UNREACHABLE_LOCAL_FALLBACK_PROMPT,
+  PROJECT_EXECUTION_RESIDENCIES,
+  assertCloudSyncAllowed,
+  isAllowedCloudMetadataSyncPath,
+  isProjectExecutionResidency,
+  resolveExecutionTargetDecision,
+  type ExecutionTargetDecision,
+} from './residency-policy.js';

@@ -66,6 +66,25 @@ export interface ApplyOptions {
 }
 
 /**
+ * Request payload passed to an optional Control-Plane vault push delegate.
+ */
+export interface VaultPushRequest {
+  cwd: string;
+  remote: string;
+  branch: string;
+  force: boolean;
+  commitsToPush: number;
+}
+
+/**
+ * Optional Control-Plane vault push delegate executed without writing
+ * credentials to the working tree, `.git/config`, or `.netrc`.
+ */
+export type VaultPushDelegate = (
+  req: VaultPushRequest
+) => Promise<import('../contracts/index.js').PushResult>; // eslint-disable-line @typescript-eslint/consistent-type-imports
+
+/**
  * Options for pushing commits
  */
 export interface PushOptions {
@@ -77,6 +96,8 @@ export interface PushOptions {
   scope?: string;
   /** Configured protected branch names/patterns unioned with mandatory platform branches. */
   protectedBranches?: readonly string[];
+  /** Optional Control-Plane vault push delegate for credential-free remote pushes */
+  vaultPush?: VaultPushDelegate;
 }
 
 /**

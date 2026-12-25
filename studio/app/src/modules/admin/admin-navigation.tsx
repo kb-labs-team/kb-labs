@@ -1,4 +1,4 @@
-import { Activity, Boxes, CircleGauge, ClipboardList, FileJson, KeyRound, ListTree, Mail, Plug, Radio, ShieldCheck, Users } from 'lucide-react';
+import { Activity, Boxes, CircleGauge, ClipboardList, FileJson, KeyRound, ListTree, Mail, Plug, Radio, Server, ShieldCheck, Users } from 'lucide-react';
 import type { getStudioAccess } from '@/auth/studio-access';
 import type { NavigationItem } from '@/components/ui';
 import { OBSERVABILITY_PATHS } from '../observability/paths';
@@ -14,6 +14,13 @@ export function adminNavigation(
   if (access.canViewPlatform) {
     children.push(
       { key: 'admin-platform-overview', label: ru ? 'Обзор платформы' : 'Platform overview', path: PLATFORM_ADMIN_PATHS.OVERVIEW, icon: <CircleGauge size={16} /> },
+      {
+        key: 'admin-platform-nodes',
+        label: ru ? 'Вычислительные ноды' : 'Nodes',
+        shortLabel: ru ? 'Ноды' : 'Nodes',
+        path: PLATFORM_ADMIN_PATHS.NODES,
+        icon: <Server size={16} />,
+      },
       { key: 'admin-platform-adapters', label: ru ? 'Адаптеры' : 'Adapters', path: PLATFORM_ADMIN_PATHS.ADAPTERS, icon: <Boxes size={16} /> },
       { key: 'admin-platform-mcp', label: ru ? 'MCP-серверы' : 'MCP servers', path: PLATFORM_ADMIN_PATHS.MCP, icon: <Plug size={16} /> },
       { key: 'admin-platform-configuration', label: ru ? 'Конфигурация' : 'Configuration', path: PLATFORM_ADMIN_PATHS.CONFIGURATION, icon: <FileJson size={16} /> },

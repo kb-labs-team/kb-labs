@@ -28,6 +28,8 @@ export interface WorkspaceMaterializeRequest {
   namespace?: string;
   sourceRef?: string;
   basePath?: string;
+  /** Override adapter-default dependency installation for this materialization. */
+  installDeps?: boolean;
   metadata?: Record<string, unknown>;
 }
 

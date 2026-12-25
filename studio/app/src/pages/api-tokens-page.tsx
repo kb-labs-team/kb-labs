@@ -7,6 +7,7 @@ import {
   UIButton,
   UICard,
   UIConfirmModal,
+  UICopyButton,
   UIEmptyState,
   UIField,
   UIInput,
@@ -223,12 +224,12 @@ export function ApiTokensPage() {
           </p>
           <div className={styles.tokenCodeRow}>
             <code className={styles.tokenCode}>{newToken}</code>
-            <UIButton
+            <UICopyButton
+              variant="default"
               size="small"
-              onClick={() => void navigator.clipboard.writeText(newToken)}
-            >
-              {t('auth.tokens.copy', undefined, 'Copy')}
-            </UIButton>
+              value={newToken}
+              label={t('auth.tokens.copy', undefined, 'Copy')}
+            />
           </div>
         </section>
       )}

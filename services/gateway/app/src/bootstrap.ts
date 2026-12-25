@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
 import {
   GATEWAY_SERVICE_NETWORK,
   PlatformAuditStore,
@@ -6,6 +9,7 @@ import {
   ErrorEnvelopeError,
   logDiagnosticEvent,
   readInstalledPlatformIdentity,
+  type IPlatformAdapters,
   type IServiceTransport,
 } from "@kb-labs/core-platform";
 import { requireProjectContext, resolveDeploymentTopology } from "@kb-labs/core-runtime";
@@ -14,17 +18,17 @@ import {
   createInMemoryDocumentDatabase,
   createInMemoryKVStore,
 } from "@kb-labs/core-platform/inmemory";
-import { makeAssemblyHook } from "@kb-labs/plugin-runtime";
+import { makeAssemblyHook, runInSubprocess } from "@kb-labs/plugin-runtime";
 import { requireEnvironmentSecret, runService, type ServiceContext } from "@kb-labs/shared-daemon";
 import type {
   IHostStore,
   AuthConfig,
   GatewayConfig,
 } from "@kb-labs/gateway-contracts";
-import type { ProjectServiceDeclaration } from "@kb-labs/plugin-contracts";
+import type { PluginContextDescriptor, ProjectServiceDeclaration } from "@kb-labs/plugin-contracts";
 import type { IContextLogger } from "@kb-labs/core-platform";
 import type { IDocumentDatabase, IDocumentTransaction, IKVStore } from "@kb-labs/core-platform/adapters";
-import { HostStore } from "@kb-labs/gateway-core";
+import { ExecutionLeaseQueue, ExecutionMeteringJournal, HostStore } from "@kb-labs/gateway-core";
 import {
   AccountResolver,
   ApiTokensStore,
@@ -68,8 +72,10 @@ import {
 import { loadGatewayConfig } from "./config.js";
 import { assertDeploymentAuth, resolveAccess, resolveBootstrapTenantId } from "./access.js";
 import { resolveGatewayPressureConfig } from "@kb-labs/gateway-contracts";
-import { createServer, type GatewayPlatformAdminOptions, type UserAuthServerDeps } from "./server.js";
+import { createServer, type DistributedExecutionServerOptions, type GatewayPlatformAdminOptions, type UserAuthServerDeps } from "./server.js";
 import { HostRegistry } from "./hosts/registry.js";
+import { globalDispatcher } from "./hosts/dispatcher.js";
+import { stripPreviewTokenFromUrl } from "./preview/routes.js";
 import { registerPressureLimits } from "./pressure/index.js";
 import type { WebhookManifestEntry } from "./webhook/router.js";
 import type { ProjectRouting } from "./project-routing.js";
@@ -129,6 +135,8 @@ export interface GatewayEmbedOptions {
   internalSecret?: string;
   /** Optional shared documentDatabase injected by embedding host when fallback in-memory DB is shared. */
   documentDatabase?: IDocumentDatabase;
+  /** Whether the injected `documentDatabase` is backed by persistent storage (`P2-1`). */
+  readonly persistentDocumentDatabase?: boolean;
   /** Optional project existence check backed by the embedding host's project registry (`R3-H7`). */
   projectExists?: (
     tenantId: string,
@@ -139,6 +147,12 @@ export interface GatewayEmbedOptions {
   onUserAuthReady?: (userAuth: UserAuthServerDeps) => void;
   /** Optional host-supplied bootId, activeConfigRevision, and live admin capabilities metadata (ADR-0065). */
   platformAdmin?: GatewayPlatformAdminOptions;
+  /** Optional project residency lookup (`local-only` / `prefer-local` / `prefer-cloud`). */
+  resolveProjectResidency?: DistributedExecutionServerOptions['resolveProjectResidency'];
+  /** Optional override for control-plane `workspace: 'none'` execution. */
+  controlPlaneExecutor?: DistributedExecutionServerOptions['controlPlaneExecutor'];
+  /** Optional override for preview domain upstream forwarding. */
+  previewProxy?: DistributedExecutionServerOptions['previewProxy'];
 }
 
 /** Select the config root using the same scope contract for preflight and startup. */
@@ -763,6 +777,306 @@ export async function startGateway(
   const liveRevision = await readLivePlatformConfigRevision(platformRoot)
     .then((snap) => snap.revision)
     .catch(() => undefined);
+
+  const distributedFlag = process.env.KB_DISTRIBUTED_EXECUTION === "true";
+  const allowEphemeralDistributedQueue =
+    process.env.KB_ALLOW_EPHEMERAL_DISTRIBUTED_QUEUE === "true";
+  const isPersistentDocs =
+    Boolean(configuredDocs) &&
+    options.persistentDocumentDatabase !== false &&
+    configuredDocs?.constructor?.name !== "InMemoryDocumentDatabase";
+  if (distributedFlag && !isPersistentDocs && !allowEphemeralDistributedQueue) {
+    throw new Error(
+      "Refusing to start distributed execution (KB_DISTRIBUTED_EXECUTION=true) without a persistent documentDatabase adapter configured. Configure documentDatabase or set KB_ALLOW_EPHEMERAL_DISTRIBUTED_QUEUE=true for ephemeral local testing.",
+    );
+  }
+  const previewDomain = process.env.KB_PREVIEW_DOMAIN?.trim() || undefined;
+  const studioDomain = process.env.KB_STUDIO_DOMAIN?.trim() || undefined;
+  const leaseQueue = distributedFlag ? new ExecutionLeaseQueue({ docs }) : undefined;
+  const meteringJournal = distributedFlag ? new ExecutionMeteringJournal({ docs }) : undefined;
+  const leaseSweepTimer = leaseQueue
+    ? setInterval(() => {
+        void leaseQueue.expireStaleLeases().catch(() => undefined);
+      }, 15_000)
+    : undefined;
+  leaseSweepTimer?.unref();
+
+  const defaultControlPlaneExecutor: NonNullable<DistributedExecutionServerOptions["controlPlaneExecutor"]> = async (
+    payload,
+  ) => {
+    const descriptor =
+      typeof payload.descriptor === "object" && payload.descriptor !== null && !Array.isArray(payload.descriptor)
+        ? (payload.descriptor as Record<string, unknown>)
+        : undefined;
+    const hostType = descriptor?.hostType;
+    const projectId =
+      typeof descriptor?.projectId === "string" && descriptor.projectId.trim() !== ""
+        ? descriptor.projectId.trim()
+        : undefined;
+    const pluginId = typeof payload.pluginId === "string" ? payload.pluginId.trim() : "";
+    const handlerRef = typeof payload.handlerRef === "string" ? payload.handlerRef : "";
+
+    // Prefer sandboxed subprocess execution with an empty read-only workspace when the plugin is in the catalog (`P1-4`).
+    const catalogEntry = pluginId
+      ? runtime.catalog.snapshot().manifests.find(
+          (entry) => entry.pluginId === pluginId || entry.manifest.id === pluginId,
+        )
+      : undefined;
+    if (catalogEntry && descriptor) {
+      const hashIdx = handlerRef.indexOf("#");
+      const cleanHandlerRef = (hashIdx >= 0 ? handlerRef.slice(0, hashIdx) : handlerRef).trim();
+      const exportSuffix = hashIdx >= 0 ? handlerRef.slice(hashIdx).trim() : "";
+      const pluginRoot = resolve(catalogEntry.pluginRoot);
+      const handlerPath = resolve(pluginRoot, cleanHandlerRef);
+      if (
+        !cleanHandlerRef ||
+        (!handlerPath.startsWith(`${pluginRoot}${sep}`))
+      ) {
+        throw new ErrorEnvelopeError(
+          createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+            details: { permission: "plugin_handler_path" },
+            message: `Handler "${handlerRef}" escapes plugin root for "${pluginId}".`,
+          }),
+        );
+      }
+      const subprocessHandlerPath = exportSuffix ? `${handlerPath}${exportSuffix}` : handlerPath;
+      const emptyCwd = await mkdtemp(join(tmpdir(), "kb-cp-none-"));
+      try {
+        await chmod(emptyCwd, 0o500);
+        const runResult = await runInSubprocess({
+          cwd: emptyCwd,
+          platform: platform as unknown as IPlatformAdapters,
+          descriptor: descriptor as unknown as PluginContextDescriptor,
+          handlerPath: subprocessHandlerPath,
+          input: payload.input,
+          ...(typeof payload.timeoutMs === "number" && Number.isFinite(payload.timeoutMs) && payload.timeoutMs > 0
+            ? { timeoutMs: payload.timeoutMs }
+            : {}),
+        });
+        return runResult.data;
+      } finally {
+        await chmod(emptyCwd, 0o700).catch(() => undefined);
+        await rm(emptyCwd, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
+
+    if (hostType === "rest" && handlerRef.startsWith("/")) {
+      const restUpstream = Object.values(config.upstreams).find(
+        (u) => u.serviceId === "rest" || handlerRef.startsWith(u.prefix),
+      );
+      if (projectId && options.projectServiceTransport?.resolveProjectService && restUpstream) {
+        const resolved = await options.projectServiceTransport.resolveProjectService(
+          projectId,
+          restUpstream.serviceId,
+        );
+        if (resolved) {
+          try {
+            const pathPrefix = resolved.pathPrefix ?? "";
+            const url = `${resolved.baseUrl.replace(/\/+$/, "")}${pathPrefix}${handlerRef}`;
+            const res = await fetch(url, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                ...(resolved.headers ?? {}),
+              },
+              body: JSON.stringify(payload.input ?? {}),
+            });
+            const text = await res.text();
+            if (!res.ok) {
+              throw new ErrorEnvelopeError(
+                createErrorEnvelope("KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE", {
+                  message: `Control-plane REST upstream returned HTTP ${res.status}.`,
+                }),
+              );
+            }
+            try {
+              return text ? JSON.parse(text) : null;
+            } catch {
+              return text;
+            }
+          } finally {
+            resolved.release?.();
+          }
+        }
+      }
+      if (restUpstream) {
+        const res = await serviceTransport.call(restUpstream.serviceId, {
+          path: handlerRef,
+          payload: payload.input,
+        });
+        if (!res.ok) {
+          throw new ErrorEnvelopeError(
+            createErrorEnvelope("KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE", {
+              message: `Control-plane REST upstream returned HTTP ${res.statusCode}.`,
+            }),
+          );
+        }
+        return res.payload;
+      }
+    }
+
+    throw new ErrorEnvelopeError(
+      createErrorEnvelope("KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE", {
+        message: "Control-plane executor has no in-process handler for this surface.",
+      }),
+    );
+  };
+
+  const defaultPreviewProxy: NonNullable<DistributedExecutionServerOptions["previewProxy"]> = async (
+    ctx,
+  ) => {
+    if (!ctx.tunnel.hostId || ctx.tunnel.hostId === "local") {
+      return ctx.reply.code(403).send({
+        ok: false,
+        error: createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+          details: { permission: "preview_remote_host" },
+          message: "Preview proxy requires an assigned remote execution host.",
+        }),
+      });
+    }
+
+    const targetHost = await registry.get(ctx.tunnel.hostId, ctx.tunnel.namespaceId);
+    const assigned = Boolean(
+      targetHost &&
+        (targetHost.projectId === ctx.tunnel.projectId ||
+          (Array.isArray(targetHost.projectIds) &&
+            targetHost.projectIds.includes(ctx.tunnel.projectId))),
+    );
+    if (!assigned) {
+      return ctx.reply.code(403).send({
+        ok: false,
+        error: createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+          details: { permission: "preview_host_assignment" },
+          message: `Host "${ctx.tunnel.hostId}" is not currently assigned to project "${ctx.tunnel.projectId}".`,
+        }),
+      });
+    }
+
+    const forwardedHeadersRecord: Record<string, string | string[]> = {};
+    for (const [key, value] of Object.entries(ctx.sanitizedHeaders)) {
+      const lower = key.toLowerCase();
+      if (
+        value === undefined ||
+        lower === "host" ||
+        lower === "connection" ||
+        lower === "content-length" ||
+        lower === "transfer-encoding" ||
+        lower === "keep-alive" ||
+        lower === "upgrade"
+      ) {
+        continue;
+      }
+      forwardedHeadersRecord[lower] = value;
+    }
+
+    const method = ctx.request.method.toUpperCase();
+    const hasBody = method !== "GET" && method !== "HEAD" && ctx.request.body !== undefined;
+    const bodyBuffer = hasBody
+      ? Buffer.isBuffer(ctx.request.body)
+        ? ctx.request.body
+        : typeof ctx.request.body === "string"
+          ? Buffer.from(ctx.request.body, "utf8")
+          : Buffer.from(JSON.stringify(ctx.request.body), "utf8")
+      : undefined;
+
+    let remoteRes: unknown;
+    try {
+      remoteRes = await globalDispatcher.call(
+        ctx.tunnel.namespaceId,
+        ctx.tunnel.hostId,
+        "preview",
+        "request",
+        [
+          {
+            tunnelId: ctx.tunnel.tunnelId,
+            projectId: ctx.tunnel.projectId,
+            targetPort: ctx.tunnel.targetPort,
+            method,
+            path: stripPreviewTokenFromUrl(ctx.request.raw.url ?? "/"),
+            headers: forwardedHeadersRecord,
+            ...(bodyBuffer ? { bodyBase64: bodyBuffer.toString("base64") } : {}),
+          },
+        ],
+      );
+    } catch {
+      return ctx.reply.code(502).send({
+        ok: false,
+        error: createErrorEnvelope("KB_HOST_UNREACHABLE", {
+          details: { address: `host:${ctx.tunnel.hostId}:${ctx.tunnel.targetPort}` },
+          message: "Preview upstream host is unreachable.",
+        }),
+      });
+    }
+
+    const resRecord =
+      typeof remoteRes === "object" && remoteRes !== null && !Array.isArray(remoteRes)
+        ? (remoteRes as {
+            status?: unknown;
+            headers?: unknown;
+            setCookies?: unknown;
+            bodyBase64?: unknown;
+          })
+        : {};
+    const status = typeof resRecord.status === "number" ? resRecord.status : 502;
+    ctx.reply.code(status);
+
+    if (
+      typeof resRecord.headers === "object" &&
+      resRecord.headers !== null &&
+      !Array.isArray(resRecord.headers)
+    ) {
+      for (const [key, val] of Object.entries(resRecord.headers as Record<string, unknown>)) {
+        const lower = key.toLowerCase();
+        if (
+          lower === "transfer-encoding" ||
+          lower === "content-encoding" ||
+          lower === "content-length" ||
+          lower === "connection" ||
+          lower === "set-cookie"
+        ) {
+          continue;
+        }
+        if (typeof val === "string" || Array.isArray(val)) {
+          ctx.reply.header(key, val);
+        }
+      }
+    }
+
+    if (Array.isArray(resRecord.setCookies) && resRecord.setCookies.length > 0) {
+      ctx.reply.header("set-cookie", resRecord.setCookies);
+    }
+    const payload =
+      typeof resRecord.bodyBase64 === "string" && resRecord.bodyBase64.length > 0
+        ? Buffer.from(resRecord.bodyBase64, "base64")
+        : Buffer.alloc(0);
+    return ctx.reply.send(payload);
+  };
+
+  const controlPlaneExecutor =
+    options.controlPlaneExecutor ?? (distributedFlag ? defaultControlPlaneExecutor : undefined);
+  const previewProxy =
+    options.previewProxy ?? (previewDomain ? defaultPreviewProxy : undefined);
+
+  const distributedExecution: DistributedExecutionServerOptions | undefined =
+    distributedFlag ||
+    Boolean(previewDomain) ||
+    Boolean(options.resolveProjectResidency) ||
+    Boolean(options.controlPlaneExecutor)
+      ? {
+          ...(leaseQueue ? { leaseQueue } : {}),
+          ...(meteringJournal ? { meteringJournal } : {}),
+          ...(controlPlaneExecutor ? { controlPlaneExecutor } : {}),
+          ...(previewDomain ? { previewDomain } : {}),
+          ...(studioDomain ? { studioDomain } : {}),
+          ...(previewProxy ? { previewProxy } : {}),
+          ...(options.projectExists ? { projectExists: options.projectExists } : {}),
+          ...(options.resolveProjectResidency
+            ? { resolveProjectResidency: options.resolveProjectResidency }
+            : {}),
+          docs,
+        }
+      : undefined;
+
   const server = await createServer(
     { ...config, port: listenPort },
     cache,
@@ -786,6 +1100,7 @@ export async function startGateway(
       ...options.platformAdmin,
       activeConfigRevision: options.platformAdmin?.activeConfigRevision ?? liveRevision,
     },
+    distributedExecution,
   );
 
   // 11. Listen
@@ -807,6 +1122,9 @@ export async function startGateway(
   });
 
   return async () => {
+    if (leaseSweepTimer) {
+      clearInterval(leaseSweepTimer);
+    }
     await server.close();
     logger.info("Gateway service resources closed");
   };

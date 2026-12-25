@@ -41,6 +41,8 @@ export interface RuntimeProject {
   registrationId?: string;
   /** Enabled workflow cron triggers that require this runtime to stay warm. */
   keptRunningSchedules?: number;
+  /** Execution residency lock propagated to the child runtime environment. */
+  executionResidency?: string;
 }
 
 export interface RuntimeAddress {

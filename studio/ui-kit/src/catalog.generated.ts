@@ -1134,23 +1134,71 @@ export const uiKitCatalog: UIComponentManifest[] = [
   {
     "name": "UICopyButton",
     "category": "core",
-    "description": "UICopyButton — one-click copy with built-in visual feedback.",
+    "description": "UICopyButton — one-click copy with unified visual and accessible feedback.",
     "source": "core/UICopyButton.tsx",
     "props": [
       {
         "name": "value",
-        "type": "string",
+        "type": "string | (() => string)",
         "required": true,
-        "description": "Text to copy",
-        "kind": "string",
+        "description": "Text (or lazy getter) to write to clipboard.",
+        "kind": "callback",
         "options": []
       },
       {
         "name": "label",
-        "type": "string | undefined",
+        "type": "ReactNode",
         "required": false,
-        "description": "Show label next to icon",
-        "kind": "string",
+        "description": "Visible button label when idle. Omit for compact icon-only mode.",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "copiedLabel",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Label / tooltip shown temporarily after copying (defaults to localized \"Copied\" / \"Скопировано\").",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "failedLabel",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Label / tooltip shown temporarily if copying fails.",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "tooltip",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Show hover tooltip on icon-only buttons (default: true when `label` is omitted).",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "resetDelayMs",
+        "type": "number | undefined",
+        "required": false,
+        "description": "Milliseconds before reverting back to idle state (default: 1800).",
+        "kind": "number",
+        "options": []
+      },
+      {
+        "name": "onCopied",
+        "type": "((copiedValue: string) => void) | undefined",
+        "required": false,
+        "description": "Optional callback fired after clipboard write succeeds.",
+        "kind": "callback",
+        "options": []
+      },
+      {
+        "name": "onCopyError",
+        "type": "((error: unknown) => void) | undefined",
+        "required": false,
+        "description": "Optional callback fired if clipboard write fails.",
+        "kind": "callback",
         "options": []
       }
     ],

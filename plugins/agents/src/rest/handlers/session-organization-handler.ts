@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { defineHandler, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
-import { SessionManager } from '../../core/index.js';
+import { createProjectSessionManager } from '../../core/index.js';
 import { SessionControls } from '../session-controls.js';
 import { describeSession } from '../session-organization.js';
 import type { AgentSessionInfo } from '../../contracts/index.js';
@@ -12,7 +12,7 @@ export function validSessionId(value: unknown): string {
 }
 async function requireSession(ctx: PluginContextV3, input: RestInput): Promise<AgentSessionInfo> {
   const id = validSessionId((input.params as Record<string, unknown> | undefined)?.sessionId);
-  const session = await new SessionManager(ctx.cwd, ctx.tenantId).getSessionInfo(id);
+  const session = await createProjectSessionManager(ctx).getSessionInfo(id);
   if (!session) { throw new Error('Session not found'); }
   return session;
 }

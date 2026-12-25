@@ -10,9 +10,11 @@ import {
   PlanDocumentService,
   SpecModeHandler,
   bootstrapAgentSDK,
+  createProjectSessionManager,
   createSessionMemoryBridge,
   createCoreToolPack,
 } from '../../core/index.js';
+import type { PluginContextV3 } from '@kb-labs/sdk';
 import { AgentSDK } from '../../sdk/index.js';
 import { createDefaultResponseRequirementsSelector } from '../../runtime/index.js';
 import { IncrementalTraceWriter } from '../../tracing/index.js';
@@ -166,7 +168,7 @@ export default defineCommand({
       };
 
       if (!task && executeAfterPlan && sessionId && !approve) {
-        const manager = new SessionManager(workingDir);
+        const manager = ctx ? createProjectSessionManager(ctx as unknown as PluginContextV3, workingDir) : new SessionManager(workingDir);
         const plan = JSON.parse(await fs.readFile(manager.getSessionPlanPath(sessionId), 'utf8')) as TaskPlan;
         const spec = await readPlanSpec(manager.getSessionSpecPath(sessionId)) as TaskSpec | undefined;
         approvedExecutionTask(plan, plan.approvalRevision, spec);
@@ -201,7 +203,8 @@ export default defineCommand({
       // Allow --approve without --task when --session-id is provided (approve existing plan)
       if (!task) {
         if (approve && sessionId) {
-          const sessionManager = new SessionManager(workingDir as string || ctx.cwd || process.cwd());
+          const resolvedDir = (workingDir as string) || ctx.cwd || process.cwd();
+          const sessionManager = ctx ? createProjectSessionManager(ctx as unknown as PluginContextV3, resolvedDir) : new SessionManager(resolvedDir);
           const planPath = sessionManager.getSessionPlanPath(sessionId as string);
           try {
             const raw = await fs.readFile(planPath, 'utf-8');
@@ -280,7 +283,7 @@ export default defineCommand({
         const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         const activity = useActivity();
         activityPublisher = createAgentActivityPublisher(activity, runId);
-        const sessionManager = new SessionManager(workingDir);
+        const sessionManager = ctx ? createProjectSessionManager(ctx as unknown as PluginContextV3, workingDir) : new SessionManager(workingDir);
         let effectiveSessionId = sessionId as string | undefined;
 
         // Ensure session exists for consistent history/memory behavior in CLI path.
@@ -330,6 +333,9 @@ export default defineCommand({
         // Create tool registry
         const toolRegistry = createToolRegistry({
           workingDir,
+          tenantId: ctx.tenantId,
+          projectId: ctx.projectId,
+          documentDatabase: ctx.platform?.documentDatabase,
           currentTask: task,
           sessionId: effectiveSessionId,
           verbose: false, // Disable tool registry verbose - we have event renderer
@@ -390,6 +396,9 @@ export default defineCommand({
               };
               const specConfig: AgentConfig = {
                 workingDir,
+                tenantId: ctx.tenantId,
+                projectId: ctx.projectId,
+                documentDatabase: ctx.platform?.documentDatabase,
                 maxIterations: 40,
                 temperature: 0.1,
                 sessionId: effectiveSessionId,
@@ -466,6 +475,9 @@ export default defineCommand({
         const approvals = projectToolApprovals(ctx);
         const config: AgentConfig = {
           workingDir,
+          tenantId: ctx.tenantId,
+          projectId: ctx.projectId,
+          documentDatabase: ctx.platform?.documentDatabase,
           maxIterations,
           temperature,
           sessionId: effectiveSessionId,

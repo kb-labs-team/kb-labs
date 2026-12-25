@@ -4,7 +4,7 @@
  */
 
 import { defineHandler, rethrowForRest, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
-import { SessionManager } from '../../core/index.js';
+import { createProjectSessionManager } from '../../core/index.js';
 import { ChangeStore } from '../../history/index.js';
 import type { FileChange } from '../../history/index.js';
 import { promises as fsp } from 'node:fs';
@@ -41,7 +41,7 @@ export default defineHandler({
 
       const body = (input.body ?? {}) as RollbackRequest;
 
-      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
+      const sessionManager = createProjectSessionManager(ctx);
       const session = await sessionManager.loadSession(sessionId);
       if (!session) {
         throw agentSessionNotFound(sessionId);

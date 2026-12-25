@@ -4,7 +4,7 @@
  */
 
 import { defineHandler, rethrowForRest, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
-import { SessionManager, PlanDocumentService } from '../../core/index.js';
+import { createProjectSessionManager, PlanDocumentService } from '../../core/index.js';
 import type { GetSessionPlanResponse, TaskPlan } from '../../contracts/index.js';
 import { promises as fs } from 'node:fs';
 import { agentSessionNotFound } from './session-errors.js';
@@ -44,14 +44,14 @@ export default defineHandler({
         throw new Error('Session ID is required');
       }
 
-      const sessionManager = new SessionManager(ctx.cwd, ctx.tenantId);
+      const sessionManager = createProjectSessionManager(ctx);
       const session = await sessionManager.loadSession(sessionId);
       if (!session) {
         throw agentSessionNotFound(sessionId);
       }
 
       const workingDir = session.workingDir || ctx.cwd;
-      const manager = new SessionManager(workingDir, ctx.tenantId);
+      const manager = createProjectSessionManager(ctx, workingDir);
       const planPath = manager.getSessionPlanPath(sessionId);
       const plan = await loadPlan(planPath);
 

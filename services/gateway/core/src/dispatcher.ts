@@ -51,6 +51,8 @@ export class HostCallDispatcher {
   private hostMetadata = new Map<string, Map<string, HostConnectionMetadata>>();
   /** namespaceId → capability → Set<hostId> */
   private capabilityIndex = new Map<string, Map<string, Set<string>>>();
+  /** namespaceId → Set<hostId> marked as draining */
+  private drainingHosts = new Map<string, Set<string>>();
   /** requestId → pending call */
   private pending = new Map<string, PendingCall>();
 
@@ -98,6 +100,8 @@ export class HostCallDispatcher {
   removeConnection(hostId: string, namespaceId: string): void {
     this.connections.get(namespaceId)?.delete(hostId);
     this.hostMetadata.get(namespaceId)?.delete(hostId);
+    // Do NOT delete administrative draining state on disconnect;
+    // only explicit setDraining(hostId, namespaceId, false) clears it.
 
     // Clean up capability index
     const nsIdx = this.capabilityIndex.get(namespaceId);
@@ -106,6 +110,45 @@ export class HostCallDispatcher {
         hosts.delete(hostId);
       }
     }
+  }
+
+  /** Mark or unmark a host as draining so new calls are no longer routed to it. */
+  setDraining(hostId: string, namespaceId: string, draining: boolean): void {
+    if (draining) {
+      let nsDraining = this.drainingHosts.get(namespaceId);
+      if (!nsDraining) {
+        nsDraining = new Set();
+        this.drainingHosts.set(namespaceId, nsDraining);
+      }
+      nsDraining.add(hostId);
+    } else {
+      this.drainingHosts.get(namespaceId)?.delete(hostId);
+    }
+  }
+
+  /** Check whether a host is currently draining in a namespace. */
+  isDraining(hostId: string, namespaceId: string): boolean {
+    return this.drainingHosts.get(namespaceId)?.has(hostId) ?? false;
+  }
+
+  /** Replace the project assignments for a connected host. */
+  updateProjectAssignments(
+    hostId: string,
+    namespaceId: string,
+    projectIds: readonly string[],
+  ): void {
+    const normalized = new Set<string>();
+    for (const id of projectIds) {
+      if (typeof id === 'string' && id.trim() !== '') {
+        normalized.add(id.trim());
+      }
+    }
+    let nsMeta = this.hostMetadata.get(namespaceId);
+    if (!nsMeta) {
+      nsMeta = new Map();
+      this.hostMetadata.set(namespaceId, nsMeta);
+    }
+    nsMeta.set(hostId, { projectIds: normalized });
   }
 
   /**
@@ -182,16 +225,21 @@ export class HostCallDispatcher {
     return this.connections.get(namespaceId)?.size ?? 0;
   }
 
-  /** Find first connected hostId in namespace (for single-agent setups) */
+  /** Find first connected non-draining hostId in namespace (for single-agent setups) */
   firstHost(namespaceId: string): string | undefined {
     const ns = this.connections.get(namespaceId);
     if (!ns) { return undefined; }
-    return ns.keys().next().value as string | undefined;
+    for (const hostId of ns.keys()) {
+      if (!this.isDraining(hostId, namespaceId)) {
+        return hostId;
+      }
+    }
+    return undefined;
   }
 
   /**
-   * Find first connected hostId that has a specific capability.
-   * Returns undefined if no host with that capability is connected.
+   * Find first connected non-draining hostId that has a specific capability.
+   * Returns undefined if no eligible host with that capability is connected.
    *
    * TODO: Add round-robin balancing when multiple hosts with the same capability exist.
    */
@@ -200,9 +248,12 @@ export class HostCallDispatcher {
     if (!nsIdx) { return undefined; }
     const hosts = nsIdx.get(capability);
     if (!hosts) { return undefined; }
-    // Return first hostId that is still connected
+    // Return first hostId that is still connected and not draining
     for (const hostId of hosts) {
-      if (this.connections.get(namespaceId)?.has(hostId)) {
+      if (
+        this.connections.get(namespaceId)?.has(hostId) &&
+        !this.isDraining(hostId, namespaceId)
+      ) {
         return hostId;
       }
     }
@@ -246,7 +297,7 @@ export class HostCallDispatcher {
     const unscopedHosts: string[] = [];
 
     for (const hostId of hosts) {
-      if (!nsConns.has(hostId)) {
+      if (!nsConns.has(hostId) || this.isDraining(hostId, namespaceId)) {
         continue;
       }
       const meta = nsMeta?.get(hostId);
