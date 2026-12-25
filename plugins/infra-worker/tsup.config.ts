@@ -1,9 +1,6 @@
-import { defineConfig } from 'tsup';
-import nodePreset from '@kb-labs/devkit/tsup/node';
+import { createPluginConfig } from '@kb-labs/devkit/tsup/plugin';
 
-export default defineConfig({
-  ...nodePreset,
-  tsconfig: 'tsconfig.build.json',
+export default createPluginConfig({
   entry: [
     'src/index.ts',
     'src/manifest.v3.ts',
@@ -11,9 +8,5 @@ export default defineConfig({
     'src/cli/index.ts',
     'src/cli/commands/**/*.ts',
   ],
-  external: [
-    '@kb-labs/core-platform',
-    'react',
-    'react-dom',
-  ],
+  external: ['react', 'react-dom'],
 });

@@ -1,9 +1,6 @@
-import { defineConfig } from 'tsup';
-import nodePreset from '@kb-labs/devkit/tsup/node';
+import { createPluginConfig } from '@kb-labs/devkit/tsup/plugin';
 
-export default defineConfig({
-  ...nodePreset,
-  tsconfig: 'tsconfig.build.json',
+export default createPluginConfig({
   entry: [
     'src/**/*.ts',
     'src/index.ts',
@@ -14,13 +11,4 @@ export default defineConfig({
     'src/cli/commands/**/*.ts',    // Auto-include all CLI commands
     'src/rest/handlers/**/*.ts',   // Auto-include all REST API handlers
   ],
-  external: [
-    '@kb-labs/sdk',
-  ],
-  dts: {
-    resolve: false,
-    skipLibCheck: true,
-  },
-  clean: true,
-  sourcemap: true,
 });

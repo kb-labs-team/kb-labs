@@ -1,10 +1,6 @@
-import { defineConfig } from 'tsup';
-import nodePreset from '@kb-labs/devkit/tsup/node';
+import { createNodeConfig } from '@kb-labs/devkit/tsup/node';
 
-export default defineConfig({
-  ...nodePreset,
+export default createNodeConfig({
   entry: ['src/index.ts', 'src/manifest.ts'],
-  dts: { resolve: true, skipLibCheck: true },
-  clean: true,
-  sourcemap: true,
+  dts: { resolve: true },
 });

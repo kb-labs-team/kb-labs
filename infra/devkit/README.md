@@ -1227,20 +1227,38 @@ DevKit automatically handles bundling configuration to prevent workspace package
 
 **Usage:**
 
-Your `tsup.config.ts` should reference `tsconfig.build.json`:
+Prefer the composable factory helpers so `external`, `ignoreWatch`, `dts`, and `onSuccess` (declarative `dist/manifest.json` emission) are merged additively instead of overwritten by a shallow `{ ...nodePreset, external: [...] }` spread.
+
+For Node packages (`@kb-labs/devkit/tsup/node`):
 
 ```typescript
-import { defineConfig } from 'tsup';
-import nodePreset from '@kb-labs/devkit/tsup/node.js';
+import { createNodeConfig } from '@kb-labs/devkit/tsup/node';
 
-export default defineConfig({
-  ...nodePreset,
-  entry: { index: "src/index.ts" },
-  tsconfig: "tsconfig.build.json", // Use build-specific tsconfig without paths
+export default createNodeConfig({
+  entry: ['src/index.ts'],
+  tsconfig: 'tsconfig.build.json', // Use build-specific tsconfig without paths
+  external: ['optional-extra-dep'], // Merged with node_modules + @kb-labs/* defaults
 });
 ```
 
-The `nodePreset` automatically reads `tsup.external.json` and marks all workspace packages as external, ensuring they are not bundled.
+For KB Labs plugins (`@kb-labs/devkit/tsup/plugin`):
+
+```typescript
+import { createPluginConfig } from '@kb-labs/devkit/tsup/plugin';
+
+export default createPluginConfig({
+  entry: ['src/index.ts', 'src/manifest.ts', 'src/cli/commands/**/*.ts'],
+});
+```
+
+`createPluginConfig` automatically:
+- Preserves `@kb-labs/*`, `node_modules`, and `package.json` externals even when extra `external` entries are passed.
+- Scopes `dts.entry` to published `package.json#exports` + `kb.manifest` (preventing DTS duplication and worker OOM across internal CLI/REST/WS handler entry points).
+- Keeps `dts.resolve: false` by default (pass `dts: { resolve: true }` only for standalone bundles).
+- Uses `tsconfig.build.json` when present, falling back to `tsconfig.json`.
+- Preserves `emitManifestJson` even when a custom `onSuccess` hook is supplied.
+
+The legacy default export (`import nodePreset from '@kb-labs/devkit/tsup/node.js'`) remains available for backward compatibility.
 
 Features:
 - ESM format only
