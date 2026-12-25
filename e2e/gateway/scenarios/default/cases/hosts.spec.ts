@@ -93,3 +93,86 @@ test('GW-H-05: GET /hosts without token returns 401', async ({ request }) => {
   const res = await request.get(`${GATEWAY}/hosts`)
   expect([401, 403]).toContain(res.status())
 })
+
+test('GW-H-06: host onboarding template, project assignment, durable log ingest/query/SSE, and drain', async ({ request }) => {
+  const { hostId, machineToken, adminToken } = await registerHostWithEnrollment(request, 'e2e-host-dist-logs')
+  const projectId = `prj_e2e_${Date.now()}`
+
+  try {
+    // Secret-free onboarding bundle referencing $KB_ENROLL_TOKEN.
+    const onboardingRes = await request.get(`${GATEWAY}/hosts/onboarding?locale=en`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+    expect(onboardingRes.status()).toBe(200)
+    const onboardingText = await onboardingRes.text()
+    expect(onboardingText).toContain('$KB_ENROLL_TOKEN')
+    expect(onboardingText).not.toContain('kbl_enroll_')
+    expect(onboardingText).not.toContain('kbl_host_')
+
+    // Assign project to the enrolled host.
+    const assignRes = await request.patch(`${GATEWAY}/hosts/${encodeURIComponent(hostId)}/projects`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      data: { projectIds: [projectId] },
+    })
+    expect([200, 404]).toContain(assignRes.status())
+
+    // Ingest closed-schema lifecycle log using host-bound machine token.
+    const ingestRes = await request.post(`${GATEWAY}/hosts/${encodeURIComponent(hostId)}/logs`, {
+      headers: { Authorization: `Bearer ${machineToken}` },
+      data: {
+        entries: [
+          {
+            kind: 'lifecycle',
+            clientEventId: `e2e_lc_${Date.now()}`,
+            timestamp: Date.now(),
+            level: 'info',
+            eventCode: 'host-agent.connected',
+            params: { connected: true },
+          },
+        ],
+      },
+    })
+    expect(ingestRes.status()).toBe(200)
+    const ingestBody = unwrapGatewaySuccess<{ accepted?: number; durable?: boolean }>(await ingestRes.json())
+    expect(ingestBody.accepted).toBeGreaterThanOrEqual(1)
+    expect(typeof ingestBody.durable).toBe('boolean')
+
+    const logsRes = await request.get(`${GATEWAY}/hosts/${encodeURIComponent(hostId)}/logs?limit=20`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+    if (logsRes.status() === 200) {
+      const logsText = await logsRes.text()
+      expect(logsText).toContain('Host agent connected to Gateway')
+    } else {
+      // Minimal gateway-only container without platform.logs reader returns 503.
+      expect(logsRes.status()).toBe(503)
+    }
+
+    // Verify SSE endpoint always streams 200 text/event-stream for an existing host.
+    const abort = new AbortController()
+    try {
+      const sseRes = await fetch(`${GATEWAY}/hosts/${encodeURIComponent(hostId)}/logs/stream`, {
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          'Last-Event-ID': '0',
+        },
+        signal: abort.signal,
+      })
+      expect(sseRes.status).toBe(200)
+      expect(String(sseRes.headers.get('content-type') ?? '')).toContain('text/event-stream')
+    } finally {
+      abort.abort()
+    }
+
+    // Drain host safely and verify HTTP 200.
+    const drainRes = await request.post(`${GATEWAY}/hosts/${encodeURIComponent(hostId)}/drain`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      data: {},
+    })
+    expect(drainRes.status()).toBe(200)
+  } finally {
+    await request.delete(`${GATEWAY}/hosts/${encodeURIComponent(hostId)}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  }
+})
