@@ -24,6 +24,9 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
+    "@kb-labs/adapters-fs": "workspace:*",
+    "@kb-labs/adapters-redis": "workspace:*",
+    "@kb-labs/adapters-s3": "workspace:*",
     "@kb-labs/plugin-contracts": "workspace:*",
     "@kb-labs/plugin-runtime": "workspace:*",
     "@kb-labs/shared-daemon": "workspace:*",
@@ -42,5 +45,10 @@
   "engines": {
     "node": "24.x",
     "pnpm": ">=9.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kb-labs-team/kb-labs.git",
+    "directory": "services/marketplace-registry/app"
   }
 }

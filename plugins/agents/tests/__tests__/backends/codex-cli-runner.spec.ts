@@ -1,5 +1,5 @@
 /**
- * Deterministic mock-CLI tests for `CodexCliRunner` and `BaseCliAgentRunner` (`S-408.4`).
+ * Deterministic mock-CLI tests for `CodexCliRunner` and `BaseCliAgentRunner` (`S-411.4`).
  *
  * IMPORTANT: Never invokes any real external vendor CLI binary (`codex`, `agy`, `claude`, `gemini`).
  * Uses a temporary executable Node script passed via `binaryPath`.
@@ -35,8 +35,8 @@ afterEach(() => {
   }
 });
 
-describe('S-408.4 CodexCliRunner (deterministic mock CLI)', () => {
-  // case: S-408.4
+describe('S-411.4 CodexCliRunner (deterministic mock CLI)', () => {
+  // case: S-411.4
   it('hides all CLI backends in secured mode and rejects CLI execution before spawn', async () => {
     const dir = makeTempDir('kb-mock-sec-');
     const markerFile = join(dir, 'spawned.txt');
@@ -74,7 +74,7 @@ describe('S-408.4 CodexCliRunner (deterministic mock CLI)', () => {
     }
   });
 
-  // case: S-408.4
+  // case: S-411.4
   it('forwards only allowlisted env vars and rejects execute under ask/auto before spawn', async () => {
     const env = buildCliAllowedEnv({
       PATH: '/usr/bin:/bin',
@@ -112,7 +112,7 @@ describe('S-408.4 CodexCliRunner (deterministic mock CLI)', () => {
     }
   });
 
-  // case: S-408.4
+  // case: S-411.4
   it('runs plan/read-only with stdin prompt, sanitized env, normalized events, and split-secret redaction', async () => {
     const dir = makeTempDir('kb-mock-ro-');
     const prevSecret = process.env.KB_API_TOKEN;
@@ -177,7 +177,7 @@ describe('S-408.4 CodexCliRunner (deterministic mock CLI)', () => {
     }
   });
 
-  // case: S-408.4
+  // case: S-411.4
   it('supports full-policy execute, requestStop(), and workspace-bound resume vs reset', async () => {
     const dirA = makeTempDir('kb-mock-exec-a-');
     const dirB = makeTempDir('kb-mock-exec-b-');
@@ -275,7 +275,7 @@ describe('S-408.4 CodexCliRunner (deterministic mock CLI)', () => {
     expect(stoppedRes.summary).toContain('stopped');
   });
 
-  // case: S-408.4
+  // case: S-411.4
   it('ignores lifecycle/warning/unknown JSON events without leaking raw JSON and separates commentary from final_answer', async () => {
     const dir = makeTempDir('kb-mock-events-');
     const binaryPath = makeMockCliScript(dir, `
@@ -327,7 +327,7 @@ describe('S-408.4 CodexCliRunner (deterministic mock CLI)', () => {
     expect(streamed).not.toContain('thinking');
   });
 
-  // case: S-408.4
+  // case: S-411.4
   it('marks turn.failed as failure with the vendor error message', async () => {
     const dir = makeTempDir('kb-mock-fail-');
     const binaryPath = makeMockCliScript(dir, `

@@ -1,5 +1,22 @@
-/** Read-only inventory for packages installed at platform scope. */
+/** Metadata hint for a single adapter config option (never includes secret values or defaults). */
+export interface MarketplaceAdapterConfigHint {
+  key: string;
+  env?: string;
+  required?: boolean;
+  secret?: boolean;
+  description?: string;
+}
 
+/** Structured metadata extracted statically from an adapter's manifest and platform bindings. */
+export interface MarketplaceAdapterMeta {
+  implements?: string[];
+  type?: string;
+  capabilities?: Record<string, unknown>;
+  activeSlots?: string[];
+  configHints?: MarketplaceAdapterConfigHint[];
+}
+
+/** Inventory and lifecycle operations for packages installed at platform or project scope. */
 export interface MarketplaceInstalledPackage {
   id: string;
   version: string;
@@ -10,9 +27,17 @@ export interface MarketplaceInstalledPackage {
   provides?: string[];
   enabled: boolean;
   scope: 'platform' | 'project';
+  displayName?: string;
+  description?: string;
+  author?: string;
+  license?: string;
+  adapterMeta?: MarketplaceAdapterMeta;
 }
 
 export interface MarketplaceInventoryDataSource {
   listPlatformAdapters(): Promise<MarketplaceInstalledPackage[]>;
   listPlatformPlugins?(): Promise<MarketplaceInstalledPackage[]>;
+  enablePlatformPackage?(packageId: string): Promise<{ id: string; enabled: boolean; scope: 'platform' }>;
+  disablePlatformPackage?(packageId: string): Promise<{ id: string; enabled: boolean; scope: 'platform' }>;
+  uninstallPlatformPackage?(packageId: string): Promise<void>;
 }

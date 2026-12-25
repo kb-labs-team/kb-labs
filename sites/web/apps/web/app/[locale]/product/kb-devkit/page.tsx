@@ -3,6 +3,7 @@ import { setRequestLocale, getTranslations } from 'next-intl/server';
 import { routing } from '@/i18n/routing';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
+import { DOCS_URL, SITE_URL } from '@/lib/site-config';
 import {
   AnimateOnScroll,
   BorderBeam,
@@ -101,7 +102,7 @@ export default async function KbDevkitPage({ params }: Props) {
                 </p>
                 <div className="flex flex-wrap gap-3">
                   <Button asChild size="lg">
-                    <a href="https://docs.kblabs.ru/services/kb-devkit" target="_blank" rel="noopener noreferrer">
+                    <a href={`${DOCS_URL}/services/kb-devkit`} target="_blank" rel="noopener noreferrer">
                       {t('heroDocsBtn')}
                       <ExternalLink className="ml-2 size-4" />
                     </a>
@@ -119,7 +120,7 @@ export default async function KbDevkitPage({ params }: Props) {
               <AnimateOnScroll delay={100}>
                 <TerminalBlock
                   commands={[
-                    'curl -fsSL https://kblabs.ru/kb-devkit/install.sh | sh',
+                    `curl -fsSL ${SITE_URL}/kb-devkit/install.sh | sh`,
                     'kb-devkit run build --affected',
                     'kb-devkit check',
                     'kb-devkit stats',
@@ -230,11 +231,11 @@ export default async function KbDevkitPage({ params }: Props) {
                   </h2>
                   <div className="mx-auto mb-8 flex max-w-md items-center justify-between gap-3 rounded-xl border border-line bg-surface/60 px-4 py-3">
                     {/* i18n-ignore: terminal command */}
-                    <code className="font-mono text-[0.85rem] text-kb-text">curl -fsSL https://kblabs.ru/kb-devkit/install.sh | sh</code>
-                    <CopyButton code="curl -fsSL https://kblabs.ru/kb-devkit/install.sh | sh" className="shrink-0" />
+                    <code className="font-mono text-[0.85rem] text-kb-text">{`curl -fsSL ${SITE_URL}/kb-devkit/install.sh | sh`}</code>
+                    <CopyButton code={`curl -fsSL ${SITE_URL}/kb-devkit/install.sh | sh`} className="shrink-0" />
                   </div>
                   <div className="flex flex-wrap justify-center gap-3">
-                    <Button variant="primary" size="lg" href="https://docs.kblabs.ru/services/kb-devkit" target="_blank" rel="noopener noreferrer">
+                    <Button variant="primary" size="lg" href={`${DOCS_URL}/services/kb-devkit`} target="_blank" rel="noopener noreferrer">
                       {t('ctaDocsBtn')}
                     </Button>
                     <Button variant="secondary" size="lg" href="https://github.com/kb-labs-team/kb-labs/releases/latest" target="_blank" rel="noopener noreferrer">

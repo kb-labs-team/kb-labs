@@ -40,7 +40,14 @@ const pluginPermissions = combinePermissions()
   .with(kbPlatformPreset)
   .with(npmPublishPreset)
   .with(ciEnvironmentPreset)
-  .withEnv(['KB_RELEASE_*', 'NODE_ENV'])
+  .withEnv([
+    'KB_RELEASE_*',
+    'KB_REGISTRY_URL',
+    'KB_REGISTRY_TOKEN',
+    'KB_REGISTRY_SIGNING_KEY',
+    'KB_REGISTRY_AUTHOR_HANDLE',
+    'NODE_ENV',
+  ])
   .withFs({
     mode: 'readWrite',
     allow: [
@@ -70,6 +77,7 @@ const pluginPermissions = combinePermissions()
     cache: [RELEASE_CACHE_PREFIX], // Cache namespace prefix for plan/changelog caching
     llm: true,                       // LLM for changelog generation
     analytics: true,                 // Track release events
+    activity: { publish: true },     // Best-effort high-level release domain Activity events
     database: {
       document: {
         collections: [
@@ -106,7 +114,7 @@ export const manifest = {
   // Platform requirements
   platform: {
     requires: ['storage', 'cache'], // cache required for plan/changelog caching
-    optional: ['llm', 'analytics', 'logger', 'documentDatabase'],
+    optional: ['llm', 'analytics', 'activity', 'logger', 'documentDatabase'],
   },
 
   // Setup handler - V3 pattern
@@ -413,7 +421,14 @@ export const manifest = {
           'candidate-id': { type: 'string', required: true, description: 'Expected candidate id from the hosted build run' },
           commit: { type: 'string', required: true, description: 'Expected full candidate commit SHA from the hosted build run' },
           version: { type: 'string', required: true, description: 'Expected platform version from the hosted build run' },
-          target: { type: 'string', required: true, description: 'Named delivery target from release.flows[flow].deliveryTargets' },
+          target: { type: 'string', required: true, description: 'Named delivery target from release.flows[flow].deliveryTargets, or independent Marketplace target plugin:<id> / adapter:<id>' },
+          'package-dir': { type: 'string', description: 'Package directory containing package.json (used with --target plugin:<id> / adapter:<id>)' },
+          tarball: { type: 'string', description: 'Packed tarball (.tgz) path (used with --target plugin:<id> / adapter:<id>)' },
+          'registry-url': { type: 'string', description: 'Marketplace Registry URL override (defaults to $KB_REGISTRY_URL)' },
+          'author-handle': { type: 'string', description: 'Marketplace Registry author handle override (defaults to $KB_REGISTRY_AUTHOR_HANDLE)' },
+          channel: { type: 'string', choices: ['canary', 'stable'] as const, description: 'Target release channel for Marketplace publishing' },
+          'compatibility-matrix': { type: 'string', description: 'Optional path to CompatibilityMatrix JSON verified before Marketplace publish' },
+          'allow-breaking': { type: 'boolean', description: 'Confirm publishing when CompatibilityMatrix classifies as breaking-migration' },
           tag: { type: 'string', description: 'npm dist-tag override (default follows the candidate channel)' },
           otp: { type: 'string', description: 'One-time password (optional, will prompt if needed)' },
           'dry-run': { type: 'boolean', description: 'Simulate delivery without actually publishing' },

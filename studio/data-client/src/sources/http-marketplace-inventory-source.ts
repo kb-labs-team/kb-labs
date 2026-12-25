@@ -23,4 +23,25 @@ export class HttpMarketplaceInventorySource implements MarketplaceInventoryDataS
     });
     return result.entries;
   }
+
+  async enablePlatformPackage(packageId: string): Promise<{ id: string; enabled: boolean; scope: 'platform' }> {
+    return this.client.fetch<{ id: string; enabled: boolean; scope: 'platform' }>('/marketplace/packages/enable', {
+      method: 'POST',
+      data: { packageId, scope: 'platform' },
+    });
+  }
+
+  async disablePlatformPackage(packageId: string): Promise<{ id: string; enabled: boolean; scope: 'platform' }> {
+    return this.client.fetch<{ id: string; enabled: boolean; scope: 'platform' }>('/marketplace/packages/disable', {
+      method: 'POST',
+      data: { packageId, scope: 'platform' },
+    });
+  }
+
+  async uninstallPlatformPackage(packageId: string): Promise<void> {
+    await this.client.fetch<void>('/marketplace/packages/uninstall', {
+      method: 'POST',
+      data: { packageIds: [packageId], scope: 'platform' },
+    });
+  }
 }

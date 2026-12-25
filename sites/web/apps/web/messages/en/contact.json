@@ -5,6 +5,9 @@
       "description": "Get in touch with the KB Labs team."
     },
     "securityLabel": "Security",
+    "salesLabel": "Sales",
+    "privacyLabel": "Privacy",
+    "legalLabel": "Legal",
     "channelsEyebrow": "How can we help?",
     "heroTitle": "Get in touch",
     "community": [
@@ -16,19 +19,19 @@
       {
         "label": "Telegram",
         "description": "DM the founder directly — fastest way to get a response.",
-        "href": "https://t.me/kirill_baranov"
+        "href": "https://t.me/kirill_baranov_official"
       }
     ],
     "communityEyebrow": "Community",
     "generalLabel": "General",
-    "locationDesc": "Remote team. Russia.",
+    "locationDesc": "Remote-first, worldwide.",
     "heroDescription": "Small team — we read everything and respond fast.",
     "channels": [
       {
         "label": "Sales",
         "description": "Discuss pricing, enterprise plans, or custom contracts.",
         "action": "Talk to sales →",
-        "href": "mailto:kirillBaranovJob@yandex.ru"
+        "href": "mailto:sales@kblabs.dev"
       },
       {
         "label": "Support",
@@ -40,13 +43,13 @@
         "label": "Partnerships",
         "description": "Integrations, reseller programs, or joint go-to-market.",
         "action": "Get in touch →",
-        "href": "mailto:kirillBaranovJob@yandex.ru"
+        "href": "mailto:partners@kblabs.dev"
       },
       {
         "label": "Press",
         "description": "Media inquiries, interviews, and press kit requests.",
         "action": "Contact press →",
-        "href": "mailto:kirillBaranovJob@yandex.ru"
+        "href": "mailto:press@kblabs.dev"
       }
     ],
     "heroEyebrow": "Contact",

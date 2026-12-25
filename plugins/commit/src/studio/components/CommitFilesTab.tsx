@@ -114,7 +114,7 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
       <UICard size="small" style={{ marginBottom: 16 }} styles={{ body: { padding: '8px 14px' } }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div style={{ display: 'flex', gap: '6px 10px', alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
-            <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+            <Text type="secondary" style={{ fontSize: 13, whiteSpace: 'nowrap', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
               {t('files.changedCount', { count: files.length }, '{count, plural, one {# file changed} other {# files changed}}')}
             </Text>
             <span style={{ fontSize: 13, color: semantic.textTertiary }}>&middot;</span>
@@ -175,12 +175,23 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
                     <UIIcon name="RightOutlined" style={{ fontSize: 10, color: semantic.disabled, transform: isExpanded ? 'rotate(90deg)' : undefined, transition: 'transform var(--motion-normal) var(--ease-out)' }} />
                     <UIIcon name="FileOutlined" style={{ fontSize: 13, color: semantic.disabled }} />
                     <Text style={{ flex: 1, fontFamily: 'monospace', fontSize: 13 }} ellipsis>{file.path}</Text>
-                    <div style={{ display: 'flex', gap: 4 }} onClick={(e) => e.stopPropagation()}>
-                      <UIButton variant="text" size="small" icon={<UIIcon name="CopyOutlined" />}
+                    <div style={{ display: 'flex', gap: 4, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+                      <UIButton
+                        variant="text"
+                        size="small"
+                        aria-label={t('files.copyPathAria', { file: file.path }, 'Copy path {file}')}
+                        title={t('files.copyPath', undefined, 'Copy path')}
+                        icon={<UIIcon name="CopyOutlined" />}
                         onClick={() => { navigator.clipboard.writeText(file.path); notify.success(t('files.copied', undefined, 'Copied')); }}
                       />
-                      <UIButton variant="text" size="small" icon={<UIIcon name="RobotOutlined" />}
-                        onClick={() => handleSummarizeFile(file.path)} loading={isSummarizing}
+                      <UIButton
+                        variant="text"
+                        size="small"
+                        aria-label={t('files.summarizeFileAria', { file: file.path }, 'Summarize {file}')}
+                        title={t('files.summarizeFile', undefined, 'Summarize file')}
+                        icon={<UIIcon name="RobotOutlined" />}
+                        onClick={() => handleSummarizeFile(file.path)}
+                        loading={isSummarizing}
                       />
                     </div>
                   </div>

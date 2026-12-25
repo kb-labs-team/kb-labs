@@ -1,5 +1,5 @@
 /**
- * Stateful streaming secret redactor with cross-chunk overlap (`S-408.4`).
+ * Stateful streaming secret redactor with cross-chunk overlap (`S-411.4`).
  *
  * Buffers the trailing tail of incomplete text/lines so tokens split across
  * stdout/stderr chunk boundaries (e.g. `kbl_pat_` + `<rest>`) are redacted

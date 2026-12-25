@@ -93,5 +93,12 @@
   "kb": {
     "manifest": "./dist/manifest.js"
   },
-  "sideEffects": ["**/*.css"]
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kb-labs-team/kb-labs.git",
+    "directory": "plugins/viewer"
+  }
 }

@@ -62,7 +62,7 @@ import { createHealthContributor, openCatalog } from '@kb-labs/core-registry';
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
 import { findRegisteredProjectRoot, resolveRoots, type RootsResolution } from "@kb-labs/core-workspace";
 import { canonicalizeProjectPath, createProjectRegistry, ProjectRegistryError } from "@kb-labs/core-project-registry";
-import { AdapterProjectScopeError, PlatformConfigError, registerProcessSensitiveValues } from "@kb-labs/core-platform";
+import { AdapterConfigError, AdapterProjectScopeError, PlatformConfigError, registerProcessSensitiveValues } from "@kb-labs/core-platform";
 
 import { CONFIG_FIELD_SCOPE, type PlatformConfig } from "./config.js";
 import { requireProjectContext } from "./project-context.js";
@@ -164,6 +164,8 @@ interface LoadPlatformConfigResultBase {
     manifestPath: string;
     data: Record<string, unknown>;
   }>;
+  /** `true` when `KB_PLATFORM_ADAPTERS=builtin` bypassed configured/workspace adapters. */
+  readonly builtinAdapters?: boolean;
   /** Resolved platform root (where `node_modules/@kb-labs/*` lives). */
   platformRoot: string;
   /** `true` when both roots resolve to the same directory (dev mode). */
@@ -405,6 +407,16 @@ export async function loadPlatformConfig(
     projectScope = 'required',
   } = options;
 
+  const rawAdaptersMode = env.KB_PLATFORM_ADAPTERS?.trim();
+  if (rawAdaptersMode && rawAdaptersMode !== 'configured' && rawAdaptersMode !== 'builtin') {
+    throw new AdapterConfigError(
+      'KB_PLATFORM_ADAPTERS',
+      `expected "configured" or "builtin", got "${rawAdaptersMode}"`,
+      'Set KB_PLATFORM_ADAPTERS to "configured" or "builtin", or unset it.',
+    );
+  }
+  const builtinAdapters = rawAdaptersMode === 'builtin';
+
   if (projectScope === 'required' && options.projectId) {
     const registry = createProjectRegistry({ env });
     const registered = await registry.get(options.projectId);
@@ -593,7 +605,7 @@ export async function loadPlatformConfig(
     ...(options.executionHealth ? {
       healthContributors: [createHealthContributor('execution', options.executionHealth)],
     } : {}),
-    ...(workspaceDevelopment ? { workspaceAdapters: {
+    ...(workspaceDevelopment && !builtinAdapters ? { workspaceAdapters: {
       development: true,
       workspaceRoot: roots.platformRoot,
       configuredPackages: [],
@@ -653,6 +665,10 @@ export async function loadPlatformConfig(
     interpolateConfig(merged, strictInterpolation, env),
     env,
   );
+  if (builtinAdapters) {
+    effective.adapters = {};
+    effective.adapterOptions = {};
+  }
   const adapterManifests = catalog.adapters();
   const secretValues: string[] = [];
   for (const [slot, binding] of Object.entries(effective.adapters ?? {})) {
@@ -691,6 +707,7 @@ export async function loadPlatformConfig(
     pluginSettingsDefaults,
     platformRoot: roots.platformRoot,
     sameLocation,
+    ...(builtinAdapters ? { builtinAdapters: true } : {}),
     sources: {
       platformDefaults: platformDefaultsSource,
       local:

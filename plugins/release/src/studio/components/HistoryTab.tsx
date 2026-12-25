@@ -23,6 +23,7 @@ import {
 } from '@kb-labs/sdk/studio';
 import { useData, useTheme, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { HistoryResponse, HistoryReportResponse, HistoryPlanResponse, HistoryChangelogResponse } from '../../contracts/index.js';
+import { formatReleaseDuration } from './release-ui-logic';
 
 interface HistoryTabProps {
   selectedScope: string;
@@ -35,14 +36,21 @@ interface HistoryDetailPanelProps {
 
 function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps) {
   const { t, locale } = usePluginI18n('@kb-labs/release');
+  const baseUrl =
+    releaseScope && releaseId
+      ? `/v1/plugins/release/history/${encodeURIComponent(releaseScope)}/${encodeURIComponent(releaseId)}`
+      : '';
   const { data: reportData } = useData<HistoryReportResponse>(
-    `/v1/plugins/release/history/${encodeURIComponent(releaseScope)}/${encodeURIComponent(releaseId)}/report`,
+    baseUrl ? `${baseUrl}/report` : '',
+    { enabled: Boolean(baseUrl) },
   );
   const { data: planData } = useData<HistoryPlanResponse>(
-    `/v1/plugins/release/history/${encodeURIComponent(releaseScope)}/${encodeURIComponent(releaseId)}/plan`,
+    baseUrl ? `${baseUrl}/plan` : '',
+    { enabled: Boolean(baseUrl) },
   );
   const { data: changelogData } = useData<HistoryChangelogResponse>(
-    `/v1/plugins/release/history/${encodeURIComponent(releaseScope)}/${encodeURIComponent(releaseId)}/changelog`,
+    baseUrl ? `${baseUrl}/changelog` : '',
+    { enabled: Boolean(baseUrl) },
   );
 
   const planPackageColumns = [
@@ -100,18 +108,20 @@ function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps
       children: reportData?.report ? (
         <UIDescriptions bordered column={1} size="small">
           <UIDescriptionsItem label={t('history.report.releaseId', undefined, 'Release ID')}>{reportData.id}</UIDescriptionsItem>
-          <UIDescriptionsItem label={t('common.scope', undefined, 'Scope')}>{reportData.report.scope}</UIDescriptionsItem>
+          <UIDescriptionsItem label={t('common.scope', undefined, 'Scope')}>{reportData.report.scope || releaseScope || '—'}</UIDescriptionsItem>
           <UIDescriptionsItem label={t('history.report.stage', undefined, 'Stage')}>{reportData.report.stage}</UIDescriptionsItem>
           <UIDescriptionsItem label={t('history.report.timestamp', undefined, 'Timestamp')}>
             {new Date(reportData.report.ts).toLocaleString(locale)}
           </UIDescriptionsItem>
           <UIDescriptionsItem label={t('history.report.status', undefined, 'Status')}>
-            <UITag color={reportData.report.result?.ok ? 'success' : 'error'}>
+            <UITag variant={reportData.report.result?.ok ? 'success' : 'error'}>
               {reportData.report.result?.ok ? t('status.success', undefined, 'Success') : t('status.failed', undefined, 'Failed')}
             </UITag>
           </UIDescriptionsItem>
-          {reportData.report.result?.timingMs && (
-            <UIDescriptionsItem label={t('history.report.duration', undefined, 'Duration')}>{reportData.report.result.timingMs}ms</UIDescriptionsItem>
+          {reportData.report.result?.timingMs !== undefined && reportData.report.result?.timingMs !== null && (
+            <UIDescriptionsItem label={t('history.report.duration', undefined, 'Duration')}>
+              {formatReleaseDuration(reportData.report.result.timingMs, locale)}
+            </UIDescriptionsItem>
           )}
           {reportData.report.result?.published && (
             <UIDescriptionsItem label={t('history.report.packagesPublished', undefined, 'Packages Published')}>
@@ -127,7 +137,7 @@ function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps
       children: planData?.plan ? (
         <div>
           <UIDescriptions bordered column={2} size="small" style={{ marginBottom: 16 }}>
-            <UIDescriptionsItem label={t('common.scope', undefined, 'Scope')}>{planData.plan.scope}</UIDescriptionsItem>
+            <UIDescriptionsItem label={t('common.scope', undefined, 'Scope')}>{planData.plan.scope || releaseScope || '—'}</UIDescriptionsItem>
             <UIDescriptionsItem label={t('history.plan.strategy', undefined, 'Strategy')}>{planData.plan.strategy}</UIDescriptionsItem>
             <UIDescriptionsItem label={t('history.plan.packages', undefined, 'Packages')}>{planData.plan.packages.length}</UIDescriptionsItem>
             <UIDescriptionsItem label={t('history.plan.rollback', undefined, 'Rollback')}>

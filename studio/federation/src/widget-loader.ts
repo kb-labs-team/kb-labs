@@ -256,6 +256,37 @@ export function initFederation(plugins: StudioPluginEntryV2[]): void {
 }
 
 /**
+ * Incrementally register newly added plugin remotes without disrupting
+ * already-initialized remotes. URL updates for known remotes continue to flow
+ * through lazy navigation-time `syncRemoteEntry`.
+ */
+export function registerFederationRemotes(plugins: StudioPluginEntryV2[]): void {
+  if (!mfInitialized) {
+    if (plugins.length === 0) { return; }
+    initFederation(plugins);
+    return;
+  }
+
+  const pendingPlugins = plugins.filter((plugin) => !knownRemotes.has(plugin.remoteName));
+  if (pendingPlugins.length === 0) { return; }
+
+  const remotes = pendingPlugins.map((plugin) => {
+    if (!REMOTE_NAME_RE.test(plugin.remoteName)) {
+      throw new Error(`Invalid remoteName: ${plugin.remoteName}`);
+    }
+    return {
+      name: plugin.remoteName,
+      entry: resolveEntryUrl(plugin.remoteEntryUrl),
+    };
+  });
+
+  registerRemotes(remotes, { force: false });
+  for (const plugin of pendingPlugins) {
+    knownRemotes.set(plugin.remoteName, plugin.remoteEntryUrl);
+  }
+}
+
+/**
  * Notify federation about the current remoteEntryUrl for a remote.
  * If the URL changed since last load (i.e. plugin was rebuilt), re-registers
  * the remote so the next loadRemote() fetches the fresh bundle.

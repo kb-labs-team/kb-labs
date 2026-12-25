@@ -47,9 +47,9 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
   const planUrl = selectedScope ? `/v1/plugins/release/plan?scope=${encodeURIComponent(selectedScope)}` : '';
   const timelineUrl = selectedScope ? `/v1/plugins/release/git-timeline?scope=${encodeURIComponent(selectedScope)}` : '';
 
-  const { data: statusData, isLoading: statusLoading, refetch: refetchStatus } = useData<StatusResponse>(statusUrl);
-  const { data: planData, isLoading: planLoading, refetch: refetchPlan } = useData<PlanResponse>(planUrl);
-  const { data: gitTimelineData } = useData<GitTimelineResponse>(timelineUrl);
+  const { data: statusData, isLoading: statusLoading, refetch: refetchStatus } = useData<StatusResponse>(statusUrl, { enabled: Boolean(statusUrl) });
+  const { data: planData, isLoading: planLoading, refetch: refetchPlan } = useData<PlanResponse>(planUrl, { enabled: Boolean(planUrl) });
+  const { data: gitTimelineData } = useData<GitTimelineResponse>(timelineUrl, { enabled: Boolean(timelineUrl) });
 
   const { mutateAsync: generatePlan, isLoading: generateLoading } = useMutateData<GeneratePlanRequest, GeneratePlanResponse>(
     '/v1/plugins/release/generate',
@@ -224,8 +224,12 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
       width: 80,
       render: (bump: string) => {
         if (!bump) { return '-'; }
-        const colorMap: Record<string, string> = { major: 'red', minor: 'orange', patch: 'blue' };
-        return <UITag color={colorMap[bump] || 'default'}>{bump}</UITag>;
+        const variantMap: Record<string, 'error' | 'warning' | 'info' | 'default'> = {
+          major: 'error',
+          minor: 'warning',
+          patch: 'info',
+        };
+        return <UITag variant={variantMap[bump] || 'default'}>{bump}</UITag>;
       },
     },
     {
@@ -282,9 +286,9 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
                           <UITypographyText strong>
                             {gitTimelineData.currentVersion || '0.0.0'} → {gitTimelineData.suggestedVersion}
                           </UITypographyText>
-                          <UITag color={
-                            gitTimelineData.suggestedBump === 'major' ? 'red' :
-                            gitTimelineData.suggestedBump === 'minor' ? 'orange' : 'blue'
+                          <UITag variant={
+                            gitTimelineData.suggestedBump === 'major' ? 'error' :
+                            gitTimelineData.suggestedBump === 'minor' ? 'warning' : 'info'
                           }>
                             {gitTimelineData.suggestedBump}
                           </UITag>
@@ -301,7 +305,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
                         children: (
                           <div>
                             <UISpace size="small">
-                              <UITag color={commit.type === 'feat' ? 'green' : commit.type === 'fix' ? 'red' : commit.type === 'BREAKING' ? 'volcano' : 'default'} style={{ fontSize: 10 }}>
+                              <UITag variant={commit.type === 'feat' ? 'success' : commit.type === 'fix' ? 'error' : commit.type === 'BREAKING' ? 'warning' : 'default'} style={{ fontSize: 10 }}>
                                 {commit.type}
                               </UITag>
                               <UITypographyText code style={{ fontSize: 10 }}>{commit.shortSha}</UITypographyText>

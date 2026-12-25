@@ -5,11 +5,13 @@
 
 import { useMemo, useRef, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { useLocale } from '@kb-labs/studio-hooks';
+import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import { UIDrawer, UIButton, UITabs, UIJsonViewer, UITypographyText } from '@kb-labs/studio-ui-kit';
 import type { UITabItem } from '@kb-labs/studio-ui-kit';
 import type { StepRun } from '@kb-labs/workflow-contracts'
 import type { WorkflowLogEvent } from '@kb-labs/workflow-contracts/rest-api'
+import { formatWorkflowDate } from '../shared/format-date'
+import { formatWorkflowDuration } from '../shared/format-duration'
 
 const Text = UITypographyText
 
@@ -43,12 +45,8 @@ const STATUS_COLOR: Record<string, string> = {
   waiting_approval: 'var(--info)',
 }
 
-function formatDuration(ms?: number): string | null {
-  if (!ms) {return null}
-  if (ms < 1000) {return `${ms}ms`}
-  const s = ms / 1000
-  if (s < 60) {return `${s.toFixed(1)}s`}
-  return `${Math.floor(s / 60)}m ${Math.floor(s % 60)}s`
+function formatDuration(ms?: number, locale?: string): string | null {
+  return ms ? formatWorkflowDuration(ms, locale, { decimals: true }) : null
 }
 
 interface LogLine { time: string; text: string; stream?: 'stdout' | 'stderr' }
@@ -98,6 +96,7 @@ interface StepDetailDrawerProps {
 
 export function StepDetailDrawer({ step, events, open, onClose, onApprove }: StepDetailDrawerProps) {
   const { locale, t } = useLocale()
+  const { formatDate } = useFormatters()
   const sseLines = useMemo(() => events.flatMap(extractLogLines), [events])
   const logRef = useRef<HTMLPreElement>(null)
 
@@ -193,7 +192,7 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
   const statusLabel = STATUS_LABEL_KEY[statusKey]
     ? t(STATUS_LABEL_KEY[statusKey], undefined, STATUS_LABEL[statusKey] ?? statusKey)
     : statusKey
-  const duration = formatDuration(step?.durationMs)
+  const duration = formatDuration(step?.durationMs, locale)
   const command = step?.resolvedInputs?.command ?? step?.spec?.with?.command
 
   return (
@@ -235,8 +234,8 @@ export function StepDetailDrawer({ step, events, open, onClose, onApprove }: Ste
           {step.activityId && <p><Link to={'/p/activity?record=' + encodeURIComponent(step.activityId)} onClick={onClose}>{t('workflow.actions.openActivity', undefined, 'Open activity')}</Link></p>}
           {(step.startedAt || step.finishedAt || typeof command === 'string') && (
             <dl style={{ display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', gap: '4px 12px', margin: '0 0 16px', fontSize: 12 }}>
-              {step.startedAt && <><dt style={{ color: 'var(--text-tertiary)' }}>{t('workflow.runDetail.stepPanel.started', undefined, 'Started')}</dt><dd style={{ margin: 0 }}>{new Date(step.startedAt).toLocaleString(locale)}</dd></>}
-              {step.finishedAt && <><dt style={{ color: 'var(--text-tertiary)' }}>{t('workflow.runDetail.stepPanel.finished', undefined, 'Finished')}</dt><dd style={{ margin: 0 }}>{new Date(step.finishedAt).toLocaleString(locale)}</dd></>}
+              {step.startedAt && <><dt style={{ color: 'var(--text-tertiary)' }}>{t('workflow.runDetail.stepPanel.started', undefined, 'Started')}</dt><dd style={{ margin: 0 }}>{formatWorkflowDate(formatDate, step.startedAt)}</dd></>}
+              {step.finishedAt && <><dt style={{ color: 'var(--text-tertiary)' }}>{t('workflow.runDetail.stepPanel.finished', undefined, 'Finished')}</dt><dd style={{ margin: 0 }}>{formatWorkflowDate(formatDate, step.finishedAt)}</dd></>}
               {typeof command === 'string' && <><dt style={{ color: 'var(--text-tertiary)' }}>{t('workflow.runDetail.stepPanel.command', undefined, 'Command')}</dt><dd style={{ margin: 0, overflowWrap: 'anywhere', fontFamily: 'monospace' }}>{command}</dd></>}
             </dl>
           )}

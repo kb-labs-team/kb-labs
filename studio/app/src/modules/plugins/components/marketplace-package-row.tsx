@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { AVAILABLE_ICONS } from '@/components/ui';
 import { Link, useNavigate } from 'react-router-dom';
 import { UIButton, UIDropdown, UIIcon, UISwitch } from '@kb-labs/studio-ui-kit';
@@ -36,7 +36,7 @@ function formatShortIntegrity(integrity: string | undefined): string | null {
   return digest ? `${algo}:${digest}` : null;
 }
 
-export function PackageRow({ kind, name, identity, version, integrity, source, scope, icon, description, detailPath, enabled, pending, openPath, onToggle, onRemove }: {
+export function PackageRow({ kind, name, identity, version, integrity, source, scope, icon, description, badges, detailPath, enabled, pending, openPath, onToggle, onRemove }: {
   kind: PackageKind;
   name: string;
   identity: string;
@@ -45,6 +45,7 @@ export function PackageRow({ kind, name, identity, version, integrity, source, s
   scope?: 'Project' | 'Platform';
   icon?: string;
   description?: string;
+  badges?: ReactNode;
   source: string;
   detailPath: string;
   enabled?: boolean;
@@ -76,6 +77,7 @@ export function PackageRow({ kind, name, identity, version, integrity, source, s
           {formatShortIntegrity(integrity) && (
             <span className={styles.version} title={integrity}>{formatShortIntegrity(integrity)}</span>
           )}
+          {badges}
         </div>
         {description && <p className={styles.description}>{description}</p>}
       </div>

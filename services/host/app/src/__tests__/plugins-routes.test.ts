@@ -35,6 +35,7 @@ function stubMarketplace(overrides: Partial<MarketplaceClient> = {}): Marketplac
     setEnabled: vi.fn().mockResolvedValue(undefined),
     installPackages: vi.fn().mockResolvedValue({ installed: [] }),
     installRegistryPackage: vi.fn().mockResolvedValue({ installed: [], warnings: [], scope: "project" }),
+    updatePackages: vi.fn().mockResolvedValue({ installed: [], warnings: [], scope: "project" }),
     uninstallPackages: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   } as unknown as MarketplaceClient;
@@ -380,6 +381,51 @@ describe("createPluginsRoutes", () => {
     });
 
     expect(JSON.stringify(res.json())).not.toContain("private upstream details");
+  });
+
+  it("POST /plugins/update updates a single plugin, multiple plugins, or all installed plugins", async () => {
+    const marketplace = stubMarketplace({
+      updatePackages: vi.fn().mockResolvedValue({ installed: [{ id: "@kb/demo", version: "2.0.0" }], warnings: [], scope: "project" }),
+    });
+    const instance = await setup(marketplace);
+
+    const single = await instance.inject({
+      method: "POST",
+      url: "/api/v1/plugins/update",
+      payload: { projectId, packageId: "@kb/demo" },
+    });
+    expect(single.statusCode).toBe(200);
+    expect(marketplace.updatePackages).toHaveBeenLastCalledWith({
+      packageIds: ["@kb/demo"], scope: "project", projectRoot: projectDir,
+    });
+
+    const batch = await instance.inject({
+      method: "POST",
+      url: "/api/v1/plugins/update",
+      payload: { projectId, packageIds: ["@kb/demo", "@kb/other"] },
+    });
+    expect(batch.statusCode).toBe(200);
+    expect(marketplace.updatePackages).toHaveBeenLastCalledWith({
+      packageIds: ["@kb/demo", "@kb/other"], scope: "project", projectRoot: projectDir,
+    });
+
+    const all = await instance.inject({
+      method: "POST",
+      url: "/api/v1/plugins/update",
+      payload: { projectId },
+    });
+    expect(all.statusCode).toBe(200);
+    expect(marketplace.updatePackages).toHaveBeenLastCalledWith({
+      scope: "project", projectRoot: projectDir,
+    });
+
+    const invalid = await instance.inject({
+      method: "POST",
+      url: "/api/v1/plugins/update",
+      payload: { projectId, packageIds: [""] },
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect((invalid.json() as ErrorBody).error.code).toBe("KB_RUNTIME_INPUT_INVALID");
   });
 
   it("POST /plugins/uninstall removes the package pin from the selected project", async () => {

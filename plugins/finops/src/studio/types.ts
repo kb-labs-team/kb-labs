@@ -34,10 +34,21 @@ export function formatMoney(amount: number, currency: CurrencyCode): string {
   return currency === 'RUB' ? `${formatted} ${symbol}` : `${symbol}${formatted}`;
 }
 
-export function formatDueDelta(daysUntilDue: number): string {
-  if (daysUntilDue < 0) return `${Math.abs(daysUntilDue)}d overdue`;
-  if (daysUntilDue === 0) return 'Today';
-  return `in ${daysUntilDue}d`;
+export type FinopsTranslateFn = (
+  key: string,
+  params?: Record<string, string | number>,
+  fallback?: string,
+) => string;
+
+export function formatDueDelta(daysUntilDue: number, t?: FinopsTranslateFn): string {
+  if (daysUntilDue < 0) {
+    const count = Math.abs(daysUntilDue);
+    return t ? t('due.overdue', { count }, `${count}d overdue`) : `${count}d overdue`;
+  }
+  if (daysUntilDue === 0) {
+    return t ? t('due.today', undefined, 'Today') : 'Today';
+  }
+  return t ? t('due.inDays', { count: daysUntilDue }, `in ${daysUntilDue}d`) : `in ${daysUntilDue}d`;
 }
 
 export function statusColor(status: RenewalStatus): string {

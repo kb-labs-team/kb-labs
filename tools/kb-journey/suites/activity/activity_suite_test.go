@@ -127,3 +127,32 @@ esac
 		t.Fatalf("expected suite to pass, steps=%+v", res.Report.Steps)
 	}
 }
+
+func TestActivitySuiteRunCLIForwardsCfgEnv(t *testing.T) {
+	dir := t.TempDir()
+	cliScript := filepath.Join(dir, "env-kb.sh")
+	script := `#!/bin/sh
+printf '{"ok":true,"data":{"gateway":"%s","home":"%s"}}\n' "${KB_GATEWAY_URL:-}" "${KB_HOME:-}"
+`
+	if err := os.WriteFile(cliScript, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := normalizeConfig(Config{
+		CLIBin: cliScript,
+		Env: map[string]string{
+			"KB_GATEWAY_URL": "http://127.0.0.1:45678",
+			"KB_HOME":        "/tmp/isolated-kb-home",
+		},
+	})
+	res, err := runCLI(&cases.Context{Ctx: context.Background()}, cfg, dir, "activity", "changes", "--json")
+	if err != nil {
+		t.Fatalf("runCLI error: %v", err)
+	}
+	data, err := requireSuccessData(res, "env-kb")
+	if err != nil {
+		t.Fatalf("requireSuccessData error: %v", err)
+	}
+	if data["gateway"] != "http://127.0.0.1:45678" || data["home"] != "/tmp/isolated-kb-home" {
+		t.Fatalf("runCLI did not forward cfg.Env: %+v", data)
+	}
+}

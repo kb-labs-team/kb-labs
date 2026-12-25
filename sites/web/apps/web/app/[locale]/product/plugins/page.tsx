@@ -3,6 +3,7 @@ import { setRequestLocale, getTranslations } from 'next-intl/server';
 import { routing } from '@/i18n/routing';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
+import { DOCS_URL } from '@/lib/site-config';
 import {
   AnimateOnScroll,
   BorderBeam,
@@ -157,7 +158,7 @@ export default async function PluginsPage({ params }: Props) {
                   <Button variant="primary" size="lg" href={`/${locale}/install`}>
                     {t('heroInstallBtn')}
                   </Button>
-                  <Button variant="secondary" size="lg" href="https://docs.kblabs.ru/plugins" target="_blank" rel="noopener noreferrer">
+                  <Button variant="secondary" size="lg" href={`${DOCS_URL}/plugins`} target="_blank" rel="noopener noreferrer">
                     {t('heroDocsBtn')}
                   </Button>
                 </div>
@@ -258,7 +259,7 @@ export default async function PluginsPage({ params }: Props) {
                     {t('sdkLead2')}
                   </p>
                 </div>
-                <Button variant="secondary" size="md" href="https://docs.kblabs.ru/plugins" target="_blank" rel="noopener noreferrer">
+                <Button variant="secondary" size="md" href={`${DOCS_URL}/plugins`} target="_blank" rel="noopener noreferrer">
                   {t('sdkDocsBtn')}
                   <ExternalLink className="size-4" />
                 </Button>
@@ -440,7 +441,7 @@ export default async function PluginsPage({ params }: Props) {
                     <Button variant="primary" size="lg" href={`/${locale}/install`}>
                       {t('ctaInstallBtn')}
                     </Button>
-                    <Button variant="secondary" size="lg" href="https://docs.kblabs.ru/plugins" target="_blank" rel="noopener noreferrer">
+                    <Button variant="secondary" size="lg" href={`${DOCS_URL}/plugins`} target="_blank" rel="noopener noreferrer">
                       {t('ctaDocsBtn')}
                     </Button>
                   </div>

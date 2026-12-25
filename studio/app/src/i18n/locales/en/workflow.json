@@ -130,6 +130,12 @@
       "duration": "Duration"
     },
     "unknownActor": "unknown",
+    "trigger": {
+      "manual": "Manual",
+      "schedule": "Schedule",
+      "webhook": "Webhook",
+      "cron": "cron"
+    },
     "cardAria": "Open {name}, {status}, run {id}",
     "timeAgo": {
       "justNow": "just now",
@@ -161,6 +167,9 @@
       "requiredSuffix": " · required",
       "defaultValue": "Default: {value}",
       "recentRuns": "Recent Runs",
+      "executionPreview": "Execution Preview",
+      "executionPreviewNote": "Based on latest run",
+      "executionPreviewEmpty": "No steps recorded yet. Run this workflow to inspect its phases and steps.",
       "runCancelled": "Run cancelled",
       "cancelFailed": "Failed to cancel run"
     }
@@ -192,7 +201,8 @@
       "schedule": "Schedule",
       "cadence": "Cadence",
       "execution": "Execution",
-      "owner": "Owner"
+      "owner": "Owner",
+      "actions": "Actions"
     },
     "targetWorkflow": "Workflow · {name}",
     "targetJob": "Job · {name}",
@@ -205,6 +215,10 @@
     "readOnlyTitle": "Managed by the plugin that registered this schedule",
     "cadence": {
       "everyMinute": "Every minute",
+      "everyNMinutes": "{count, plural, one {Every minute} other {Every # minutes}}",
+      "everyHour": "Every hour",
+      "everyNHours": "{count, plural, one {Every hour} other {Every # hours}}",
+      "everyNHoursAtMinute": "{count, plural, one {Every hour at :{minute}} other {Every # hours at :{minute}}}",
       "everyHourAtMinute": "Every hour at minute {minute}",
       "everyDayAt": "Every day at {time}",
       "weekdaysAt": "Weekdays at {time}",

@@ -96,7 +96,7 @@ export default defineCommand<unknown, CLIInput<PublishFlags>, PublishResultData 
       if (flags.metaOnly) {
         try {
           const handle = await resolveRegistryHandle(registryOptions);
-          await registryPatch(`/packages/${handle}/${meta.name}/meta`, meta, registryOptions);
+          await registryPatch(`/packages/${handle}/${encodeURIComponent(meta.name)}/meta`, meta, registryOptions);
           ctx.ui?.success?.('Metadata updated', {
             sections: [{ header: 'Package', items: [`${meta.name} @ ${handle}`] }],
             timing: Date.now() - t0,

@@ -77,11 +77,13 @@ function contextualContract(fn, context) {
     if (parent?.type === 'MethodDefinition') {
       const classNode = parent.parent?.parent;
       const classTs = services.esTreeNodeToTSNodeMap.get(classNode);
-      for (const clause of classTs?.heritageClauses ?? []) {
-        const methodName = parent.key.name ?? parent.key.value;
-        for (const heritageType of clause.types) {
-          const type = checker.getTypeAtLocation(heritageType);
-          if (type.getProperty(methodName)) return true;
+      const methodName = parent.key.name ?? parent.key.value;
+      if (typeof methodName === 'string') {
+        for (const clause of classTs?.heritageClauses ?? []) {
+          for (const heritageType of clause.types) {
+            const type = checker.getTypeAtLocation(heritageType);
+            if (type.getProperty(methodName)) return true;
+          }
         }
       }
     }

@@ -6,7 +6,6 @@ import {
   UIEmptyState,
   UIErrorState,
   UIIcon,
-  UIMetricStrip,
   UIPage,
   UIPageHeader,
   UISkeleton,
@@ -23,6 +22,7 @@ import {
   usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type { CiJobSummary, CiWorkflowSummary, FinopsCiReport } from './types';
+import './finops-studio.css';
 
 type WorkflowRow = CiWorkflowSummary & { repoLabel: string };
 type JobRow = CiJobSummary & { repoLabel: string };
@@ -62,11 +62,13 @@ export default function CiCostPage() {
   }, [data]);
 
   const chartData = useMemo(() => {
+    const billableLabel = t('ci.series.billable', undefined, 'Billable');
+    const wastedLabel = t('ci.series.wasted', undefined, 'Wasted');
     return workflows.slice(0, 8).flatMap((wf) => [
-      { workflow: wf.workflow, minutes: wf.billableMinutes, kind: 'Billable' },
-      { workflow: wf.workflow, minutes: wf.wastedBillableMinutes, kind: 'Wasted' },
+      { workflow: wf.workflow, minutes: wf.billableMinutes, kind: billableLabel },
+      { workflow: wf.workflow, minutes: wf.wastedBillableMinutes, kind: wastedLabel },
     ]);
-  }, [workflows]);
+  }, [workflows, t]);
 
   if (isLoading) {
     return (
@@ -99,14 +101,14 @@ export default function CiCostPage() {
       label: t('ci.metrics.billable', undefined, 'Billable min'),
       value: formatNumber(data.totalBillableMinutes),
       tone: 'default' as const,
-      hint: `${data.repos.length} repo(s)`,
+      hint: t('ci.hint.repos', { count: data.repos.length }, '{count, plural, one {# repo} other {# repos}}'),
     },
     {
       key: 'wasted',
       label: t('ci.metrics.wasted', undefined, 'Wasted share'),
       value: formatPercent(data.wastedSharePct, { digits: 1 }),
       tone: (data.wastedSharePct >= 50 ? 'error' : data.wastedSharePct >= 35 ? 'warning' : 'default') as 'error' | 'warning' | 'default',
-      hint: `${formatNumber(data.totalWastedBillableMinutes)} min`,
+      hint: t('ci.hint.minutes', { count: formatNumber(data.totalWastedBillableMinutes) }, '{count} min'),
     },
     {
       key: 'macos',
@@ -123,9 +125,9 @@ export default function CiCostPage() {
     {
       key: 'cache',
       label: t('ci.metrics.cache', undefined, 'Actions cache'),
-      value: data.cacheUsageBytes !== null ? formatBytes(data.cacheUsageBytes) : 'n/a',
+      value: data.cacheUsageBytes !== null ? formatBytes(data.cacheUsageBytes) : t('common.na', undefined, 'n/a'),
       tone: 'default' as const,
-      hint: '10 GB GitHub cap',
+      hint: t('ci.hint.cacheCap', undefined, '10 GB GitHub cap'),
     },
   ];
 
@@ -147,7 +149,26 @@ export default function CiCostPage() {
       />
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-        <UIMetricStrip metrics={metrics} />
+        <div className="kb-finops-kpi-grid" role="list" aria-label={t('ci.title', undefined, 'CI & GitHub Actions')}>
+          {metrics.map((metric) => (
+            <div key={metric.key} className="kb-finops-kpi-item" role="listitem" title={metric.hint}>
+              <span
+                className={[
+                  'kb-finops-kpi-value',
+                  metric.tone === 'error'
+                    ? 'kb-finops-kpi-value--error'
+                    : metric.tone === 'warning'
+                      ? 'kb-finops-kpi-value--warning'
+                      : '',
+                ].filter(Boolean).join(' ')}
+              >
+                {metric.value}
+              </span>
+              <span className="kb-finops-kpi-label">{metric.label}</span>
+              {metric.hint && <span className="kb-finops-kpi-hint">{metric.hint}</span>}
+            </div>
+          ))}
+        </div>
 
         {data.repos.length === 0 ? (
           <UIEmptyState
@@ -185,7 +206,11 @@ export default function CiCostPage() {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '8px 0' }}>
                     <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--text-primary)' }}>{wf.workflow}</div>
                     <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
-                      {formatNumber(wf.billableMinutes)}m billable · {formatNumber(wf.wastedBillableMinutes)}m wasted · {wf.runs} runs
+                      {t(
+                        'ci.mobile.workflowSummary',
+                        { billable: formatNumber(wf.billableMinutes), wasted: formatNumber(wf.wastedBillableMinutes), runs: wf.runs },
+                        '{billable}m billable · {wasted}m wasted · {runs, plural, one {# run} other {# runs}}',
+                      )}
                     </div>
                   </div>
                 )}
@@ -205,13 +230,13 @@ export default function CiCostPage() {
                     title: t('ci.colBillable', undefined, 'Billable'),
                     key: 'billable',
                     align: 'right',
-                    render: (_, wf) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatNumber(wf.billableMinutes)}m</span>,
+                    render: (_, wf) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{t('common.minutesShort', { value: formatNumber(wf.billableMinutes) }, '{value}m')}</span>,
                   },
                   {
                     title: t('ci.colWasted', undefined, 'Wasted'),
                     key: 'wasted',
                     align: 'right',
-                    render: (_, wf) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatNumber(wf.wastedBillableMinutes)}m</span>,
+                    render: (_, wf) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{t('common.minutesShort', { value: formatNumber(wf.wastedBillableMinutes) }, '{value}m')}</span>,
                   },
                   {
                     title: t('ci.colMacos', undefined, 'macOS %'),
@@ -246,7 +271,11 @@ export default function CiCostPage() {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '8px 0' }}>
                     <div style={{ fontWeight: 500, fontSize: 13, color: 'var(--text-primary)' }}>{job.name}</div>
                     <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
-                      {job.workflow} · {job.os} · {formatNumber(job.billableMinutes)}m billable
+                      {t(
+                        'ci.mobile.jobSummary',
+                        { workflow: job.workflow, os: job.os, billable: formatNumber(job.billableMinutes) },
+                        '{workflow} · {os} · {billable}m billable',
+                      )}
                     </div>
                   </div>
                 )}
@@ -267,13 +296,13 @@ export default function CiCostPage() {
                     title: t('ci.colBillable', undefined, 'Billable'),
                     key: 'billable',
                     align: 'right',
-                    render: (_, job) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatNumber(job.billableMinutes)}m</span>,
+                    render: (_, job) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{t('common.minutesShort', { value: formatNumber(job.billableMinutes) }, '{value}m')}</span>,
                   },
                   {
                     title: t('ci.colWasted', undefined, 'Wasted'),
                     key: 'wasted',
                     align: 'right',
-                    render: (_, job) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatNumber(job.wastedBillableMinutes)}m</span>,
+                    render: (_, job) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{t('common.minutesShort', { value: formatNumber(job.wastedBillableMinutes) }, '{value}m')}</span>,
                   },
                 ]}
               />

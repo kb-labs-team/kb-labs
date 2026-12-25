@@ -2,9 +2,11 @@
   "common": {
     "retry": "Повторить",
     "open": "Открыть",
+    "manage": "Управлять",
     "remove": "Удалить",
     "install": "Установить",
     "installed": "Установлен",
+    "update": "Обновить",
     "cancel": "Отмена",
     "enabled": "Включён",
     "disabled": "Отключён",
@@ -21,6 +23,8 @@
     "adapter": "Адаптер",
     "publisher": "Издатель",
     "author": "Автор",
+    "license": "Лицензия",
+    "integrity": "Контрольная сумма",
     "details": "Подробности",
     "permissions": "Разрешения",
     "overview": "Обзор",
@@ -85,6 +89,7 @@
   "discover": {
     "regionAria": "Поиск пакетов",
     "sourceUnavailable": "Источник «{name}» недоступен",
+    "sourceConfigError": "Ошибка конфигурации источника «{name}»",
     "registryTrustNotice": "Для установки из реестра на этом хосте требуются доверенный URL реестра и ключ подписи.",
     "reviewLoadError": "Не удалось загрузить сведения о пакете для проверки перед установкой.",
     "loading": "Загрузка пакетов…",
@@ -94,7 +99,11 @@
     "emptyDefault": "Пакеты не найдены",
     "noDescription": "Описание не указано.",
     "statusUnavailable": "Статус установки недоступен",
-    "installAria": "Установить {name}"
+    "installAria": "Установить {name}",
+    "updateAvailable": "Есть обновление",
+    "updateAria": "Обновить {name} до v{version}",
+    "updatedToast": "{name} обновлён до v{version}",
+    "updateError": "Не удалось обновить {name}. Повторите попытку."
   },
   "installed": {
     "pluginsTitle": "Плагины",
@@ -124,8 +133,30 @@
     "updateErrorShort": "Не удалось обновить плагин.",
     "uninstalledToast": "Удалён {id} из этого проекта",
     "uninstallError": "Не удалось удалить плагин",
+    "updateErrorAdapter": "Не удалось обновить адаптер.",
     "enableAria": "Включить {name}",
-    "moreActionsAria": "Дополнительные действия для {name}"
+    "moreActionsAria": "Дополнительные действия для {name}",
+    "unboundSlot": "Не привязан"
+  },
+  "adapters": {
+    "implements": "Реализует",
+    "activeSlots": "Активные слоты",
+    "unbound": "Не привязан",
+    "noBoundSlots": "Не привязан ни к одному активному слоту платформы.",
+    "type": "Тип адаптера",
+    "typeCore": "Базовый",
+    "typeExtension": "Расширение",
+    "typeProxy": "Прокси",
+    "capabilities": "Возможности",
+    "configEnvTitle": "Конфигурация и переменные окружения",
+    "configEnvEmpty": "Параметры конфигурации не объявлены.",
+    "configKey": "Параметр",
+    "configEnvVar": "Переменная окружения",
+    "configFlags": "Свойства",
+    "configRequired": "Обязательный",
+    "configSecret": "Секрет",
+    "configDescription": "Описание",
+    "noDescription": "Описание адаптера не указано."
   },
   "available": {
     "catalogStatus": "Состояние каталога плагинов",
@@ -212,7 +243,18 @@
     "failedToLoadContent": "Не удалось загрузить содержимое",
     "detailsAria": "Сведения о пакете",
     "pluginDetailsAria": "Сведения о плагине",
-    "readmeAria": "README"
+    "readmeAria": "README",
+    "share": "Поделиться",
+    "shareTitle": "Поделиться: {name}",
+    "shareDescription": "Скопируйте команду CLI или очищенную спецификацию JSON. Токены, секреты и локальные пути исключены.",
+    "shareCommandLabel": "Команда установки (CLI)",
+    "shareCopyCommand": "Скопировать команду",
+    "sharePermissionsLabel": "Заявленные разрешения",
+    "sharePermissionsEmpty": "Дополнительные права не объявлены.",
+    "shareCapabilitiesLabel": "Заявленные возможности",
+    "shareSpecLabel": "Спецификация (JSON)",
+    "shareCopySpec": "Скопировать JSON",
+    "shareDone": "Готово"
   },
   "statusStrip": {
     "validManifest": "Манифест действителен",
@@ -332,9 +374,18 @@
     "confirm": "Подтвердить удаление",
     "removing": "Удаление {name} из {project}",
     "removed": "Удалён {name} из {project}",
+    "removingPlatform": "Удаление {name} с платформы",
+    "removedPlatform": "Удалён {name} с платформы",
     "failed": "Не удалось удалить плагин.",
+    "failedAdapter": "Не удалось удалить адаптер.",
     "couldNotRemove": "Не удалось удалить {name}: {message}",
-    "selectedProject": "выбранного проекта"
+    "selectedProject": "выбранного проекта",
+    "thePlatform": "платформы",
+    "platformWarningTitle": "Удаление на уровне платформы",
+    "platformPluginWarning": "Этот плагин установлен на уровне платформы и используется во всех проектах. Удаление затронет всю платформу.",
+    "platformAdapterWarning": "Этот адаптер установлен на уровне платформы. Удаление затронет всю платформу.",
+    "boundSlotWarningTitle": "Привязан к активному слоту платформы",
+    "boundSlotWarning": "Сейчас привязан к слотам: {slots}. Перед удалением отвяжите активные слоты командой `kb adapter unbind <slot>`."
   },
   "directInstall": {
     "title": "Установить плагин",

@@ -52,5 +52,10 @@
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.0.0"
   },
-  "sideEffects": false
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kb-labs-team/kb-labs.git",
+    "directory": "studio/hooks"
+  }
 }

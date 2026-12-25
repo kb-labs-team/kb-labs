@@ -114,7 +114,7 @@ func executeStatus(ctx context.Context, inv statusCommandInput) (map[string]any,
 		if status.StudioURL != "" {
 			next = "Open Studio: " + status.StudioURL
 		} else {
-			next = "Register a project with kb-create install --project-root <path>"
+			next = "Register a project with kb project add <path>"
 		}
 	}
 	if inv.Executable != "" && installed && !shim.Correct(inv.Executable, platformRoot) {

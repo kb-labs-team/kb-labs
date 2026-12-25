@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { Check, Ellipsis, Folder, FolderOpen, Pencil, Play, RotateCw, Trash2 } from 'lucide-react';
+import { CalendarClock, Check, Ellipsis, Folder, FolderOpen, Pencil, Play, RotateCw, Trash2 } from 'lucide-react';
 import {
-  UIButton, UIDropdown, UIEmptyState, UIIcon, UIInput, UIModal,
+  UIButton, UIDrawer, UIDropdown, UIEmptyState, UIIcon, UIInput, UIModal,
   UIPage, UIPageHeader, UISkeleton, UIStatusBadge, UITable, UITimestamp,
   formatErrorMessage, useAsyncAction, type UITableColumn,
 } from '@kb-labs/studio-ui-kit';
@@ -88,7 +89,7 @@ function ProjectActions({ project, current, onSwitch, onPending }: {
       : t('projects.actions.unregister', undefined, 'Unregister');
 
   return (
-    <div>
+    <div onClick={event => event.stopPropagation()}>
       <div className={styles.actions}>
         {current ? <span className={styles.current}><Check size={14} />{t('projects.status.current', undefined, 'Current')}</span>
           : <UIButton size="sm" disabled={!pathExists || busy} onClick={onSwitch}>{t('projects.actions.switch', undefined, 'Switch')}</UIButton>}
@@ -134,11 +135,16 @@ function ProjectActions({ project, current, onSwitch, onPending }: {
 
 export function ProjectsPage() {
   const { t } = useLocale();
+  const inRouter = useInRouterContext();
   const { projects: source } = useDataSources();
   const { projectId, setProjectId } = useProjectContext();
   const { data: projects, isLoading, error, refetch } = useProjects(source);
   const [addOpen, setAddOpen] = useState(false);
   const [pending, setPending] = useState<Record<string, 'start' | 'restart' | null>>({});
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const selectedProject = selectedProjectId
+    ? projects?.find((project) => project.id === selectedProjectId) ?? null
+    : null;
   const columns: UITableColumn<ProjectEntry>[] = [
     { key: 'name', title: t('projects.columns.project', undefined, 'Project'), render: (_, project) => {
       const FolderIcon = projectId === project.id ? FolderOpen : Folder;
@@ -167,7 +173,7 @@ export function ProjectsPage() {
       return <span className={styles.meta}>{lastUsedAt
         ? <UITimestamp value={lastUsedAt} mode="compact" /> : t('projects.status.never', undefined, 'Never')}</span>;
     } },
-    { key: 'actions', title: t('projects.columns.actions', undefined, 'Actions'), render: (_, project) => <ProjectActions project={project}
+    { key: 'actions', title: t('projects.columns.actions', undefined, 'Actions'), align: 'right', render: (_, project) => <ProjectActions project={project}
       current={projectId === project.id} onSwitch={() => setProjectId(project.id)}
       onPending={action => setPending(previous => ({ ...previous, [project.id]: action }))} /> },
   ];
@@ -193,6 +199,10 @@ export function ProjectsPage() {
           rowKey="id"
           pagination={false}
           scroll={{ x: 720 }}
+          onRow={(project) => ({
+            onClick: () => setSelectedProjectId(project.id),
+            className: styles.clickableRow,
+          })}
           mobileCardRender={(project) => {
             const FolderIcon = projectId === project.id ? FolderOpen : Folder;
             const action = pending[project.id];
@@ -211,12 +221,12 @@ export function ProjectsPage() {
                 {!project.pathExists && <span className={styles.error}>{t('projects.status.folderMissing', undefined, 'Folder missing')}</span>}
                 <div className={styles.mobileCardMeta}>
                   {count > 0 && <span>{t('projects.status.keptRunningSchedules', { count }, `${count} ${count === 1 ? 'schedule keeps' : 'schedules keep'} it running`)}</span>}
-                  {project.pathExists && <span className={styles.declaration}>{project.declaration}</span>}
+                  {project.pathExists && <span className={styles.declaration}>{t(`projects.declaration.${project.declaration}`, undefined, project.declaration)}</span>}
                   {project.lastUsedAt && (
                     <span><UITimestamp value={project.lastUsedAt} mode="compact" /></span>
                   )}
                 </div>
-                <div className={styles.mobileCardFooter}>
+                <div className={styles.mobileCardFooter} onClick={event => event.stopPropagation()}>
                   <ProjectActions
                     project={project}
                     current={projectId === project.id}
@@ -229,6 +239,85 @@ export function ProjectsPage() {
           }}
         />
       ) : !error && <UIEmptyState title={t('projects.page.emptyTitle', undefined, 'No projects registered')} description={t('projects.page.emptyDescription', undefined, 'Add a project folder to see it here.')} />}
+      <UIDrawer
+        open={selectedProject !== null}
+        title={selectedProject?.name ?? ''}
+        placement="right"
+        width={440}
+        onClose={() => setSelectedProjectId(null)}
+        aria-label={selectedProject
+          ? t('projects.drawer.ariaLabel', { name: selectedProject.name }, `Project details: ${selectedProject.name}`)
+          : undefined}
+      >
+        {selectedProject && (() => {
+          const action = pending[selectedProject.id];
+          const state = action === 'start' ? 'starting' : action === 'restart' ? 'restarting' : selectedProject.runtime.state;
+          const count = selectedProject.runtime.keptRunningSchedules;
+          const schedulesLinkLabel = t('projects.drawer.schedulesLink', undefined, 'View schedules');
+          return (
+            <div className={styles.detailDrawer} data-testid="project-detail-drawer">
+              <div className={styles.detailSection}>
+                <span className={styles.detailLabel}>{t('projects.drawer.path', undefined, 'Path')}</span>
+                <div className={styles.path}>{selectedProject.path}</div>
+                {!selectedProject.pathExists && (
+                  <span className={styles.error}>{t('projects.status.folderMissing', undefined, 'Folder missing')}</span>
+                )}
+              </div>
+              <div className={styles.detailSection}>
+                <span className={styles.detailLabel}>{t('projects.drawer.runtime', undefined, 'Runtime')}</span>
+                <div className={styles.status}><UIStatusBadge status={state} /></div>
+              </div>
+              <div className={styles.detailSection}>
+                <span className={styles.detailLabel}>{t('projects.drawer.declaration', undefined, '.kb/ configuration')}</span>
+                <span className={`${styles.detailValue} ${styles.declaration}`}>
+                  {selectedProject.pathExists
+                    ? t(`projects.declaration.${selectedProject.declaration}`, undefined, selectedProject.declaration)
+                    : '—'}
+                </span>
+              </div>
+              <div className={styles.detailSection}>
+                <span className={styles.detailLabel}>{t('projects.drawer.schedules', undefined, 'Active schedules')}</span>
+                <div className={styles.detailValue}>
+                  {count > 0
+                    ? t('projects.status.keptRunningSchedules', { count }, `${count} ${count === 1 ? 'schedule keeps' : 'schedules keep'} it running`)
+                    : t('projects.drawer.noActiveSchedules', undefined, 'No schedules keeping runtime warm')}
+                </div>
+                {inRouter ? (
+                  <Link
+                    to="/p/workflows/crons"
+                    className={styles.detailLink}
+                    onClick={() => setSelectedProjectId(null)}
+                  >
+                    <CalendarClock size={14} aria-hidden="true" />
+                    <span>{schedulesLinkLabel}</span>
+                  </Link>
+                ) : (
+                  <a href="/p/workflows/crons" className={styles.detailLink}>
+                    <CalendarClock size={14} aria-hidden="true" />
+                    <span>{schedulesLinkLabel}</span>
+                  </a>
+                )}
+              </div>
+              <div className={styles.detailSection}>
+                <span className={styles.detailLabel}>{t('projects.drawer.lastUsed', undefined, 'Last used')}</span>
+                <span className={styles.detailValue}>
+                  {selectedProject.lastUsedAt
+                    ? <UITimestamp value={selectedProject.lastUsedAt} mode="compact" />
+                    : t('projects.status.never', undefined, 'Never')}
+                </span>
+              </div>
+              <div className={styles.detailActions}>
+                <ProjectActions
+                  project={selectedProject}
+                  current={projectId === selectedProject.id}
+                  onSwitch={() => setProjectId(selectedProject.id)}
+                  onPending={next => setPending(previous => ({ ...previous, [selectedProject.id]: next }))}
+                />
+              </div>
+            </div>
+          );
+        })()}
+      </UIDrawer>
       <AddProjectModal open={addOpen} onClose={() => setAddOpen(false)}
         onAdded={project => { setProjectId(project.id); setAddOpen(false); }} />
     </UIPage>

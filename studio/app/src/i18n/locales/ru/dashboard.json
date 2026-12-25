@@ -1,7 +1,29 @@
 {
   "layout": {
-    "title": "Дашборд аналитики",
-    "description": "Наблюдаемость платформы и аналитика производительности в реальном времени"
+    "title": "Обзор",
+    "description": "Активный проект, состояние системы и установленные приложения"
+  },
+  "overview": {
+    "activeProject": "Активный проект",
+    "noProject": "Проект не выбран",
+    "projectsUnavailable": "Список проектов недоступен",
+    "manageProjects": "Проекты"
+  },
+  "healthStrip": {
+    "label": "Состояние системы",
+    "gateway": "Шлюз",
+    "cpu": "CPU",
+    "openObservability": "Открыть Observability"
+  },
+  "apps": {
+    "title": "Приложения",
+    "pluginsCount": "{count, plural, one {# плагин} few {# плагина} many {# плагинов} other {# плагинов}}",
+    "adaptersCount": "{count, plural, one {# адаптер} few {# адаптера} many {# адаптеров} other {# адаптеров}}",
+    "errorTitle": "Приложения недоступны",
+    "errorDescription": "Не удалось загрузить установленные приложения Studio.",
+    "empty": "Для этого проекта пока нет приложений Studio.",
+    "footerNote": "CLI-плагины и адаптеры находятся в Маркетплейсе",
+    "openMarketplace": "Открыть Маркетплейс"
   },
   "common": {
     "unavailable": "Недоступно",
@@ -18,6 +40,7 @@
     "copied": "Скопировано"
   },
   "status": {
+    "active": "Активно",
     "healthy": "исправно",
     "degraded": "деградация",
     "unhealthy": "неисправно",
@@ -42,7 +65,7 @@
     "rss": "RSS",
     "heapUsed": "Занятая куча",
     "uptime": "Время работы",
-    "eventLoopLag": "Задержка event loop",
+    "eventLoopLag": "Задержка цикла событий",
     "activeOperations": "Активные операции",
     "topOperations": "Топ операций",
     "noSamples": "Нет доступных замеров операций"

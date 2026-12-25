@@ -92,7 +92,7 @@ export function AppearanceSettings() {
           }}
         />
         {preference === 'system' && (
-          <p className={styles.help} style={{ marginTop: 8 }}>
+          <p className={styles.helperText}>
             {t(
               'settings.language.systemHint',
               { resolved: resolvedEndonym },

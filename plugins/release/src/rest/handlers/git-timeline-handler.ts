@@ -13,6 +13,7 @@ import type {
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveScopePath } from '../../shared/utils';
+import { resolveScopeCurrentVersion } from './resolve-scope-version.js';
 
 export default defineHandler({
   async execute(ctx, input: RestInput<GitTimelineInput>): Promise<GitTimelineResponse> {
@@ -25,10 +26,12 @@ export default defineHandler({
     const scopePath = await resolveScopePath(repoRoot, scope);
 
     // Get current version from package.json
-    let currentVersion: string | undefined;
+    let packageVersion: string | undefined;
+    let isPrivate = false;
     try {
       const pkg = JSON.parse(await readFile(join(scopePath, 'package.json'), 'utf-8'));
-      currentVersion = pkg.version;
+      packageVersion = pkg.version;
+      isPrivate = Boolean(pkg.private);
     } catch {
       // No version found
     }
@@ -40,6 +43,14 @@ export default defineHandler({
       { cwd: scopePath }
     );
     const lastTag = lastTagResult.code === 0 ? lastTagResult.stdout.trim() : undefined;
+
+    const currentVersion = await resolveScopeCurrentVersion({
+      repoRoot,
+      scope,
+      packageVersion,
+      isPrivate,
+      lastTag,
+    });
 
     // Get commits since last tag (or all commits if no tag)
     const gitLogArgs = lastTag

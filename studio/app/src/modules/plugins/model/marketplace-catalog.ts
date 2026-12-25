@@ -56,12 +56,60 @@ export function getInventoryKind(value: unknown, endpointKind: PackageKind): Pac
   return value == null ? endpointKind : getPackageKind(value);
 }
 
+const DISPLAY_ACRONYMS: Record<string, string> = {
+  ai: 'AI',
+  api: 'API',
+  cli: 'CLI',
+  db: 'DB',
+  fs: 'FS',
+  http: 'HTTP',
+  ipc: 'IPC',
+  kv: 'KV',
+  llm: 'LLM',
+  mcp: 'MCP',
+  oauth: 'OAuth',
+  openai: 'OpenAI',
+  redis: 'Redis',
+  s3: 'S3',
+  sdk: 'SDK',
+  sql: 'SQL',
+  sqlite: 'SQLite',
+  url: 'URL',
+};
+
+const ADAPTER_SLOT_LABELS: Record<string, string> = {
+  llm: 'LLM',
+  embeddings: 'Embeddings',
+  documentDatabase: 'Database',
+  kvStore: 'KV Store',
+  vectorStore: 'Vector Store',
+  eventBus: 'Event Bus',
+  logger: 'Logger',
+  logs: 'Logs',
+  cache: 'Cache',
+  storage: 'Storage',
+  analytics: 'Analytics',
+  authProvider: 'Auth',
+  snapshotManager: 'Snapshots',
+};
+
 export function packageDisplayName(identity: string, kind: PackageKind): string {
   const name = identity.split('/').pop() ?? identity;
   const stem = name.replace(getKindDescriptor(kind).displayPrefix, '');
-  return stem.split(/[-_]+/).filter(Boolean).map(word =>
-    word.length <= 2 ? word.toUpperCase() : word.charAt(0).toUpperCase() + word.slice(1),
-  ).join(' ') || identity;
+  return stem.split(/[-_]+/).filter(Boolean).map(word => {
+    const lower = word.toLowerCase();
+    const acronym = Object.hasOwn(DISPLAY_ACRONYMS, lower) ? DISPLAY_ACRONYMS[lower] : undefined;
+    if (acronym) { return acronym; }
+    return word.length <= 2 ? word.toUpperCase() : word.charAt(0).toUpperCase() + word.slice(1);
+  }).join(' ') || identity;
+}
+
+export function getAdapterDisplayName(item: { id: string; displayName?: string }): string {
+  return item.displayName?.trim() || packageDisplayName(item.id, 'adapter');
+}
+
+export function formatAdapterSlotLabel(slot: string): string {
+  return Object.hasOwn(ADAPTER_SLOT_LABELS, slot) ? ADAPTER_SLOT_LABELS[slot]! : slot;
 }
 
 export function gatewayCatalogItems(entries: PluginManifestEntry[]): CatalogItem[] {
@@ -96,6 +144,58 @@ export function registryCatalogItems(entries: MarketplacePackageSummary[]): Cata
       detailPath: `/marketplace/registry/${encodeURIComponent(entry.handle)}/${encodeURIComponent(entry.name)}`,
     }];
   });
+}
+
+interface ParsedSemver {
+  major: number;
+  minor: number;
+  patch: number;
+  prerelease: string[];
+}
+
+function parseSemver(raw: string | undefined): ParsedSemver | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^v/, '').split('+')[0] ?? '';
+  const dashIndex = cleaned.indexOf('-');
+  const core = dashIndex >= 0 ? cleaned.slice(0, dashIndex) : cleaned;
+  const pre = dashIndex >= 0 ? cleaned.slice(dashIndex + 1) : '';
+  const parts = core.split('.');
+  if (parts.length !== 3 || parts.some(part => !/^\d+$/.test(part))) return null;
+  return {
+    major: Number(parts[0]),
+    minor: Number(parts[1]),
+    patch: Number(parts[2]),
+    prerelease: pre ? pre.split('.') : [],
+  };
+}
+
+/** Returns true when availableVersion is strictly higher than installedVersion (SemVer). */
+export function isUpdateAvailable(installedVersion: string | undefined, availableVersion: string | undefined): boolean {
+  const installed = parseSemver(installedVersion);
+  const available = parseSemver(availableVersion);
+  if (!installed || !available) return false;
+  if (available.major !== installed.major) return available.major > installed.major;
+  if (available.minor !== installed.minor) return available.minor > installed.minor;
+  if (available.patch !== installed.patch) return available.patch > installed.patch;
+  if (installed.prerelease.length === 0 && available.prerelease.length > 0) return false;
+  if (installed.prerelease.length > 0 && available.prerelease.length === 0) return true;
+  const len = Math.max(installed.prerelease.length, available.prerelease.length);
+  for (let i = 0; i < len; i++) {
+    const a = available.prerelease[i];
+    const b = installed.prerelease[i];
+    if (a === undefined) return false;
+    if (b === undefined) return true;
+    const aNum = /^\d+$/.test(a);
+    const bNum = /^\d+$/.test(b);
+    if (aNum && bNum) {
+      if (Number(a) !== Number(b)) return Number(a) > Number(b);
+    } else if (aNum !== bNum) {
+      return !aNum;
+    } else if (a !== b) {
+      return a > b;
+    }
+  }
+  return false;
 }
 
 export function filterCatalogItems(

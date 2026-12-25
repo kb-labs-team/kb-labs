@@ -46,6 +46,7 @@
     "page.packageNotFoundDescription": "В выбранном пакете не найден файл architecture.yaml.",
 
     "diagram.renderError": "Не удалось отрисовать диаграмму.",
+    "diagram.inlineFallback": "Не удалось отрисовать диаграмму Mermaid — показан исходник.",
 
     "export.successTitle": "Экспортировано: {fileName}",
     "export.successExcluded": "{count, plural, one {Включён # файл; } few {Включено # файла; } many {Включено # файлов; } other {Включено # файла; }}{excluded, plural, one {исключён # скрытый или чувствительный файл.} few {исключено # скрытых или чувствительных файла.} many {исключено # скрытых или чувствительных файлов.} other {исключено # скрытых или чувствительных файла.}}",

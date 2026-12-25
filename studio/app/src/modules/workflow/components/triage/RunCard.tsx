@@ -2,10 +2,12 @@
  * A compact, keyboard accessible workflow run row used by triage and board views.
  */
 
-import { useLocale } from '@kb-labs/studio-hooks';
+import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import { UITag } from '@kb-labs/studio-ui-kit';
 import type { WorkflowRun } from '@kb-labs/workflow-contracts';
-import { formatDuration } from '../pipeline/shared';
+import { StatusDot } from '../pipeline/shared';
+import { formatWorkflowDate } from '../shared/format-date';
+import { formatWorkflowDuration } from '../shared/format-duration';
 import { PhaseProgressBar } from '../shared/PhaseProgressBar';
 import { usePipelineModel } from '../../hooks/use-pipeline-graph';
 import type { PhaseStatus } from '../shared/PhaseProgressBar';
@@ -61,6 +63,7 @@ interface RunCardProps {
 
 export function RunCard({ run, onClick, variant = 'triage', showStatus = false }: RunCardProps) {
   const { locale, t } = useLocale();
+  const { formatDate } = useFormatters();
   const model = usePipelineModel(run);
   const phases: PhaseStatus[] = model.phases.map((phase) => {
     const allDone = phase.steps.every((step) => step.stepRun.status === 'success');
@@ -71,7 +74,7 @@ export function RunCard({ run, onClick, variant = 'triage', showStatus = false }
   const task = getTaskDescription(run);
   const startedAt = run.startedAt ?? run.jobs[0]?.startedAt ?? run.queuedAt ?? null;
   const finishedAt = run.finishedAt ?? run.jobs[0]?.finishedAt ?? null;
-  const duration = startedAt ? formatDuration((finishedAt ? new Date(finishedAt).getTime() : Date.now()) - new Date(startedAt).getTime()) : null;
+  const duration = startedAt ? formatWorkflowDuration((finishedAt ? new Date(finishedAt).getTime() : Date.now()) - new Date(startedAt).getTime(), locale, { decimals: true }) : null;
   const rawStatusTag = STATUS_TAG[run.status];
   const statusTag = rawStatusTag
     ? { color: rawStatusTag.color, label: t(rawStatusTag.labelKey, undefined, rawStatusTag.label) }
@@ -82,7 +85,10 @@ export function RunCard({ run, onClick, variant = 'triage', showStatus = false }
     <button type="button" className={`${styles.runRow} ${variant === 'board' ? styles.boardCard : ''}`}
       aria-label={t('workflow.runs.cardAria', { name: run.name, status: statusTag.label, id: run.id }, `Open ${run.name}, ${statusTag.label}, run ${run.id}`)} onClick={onClick}>
       <span className={styles.runSummary}>
-        <span className={styles.runName}>{run.name}</span>
+        <span className={styles.runNameRow}>
+          <StatusDot status={run.status} />
+          <span className={styles.runName}>{run.name}</span>
+        </span>
         {variant === 'triage' && <span className={styles.runId} title={run.id}>#{run.id.slice(-8)}</span>}
         {task && <span className={styles.runTask}>{task}</span>}
       </span>
@@ -93,7 +99,7 @@ export function RunCard({ run, onClick, variant = 'triage', showStatus = false }
       </span>
       <span className={styles.runTiming}>
         {variant === 'board' && <span className={styles.runId} title={run.id}>#{run.id.slice(-8)}</span>}
-        {startedAt && <time dateTime={startedAt} title={new Date(startedAt).toLocaleString(locale)}>{timeAgo(startedAt, t)}</time>}
+        {startedAt && <time dateTime={startedAt} title={formatWorkflowDate(formatDate, startedAt)}>{timeAgo(startedAt, t)}</time>}
         {duration && <span>{duration}</span>}
       </span>
       {error && <span className={styles.runError}>{error}</span>}

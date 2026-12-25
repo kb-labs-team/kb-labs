@@ -2,8 +2,14 @@ import { useState } from 'react';
 import styles from '../components/marketplace-detail.module.css';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { UIAlert, UIButton, UICard, UIEmptyState, UIIcon, UIMessage, UIPage, UIPageHeader, UISkeleton, UISwitch, UITabs } from '@kb-labs/studio-ui-kit';
-import { useProjectPlugins } from '@kb-labs/studio-data-client';
+import { UIAlert, UIButton, UICard, UIEmptyState, UIIcon, UIMessage, UIPage, UIPageHeader, UISkeleton, UISwitch, UITabs, UITag } from '@kb-labs/studio-ui-kit';
+import {
+  usePlatformAdapters,
+  usePlatformPlugins,
+  useProjectPlugins,
+  useSetPlatformPackageEnabled,
+  type MarketplaceInstalledPackage,
+} from '@kb-labs/studio-data-client';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
@@ -19,8 +25,10 @@ import { PermissionsView } from '../components/plugin-detail/permissions-view';
 import { CapabilitiesTab } from '../components/plugin-detail/capabilities-tab';
 import { RawManifestDrawer } from '../components/plugin-detail/raw-manifest-drawer';
 import { PluginAIAssistantModal } from '../components/plugin-ai-assistant-modal';
+import { SharePluginModal } from '../components/share-plugin-modal';
 import { useAuth } from '@/auth/auth-provider';
-import { canManagePackage } from '../model/marketplace-access';
+import { canManageInstalledPackage } from '../model/marketplace-access';
+import { formatAdapterSlotLabel, getAdapterDisplayName, type PackageKind } from '../model/marketplace-catalog';
 
 export function InstalledPackageDetailPage() {
   const { locale, t } = useLocale();
@@ -30,18 +38,18 @@ export function InstalledPackageDetailPage() {
   const { projectId } = useProjectContext();
   const manifestI18n = useManifestI18nBundle(projectId, locale);
   const { registry } = useRegistryV2();
-  const canWritePlugin = canManagePackage(useAuth(), 'plugin');
+  const auth = useAuth();
   const queryClient = useQueryClient();
-  const plugins = useProjectPlugins(sources.projectPlugins, kind === 'plugin' ? projectId : null);
-  const adapters = useQuery({
-    queryKey: ['marketplace', 'inventory', 'platform', 'adapters'],
-    queryFn: () => sources.marketplaceInventory.listPlatformAdapters(),
-    enabled: kind === 'adapter',
-  });
+  const isPlugin = kind === 'plugin';
+  const isAdapter = kind === 'adapter';
+  const projectPlugins = useProjectPlugins(sources.projectPlugins, isPlugin ? projectId : null);
+  const platformPlugins = usePlatformPlugins(sources.marketplaceInventory, { enabled: isPlugin });
+  const adapters = usePlatformAdapters(sources.marketplaceInventory, { enabled: isAdapter });
+  const setPlatformEnabled = useSetPlatformPackageEnabled(sources.marketplaceInventory);
   const manifests = useQuery({
     queryKey: ['plugins', 'registry'],
     queryFn: () => sources.plugins.getPlugins(),
-    enabled: kind === 'plugin',
+    enabled: isPlugin,
   });
   const manifestEntry = manifests.data?.manifests.find((entry) => entry.pluginId === packageId);
   const readme = useQuery({
@@ -59,80 +67,233 @@ export function InstalledPackageDetailPage() {
   });
   const [rawOpen, setRawOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [changing, setChanging] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const entry = kind === 'plugin' ? plugins.data?.find((item) => item.id === packageId)
-    : kind === 'adapter' ? adapters.data?.find((item) => item.id === packageId) : undefined;
-  const localizedDisplay = kind === 'plugin' && locale !== 'en'
+
+  const mergedPlugins = new Map<string, MarketplaceInstalledPackage>();
+  for (const item of platformPlugins.data ?? []) {
+    mergedPlugins.set(item.id, item);
+  }
+  for (const item of projectPlugins.data ?? []) {
+    mergedPlugins.set(item.id, item);
+  }
+  const entry = isPlugin
+    ? mergedPlugins.get(packageId)
+    : isAdapter
+      ? adapters.data?.find((item) => item.id === packageId)
+      : undefined;
+
+  const localizedDisplay = isPlugin && locale !== 'en'
     ? manifestI18n[packageId]?.manifest?.display
     : undefined;
-  useMarketplaceVisit(entry ? localizedDisplay?.name || manifestEntry?.manifest.display?.name || entry.id : undefined,
-    entry ? kind + ':' + entry.id : undefined, manifestEntry?.manifest.display?.icon
-      ?? registry.plugins.find(item => item.pluginId === entry?.id)?.menus?.find(menu => !menu.parentId)?.icon);
-  const loading = kind === 'plugin' ? plugins.isLoading : adapters.isLoading;
-  const failed = kind === 'plugin' ? plugins.isError : adapters.isError;
+  const visitedName = entry
+    ? (isAdapter
+      ? getAdapterDisplayName(entry)
+      : localizedDisplay?.name || manifestEntry?.manifest.display?.name || entry.id)
+    : undefined;
+  useMarketplaceVisit(
+    visitedName,
+    entry ? kind + ':' + entry.id : undefined,
+    manifestEntry?.manifest.display?.icon
+      ?? registry.plugins.find(item => item.pluginId === entry?.id)?.menus?.find(menu => !menu.parentId)?.icon,
+  );
+
+  const loading = isPlugin
+    ? !entry && ((Boolean(projectId) && projectPlugins.isLoading) || platformPlugins.isLoading)
+    : adapters.isLoading;
+  const failed = isPlugin
+    ? !entry && ((Boolean(projectId) && projectPlugins.isError) || platformPlugins.isError)
+    : adapters.isError;
   if (loading) return <UIPage className={styles.page}><UISkeleton active avatar lines={5} /></UIPage>;
   if (failed || !entry) return <UIPage className={styles.page}>
     <UIEmptyState
       title={failed ? t('plugins.detail.installedUnavailable', undefined, 'Installed inventory unavailable') : t('plugins.detail.packageNotFound', undefined, 'Package not found')}
       description={failed ? t('plugins.detail.tryLoadingAgain', undefined, 'Try loading the inventory again.') : t('plugins.detail.packageNotFoundDesc', undefined, 'This package is not installed in the selected scope.')}
     />
-    {failed && <UIButton onClick={() => { void (kind === 'plugin' ? plugins.refetch() : adapters.refetch()); }}>{t('plugins.common.retry', undefined, 'Retry')}</UIButton>}
+    {failed && <UIButton onClick={() => {
+      if (isPlugin) {
+        if (projectId && projectPlugins.isError) void projectPlugins.refetch();
+        if (platformPlugins.isError) void platformPlugins.refetch();
+      } else {
+        void adapters.refetch();
+      }
+    }}>{t('plugins.common.retry', undefined, 'Retry')}</UIButton>}
     <MarketplaceBackLink />
   </UIPage>;
 
+  const packageKind: PackageKind = isAdapter ? 'adapter' : 'plugin';
   const manifest = manifestEntry?.manifest;
-  const originalName = manifest?.display?.name ?? packageId;
+  const originalName = isAdapter ? getAdapterDisplayName(entry) : (manifest?.display?.name ?? packageId);
   const name = localizedDisplay?.name || originalName;
-  const description = localizedDisplay?.description || manifest?.display?.description;
-  const page = kind === 'plugin' && entry.enabled
+  const description = isAdapter
+    ? entry.description
+    : (localizedDisplay?.description || manifest?.display?.description);
+  const page = isPlugin && entry.enabled
     ? registry.plugins.find((item) => item.pluginId === packageId)?.pages.find((item) => !item.route.includes(':'))
     : undefined;
-  const mutable = kind === 'plugin' && entry.scope === 'project' && !!projectId && canWritePlugin;
+  const isPlatform = entry.scope === 'platform' || isAdapter;
+  const canWrite = canManageInstalledPackage(auth, packageKind, isPlatform ? 'platform' : 'project');
+  const canToggle = canWrite && (isPlatform
+    ? Boolean(sources.marketplaceInventory.enablePlatformPackage && sources.marketplaceInventory.disablePlatformPackage)
+    : !!projectId);
+  const canRemove = canWrite && (isPlatform
+    ? Boolean(sources.marketplaceInventory.uninstallPlatformPackage)
+    : !!projectId);
+
   const toggle = async (enabled: boolean) => {
-    if (!mutable || !projectId || changing) return;
-    const target = projectId;
+    if (!canToggle || changing) return;
+    const target = isPlatform ? 'platform' : projectId!;
     setChanging(true);
     setError(null);
     try {
-      await runMarketplaceOperation(`enable:${target}:${packageId}:${enabled}`,
-        () => enabled ? sources.projectPlugins.enablePlugin(target, packageId) : sources.projectPlugins.disablePlugin(target, packageId),
+      await runMarketplaceOperation(
+        `enable:${target}:${packageId}:${enabled}`,
+        () => isPlatform
+          ? setPlatformEnabled.mutateAsync({ packageId, enabled })
+          : enabled
+            ? sources.projectPlugins.enablePlugin(target, packageId)
+            : sources.projectPlugins.disablePlugin(target, packageId),
         () => {
-          void queryClient.invalidateQueries({ queryKey: ['projectPlugins', target] });
+          if (isPlatform) {
+            void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'plugins'] });
+            void queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'adapters'] });
+          } else {
+            void queryClient.invalidateQueries({ queryKey: ['projectPlugins', target] });
+          }
           void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
-        });
+        },
+      );
       UIMessage.success(
         enabled
           ? t('plugins.installed.enabledToast', { id: name }, 'Enabled {id}')
           : t('plugins.installed.disabledToast', { id: name }, 'Disabled {id}'),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('plugins.installed.updateErrorShort', undefined, 'Could not update the plugin.'));
+      setError(err instanceof Error ? err.message : (isAdapter
+        ? t('plugins.installed.updateErrorAdapter', undefined, 'Could not update the adapter.')
+        : t('plugins.installed.updateErrorShort', undefined, 'Could not update the plugin.')));
     } finally { setChanging(false); }
   };
+
   const capabilities = manifest && [
     ...(manifest.cli?.commands ?? []), ...(manifest.rest?.routes ?? []),
     ...(manifest.workflows?.handlers ?? []), ...(manifest.jobs?.handlers ?? []),
   ].length > 0;
-  return <UIPage className={styles.page}>
-    <MarketplaceBackLink />
-    <UIPageHeader title={name} description={description}
-      actions={<>
-        {page && <UIButton variant="primary" onClick={() => navigate(page.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton>}
-        {mutable && <UIButton danger onClick={() => setRemoving(true)}>{t('plugins.common.remove', undefined, 'Remove')}</UIButton>}
-        {manifestEntry && <UIButton icon={<UIIcon name="QuestionCircleOutlined" />} onClick={() => setAiOpen(true)}>{t('plugins.common.aiAssistant', undefined, 'AI Assistant')}</UIButton>}
-      </>}
-      tabs={<UITabs activeKey={activeTab} onChange={setActiveTab} items={[
-        { key: 'overview', label: t('plugins.common.overview', undefined, 'Overview'), children: <MarketplacePackageOverview
-          facts={[
-            { label: t('plugins.detail.packageIdentity', undefined, 'Package identity'), value: <code>{entry.id}</code> },
-            { label: !entry.version && manifest?.version ? t('plugins.detail.manifestVersion', undefined, 'Manifest version') : t('plugins.common.version', undefined, 'Version'), value: entry.version || manifest?.version || t('plugins.common.unavailable', undefined, 'Unavailable') },
-            { label: t('plugins.common.source', undefined, 'Source'), value: entry.source || t('plugins.common.unavailable', undefined, 'Unavailable') },
-            { label: t('plugins.common.scope', undefined, 'Scope'), value: entry.scope === 'platform' ? t('plugins.scope.platform', undefined, 'Platform') : t('plugins.scope.selectedProject', undefined, 'Selected project') },
-            ...(manifest?.display?.author ? [{ label: t('plugins.common.publisher', undefined, 'Publisher'), value: manifest.display.author }] : []),
-            ...(entry.provides?.length ? [{ label: t('plugins.detail.provides', undefined, 'Provides'), value: entry.provides.join(', ') }] : []),
-          ]}
+
+  const adapterMeta = entry.adapterMeta;
+  const adapterActiveSlots = adapterMeta?.activeSlots ?? [];
+  const adapterTypeLabel = adapterMeta?.type === 'core'
+    ? t('plugins.adapters.typeCore', undefined, 'Core')
+    : adapterMeta?.type === 'extension'
+      ? t('plugins.adapters.typeExtension', undefined, 'Extension')
+      : adapterMeta?.type === 'proxy'
+        ? t('plugins.adapters.typeProxy', undefined, 'Proxy')
+        : adapterMeta?.type;
+  const adapterCapabilities = adapterMeta?.capabilities
+    ? Object.entries(adapterMeta.capabilities).filter(([, value]) => value === true).map(([key]) => key)
+    : [];
+
+  const facts = [
+    { label: t('plugins.detail.packageIdentity', undefined, 'Package identity'), value: <code>{entry.id}</code> },
+    { label: !entry.version && manifest?.version ? t('plugins.detail.manifestVersion', undefined, 'Manifest version') : t('plugins.common.version', undefined, 'Version'), value: entry.version || manifest?.version || t('plugins.common.unavailable', undefined, 'Unavailable') },
+    { label: t('plugins.common.source', undefined, 'Source'), value: entry.source || t('plugins.common.unavailable', undefined, 'Unavailable') },
+    { label: t('plugins.common.scope', undefined, 'Scope'), value: entry.scope === 'platform' ? t('plugins.scope.platform', undefined, 'Platform') : t('plugins.scope.selectedProject', undefined, 'Selected project') },
+    ...((entry.author || manifest?.display?.author) ? [{ label: t('plugins.common.publisher', undefined, 'Publisher'), value: entry.author || manifest?.display?.author }] : []),
+    ...(entry.license ? [{ label: t('plugins.common.license', undefined, 'License'), value: entry.license }] : []),
+    ...(isAdapter && adapterTypeLabel ? [{ label: t('plugins.adapters.type', undefined, 'Adapter type'), value: adapterTypeLabel }] : []),
+    ...(isAdapter && adapterMeta?.implements?.length ? [{ label: t('plugins.adapters.implements', undefined, 'Implements'), value: adapterMeta.implements.join(', ') }] : []),
+    ...(entry.provides?.length ? [{ label: t('plugins.detail.provides', undefined, 'Provides'), value: entry.provides.join(', ') }] : []),
+    ...(entry.integrity ? [{ label: t('plugins.common.integrity', undefined, 'Integrity'), value: <code>{entry.integrity}</code> }] : []),
+  ];
+
+  const adapterOverviewBody = isAdapter ? (
+    <div className={styles.adapterOverview}>
+      <p className={styles.adapterDescription}>
+        {entry.description || t('plugins.adapters.noDescription', undefined, 'No adapter description provided.')}
+      </p>
+
+      <div className={styles.adapterSection}>
+        <h3 className={styles.adapterSectionTitle}>{t('plugins.adapters.implements', undefined, 'Implements')}</h3>
+        {adapterMeta?.implements?.length ? (
+          <div className={styles.tagList}>
+            {adapterMeta.implements.map((iface) => <UITag key={iface}><code>{iface}</code></UITag>)}
+          </div>
+        ) : (
+          <p className={styles.mutedText}>{t('plugins.common.unavailable', undefined, 'Unavailable')}</p>
+        )}
+      </div>
+
+      <div className={styles.adapterSection}>
+        <h3 className={styles.adapterSectionTitle}>{t('plugins.adapters.activeSlots', undefined, 'Active slots')}</h3>
+        {adapterActiveSlots.length > 0 ? (
+          <div className={styles.tagList}>
+            {adapterActiveSlots.map((slot) => (
+              <UITag key={slot} variant="info">{formatAdapterSlotLabel(slot)}</UITag>
+            ))}
+          </div>
+        ) : (
+          <p className={styles.mutedText}>{t('plugins.adapters.noBoundSlots', undefined, 'Not bound to any active platform slot.')}</p>
+        )}
+      </div>
+
+      {adapterCapabilities.length > 0 && (
+        <div className={styles.adapterSection}>
+          <h3 className={styles.adapterSectionTitle}>{t('plugins.adapters.capabilities', undefined, 'Capabilities')}</h3>
+          <div className={styles.tagList}>
+            {adapterCapabilities.map((cap) => <UITag key={cap}>{cap}</UITag>)}
+          </div>
+        </div>
+      )}
+
+      <div className={styles.adapterSection}>
+        <h3 className={styles.adapterSectionTitle}>{t('plugins.adapters.configEnvTitle', undefined, 'Configuration & environment variables')}</h3>
+        {adapterMeta?.configHints?.length ? (
+          <div className={styles.configTableWrap}>
+            <table className={styles.configTable}>
+              <thead>
+                <tr>
+                  <th>{t('plugins.adapters.configKey', undefined, 'Option')}</th>
+                  <th>{t('plugins.adapters.configEnvVar', undefined, 'Environment variable')}</th>
+                  <th>{t('plugins.adapters.configFlags', undefined, 'Attributes')}</th>
+                  <th>{t('plugins.adapters.configDescription', undefined, 'Description')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {adapterMeta.configHints.map((hint) => (
+                  <tr key={hint.key}>
+                    <td><code>{hint.key}</code></td>
+                    <td>{hint.env ? <code>{hint.env}</code> : <span className={styles.mutedText}>—</span>}</td>
+                    <td>
+                      <div className={styles.configFlags}>
+                        {hint.required && <UITag variant="warning">{t('plugins.adapters.configRequired', undefined, 'Required')}</UITag>}
+                        {hint.secret && <UITag>{t('plugins.adapters.configSecret', undefined, 'Secret')}</UITag>}
+                        {!hint.required && !hint.secret && <span className={styles.mutedText}>—</span>}
+                      </div>
+                    </td>
+                    <td>{hint.description || <span className={styles.mutedText}>—</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className={styles.mutedText}>{t('plugins.adapters.configEnvEmpty', undefined, 'No configuration options declared.')}</p>
+        )}
+      </div>
+    </div>
+  ) : (
+    <PluginMarkdownContent plain stripHeader={{ title: originalName, id: entry.id }} content={readme.data ?? null} loading={readme.isLoading && !!manifestEntry} error={readme.error?.message ?? null} emptyText={t('plugins.detail.noReadme', undefined, 'No README supplied.')} />
+  );
+
+  const tabItems = [
+    {
+      key: 'overview',
+      label: t('plugins.common.overview', undefined, 'Overview'),
+      children: (
+        <MarketplacePackageOverview
+          facts={facts}
           footer={manifestEntry ? (
             <UIButton
               variant="text"
@@ -145,36 +306,67 @@ export function InstalledPackageDetailPage() {
             </UIButton>
           ) : undefined}
         >
-          {kind === 'plugin' && <PluginMarkdownContent plain stripHeader={{ title: originalName, id: entry.id }} content={readme.data ?? null} loading={readme.isLoading && !!manifestEntry} error={readme.error?.message ?? null} emptyText={t('plugins.detail.noReadme', undefined, 'No README supplied.')} />}
-        </MarketplacePackageOverview> },
-        { key: 'permissions', label: t('plugins.common.permissions', undefined, 'Permissions'), children: manifest?.permissions
-          ? <PermissionsView permissions={manifest.permissions} />
-          : <UICard>{permissionLabels(manifest?.permissions).join(', ') || t('plugins.detail.noPermissionInfo', undefined, 'No permission information supplied.')}</UICard> },
-        ...(capabilities && manifest ? [{ key: 'capabilities', label: t('plugins.common.capabilities', undefined, 'Capabilities'), children: <CapabilitiesTab
-          cliCommands={manifest.cli?.commands ?? []} restRoutes={manifest.rest?.routes ?? []}
-          workflowHandlers={manifest.workflows?.handlers ?? []} jobs={manifest.jobs?.handlers ?? []}
-          restBasePath={manifest.rest?.basePath} /> }] : []),
-        ...(manifestEntry ? [{
-          key: 'changelog',
-          label: t('plugins.common.changelog', undefined, 'Changelog'),
-          children: (
-            <ChangelogTab
-              content={changelog.data ?? null}
-              loading={changelog.isLoading}
-              error={changelog.error instanceof Error ? changelog.error.message : null}
-              onRetry={() => { void changelog.refetch(); }}
-            />
-          ),
-        }] : []),
-      ]} />}>
+          {adapterOverviewBody}
+        </MarketplacePackageOverview>
+      ),
+    },
+    ...(isPlugin ? [
+      { key: 'permissions', label: t('plugins.common.permissions', undefined, 'Permissions'), children: manifest?.permissions
+        ? <PermissionsView permissions={manifest.permissions} />
+        : <UICard>{permissionLabels(manifest?.permissions).join(', ') || t('plugins.detail.noPermissionInfo', undefined, 'No permission information supplied.')}</UICard> },
+    ] : []),
+    ...(capabilities && manifest ? [{ key: 'capabilities', label: t('plugins.common.capabilities', undefined, 'Capabilities'), children: <CapabilitiesTab
+      cliCommands={manifest.cli?.commands ?? []} restRoutes={manifest.rest?.routes ?? []}
+      workflowHandlers={manifest.workflows?.handlers ?? []} jobs={manifest.jobs?.handlers ?? []}
+      restBasePath={manifest.rest?.basePath} /> }] : []),
+    ...(manifestEntry ? [{
+      key: 'changelog',
+      label: t('plugins.common.changelog', undefined, 'Changelog'),
+      children: (
+        <ChangelogTab
+          content={changelog.data ?? null}
+          loading={changelog.isLoading}
+          error={changelog.error instanceof Error ? changelog.error.message : null}
+          onRetry={() => { void changelog.refetch(); }}
+        />
+      ),
+    }] : []),
+  ];
+
+  return <UIPage className={styles.page}>
+    <MarketplaceBackLink />
+    <UIPageHeader title={name} description={description}
+      actions={<>
+        {page && <UIButton variant="primary" onClick={() => navigate(page.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton>}
+        <UIButton icon={<UIIcon name="export" />} onClick={() => setShareOpen(true)}>{t('plugins.detail.share', undefined, 'Share')}</UIButton>
+        {canRemove && <UIButton danger onClick={() => setRemoving(true)}>{t('plugins.common.remove', undefined, 'Remove')}</UIButton>}
+        {manifestEntry && <UIButton icon={<UIIcon name="QuestionCircleOutlined" />} onClick={() => setAiOpen(true)}>{t('plugins.common.aiAssistant', undefined, 'AI Assistant')}</UIButton>}
+      </>}
+      tabs={<UITabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} />}>
       {error && <UIAlert variant="error" message={error} showIcon />}
-      {mutable && <p style={{ margin: 0 }}><label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-secondary)' }}>{t('plugins.common.enabled', undefined, 'Enabled')} <UISwitch checked={entry.enabled} loading={changing} onChange={(value) => { void toggle(value); }} /></label></p>}
+      {canToggle && <p style={{ margin: 0 }}><label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-secondary)' }}>{t('plugins.common.enabled', undefined, 'Enabled')} <UISwitch checked={entry.enabled} loading={changing} onChange={(value) => { void toggle(value); }} /></label></p>}
     </UIPageHeader>
     {manifestEntry && <>
       <RawManifestDrawer open={rawOpen} onClose={() => setRawOpen(false)} pluginRoot={manifestEntry.pluginRoot} manifest={manifestEntry.manifest} />
       <PluginAIAssistantModal open={aiOpen} onClose={() => setAiOpen(false)} pluginId={packageId} pluginName={name}
         onAsk={(question) => sources.plugins.askAboutPlugin(packageId, { question })} />
     </>}
-    {removing && <MarketplaceRemovalDialog request={{ identity: packageId, name }} onClose={() => setRemoving(false)} />}
+    <SharePluginModal
+      open={shareOpen}
+      onClose={() => setShareOpen(false)}
+      packageId={entry.id}
+      name={name}
+      version={entry.version || manifest?.version}
+      kind={packageKind}
+      scope={isPlatform ? 'platform' : 'project'}
+      permissions={manifest?.permissions}
+      manifest={manifest}
+      adapterCapabilities={adapterCapabilities}
+      adapterImplements={adapterMeta?.implements}
+    />
+    {removing && <MarketplaceRemovalDialog
+      request={{ identity: packageId, name, kind: packageKind, scope: isPlatform ? 'platform' : 'project', activeSlots: isAdapter ? adapterActiveSlots : undefined }}
+      onClose={() => setRemoving(false)}
+    />}
   </UIPage>;
 }

@@ -1,8 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { usePlatformAdapters, useProjectPlugins } from '@kb-labs/studio-data-client';
-import { UIAlert, UIButton } from '@kb-labs/studio-ui-kit';
+import {
+  KBError,
+  usePlatformAdapters,
+  usePlatformPlugins,
+  useProjectPlugins,
+  useUpdateProjectPlugin,
+  type MarketplaceInstalledPackage,
+} from '@kb-labs/studio-data-client';
+import { UIAlert, UIButton, UIMessage } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
 import { useDataSources } from '@/providers/data-sources-provider';
@@ -10,19 +17,34 @@ import { useProjectContext } from '@/providers/project-context-provider';
 import { useRegistryV2 } from '@/providers/registry-v2-provider';
 import { useAuth } from '@/auth/auth-provider';
 import {
-  filterCatalogItems, gatewayCatalogItems, getKindDescriptor, registryCatalogItems,
+  filterCatalogItems, gatewayCatalogItems, getKindDescriptor, isUpdateAvailable, registryCatalogItems,
   type CatalogItem, type KindFilter, type SourceFilter,
 } from '../model/marketplace-catalog';
 import { MarketplaceInstallDialog, type MarketplaceInstallRequest } from './marketplace-install-dialog';
 import { PackageMark, resolvePackageIcon } from './marketplace-package-row';
 import styles from './marketplace.module.css';
 
-function SourceError({ name, retry }: { name: string; retry: () => void }) {
+function isNonRetryableSourceError(error: unknown): error is KBError {
+  return error instanceof KBError && (error.envelope?.retryable === false || error.status === 400);
+}
+
+function SourceError({ name, error, retry }: { name: string; error?: unknown; retry: () => void }) {
   const { t } = useLocale();
+  const nonRetryable = isNonRetryableSourceError(error);
+  const hint = error instanceof KBError ? error.hint : undefined;
   return (
     <div className={styles.sourceError} role="alert">
-      <span>{t('plugins.discover.sourceUnavailable', { name }, '{name} unavailable')}</span>
-      <UIButton size="small" variant="text" onClick={retry}>{t('plugins.common.retry', undefined, 'Retry')}</UIButton>
+      <div className={styles.sourceErrorBody}>
+        <span className={styles.sourceErrorTitle}>
+          {nonRetryable
+            ? error.message || t('plugins.discover.sourceConfigError', { name }, '{name} configuration error')
+            : t('plugins.discover.sourceUnavailable', { name }, '{name} unavailable')}
+        </span>
+        {hint && <span className={styles.sourceErrorHint}>{hint}</span>}
+      </div>
+      {!nonRetryable && (
+        <UIButton size="small" variant="text" onClick={retry}>{t('plugins.common.retry', undefined, 'Retry')}</UIButton>
+      )}
     </div>
   );
 }
@@ -39,12 +61,20 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
   const manifestI18n = useManifestI18nBundle(projectId, locale);
   const { registry: studioRegistry } = useRegistryV2();
   const installedPlugins = useProjectPlugins(sources.projectPlugins, projectId);
+  const installedPlatformPlugins = usePlatformPlugins(sources.marketplaceInventory);
   const installedAdapters = usePlatformAdapters(sources.marketplaceInventory);
+  const updatePlugin = useUpdateProjectPlugin(sources.projectPlugins, projectId);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [registryBlockedError, setRegistryBlockedError] = useState<KBError | null>(null);
   const [registryQuery, setRegistryQuery] = useState(query.trim());
   useEffect(() => {
+    setRegistryBlockedError(null);
+  }, [source]);
+  useEffect(() => {
+    if (registryBlockedError) return;
     const timer = setTimeout(() => setRegistryQuery(query.trim()), 250);
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [query, registryBlockedError]);
   const gateway = useQuery({
     queryKey: ['marketplace', 'gateway', 'catalog'],
     queryFn: () => sources.plugins.getPlugins(), enabled: source !== 'registry', retry: false, staleTime: 30_000,
@@ -53,12 +83,21 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
     queryKey: ['marketplace', 'registry', 'catalog', registryQuery],
     queryFn: () => sources.marketplaceRegistry.listPackages(registryQuery),
     placeholderData: keepPreviousData,
-    enabled: source !== 'gateway', retry: false, staleTime: 30_000,
+    enabled: source !== 'gateway' && !registryBlockedError,
+    retry: false,
+    staleTime: 30_000,
   });
+  useEffect(() => {
+    if (registry.isError && isNonRetryableSourceError(registry.error)) {
+      setRegistryBlockedError(registry.error);
+    }
+  }, [registry.isError, registry.error]);
   const status = useQuery({
     queryKey: ['marketplace', 'registry', 'status'],
     queryFn: () => sources.marketplaceRegistry.getStatus(),
-    enabled: source !== 'gateway', retry: false, staleTime: 30_000,
+    enabled: source !== 'gateway' && !registryBlockedError,
+    retry: false,
+    staleTime: 30_000,
   });
   const [request, setRequest] = useState<MarketplaceInstallRequest | null>(null);
   const [reviewing, setReviewing] = useState<string | null>(null);
@@ -77,23 +116,49 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
       ...(overlay.description ? { description: overlay.description } : {}),
     };
   };
+  const mergedPlugins = new Map<string, MarketplaceInstalledPackage>();
+  for (const item of installedPlatformPlugins.data ?? []) {
+    mergedPlugins.set(item.id, item);
+  }
+  for (const item of installedPlugins.data ?? []) {
+    mergedPlugins.set(item.id, item);
+  }
+  const activeRegistryError = registryBlockedError ?? (registry.isError ? registry.error : null);
   const rawItems = [
     ...(source !== 'registry' ? gatewayCatalogItems(gateway.data?.manifests ?? []) : []),
-    ...(source !== 'gateway' ? registryCatalogItems(registry.data ?? []) : []),
+    ...(source !== 'gateway' && !registryBlockedError ? registryCatalogItems(registry.data ?? []) : []),
   ].map(localizeItem);
   const items = filterCatalogItems(rawItems, query, kind, source);
-  const loading = (source !== 'registry' && gateway.isLoading) || (source !== 'gateway' && registry.isLoading);
+  const loading = (source !== 'registry' && gateway.isLoading) || (source !== 'gateway' && !registryBlockedError && registry.isLoading);
   const trusted = status.data?.trustedInstallAvailable === true;
 
   function itemState(item: CatalogItem) {
     const descriptor = getKindDescriptor(item.kind);
-    const inventory = descriptor.targetScope === 'project' ? installedPlugins : installedAdapters;
-    const entry = inventory.data?.find(entry => entry.id === item.identity);
+    const entry = item.kind === 'plugin'
+      ? mergedPlugins.get(item.identity)
+      : installedAdapters.data?.find(candidate => candidate.id === item.identity);
     const registered = item.kind === 'plugin' ? studioRegistry.plugins.find(plugin => plugin.pluginId === item.identity) : undefined;
     const page = entry?.enabled ? registered?.pages.find(page => !page.route.includes(':')) : undefined;
     const icon = resolvePackageIcon(item.icon, registered?.menus[0]?.icon, registered?.pages[0]?.icon);
     const permitted = auth.status === 'authenticated' && auth.permissions.has(descriptor.writePermission);
-    return { entry, page, icon, permitted, available: inventory.isSuccess };
+    const available = item.kind === 'plugin'
+      ? installedPlugins.isSuccess || installedPlatformPlugins.isSuccess
+      : installedAdapters.isSuccess;
+    const installedPath = `/marketplace/installed/${item.kind}/${encodeURIComponent(item.identity)}?returnTo=${encodeURIComponent(returnTo)}`;
+    return { entry, page, icon, permitted, available, installedPath };
+  }
+
+  async function handleUpdate(item: CatalogItem) {
+    if (updatingId || !projectId || item.kind !== 'plugin') return;
+    setUpdatingId(item.identity);
+    try {
+      await updatePlugin.mutateAsync(item.identity);
+      UIMessage.success(t('plugins.discover.updatedToast', { name: item.name, version: item.version }, 'Updated {name} to v{version}'));
+    } catch {
+      UIMessage.error(t('plugins.discover.updateError', { name: item.name }, 'Could not update {name}. Try again.'));
+    } finally {
+      setUpdatingId(null);
+    }
   }
 
   async function install(item: CatalogItem) {
@@ -128,9 +193,9 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
 
   return (
     <section className={styles.section} aria-label={t('plugins.discover.regionAria', undefined, 'Discover packages')}>
-      {source !== 'registry' && gateway.isError && <SourceError name={t('plugins.source.gateway', undefined, 'Gateway')} retry={() => { void gateway.refetch(); }} />}
-      {source !== 'gateway' && registry.isError && <SourceError name={t('plugins.source.registry', undefined, 'Registry')} retry={() => { void registry.refetch(); }} />}
-      {source !== 'gateway' && registry.isSuccess && !status.isLoading && !trusted && (
+      {source !== 'registry' && gateway.isError && <SourceError name={t('plugins.source.gateway', undefined, 'Gateway')} error={gateway.error} retry={() => { void gateway.refetch(); }} />}
+      {source !== 'gateway' && activeRegistryError && <SourceError name={t('plugins.source.registry', undefined, 'Registry')} error={activeRegistryError} retry={() => { setRegistryBlockedError(null); void registry.refetch(); }} />}
+      {source !== 'gateway' && !registryBlockedError && registry.isSuccess && !status.isLoading && !trusted && (
         <p className={styles.notice}>{t('plugins.discover.registryTrustNotice', undefined, 'Registry installation requires a trusted Registry URL and signing key on this host.')}</p>
       )}
       {reviewError && <UIAlert variant="error" message={reviewError} showIcon />}
@@ -143,7 +208,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
               ? t('plugins.discover.emptyGateway', undefined, 'No Gateway packages found')
               : source === 'registry'
                 ? t('plugins.discover.emptyRegistry', undefined, 'No Registry packages found')
-                : gateway.isSuccess && !registry.isSuccess
+                : gateway.isSuccess && (!registry.isSuccess || registryBlockedError)
                   ? t('plugins.discover.emptyGateway', undefined, 'No Gateway packages found')
                   : t('plugins.discover.emptyDefault', undefined, 'No packages found')}
         </div>
@@ -156,6 +221,12 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
         const sourceLabel = item.source === 'gateway'
           ? t('plugins.source.gateway', undefined, 'Gateway')
           : t('plugins.source.registry', undefined, 'Registry');
+        const canUpdate = Boolean(
+          state.entry
+          && item.kind === 'plugin'
+          && state.entry.scope === 'project'
+          && isUpdateAvailable(state.entry.version, item.version),
+        );
         return <article className={styles.card} key={`${item.source}:${item.identity}`}>
           <div className={styles.cardHeader}>
             <PackageMark kind={item.kind} name={item.name} {...(state.icon ? { icon: state.icon } : {})} />
@@ -169,10 +240,32 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
             <div className={styles.meta}>
               <span>{kindLabel}</span>
               <span>v{item.version}</span><span>{sourceLabel}</span>
+              {canUpdate && (
+                <span className={styles.updateBadge}>{t('plugins.discover.updateAvailable', undefined, 'Update available')}</span>
+              )}
             </div>
             {state.entry ? (
               <div className={styles.actions}>
-                {state.page ? <UIButton size="small" onClick={() => navigate(state.page!.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton> : <span>{t('plugins.common.installed', undefined, 'Installed')}</span>}
+                {canUpdate && (
+                  <UIButton
+                    size="small"
+                    variant="primary"
+                    aria-label={t('plugins.discover.updateAria', { name: item.name, version: item.version }, 'Update {name} to v{version}')}
+                    disabled={!state.permitted || !projectId}
+                    loading={updatingId === item.identity}
+                    onClick={() => { void handleUpdate(item); }}
+                  >
+                    {t('plugins.common.update', undefined, 'Update')}
+                  </UIButton>
+                )}
+                {state.page ? (
+                  <UIButton size="small" onClick={() => navigate(state.page!.route)}>{t('plugins.common.open', undefined, 'Open')}</UIButton>
+                ) : !canUpdate ? (
+                  <>
+                    <span className={styles.installedLabel}>{t('plugins.common.installed', undefined, 'Installed')}</span>
+                    <UIButton size="small" onClick={() => navigate(state.installedPath)}>{t('plugins.common.manage', undefined, 'Manage')}</UIButton>
+                  </>
+                ) : null}
               </div>
             ) : !state.available ? <span className={styles.meta}>{t('plugins.discover.statusUnavailable', undefined, 'Installation status unavailable')}</span>
               : <UIButton size="small" aria-label={t('plugins.discover.installAria', { name: item.name }, 'Install {name}')}

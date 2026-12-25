@@ -277,6 +277,7 @@ async function launchRuntime(
         workspaceDevelopment: isWorkspaceDevelopmentMode(loadResult),
         workspaceRoot: platformRoot,
         catalog: loadResult.catalog,
+        builtinAdapters: loadResult.builtinAdapters,
       },
     );
   } catch (error) {
@@ -298,6 +299,7 @@ async function launchRuntime(
         workspaceDevelopment: isWorkspaceDevelopmentMode(loadResult),
         workspaceRoot: platformRoot,
         catalog: loadResult.catalog,
+        builtinAdapters: loadResult.builtinAdapters,
       },
     );
   }

@@ -7,7 +7,13 @@ const pluginPermissions = combinePermissions()
       fetch: ['https://api.github.com/*'],
     },
     env: {
-      read: ['GITHUB_WORKFLOW_TOKEN'],
+      read: [
+        'GITHUB_WORKFLOW_TOKEN',
+        'GITHUB_RELEASE_BOT_TOKEN',
+        'GITHUB_APP_ID',
+        'GITHUB_APP_PRIVATE_KEY',
+        'GITHUB_APP_INSTALLATION_ID',
+      ],
     },
   })
   .build();
@@ -19,7 +25,7 @@ export const manifest = {
 
   display: {
     name: 'GitHub',
-    description: 'GitHub integration for issues, PRs, and branches',
+    description: 'GitHub integration for issues, PRs, branches, tags, releases, and workflows',
     tags: ['github', 'integration', 'workflow'],
   },
 
@@ -50,6 +56,26 @@ export const manifest = {
         id: 'create-pr',
         handler: './dist/handlers/create-pr.js#default',
         describe: 'Create a pull request and optionally link it to an issue',
+      },
+      {
+        id: 'enable-auto-merge',
+        handler: './dist/handlers/enable-auto-merge.js#default',
+        describe: 'Enable auto-merge on a GitHub pull request via GraphQL',
+      },
+      {
+        id: 'create-tag',
+        handler: './dist/handlers/create-tag.js#default',
+        describe: 'Create an annotated or lightweight Git tag on GitHub',
+      },
+      {
+        id: 'dispatch-workflow',
+        handler: './dist/handlers/dispatch-workflow.js#default',
+        describe: 'Dispatch a GitHub Actions workflow and optionally poll for its run ID',
+      },
+      {
+        id: 'publish-release',
+        handler: './dist/handlers/publish-release.js#default',
+        describe: 'Create or update a GitHub Release',
       },
     ],
   },

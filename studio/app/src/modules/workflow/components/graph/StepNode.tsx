@@ -7,6 +7,7 @@
 import { useLocale } from '@kb-labs/studio-hooks';
 import { Handle, Position, type NodeProps } from 'reactflow'
 import type { WorkflowGraphNodeData } from '../../hooks/use-workflow-graph'
+import { formatWorkflowDuration } from '../shared/format-duration'
 
 // Kept identical to PipelineView.tsx's S_COLOR — do not diverge.
 const S_COLOR: Record<string, string> = {
@@ -39,18 +40,14 @@ const S_LABEL: Record<string, string> = {
   waiting_approval: 'Review',
 }
 
-function formatDuration(ms?: number): string | null {
-  if (!ms) {return null}
-  if (ms < 1000) {return `${ms}ms`}
-  const s = ms / 1000
-  if (s < 60) {return `${s.toFixed(1)}s`}
-  return `${Math.floor(s / 60)}m ${Math.floor(s % 60)}s`
+function formatDuration(ms?: number, locale?: string): string | null {
+  return ms ? formatWorkflowDuration(ms, locale, { decimals: true }) : null
 }
 
 const NODE_WIDTH = 224
 
 export function StepNode({ data }: NodeProps<WorkflowGraphNodeData>) {
-  const { t } = useLocale()
+  const { locale, t } = useLocale()
   const { stepRun, nodeType, iterations, maxIterations, branchCount } = data
   const status = stepRun.status
   const color = S_COLOR[status] ?? 'var(--text-tertiary)'
@@ -130,9 +127,9 @@ export function StepNode({ data }: NodeProps<WorkflowGraphNodeData>) {
         <span style={{ fontSize: 12, color, textTransform: 'capitalize' }}>
           {statusLabel}
         </span>
-        {formatDuration(stepRun.durationMs) && (
+        {formatDuration(stepRun.durationMs, locale) && (
           <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
-            {formatDuration(stepRun.durationMs)}
+            {formatDuration(stepRun.durationMs, locale)}
           </span>
         )}
       </div>

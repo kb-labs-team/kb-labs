@@ -3,6 +3,7 @@ import { setRequestLocale, getTranslations } from 'next-intl/server';
 import { routing } from '@/i18n/routing';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
+import { DOCS_URL } from '@/lib/site-config';
 import {
   AnimateOnScroll,
   BorderBeam,
@@ -78,7 +79,7 @@ export default async function CodeQualityPage({ params }: Props) {
                   {t('page.heroDescription')}
                 </p>
                 <div className="flex flex-wrap justify-center gap-3">
-                  <Button variant="primary" size="lg" href="https://docs.kblabs.ru/use-cases/scenario-ai-code-review" target="_blank" rel="noopener noreferrer">
+                  <Button variant="primary" size="lg" href={`${DOCS_URL}/use-cases/scenario-ai-code-review`} target="_blank" rel="noopener noreferrer">
                     {t('page.docsBtn')}
                   </Button>
                   <Button variant="secondary" size="lg" href={`/${locale}/install`}>
@@ -178,7 +179,7 @@ export default async function CodeQualityPage({ params }: Props) {
                     <CodeBlock code={INSTALL_ALL} language="bash" bare />
                   </div>
                   <div className="flex flex-wrap justify-center gap-3">
-                    <Button variant="primary" size="lg" href="https://docs.kblabs.ru/use-cases/scenario-ai-code-review" target="_blank" rel="noopener noreferrer">
+                    <Button variant="primary" size="lg" href={`${DOCS_URL}/use-cases/scenario-ai-code-review`} target="_blank" rel="noopener noreferrer">
                       {t('page.docsBtn')}
                     </Button>
                     <Button variant="secondary" size="lg" href={`/${locale}/install`}>

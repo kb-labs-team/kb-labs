@@ -70,5 +70,10 @@
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.0.0"
   },
-  "style": "./dist/index.css"
+  "style": "./dist/index.css",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kb-labs-team/kb-labs.git",
+    "directory": "studio/ui-kit"
+  }
 }

@@ -25,7 +25,7 @@ cases:
   - S-270.1
   - S-270.5
   - S-253.7
-  - S-408.1
+  - S-411.1
 vars:
   kbBin: kb
   kbCreateBin: kb-create
@@ -631,7 +631,7 @@ scenarios:
       - S-374.4
       - S-374.8
       - S-374.9
-      - S-408.1
+      - S-411.1
     steps:
       - id: register-project-a
         name: Resolve dynamic project ID for foreign repository A
@@ -681,7 +681,7 @@ scenarios:
       - id: cli-mcp-config-claude
         name: Render Claude external MCP config referencing KB_MCP_TOKEN
         cases:
-          - S-408.1
+          - S-411.1
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -698,7 +698,7 @@ scenarios:
       - id: cli-mcp-config-codex
         name: Render Codex external MCP config referencing KB_MCP_TOKEN
         cases:
-          - S-408.1
+          - S-411.1
         cli:
           command: "${{ vars.kbBin }}"
           args:

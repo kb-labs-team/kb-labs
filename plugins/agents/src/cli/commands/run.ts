@@ -174,7 +174,7 @@ export default defineCommand({
         mode = 'execute';
       }
 
-      // Guard CLI --approve against delegated non-human callers (e.g., API tokens invoked via MCP, S-408.3).
+      // Guard CLI --approve against delegated non-human callers (e.g., API tokens invoked via MCP, S-411.3).
       if (approve) {
         const caller = (ctx as unknown as { caller?: { source?: string; principalType?: string } }).caller;
         const { requireHumanOperator } = await import('../../rest/handlers/operator-gate.js');

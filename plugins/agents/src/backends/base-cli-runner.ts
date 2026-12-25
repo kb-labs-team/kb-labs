@@ -1,5 +1,5 @@
 /**
- * Base runner for allowlisted local CLI vendor backends (`S-408.4`).
+ * Base runner for allowlisted local CLI vendor backends (`S-411.4`).
  *
  * Enforces:
  *  - Strict `local`-mode-only gate (fail-closed `403 KB_AUTH_FORBIDDEN` in secured mode, no env override).

@@ -193,6 +193,51 @@
 .kb-viewer-reading-body {
   min-width: 0;
   max-width: 100%;
+  overflow-x: clip;
+}
+
+.kb-viewer-markdown-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kb-viewer-md-segment {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.kb-viewer-md-segment .kb-md {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.kb-viewer-md-segment .kb-md table {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-collapse: collapse;
+}
+
+.kb-viewer-md-segment .kb-md pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.kb-viewer-inline-diagram {
+  margin-inline: 0;
+}
+
+.kb-viewer-inline-diagram-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .kb-viewer-diagram-container {

@@ -72,7 +72,11 @@ func executeDoctor(_ context.Context, input doctorCommandInput) (doctorOperation
 	in.PlatformRoot = root
 	if in.InputFile == "" {
 		if _, err := receipt.Read(platformRoot); err != nil {
-			return nil, contracts.NewDiag(contracts.CodeReceiptUnavailable, "No active installation receipt was found.", "Run `kb-create install` to create the platform, then retry `kb-create doctor`.", err)
+			var cause error
+			if !errors.Is(err, os.ErrNotExist) {
+				cause = err
+			}
+			return nil, contracts.NewDiag(contracts.CodeReceiptUnavailable, "No active installation receipt was found.", "Run `kb-create install` to create the platform, then retry `kb-create doctor`.", cause)
 		}
 	}
 	var doctorInput doctor.Input
@@ -247,7 +251,7 @@ func executeDoctor(_ context.Context, input doctorCommandInput) (doctorOperation
 			response.Next = "kb auth login --gateway-url <url> --email <member>"
 		}
 		if response.Running {
-			response.Next = "cd ~/any-project && kb commit"
+			response.Next = "kb project add <path>"
 		}
 	}
 	if len(manifestFindings) > 0 {

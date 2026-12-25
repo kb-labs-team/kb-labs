@@ -7,6 +7,7 @@ import type { ILogger, ILLM } from '@kb-labs/sdk';
 import type {
   BreakingChangeEntry,
   BreakingChangeOverride,
+  CompatibilityClassification,
   CompatibilityMatrix,
   MarketplaceCandidateInput,
   ReleaseTrainApproval,
@@ -25,6 +26,7 @@ import type {
 export type {
   BreakingChangeEntry,
   BreakingChangeOverride,
+  CompatibilityClassification,
   CompatibilityMatrix,
   MarketplaceCandidateInput,
   ReleaseTrainApproval,

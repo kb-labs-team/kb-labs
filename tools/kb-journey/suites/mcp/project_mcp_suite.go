@@ -564,7 +564,7 @@ func runProjectRuntimeMCPWithoutWorkflow(ctx *cases.Context, cfg Config) error {
 		}
 		repoRoot = detected
 	}
-	scriptPath := filepath.Join(repoRoot, "e2e", "journey", "project_runtime_mcp_without_workflow.mjs")
+	scriptPath := filepath.Join(repoRoot, "tools", "kb-journey", "suites", "mcp", "scripts", "project_runtime_mcp_without_workflow.mjs")
 	if _, err := os.Stat(scriptPath); err != nil {
 		return fmt.Errorf("missing runtime probe script %q: %w", scriptPath, err)
 	}

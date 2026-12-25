@@ -5,10 +5,10 @@ import {
   renderExternalMcpSetup,
 } from '../../src/studio/external-mcp-config';
 
-describe('S-408.1 / S-408.2 Studio External MCP Connect renderer', () => {
+describe('S-411.1 / S-411.2 Studio External MCP Connect renderer', () => {
   const url = 'https://hub.example.com/api/v1/projects/proj-alpha/mcp';
 
-  // case: S-408.2
+  // case: S-411.2
   it('matches CLI formats across all supported vendors in local and secured modes', () => {
     expect(EXTERNAL_MCP_CLIENTS).toEqual(['gemini', 'claude', 'codex', 'agy', 'cursor']);
 

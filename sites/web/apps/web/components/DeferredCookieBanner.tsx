@@ -1,6 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import { useRuntimeConfig } from './RuntimeConfigProvider';
 
 // Loaded after hydration — not needed for initial paint
 const CookieBanner = dynamic(
@@ -9,5 +10,7 @@ const CookieBanner = dynamic(
 );
 
 export function DeferredCookieBanner() {
+  const { features } = useRuntimeConfig();
+  if (!features.cookieBannerEnabled) return null;
   return <CookieBanner />;
 }

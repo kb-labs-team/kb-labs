@@ -16,7 +16,8 @@
  * Verdaccio-pre-flight flow from ADR-0001) and remains in place unchanged.
  */
 
-import { appendFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { defineCommand, type CLIInput, type PluginCommandContextV3, useLoader, useConfig, useEnv, type CommandResult } from '@kb-labs/sdk';
 import { createErrorEnvelope } from '@kb-labs/sdk/errors';
@@ -26,9 +27,14 @@ import {
   resolveDeliveryTargets,
   findTestDeliveryTarget,
   verifyAgainstRegistry,
+  parseMarketplaceTarget,
+  publishToMarketplaceRegistry,
+  MarketplacePublishError,
+  type CompatibilityMatrix,
   type ReleaseConfig,
   type PublishablePackage,
 } from '../../core/index.js';
+import { emitReleaseActivity, RELEASE_ACTIVITY_EVENTS } from '../../infra/activity.js';
 import { isReservedRcCandidateId } from '../../core/candidate-identity.js';
 import { verifyPackageTarball } from '../../core/verifier.js';
 import { findRepoRoot } from '../../shared/utils';
@@ -38,6 +44,90 @@ import { resolveFlowName, type FlowResolvableFlags } from '../../shared/resolve-
 
 const REGISTRY_VERIFY_RETRIES = 5;
 const REGISTRY_VISIBILITY_DEADLINE_MS = 15 * 60_000;
+const REGISTRY_CHECK_CONCURRENCY = 8;
+const REGISTRY_FETCH_TIMEOUT_MS = 30_000;
+
+interface RegistryTarballDigest {
+  sha256: string;
+  integrity: string;
+}
+
+async function fetchRegistryTarballDigest(
+  registry: string,
+  packageName: string,
+  version: string,
+): Promise<RegistryTarballDigest> {
+  const registryUrl = new URL(registry);
+  const baseHref = registryUrl.href.endsWith('/') ? registryUrl.href : `${registryUrl.href}/`;
+  const packagePath = packageName.startsWith('@') ? packageName.replace('/', '%2f') : packageName;
+  const metadataUrl = new URL(`${packagePath}/${encodeURIComponent(version)}`, baseHref);
+
+  const metadataResponse = await fetch(metadataUrl, { signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS) });
+  if (!metadataResponse.ok) {
+    throw new Error(`registry metadata returned HTTP ${metadataResponse.status}`);
+  }
+  const metadata = await metadataResponse.json() as { dist?: { tarball?: unknown } };
+  const tarball = metadata?.dist?.tarball;
+  if (typeof tarball !== 'string') {
+    throw new Error('registry metadata is missing dist.tarball');
+  }
+  const tarballUrl = new URL(tarball);
+  if (tarballUrl.origin !== registryUrl.origin || tarballUrl.username || tarballUrl.password) {
+    throw new Error('registry tarball URL is outside the configured registry origin');
+  }
+  const bytesResponse = await fetch(tarballUrl, { signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS) });
+  if (!bytesResponse.ok) {
+    throw new Error(`registry tarball download returned HTTP ${bytesResponse.status}`);
+  }
+  const bytes = Buffer.from(await bytesResponse.arrayBuffer());
+  return {
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+  };
+}
+
+async function findAlreadyPublishedConflict(
+  registry: string,
+  alreadyPublished: Array<{ name: string; version: string }>,
+  expectedShaByKey: Map<string, string>,
+): Promise<{ name: string; version: string; reason: string } | undefined> {
+  let conflict: { name: string; version: string; reason: string } | undefined;
+  let nextIndex = 0;
+  const workers = Array.from(
+    { length: Math.min(REGISTRY_CHECK_CONCURRENCY, alreadyPublished.length) },
+    async () => {
+      while (!conflict) {
+        const idx = nextIndex;
+        nextIndex += 1;
+        if (idx >= alreadyPublished.length) return;
+        const entry = alreadyPublished[idx]!;
+        const expectedSha = expectedShaByKey.get(`${entry.name}@${entry.version}`);
+        if (!expectedSha) {
+          conflict = { name: entry.name, version: entry.version, reason: 'missing candidate artifact SHA-256' };
+          return;
+        }
+        try {
+          const actual = await fetchRegistryTarballDigest(registry, entry.name, entry.version);
+          if (actual.sha256 !== expectedSha.toLowerCase()) {
+            conflict = {
+              name: entry.name,
+              version: entry.version,
+              reason: `registry SHA-256 ${actual.sha256} differs from candidate ${expectedSha.toLowerCase()}`,
+            };
+          }
+        } catch (err) {
+          conflict = {
+            name: entry.name,
+            version: entry.version,
+            reason: `could not verify existing registry bytes: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+      }
+    },
+  );
+  await Promise.all(workers);
+  return conflict;
+}
 
 interface DeliverFlags extends FlowResolvableFlags {
   'bundle-dir'?: string;
@@ -52,6 +142,13 @@ interface DeliverFlags extends FlowResolvableFlags {
   otp?: string;
   access?: string;
   'dry-run'?: boolean;
+  'package-dir'?: string;
+  tarball?: string;
+  'registry-url'?: string;
+  'author-handle'?: string;
+  channel?: 'canary' | 'stable';
+  'compatibility-matrix'?: string;
+  'allow-breaking'?: boolean;
   json?: boolean;
 }
 
@@ -115,6 +212,102 @@ export default defineCommand({
 
       const fileConfig = await useConfig<ReleaseConfig>();
       const baseConfig: ReleaseConfig = fileConfig ?? {};
+      const dryRun = flags['dry-run'];
+      const targetName = flags.target;
+
+      // Independent plugin/adapter releases publish ONLY to the Marketplace Registry
+      // (never touching `release-index.json` or npm).
+      const marketplaceTarget = parseMarketplaceTarget(targetName);
+      if (marketplaceTarget) {
+        const version = flags.version;
+        if (!version) {
+          return {
+            ok: false,
+            error: {
+              code: 'KB_RUNTIME_INPUT_INVALID',
+              message: `Marketplace publish for ${targetName} requires --version.`,
+              hint: `Pass --version <semver> with --target ${targetName}.`,
+            },
+          };
+        }
+        const registryUrl = flags['registry-url'] ?? useEnv('KB_REGISTRY_URL') ?? '';
+        const token = useEnv('KB_REGISTRY_TOKEN') ?? '';
+        const signingKey = useEnv('KB_REGISTRY_SIGNING_KEY') ?? undefined;
+        const authorHandle = flags['author-handle'] ?? useEnv('KB_REGISTRY_AUTHOR_HANDLE') ?? undefined;
+
+        let compatibilityMatrix: CompatibilityMatrix | undefined;
+        if (flags['compatibility-matrix']) {
+          try {
+            const raw = readFileSync(resolve(repoRoot, flags['compatibility-matrix']), 'utf-8');
+            compatibilityMatrix = JSON.parse(raw) as CompatibilityMatrix;
+          } catch (err) {
+            return {
+              ok: false,
+              error: {
+                code: 'KB_RUNTIME_INPUT_INVALID',
+                message: `Failed to read --compatibility-matrix "${flags['compatibility-matrix']}": ${err instanceof Error ? err.message : String(err)}`,
+                hint: 'Provide a valid JSON file containing a CompatibilityMatrix object.',
+              },
+            };
+          }
+        }
+
+        try {
+          const published = await publishToMarketplaceRegistry({
+            target: marketplaceTarget,
+            version,
+            packageDir: flags['package-dir'] ? resolve(repoRoot, flags['package-dir']) : undefined,
+            tarballPath: flags.tarball ? resolve(repoRoot, flags.tarball) : undefined,
+            registryUrl,
+            token,
+            authorHandle,
+            channel: flags.channel,
+            signingKey,
+            compatibilityMatrix,
+            allowBreaking: Boolean(flags['allow-breaking']),
+            dryRun: Boolean(dryRun),
+          });
+
+          if (!dryRun) {
+            await emitReleaseActivity(
+              RELEASE_ACTIVITY_EVENTS.DELIVERED,
+              `Delivered ${published.target}@${published.version} to Marketplace Registry`,
+              {
+                logger: ctx.platform?.logger,
+                references: [
+                  { kind: marketplaceTarget.kind, id: marketplaceTarget.id, label: published.packageName },
+                  { kind: 'version', id: published.version, label: published.version },
+                  { kind: 'registry', id: published.registryUrl, label: published.registryUrl },
+                ],
+              },
+            );
+          }
+
+          return {
+            success: true,
+            registry: published.registryUrl,
+            published: [{ name: published.packageName, version: published.version }],
+          };
+        } catch (err) {
+          if (err instanceof MarketplacePublishError) {
+            return {
+              ok: false,
+              error: {
+                code: 'KB_RUNTIME_COMMAND_FAILED',
+                message: `[${err.code}] ${err.message}`,
+                ...(err.hint ? { hint: err.hint } : {}),
+              },
+            };
+          }
+          return {
+            ok: false,
+            error: {
+              code: 'KB_RUNTIME_COMMAND_FAILED',
+              message: err instanceof Error ? err.message : String(err),
+            },
+          };
+        }
+      }
 
       const flowResult = resolveFlowName(baseConfig, flags);
       if (typeof flowResult !== 'string') {
@@ -123,8 +316,6 @@ export default defineCommand({
       }
       const config: ReleaseConfig = mergeConfigWithFlow(baseConfig, flowResult);
 
-      const dryRun = flags['dry-run'];
-      const targetName = flags.target;
       const targets = resolveDeliveryTargets(baseConfig, flowResult);
       const target = targetName ? targets[targetName] : undefined;
       if (!targetName || !target) {
@@ -258,14 +449,22 @@ export default defineCommand({
         registry,
       });
 
-      const conflict = publishResult.results.find(result => result.alreadyPublished);
-      if (conflict) {
-        publishLoader.fail(`Immutable version already exists: ${conflict.name}@${conflict.version}`);
-        const error = createErrorEnvelope('KB_RELEASE_VERSION_CONFLICT', {
-          details: { package: conflict.name, version: conflict.version },
-          hint: `Build a new higher-version candidate with kb release plan --flow ${flowResult} --channel canary --bump patch --json, then deliver its bundle using the digest and identity values in the hosted build run summary.`,
-        });
-        return { ok: false, error };
+      const alreadyPublished = publishResult.results.filter(result => result.alreadyPublished);
+      const expectedShaByKey = new Map(candidate.artifacts.map(a => [`${a.name}@${a.version}`, a.sha256.toLowerCase()]));
+      if (alreadyPublished.length > 0 && !dryRun) {
+        const conflict = await findAlreadyPublishedConflict(registry, alreadyPublished, expectedShaByKey);
+        if (conflict) {
+          publishLoader.fail(`Immutable version conflict: ${conflict.name}@${conflict.version} (${conflict.reason})`);
+          const error = createErrorEnvelope('KB_RELEASE_VERSION_CONFLICT', {
+            message: `Version ${conflict.name}@${conflict.version} already exists on ${registry} with incompatible or unverifiable bytes (${conflict.reason}).`,
+            details: { package: conflict.name, version: conflict.version },
+            hint: `Build a new higher-version candidate with kb release plan --flow ${flowResult} --channel canary --bump patch --json, then deliver its bundle using the digest and identity values in the hosted build run summary.`,
+          });
+          return { ok: false, error };
+        }
+        ctx.platform?.logger?.info?.(
+          `${alreadyPublished.length} already-published package(s) matched candidate SHA-256 byte-for-byte — treating as idempotent success`,
+        );
       }
 
       const failed = publishResult.results.filter(r => !r.success);
@@ -309,7 +508,14 @@ export default defineCommand({
         }
         return response;
       }
-      publishLoader.succeed(`Delivered ${publishResult.results.length} package(s) to ${registry}`);
+      const acceptedCount = publishResult.results.filter(r => r.accepted).length;
+      if (acceptedCount > 0) {
+        publishLoader.succeed(
+          `Delivered ${publishResult.results.length} package(s) to ${registry} (${acceptedCount} accepted via HTTP 202 for async processing)`,
+        );
+      } else {
+        publishLoader.succeed(`Delivered ${publishResult.results.length} package(s) to ${registry}`);
+      }
       if (dryRun) {
         return { success: true, registry, published: publishResult.results.map(({ name, version }) => ({ name, version })) };
       }
@@ -317,7 +523,7 @@ export default defineCommand({
       // Post-delivery verification against the real registry — this is the
       // gap `release stable publish` always had (it never verified anything after
       // publishing). Real npm has propagation lag Verdaccio doesn't, hence
-      // the retry budget here instead of a single-shot check.
+      // the shared bounded-parallel deadline budget here.
       const verifyLoader = useLoader('Verifying delivery against the registry...');
       verifyLoader.start();
       const verifyTargets: PublishablePackage[] = candidate.artifacts.map(a => ({ name: a.name, version: a.version, path: candidate.artifactsDir }));
@@ -325,6 +531,8 @@ export default defineCommand({
         registry,
         retries: REGISTRY_VERIFY_RETRIES,
         visibilityDeadlineMs: REGISTRY_VISIBILITY_DEADLINE_MS,
+        concurrency: REGISTRY_CHECK_CONCURRENCY,
+        expectedDigests: Object.fromEntries(expectedShaByKey),
         logger: ctx.platform?.logger,
       });
       const verifyIssues = verifyResults.flatMap(r => r.issues);
@@ -349,6 +557,17 @@ export default defineCommand({
         ].join('\n'));
       } else {
         verifyLoader.succeed('Delivery verified against the registry');
+        await emitReleaseActivity(
+          RELEASE_ACTIVITY_EVENTS.DELIVERED,
+          `Delivered ${publishResult.results.length} package(s) for ${flowResult}@${version} to ${targetName}`,
+          {
+            logger: ctx.platform?.logger,
+            references: [
+              { kind: 'release-candidate', id: candidateId, label: `${flowResult}@${version}` },
+              { kind: 'target', id: targetName, label: registry },
+            ],
+          },
+        );
       }
 
       if (flags.json) {

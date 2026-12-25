@@ -5,7 +5,15 @@
 
 import type { PackageRelease, Change } from '../types';
 import type { ILLM } from '@kb-labs/sdk';
+import type { ReleaseBrandingConfig } from '../../core/types.js';
 import { formatPackageAsMarkdown } from './markdown';
+
+export const DEFAULT_RELEASE_BRANDING: Required<ReleaseBrandingConfig> = {
+  productName: 'KB Labs Platform',
+  toolName: '@kb-labs/release',
+  toolUrl: 'https://github.com/kb-labs/kb-labs',
+  licenseLine: 'Released under KB Public License v1.1',
+};
 
 /**
  * Minimal platform interface (duck-typing)
@@ -22,7 +30,8 @@ interface PlatformLike {
 export async function formatPackageWithLLM(
   platform: PlatformLike | undefined,
   pkg: PackageRelease,
-  locale: 'en' | 'ru' = 'en'
+  locale: 'en' | 'ru' = 'en',
+  branding?: ReleaseBrandingConfig,
 ): Promise<string> {
   // 1. Check if LLM is available (simple presence check, no isConfigured needed)
   const llmAvailable = !!platform?.llm;
@@ -69,7 +78,7 @@ export async function formatPackageWithLLM(
     });
 
     // 6. MANDATORY VALIDATION: Verify LLM output
-    const formatted = formatLLMResponse(pkg, response.content, locale);
+    const formatted = formatLLMResponse(pkg, response.content, locale, branding);
     const validationResult = validateLLMChangelog(formatted, substantialChanges);
 
     if (!validationResult.valid) {
@@ -134,7 +143,12 @@ Output ONLY the markdown changelog, no explanations.`;
 /**
  * Format LLM response with professional footer
  */
-function formatLLMResponse(pkg: PackageRelease, llmContent: string, locale: 'en' | 'ru'): string {
+function formatLLMResponse(
+  pkg: PackageRelease,
+  llmContent: string,
+  locale: 'en' | 'ru',
+  branding?: ReleaseBrandingConfig,
+): string {
   // Add package version header if LLM didn't include it
   let formatted = llmContent;
   if (!formatted.includes(`## ${pkg.name}`)) {
@@ -143,33 +157,41 @@ function formatLLMResponse(pkg: PackageRelease, llmContent: string, locale: 'en'
   }
 
   // Add professional footer
-  const footer = buildChangelogFooter(locale);
+  const footer = buildChangelogFooter(locale, branding);
   formatted = formatted.trimEnd() + '\n\n' + footer;
 
   return formatted;
 }
 
 /**
- * Build professional changelog footer
+ * Build professional changelog footer with configurable branding and default
+ * `@kb-labs/release` attribution.
  */
-function buildChangelogFooter(locale: 'en' | 'ru'): string {
+export function buildChangelogFooter(
+  locale: 'en' | 'ru',
+  branding?: ReleaseBrandingConfig,
+): string {
   const year = new Date().getFullYear();
+  const productName = branding?.productName?.trim() || DEFAULT_RELEASE_BRANDING.productName;
+  const toolName = branding?.toolName?.trim() || DEFAULT_RELEASE_BRANDING.toolName;
+  const toolUrl = branding?.toolUrl?.trim() || DEFAULT_RELEASE_BRANDING.toolUrl;
+  const licenseLine = branding?.licenseLine?.trim() || DEFAULT_RELEASE_BRANDING.licenseLine;
 
   if (locale === 'ru') {
     return `---
 
-*Сгенерировано автоматически с помощью [**@kb-labs/release**](https://github.com/kb-labs/kb-labs)*
-*Часть экосистемы **KB Labs Platform** — профессиональные инструменты для разработки*
+*Сгенерировано автоматически с помощью [**${toolName}**](${toolUrl})*
+*Часть экосистемы **${productName}** — профессиональные инструменты для разработки*
 
-<sub>© ${year} KB Labs. Released under KB Public License v1.1</sub>`;
+<sub>© ${year} ${productName}. ${licenseLine}</sub>`;
   }
 
   return `---
 
-*Generated automatically by [**@kb-labs/release**](https://github.com/kb-labs/kb-labs)*
-*Part of the **KB Labs Platform** — Professional developer tools ecosystem*
+*Generated automatically by [**${toolName}**](${toolUrl})*
+*Part of the **${productName}** — Professional developer tools ecosystem*
 
-<sub>© ${year} KB Labs. Released under KB Public License v1.1</sub>`;
+<sub>© ${year} ${productName}. ${licenseLine}</sub>`;
 }
 
 /**

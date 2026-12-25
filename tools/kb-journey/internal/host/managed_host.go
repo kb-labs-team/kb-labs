@@ -319,6 +319,12 @@ func ProvisionManagedHost(ctx context.Context, cfg ManagedHostConfig) (*ManagedH
 			cleanupOnErr()
 			return nil, fmt.Errorf("rebind cloned gateway URL: %w", err)
 		}
+		if regURL := firstNonEmpty(cfg.Env["KB_TEST_REGISTRY_URL"], os.Getenv("KB_TEST_REGISTRY_URL")); regURL != "" {
+			if err := rebindClonedMarketplaceSources(platformRoot, activePlatformRoot, regURL); err != nil {
+				cleanupOnErr()
+				return nil, fmt.Errorf("rebind cloned marketplace sources: %w", err)
+			}
+		}
 		if err := rebindClonedKBShim(installRoot, activePlatformRoot); err != nil {
 			cleanupOnErr()
 			return nil, fmt.Errorf("rebind cloned kb shim: %w", err)
@@ -948,6 +954,116 @@ func rebindClonedGatewayConfigFile(cfgPath, baseURL string, port int) error {
 	return nil
 }
 
+// rebindClonedMarketplaceSources updates loopback npm/registry URLs in a
+// disposable snapshot clone's marketplace.sources to registryURL so isolated
+// shards reach the shard-local candidate registry instead of a dead ephemeral
+// port baked during base snapshot creation. Non-loopback URLs (including
+// pinned host aliases and public registries) are left untouched.
+func rebindClonedMarketplaceSources(platformRoot, activePlatformRoot, registryURL string) error {
+	parsedTarget, err := url.Parse(strings.TrimSpace(registryURL))
+	if err != nil || (parsedTarget.Scheme != "http" && parsedTarget.Scheme != "https") || parsedTarget.Host == "" {
+		return fmt.Errorf("invalid KB_TEST_REGISTRY_URL %q", registryURL)
+	}
+	targetBase := strings.TrimRight(parsedTarget.String(), "/")
+	sharedStateDir := filepath.Join(platformRoot, "state")
+	if layout, err := versionroot.ForPlatformPath(platformRoot); err == nil {
+		sharedStateDir = layout.SharedStateDir()
+	}
+	candidates := []string{
+		filepath.Join(activePlatformRoot, contracts.GeneratedRuntimeConfigPath()),
+		filepath.Join(sharedStateDir, "kb.config.jsonc"),
+		filepath.Join(sharedStateDir, "kb.config.json"),
+	}
+	seen := make(map[string]bool, len(candidates))
+	for _, cfgPath := range candidates {
+		cleaned := filepath.Clean(cfgPath)
+		if seen[cleaned] {
+			continue
+		}
+		seen[cleaned] = true
+		if err := rebindClonedMarketplaceConfigFile(cleaned, targetBase); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func rebindClonedMarketplaceConfigFile(cfgPath, targetBase string) error {
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read %s: %w", cfgPath, err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		if strings.HasSuffix(strings.ToLower(cfgPath), ".jsonc") {
+			return nil
+		}
+		return fmt.Errorf("decode %s: %w", cfgPath, err)
+	}
+	marketplaceCfg, ok := doc["marketplace"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	sources, ok := marketplaceCfg["sources"].([]any)
+	if !ok {
+		return nil
+	}
+	changed := false
+	for _, item := range sources {
+		src, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		kind, _ := src["kind"].(string)
+		if kind != "npm" && kind != "registry" {
+			continue
+		}
+		rawURL, _ := src["url"].(string)
+		if !isLoopbackHTTPURL(rawURL) {
+			continue
+		}
+		trimmed := strings.TrimRight(strings.TrimSpace(rawURL), "/")
+		if trimmed == targetBase {
+			continue
+		}
+		src["url"] = targetBase
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	encoded, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", cfgPath, err)
+	}
+	encoded = append(encoded, '\n')
+	if err := writeHostFileAtomic(cfgPath, encoded, 0o600); err != nil {
+		return fmt.Errorf("replace %s: %w", cfgPath, err)
+	}
+	return nil
+}
+
+func isLoopbackHTTPURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "127.0.0.1" || host == "localhost"
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
 // readAndRebindInstallReceipt reads installationId from the active receipt at
 // <platformRoot>/.kb/v2/receipt.json (matching core/platform's
 // readInstalledPlatformIdentity). When rebind is true (disposable snapshot
@@ -1027,7 +1143,7 @@ func buildManagedEnvMap(
 			env[key] = v
 		}
 	}
-	for _, key := range []string{"PLAYWRIGHT_BROWSERS_PATH", "NODE_PATH", "STUDIO_URL", "KB_STUDIO_URL", "STUDIO_PORT", "KB_STUDIO_PORT"} {
+	for _, key := range []string{"PLAYWRIGHT_BROWSERS_PATH", "NODE_PATH", "STUDIO_URL", "KB_STUDIO_URL", "STUDIO_PORT", "KB_STUDIO_PORT", "KB_TEST_REGISTRY_URL"} {
 		if v, ok := os.LookupEnv(key); ok && strings.TrimSpace(v) != "" {
 			env[key] = v
 		}

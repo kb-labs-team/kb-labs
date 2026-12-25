@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { UIDrawer, UIDropdown, UITooltip } from '@kb-labs/studio-ui-kit';
-import { Check, ChevronsUpDown, FlaskConical } from 'lucide-react';
+import { Check, ChevronsUpDown, FlaskConical, FolderKanban } from 'lucide-react';
 import { useProjects } from '@kb-labs/studio-data-client';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
@@ -11,13 +11,24 @@ export function ProjectContextSelector({
   ariaLabel: ariaLabelProp,
   collapsed = false,
   variant = 'sidebar',
+  onManageProjects,
 }: {
   ariaLabel?: string;
   collapsed?: boolean;
   variant?: 'sidebar' | 'compact' | 'bar';
+  onManageProjects?: () => void;
 }) {
   const { t } = useLocale();
   const ariaLabel = ariaLabelProp ?? t('shell.activeProject', undefined, 'Active project');
+  const manageProjectsLabel = t('shell.manageProjects', undefined, 'Manage projects');
+  const handleManageProjects = () => {
+    setDropdownOpen(false);
+    if (onManageProjects) {
+      onManageProjects();
+    } else if (typeof window !== 'undefined') {
+      window.location.assign('/projects');
+    }
+  };
   const { projects } = useDataSources();
   const { data, isLoading } = useProjects(projects);
   const { projectId, setProjectId } = useProjectContext();
@@ -87,6 +98,19 @@ export function ProjectContextSelector({
                 </button>
               );
             })}
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.projectSheetItem}
+              onClick={handleManageProjects}
+            >
+              <span className={styles.projectSheetItemMain}>
+                <span className={styles.projectSheetMark} aria-hidden="true">
+                  <FolderKanban size={13} strokeWidth={1.8} />
+                </span>
+                <span className={styles.projectSheetItemLabel}>{manageProjectsLabel}</span>
+              </span>
+            </button>
           </div>
         </UIDrawer>
       </>
@@ -103,15 +127,24 @@ export function ProjectContextSelector({
         placement="bottomLeft"
         menu={{
           selectedKeys: projectId ? [projectId] : [],
-          items: projectsList.map((project) => ({
-            key: project.id,
-            label: project.name,
-            disabled: isLoading,
-            onClick: () => {
-              setProjectId(project.id);
-              setDropdownOpen(false);
+          items: [
+            ...projectsList.map((project) => ({
+              key: project.id,
+              label: project.name,
+              disabled: isLoading,
+              onClick: () => {
+                setProjectId(project.id);
+                setDropdownOpen(false);
+              },
+            })),
+            { type: 'divider' as const, key: 'manage-projects-divider' },
+            {
+              key: 'manage-projects',
+              label: manageProjectsLabel,
+              icon: <FolderKanban size={14} strokeWidth={1.8} aria-hidden="true" />,
+              onClick: handleManageProjects,
             },
-          })),
+          ],
         }}
       >
         <button
@@ -139,10 +172,19 @@ export function ProjectContextSelector({
       align={collapsed ? { offset: [80, -40] } : undefined}
       menu={{
         selectedKeys: projectId ? [projectId] : [],
-        items: projectsList.map(project => ({
-          key: project.id, label: project.name, disabled: isLoading,
-          onClick: () => { setProjectId(project.id); setDropdownOpen(false); },
-        })),
+        items: [
+          ...projectsList.map(project => ({
+            key: project.id, label: project.name, disabled: isLoading,
+            onClick: () => { setProjectId(project.id); setDropdownOpen(false); },
+          })),
+          { type: 'divider' as const, key: 'manage-projects-divider' },
+          {
+            key: 'manage-projects',
+            label: manageProjectsLabel,
+            icon: <FolderKanban size={14} strokeWidth={1.8} aria-hidden="true" />,
+            onClick: handleManageProjects,
+          },
+        ],
       }}
     >
       <UITooltip title={label} placement="right" trigger={['hover', 'focus']} open={dropdownOpen ? false : undefined}>

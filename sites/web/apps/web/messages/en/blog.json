@@ -19,6 +19,13 @@
     "allPosts": "All posts",
     "prevPost": "Previous",
     "nextPost": "Next",
-    "relatedPosts": "Related posts"
+    "relatedPosts": "Related posts",
+    "articleCta": {
+      "eyebrow": "Try KB Labs locally",
+      "title": "Run this architecture on your own repo in two minutes",
+      "description": "Apache-2.0 core with Studio, auto-MCP plugins, worktree agents, and local SQLite RAG. No Docker required on day one.",
+      "installCta": "Install locally",
+      "githubCta": "Star on GitHub"
+    }
   }
 }

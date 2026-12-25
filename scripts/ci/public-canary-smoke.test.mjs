@@ -98,7 +98,7 @@ test('buildIsolatedEnv strips ambient .npmrc and sets isolated paths and registr
   assert.equal(env.COREPACK_ENABLE_STRICT, '0');
   assert.equal(env.HOME, path.join(workDir, 'home'));
   assert.equal(env.XDG_DATA_HOME, path.join(workDir, 'xdg-data'));
-  assert.equal(env.KB_PLATFORM_ROOT, path.join(workDir, 'platform'));
+  assert.equal(env.KB_PLATFORM_ROOT, undefined);
   assert.equal(env.OPENAI_API_KEY, undefined);
   assert.equal(env.NPM_TOKEN, undefined);
   assert.equal(env.KB_JOURNEY_ONLY, undefined);

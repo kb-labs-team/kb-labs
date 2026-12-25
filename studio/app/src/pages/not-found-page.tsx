@@ -20,7 +20,7 @@ import styles from './not-found-page.module.css';
 const QUICK_DESTINATIONS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/projects', label: 'Projects', icon: Folder },
-  { to: '/plugins', label: 'Plugins', icon: Blocks },
+  { to: '/marketplace', label: 'Marketplace', icon: Blocks },
   { to: '/observability/prometheus-metrics', label: 'Metrics', icon: LineChart },
   { to: '/observability/logs', label: 'Logs', icon: ScrollText },
 ] as const;
@@ -42,7 +42,7 @@ export function NotFoundPage() {
 
   const fullPath = `${location.pathname}${location.search}`;
   const isPluginRoute = location.pathname.startsWith('/p/');
-  const primaryTarget = isPluginRoute ? '/plugins' : '/';
+  const primaryTarget = isPluginRoute ? '/marketplace' : '/';
   const destinations = React.useMemo(
     () => QUICK_DESTINATIONS
       .filter((item) => item.to !== primaryTarget)
@@ -52,8 +52,8 @@ export function NotFoundPage() {
           ? t('auth.notFound.destinations.dashboard', undefined, 'Dashboard')
           : item.to === '/projects'
             ? t('auth.notFound.destinations.projects', undefined, 'Projects')
-            : item.to === '/plugins'
-              ? t('auth.notFound.destinations.plugins', undefined, 'Plugins')
+            : item.to === '/marketplace'
+              ? t('nav.marketplace', undefined, 'Marketplace')
               : item.to === '/observability/prometheus-metrics'
                 ? t('auth.notFound.destinations.metrics', undefined, 'Metrics')
                 : t('auth.notFound.destinations.logs', undefined, 'Logs'),
@@ -134,9 +134,9 @@ export function NotFoundPage() {
             <UIButton
               variant="primary"
               icon={<Blocks size={14} />}
-              onClick={() => navigate('/plugins')}
+              onClick={() => navigate('/marketplace')}
             >
-              {t('auth.notFound.openPlugins', undefined, 'Open Plugins')}
+              {t('shell.installPlugin', undefined, 'Install a plugin')}
             </UIButton>
           ) : (
             <UIButton

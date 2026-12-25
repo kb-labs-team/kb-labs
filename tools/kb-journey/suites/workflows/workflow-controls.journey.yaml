@@ -22,6 +22,22 @@ scenarios:
           branch: main
           readmeContent: "# Workflow Controls Project A\n"
           commitMessage: "chore: init workflow controls project A"
+      - id: write-cron-target-workflow
+        name: Write target workflow fixture for editable schedule
+        cases:
+          - S-361.5
+        fs:
+          action: write
+          path: "${{ vars.projectAPath }}/.kb/workflows/journey-cron-target.yml"
+          content: "name: journey-cron-target\nversion: 1.0.0\non:\n  manual: true\njobs:\n  run:\n    runsOn: local\n    steps:\n      - name: Emit cron marker\n        id: emit\n        uses: builtin:shell\n        with:\n          command: echo journey-cron-ok\n"
+      - id: write-editable-cron
+        name: Write disabled editable journey-cron schedule in project A
+        cases:
+          - S-361.5
+        fs:
+          action: write
+          path: "${{ vars.projectAPath }}/.kb/crons/journey-cron.yml"
+          content: "schedule: '0 0 * * *'\nworkflow: journey-cron-target\nenabled: false\n"
       - id: register-project-a
         name: Register owning project A
         uses: steps/register-project

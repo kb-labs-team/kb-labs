@@ -392,6 +392,55 @@ test('delivers configured Marketplace plugin roots with their exact shared runti
   }
 });
 
+test('two-pass delivery submits every package before verifying and polls submitted packages in parallel', async t => {
+  const f = await fixture(t, { includeMarketplacePlugin: true, includeMarketplaceDependency: true });
+  setPlatformRegistry(f);
+  const events = [];
+  let activeVerifies = 0;
+  let peakVerifies = 0;
+  const publishedNames = new Set();
+  const baseFetch = globalThis.fetch;
+  const fetchImpl = async url => {
+    const href = String(url);
+    const parsed = new URL(href);
+    const match = /^\/(.+)\/(\d+\.\d+\.\d+)$/.exec(decodeURIComponent(parsed.pathname));
+    if (match && publishedNames.has(`${match[1]}@${match[2]}`)) {
+      events.push(`verify:${match[1]}`);
+      activeVerifies += 1;
+      peakVerifies = Math.max(peakVerifies, activeVerifies);
+      await new Promise(resolve => setTimeout(resolve, 25));
+      activeVerifies -= 1;
+    }
+    return baseFetch(url);
+  };
+  const publishPackage = async input => {
+    events.push(`publish:${input.packageName}`);
+    publishedNames.add(`${input.packageName}@${input.version}`);
+    await f.publishPackage(input);
+  };
+
+  const result = await deliverMarketplaceCandidate({
+    artifactsDir: f.artifactsDir,
+    platformArtifactsDir: f.platformArtifactsDir,
+    candidate,
+    tag: 'candidate-candidate-abc',
+    expectedRegistry: f.registry,
+    releaseConfig: f.releaseConfig,
+    fetchImpl,
+    publishPackage,
+    retryDelayMs: 0,
+    maxAttempts: 2,
+    verifyConcurrency: 4,
+  });
+
+  assert.equal(result.results.length, 4);
+  assert.ok(result.results.every(row => row.status === 'published'));
+  const lastPublishIdx = events.findLastIndex(e => e.startsWith('publish:'));
+  const firstVerifyIdx = events.findIndex(e => e.startsWith('verify:'));
+  assert.ok(lastPublishIdx >= 0 && firstVerifyIdx > lastPublishIdx, `expected all publishes before first verify, got: ${events.join(', ')}`);
+  assert.ok(peakVerifies > 1, `expected parallel verification, peak was ${peakVerifies}`);
+});
+
 test('candidate registry readback selects verified roots for the promotion plan', async t => {
   const f = await fixture(t, { includeMarketplacePlugin: true, includeMarketplaceDependency: true });
   setPlatformRegistry(f);

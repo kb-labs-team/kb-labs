@@ -347,4 +347,21 @@ describe('publishPackagesProgrammatic — permanent-failure diagnostics', () => 
     expect(result.alreadyPublished).toEqual(['@kb-labs/fixture@1.0.0']);
     expect(result.failed).toEqual([]);
   });
+
+  it('treats npmjs.org HTTP 202 Accepted output as accepted success', async () => {
+    mockCloseCode = 0;
+    mockStderr = 'npm notice HTTP 202 Accepted — package queued for processing';
+
+    const result = await publishPackagesProgrammatic({
+      packages: [{ name: '@kb-labs/fixture', version: '1.0.0', path: pkgDir }],
+      registry: 'https://registry.npmjs.org',
+      token: 'npm-token',
+    });
+
+    const [entry] = result.results;
+    expect(entry!.success).toBe(true);
+    expect(entry!.accepted).toBe(true);
+    expect(entry!.alreadyPublished).toBeUndefined();
+    expect(result.failed).toEqual([]);
+  });
 });

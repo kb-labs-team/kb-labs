@@ -85,6 +85,19 @@ describe('finops diagnostics', () => {
     expect(kinds.has('ci_macos_share')).toBe(true);
     expect(kinds.has('ci_wasted_minutes')).toBe(true);
     expect(kinds.has('ci_red_cron')).toBe(true);
+    const cacheWarning = anomalies.find((a) => a.entityId === 'ci:kb-labs:cache');
+    expect(cacheWarning?.severity).toBe('warn');
+    expect(cacheWarning?.title).toContain('nearing 10 GB cap');
     expect(anomalies.every((a) => a.entityId && a.evidence && a.nextTools.length > 0)).toBe(true);
+
+    const exceededAnomalies = evaluateAnomalies({
+      config,
+      renewals,
+      ciSnapshots: [{ ...ciSnap, cacheUsageBytes: 10.5 * 1024 ** 3 }],
+      now,
+    });
+    const cacheExceeded = exceededAnomalies.find((a) => a.entityId === 'ci:kb-labs:cache');
+    expect(cacheExceeded?.severity).toBe('critical');
+    expect(cacheExceeded?.title).toContain('exceeded 10 GB cap');
   });
 });

@@ -2,6 +2,7 @@
  * Navigation config — single source of truth for both desktop megamenu and mobile accordion.
  * Add/remove items here — SiteHeader renders them automatically.
  */
+import { DOCS_URL } from '@/lib/site-config';
 
 export interface NavItem {
   /** i18n key for megamenu title, e.g. 'platform.workflows' → t(`nav.megamenu.${key}.title`) */
@@ -102,7 +103,7 @@ export const NAV_DROPDOWNS: NavDropdown[] = [
       {
         headingKey: 'nav.megamenu.learn.label',
         items: [
-          { key: 'learn.docs', href: 'https://docs.kblabs.ru', external: true, icon: 'Docs' },
+          { key: 'learn.docs', href: DOCS_URL, external: true, icon: 'Docs' },
           { key: 'learn.demo', href: '/demo', icon: 'Demo' },
           { key: 'learn.blog', href: '/blog', icon: 'Blog' },
           { key: 'learn.useCases', href: '/use-cases', icon: 'Use Cases' },

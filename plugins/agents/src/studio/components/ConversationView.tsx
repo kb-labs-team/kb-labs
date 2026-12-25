@@ -11,7 +11,6 @@ import {
   usePluginI18n,
   UISpin,
   UISkeleton,
-  UIMarkdownViewer,
   UIModalConfirm,
   UIPopover,
   UITooltip,
@@ -25,6 +24,7 @@ import {
   UIButton,
   UIShimmerText,
 } from '@kb-labs/sdk/studio';
+import { WorkspaceMarkdown } from './WorkspaceMarkdown';
 
 type Token = ReturnType<typeof useUITheme>['token'];
 type TranslateFn = ReturnType<typeof usePluginI18n>['t'];
@@ -174,7 +174,7 @@ const TurnView = React.memo(function TurnView({ turn, sessionId, token, t, local
 });
 
 const LiveMarkdown = React.memo(function LiveMarkdown({ content }: { content: string; streaming: boolean }) {
-  return <UIMarkdownViewer content={content} style={{ padding: 0 }} />;
+  return <WorkspaceMarkdown content={content} style={{ padding: 0 }} />;
 });
 
 function CopyMessage({ message, t }: { message: string; t: TranslateFn }) {
@@ -376,7 +376,7 @@ function StepRow({ step, isStreaming, token, t }: { step: TurnStep; isLast: bool
       const content = step.content?.trim() ?? '';
       if (isNoisyThinking(content)) { return null; }
       return (
-        <UIMarkdownViewer content={content} style={{ fontSize: 13, color: token.colorTextSecondary, padding: 0 }} />
+        <WorkspaceMarkdown content={content} style={{ fontSize: 13, color: token.colorTextSecondary, padding: 0 }} />
       );
     }
 
@@ -626,7 +626,7 @@ function ToolDetails({ step, hasDiff, hasOutput, token }: { step: ToolUseStep; h
   if (hasDiff) { return <DiffView diff={step.metadata!.diff!} token={token} />; }
   if (hasOutput) {
     const outputStr = formatOutput(step.output);
-    return <UIMarkdownViewer content={outputStr} style={{ fontSize: 12, padding: 0 }} />;
+    return <WorkspaceMarkdown content={outputStr} style={{ fontSize: 12, padding: 0 }} />;
   }
   return null;
 }

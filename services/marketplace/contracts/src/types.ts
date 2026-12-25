@@ -132,7 +132,7 @@ export interface MarketplaceSource extends PackageSource {
   dependencyRegistryUrl?: string;
   /** Public verification key resolved from this Registry source's config. */
   verificationKey?: string;
-  resolveIdentity(identity: string): Promise<MarketplaceSourceResolution>;
+  resolveIdentity(identity: string, opts?: { channel?: 'stable' | 'canary' | 'candidate' }): Promise<MarketplaceSourceResolution>;
   /** Verify exact archive bytes without mutating the installation. */
   verifyArtifact?(pkg: ResolvedPackage, expectedSha256: string, options?: { offline?: boolean }): Promise<void>;
   /** Rehydrate an archive digest from source bytes after checking the package's published integrity pin. */
@@ -203,9 +203,23 @@ export interface RegistryCatalogSummary {
   handle: string;
   name: string;
   fullName: string;
+  identity?: string;
   version: string;
   primaryKind: EntityKind;
   description?: string;
+  featured?: boolean;
+  badges?: string[];
+  trust?: string;
+  installs?: number;
+}
+
+export interface RegistryCatalogMeta {
+  name: string;
+  identity: string;
+  version: string;
+  description?: string;
+  readme?: string;
+  permissions?: string[];
 }
 
 export interface RegistryCatalogVersion {
@@ -214,15 +228,16 @@ export interface RegistryCatalogVersion {
   integrity: string;
   primaryKind: EntityKind;
   yanked?: boolean;
-  meta?: { name: string; identity: string; version: string; description?: string };
+  meta?: RegistryCatalogMeta;
 }
 
 /** Public, allowlist-free Registry projection for Marketplace consumers. */
 export interface RegistryCatalogPackage {
   handle: string;
+  authorHandle: string;
   name: string;
   primaryKind: EntityKind;
-  meta: { name: string; identity: string; version: string; description?: string };
+  meta: RegistryCatalogMeta;
   versions: RegistryCatalogVersion[];
 }
 
@@ -275,6 +290,30 @@ export interface QueryScopeContext {
  * Public read-only API of MarketplaceService exposed to strategies.
  * Strategies must not depend on the full implementation.
  */
+/**
+ * Public metadata hint for a single adapter configSchema option.
+ * Never includes default values or runtime secret material.
+ */
+export interface MarketplaceAdapterConfigHint {
+  key: string;
+  env?: string;
+  required?: boolean;
+  secret?: boolean;
+  description?: string;
+}
+
+/**
+ * Structured metadata extracted statically from an installed adapter's
+ * AdapterManifest and active platform slot bindings.
+ */
+export interface MarketplaceAdapterMeta {
+  implements?: string[];
+  type?: string;
+  capabilities?: Record<string, unknown>;
+  activeSlots?: string[];
+  configHints?: MarketplaceAdapterConfigHint[];
+}
+
 /** Marketplace entry with its package ID (key from lock record). */
 export type MarketplaceEntryWithId = MarketplaceLockEntry & {
   id: string;
@@ -282,6 +321,11 @@ export type MarketplaceEntryWithId = MarketplaceLockEntry & {
   integrity?: string;
   primaryKind?: EntityKind;
   provides?: EntityKind[];
+  displayName?: string;
+  description?: string;
+  author?: string;
+  license?: string;
+  adapterMeta?: MarketplaceAdapterMeta;
 };
 
 /**

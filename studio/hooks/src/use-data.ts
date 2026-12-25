@@ -43,13 +43,14 @@ export function useData<T = unknown>(
   options?: UseDataOptions<T>,
 ): UseDataReturn<T> {
   const projectId = useProjectScope();
-  const scopedEndpoint = resolvePluginApiPath(endpoint, projectId);
-  const url = buildUrl(scopedEndpoint, options?.params);
+  const hasEndpoint = endpoint.trim().length > 0;
+  const scopedEndpoint = hasEndpoint ? resolvePluginApiPath(endpoint, projectId) : '';
+  const url = hasEndpoint ? buildUrl(scopedEndpoint, options?.params) : '';
 
   const query = useQuery<unknown, Error, T>({
     queryKey: ['studio-data', url],
     queryFn: () => fetchJson(url),
-    enabled: options?.enabled,
+    enabled: hasEndpoint && (options?.enabled ?? true),
     staleTime: options?.staleTime,
     ...(options?.retry !== undefined ? { retry: options.retry } : {}),
     refetchInterval: options?.pollingMs || undefined,

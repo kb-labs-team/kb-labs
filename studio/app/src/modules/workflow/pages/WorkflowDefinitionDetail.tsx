@@ -4,17 +4,19 @@
  */
 
 import * as React from 'react';
-import { useMutateData, useData, useShellBack, useLocale } from '@kb-labs/studio-hooks';
+import { useMutateData, useData, useFormatters, useShellBack, useLocale } from '@kb-labs/studio-hooks';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   UISkeleton, UISpace, UITypographyText, UITable, UIButton, UIIcon, UIEmptyState, UIStatusMark,
-  formatCompactDateTime, formatDuration as formatDurationMs, useAsyncAction,
+  useAsyncAction,
   type UIStatusMarkTone, useUIMessage,
 } from '@kb-labs/studio-ui-kit';
 import { UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
-import type { WorkflowRunInfo, WorkflowInfo } from '@kb-labs/workflow-contracts';
+import type { WorkflowRunInfo, WorkflowInfo, WorkflowRun } from '@kb-labs/workflow-contracts';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
 import { RunWorkflowModal } from '../components/RunWorkflowModal';
+import { formatWorkflowDate } from '../components/shared/format-date';
+import { formatWorkflowDuration } from '../components/shared/format-duration';
 import { useProjectContext } from '@/providers/project-context-provider';
 import styles from './workflow-collections.module.css';
 
@@ -50,12 +52,8 @@ function formatStatusLabel(status: string): string {
     .join(' ');
 }
 
-function formatDate(dateStr?: string) {
-  return dateStr ? formatCompactDateTime(dateStr) : '—';
-}
-
-function formatDuration(ms?: number) {
-  return ms ? formatDurationMs(ms) : '—';
+function formatDuration(ms: number | undefined, locale: string) {
+  return ms ? (formatWorkflowDuration(ms, locale, { decimals: true }) ?? '—') : '—';
 }
 
 function CancelRunButton({ projectId, runId, onSuccess }: { projectId: string; runId: string; onSuccess: () => void }) {
@@ -87,7 +85,8 @@ function CancelRunButton({ projectId, runId, onSuccess }: { projectId: string; r
 }
 
 export default function WorkflowDefinitionDetail() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
+  const { formatDate } = useFormatters();
   useShellBack({ to: '/p/workflows/definitions', label: t('workflow.actions.backToDefinitions', undefined, 'Back to Definitions') });
   const translateStatus = (status: string) => {
     const key = STATUS_LABEL_KEYS[status];
@@ -113,6 +112,14 @@ export default function WorkflowDefinitionDetail() {
     projectWorkflowEndpoint(projectId, workflowId ? `workflows/${encodeURIComponent(workflowId)}/runs` : 'workflows/__none__/runs'),
     { enabled: !!workflowId && hasProjects, pollingMs: 5000, params: { limit: 50 } },
   );
+
+  const latestRunId = runsData?.runs?.[0]?.id ?? '';
+  const { data: latestRunData } = useData<{ run: WorkflowRun }>(
+    latestRunId ? projectWorkflowEndpoint(projectId, `runs/${encodeURIComponent(latestRunId)}`) : '',
+    { enabled: Boolean(latestRunId && hasProjects) },
+  );
+  const latestRun = latestRunData?.run ?? (latestRunData as unknown as WorkflowRun | undefined);
+  const previewJobs = latestRun && Array.isArray(latestRun.jobs) ? latestRun.jobs : [];
 
   const runWorkflowMutation = useMutateData<Record<string, unknown>, { runId: string }>(
     projectWorkflowEndpoint(projectId, `workflows/${encodeURIComponent(workflowId)}/runs`),
@@ -165,7 +172,7 @@ export default function WorkflowDefinitionDetail() {
       width: 160,
       render: (date?: string) => (
         <span className={styles.cellTabular} title={date ? new Date(date).toISOString() : undefined}>
-          {formatDate(date)}
+          {formatWorkflowDate(formatDate, date)}
         </span>
       ),
     },
@@ -175,7 +182,7 @@ export default function WorkflowDefinitionDetail() {
       key: 'durationMs',
       width: 100,
       render: (ms?: number) => (
-        <span className={styles.cellTabular}>{formatDuration(ms)}</span>
+        <span className={styles.cellTabular}>{formatDuration(ms, locale)}</span>
       ),
     },
     {
@@ -212,6 +219,22 @@ export default function WorkflowDefinitionDetail() {
     );
   }
 
+  const sourceKind = workflowDef.source === 'manifest' || workflowDef.source === 'plugin' ? 'plugin' : 'standalone';
+  const sourceLabel = sourceKind === 'plugin'
+    ? t('workflow.source.plugin', undefined, 'Plugin')
+    : t('workflow.source.standalone', undefined, 'Standalone');
+  const redundantTags = new Set(
+    [
+      sourceKind,
+      workflowDef.source,
+      sourceLabel,
+      workflowDef.pluginId,
+    ]
+      .filter((value): value is string => Boolean(value))
+      .map((value) => value.trim().toLowerCase()),
+  );
+  const uniqueTags = (workflowDef.tags ?? []).filter((tag) => !redundantTags.has(tag.trim().toLowerCase()));
+
   return (
     <UIPage>
       {contextHolder}
@@ -245,22 +268,67 @@ export default function WorkflowDefinitionDetail() {
           />
         )}
         <UITypographyText code copyable className="typo-caption text-tertiary" title={workflowDef.id}>{workflowDef.id}</UITypographyText>
-        <UITypographyText className="typo-caption text-secondary">{workflowDef.source === 'manifest' || workflowDef.source === 'plugin' ? t('workflow.source.plugin', undefined, 'Plugin') : t('workflow.source.standalone', undefined, 'Standalone')}</UITypographyText>
+        <UITypographyText className="typo-caption text-secondary">{sourceLabel}</UITypographyText>
         {workflowDef.pluginId && (
           <UITypographyText className="typo-caption text-tertiary">{workflowDef.pluginId}</UITypographyText>
         )}
         {workflowDef.version && <UITypographyText className="typo-caption text-tertiary">v{workflowDef.version}</UITypographyText>}
-        {workflowDef.tags && workflowDef.tags.length > 0 && (
+        {uniqueTags.length > 0 && (
           <>
             <span style={{ width: 1, height: 14, background: 'var(--border-hairline, var(--border-primary))' }} />
             <UISpace className="gap-tight">
-              {workflowDef.tags.map((tag) => (
+              {uniqueTags.map((tag) => (
                 <UITypographyText key={tag} className="typo-caption text-secondary">{tag}</UITypographyText>
               ))}
             </UISpace>
           </>
         )}
       </div>
+
+      <section aria-labelledby="workflow-preview-heading" className={styles.definitionPreview}>
+        <div className={styles.sectionHeaderRow}>
+          <UITypographyText id="workflow-preview-heading" className="typo-card-title">
+            {t('workflow.definitions.detail.executionPreview', undefined, 'Execution Preview')}
+          </UITypographyText>
+          {previewJobs.length > 0 && (
+            <UITypographyText className="typo-caption text-tertiary">
+              {t('workflow.definitions.detail.executionPreviewNote', undefined, 'Based on latest run')}
+            </UITypographyText>
+          )}
+        </div>
+        {previewJobs.length === 0 ? (
+          <UITypographyText className="typo-caption text-secondary">
+            {t('workflow.definitions.detail.executionPreviewEmpty', undefined, 'No steps recorded yet. Run this workflow to inspect its phases and steps.')}
+          </UITypographyText>
+        ) : (
+          <div className={styles.previewList}>
+            {previewJobs.map((job) => (
+              <div className={styles.previewPhase} key={job.id}>
+                <div className={styles.previewPhaseHeader}>
+                  <span className={styles.previewPhaseName}>{job.jobName}</span>
+                  <span className={styles.previewPhaseCount}>
+                    {t(
+                      'workflow.jobs.selector.stepCount',
+                      { count: job.steps.length },
+                      `${job.steps.length} ${job.steps.length === 1 ? 'step' : 'steps'}`,
+                    )}
+                  </span>
+                </div>
+                {job.steps.length > 0 && (
+                  <ol className={styles.previewSteps}>
+                    {job.steps.map((step, index) => (
+                      <li key={step.id} className={styles.previewStepItem}>
+                        <span className={styles.previewStepIndex}>{index + 1}</span>
+                        <span>{step.spec?.summary ?? step.name}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <section aria-labelledby="workflow-inputs-heading" className={styles.definitionInputs}>
         <UITypographyText id="workflow-inputs-heading" className="typo-card-title" style={{ display: 'block', marginBottom: 8 }}>{t('workflow.definitions.detail.inputs', undefined, 'Inputs')}</UITypographyText>

@@ -10,16 +10,17 @@
  * check that only makes sense to run *after* a publish.
  */
 
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { isVersionPublished } from './planner';
 import { verifyExtractedTarball } from './verifier';
 import type { PublishablePackage, VerifyResult, PluginLogger } from './types';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_VERIFY_CONCURRENCY = 8;
 
 /**
  * Backoff schedule for the "is it published yet" poll only — tuned for
@@ -44,13 +45,67 @@ export interface VerifyAgainstRegistryOptions {
   retries?: number;
   /**
    * Total time to wait for npm metadata and tarballs to propagate after a
-   * publish. When provided this supersedes the legacy fixed retry count, so
-   * an idempotent re-run resumes verification of already-published tarballs
-   * instead of requiring a new publish or a workflow-owned sleep.
+   * publish. Shared across the full batch so 79+ packages waiting on async
+   * HTTP 202 processing settle within one budget instead of N serial budgets.
    */
   visibilityDeadlineMs?: number;
   retryDelaysMs?: readonly number[];
+  /** Bounded parallel verification concurrency. Default: 8. */
+  concurrency?: number;
+  /** Optional expected lowercase hex SHA-256 keyed by `${name}@${version}`. */
+  expectedDigests?: Readonly<Record<string, string>>;
   logger?: Pick<PluginLogger, 'info' | 'warn'>;
+}
+
+interface CommandOutcome {
+  status: number | null;
+  stdout: Buffer;
+  stderr: Buffer;
+}
+
+function runCommandAsync(
+  command: string,
+  args: string[],
+  options: { cwd?: string; timeout?: number },
+): Promise<CommandOutcome> {
+  return new Promise(resolve => {
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      shell: false,
+    });
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (outcome: CommandOutcome) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(outcome);
+    };
+
+    if (options.timeout && options.timeout > 0) {
+      timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        finish({
+          status: null,
+          stdout: Buffer.concat(stdoutChunks),
+          stderr: Buffer.from(`Command timed out after ${options.timeout}ms`),
+        });
+      }, options.timeout);
+    }
+
+    child.stdout?.on('data', (chunk: Buffer) => { stdoutChunks.push(chunk); });
+    child.stderr?.on('data', (chunk: Buffer) => { stderrChunks.push(chunk); });
+    child.on('error', err => {
+      finish({ status: 1, stdout: Buffer.concat(stdoutChunks), stderr: Buffer.from(err.message) });
+    });
+    child.on('close', status => {
+      finish({ status, stdout: Buffer.concat(stdoutChunks), stderr: Buffer.concat(stderrChunks) });
+    });
+  });
 }
 
 /**
@@ -63,13 +118,45 @@ export async function verifyAgainstRegistry(
   packages: PublishablePackage[],
   options: VerifyAgainstRegistryOptions,
 ): Promise<VerifyResult[]> {
-  const { registry, timeout = DEFAULT_TIMEOUT_MS, retries = 0, retryDelaysMs = DEFAULT_POLL_RETRY_DELAYS_MS, logger } = options;
-  const results: VerifyResult[] = [];
+  const {
+    registry,
+    timeout = DEFAULT_TIMEOUT_MS,
+    retries = 0,
+    retryDelaysMs = DEFAULT_POLL_RETRY_DELAYS_MS,
+    visibilityDeadlineMs,
+    concurrency = DEFAULT_VERIFY_CONCURRENCY,
+    expectedDigests,
+    logger,
+  } = options;
+  if (packages.length === 0) return [];
 
-  for (const pkg of packages) {
-    results.push(await verifyOneAgainstRegistry(pkg, registry, timeout, retries, retryDelaysMs, options.visibilityDeadlineMs, logger));
-  }
+  const sharedDeadline = visibilityDeadlineMs === undefined ? undefined : Date.now() + visibilityDeadlineMs;
+  const workerCount = Math.max(1, Math.min(Math.trunc(concurrency) || DEFAULT_VERIFY_CONCURRENCY, packages.length));
+  const results = new Array<VerifyResult>(packages.length);
+  let nextIndex = 0;
 
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      if (idx >= packages.length) return;
+      const pkg = packages[idx]!;
+      const expectedSha256 = expectedDigests?.[`${pkg.name}@${pkg.version}`]?.toLowerCase();
+      results[idx] = await verifyOneAgainstRegistry(
+        pkg,
+        registry,
+        timeout,
+        retries,
+        retryDelaysMs,
+        sharedDeadline,
+        visibilityDeadlineMs,
+        expectedSha256,
+        logger,
+      );
+    }
+  });
+
+  await Promise.all(workers);
   return results;
 }
 
@@ -78,10 +165,9 @@ async function waitUntilPublished(
   registry: string,
   retries: number,
   retryDelaysMs: readonly number[],
-  visibilityDeadlineMs: number | undefined,
+  deadline: number | undefined,
   logger?: Pick<PluginLogger, 'info' | 'warn'>,
 ): Promise<boolean> {
-  const deadline = visibilityDeadlineMs === undefined ? undefined : Date.now() + visibilityDeadlineMs;
   for (let attempt = 0; deadline === undefined ? attempt <= retries : Date.now() <= deadline; attempt++) {
     if (await isVersionPublished(pkg.name, pkg.version, registry)) {
       return true;
@@ -106,10 +192,12 @@ async function verifyOneAgainstRegistry(
   timeout: number,
   retries: number,
   retryDelaysMs: readonly number[],
+  deadline: number | undefined,
   visibilityDeadlineMs: number | undefined,
+  expectedSha256: string | undefined,
   logger?: Pick<PluginLogger, 'info' | 'warn'>,
 ): Promise<VerifyResult> {
-  const published = await waitUntilPublished(pkg, registry, retries, retryDelaysMs, visibilityDeadlineMs, logger);
+  const published = await waitUntilPublished(pkg, registry, retries, retryDelaysMs, deadline, logger);
   if (!published) {
     const waited = visibilityDeadlineMs === undefined
       ? `waited through ${retries} retr${retries === 1 ? 'y' : 'ies'}`
@@ -124,31 +212,35 @@ async function verifyOneAgainstRegistry(
   try {
     mkdirSync(tmpDir, { recursive: true });
 
-    // Metadata visibility (waitUntilPublished, via `npm view`) and tarball
+    // Metadata visibility (waitUntilPublished, via HTTP HEAD) and tarball
     // fetchability (`npm pack`, below) are backed by different layers of
     // npm's infrastructure — the manifest API and the tarball CDN — with
-    // independent propagation lag. A package can be `npm view`-visible
-    // (waitUntilPublished already succeeded above) while `npm pack` still
-    // 404s for a few more seconds. Reuse the same retry budget here instead
-    // of treating the first ETARGET as final.
+    // independent propagation lag. Reuse the shared visibility deadline (or
+    // retry budget) here instead of treating the first ETARGET as final.
     const spec = `${pkg.name}@${pkg.version}`;
-    let packResult = spawnSync(
+    let packResult = await runCommandAsync(
       'npm',
       ['pack', spec, '--registry', registry, '--pack-destination', tmpDir],
-      { stdio: 'pipe', timeout },
+      { timeout },
     );
 
-    for (let attempt = 0; packResult.status !== 0 && attempt < retries; attempt++) {
+    for (
+      let attempt = 0;
+      packResult.status !== 0 && (deadline === undefined ? attempt < retries : Date.now() < deadline);
+      attempt++
+    ) {
       const delay = retryDelaysMs[Math.min(attempt, retryDelaysMs.length - 1)]!;
+      const remaining = deadline === undefined ? undefined : deadline - Date.now();
+      const waitMs = remaining === undefined ? delay : Math.min(delay, Math.max(0, remaining));
       logger?.warn?.(
-        `${spec} is visible on ${registry} but \`npm pack\` still can't fetch it (attempt ${attempt + 1}/${retries + 1}), ` +
-        `retrying in ${(delay / 1000).toFixed(0)}s — likely tarball CDN propagation lag`,
+        `${spec} is visible on ${registry} but \`npm pack\` still can't fetch it (attempt ${attempt + 1}${deadline === undefined ? `/${retries + 1}` : ''}), ` +
+        `retrying in ${(waitMs / 1000).toFixed(0)}s${remaining === undefined ? '' : `; ${(Math.max(0, remaining) / 1000).toFixed(0)}s remain`} — likely tarball CDN propagation lag`,
       );
-      await new Promise<void>(r => { setTimeout(r, delay); });
-      packResult = spawnSync(
+      await new Promise<void>(r => { setTimeout(r, waitMs); });
+      packResult = await runCommandAsync(
         'npm',
         ['pack', spec, '--registry', registry, '--pack-destination', tmpDir],
-        { stdio: 'pipe', timeout },
+        { timeout },
       );
     }
 
@@ -164,7 +256,16 @@ async function verifyOneAgainstRegistry(
       return { name: pkg.name, success: false, issues };
     }
 
-    spawnSync('tar', ['xzf', tgzFile], { cwd: tmpDir, stdio: 'pipe' });
+    if (expectedSha256) {
+      const bytes = readFileSync(join(tmpDir, tgzFile));
+      const actualSha256 = createHash('sha256').update(bytes).digest('hex');
+      if (actualSha256 !== expectedSha256) {
+        issues.push(`Registry tarball SHA-256 mismatch for ${spec}: expected ${expectedSha256}, got ${actualSha256}`);
+        return { name: pkg.name, success: false, issues };
+      }
+    }
+
+    await runCommandAsync('tar', ['xzf', tgzFile], { cwd: tmpDir, timeout });
     const extractedDir = join(tmpDir, 'package');
     if (!existsSync(extractedDir)) {
       issues.push(`Failed to extract tarball for ${spec}`);

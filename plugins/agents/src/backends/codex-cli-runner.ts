@@ -1,5 +1,5 @@
 /**
- * Codex CLI local backend runner (`S-408.4`).
+ * Codex CLI local backend runner (`S-411.4`).
  *
  * Uses `codex exec --json` with:
  *  - `--sandbox read-only` for `plan` and `read-only` access profiles

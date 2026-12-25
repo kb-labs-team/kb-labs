@@ -176,6 +176,7 @@ export async function initializePlatform(
       ),
       workspaceDevelopment,
       catalog: loadResult.catalog,
+      builtinAdapters: loadResult.builtinAdapters,
       ...(workspaceRoot ? { workspaceRoot } : {}),
     },
   );

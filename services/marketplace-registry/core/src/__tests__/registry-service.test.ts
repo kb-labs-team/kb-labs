@@ -1206,8 +1206,11 @@ describe('RegistryService.listPublicPackages', () => {
     await svc.publish(SMALL_TARBALL, { ...makePkg({ name: 'private-plugin' }), visibility: 'private' }, 'kirill', 'ns-kirill');
 
     const list = await svc.listPublicPackages();
-    expect(list.find(p => p.name === 'my-plugin')).toBeDefined();
+    expect(list.find(p => p.name === 'my-plugin')).toMatchObject({ identity: '@test/my-plugin' });
     expect(list.find(p => p.name === 'private-plugin')).toBeUndefined();
+    await expect(svc.searchPackages('@test/my-plugin')).resolves.toEqual([
+      expect.objectContaining({ name: 'my-plugin', identity: '@test/my-plugin' }),
+    ]);
   });
 
   it('ignores and invalidates the legacy warm catalog index cache key', async () => {

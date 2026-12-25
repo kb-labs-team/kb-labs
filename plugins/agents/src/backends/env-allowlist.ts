@@ -1,5 +1,5 @@
 /**
- * Positive environment allowlist for local CLI vendor subprocesses (`S-408.4`).
+ * Positive environment allowlist for local CLI vendor subprocesses (`S-411.4`).
  *
  * Unlike denylists (which leak unknown tokens/credentials and loader vars),
  * only minimal POSIX runtime keys are forwarded. Platform secrets (`KB_*`,

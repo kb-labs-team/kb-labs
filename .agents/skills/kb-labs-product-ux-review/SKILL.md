@@ -55,8 +55,9 @@ Walk the product in order of highest leverage first, down to pixel craft:
    - Verify badges do not clip or obscure icons at 2+ digits, touch targets feel generous (`≥44px` on touch), and tablet breakpoints stack grids instead of squeezing charts or wrapping tag soup.
 
 6. **Language, Copy & Terminology Consistency**
-   - Enforce one canonical vocabulary across shell, `404`, dashboard cards, and settings (e.g. `Apps` vs `Plugins`).
-   - Catch mixed-language screens (e.g. Russian sidebar or descriptions alongside English headings/titles).
+   - Follow [copy-and-localization.md](../kb-labs-studio-visual/references/copy-and-localization.md) for transcreation (never literal translation), tone, Slavic 3-form pluralization, and the UI vs. CLI diagnostics boundary.
+   - Enforce one canonical vocabulary across shell, `404`, dashboard cards, and settings (e.g. `Apps` vs `Plugins`), keeping do-not-translate terms intact (`Docker`, `Git`, `PR`, `Workflow`, `CI/CD`, `Canary`, `Stable`).
+   - Catch mixed-language screens (e.g. Russian sidebar or descriptions alongside English headings/titles), literal translationese, raw CLI/error-code leaks on primary surfaces, and truncated RU labels (25–35% expansion).
    - Shorten raw technical identifiers where scanning matters (e.g. 7-char monospace SHA with copy instead of a wrapping 40-char hash).
 
 7. **Accessibility, Contrast & Data Visualization**
@@ -72,5 +73,6 @@ Walk the product in order of highest leverage first, down to pixel craft:
 - Always list **What Works (Do Not Regress)** and **Untested States**, and sequence fixes into high-leverage **Execution Waves**.
 - For the normative 3-layer token/theme contract, Desktop/Tablet/Mobile rules, UI Kit ownership map, and hard bans, read [design-system.md](../kb-labs-studio-visual/references/design-system.md).
 - For UX content hierarchy, the 4-tier pyramid, information accent budget, and screen-archetype reading orders, read [ux-hierarchy.md](../kb-labs-studio-visual/references/ux-hierarchy.md).
+- For EN/RU transcreation, the do-not-translate glossary, tone, pluralization, and UI vs. CLI copy boundaries, read [copy-and-localization.md](../kb-labs-studio-visual/references/copy-and-localization.md).
 - For implementation tokens, spacing scale, and UI Kit component geometry, follow [kb-labs-studio-visual](../kb-labs-studio-visual/SKILL.md).
 - Before changing user-visible behavior or navigation contracts, follow [intent-flow](../intent-flow/SKILL.md) to update product cases first.

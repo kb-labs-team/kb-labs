@@ -1,122 +1,116 @@
 {
   "pricing": {
-    "comparison": {
-      "platformRows": {
-        "cloudHosting": "Cloud hosting",
-        "pluginSdk": "Plugin SDK",
-        "marketplace": "Marketplace ecosystem",
-        "onPrem": "On-prem deployment",
-        "premiumPlugins": "Premium plugin packs"
-      },
-      "colFeature": "Feature",
-      "securityRows": {
-        "auditLog": "Audit trails and tracing",
-        "governance": "Enterprise governance package",
-        "sandbox": "Plugin sandboxing"
-      },
-      "categories": {
-        "platform": {
-          "label": "Platform"
-        },
-        "support": {
-          "label": "Support"
-        },
-        "security": {
-          "label": "Security & compliance"
-        }
-      },
-      "eyebrow": "Compare plans",
-      "supportRows": {
-        "community": "Community support",
-        "priority": "Priority support",
-        "dedicated": "Dedicated support channel",
-        "sla": "SLA guarantees"
-      },
-      "heading": "Feature breakdown"
-    },
     "meta": {
       "title": "Pricing — KB Labs",
-      "description": "KB Labs is free today. Open-source core, no telemetry, no lock-in. Commercial layer coming later."
-    },
-    "faq": {
-      "eyebrow": "FAQ",
-      "items": [
-        {
-          "q": "Is OSS Core really free forever?",
-          "a": "Yes. Runtime, SDK, CLI and workflow engine — MIT + KBPL1.1. No freemium, no paywall, no future limits. We make money on Cloud hosting, enterprise support, and custom plugin development. Gating the core would break the whole model."
-        },
-        {
-          "q": "How is Cloud different from self-hosted?",
-          "a": "Only the infrastructure. Same open engine, same capabilities. Cloud is for teams who want to ship today without thinking about updates, backups and monitoring."
-        },
-        {
-          "q": "What does Enterprise plugin development include?",
-          "a": "We build plugins for your specific workflows. The plugins are your property, private by default. You can open-source them if you choose. We do not make private changes to the core — it evolves the same for everyone."
-        },
-        {
-          "q": "Is on-prem OSS the main scenario right now?",
-          "a": "Yes. The current focus is early on-prem adoption with engineering teams. Cloud and enterprise tracks are being shaped together with early adopters."
-        },
-        {
-          "q": "Is this a no-code tool for business teams?",
-          "a": "No. The platform is built for engineering teams who create and maintain plugins for their own processes. The CLI is the primary interface."
-        }
-      ],
-      "heading": "Common questions"
-    },
-    "tiers": {
-      "pro": {
-        "name": "Cloud",
-        "price": "Coming soon",
-        "badge": "On roadmap",
-        "note": "Same engine — we host it.",
-        "cta": "Join waitlist",
-        "features": [
-          "Same open engine, zero infra setup",
-          "Updates, backups, monitoring — our problem",
-          "Up and running in minutes, not days",
-          "You pay for convenience, not for features",
-          "Migrate back to self-hosted any time"
-        ]
-      },
-      "enterprise": {
-        "name": "Enterprise",
-        "price": "Talk to us",
-        "note": "On-prem support or custom plugin development.",
-        "cta": "Start a conversation",
-        "features": [
-          "On-prem with SLA, rollout help and a dedicated channel",
-          "Governance setup for your security perimeter",
-          "Professional plugin development for your workflows",
-          "Plugins are your IP, private by default",
-          "The runtime evolves the same for everyone — no private core changes"
-        ]
-      },
-      "hobby": {
-        "name": "OSS Core",
-        "price": "Free",
-        "note": "Forever · Self-hosted · No limits",
-        "cta": "Install",
-        "features": [
-          "One-command install on your own infrastructure",
-          "Full runtime, SDK, CLI and workflow engine",
-          "Agents, observability and audit out of the box",
-          "All adapters from the public catalog",
-          "No paywall, no usage limits, no telemetry you did not ask for"
-        ]
-      }
-    },
-    "cta": {
-      "startBtn2": "Install now",
-      "contactBtn": "Contact us",
-      "description2": "Install KB Labs on your own machine and point it at one process you actually own.",
-      "title2": "Ready to try it on your workflows?"
+      "description": "The entire local platform is Apache-2.0 and free forever. Future revenue comes from managed hosting, team controls, and pay-as-you-go compute."
     },
     "hero": {
       "eyebrow": "PRICING",
       "titleLine1": "The engine is open.",
       "titleLine2": "Pay only for convenience.",
-      "subtitle": "Runtime, SDK, CLI and Studio — plugins install from the marketplace, starting with Commit — MIT + KBPL1.1, self-hosted, no limits, no telemetry. This is not a free tier — this is KB Labs. We make money on hosting, support, and custom development. The core stays open."
+      "subtitle": "CLI, Studio, workflows, auto-MCP, and all 5 official starter plugins are Apache-2.0. Zero paywalls, zero phone-home telemetry. Pay later only if you want us to host the control plane or run pay-as-you-go remote compute."
+    },
+    "tiers": {
+      "hobby": {
+        "name": "OSS Core",
+        "price": "Free",
+        "note": "Apache-2.0 · Self-hosted · Forever",
+        "cta": "Install",
+        "features": [
+          "One-command install, live Studio in 2 minutes",
+          "5 starter plugins: agents, mind, review, commit, release",
+          "Auto-MCP hub with token control & >32 tool auto-search",
+          "Capability manifests, worktrees, Ask/Auto approvals",
+          "Local SQLite defaults, zero phone-home telemetry"
+        ]
+      },
+      "pro": {
+        "name": "Team & Cloud",
+        "price": "Coming soon",
+        "badge": "On roadmap",
+        "note": "Same engine — managed & pay-as-you-go compute.",
+        "cta": "Join waitlist",
+        "features": [
+          "Managed thin control plane — zero VPS upkeep",
+          "Shared team Studio, roles, SSO/RBAC, and audit",
+          "Remote compute via backend.execute (pay-as-you-go)",
+          "Container isolation for untrusted plugins and CI",
+          "Leave back to self-hosted anytime"
+        ]
+      },
+      "enterprise": {
+        "name": "Enterprise",
+        "price": "Talk to us",
+        "note": "On-prem rollout support or custom plugins.",
+        "cta": "Start a conversation",
+        "features": [
+          "On-prem deployment help, SLA, and dedicated channel",
+          "Security perimeter & custom compliance governance",
+          "Custom plugin engineering for internal systems",
+          "Private plugins stay your IP",
+          "Core runtime evolves openly for everyone"
+        ]
+      }
+    },
+    "comparison": {
+      "eyebrow": "Compare plans",
+      "heading": "Feature breakdown",
+      "colFeature": "Feature",
+      "categories": {
+        "platform": { "label": "Platform" },
+        "support": { "label": "Support" },
+        "security": { "label": "Security & compliance" }
+      },
+      "platformRows": {
+        "pluginSdk": "Plugin SDK & 5 starter plugins",
+        "onPrem": "Self-hosted on your machine / VPS",
+        "cloudHosting": "Managed control plane & pay-as-you-go nodes",
+        "premiumPlugins": "Custom internal plugin engineering",
+        "marketplace": "Public plugin catalog"
+      },
+      "supportRows": {
+        "community": "GitHub & Discord community",
+        "priority": "Priority support",
+        "sla": "SLA guarantees",
+        "dedicated": "Dedicated channel"
+      },
+      "securityRows": {
+        "sandbox": "Capability manifests & worktree isolation",
+        "auditLog": "Local logs, redaction & Activity Center",
+        "governance": "SSO/RBAC & container fleet governance"
+      }
+    },
+    "faq": {
+      "eyebrow": "FAQ",
+      "heading": "Common questions",
+      "items": [
+        {
+          "q": "Is the local platform really Apache-2.0 forever?",
+          "a": "Yes. Runtime, SDK, CLI, Studio, workflows, and the 5 official starter plugins in this repo are Apache-2.0. TRADEMARK.md simply stops third parties from selling hosted mirrors under the KB Labs name."
+        },
+        {
+          "q": "How is Team & Cloud different from self-hosted?",
+          "a": "Same plugin and workflow contracts. Cloud handles the thin control plane, team roles/SSO, and remote pay-as-you-go compute via backend.execute so you only pay for seconds of heavy execution."
+        },
+        {
+          "q": "What does Enterprise custom plugin work include?",
+          "a": "We build plugins for your internal tools and pipelines. Those plugins remain your private IP. Core platform improvements stay open source."
+        },
+        {
+          "q": "Can I run KB Labs locally without a team plan?",
+          "a": "Yes. Solo developers and small teams are the primary Release 1 audience. Everything in the local control plane works out of the box with SQLite defaults."
+        },
+        {
+          "q": "Is it CLI-only or is there a UI?",
+          "a": "Both. Studio opens locally in two minutes for chats, worktree diffs, MCP token settings, commits, releases, logs, and Activity approvals — and every operation is also available via CLI and MCP."
+        }
+      ]
+    },
+    "cta": {
+      "title2": "Ready to try it on one real repo?",
+      "description2": "Install KB Labs locally in two minutes. No card, no cloud account, no telemetry.",
+      "startBtn2": "Install now",
+      "contactBtn": "Contact us"
     }
   }
 }

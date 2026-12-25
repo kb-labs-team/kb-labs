@@ -129,9 +129,9 @@ const boundAnalytics = new WeakSet<object>();
 export function isBoundPluginAnalytics(value: object): boolean { return boundAnalytics.has(value); }
 export function bindPluginAnalytics(analytics: IAnalytics, host: IAnalyticsReadHost, scope: string) {
   const bound = {
-    track: analytics.track.bind(analytics),
-    identify: analytics.identify.bind(analytics),
-    flush: analytics.flush.bind(analytics),
+    track: (event: string, properties?: Record<string, unknown>) => analytics.track(event, properties),
+    identify: (userId: string, traits?: Record<string, unknown>) => analytics.identify(userId, traits),
+    flush: () => analytics.flush(),
     getDailyStats: (query: StatsQuery) => host.getDailyStats(scope, query),
     getEvents: (query: EventsQuery) => host.getEvents(scope, query),
     getStats: () => host.getStats(scope),

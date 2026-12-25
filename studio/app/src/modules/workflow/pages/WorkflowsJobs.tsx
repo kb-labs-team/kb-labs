@@ -4,11 +4,12 @@
  */
 
 import * as React from 'react';
-import { formatCompactDateTime, formatDuration, UITable, UISpace, UITypographyText, UISelect, UIPage, UIPageHeader, UIStatusMark, type UIStatusMarkTone } from '@kb-labs/studio-ui-kit';
-import { useData, useLocale } from '@kb-labs/studio-hooks';
+import { formatDuration, UITable, UISpace, UITypographyText, UISelect, UIPage, UIPageHeader, UIStatusMark, type UIStatusMarkTone } from '@kb-labs/studio-ui-kit';
+import { useData, useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import type { JobStatusInfo, JobListFilter } from '@kb-labs/workflow-contracts';
 import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
 import { useProjectContext } from '@/providers/project-context-provider';
+import { formatWorkflowDate } from '../components/shared/format-date';
 import styles from './workflow-collections.module.css';
 
 function statusTone(status: string): UIStatusMarkTone {
@@ -41,6 +42,7 @@ function formatElapsed(start?: Date | string, end?: Date | string) {
 
 export default function WorkflowsJobs() {
   const { t } = useLocale();
+  const { formatDate } = useFormatters();
   const [filters, setFilters] = React.useState<JobListFilter>({ limit: 50 });
   const translateStatus = (status: string) => {
     const key = STATUS_LABEL_KEYS[status];
@@ -88,7 +90,7 @@ export default function WorkflowsJobs() {
       title: t('workflow.jobs.columns.created', undefined, 'Created'), dataIndex: 'createdAt', key: 'createdAt', width: 150,
       render: (date?: Date | string) => (
         <span className={styles.cellTabular} title={date ? new Date(date).toISOString() : undefined}>
-          {formatCompactDateTime(date)}
+          {formatWorkflowDate(formatDate, date)}
         </span>
       ),
     },
@@ -108,12 +110,10 @@ export default function WorkflowsJobs() {
 
   return (
     <UIPage>
-      <UIPageHeader title={t('workflow.jobs.title', undefined, 'Background Jobs')} description={t('workflow.jobs.description', undefined, 'Monitor background work for the selected project')}
-        breadcrumbs={[
-          { title: t('workflow.breadcrumbs.home', undefined, 'Home'), href: '/' },
-          { title: t('workflow.breadcrumbs.workflows', undefined, 'Workflows'), href: '/p/workflows/runs' },
-          { title: t('workflow.breadcrumbs.jobs', undefined, 'Jobs') },
-        ]} />
+      <UIPageHeader
+        title={t('workflow.jobs.title', undefined, 'Background Jobs')}
+        description={t('workflow.jobs.description', undefined, 'Monitor background work for the selected project')}
+      />
       <div className={styles.toolbar}>
         <UISelect className={styles.toolbarSelect} aria-label={t('workflow.jobs.filterByStatus', undefined, 'Filter jobs by status')} placeholder={t('workflow.status.allStatuses', undefined, 'All statuses')} allowClear value={filters.status}
           onChange={(status) => setFilters({ ...filters, status: status as JobListFilter['status'] })}
@@ -150,7 +150,7 @@ export default function WorkflowsJobs() {
             )}
             <div className={styles.mobileCardCode}>{job.id}</div>
             <div className={styles.mobileCardMeta}>
-              <span>{formatCompactDateTime(job.createdAt)}</span>
+              <span>{formatWorkflowDate(formatDate, job.createdAt)}</span>
               <span>· {formatElapsed(job.startedAt, job.finishedAt)}</span>
               <span>· {job.attempt ?? 0}/{job.maxRetries ?? 3}</span>
             </div>

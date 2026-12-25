@@ -605,6 +605,7 @@ func runCLI(ctx *cases.Context, cfg Config, dir string, args ...string) (cliResu
 	if dir != "" {
 		cmd.Dir = dir
 	}
+	cmd.Env = mergeEnv(os.Environ(), cfg.Env, dir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -619,6 +620,28 @@ func runCLI(ctx *cases.Context, cfg Config, dir string, args ...string) (cliResu
 		}
 	}
 	return cliResult{exitCode: exitCode, stdout: stdout.String(), stderr: stderr.String()}, nil
+}
+
+func mergeEnv(base []string, overlay map[string]string, dir string) []string {
+	merged := make(map[string]string, len(base)+len(overlay)+1)
+	for _, entry := range base {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			merged[k] = v
+		}
+	}
+	for k, v := range overlay {
+		merged[k] = v
+	}
+	if dir != "" {
+		merged["PWD"] = dir
+	} else {
+		delete(merged, "PWD")
+	}
+	out := make([]string, 0, len(merged))
+	for k, v := range merged {
+		out = append(out, k+"="+v)
+	}
+	return out
 }
 
 func requireSuccessData(res cliResult, label string) (map[string]any, error) {

@@ -71,5 +71,10 @@
   },
   "kbLabs": {
     "catalogRole": "reader"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kb-labs-team/kb-labs.git",
+    "directory": "services/workflow/engine"
   }
 }

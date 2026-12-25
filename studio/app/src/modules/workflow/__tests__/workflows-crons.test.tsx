@@ -1,12 +1,17 @@
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import WorkflowsCrons from '../pages/WorkflowsCrons.js';
+import WorkflowsCrons, { describeSchedule } from '../pages/WorkflowsCrons.js';
 
 const hooks = vi.hoisted(() => ({
   useData: vi.fn(),
   useMutateData: vi.fn(),
   useProjectContext: vi.fn(),
   component: (name: string) => Object.assign(() => null, { displayName: name }),
+}));
+
+vi.mock('react-router-dom', () => ({
+  Link: ({ to, children, ...rest }: { to: string; children?: React.ReactNode }) =>
+    React.createElement('a', { href: to, ...rest }, children),
 }));
 
 vi.mock('@kb-labs/studio-ui-kit', () => ({
@@ -19,6 +24,14 @@ vi.mock('@kb-labs/studio-ui-kit', () => ({
 vi.mock('@kb-labs/studio-hooks', () => ({
   useData: hooks.useData,
   useMutateData: hooks.useMutateData,
+  useFormatters: () => ({
+    locale: 'en',
+    formatDate: (value?: string | number | Date | null, options?: Intl.DateTimeFormatOptions) =>
+      value ? new Intl.DateTimeFormat('en', options).format(new Date(value)) : '—',
+    formatRelativeTime: (value?: string | number | Date | null) => (value ? String(value) : '—'),
+    formatNumber: (value: number) => String(value),
+    compareText: (a: string, b: string) => a.localeCompare(b),
+  }),
   useLocale: () => ({
     locale: 'en',
     t: (key: string, _params?: Record<string, string | number>, fallback?: string) => fallback ?? key,
@@ -53,6 +66,22 @@ function childText(node: React.ReactNode): string {
   return '';
 }
 
+function findLink(node: React.ReactNode): React.ReactElement<{ href?: string; to?: string; children?: React.ReactNode }> | null {
+  if (!node) return null;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findLink(child);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (React.isValidElement<{ href?: string; to?: string; children?: React.ReactNode }>(node)) {
+    if (typeof node.props.to === 'string' || typeof node.props.href === 'string') return node;
+    return findLink(node.props.children);
+  }
+  return null;
+}
+
 describe('WorkflowsCrons', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -60,21 +89,38 @@ describe('WorkflowsCrons', () => {
     hooks.useData.mockReturnValue({ data: { crons: [] }, isLoading: false, refetch: vi.fn() });
   });
 
-  it('renders the schedule details and keeps plugin crons read only', () => {
+  it('formats step cron expressions without literal */N artifacts', () => {
+    const tEn = (_key: string, _params?: Record<string, string | number>, fallback?: string) => fallback ?? _key;
+    expect(describeSchedule('*/5 * * * *', tEn)).toBe('Every 5 minutes');
+    expect(describeSchedule('*/30 * * * *', tEn)).toBe('Every 30 minutes');
+    expect(describeSchedule('*/1 * * * *', tEn)).toBe('Every minute');
+    expect(describeSchedule('0 */2 * * *', tEn)).toBe('Every 2 hours');
+    expect(describeSchedule('15 */2 * * *', tEn)).toBe('Every 2 hours at :15');
+    expect(describeSchedule('0 * * * *', tEn)).toBe('Every hour');
+    expect(describeSchedule('30 * * * *', tEn)).toBe('Every hour at minute 30');
+    expect(describeSchedule('*/5 * * * *', tEn)).not.toContain('*/');
+  });
+
+  it('renders separate Owner and Actions columns and makes Last run a clickable link', () => {
     const columns = cronTable().columns;
     const find = (key: string) => columns.find(column => column.key === key)!;
     const pluginCron: Cron = {
       id: 'plugin:release:nightly', source: 'plugin', schedule: '0 2 * * *',
       target: { handler: 'release:publish' }, enabled: true,
-      lastRun: { id: 'run-7', status: 'success', time: '2026-01-01T00:00:00Z' },
+      lastRun: { id: 'run-7', status: 'failed', time: '2026-01-01T00:00:00Z' },
       nextFireAt: '2026-01-02T02:00:00Z',
     };
 
+    expect(find('owner')).toBeDefined();
+    expect(find('action')).toBeDefined();
     expect(childText(find('schedule').render(pluginCron.schedule as never, pluginCron as never))).toContain('Every day at 02:00');
-    expect(childText(find('schedule').render(pluginCron.schedule as never, pluginCron as never))).toContain('0 2 * * *');
+    expect(childText(find('schedule').render('*/5 * * * *' as never, pluginCron as never))).toContain('Every 5 minutes');
     expect(childText(find('id').render(pluginCron.id as never, pluginCron as never))).toContain('release:publish');
     expect(childText(find('enabled').render(pluginCron.enabled as never, pluginCron as never))).toContain('Enabled');
-    expect(childText(find('enabled').render(pluginCron.enabled as never, pluginCron as never))).toContain('SUCCESS');
+    expect(childText(find('enabled').render(pluginCron.enabled as never, pluginCron as never))).toContain('FAILED');
+    const lastLink = findLink(find('enabled').render(pluginCron.enabled as never, pluginCron as never));
+    expect(lastLink?.props.to).toBe('/p/workflows/runs/run-7');
+    expect(childText(find('owner').render(undefined as never, pluginCron as never))).toContain('Plugin');
     expect(childText(find('action').render(undefined as never, pluginCron as never))).toContain('Read only');
     expect(childText(find('schedule').render('0 9 * * 1-5' as never, pluginCron as never))).toContain('Weekdays at 09:00');
     expect(childText(find('schedule').render('0 9 * * 1' as never, pluginCron as never))).toContain('Mondays at 09:00');
@@ -93,7 +139,7 @@ describe('WorkflowsCrons', () => {
     );
   });
 
-  it('sends the selected user cron toggle and refreshes the list', async () => {
+  it('sends the selected user cron toggle from the Actions column and refreshes the list', async () => {
     const mutateAsync = vi.fn().mockResolvedValue(undefined);
     const refetch = vi.fn();
     hooks.useData.mockReturnValue({ data: { crons: [] }, isLoading: false, refetch });
@@ -101,8 +147,7 @@ describe('WorkflowsCrons', () => {
     const userCron: Cron = {
       id: 'nightly', source: 'user', schedule: '0 2 * * *', target: { workflow: 'release' }, enabled: true,
     };
-    const action = cronTable().columns.find(column => column.key === 'action')!.render(undefined as never, userCron as never) as React.ReactElement<{ children: React.ReactNode }>;
-    const toggleElement = React.Children.toArray(action.props.children).find((child): child is React.ReactElement => React.isValidElement(child) && typeof child.type === 'function' && child.type.name === 'CronToggle')!;
+    const toggleElement = cronTable().columns.find(column => column.key === 'action')!.render(undefined as never, userCron as never) as React.ReactElement;
     const toggle = toggleElement.type as (props: { projectId: string; cron: Cron; onSuccess: () => void }) => React.ReactElement;
     const button = toggle(toggleElement.props as { projectId: string; cron: Cron; onSuccess: () => void });
     await (button.props as { onClick: () => Promise<void> }).onClick();

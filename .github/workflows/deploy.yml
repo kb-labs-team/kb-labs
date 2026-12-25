@@ -187,6 +187,7 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_KEY: ${{ secrets.SSH_KEY }}
+          GATEWAY_INTERNAL_SECRET: ${{ secrets.GATEWAY_INTERNAL_SECRET }}
         run: |
           set -euo pipefail
           printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/deploy_key" && chmod 600 "$RUNNER_TEMP/deploy_key"
@@ -196,10 +197,16 @@ jobs:
           sleep 30
 
           check() {
-            local name=$1 url=$2
+            local name=$1 url=$2 internal_secret=${3:-}
             for i in 1 2 3; do
-              $SSH "curl -sf --max-time 10 '${url}' > /dev/null" \
-                && echo "${name}: OK" && return 0
+              if [ -n "$internal_secret" ]; then
+                printf 'header = "x-internal-secret: %s"\n' "$internal_secret" \
+                  | $SSH "curl -sf --max-time 10 -K - '${url}' > /dev/null" \
+                  && echo "${name}: OK" && return 0
+              else
+                $SSH "curl -sf --max-time 10 '${url}' > /dev/null" \
+                  && echo "${name}: OK" && return 0
+              fi
               echo "${name}: attempt ${i}/3 failed, retrying in 10s..."
               sleep 10
             done
@@ -212,7 +219,7 @@ jobs:
           check "docs"          "http://127.0.0.1:3001/"       || FAILED=1
           check "gateway"       "http://127.0.0.1:4000/health" || FAILED=1
           check "gateway-ready" "http://127.0.0.1:4000/ready"  || FAILED=1
-          check "marketplace"   "http://127.0.0.1:5071/health" || FAILED=1
+          check "marketplace"   "http://127.0.0.1:5071/health" "${GATEWAY_INTERNAL_SECRET}" || FAILED=1
           rm -f "$RUNNER_TEMP/deploy_key"
           exit $FAILED
 

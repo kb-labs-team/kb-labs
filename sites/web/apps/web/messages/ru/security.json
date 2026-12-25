@@ -146,7 +146,7 @@
       {
         "name": "Open Source",
         "status": "Доступно",
-        "description": "Двойное лицензирование: KBPL 1.1 и MIT. Полный исходный код доступен на GitHub для аудита и вклада в проект.",
+        "description": "Лицензия Apache-2.0. Полный исходный код доступен на GitHub для аудита и вклада в проект.",
         "statusClass": "available"
       },
       {

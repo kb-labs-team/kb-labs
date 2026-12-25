@@ -1,3 +1,5 @@
+import { API_URL } from './site-config';
+
 export type PluginType = 'plugin' | 'adapter' | 'widget' | 'hook';
 
 export type MarketplaceItem = {
@@ -30,7 +32,7 @@ export const TYPE_LABELS: Record<PluginType | 'all', string> = {
   hook: 'Hooks',
 };
 
-const REGISTRY_URL = process.env.KB_REGISTRY_URL ?? 'https://api.kblabs.ru/api/v1/registry';
+const REGISTRY_URL = process.env.KB_REGISTRY_URL ?? `${API_URL}/api/v1/registry`;
 
 interface RegistryAuthor { name: string; email?: string; url?: string }
 
@@ -54,6 +56,7 @@ interface RegistrySummary {
   handle: string;
   name: string;
   fullName: string;
+  identity?: string;
   version: string;
   description?: string;
   author?: RegistryAuthor | string;
@@ -96,7 +99,7 @@ function summaryToItem(s: RegistrySummary, detail?: RegistryEntryDetail): Market
     description: s.description ?? '',
     longDescription: s.description ?? '',
     tags: s.keywords ?? [],
-    installCmd: `kb marketplace install kb:${s.fullName}`,
+    installCmd: `kb marketplace install ${s.identity ?? s.fullName}`,
     weeklyDownloads: s.installs,
     stars: 0,
     updatedAt: s.publishedAt.slice(0, 10),

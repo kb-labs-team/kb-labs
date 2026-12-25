@@ -82,7 +82,7 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		started = time.Now()
 		var failure *diag.Diag
 		resolved, failure = resolvePlan(planInput{
-			Operation: "install", Index: index, RequestFile: input.RequestFile, ConfigFile: input.ConfigFile,
+			Operation: "install", Index: input.Index, RequestFile: input.RequestFile, ConfigFile: input.ConfigFile,
 			Direct: input.Direct, ScenarioID: input.ScenarioID, Answers: input.Answers, Resume: input.Resume,
 			Executable: input.Executable, KnownGateways: knownGatewayRoots(input.Executable), Arguments: input.Arguments,
 		})
@@ -235,7 +235,7 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		}
 		started = time.Now()
 		var failure *diag.Diag
-		resolved, failure = resolvePlan(planInput{Operation: "install", Index: index, Request: &request, Direct: input.Direct, Executable: input.Executable, KnownGateways: knownGatewayRoots(input.Executable)})
+		resolved, failure = resolvePlan(planInput{Operation: "install", Index: input.Index, Request: &request, Direct: input.Direct, Executable: input.Executable, KnownGateways: knownGatewayRoots(input.Executable)})
 		if failure != nil {
 			return applyCommandResult{}, failure
 		}

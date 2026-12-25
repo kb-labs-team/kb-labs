@@ -66,8 +66,9 @@
     // devservices short names (gateway-app/rest-api-app/...) used by kb-dev.
     "serviceTransport": {
       "services": {
-        "rest":     { "url": "http://127.0.0.1:5050" },
-        "workflow": { "url": "http://127.0.0.1:7778" }
+        "rest":                 { "url": "http://127.0.0.1:5050" },
+        "workflow":             { "url": "http://127.0.0.1:7778" },
+        "marketplace-registry": { "url": "http://127.0.0.1:5071" }
       }
     }
   },
@@ -77,6 +78,7 @@
   // above. /ready checks that the "rest" upstream is reachable.
   "gateway": {
     "upstreams": {
+      "registry": { "serviceId": "marketplace-registry", "prefix": "/api/v1/registry", "rewritePrefix": "/api/v1" },
       "rest":     { "serviceId": "rest",     "prefix": "/api/v1",   "websocket": true },
       "workflow": { "serviceId": "workflow", "prefix": "/api/exec", "rewritePrefix": "" },
       "widgets":  { "serviceId": "rest",     "prefix": "/plugins" }
@@ -85,7 +87,8 @@
 
   // ─── Services ───────────────────────────────────────────────────────────────
   "services": {
-    "rest":     { "enabled": true },
-    "workflow": { "enabled": true }
+    "rest":                 { "enabled": true },
+    "workflow":             { "enabled": true },
+    "marketplace-registry": { "enabled": true }
   }
 }

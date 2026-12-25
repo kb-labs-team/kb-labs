@@ -1,9 +1,13 @@
 package artifacts
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -55,4 +59,103 @@ func TestDownloadFailureNamesReleaseIndexWhenItOwnsTheURL(t *testing.T) {
 	if !strings.Contains(err.Error(), "release index tarball URL") || strings.Contains(err.Error(), "--registry or npm_config_registry") {
 		t.Fatalf("diagnostic does not identify URL owner: %v", err)
 	}
+}
+
+// case: S-285.21
+func TestBinaryFallbackURL(t *testing.T) {
+	got, ok := BinaryFallbackURL("https://releases.kblabs.ru/v2.122.0-binaries/kb-create-linux-arm64", "")
+	want := DefaultGitHubBinaryBaseURL + "/v2.122.0-binaries/kb-create-linux-arm64"
+	if !ok || got != want {
+		t.Fatalf("mirror fallback = (%q, %t), want (%q, true)", got, ok, want)
+	}
+	if _, ok := BinaryFallbackURL(want, ""); ok {
+		t.Fatal("GitHub Releases URL must not fall back to itself")
+	}
+	if _, ok := BinaryFallbackURL("http://127.0.0.1:8080/v2.122.0-binaries/kb-create-linux-arm64", ""); ok {
+		t.Fatal("loopback URL must not fall back to public GitHub when fallbackBaseURL is unset")
+	}
+	if _, ok := BinaryFallbackURL("https://registry.npmjs.org/@kb-labs/pkg/-/pkg-1.0.0.tgz", ""); ok {
+		t.Fatal("non-binary URL must not fall back to GitHub Releases")
+	}
+}
+
+// case: S-285.21
+func TestFetchBinaryWithFallbackHTTP404AndChecksum(t *testing.T) {
+	const goodBody = "verified-kb-create-binary"
+	goodSum := fmt.Sprintf("%x", sha256.Sum256([]byte(goodBody)))
+
+	var fallbackHits int
+	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fallbackHits++
+		switch r.URL.Path {
+		case "/v2.122.0-binaries/kb-create-linux-arm64":
+			_, _ = w.Write([]byte(goodBody))
+		case "/v2.122.0-binaries/tampered":
+			_, _ = w.Write([]byte("tampered-bytes"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer fallback.Close()
+
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "server-error") {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer mirror.Close()
+
+	t.Run("404 falls back and verifies SHA256", func(t *testing.T) {
+		fallbackHits = 0
+		root := t.TempDir()
+		item := contracts.Artifact{
+			ID: "kb-create", Kind: "binary",
+			ResolvedURL: mirror.URL + "/v2.122.0-binaries/kb-create-linux-arm64",
+			SHA256:      goodSum, Target: "kb-create",
+		}
+		err := (Binaries{
+			Root:            root,
+			CacheRoot:       filepath.Join(root, "cache"),
+			Client:          mirror.Client(),
+			FallbackBaseURL: fallback.URL,
+		}).Install([]contracts.Artifact{item})
+		if err != nil {
+			t.Fatalf("expected 404 fallback install to succeed, got: %v", err)
+		}
+		if fallbackHits != 1 {
+			t.Fatalf("fallback hits = %d, want 1", fallbackHits)
+		}
+	})
+
+	t.Run("tampered fallback bytes fail SHA256 verification", func(t *testing.T) {
+		root := t.TempDir()
+		item := contracts.Artifact{
+			ID: "kb-create", Kind: "binary",
+			ResolvedURL: mirror.URL + "/v2.122.0-binaries/tampered",
+			SHA256:      goodSum, Target: "kb-create",
+		}
+		err := (Binaries{
+			Root:            root,
+			CacheRoot:       filepath.Join(root, "cache"),
+			Client:          mirror.Client(),
+			FallbackBaseURL: fallback.URL,
+		}).Install([]contracts.Artifact{item})
+		if err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+			t.Fatalf("expected checksum mismatch on tampered fallback, got: %v", err)
+		}
+	})
+
+	t.Run("non-404 mirror failure does not fall back", func(t *testing.T) {
+		fallbackHits = 0
+		item := contracts.Artifact{ID: "kb-create", Kind: "binary"}
+		_, _, err := FetchBinaryWithFallback(mirror.Client(), item, mirror.URL+"/v2.122.0-binaries/server-error", fallback.URL)
+		if err == nil {
+			t.Fatal("expected HTTP 500 error from mirror")
+		}
+		if fallbackHits != 0 {
+			t.Fatalf("expected no fallback on HTTP 500, got %d hits", fallbackHits)
+		}
+	})
 }

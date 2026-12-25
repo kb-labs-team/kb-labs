@@ -142,7 +142,7 @@ export function SystemResourcesWidget() {
           {snapshot && (
             <div className={styles.meta}>
               <span className={styles.instanceId}>{snapshot.instanceId}</span>
-              <UIStatusMark tone={healthTone(snapshot.status)} label={t(`dashboard.status.${snapshot.status}`, undefined, snapshot.status)} />
+              <UIStatusMark tone={healthTone(snapshot.status)} label={t(`dashboard.status.${snapshot.status.toLowerCase()}`, undefined, snapshot.status)} />
             </div>
           )}
         </div>

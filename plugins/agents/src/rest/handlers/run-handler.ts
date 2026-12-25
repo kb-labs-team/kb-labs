@@ -211,7 +211,7 @@ const runHandler = defineHandler({
     const projectKey = ctx.projectId ?? ctx.cwd;
     const profileStore = new ThreadAccessProfileStore(ctx.cwd, { docs: ctx.platform.documentDatabase });
 
-    // Pre-flight CLI backend check BEFORE creating worktrees, sessions, or user turns (`S-408.4`).
+    // Pre-flight CLI backend check BEFORE creating worktrees, sessions, or user turns (`S-411.4`).
     const preflightBackendId: AgentBackendId = requestedBackend ?? agentsConfig?.backends?.default ?? 'native';
     if (preflightBackendId !== 'native') {
       if (!body.sessionId) {

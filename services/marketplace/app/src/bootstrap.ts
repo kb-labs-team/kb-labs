@@ -87,6 +87,20 @@ export async function createMarketplaceService(
   ];
   const registryCatalogSource = sourcesConfig.find(source => source?.kind === 'registry');
 
+  const resolveAdapterSlots = async (packageId: string): Promise<string[]> => {
+    const currentConfig = await loadEffectiveConfig({ platformRoot });
+    const data = isRecord(currentConfig?.data) ? currentConfig.data : {};
+    const platform = isRecord(data.platform) ? data.platform : {};
+    const adapters = isRecord(platform.adapters) ? interpolateConfig(platform.adapters, false) : {};
+    const slots: string[] = [];
+    for (const [slot, binding] of Object.entries(adapters)) {
+      if (binding === packageId || (Array.isArray(binding) && binding.includes(packageId))) {
+        slots.push(slot);
+      }
+    }
+    return slots;
+  };
+
   const service = new MarketplaceService({
     platformRoot,
     logger,
@@ -94,18 +108,8 @@ export async function createMarketplaceService(
     ...(options.useExtensionStore === false ? {} : { extensionStore: createExtensionStore({ platformRoot }) }),
     sources,
     ...(registryCatalogSource ? { registryCatalog: new RegistryCatalogClient(registryCatalogSource.url) } : {}),
-    resolveSelectedAdapterSlot: async (packageId) => {
-      const currentConfig = await loadEffectiveConfig({ platformRoot });
-      const data = isRecord(currentConfig?.data) ? currentConfig.data : {};
-      const platform = isRecord(data.platform) ? data.platform : {};
-      const adapters = isRecord(platform.adapters) ? interpolateConfig(platform.adapters, false) : {};
-      for (const [slot, binding] of Object.entries(adapters)) {
-        if (binding === packageId || (Array.isArray(binding) && binding.includes(packageId))) {
-          return slot;
-        }
-      }
-      return null;
-    },
+    resolveAdapterSlots,
+    resolveSelectedAdapterSlot: async (packageId) => (await resolveAdapterSlots(packageId))[0] ?? null,
   });
 
   return service;

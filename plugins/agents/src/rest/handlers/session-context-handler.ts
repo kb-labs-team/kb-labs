@@ -121,7 +121,7 @@ export const branchHandler = defineHandler({
       });
       await SessionControls.saveAccessProfileDisplay(ctx.cwd, branch.id, inheritedProfile);
     }
-    // Never copy vendorSessionBinding to a branched conversation (`S-408.4`).
+    // Never copy vendorSessionBinding to a branched conversation (`S-411.4`).
     return { session: branch };
   },
 });

@@ -58,6 +58,8 @@ export interface PublishResult {
   success: boolean;
   /** Package was already published at this version — counted as success. */
   alreadyPublished?: boolean;
+  /** Registry returned HTTP 202 Accepted (async processing queued). */
+  accepted?: boolean;
   error?: string;
   /** npm's own error code (e.g. "E403"), extracted from its stderr, when recognizable. */
   errorCode?: string;
@@ -116,6 +118,19 @@ const ALREADY_PUBLISHED_PATTERNS = [
   // would ever let a retry get past it.
   'this package is already present',
 ];
+
+const HTTP_202_PATTERNS = [
+  /\bHTTP\s+202\b/i,
+  /\b202\s+Accepted\b/i,
+  /\bstatus(?:\s+code)?\s*[:=]?\s*202\b/i,
+  /\baccepted\s+for\s+(?:async(?:hronous)?\s+)?processing\b/i,
+  /\bqueued\s+for\s+processing\b/i,
+];
+
+function isHttp202Accepted(stdout: string, stderr: string): boolean {
+  const combined = `${stdout}\n${stderr}`;
+  return HTTP_202_PATTERNS.some(pattern => pattern.test(combined));
+}
 
 function isRetryable(message: string): boolean {
   return RETRYABLE_PATTERNS.some(p => message.includes(p));
@@ -187,7 +202,7 @@ function spawnPublish(options: {
   tag?: string;
   access?: string;
   registry?: string;
-}): Promise<void> {
+}): Promise<{ accepted: boolean }> {
   const { packagePath, tarballPath, packageManager, token, otp, dryRun, tag, access } = options;
   const registry = options.registry ?? DEFAULT_PUBLISH_REGISTRY;
 
@@ -249,7 +264,7 @@ function spawnPublish(options: {
     child.on('close', (code: number | null) => {
       cleanup();
       if (code === 0) {
-        resolve();
+        resolve({ accepted: isHttp202Accepted(stdout, stderr) });
       } else {
         reject(new Error(stderr || stdout || `${packageManager} publish exited with code ${code}`));
       }
@@ -289,7 +304,7 @@ async function publishOne(
   try {
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
       try {
-        await spawnPublish({
+        const { accepted } = await spawnPublish({
           packagePath: pkg.path,
           tarballPath: pkg.tarballPath,
           packageManager: opts.packageManager,
@@ -301,6 +316,10 @@ async function publishOne(
           registry: opts.registry,
         });
 
+        if (accepted) {
+          logger.info(`Accepted ${pkg.name}@${pkg.version} (HTTP 202 — queued for async registry processing)`);
+          return { name: pkg.name, version: pkg.version, success: true, accepted: true };
+        }
         logger.info(`Published ${pkg.name}@${pkg.version}`);
         return { name: pkg.name, version: pkg.version, success: true };
 

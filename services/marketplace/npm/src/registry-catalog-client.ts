@@ -88,12 +88,31 @@ function toSummary(value: unknown, index: number): RegistryCatalogSummary {
     fullName: value.fullName,
     version: value.version,
     primaryKind: value.primaryKind,
+    ...(typeof value.identity === 'string' ? { identity: value.identity } : {}),
     ...(typeof value.description === 'string' ? { description: value.description } : {}),
+    ...(typeof value.featured === 'boolean' ? { featured: value.featured } : {}),
+    ...(Array.isArray(value.badges) && value.badges.every(item => typeof item === 'string') ? { badges: value.badges } : {}),
+    ...(typeof value.trust === 'string' ? { trust: value.trust } : {}),
+    ...(typeof value.installs === 'number' && Number.isFinite(value.installs) ? { installs: value.installs } : {}),
+  };
+}
+
+function toMeta(value: Record<string, unknown>) {
+  return {
+    name: value.name as string,
+    identity: value.identity as string,
+    version: value.version as string,
+    ...(typeof value.description === 'string' ? { description: value.description } : {}),
+    ...(typeof value.readme === 'string' ? { readme: value.readme } : {}),
+    ...(Array.isArray(value.permissions) && value.permissions.every(item => typeof item === 'string') ? { permissions: value.permissions } : {}),
   };
 }
 
 function toPackage(value: unknown): RegistryCatalogPackage {
-  if (!isRecord(value) || typeof value.authorHandle !== 'string' || typeof value.name !== 'string' ||
+  const handle = isRecord(value)
+    ? (typeof value.authorHandle === 'string' ? value.authorHandle : (typeof value.handle === 'string' ? value.handle : null))
+    : null;
+  if (!isRecord(value) || !handle || typeof value.name !== 'string' ||
     typeof value.primaryKind !== 'string' || !isRecord(value.meta) ||
     typeof value.meta.name !== 'string' || typeof value.meta.identity !== 'string' ||
     typeof value.meta.version !== 'string' || !Array.isArray(value.versions)) {
@@ -107,12 +126,7 @@ function toPackage(value: unknown): RegistryCatalogPackage {
     }
     const meta = isRecord(item.meta) && typeof item.meta.name === 'string' &&
       typeof item.meta.identity === 'string' && typeof item.meta.version === 'string'
-      ? {
-        name: item.meta.name,
-        identity: item.meta.identity,
-        version: item.meta.version,
-        ...(typeof item.meta.description === 'string' ? { description: item.meta.description } : {}),
-      }
+      ? toMeta(item.meta)
       : undefined;
     return {
       version: item.version,
@@ -124,15 +138,11 @@ function toPackage(value: unknown): RegistryCatalogPackage {
     };
   });
   return {
-    handle: value.authorHandle,
+    handle,
+    authorHandle: handle,
     name: value.name,
     primaryKind: value.primaryKind,
-    meta: {
-      name: value.meta.name,
-      identity: value.meta.identity,
-      version: value.meta.version,
-      ...(typeof value.meta.description === 'string' ? { description: value.meta.description } : {}),
-    },
+    meta: toMeta(value.meta),
     versions,
   };
 }

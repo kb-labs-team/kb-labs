@@ -14,14 +14,36 @@ import { forwardedIdentityHeaders, type AuthContext } from "@kb-labs/gateway-con
  * call never leaves the process boundary.
  */
 
+export interface MarketplaceAdapterConfigHint {
+  key: string;
+  env?: string;
+  required?: boolean;
+  secret?: boolean;
+  description?: string;
+}
+
+export interface MarketplaceAdapterMeta {
+  implements?: string[];
+  type?: string;
+  capabilities?: Record<string, unknown>;
+  activeSlots?: string[];
+  configHints?: MarketplaceAdapterConfigHint[];
+}
+
 export interface MarketplacePackageEntry {
   id: string;
   version: string;
   source: string;
+  integrity?: string;
   primaryKind: string;
   provides: string[];
   enabled: boolean;
   scope: "platform" | "project";
+  displayName?: string;
+  description?: string;
+  author?: string;
+  license?: string;
+  adapterMeta?: MarketplaceAdapterMeta;
 }
 
 export interface ListPackagesParams {
@@ -44,6 +66,12 @@ export interface InstallPackagesParams {
 
 export interface UninstallPackagesParams {
   packageIds: string[];
+  scope: "platform" | "project";
+  projectRoot?: string;
+}
+
+export interface UpdatePackagesParams {
+  packageIds?: string[];
   scope: "platform" | "project";
   projectRoot?: string;
 }
@@ -142,6 +170,18 @@ export class MarketplaceClient {
   async uninstallPackages(params: UninstallPackagesParams, auth?: AuthContext): Promise<void> {
     const url = this.endpoint("/packages/uninstall");
     await this.request<unknown>(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...forwardedIdentityHeaders(auth, this.internalSecret),
+      },
+      body: JSON.stringify(params),
+    });
+  }
+
+  async updatePackages(params: UpdatePackagesParams, auth?: AuthContext): Promise<unknown> {
+    const url = this.endpoint("/packages/update");
+    return this.request<unknown>(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

@@ -493,9 +493,7 @@ func runP0CLIWithEnv(ctx *cases.Context, cfg P0CoreConfig, bin, dir string, extr
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	if len(extraEnv) > 0 {
-		cmd.Env = append(os.Environ(), extraEnv...)
-	}
+	cmd.Env = mergeP0Env(os.Environ(), cfg.Env, extraEnv, dir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -510,6 +508,33 @@ func runP0CLIWithEnv(ctx *cases.Context, cfg P0CoreConfig, bin, dir string, extr
 		}
 	}
 	return p0CLIResult{exitCode: exitCode, stdout: stdout.String(), stderr: stderr.String()}, nil
+}
+
+func mergeP0Env(base []string, cfgEnv map[string]string, extraEnv []string, dir string) []string {
+	merged := make(map[string]string, len(base)+len(cfgEnv)+len(extraEnv)+1)
+	for _, entry := range base {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			merged[k] = v
+		}
+	}
+	for k, v := range cfgEnv {
+		merged[k] = v
+	}
+	for _, entry := range extraEnv {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			merged[k] = v
+		}
+	}
+	if dir != "" {
+		merged["PWD"] = dir
+	} else {
+		delete(merged, "PWD")
+	}
+	out := make([]string, 0, len(merged))
+	for k, v := range merged {
+		out = append(out, k+"="+v)
+	}
+	return out
 }
 
 func requireP0JSONSuccess(res p0CLIResult, label string) (map[string]any, error) {
