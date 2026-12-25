@@ -13,6 +13,7 @@ shards:
       - suites/cli/config-local-and-tracing.journey.yaml
       - suites/cli/diagnostics-and-observability.journey.yaml
       - suites/cli/help-and-developer-flows.journey.yaml
+      - suites/execution/distributed-nodes-and-logs.journey.yaml
       - suites/projects/multi-project-isolation.journey.yaml
       - suites/projects/worktree-scope.journey.yaml
   - name: auth-secured
