@@ -243,7 +243,18 @@
     "failedToLoadContent": "Failed to load content",
     "detailsAria": "Package details",
     "pluginDetailsAria": "Plugin details",
-    "readmeAria": "README"
+    "readmeAria": "README",
+    "share": "Share",
+    "shareTitle": "Share {name}",
+    "shareDescription": "Copy the CLI command or sanitized JSON spec. Tokens, secrets, and local paths are excluded.",
+    "shareCommandLabel": "Install command (CLI)",
+    "shareCopyCommand": "Copy command",
+    "sharePermissionsLabel": "Declared permissions",
+    "sharePermissionsEmpty": "No extra permissions declared.",
+    "shareCapabilitiesLabel": "Declared capabilities",
+    "shareSpecLabel": "Share spec (JSON)",
+    "shareCopySpec": "Copy JSON",
+    "shareDone": "Done"
   },
   "statusStrip": {
     "validManifest": "Valid manifest",

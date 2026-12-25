@@ -1,5 +1,5 @@
 // Loader
-export { initFederation, syncRemoteEntry, loadPageComponent, loadPluginModule, PageLoadError, resetFederation } from './widget-loader.js';
+export { initFederation, registerFederationRemotes, syncRemoteEntry, loadPageComponent, loadPluginModule, PageLoadError, resetFederation } from './widget-loader.js';
 export {
   loadPluginLocaleDictionary,
   getCachedPluginLocaleDictionary,

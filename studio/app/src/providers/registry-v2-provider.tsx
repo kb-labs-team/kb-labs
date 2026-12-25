@@ -5,7 +5,7 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path';
-import { initFederation, type StudioRegistryV2 } from '@kb-labs/studio-federation';
+import { registerFederationRemotes, type StudioRegistryV2 } from '@kb-labs/studio-federation';
 import { studioConfig } from '../config/studio.config';
 
 export interface KnownPluginRoute {
@@ -83,7 +83,6 @@ export function RegistryV2Provider({
     await refetch({ throwOnError: true });
   }, [refetch]);
 
-  const federationInitialized = React.useRef(false);
   const [federationReady, setFederationReady] = React.useState(false);
   const [knownRoutes, setKnownRoutes] = React.useState<KnownPluginRoute[]>([]);
 
@@ -91,10 +90,7 @@ export function RegistryV2Provider({
     if (!data?.plugins.length) {
       return;
     }
-    if (!federationInitialized.current) {
-      initFederation(data.plugins);
-      federationInitialized.current = true;
-    }
+    registerFederationRemotes(data.plugins);
     setFederationReady(true);
     setKnownRoutes((previous) => {
       const seen = new Set(previous.map((item) => `${item.pluginId}::${item.route}`));
