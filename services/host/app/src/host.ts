@@ -883,6 +883,9 @@ export async function createHostConfig(
       });
 
       const resolveGatewayOrigin = (): string => {
+        if (gatewayAddress?.trim()) {
+          return gatewayAddress.trim();
+        }
         const explicit = process.env.KB_GATEWAY_URL?.trim();
         if (explicit) {
           return explicit;
