@@ -1,0 +1,30 @@
+.wrap {
+  display: block;
+  margin: 1.25rem 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.img {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: blur(10px);
+  transform: scale(1.015);
+  transition: filter 260ms ease, transform 260ms ease;
+}
+
+.imgLoaded {
+  filter: blur(0);
+  transform: scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .img {
+    filter: none;
+    transform: none;
+    transition: none;
+  }
+}

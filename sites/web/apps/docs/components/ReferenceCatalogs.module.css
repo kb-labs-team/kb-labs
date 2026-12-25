@@ -1,0 +1,561 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.lead {
+  font-size: 0.92rem;
+  line-height: 1.6;
+  color: var(--fg-muted);
+  margin: 0 !important;
+}
+
+.inlineCode {
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
+  font-size: 0.84em;
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: 5px;
+  padding: 0.1em 0.35em;
+  color: var(--code-fg);
+}
+
+/* ─── Filter toolbar ────────────────────────────────────────────────── */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.searchBox {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 240px;
+}
+
+.searchIcon {
+  position: absolute;
+  left: 0.75rem;
+  color: var(--fg-subtle);
+  pointer-events: none;
+}
+
+.searchInput {
+  width: 100%;
+  height: 38px;
+  padding: 0 2.25rem 0 2.25rem;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 0.875rem;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.searchInput:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 16%, transparent);
+}
+
+.searchInput::-webkit-search-cancel-button {
+  display: none;
+}
+
+.clearBtn {
+  position: absolute;
+  right: 0.5rem;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-subtle);
+  cursor: pointer;
+}
+
+.clearBtn:hover {
+  color: var(--fg);
+  background: color-mix(in oklab, var(--fg) 6%, transparent);
+}
+
+.counter {
+  font-size: 0.8125rem;
+  color: var(--fg-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.segBtn {
+  height: 32px;
+  padding: 0 0.7rem;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.segBtn:hover {
+  color: var(--fg);
+}
+
+.segBtnActive {
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+/* ─── Group / area chips ────────────────────────────────────────────── */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 28px;
+  padding: 0 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease, transform 0.1s ease;
+}
+
+.chip:hover {
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+
+.chip:active {
+  transform: scale(0.96);
+}
+
+.chipActive {
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--line));
+  background: color-mix(in oklab, var(--accent) 11%, transparent);
+  color: var(--accent);
+}
+
+.chipMono {
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
+  font-size: 0.74rem;
+}
+
+.chipCount {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.7rem;
+  color: var(--fg-subtle);
+}
+
+.chipActive .chipCount {
+  color: color-mix(in oklab, var(--accent) 80%, var(--fg));
+}
+
+/* ─── Sections ──────────────────────────────────────────────────────── */
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: 2.25rem;
+  margin-top: 0.5rem;
+}
+
+.section {
+  scroll-margin-top: calc(var(--docs-header-height) + 1.5rem);
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 0.25rem;
+}
+
+.sectionTitle {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  font-size: 1.125rem !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.015em;
+  color: var(--fg);
+}
+
+.groupPrefix {
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace !important;
+  font-size: 0.95em !important;
+  background: none !important;
+  border: none !important;
+  padding: 0 !important;
+  color: var(--fg) !important;
+}
+
+.sectionCount {
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-subtle);
+  padding: 0.08rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ─── CLI command rows ──────────────────────────────────────────────── */
+.cmdRow {
+  padding: 0.85rem 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.cmdTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.cmdSig {
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace !important;
+  font-size: 0.875rem !important;
+  font-weight: 600;
+  background: none !important;
+  border: none !important;
+  padding: 0 !important;
+  color: var(--fg) !important;
+  overflow-wrap: anywhere;
+}
+
+.cmdDesc {
+  margin: 0 !important;
+  font-size: 0.86rem !important;
+  line-height: 1.5 !important;
+  color: var(--fg-muted) !important;
+}
+
+.flagsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.2rem;
+}
+
+.flagPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  white-space: nowrap;
+}
+
+.flagName {
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace !important;
+  font-size: 0.74rem !important;
+  background: none !important;
+  border: none !important;
+  padding: 0 !important;
+  color: var(--fg) !important;
+}
+
+.flagType {
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
+  font-size: 0.68rem;
+  color: var(--fg-subtle);
+}
+
+/* ─── Inline examples ───────────────────────────────────────────────── */
+.examples {
+  margin-top: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.examplesSummary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.85rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--fg-muted);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.examplesSummary:hover {
+  color: var(--fg);
+  background: color-mix(in oklab, var(--fg) 3%, transparent);
+}
+
+.examplesSummary::-webkit-details-marker {
+  display: none;
+}
+
+.examplesCount {
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-subtle);
+  margin-left: auto;
+}
+
+.examplesBody {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0.85rem;
+  border-top: 1px solid var(--line);
+  background: var(--code-block-bg);
+}
+
+.examplesPre {
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow-x: auto;
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
+  font-size: 0.78rem;
+  line-height: 1.6;
+  color: var(--fg);
+  flex: 1;
+  min-width: 0;
+}
+
+/* ─── Error rows ────────────────────────────────────────────────────── */
+.errRow {
+  padding: 0.85rem 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.errTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.errMetaLeft {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.errCode {
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace !important;
+  font-size: 0.82rem !important;
+  font-weight: 600;
+  color: var(--fg) !important;
+  background: var(--code-bg) !important;
+  border: 1px solid var(--code-border) !important;
+  border-radius: 5px;
+  padding: 0.12rem 0.45rem !important;
+  overflow-wrap: anywhere;
+}
+
+.httpBadge {
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.7rem;
+  color: var(--fg-muted);
+  padding: 0.1rem 0.42rem;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.retryBadge {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--fg-subtle);
+  padding: 0.1rem 0.42rem;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: transparent;
+}
+
+.retryYes {
+  color: #22c55e;
+  border-color: color-mix(in oklab, #22c55e 38%, var(--line));
+  background: color-mix(in oklab, #22c55e 9%, transparent);
+}
+
+.errMsg {
+  margin: 0 !important;
+  font-size: 0.875rem !important;
+  line-height: 1.5 !important;
+  color: var(--fg) !important;
+}
+
+.errHint {
+  margin: 0 !important;
+  font-size: 0.82rem !important;
+  line-height: 1.5 !important;
+  color: var(--fg-muted) !important;
+}
+
+.hintLabel {
+  color: var(--fg-subtle);
+  font-weight: 500;
+}
+
+/* ─── SDK grid ──────────────────────────────────────────────────────── */
+.sdkGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+  margin-top: 0.65rem;
+}
+
+.sdkCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.48rem 0.6rem 0.48rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  min-width: 0;
+  transition: border-color 0.12s ease;
+}
+
+.sdkCard:hover {
+  border-color: var(--line-strong);
+}
+
+.sdkName {
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace !important;
+  font-size: 0.78rem !important;
+  color: var(--fg) !important;
+  background: none !important;
+  border: none !important;
+  padding: 0 !important;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sdkRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.kindBadge {
+  font-family: var(--font-mono), ui-monospace, 'SF Mono', monospace;
+  font-size: 0.66rem;
+  padding: 0.08rem 0.38rem;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  color: var(--fg-muted);
+  background: var(--bg);
+}
+
+.kindType {
+  color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 30%, var(--line));
+  background: color-mix(in oklab, var(--accent) 7%, transparent);
+}
+
+/* ─── Copy icon button ──────────────────────────────────────────────── */
+.copyIconBtn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.12s ease, background 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
+}
+
+.copyIconBtn:hover {
+  color: var(--fg);
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.copyIconBtn:active {
+  transform: scale(0.92);
+}
+
+.copyIconBtnDone {
+  color: #22c55e;
+  animation: kbPop 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.empty {
+  padding: 2rem 1rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  text-align: center;
+  color: var(--fg-muted);
+  font-size: 0.875rem;
+}
+
+@media (max-width: 720px) {
+  .sdkGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .chip {
+    min-height: 34px;
+  }
+
+  .copyIconBtn {
+    width: 34px;
+    height: 34px;
+  }
+}

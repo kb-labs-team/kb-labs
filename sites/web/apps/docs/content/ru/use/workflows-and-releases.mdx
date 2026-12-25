@@ -1,0 +1,56 @@
+---
+title: "Воркфлоу, коммиты и релизы"
+description: "Предпросмотр планов коммитов, шаблоны релизов, параметризованные воркфлоу и подтверждение шагов в Activity Center."
+updatedAt: "2026-12-26"
+sourceHash: "5752a6729034"
+order: 8
+caseRefs: ["S-123", "S-322", "S-351", "S-354", "S-361"]
+keywords: ["воркфлоу", "release manager", "commit плагин", "activity center"]
+---
+
+Связка `@kb-labs/commit`, `@kb-labs/release` и **Workflows** превращает рутину коммитов и релизов в наглядные запуски с логами и ручными точками подтверждения.
+
+<StudioScreen
+  id="workflows-runs"
+  route="/workflows"
+  title="Воркфлоу, запуски и подтверждения"
+  layout="table"
+  highlights="Шаблоны релизов (dry-run, hotfix, full-release) и свои YAML-воркфлоу|Живая лента запусков, логи шагов и фильтры по статусу|Подтверждения прямо из Activity Center, синхронизированные с CLI"
+  caption="Запуск, просмотр логов и одобрение шагов внутри Studio."
+/>
+
+## Планы коммитов и шаблоны релизов
+
+<Tabs syncKey="interface">
+  <Tab label="Studio">
+    - **План коммита:** откройте `/p/commit`, чтобы проверить сгруппированные коммиты в режиме предпросмотра перед применением.
+    - **Шаблоны релизов:** в `/p/release` (или `/workflows`) доступны `dry-run`, `hotfix` и `full-release`. Шаблон `dry-run` работает в любом обычном JS/TS-репозитории без специальной настройки.
+    - **Подтверждения:** шаги с `builtin:approval` ставят запуск на паузу и создают карточку в **Activity Center** — одно решение сразу применяется и в CLI, и в Studio.
+  </Tab>
+  <Tab label="CLI">
+    Предпросмотр плана коммита без изменения индекса и файлов:
+
+    ```bash
+    kb commit plan show
+    kb commit commit --dry-run --json
+    ```
+
+    Список воркфлоу доступен по HTTP (`GET /api/v1/projects/<projectId>/workflow/workflows`), а запуски и логи удобно смотреть из терминала:
+
+    ```bash
+    kb workflow runs list
+    kb workflow runs view <run-id>
+    kb workflow runs logs <run-id>
+    ```
+  </Tab>
+</Tabs>
+
+## Запуск воркфлоу с параметрами
+
+<CommandExamples command="workflow run" match="--input" />
+
+Чтобы написать свой YAML-воркфлоу, переходите в [Первый воркфлоу](/ru/build/first-workflow).
+
+<AgentTask title="Проверить план коммитов и последние запуски" verify="kb workflow runs list --json">
+Выполни `kb commit plan show --json` (и `kb commit commit --dry-run --json`, если есть staged-изменения и подключён LLM-адаптер). Затем проверь `kb workflow runs list --json` и сообщи, ждёт ли какой-нибудь запуск подтверждения в Activity Center.
+</AgentTask>

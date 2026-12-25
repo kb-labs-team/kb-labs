@@ -1,0 +1,3266 @@
+{
+  "source": "core/platform/src/error-envelope/errors.catalog.json",
+  "version": 1,
+  "totalCodes": 314,
+  "environmentVariables": [
+    "KB_API_TOKEN",
+    "KB_AUTH_NO_BROWSER",
+    "KB_CREATE_BIN",
+    "KB_CREATE_DOWNLOAD_BASE_URL",
+    "KB_CREATE_INTERNAL_STARTUP_DEADLINE_UNIX_NANO",
+    "KB_CREATE_PROCESS_IDENTITY",
+    "KB_CREATE_PRODUCT_UI",
+    "KB_DEPLOY_BASE_REF",
+    "KB_DEVKIT_FAIL_LINES",
+    "KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY",
+    "KB_DEVKIT_REMOTE_CACHE_BUCKET",
+    "KB_DEVKIT_REMOTE_CACHE_ENDPOINT",
+    "KB_DEVKIT_REMOTE_CACHE_MODE",
+    "KB_DEVKIT_REMOTE_CACHE_PATH_STYLE",
+    "KB_DEVKIT_REMOTE_CACHE_PREFIX",
+    "KB_DEVKIT_REMOTE_CACHE_REGION",
+    "KB_DEVKIT_REMOTE_CACHE_SECRET_KEY",
+    "KB_DEV_INSTANCE",
+    "KB_DEV_PROJECT_ID",
+    "KB_DEV_PROJECT_ROOT",
+    "KB_DEV_RUNTIME_DIR",
+    "KB_DEV_SERVICE",
+    "KB_DOCS_BASE_URL",
+    "KB_ENV_HOME",
+    "KB_ENV_OFFSET",
+    "KB_ENV_SHELL",
+    "KB_GATEWAY_URL",
+    "KB_HEADLESS",
+    "KB_HOME",
+    "KB_HOST_CONTROL_TOKEN",
+    "KB_INSTALLATION_ID",
+    "KB_INSTALL_HOME",
+    "KB_JOURNEY_ADMIN_EMAIL",
+    "KB_JOURNEY_ADMIN_PASSWORD",
+    "KB_JOURNEY_ADMIN_TOKEN",
+    "KB_JOURNEY_API_TOKEN",
+    "KB_JOURNEY_CLI_PATH",
+    "KB_JOURNEY_FAILED_RUN_ID",
+    "KB_JOURNEY_HELLO_RUN_ID",
+    "KB_JOURNEY_MEMBER_EMAIL",
+    "KB_JOURNEY_MEMBER_PASSWORD",
+    "KB_JOURNEY_PLATFORM_ROOT",
+    "KB_JOURNEY_PROJECT_B_DIR",
+    "KB_JOURNEY_PROJECT_B_ID",
+    "KB_JOURNEY_PROJECT_DIR",
+    "KB_JOURNEY_REPO_ROOT",
+    "KB_JOURNEY_SUCCESS_RUN_ID",
+    "KB_JOURNEY_UNTRUSTED_GATEWAY_URL",
+    "KB_JOURNEY_UPDATED_INDEX_PATH",
+    "KB_JOURNEY_VIEWER_EMAIL",
+    "KB_JOURNEY_VIEWER_PASSWORD",
+    "KB_LOG_FILE",
+    "KB_NET_OFFSET",
+    "KB_NO_OPEN",
+    "KB_PLATFORM_ROOT",
+    "KB_PROJECT_ID",
+    "KB_PROJECT_ROOT",
+    "KB_SCENARIO_ANSWERS",
+    "KB_SCENARIO_SECRET",
+    "KB_SOCKET_HASH",
+    "KB_SOCKET_PATH",
+    "KB_STUDIO_PORT",
+    "KB_STUDIO_URL",
+    "KB_TELEMETRY",
+    "KB_TEST_DEADLINE_SCALE",
+    "KB_TEST_REGISTRY_URL",
+    "KB_URL_PASSWORD"
+  ],
+  "areas": [
+    {
+      "area": "auth",
+      "codes": [
+        {
+          "code": "KB_AUTH_CLOCK_SKEW",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The token time does not match the system clock.",
+          "hint": "Check the system time and time zone."
+        },
+        {
+          "code": "KB_AUTH_FORBIDDEN",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 403,
+          "message": "Permission denied: {permission}",
+          "hint": "Ask your administrator for the permission needed to perform this operation."
+        },
+        {
+          "code": "KB_AUTH_GATEWAY_UNREACHABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The gateway is unreachable.",
+          "hint": "Check that the host is running, see KB_HOST_UNREACHABLE."
+        },
+        {
+          "code": "KB_AUTH_IDENTITY_CONFLICT",
+          "stage": "login",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 403,
+          "message": "The external identity conflicts with an existing account or linking policy.",
+          "hint": "Sign in with the account's existing provider or ask an administrator to link this identity."
+        },
+        {
+          "code": "KB_AUTH_INVALID_CREDENTIALS",
+          "stage": "login",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 401,
+          "message": "The credentials are invalid.",
+          "hint": "Retry, or reset your credentials."
+        },
+        {
+          "code": "KB_AUTH_INVALID_CURRENT_PASSWORD",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 400,
+          "message": "Current password is incorrect",
+          "hint": "Check the current password and retry the password change."
+        },
+        {
+          "code": "KB_AUTH_INVALID_INVITE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 422,
+          "message": "The invitation is invalid, expired, or already used.",
+          "hint": "Ask the administrator who invited you to send a new invitation."
+        },
+        {
+          "code": "KB_AUTH_INVALID_PASSWORD_RESET",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 400,
+          "message": "This reset link is invalid, expired, or already used.",
+          "hint": "Ask an administrator to issue a new password reset link."
+        },
+        {
+          "code": "KB_AUTH_LAST_ADMIN",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The last active administrator cannot be demoted or disabled.",
+          "hint": "Add another active tenant administrator before changing this account."
+        },
+        {
+          "code": "KB_AUTH_LOCKED_OUT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "No administrator access is available.",
+          "hint": "Run \"kb-create doctor --recover\"."
+        },
+        {
+          "code": "KB_AUTH_MCP_CREDENTIAL_REQUIRED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 401,
+          "message": "This credential cannot authenticate to secured MCP.",
+          "hint": "Use a user access token from \"kb auth login --gateway-url {gatewayUrl} --email <email>\", an API token created with \"kb auth tokens\", or a machine access token issued by POST /auth/token. The opaque credential from POST /hosts/register authenticates host connections only."
+        },
+        {
+          "code": "KB_AUTH_MODE_MISMATCH",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The client expects authentication mode {expected} but the host runs in {actual}.",
+          "hint": "Align the client with the installed access mode."
+        },
+        {
+          "code": "KB_AUTH_OWNER_PROTECTED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The installation Owner account is protected against this modification.",
+          "hint": "Sign in as the reauthenticated Owner or use kb-create doctor --recover on the host machine."
+        },
+        {
+          "code": "KB_AUTH_PRIVILEGE_ESCALATION",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 403,
+          "message": "Operation exceeds the caller's authorization ceiling.",
+          "hint": "Ask an administrator holding all affected permissions in this scope to perform the change."
+        },
+        {
+          "code": "KB_AUTH_PROJECT_SCOPE_REQUIRED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "An explicit project scope is required for this operation.",
+          "hint": "Supply a valid projectId or run the command from a registered project directory."
+        },
+        {
+          "code": "KB_AUTH_RECOVERY_INVALID",
+          "stage": "login",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 401,
+          "message": "The recovery code is invalid, expired, or already used.",
+          "hint": "Run kb-create doctor --recover on the stopped host to generate a fresh recovery code."
+        },
+        {
+          "code": "KB_AUTH_REQUIRED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 401,
+          "message": "Authentication is required.",
+          "hint": "Run \"kb auth login --gateway-url {gatewayUrl} --email <email>\" and enter your password at the prompt, or provide it with --password-stdin."
+        },
+        {
+          "code": "KB_AUTH_SESSION_REVOKED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 401,
+          "message": "The saved Gateway session was revoked.",
+          "hint": "Run \"kb auth login --gateway-url {gatewayUrl} --email <email>\" and enter your password at the prompt, or provide it with --password-stdin."
+        },
+        {
+          "code": "KB_AUTH_TOKEN_EXPIRED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 401,
+          "message": "Your session token has expired and could not be refreshed.",
+          "hint": "Run \"kb auth login --gateway-url {gatewayUrl} --email <email>\" and enter your password at the prompt, or provide it with --password-stdin."
+        },
+        {
+          "code": "KB_AUTH_TOKEN_REISSUE_REQUIRED",
+          "stage": "recover",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 401,
+          "message": "This access token no longer satisfies the Gateway token contract.",
+          "hint": "For a machine client, exchange its clientId and clientSecret at POST /auth/token or rotate its refreshToken at POST /auth/refresh. For a user client, refresh its session at POST /auth/refresh/cli or sign in again with \"kb auth login --gateway-url {gatewayUrl} --email <email>\"."
+        },
+        {
+          "code": "KB_AUTH_USER_INACTIVE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 401,
+          "message": "The user account for this Gateway session is inactive.",
+          "hint": "Ask an administrator to reactivate the account, then run \"kb auth login --gateway-url {gatewayUrl} --email <email>\" and enter your password at the prompt, or provide it with --password-stdin."
+        },
+        {
+          "code": "KB_MARKETPLACE_AUTH_FAILED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 401,
+          "message": "Marketplace could not authenticate with the configured source.",
+          "hint": "Check the configured source credential, then run `kb marketplace install {package} --scope {scope}`."
+        }
+      ]
+    },
+    {
+      "area": "config",
+      "codes": [
+        {
+          "code": "KB_ADAPTER_CONFIG_REQUIRED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "Required adapter configuration value {path} is missing.",
+          "hint": "Run `{nextCommand}` to configure the required adapter option."
+        },
+        {
+          "code": "KB_CONFIG_APPLY_FAILED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The configuration overlay could not be applied.",
+          "hint": "Check the overlay path and the `kb-env` operation log, then retry the profile operation."
+        },
+        {
+          "code": "KB_CONFIG_CONFLICT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The configuration file {path} was changed by another writer.",
+          "hint": "Reload the file and repeat the change."
+        },
+        {
+          "code": "KB_CONFIG_INVALID",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 400,
+          "message": "Configuration value {path} is invalid.",
+          "hint": "Provide a valid value for {path} (see the cause) and retry; \"kb config get {path}\" shows the current one."
+        },
+        {
+          "code": "KB_CONFIG_LLM_KEY_INVALID",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 502,
+          "message": "The LLM provider {provider} rejected the API key.",
+          "hint": "Replace the key under the LLM settings in kb.config.json."
+        },
+        {
+          "code": "KB_CONFIG_LLM_PROVIDER_TIMEOUT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The LLM provider did not respond before the request timed out.",
+          "hint": "Check provider availability and platform.adapterOptions.llm.baseURL with `kb config get platform.adapterOptions.llm.baseURL --scope platform --json`, then retry."
+        },
+        {
+          "code": "KB_CONFIG_LLM_PROVIDER_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The LLM provider could not be reached or returned an invalid response.",
+          "hint": "Check platform.adapterOptions.llm.baseURL with `kb config get platform.adapterOptions.llm.baseURL --scope platform --json`, then retry."
+        },
+        {
+          "code": "KB_CONFIG_LLM_QUOTA",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The quota or budget for LLM provider {provider} is exhausted.",
+          "hint": "Top up the quota or switch to another model."
+        },
+        {
+          "code": "KB_CONFIG_LOAD_FAILED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The deployment configuration could not be loaded.",
+          "hint": "Check the path passed to `kb-deploy --config` and verify the file is readable."
+        },
+        {
+          "code": "KB_CONFIG_OVERLAY_NOT_FOUND",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The configuration overlay does not exist.",
+          "hint": "Check the profile's `config:` path, then rerun `kb-env up <profile> --fresh`."
+        },
+        {
+          "code": "KB_CONFIG_READ_ONLY",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 403,
+          "message": "Platform configuration is read-only in this deployment.",
+          "hint": "Manage platform configuration through your deployment or GitOps workflow."
+        },
+        {
+          "code": "KB_CONFIG_SECRET_MISSING",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 400,
+          "message": "The configuration references {variable}, which has no value.",
+          "hint": "Set the environment variable or store the secret, then retry."
+        },
+        {
+          "code": "KB_CONFIG_SECRET_PLAINTEXT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 400,
+          "message": "Refusing to store a plain secret at {path}.",
+          "hint": "Put the secret in an environment variable and store a reference: {example}. Use --allow-plain-secret only for throwaway local values."
+        },
+        {
+          "code": "KB_CONFIG_UNKNOWN_KEY",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 400,
+          "message": "Unknown configuration key {path}.",
+          "hint": "{suggestion} Run \"kb config show\" to list the keys that are set."
+        },
+        {
+          "code": "KB_DEPLOYMENT_AUTH_REQUIRED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "Cloud and Kubernetes deployments require Gateway authentication.",
+          "hint": "Set gateway.access.mode to secured and remove gateway.auth.enabled=false from the deployment config."
+        },
+        {
+          "code": "KB_DEPLOYMENT_TOPOLOGY_REQUIRED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "The platform deployment topology is missing from platform.deployment.topology.",
+          "hint": "Set platform.deployment.topology in the producer configuration: kb-create writes local, release images provide cloud, and Helm writes k8s."
+        },
+        {
+          "code": "KB_ENV_PROFILE_MISMATCH",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The live environment cannot switch to a profile with a different plugin set.",
+          "hint": "Run `kb-env up <profile> --fresh` to install the requested plugin set."
+        }
+      ]
+    },
+    {
+      "area": "host",
+      "codes": [
+        {
+          "code": "KB_GATEWAY_RECOVERY_FAILED",
+          "stage": "recover",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Gateway recovery failed.",
+          "hint": "Inspect the recovery diagnostics and Gateway database state, then retry."
+        },
+        {
+          "code": "KB_HOST_ADAPTER_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Adapter {slot} is unavailable: {reason}.",
+          "hint": "Start or configure the adapter under adapters.{slot} in kb.config.json."
+        },
+        {
+          "code": "KB_HOST_ALREADY_RUNNING",
+          "stage": "start",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The KB Labs host is already running.",
+          "hint": "Use `{nextCommand}` to inspect or stop the already-running host."
+        },
+        {
+          "code": "KB_HOST_CONTROL_UNAUTHORIZED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The launcher control channel rejected the request token.",
+          "hint": "Read the current token from control.json in the launcher state directory."
+        },
+        {
+          "code": "KB_HOST_CONTROL_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The launcher control channel is unavailable.",
+          "hint": "Start the launcher or the desktop shell."
+        },
+        {
+          "code": "KB_HOST_EXPOSURE_REFUSED",
+          "stage": "start",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Refusing to expose the host without authentication on a non-loopback address.",
+          "hint": "Enable authentication or bind to a loopback address."
+        },
+        {
+          "code": "KB_HOST_FOLDER_PICKER_UNAVAILABLE",
+          "stage": "add-project",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "The Host could not open a native folder chooser.",
+          "hint": "Enter an absolute path visible to Host, or run Host in a desktop session. On Linux, install zenity or kdialog."
+        },
+        {
+          "code": "KB_HOST_IDENTITY_MISMATCH",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The Gateway identifies as installation {actualInstallationId}, not the active platform root {expectedPlatformRoot} ({expectedInstallationId}).",
+          "hint": "Run \"kb-create start --platform-root {expectedPlatformRoot}\" and retry the command."
+        },
+        {
+          "code": "KB_HOST_OPERATION_LOCK_UNSUPPORTED",
+          "stage": "start",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Installation operation locks are supported only on Linux and macOS.",
+          "hint": "Run this command on a Linux or macOS host."
+        },
+        {
+          "code": "KB_HOST_PROCESS_IDENTITY_STALE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The recorded host process identity is stale and the process cannot be safely signalled.",
+          "hint": "Check the recorded Gateway health URL to identify the live listener. Do not signal an unverified process. After confirming it is unrelated or stopping it through its owner, remove only the named stale record and retry; a still-held Gateway port is reported as KB_INSTALL_PORT_IN_USE."
+        },
+        {
+          "code": "KB_HOST_SERVICE_ADDRESS_INVALID",
+          "stage": "start",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The host {service} address passed to this runtime is not a valid HTTP URL.",
+          "hint": "Start the host with kb-create start so it can pass live host service addresses to this runtime."
+        },
+        {
+          "code": "KB_HOST_SERVICE_ADDRESS_MISSING",
+          "stage": "start",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "The host {service} address was not passed to this runtime.",
+          "hint": "Start the host with kb-create start so it can pass live host service addresses to this runtime."
+        },
+        {
+          "code": "KB_HOST_SPEC_INVALID",
+          "stage": "start",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The host specification in the installation receipt is invalid: {reason}.",
+          "hint": "Run \"kb-create doctor --fix\" or reinstall with \"kb-create apply\"."
+        },
+        {
+          "code": "KB_HOST_START_FAILED",
+          "stage": "start",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The host process failed while starting.",
+          "hint": "Read the reason in the log and report the correlationId if it is unclear."
+        },
+        {
+          "code": "KB_HOST_STATE_DIR_UNWRITABLE",
+          "stage": "start",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Cannot write to the state directory {path}.",
+          "hint": "Fix the directory permissions or free disk space."
+        },
+        {
+          "code": "KB_HOST_STOP_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The host process {pid} did not stop.",
+          "hint": "Run \"kb-create stop\" again, or end the process manually and remove the stale pid file."
+        },
+        {
+          "code": "KB_HOST_STUDIO_ASSETS_MISSING",
+          "stage": "start",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Studio is enabled but its built files were not found: {dir}.",
+          "hint": "Reinstall or update KB Labs so the Studio bundle is present, or point gateway.studio.dir at a built Studio directory, or disable gateway.studio."
+        },
+        {
+          "code": "KB_HOST_UNHEALTHY",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The host responds but module {module} is unhealthy.",
+          "hint": "Run \"kb-create restart\" or \"kb-create doctor\"."
+        },
+        {
+          "code": "KB_HOST_UNREACHABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The KB Labs host is not running: cannot connect to {address}.",
+          "hint": "Run \"kb-create start\", or \"kb-create doctor\" if the host should already be running."
+        },
+        {
+          "code": "KB_HOST_VERSION_SKEW",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The launcher or CLI version {client} does not match the host version {host}.",
+          "hint": "Run \"kb-create update\"."
+        },
+        {
+          "code": "KB_RESTART_WORK_IN_FLIGHT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The host has active work and cannot be restarted.",
+          "hint": "Wait for active work to finish, or rerun with `{interruptCommand}`."
+        }
+      ]
+    },
+    {
+      "area": "install",
+      "codes": [
+        {
+          "code": "KB_CLI_PLATFORM_VERSION_UNAVAILABLE",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The platform version cannot be read from the resolved root.",
+          "hint": "Run `kb-create doctor --platform-root <platform-root>` to inspect the root, then restore its platform receipt or the core-runtime package manifest."
+        },
+        {
+          "code": "KB_INSTALL_APPLY_FAILED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The operation did not reach a verified installation.",
+          "hint": "Inspect the local log and the diagnostic dossier, fix the reported prerequisite, or run \"kb-create doctor --fix\"."
+        },
+        {
+          "code": "KB_INSTALL_ARTIFACT_MANIFEST_MISMATCH",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The artifact manifest does not match the installed artifact {artifact}.",
+          "hint": "Retry the installation; if it persists report the correlationId."
+        },
+        {
+          "code": "KB_INSTALL_BOOTSTRAP_CREDENTIAL_LOCKED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The first-administrator credential cannot be replaced after bootstrap completes.",
+          "hint": "Stop the host, then run `kb-create doctor --platform-root <platform-root> --recover --email <email> --generate --yes`; restart with `kb-create start --platform-root <platform-root>`."
+        },
+        {
+          "code": "KB_INSTALL_CONFIG_REQUIRED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Required configuration is missing or conflicting: {field}.",
+          "hint": "Provide the configuration value or run the wizard to complete it."
+        },
+        {
+          "code": "KB_INSTALL_CONFIRMATION_REQUIRED",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "This operation requires explicit confirmation.",
+          "hint": "Run the command in an interactive terminal and confirm the operation when prompted."
+        },
+        {
+          "code": "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE",
+          "stage": "recover",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The operation failed and the diagnostic dossier could not be written.",
+          "hint": "Inspect the local operation log."
+        },
+        {
+          "code": "KB_INSTALL_DOCTOR_INPUT_INVALID",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Installed manifest diagnostics could not be prepared.",
+          "hint": "Install exact artifacts that ship matching manifests."
+        },
+        {
+          "code": "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The Gateway address index at {path} cannot be used: {reason}.",
+          "hint": "Remove the derived index with `{removeCommand}`, then run `{repairCommand}` to rebuild it from the installation receipt."
+        },
+        {
+          "code": "KB_INSTALL_INCOMPATIBLE_COMPONENTS",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 409,
+          "message": "Selected components are incompatible.",
+          "hint": "Choose compatible versions or pass an explicit supported provider."
+        },
+        {
+          "code": "KB_INSTALL_INDEX_SCHEMA_UNSUPPORTED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The release index uses a schema this launcher does not support.",
+          "hint": "Update the launcher (kb-create update, or download the current launcher) and retry."
+        },
+        {
+          "code": "KB_INSTALL_INPUT_REQUIRED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "A required installation input is missing.",
+          "hint": "Supply the missing input as a flag, in the request JSON, or through the wizard."
+        },
+        {
+          "code": "KB_INSTALL_INTERRUPTED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The installation was interrupted.",
+          "hint": "Run \"kb-create apply\" again; it resumes from where it stopped."
+        },
+        {
+          "code": "KB_INSTALL_LAUNCHER_TOO_OLD",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Platform {platform} requires launcher {minLauncherVersion} or newer, but this is {launcher}.",
+          "hint": "Run kb-create update, or download the current launcher, then retry."
+        },
+        {
+          "code": "KB_INSTALL_LAYOUT_UNSUPPORTED",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The platform root is not in the supported versioned layout.",
+          "hint": "Reinstall the platform into a fresh writable path with `kb-create install --platform-root NEW_ROOT`."
+        },
+        {
+          "code": "KB_INSTALL_LOG_UNAVAILABLE",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The local operation log could not be created.",
+          "hint": "Check that the platform root is writable."
+        },
+        {
+          "code": "KB_INSTALL_MANIFEST_PROJECTION_INVALID",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The installation manifest contains fields that cannot be projected.",
+          "hint": "Correct the reported manifest fields, then rerun `kb-create doctor`."
+        },
+        {
+          "code": "KB_INSTALL_MEMORY_INSUFFICIENT",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The platform install needs at least {minimum} of available memory; {available} is available.",
+          "hint": "Close memory-heavy applications or increase the machine memory, then run `kb-create install` again."
+        },
+        {
+          "code": "KB_INSTALL_NETWORK_UNREACHABLE",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Cannot reach the release index or registry at {url}.",
+          "hint": "Check your network or proxy settings and retry."
+        },
+        {
+          "code": "KB_INSTALL_NO_DISK_SPACE",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Not enough disk space in {path}: {needed} needed, {available} available.",
+          "hint": "Free up disk space or choose another directory with --platform-root."
+        },
+        {
+          "code": "KB_INSTALL_NO_WRITE_ACCESS",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Cannot write to the platform directory {path}.",
+          "hint": "Choose another directory with --platform-root or fix its permissions."
+        },
+        {
+          "code": "KB_INSTALL_NODE_MISSING",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Required Node.js or package manager version is missing: {requirement}.",
+          "hint": "Install the required version or use the bundled runtime."
+        },
+        {
+          "code": "KB_INSTALL_OFFLINE_ARTIFACT_MISSING",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Artifact {artifact} is unavailable from the local cache.",
+          "hint": "Run without --offline to download the artifact, or restore its checksum-verified entry in the V2 cache."
+        },
+        {
+          "code": "KB_INSTALL_OPERATION_CANCELLED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The operation was cancelled.",
+          "hint": "Rerun the command and confirm when prompted to continue."
+        },
+        {
+          "code": "KB_INSTALL_OPERATION_FAILED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The operation failed.",
+          "hint": "Inspect the local log and include the correlationId in a report."
+        },
+        {
+          "code": "KB_INSTALL_OPERATION_IN_PROGRESS",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Another launcher operation is already running (process {pid}).",
+          "hint": "Wait for it to finish, then rerun the command."
+        },
+        {
+          "code": "KB_INSTALL_PACKAGE_MANAGER_KILLED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The package manager was killed, likely out of memory. The tuned install peaked at 992.3 MiB RSS (the unbounded run reached 1.14 GiB); this install requires 1.20 GiB available memory.",
+          "hint": "Free memory, then rerun `kb-create install`."
+        },
+        {
+          "code": "KB_INSTALL_PLAN_ARTIFACT_IDENTITY_INVALID",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The resolved plan contains more than one record for artifact {artifact}.",
+          "hint": "Use a current sealed release index and kb-create launcher; if the error persists, report the correlationId."
+        },
+        {
+          "code": "KB_INSTALL_PORT_IN_USE",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Port {port} is used by another application.",
+          "hint": "Inspect port {port} with `lsof -nP -iTCP:{port} -sTCP:LISTEN`, then rerun `kb-create {operation}`."
+        },
+        {
+          "code": "KB_INSTALL_PROJECT_REGISTRATION_FAILED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The platform is installed, but the selected project is not registered.",
+          "hint": "Complete the project registration commands for this installation."
+        },
+        {
+          "code": "KB_INSTALL_PROJECT_SELECTION_CHANGED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "The selected project differs from the project recorded by this installation.",
+          "hint": "Complete the project registration commands for this installation."
+        },
+        {
+          "code": "KB_INSTALL_PROVENANCE_MISMATCH",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Installed package {package} differs at {field}: expected {expected}, actual {actual} (path {packagePath}; digest version {digestVersion}).",
+          "hint": "Inspect {packagePath}; compare {field}, expected {expected} and actual {actual} using {digestVersion}, then rerun kb-create install."
+        },
+        {
+          "code": "KB_INSTALL_PROVIDER_AMBIGUOUS",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "Capability {capability} has more than one compatible provider.",
+          "hint": "Specify which provider to use with --provider."
+        },
+        {
+          "code": "KB_INSTALL_PROVIDER_UNRESOLVED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "No adapter provides the required capability {capability}.",
+          "hint": "Select a provider explicitly with --provider."
+        },
+        {
+          "code": "KB_INSTALL_RECEIPT_UNAVAILABLE",
+          "stage": "recover",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The active install receipt could not be read.",
+          "hint": "Run `kb-create install` to create the platform, or restore a named snapshot."
+        },
+        {
+          "code": "KB_INSTALL_RECOVERY_FAILED",
+          "stage": "recover",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The recovery operation did not reach a verified state.",
+          "hint": "Inspect the local log and the diagnostic dossier, then retry with the named receipt or snapshot."
+        },
+        {
+          "code": "KB_INSTALL_RECOVERY_HOST_RUNNING",
+          "stage": "recover",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Recovery needs the host to be stopped, but it is running.",
+          "hint": "Run \"kb-create stop\", recover, then \"kb-create start\"."
+        },
+        {
+          "code": "KB_INSTALL_RECOVERY_UNAVAILABLE",
+          "stage": "recover",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The installed platform does not ship a recovery tool.",
+          "hint": "Update the platform with \"kb-create update\", then retry."
+        },
+        {
+          "code": "KB_INSTALL_RELEASE_ID_MISSING",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The install result did not include a release identifier.",
+          "hint": "Inspect the remote install log and correct the install failure before retrying."
+        },
+        {
+          "code": "KB_INSTALL_RELEASE_INDEX_INVALID",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The release index is corrupted or its signature does not match.",
+          "hint": "Retry the command; if it persists report the correlationId (this is a KB Labs problem)."
+        },
+        {
+          "code": "KB_INSTALL_RELEASE_INDEX_UNREADABLE",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "The release index at {path} cannot be read.",
+          "hint": "Check the --index path and file permissions."
+        },
+        {
+          "code": "KB_INSTALL_RESOURCE_CHECK_FAILED",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The launcher could not check available memory and disk space.",
+          "hint": "Check that the platform root is on a mounted writable filesystem, then run `kb-create install` again."
+        },
+        {
+          "code": "KB_INSTALL_ROLLBACK_FAILED",
+          "stage": "recover",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The rollback did not succeed; the snapshot is at {snapshot}.",
+          "hint": "Restore the snapshot manually and report the correlationId."
+        },
+        {
+          "code": "KB_INSTALL_SCENARIO_INVALID",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "The scenario could not be compiled.",
+          "hint": "Inspect the scenario answers and the manifest requirements."
+        },
+        {
+          "code": "KB_INSTALL_SECRET_INPUT_INVALID",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "A secret input could not be stored.",
+          "hint": "Pass --secret-env requirement=ENV_VAR and set the environment variable."
+        },
+        {
+          "code": "KB_INSTALL_SECRET_STATE_CHANGED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The installation secret state changed underneath this operation.",
+          "hint": "Rerun `kb-create apply --platform-root <platform-root>` to apply changes to the current state."
+        },
+        {
+          "code": "KB_INSTALL_SECRET_STORE_UNSUPPORTED",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The platform secret state uses a format this launcher cannot safely read.",
+          "hint": "Preserve the existing platform root, then run `kb-create install --platform-root NEW_ROOT` with a new empty path."
+        },
+        {
+          "code": "KB_INSTALL_SERVICE_GRAPH_MISMATCH",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The rendered service graph does not match the resolved plan or the running services.",
+          "hint": "Run \"kb-create doctor --fix\" to rebuild generated files from the install receipt."
+        },
+        {
+          "code": "KB_INSTALL_SHIM_DANGLING",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The managed `kb` command points to a platform root without a valid installation receipt.",
+          "hint": "Run `kb-create doctor --fix --platform-root <platform-root>` to point the command at the live installation."
+        },
+        {
+          "code": "KB_INSTALL_TOOLCHAIN_UNSUPPORTED",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Runtime preflight failed: the installed toolchain is not supported.",
+          "hint": "Use the supported Node.js major and pnpm 11.x, or update the runtime and retry."
+        },
+        {
+          "code": "KB_INSTALL_UNSUPPORTED_PLATFORM",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "{os}/{arch} is not a supported platform.",
+          "hint": "Run the same command on a supported Linux or macOS system."
+        },
+        {
+          "code": "KB_INSTALL_WIZARD_INPUT_INVALID",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "A wizard answer is invalid.",
+          "hint": "Choose one of the displayed compatible options."
+        }
+      ]
+    },
+    {
+      "area": "plugin",
+      "codes": [
+        {
+          "code": "ACQUIRE_TIMEOUT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "No worker became available within {acquireTimeoutMs} ms.",
+          "hint": "Run `kb health` to inspect worker pool capacity, then retry when a worker is available."
+        },
+        {
+          "code": "KB_ADAPTER_CREDENTIALS_MISSING",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Adapter {service} is bound but is missing required credential {credential}.",
+          "hint": "Set {credential} or configure it at platform scope at {path} with `{command}`. No request was sent."
+        },
+        {
+          "code": "KB_ADAPTER_MANIFEST_LOAD",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 422,
+          "message": "The adapter package manifest could not be loaded.",
+          "hint": "Correct the adapter manifest, rebuild the adapter package, then run `kb marketplace plugins doctor --scope platform` to verify it."
+        },
+        {
+          "code": "KB_ADAPTER_NOT_CONFIGURED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "Service {service} is not configured.",
+          "hint": "Run `{command}` to bind an installed adapter for this capability."
+        },
+        {
+          "code": "KB_ADAPTER_NOT_INSTALLED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Adapter package {package} is not installed on this platform.",
+          "hint": "kb marketplace install {package} --scope platform"
+        },
+        {
+          "code": "KB_ADAPTER_OPERATION_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The {slot} adapter failed during {operation}.",
+          "hint": "Run `kb logs query` to inspect the adapter failure, correct the underlying issue, then retry the operation."
+        },
+        {
+          "code": "KB_ADAPTER_PROJECT_SCOPE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Project adapter configuration at {path} is unsupported.",
+          "hint": "Move `platform.adapters` and `platform.adapterOptions` to the platform config and retry."
+        },
+        {
+          "code": "KB_ADAPTER_SLOT_MISMATCH",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Adapter package {package} does not declare platform slot {slot}.",
+          "hint": "Install a provider that declares {slot} with `kb marketplace install <pkg> --scope platform`, then retry."
+        },
+        {
+          "code": "KB_AGENT_NOT_FOUND",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "Agent ID {agentId} is not registered in the Agents plugin.",
+          "hint": "Use an agent ID registered by the Agents plugin, then retry this request."
+        },
+        {
+          "code": "KB_ANALYTICS_PERSISTENCE_VOLATILE",
+          "stage": "run",
+          "severity": "warning",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 200,
+          "message": "Analytics history is kept in memory and resets when the host restarts.",
+          "hint": "Run `kb marketplace install @kb-labs/adapters-analytics-sqlite --scope platform`, then `kb adapter bind analytics @kb-labs/adapters-analytics-sqlite` to retain analytics history across host restarts."
+        },
+        {
+          "code": "KB_ANALYTICS_STATS_UNSUPPORTED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 501,
+          "message": "The analytics adapter cannot read aggregate statistics.",
+          "hint": "Configure `platform.adapters.analytics` in `kb.config.json` with an adapter that implements `getStats()`."
+        },
+        {
+          "code": "KB_MARKETPLACE_ADAPTER_SELECTED",
+          "stage": "extend",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 409,
+          "message": "Adapter {package} is selected for platform slot {slot}.",
+          "hint": "Run `kb adapter unbind {slot}`, then retry the Marketplace uninstall."
+        },
+        {
+          "code": "KB_MARKETPLACE_IDENTITY_RESERVED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The Registry reserves this identity and does not publish a package for it.",
+          "hint": "Publish the reserved identity in the Registry, then run `kb marketplace install {package} --scope {scope}`."
+        },
+        {
+          "code": "KB_MARKETPLACE_INSTALL_FAILED",
+          "stage": "extend",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 422,
+          "message": "Marketplace could not install {package} through {sourceName}.",
+          "hint": "Inspect the correlated Marketplace log, correct the package-manager cause, then run `kb marketplace install {package} --scope {scope}`."
+        },
+        {
+          "code": "KB_MARKETPLACE_INTEGRITY_MISMATCH",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 502,
+          "message": "The requested package version does not match its immutable Marketplace integrity pin.",
+          "hint": "Do not use this version. Verify the source publication, then run `kb marketplace install {package} --scope {scope}` after correcting it."
+        },
+        {
+          "code": "KB_MARKETPLACE_LOCK_INVALID",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 422,
+          "message": "Marketplace lock {path} is invalid: {reason}",
+          "hint": "Repair the file and run `kb marketplace sync --scope {scope}`."
+        },
+        {
+          "code": "KB_MARKETPLACE_MUTATION_BUSY",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "Another Marketplace mutation is in progress for this platform.",
+          "hint": "Wait for the active install, update, or removal to finish, then retry the Marketplace command."
+        },
+        {
+          "code": "KB_MARKETPLACE_PACKAGE_INVALID",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 422,
+          "message": "Marketplace could not use the requested package.",
+          "hint": "Check the package metadata and classification, then retry the Marketplace operation."
+        },
+        {
+          "code": "KB_MARKETPLACE_PACKAGE_TOO_FRESH",
+          "stage": "extend",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 422,
+          "message": "The requested package or one of its dependencies is inside the registry release-age window.",
+          "hint": "Wait until the package and its dependencies satisfy the configured minimum release age, then run `kb marketplace install {package} --scope {scope}`."
+        },
+        {
+          "code": "KB_MARKETPLACE_PLATFORM_ARTIFACT_PINS_MISSING",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The installed platform is missing kb-create's sealed artifact overrides. No package was installed.",
+          "hint": "Restore the sealed artifact overrides with kb-create update, then retry the exact install command shown by the Marketplace refusal."
+        },
+        {
+          "code": "KB_MARKETPLACE_PROVENANCE_REQUIRED",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 409,
+          "message": "The Marketplace lock entry does not record its source provenance.",
+          "hint": "Reinstall the package to record provenance: `kb marketplace install {package} --scope {scope}`."
+        },
+        {
+          "code": "KB_MARKETPLACE_REGISTRY_INTEGRITY",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The package integrity could not be verified from the registry.",
+          "hint": "Publish the package to the configured registry and verify its integrity metadata before retrying deployment."
+        },
+        {
+          "code": "KB_MARKETPLACE_RESOLUTION_FAILED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 502,
+          "message": "Marketplace could not resolve the requested package.",
+          "hint": "Check the configured source URL, then run `kb marketplace install {package} --scope {scope}`."
+        },
+        {
+          "code": "KB_MARKETPLACE_SIGNATURE_INVALID",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 502,
+          "message": "The Marketplace Registry signature could not be verified.",
+          "hint": "Check the configured Registry signing key and publication, then run `kb marketplace install {package} --scope {scope}`."
+        },
+        {
+          "code": "KB_MARKETPLACE_TRANSPORT_FAILED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 502,
+          "message": "Marketplace could not reach the configured source.",
+          "hint": "Check the configured source URL and network access, then run `kb marketplace install {package} --scope {scope}`."
+        },
+        {
+          "code": "KB_MARKETPLACE_VERSION_IMMUTABLE",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "Published version {installedVersion} is immutable and its registry integrity differs from the installed pin.",
+          "hint": "Publish a higher version, then run `kb marketplace install {package}@latest --scope {scope}`."
+        },
+        {
+          "code": "KB_MARKETPLACE_VERSION_NOT_HIGHER",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "Marketplace can only install a version higher than the installed version {installedVersion}.",
+          "hint": "Publish a version higher than {installedVersion}, then run `kb marketplace update {package} --scope {scope}`."
+        },
+        {
+          "code": "KB_PLUGIN_ABORTED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The plugin operation was cancelled before it completed.",
+          "hint": "Retry the command. If cancellation was unexpected, inspect the plugin logs and retry."
+        },
+        {
+          "code": "KB_PLUGIN_COMMAND_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Plugin command {command} in {plugin} {failureReason}.",
+          "hint": "Run \"kb logs query --correlation-id {correlationId}\" to inspect the failure details and stack, then fix the reported plugin issue."
+        },
+        {
+          "code": "KB_PLUGIN_COMMAND_SHADOWED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Command {command} is hidden: plugin {plugin} is shadowed by a built-in command.",
+          "hint": "Run \"kb marketplace plugins doctor\" for details."
+        },
+        {
+          "code": "KB_PLUGIN_CONTRACT_VIOLATION",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Plugin command violated the command result contract.",
+          "hint": "Return command data from the handler, or return a typed failure with a catalogued code, message, and hint."
+        },
+        {
+          "code": "KB_PLUGIN_CRASHED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Plugin {plugin} crashed while running.",
+          "hint": "Retry; if it repeats, include the correlationId in a report."
+        },
+        {
+          "code": "KB_PLUGIN_INSTALL_FAILED",
+          "stage": "extend",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Installing plugin {plugin} failed.",
+          "hint": "Check the network and registry, then retry."
+        },
+        {
+          "code": "KB_PLUGIN_INTEGRITY_MISMATCH",
+          "stage": "extend",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Store entry for plugin {plugin} has integrity {actual}, expected {expected}.",
+          "hint": "Remove the store entry and reinstall the pinned version."
+        },
+        {
+          "code": "KB_PLUGIN_LOAD_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Plugin {plugin} could not be loaded.",
+          "hint": "Run \"kb marketplace plugins doctor\" to see the manifest or dependency problem."
+        },
+        {
+          "code": "KB_PLUGIN_NAMESPACE_RESERVED",
+          "stage": "extend",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The namespace {namespace} is reserved.",
+          "hint": "Choose another namespace, for example acme-{namespace}."
+        },
+        {
+          "code": "KB_PLUGIN_NAMESPACE_TAKEN",
+          "stage": "extend",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The namespace {namespace} is taken by package {owner}.",
+          "hint": "Choose another namespace or use the owning package."
+        },
+        {
+          "code": "KB_PLUGIN_NOT_FOUND",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "Plugin {plugin} was not found in the registry.",
+          "hint": "Check the exact package name and package source. If available, run `kb marketplace install {plugin}`; `kb marketplace plugins list` shows installed plugins."
+        },
+        {
+          "code": "KB_PLUGIN_NOT_INSTALLED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "Plugin is not installed in {scopeDescription}.",
+          "hint": "Run `kb marketplace plugins list --scope {scope}` to discover installed plugins."
+        },
+        {
+          "code": "KB_PLUGIN_PERMISSION_DENIED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Plugin {plugin} was denied the {permission} permission.",
+          "hint": "Grant the permission in the plugin settings if you trust it."
+        },
+        {
+          "code": "KB_PLUGIN_PLATFORM_DUPLICATE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Plugin {plugin} loads its own copy of the platform package {package}.",
+          "hint": "Make the platform package a peer dependency of the plugin and reinstall it; run \"kb marketplace plugins doctor\" for details."
+        },
+        {
+          "code": "KB_PLUGIN_SDK_INCOMPATIBLE",
+          "stage": "extend",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Plugin {plugin} needs SDK {required} but {installed} is installed.",
+          "hint": "Update the plugin or the platform to compatible versions."
+        },
+        {
+          "code": "KB_PLUGIN_SETTINGS_INVALID",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 400,
+          "message": "Plugin setting {path} is invalid.",
+          "hint": "Correct {path} to match the plugin's declared settings schema, then retry."
+        },
+        {
+          "code": "KB_PLUGIN_SETTINGS_SCHEMA_INVALID",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The settings schema for plugin {plugin} could not be loaded.",
+          "hint": "Correct the plugin manifest's settings schema, then rerun the config command."
+        },
+        {
+          "code": "KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 403,
+          "message": "Plugin setting {path} cannot be overridden at user scope.",
+          "hint": "Only settings listed in the plugin manifest's userOverridable list may be customized per user."
+        },
+        {
+          "code": "KB_PLUGIN_TIMEOUT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Plugin {plugin} did not finish in time.",
+          "hint": "Retry or increase the timeout."
+        },
+        {
+          "code": "QUEUE_FULL",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 429,
+          "message": "The worker pool queue is full ({queueSize}/{maxQueueSize}).",
+          "hint": "Run `kb health` to inspect worker pool capacity, then retry when a worker is available."
+        },
+        {
+          "code": "WORKER_CRASHED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "A worker process crashed.",
+          "hint": "Run `kb health` to inspect worker pool health, then retry after workers recover."
+        },
+        {
+          "code": "WORKER_START_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "A worker could not be started.",
+          "hint": "Run `kb health` to inspect the recorded worker start cause ({failureCode}), then retry after the recorded delay."
+        },
+        {
+          "code": "WORKER_TREE_UNVERIFIED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The worker process tree could not be verified after termination.",
+          "hint": "Run `kb health` to inspect worker pool health and unverified process trees."
+        },
+        {
+          "code": "WORKER_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "No worker is available and worker startup is failing.",
+          "hint": "Run `kb health` to inspect the recorded worker start cause ({failureCode}), then retry after workers recover."
+        }
+      ]
+    },
+    {
+      "area": "project",
+      "codes": [
+        {
+          "code": "KB_PROJECT_ALREADY_REGISTERED",
+          "stage": "add-project",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The project {path} is already registered.",
+          "hint": "Use \"kb project show\" to inspect it."
+        },
+        {
+          "code": "KB_PROJECT_DECLARATION_INVALID",
+          "stage": "add-project",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 422,
+          "message": "The .kb configuration of the project is invalid at {field}: {expected}.",
+          "hint": "Fix {field} in the project .kb configuration."
+        },
+        {
+          "code": "KB_PROJECT_NAME_TAKEN",
+          "stage": "add-project",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The project name {name} is already used by another registered project.",
+          "hint": "Pick another name with --name, or run \"kb project list\" to see the registered names."
+        },
+        {
+          "code": "KB_PROJECT_NO_ACCESS",
+          "stage": "add-project",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 403,
+          "message": "No permission to read the project path {path}.",
+          "hint": "Fix the folder permissions or pick another folder."
+        },
+        {
+          "code": "KB_PROJECT_NOT_A_DIRECTORY",
+          "stage": "add-project",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 400,
+          "message": "The project path {path} is not a directory.",
+          "hint": "Pass the project folder, not a file."
+        },
+        {
+          "code": "KB_PROJECT_PATH_NOT_FOUND",
+          "stage": "add-project",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "The project path {path} does not exist.",
+          "hint": "Check the path and run \"kb project add <path>\" again."
+        },
+        {
+          "code": "KB_PROJECT_REGISTRY_CORRUPT",
+          "stage": "add-project",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The project registry {file} is unreadable: {reason}.",
+          "hint": "Inspect or move {file} aside, then register your projects again with \"kb project add <path>\"; the file is never overwritten automatically."
+        },
+        {
+          "code": "KB_PROJECT_REGISTRY_LOCKED",
+          "stage": "add-project",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "The project registry is locked by another KB Labs process (waited {timeoutMs} ms).",
+          "hint": "Retry in a moment; if no other KB Labs command is running, remove the stale projects.json.lock file next to the registry."
+        },
+        {
+          "code": "KB_PROJECT_REGISTRY_SCHEMA_UNSUPPORTED",
+          "stage": "add-project",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The project registry {file} uses schema version {found}, but this KB Labs build supports version {supported}.",
+          "hint": "Update KB Labs to a build that supports the registry schema; the file is left untouched."
+        },
+        {
+          "code": "KB_PROJECT_RUNTIME_IDENTITY_MISMATCH",
+          "stage": "start",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 502,
+          "message": "The project runtime identity {projectId} does not match the registered project path.",
+          "hint": "Run `kb project list` to verify the registered path, then restart the host."
+        },
+        {
+          "code": "KB_PROJECT_RUNTIME_LIMIT",
+          "stage": "start",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "The limit of {limit} active project runtimes is reached.",
+          "hint": "Close an inactive project and try again."
+        },
+        {
+          "code": "KB_PROJECT_RUNTIME_PROCESS_START_FAILED",
+          "stage": "start",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 502,
+          "message": "The project runtime for {projectId} could not start.",
+          "hint": "Run `kb logs query` to inspect project runtime errors, then retry after resolving the reported cause."
+        },
+        {
+          "code": "KB_PROJECT_RUNTIME_RELOAD_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 502,
+          "message": "The runtime of project {projectId} could not reload after its plugin set changed.",
+          "hint": "Inspect project runtime logs with `kb logs query` or under the project's `.kb/logs`, then run `kb marketplace plugins doctor --scope project`."
+        },
+        {
+          "code": "KB_PROJECT_RUNTIME_START_FAILED",
+          "stage": "start",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 502,
+          "message": "Project service {serviceId} for project {projectId} could not serve the request.",
+          "hint": "Run `kb logs query --source {serviceId} --level error --limit 20` to inspect its errors, then retry the request."
+        },
+        {
+          "code": "KB_PROJECT_SERVICE_NOT_FOUND",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "Project service {serviceId} is not declared for project {projectId}.",
+          "hint": "Run `kb project show {projectId}` to confirm the project, then use a declared service ID."
+        },
+        {
+          "code": "KB_PROJECT_UNKNOWN",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "The project {path} is not in the registry (the folder may have moved).",
+          "hint": "Register it with \"kb project add {path}\"."
+        }
+      ]
+    },
+    {
+      "area": "release",
+      "codes": [
+        {
+          "code": "KB_RELEASE_BASELINE_DRIFT",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Stable tag and npm baseline have diverged.",
+          "hint": "Resolve the stable tag and npm version mismatch, then rerun release preflight."
+        },
+        {
+          "code": "KB_RELEASE_BRANCH_NOT_MASTER",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Release must be started from the master branch.",
+          "hint": "Run the release command from the master branch, then retry."
+        },
+        {
+          "code": "KB_RELEASE_BUILD_FAILED",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Building the release candidate failed.",
+          "hint": "Fix the candidate build error shown in the report, then rerun `kb release checks run`."
+        },
+        {
+          "code": "KB_RELEASE_CANDIDATE_POLICY_REJECTED",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "Candidate {candidateId} does not satisfy the delivery policy for target {target}.",
+          "hint": "Check the channel gate policy and target kind: gate-required channels need a passed release-case gate at every target, and public targets require a gate-required channel."
+        },
+        {
+          "code": "KB_RELEASE_CHECK_FAILED",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "A release check failed.",
+          "hint": "Resolve the failed release check shown in the report, then rerun `kb release checks run`."
+        },
+        {
+          "code": "KB_RELEASE_CHECK_TIMEOUT",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "A release check timed out.",
+          "hint": "Inspect the check output and runner resources, then rerun `kb release checks run`."
+        },
+        {
+          "code": "KB_RELEASE_DELIVERY_TARGET_INVALID",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "Release flow {flow} does not declare delivery target {target}.",
+          "hint": "Declare release.flows.{flow}.deliveryTargets.{target} with registry and kind test or public, then rerun kb release artifact publish --target {target}."
+        },
+        {
+          "code": "KB_RELEASE_DOCKER_UNAVAILABLE",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Docker is not available.",
+          "hint": "Start Docker Desktop and confirm `docker info` succeeds, then retry."
+        },
+        {
+          "code": "KB_RELEASE_GIT_PUSH_REJECTED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Git push was rejected.",
+          "hint": "Resolve the remote branch rejection, then retry the release command."
+        },
+        {
+          "code": "KB_RELEASE_INDEX_SEAL_FAILED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The release index could not be sealed.",
+          "hint": "Fix the release inputs named in the cause, then rerun release-index preparation."
+        },
+        {
+          "code": "KB_RELEASE_PLAN_INVALID",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The release plan is invalid.",
+          "hint": "Correct the release plan input identified in the cause, then rerun the release command."
+        },
+        {
+          "code": "KB_RELEASE_PROMOTE_FAILED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Promoting the candidate to a channel failed.",
+          "hint": "Check the registry and release credentials, then retry promotion."
+        },
+        {
+          "code": "KB_RELEASE_REGISTRY_BINDING_FAILED",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Binding delivered bytes to the registry failed.",
+          "hint": "Check registry availability and release credentials, then retry delivery."
+        },
+        {
+          "code": "KB_RELEASE_REGISTRY_UNREACHABLE",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The release registry is unreachable.",
+          "hint": "Run `./tools/kb-dev/kb-dev ensure verdaccio --config .kb/devservices.verdaccio.yaml --net-offset <N>`, then retry."
+        },
+        {
+          "code": "KB_RELEASE_SMOKE_FAILED",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Smoke install of the public candidate failed.",
+          "hint": "Inspect the smoke install report, fix the candidate or registry issue, then retry."
+        },
+        {
+          "code": "KB_RELEASE_STAGING_FAILED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Staging the planned versions failed.",
+          "hint": "Inspect the staging command output, correct the reported issue, then retry staging."
+        },
+        {
+          "code": "KB_RELEASE_TOKEN_MISSING",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "A required registry or GitHub token is missing.",
+          "hint": "Configure the required registry token or authenticate with `gh auth login`, then retry."
+        },
+        {
+          "code": "KB_RELEASE_TREE_DIRTY",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Working tree has uncommitted changes.",
+          "hint": "Commit or discard the unrelated changes, then retry the release command."
+        },
+        {
+          "code": "KB_RELEASE_VERSION_CONFLICT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Package {package}@{version} already exists in the immutable registry.",
+          "hint": "After assigning a new package version in the source, run `bash e2e/journey/prepare-candidate.sh` to rebuild the immutable candidate."
+        }
+      ]
+    },
+    {
+      "area": "runtime",
+      "codes": [
+        {
+          "code": "KB_ACTIVITY_CONFLICT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The activity record has changed.",
+          "hint": "Read the current record and retry."
+        },
+        {
+          "code": "KB_ACTIVITY_EXPIRED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 410,
+          "message": "The activity request has expired.",
+          "hint": "Ask the owner to open a new request."
+        },
+        {
+          "code": "KB_ACTIVITY_FORBIDDEN",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 403,
+          "message": "The activity operation is not permitted.",
+          "hint": "Check your project permissions."
+        },
+        {
+          "code": "KB_ACTIVITY_INVALID_INPUT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 400,
+          "message": "The activity input is invalid.",
+          "hint": "Correct the input and retry."
+        },
+        {
+          "code": "KB_ACTIVITY_NOT_FOUND",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "The activity resource is unavailable.",
+          "hint": "Check the resource ID and project access."
+        },
+        {
+          "code": "KB_ACTIVITY_RESYNC_REQUIRED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The activity cursor is unavailable.",
+          "hint": "Read a fresh activity snapshot."
+        },
+        {
+          "code": "KB_ACTIVITY_UNAUTHENTICATED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 401,
+          "message": "A validated project identity is required.",
+          "hint": "Authenticate and select a project."
+        },
+        {
+          "code": "KB_ACTIVITY_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "The activity owner is unavailable.",
+          "hint": "Wait for the owner to reconnect."
+        },
+        {
+          "code": "KB_CLI_RESULT_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The {binary} command could not return a result: {cause}.",
+          "hint": "Run `kb logs query` to inspect process diagnostics, correct the reported cause, then rerun the command."
+        },
+        {
+          "code": "KB_DEPLOY_CONFIG_DELIVERY",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Configuration could not be delivered to every deployment host.",
+          "hint": "Check SSH connectivity and host disk space, then retry `kb-deploy apply`."
+        },
+        {
+          "code": "KB_DEPLOY_HOST_UNDEFINED",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The deployment plan references an undefined host.",
+          "hint": "Add the referenced host to `hosts:` in the deployment configuration, then rerun `kb-deploy plan`."
+        },
+        {
+          "code": "KB_DEPLOY_LOCK_WRITE_FAILED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The deployment completed, but its state lock could not be written.",
+          "hint": "Check write permission beside the deployment manifest, then verify the result with `kb-deploy status`."
+        },
+        {
+          "code": "KB_DEPLOY_WAVE_FAILED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "A deployment wave did not complete.",
+          "hint": "Inspect the reported service failures, fix their cause, then rerun `kb-deploy apply`."
+        },
+        {
+          "code": "KB_DEVKIT_CHECK_EXECUTION_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Workspace check {check} exited with status {exitCode}. Stderr tail: {stderrTail}",
+          "hint": "Rerun the check with `{nextCommand}`."
+        },
+        {
+          "code": "KB_DEVKIT_RUN_INCOMPLETE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The workspace task run could not classify every scheduled task.",
+          "hint": "Inspect the listed package manifests for a workspace dependency cycle, correct it, then rerun `kb-devkit run {task}`."
+        },
+        {
+          "code": "KB_DEVKIT_STANDARDS_VIOLATIONS",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Workspace standards violations were found.",
+          "hint": "Review the findings, correct them, then rerun `kb-devkit check`."
+        },
+        {
+          "code": "KB_DEVKIT_TASK_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "A workspace task failed.",
+          "hint": "Read the failed task log with `cat {logPath}`, correct the cause, then rerun `kb-devkit run {task} --packages {package}`."
+        },
+        {
+          "code": "KB_DEVKIT_TASK_GRAPH_CYCLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The workspace task graph contains a cycle: {cycle}.",
+          "hint": "Correct one of the listed dependency edges, then rerun `kb-devkit run {task}`."
+        },
+        {
+          "code": "KB_DEVKIT_TASK_GRAPH_INVALID",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "The workspace task graph is incomplete.",
+          "hint": "Add a {dependencyTask} variant for {dependency} in devkit.yaml, then rerun `kb-devkit run {task}`."
+        },
+        {
+          "code": "KB_DEVKIT_TASK_LOG_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "A workspace task failed and its log could not be saved.",
+          "hint": "Check write access to {logDirectory}, then rerun `kb-devkit run {task} --packages {package}`."
+        },
+        {
+          "code": "KB_NODE_VERSION_UNSUPPORTED",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Node.js {actualVersion} is unsupported; KB Labs requires major {requiredMajor}.",
+          "hint": "Switch to Node.js {requiredMajor}: run `nvm install {requiredMajor} && nvm use {requiredMajor}`, then rerun your command."
+        },
+        {
+          "code": "KB_RESTART_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "Automatic host restart is unavailable in this environment.",
+          "hint": "Restart the host manually using your process supervisor or deployment tool."
+        },
+        {
+          "code": "KB_RUNNER_LAND_BASE_REPORT_TRACKED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 409,
+          "message": "The base branch tracks stream report files: {paths}.",
+          "hint": "Remove these files from the base branch and commit that change, then run {nextCommand}."
+        },
+        {
+          "code": "KB_RUNNER_SCHEDULER_ALREADY_RUNNING",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 409,
+          "message": "Another scheduler process owns this state directory.",
+          "hint": "Wait for it to exit, then run `{nextCommand}`."
+        },
+        {
+          "code": "KB_RUNNER_STATE_INSIDE_WORKTREE",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The runner state directory is inside a Git worktree.",
+          "hint": "Choose a state directory outside every Git worktree, then run `{nextCommand}`."
+        },
+        {
+          "code": "KB_RUNNER_ZAI_KEY_FILE_INVALID",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The z.ai key file is missing, empty, unreadable, or accessible by other users.",
+          "hint": "Set KB_RUNNER_ZAI_KEY_FILE to a non-empty owner-only file with mode 0600, then run {binary} agent --help to see the required start flags."
+        },
+        {
+          "code": "KB_RUNNER_ZCODE_SANDBOX_UNAVAILABLE",
+          "stage": "resolve",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The ZCode agent could not be started inside the required macOS sandbox.",
+          "hint": "Restore macOS sandbox-exec; if Command Line Tools are missing, run `xcode-select --install`. Then rerun {binary} agent start with the ZCode vendor."
+        },
+        {
+          "code": "KB_RUNTIME_APPROVAL_INPUT_INVALID",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The approval request is invalid.",
+          "hint": "Provide jobId, stepId, and an action of approve or reject, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_APPROVAL_LIST_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Pending approvals could not be listed.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_APPROVAL_NOT_PENDING",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The workflow step is not waiting for approval.",
+          "hint": "Run \"kb workflow runs view <run-id>\" to inspect the step state."
+        },
+        {
+          "code": "KB_RUNTIME_APPROVAL_RESOLVE_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The workflow approval could not be resolved.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_COMMAND_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The command could not complete.",
+          "hint": "Run `{binary} --help` to review available commands, then rerun the command."
+        },
+        {
+          "code": "KB_RUNTIME_CONFIRMATION_REQUIRED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "This destructive action requires explicit confirmation.",
+          "hint": "Verify the target and effect, then rerun the command with --yes."
+        },
+        {
+          "code": "KB_RUNTIME_CONTAINER_NETWORK_UNSUPPORTED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "Container mode cannot run a plugin that declares network permissions.",
+          "hint": "Container mode currently supports only network-free plugins. Run this plugin in subprocess mode or wait for the network broker roadmap item."
+        },
+        {
+          "code": "KB_RUNTIME_CONTAINER_TEARDOWN_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The container execution environment could not be removed.",
+          "hint": "Run `docker rm -f {container}` to remove the remaining container, then retry the execution."
+        },
+        {
+          "code": "KB_RUNTIME_CONTAINER_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "The container runtime could not start the plugin execution environment.",
+          "hint": "Container startup failed because {cause}. To fix this, {fix}"
+        },
+        {
+          "code": "KB_RUNTIME_CRON_LIST_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Cron schedules could not be listed.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_CRON_MUTATION_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The cron schedule could not be changed.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_CRON_NOT_FOUND",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "The requested cron was not found.",
+          "hint": "Run \"kb workflow crons list\" to inspect available crons."
+        },
+        {
+          "code": "KB_RUNTIME_CRON_PLUGIN_READ_ONLY",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "Plugin crons cannot be changed through the project API.",
+          "hint": "Edit the owning plugin manifest to change this cron, then run \"kb workflow crons list\"."
+        },
+        {
+          "code": "KB_RUNTIME_CRON_SCHEDULER_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "The cron scheduler is unavailable.",
+          "hint": "Run \"kb workflow health\" to inspect service health, then retry after the workflow service is ready."
+        },
+        {
+          "code": "KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Diagnostic {originalCode} violates its declared detail contract for {fields}.",
+          "hint": "Correct the diagnostic producer's declared details, then retry the command."
+        },
+        {
+          "code": "KB_RUNTIME_DISK_FULL",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "There is no free disk space in {path}.",
+          "hint": "Free some space or clear the cache and logs there."
+        },
+        {
+          "code": "KB_RUNTIME_EXECUTABLE_PATH_UNAVAILABLE",
+          "stage": "start",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The current executable path could not be determined.",
+          "hint": "Check that the current executable is available on disk, then retry the command."
+        },
+        {
+          "code": "KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "No execution host is connected for this namespace.",
+          "hint": "Run \"kb logs query --correlation-id {correlationId}\" to inspect the Gateway dispatch record, then ensure a RuntimeServer is connected to the Gateway."
+        },
+        {
+          "code": "KB_RUNTIME_FRAME_TOO_LARGE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The child process sent a control frame larger than the supported limit.",
+          "hint": "Reduce the plugin platform RPC payload, then retry the command."
+        },
+        {
+          "code": "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The Gateway returned an invalid UX result.",
+          "hint": "Run \"kb-create doctor\" to check the Gateway, then retry the command."
+        },
+        {
+          "code": "KB_RUNTIME_INPUT_INVALID",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The provided input is invalid.",
+          "hint": "Correct the reported fields and retry."
+        },
+        {
+          "code": "KB_RUNTIME_JOB_CANCEL_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The job could not be cancelled.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_JOB_GET_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The job could not be loaded.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_JOB_INPUT_INVALID",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The job submission request is invalid.",
+          "hint": "Correct the job submission fields, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_JOB_LIST_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Jobs could not be listed.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_JOB_LOGS_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The job logs could not be loaded.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_JOB_NOT_FOUND",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "The requested job was not found.",
+          "hint": "Run \"kb workflow job list\" to inspect available jobs."
+        },
+        {
+          "code": "KB_RUNTIME_JOB_STEPS_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The job steps could not be loaded.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_JOB_SUBMIT_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The job could not be submitted.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_LOGS_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The log storage is unavailable.",
+          "hint": "Try \"kb logs query\" first, then the raw log files under .kb/logs."
+        },
+        {
+          "code": "KB_RUNTIME_MCP_INVALID_ARGUMENTS",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "Argument {argument} must match expected {expected}.",
+          "hint": "Call tools/list to inspect the tool inputSchema, correct {argument}, and retry."
+        },
+        {
+          "code": "KB_RUNTIME_MCP_TOOL_FORBIDDEN",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The API token cannot call MCP tool {tool}.",
+          "hint": "Use an API token with a role allowed to run this tool, then call it again."
+        },
+        {
+          "code": "KB_RUNTIME_MCP_UNKNOWN_TOOL",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "MCP tool {tool} is not available in this project.",
+          "hint": "Call tools/list to discover the available project tools."
+        },
+        {
+          "code": "KB_RUNTIME_PAYLOAD_TOO_LARGE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 413,
+          "message": "The request body exceeds {limit}.",
+          "hint": "Reduce the request body to {limit} and resend it."
+        },
+        {
+          "code": "KB_RUNTIME_PROCESS_LIMIT_EXCEEDED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Governed process {process} in {cwd} exceeded its {resource} limit: observed {observed}, allowed {allowed}.",
+          "hint": "Reduce resource use or increase the owning plugin's declared quota, then rerun {process} from {cwd}."
+        },
+        {
+          "code": "KB_RUNTIME_RATE_LIMITED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 429,
+          "message": "The request limit was reached; retry after {retryAfter}.",
+          "hint": "Wait and retry, or reduce the request rate."
+        },
+        {
+          "code": "KB_RUNTIME_REQUEST_CANCELLED",
+          "stage": "run",
+          "severity": "warning",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 499,
+          "message": "The client cancelled the request before it completed.",
+          "hint": "Retry the request when you are ready."
+        },
+        {
+          "code": "KB_RUNTIME_RESOURCE_NOT_FOUND",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "The requested resource was not found.",
+          "hint": "Check the resource ID or name, then rerun the command."
+        },
+        {
+          "code": "KB_RUNTIME_RUN_DIRTY",
+          "stage": "recover",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The run ended with a resource or scratch cleanup failure.",
+          "hint": "Inspect the failed resource or scratch path in the run record; inspect resource leftovers and retry cleanup using the commands shown below."
+        },
+        {
+          "code": "KB_RUNTIME_RUN_SCRATCH_CREATE_REFUSED",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The run scratch directory could not be safely created.",
+          "hint": "Inspect the leftover path with `ls -ld -- {path}`, resolve the removal refusal described in the reason, remove the obstruction safely, then retry the run."
+        },
+        {
+          "code": "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The run scratch path cannot support the required Unix socket name.",
+          "hint": "The inspected root {root} makes the required {socketNameBytes}-byte Unix socket name use {pathBytes} bytes including the terminator; the supported limit is {maxBytes} bytes. Run `realpath /tmp` to inspect the resolved path, repair the system /tmp target so the scratch path fits, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE",
+          "stage": "start",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "Process supervision requires a cancellable context.",
+          "hint": "Pass a context with a non-nil Done channel, such as one returned by context.WithCancel or signal.NotifyContext."
+        },
+        {
+          "code": "KB_RUNTIME_TIMEOUT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 504,
+          "message": "The operation did not finish in time.",
+          "hint": "Run \"kb logs query --correlation-id {correlationId}\" to inspect the timeout, then retry or increase the timeout."
+        },
+        {
+          "code": "KB_RUNTIME_UNEXPECTED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "An unexpected error occurred.",
+          "hint": "Run \"kb logs query --correlation-id {correlationId}\" to inspect the failure details and stack."
+        },
+        {
+          "code": "KB_RUNTIME_UNKNOWN_COMMAND",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The requested command is not available.",
+          "hint": "Run `{binary} --help` to review available commands, then retry with a registered command."
+        },
+        {
+          "code": "KB_RUNTIME_WAIT_NOT_FINISHED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The wait outcome was requested before the run finished.",
+          "hint": "Inspect the run record with the command shown below, then wait again after it reaches a terminal state."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_API_FAILURE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The workflow API could not complete the request.",
+          "hint": "Run \"kb workflow health\" to inspect service health, then retry after correcting the reported issue."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_CONFLICT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The workflow operation conflicts with the current run state.",
+          "hint": "Run \"kb workflow runs view <run-id>\" to inspect the current state before retrying."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_GET_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The workflow definition could not be loaded.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_INPUT_INVALID",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The workflow run inputs are invalid.",
+          "hint": "Provide every required workflow input, then retry the run."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_LIST_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Workflow definitions could not be listed.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_NOT_FOUND",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "The requested workflow was not found.",
+          "hint": "Run \"kb workflow defs list\" to inspect available workflow IDs."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_PROJECT_ID_REQUIRED",
+          "stage": "start",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The workflow daemon did not receive its registered project identity.",
+          "hint": "Run \"kb-dev start --help\", then start the workflow daemon through the project runtime launcher."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_REFRESH_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Workflow definitions could not be refreshed.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_RERUN_NOT_APPLICABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 400,
+          "message": "The workflow run has no failed jobs to rerun.",
+          "hint": "Run \"kb workflow runs view <run-id>\" to inspect the run before retrying."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_RUN_CANCEL_CONFLICT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The workflow run is already finished and cannot be cancelled.",
+          "hint": "Run \"kb workflow runs view <run-id>\" to inspect its current state."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_RUN_CANCEL_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The workflow run could not be cancelled.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_RUN_GET_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The workflow run could not be loaded.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_RUN_LIST_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Workflow runs could not be listed.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_RUN_LOGS_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Logs for the workflow run could not be loaded.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_RUN_NOT_FOUND",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "Workflow run {runId} was not found.",
+          "hint": "Run \"kb workflow runs list\" to inspect available runs."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_RUN_RERUN_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The workflow run could not be rerun.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_RUN_RESTART_CONFLICT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The active workflow run cannot be restarted.",
+          "hint": "Wait for the workflow run to finish, then retry the restart."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_RUN_RESTART_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The workflow run could not be restarted.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_RUN_START_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The workflow run could not be started.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_RUNS_LIST_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Runs for the workflow could not be listed.",
+          "hint": "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_SNAPSHOT_NOT_FOUND",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "The workflow run snapshot was not found.",
+          "hint": "Run \"kb workflow runs list\" to select a run with an available snapshot."
+        },
+        {
+          "code": "KB_RUNTIME_WORKFLOW_STEP_NOT_FOUND",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "Workflow step {stepId} was not found.",
+          "hint": "Run \"kb workflow runs view <run-id>\" to inspect the workflow steps."
+        },
+        {
+          "code": "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "WebSocket connection {connectionId} is unknown or closed.",
+          "hint": "Reconnect the WebSocket client to obtain an active connection, then retry the operation."
+        },
+        {
+          "code": "KB_SERVICE_HEALTH_TIMEOUT",
+          "stage": "verify",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Services did not become healthy before the readiness timeout.",
+          "hint": "Run `kb-env status` and inspect service logs, then retry after correcting the failure."
+        },
+        {
+          "code": "KB_SERVICE_UNAVAILABLE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 503,
+          "message": "A monitored service reported a failure.",
+          "hint": "Run `kb-dev status` to inspect the service and its health checks."
+        },
+        {
+          "code": "KB_STATE_BROKER_PERSISTENCE_CORRUPT",
+          "stage": "recover",
+          "severity": "warning",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 200,
+          "message": "The StateBroker journal is corrupt; the verified prefix was recovered and later records were not loaded.",
+          "hint": "Run `kb logs search KB_STATE_BROKER_PERSISTENCE_CORRUPT` to inspect the StateDaemon recovery diagnostic."
+        },
+        {
+          "code": "KB_WORKSPACE_PATCH_BASE_MISMATCH",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The workspace base commit does not match the requested source ref.",
+          "hint": "Reuse the existing workspace with its recorded source ref or create a new workspace for the requested source ref."
+        },
+        {
+          "code": "KB_WORKSPACE_PATCH_BASE_MISSING",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "Workspace base commit metadata is missing or invalid.",
+          "hint": "Recreate the workspace so its base commit metadata is recorded before exporting a patch."
+        },
+        {
+          "code": "KB_WORKSPACE_PATCH_EXPORT_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Git could not prepare the workspace patch.",
+          "hint": "Check repository state, worktree cleanliness, and Git configuration, then retry."
+        },
+        {
+          "code": "KB_WORKSPACE_PATCH_OWNER_UNVERIFIED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 403,
+          "message": "Workspace owner could not be verified.",
+          "hint": "Ensure the workspace belongs to the current run ID before accessing it or exporting its patch."
+        },
+        {
+          "code": "KB_WORKSPACE_PATCH_ROOT_MISMATCH",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "Workspace Git root does not match the requested workspace or owning project.",
+          "hint": "Verify the workspace ID, project root, and worktree directory configuration before retrying."
+        },
+        {
+          "code": "KB_WORKSPACE_PATCH_WORKSPACE_MISSING",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 404,
+          "message": "Workspace directory does not exist.",
+          "hint": "Materialize the workspace before exporting a patch, or check whether it was cleaned up."
+        },
+        {
+          "code": "KB_WORKSPACE_SOURCE_REF_UNSUPPORTED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The configured workspace provider does not support Git source refs.",
+          "hint": "Configure a workspace provider that supports Git source refs, such as workspace-worktree, or omit target.sourceRef."
+        }
+      ]
+    },
+    {
+      "area": "toolchain",
+      "codes": [
+        {
+          "code": "KB_TOOLCHAIN_EXTERNAL_TIMEOUT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "External tool {tool} stalled after {elapsed} while running {argsSummary}.",
+          "hint": "Inspect the tool output, then rerun `{nextCommand}`."
+        },
+        {
+          "code": "KB_TOOLCHAIN_PNPM_UNAVAILABLE",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The workspace-pinned pnpm {version} is not present in the Corepack cache.",
+          "hint": "Run `{nextCommand}` from the workspace root to populate the pinned toolchain cache, then rerun the command."
+        }
+      ]
+    },
+    {
+      "area": "update",
+      "codes": [
+        {
+          "code": "KB_UPDATE_APPLY_FAILED",
+          "stage": "update",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The update could not be applied; the previous version {version} was restored.",
+          "hint": "Inspect the local log and the diagnostic dossier, fix the reported cause and run \"kb-create update\" again."
+        },
+        {
+          "code": "KB_UPDATE_DOWNGRADE_REFUSED",
+          "stage": "update",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 500,
+          "message": "The requested platform version {target} is older than the installed version {installed}.",
+          "hint": "use `kb-create rollback`"
+        },
+        {
+          "code": "KB_UPDATE_DOWNLOAD_FAILED",
+          "stage": "update",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Downloading the update failed.",
+          "hint": "Check the network and run the update again."
+        },
+        {
+          "code": "KB_UPDATE_HOST_NOT_HEALTHY",
+          "stage": "update",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The host did not become healthy after the update; recovery restored the last healthy version or needs attention.",
+          "hint": "Inspect the installed and running versions with `kb-create doctor --platform-root ROOT`, then report the correlationId."
+        },
+        {
+          "code": "KB_UPDATE_INCOMPATIBLE",
+          "stage": "update",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "The update is incompatible with installed {kind} {id} at {selectedVersion}; its declared compatibility range is {requiredRange}.",
+          "hint": "Update or remove {kind} {id} first, then rerun `kb-create update`."
+        },
+        {
+          "code": "KB_UPDATE_NO_SNAPSHOT",
+          "stage": "rollback",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "There is no snapshot to roll back to.",
+          "hint": "Reinstall the previous version with \"kb-create apply\"."
+        },
+        {
+          "code": "KB_UPDATE_SECRET_REFUSED",
+          "stage": "update",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Update cannot change or create installation secret {secret}.",
+          "hint": "Stop the host and run `kb-create apply` with the required `--secret-env` mapping."
+        },
+        {
+          "code": "KB_UPDATE_VERIFY_FAILED",
+          "stage": "update",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Verification after the update failed; rolled back to {version}.",
+          "hint": "Inspect the diagnostic dossier and report the correlationId."
+        }
+      ]
+    }
+  ]
+}

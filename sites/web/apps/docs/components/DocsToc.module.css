@@ -1,36 +1,37 @@
 .toc {
   display: flex;
   flex-direction: column;
-  padding: 3.5rem 2rem 3rem 1.5rem;
+  padding: 2.25rem 1.5rem 3rem 1.25rem;
 }
 
 .title {
   font-size: 0.75rem;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
   color: var(--fg);
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.65rem;
 }
 
 .list {
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 0.1rem;
+  border-left: 1px solid var(--line);
+  padding-left: 0;
 }
 
-.itemL3 {
-  padding-left: 0.75rem;
+.itemL3 .link {
+  padding-left: 1.5rem;
 }
 
 .link {
   display: block;
   font-size: 0.8125rem;
   color: var(--fg-muted);
-  padding: 0.25rem 0;
-  line-height: 1.45;
-  transition: color 0.1s;
+  padding: 0.28rem 0 0.28rem 0.875rem;
+  margin-left: -1px;
+  border-left: 1.5px solid transparent;
+  line-height: 1.4;
+  transition: color 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
 }
 
 .link:hover {
@@ -40,4 +41,36 @@
 .linkActive {
   color: var(--accent);
   font-weight: 500;
+  border-left-color: var(--accent);
+  transform: translateX(2px);
+}
+
+.utilities {
+  border-top: 1px solid var(--line);
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.utilitiesTop {
+  border-top: none;
+  margin-top: 0;
+  padding-top: 0;
+}
+
+.utilityLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.78rem;
+  color: var(--fg-muted);
+  line-height: 1.4;
+  transition: color 0.12s ease, transform 0.12s ease;
+}
+
+.utilityLink:hover {
+  color: var(--fg);
+  transform: translateX(2px);
 }

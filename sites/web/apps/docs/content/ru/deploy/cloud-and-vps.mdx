@@ -1,0 +1,146 @@
+---
+title: "Облако и VPS (Self-Host)"
+description: "Запуск KB Labs на Linux VPS через kb-create team-gateway или Docker Compose за nginx: бэкапы, проверки здоровья и безопасный откат."
+updatedAt: "2026-12-26"
+sourceHash: "8bef6c28f5f3"
+order: 1
+caseRefs: ["S-380", "S-426", "S-427"]
+keywords: ["vps", "docker compose", "nginx", "kb-create team-gateway", "self-hosted", "бэкапы", "откат"]
+---
+
+Выберите способ под свой сервер:
+
+- **`kb-create` (один VPS)** — самый быстрый путь для solo-облака или небольшой команды: встроенные обновления, откаты и правка адаптеров прямо из Studio.
+- **Docker Compose** — если инфраструктура уже в контейнерах, нужен read-only override или соседние сервисы (Redis, MinIO, приватный Registry).
+
+При выходе за пределы localhost оба варианта автоматически включают вход (`secured`).
+
+## Установка и запуск
+
+<Tabs syncKey="deploy-method">
+  <Tab label="kb-create (один VPS)">
+    Задайте три обязательных секрета и поставьте пресет `team-gateway` (режим `secured`, Studio, MCP, Workflows и официальные плагины):
+
+    ```bash
+    export GATEWAY_JWT_SECRET="$(openssl rand -hex 32)"
+    export GATEWAY_INTERNAL_SECRET="$(openssl rand -hex 32)"
+    export GATEWAY_BOOTSTRAP_ADMIN_PASSWORD="replace-with-strong-password"
+
+    kb-create install --preset team-gateway --no-open
+    ```
+
+    Для `systemd` запускайте хост в foreground — тогда остановка и рестарты отрабатывают чисто:
+
+    ```bash
+    kb-create start --foreground --platform-root /srv/kb-labs
+    ```
+
+    Когда вы позже меняете адаптеры в Studio, `kb-create` проверяет новый конфиг и сам откатывается, если хост не поднялся.
+  </Tab>
+  <Tab label="Docker Compose">
+    Возьмите за основу `infra/docker-compose.backend.yml`. Держите внутренние сервисы и базы в приватной сети `internal: true`, а наружу (на `127.0.0.1:4000:4000` за nginx) открывайте только `kb-gateway`.
+
+    | Сервис | Порт | На что обратить внимание |
+    | --- | --- | --- |
+    | `kb-gateway` | `:4000` | Единый HTTP/WS/SSE вход |
+    | `kb-studio` | `:3000` | Stateless SPA (`read_only: true`, UID `1001`) |
+    | `kb-rest-api` | `:5050` | REST/SSE/WS роуты плагинов |
+    | `kb-workflow` | `:7778` | **Строго `deploy.replicas: 1`**, иначе cron сработает дважды |
+    | `kb-mcp` | `:7779` | Streamable HTTP MCP-эндпоинт |
+    | `kb-state-daemon` | `:7777` | Эксклюзивный lock на томе состояния |
+    | `kb-marketplace` | `:5070` | Установка плагинов и адаптеров |
+
+    Обязательные переменные: `NODE_ENV=production`, `KB_GATEWAY_AUTH_MODE=secured`, `GATEWAY_JWT_SECRET`, `GATEWAY_INTERNAL_SECRET`, `GATEWAY_BOOTSTRAP_ADMIN_PASSWORD`, `KB_API_BASE_URL=/api/v1` и `KB_STUDIO_ENABLE_DEV_PROXY=false`.
+
+    Если смонтировать `/app/.kb/kb.config.override.json:ro`, экран адаптеров в Studio автоматически перейдёт в read-only.
+  </Tab>
+</Tabs>
+
+## Обратный прокси nginx
+
+Держите **Gateway** и **Studio** на одном домене (single-origin). Так `SameSite=Strict` cookies и строгий CSP работают без костылей, а обновление Studio не рвёт WebSocket-подключения нод `kb-host-agent`.
+
+Три правила, о которых важно помнить:
+
+1. Отключите буферизацию для `/api/` (NDJSON, SSE) и `/hosts/` (снапшоты нод до 50 МиБ).
+2. Включите апгрейд WebSocket и таймауты `3600s`.
+3. Сбрасывайте внутренние заголовки (`X-Internal-Secret`, `X-KB-Auth-*`) в каждом блоке `location`, где есть свои `proxy_set_header`.
+
+<details>
+  <summary>Готовый конфиг nginx (single-origin)</summary>
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name kb.example.com;
+
+    location /hosts/ {
+        proxy_pass http://127.0.0.1:4000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $request_id;
+        proxy_set_header X-Internal-Secret "";
+        proxy_set_header X-KB-Auth-User-Id "";
+        proxy_set_header X-KB-Auth-Permissions "";
+        client_max_body_size 55m;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:4000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $request_id;
+        proxy_set_header X-Internal-Secret "";
+        proxy_set_header X-KB-Auth-User-Id "";
+        proxy_set_header X-KB-Auth-Permissions "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location /auth/    { proxy_pass http://127.0.0.1:4000; }
+    location /plugins/ { proxy_pass http://127.0.0.1:4000; }
+    location /         { proxy_pass http://127.0.0.1:3002; }
+}
+```
+
+</details>
+
+<Callout type="tip">
+Если используете превью-ссылки (`@kb-labs/preview`), заведите отдельный wildcard-домен (`*.preview.example.com`) на `kb-gateway:4000` с включённым WebSocket — тогда cookie превью не пересекаются со Studio.
+</Callout>
+
+## Повседневная эксплуатация
+
+| Задача | Команда |
+| --- | --- |
+| Проверить состояние | `GET /health` и `GET /ready` на `:4000`, либо `kb-create status --platform-root /srv/kb-labs` |
+| Подготовить обновление | `kb-create update --platform-root /srv/kb-labs --platform-channel stable` *(затем `kb-create restart` в удобное окно)* |
+| Откатиться | `kb-create rollback --platform-root /srv/kb-labs --yes` |
+| Починить зависшие lock-файлы | `kb-create doctor --fix --platform-root /srv/kb-labs --yes` |
+| Восстановить доступ Owner | `kb-create doctor --recover --email owner@example.com --yes` |
+
+Бэкапьте `/app/.kb/data` (через `sqlite3 ... ".backup ..."`, а не обычным `cp` по живой БД) и `/app/.kb/data/state` вместе с Compose-файлами, nginx и TLS-сертификатами.

@@ -1,0 +1,55 @@
+---
+title: "Workflows, Commit & Releases"
+description: "Preview commit plans, run release templates, execute parameterized workflows, and approve steps in Activity Center."
+updatedAt: "2026-12-26"
+order: 8
+caseRefs: ["S-123", "S-322", "S-351", "S-354", "S-361"]
+keywords: ["workflows", "release manager", "commit plugin", "activity center"]
+---
+
+Combine `@kb-labs/commit`, `@kb-labs/release`, and **Workflows** to turn repetitive shipping routines into observable runs with logs and human approval gates.
+
+<StudioScreen
+  id="workflows-runs"
+  route="/workflows"
+  title="Workflows, Runs & Approvals"
+  layout="table"
+  highlights="Release templates (dry-run, hotfix, full-release) and custom YAML workflows|Live run timeline, step logs, and status filters|Inline approval gates synced with Activity Center and CLI"
+  caption="Launch, inspect, and approve workflow runs inside Studio."
+/>
+
+## Run commit plans & release templates
+
+<Tabs syncKey="interface">
+  <Tab label="Studio">
+    - **Commit plan:** open `/p/commit` to inspect grouped commit proposals and dry-run changes before applying.
+    - **Release templates:** open `/p/release` (or `/workflows`) to launch `dry-run`, `hotfix`, or `full-release`. `dry-run` works on any standard JS/TS repository with no platform-specific setup.
+    - **Approvals:** steps marked `builtin:approval` pause automatically and surface in **Activity Center** — one click resumes the run.
+  </Tab>
+  <Tab label="CLI">
+    Preview a commit plan without touching your Git index or working tree:
+
+    ```bash
+    kb commit plan show
+    kb commit commit --dry-run --json
+    ```
+
+    List workflows over HTTP (`GET /api/v1/projects/<projectId>/workflow/workflows`), then inspect runs from the terminal:
+
+    ```bash
+    kb workflow runs list
+    kb workflow runs view <run-id>
+    kb workflow runs logs <run-id>
+    ```
+  </Tab>
+</Tabs>
+
+## Run parameterized workflows
+
+<CommandExamples command="workflow run" match="--input" />
+
+To author your own YAML workflow, continue to [First Workflow](/en/build/first-workflow).
+
+<AgentTask title="Inspect commit plan and recent workflow runs" verify="kb workflow runs list --json">
+Run `kb commit plan show --json` (and `kb commit commit --dry-run --json` if changes are staged and an LLM adapter is bound). Then inspect `kb workflow runs list --json` and report whether any run is paused for approval in Activity Center.
+</AgentTask>

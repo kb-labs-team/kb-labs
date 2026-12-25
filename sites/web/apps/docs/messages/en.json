@@ -1,9 +1,19 @@
 {
+  "site": {
+    "title": "KB Labs Docs",
+    "description": "Self-hosted infrastructure for AI agents, plugins, and developer workflows. Guides, SDK, architecture, and API references."
+  },
   "header": {
-    "search": "Search documentation…",
+    "search": "Search…",
     "searchKbd": "⌘ K",
     "changelog": "Changelog",
-    "waitlist": "Join waitlist",
+    "tabs": {
+      "use": "Use",
+      "deploy": "Deploy & Scale",
+      "build": "Build",
+      "architecture": "Architecture",
+      "reference": "Reference"
+    },
     "theme": {
       "light": "Light",
       "dark": "Dark",
@@ -12,12 +22,68 @@
       "switchTo": "Switch to {mode}"
     }
   },
+  "home": {
+    "title": "KB Labs Documentation",
+    "subtitle": "Self-hosted platform for AI agents, plugins, and developer automation. Install it locally on macOS or Linux, connect your repositories over MCP, and manage access policies.",
+    "primaryCta": "Quick Start",
+    "onboardAgent": "Copy agent prompt",
+    "onboardCopied": "Prompt copied",
+    "rolesLabel": "Starting paths",
+    "roles": {
+      "use": {
+        "eyebrow": "Use",
+        "title": "Run locally",
+        "desc": "Start without Docker or required API keys, register an existing repo, and work in Studio or over MCP.",
+        "cta": "Open Quick Start"
+      },
+      "build": {
+        "eyebrow": "Build",
+        "title": "Plugins & adapters",
+        "desc": "Scaffold plugins with useConfig and useMcp, swap LLM or storage adapters, or write YAML workflows.",
+        "cta": "Build your first plugin"
+      },
+      "evaluate": {
+        "eyebrow": "Evaluate",
+        "title": "Architecture & trust",
+        "desc": "Review the Unified Capability Gateway, execution isolation modes, secret redaction, and Apache-2.0 licensing.",
+        "cta": "Read architecture"
+      }
+    },
+    "workflowsHeading": "Common workflows",
+    "workflows": {
+      "projectAdd": "Register an existing Git repository without creating a .kb/ folder",
+      "mcpConfig": "Generate MCP config for Claude Code, Cursor, Codex, or Gemini CLI",
+      "mindIndex": "Build a local SQLite vector index for semantic code search",
+      "scaffoldPlugin": "Create a standalone plugin and link it locally in seconds",
+      "deployTeam": "Provision a secured single-host VPS or team gateway with Studio, MCP, and Workflows"
+    },
+    "endpointsLabel": "Agent-ready endpoints",
+    "endpoints": {
+      "mcp": "Read-only Docs MCP server (search_docs, get_doc, lookup_error)",
+      "llms": "Complete Markdown documentation index for LLM agents",
+      "markdown": "Append .md to any documentation URL for clean Markdown"
+    }
+  },
   "sidebar": {
     "untranslated": "EN"
   },
   "banner": {
     "text": "This page hasn't been translated to Russian yet.",
-    "cta": "Help translate on GitHub →"
+    "cta": "Help translate on GitHub →",
+    "outdatedText": "This translation may lag behind the latest English source.",
+    "outdatedCta": "View English version →"
+  },
+  "actions": {
+    "copyPageMarkdown": "Copy page as Markdown",
+    "copyMarkdown": "Copy Markdown",
+    "copiedMarkdown": "Copied",
+    "viewMarkdown": ".md",
+    "copyCode": "Copy",
+    "copiedCode": "Copied",
+    "copyPrompt": "Copy prompt",
+    "copiedPrompt": "Copied",
+    "agentLabel": "Agent task",
+    "verifyLabel": "Verify"
   },
   "feedback": {
     "helpful": "Was this helpful?",
@@ -26,8 +92,13 @@
     "thanks": "Thanks for the feedback!"
   },
   "page": {
-    "editOnGithub": "Edit this page on GitHub →",
-    "lastUpdated": "Last updated"
+    "editOnGithub": "Edit on GitHub",
+    "viewMarkdown": "View as Markdown",
+    "docsMcp": "Docs MCP",
+    "lastUpdated": "Last updated",
+    "previous": "Previous",
+    "next": "Next",
+    "onThisPage": "On this page"
   },
   "notFound": {
     "code": "404",
@@ -65,5 +136,61 @@
     "detailLogBody": "Filter your local log at <code>{logPath}</code> (mode <code>0600</code>, secret-redacted) for this code, then inspect the installation with <code>kb-create doctor</code>.",
     "detailDossierBody": "If the log line includes a <code>diagnosticPath</code> field, inspect that JSON dossier (mode <code>0600</code>, secrets replaced with <code>[REDACTED]</code>) and include its <code>correlationId</code> when filing a bug report.",
     "backToAll": "← All kb-create error codes"
+  },
+  "search": {
+    "ariaLabel": "Search documentation",
+    "placeholder": "Search documentation…",
+    "loading": "Loading index…",
+    "error": "Search is temporarily unavailable. Please try again.",
+    "noResults": "No results for \"{query}\".",
+    "emptyHint": "Type to search across all documentation pages.",
+    "footerNav": "navigate",
+    "footerOpen": "open",
+    "footerClose": "close"
+  },
+  "referenceCatalog": {
+    "cliSummary": "{commands} commands across {groups} groups.",
+    "cliHelpHint": "Run <code>kb --help</code> or <code>{groupHelp}</code> in your installed environment to see commands registered by installed plugins.",
+    "cliSearchPlaceholder": "Filter by command, group, description, or flag…",
+    "cliCount": "Showing {shown} of {total}",
+    "filterByGroup": "Filter by command group",
+    "allGroups": "All",
+    "copyCommand": "Copy {cmd}",
+    "examplesLabel": "Examples",
+    "copyExamples": "Copy examples",
+    "errorsSummary": "{codes} platform error codes across {areas} areas.",
+    "errorsSearchPlaceholder": "Filter by code, area, HTTP status, or message…",
+    "errorsCount": "Showing {shown} of {total}",
+    "filterByArea": "Filter by error area",
+    "allAreas": "All",
+    "retryableYes": "retryable",
+    "retryableNo": "non-retryable",
+    "hintLabel": "Hint",
+    "copyCode": "Copy {code}",
+    "sdkSummary": "{exports} public exports across {entrypoints} entrypoints.",
+    "sdkSearchPlaceholder": "Filter by symbol, package, or kind…",
+    "sdkCount": "Showing {shown} of {total}",
+    "filterByKind": "Filter by export kind",
+    "filterByPackage": "Filter by package",
+    "allPackages": "All",
+    "kind_all": "All",
+    "kind_value": "Values",
+    "kind_type": "Types",
+    "copyImport": "Copy import for {symbol}",
+    "clearFilter": "Clear filter",
+    "noMatches": "No entries match this filter."
+  },
+  "uiKit": {
+    "viewAria": "Playground view",
+    "preview": "Preview",
+    "code": "Code",
+    "props": "Props",
+    "propsHint": "Changes update preview and code",
+    "dark": "Dark",
+    "light": "Light",
+    "switchToLight": "Switch to light theme",
+    "switchToDark": "Switch to dark theme",
+    "copyCode": "Copy code",
+    "copied": "Copied"
   }
 }

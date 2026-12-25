@@ -1,0 +1,124 @@
+---
+title: "Team Mode & Access (secured)"
+description: "Turn on secured mode, invite teammates, lock down private repositories, connect OIDC SSO, and issue scoped agent tokens in Studio or CLI."
+updatedAt: "2026-12-26"
+order: 3
+caseRefs: ["S-103", "S-362", "S-400", "S-406", "S-413", "S-430"]
+keywords: ["secured mode", "team mode", "rbac", "oidc", "invites", "kbl_pat", "owner recovery"]
+---
+
+Team mode turns on **`secured`** authentication: logins, invites, project-level access controls, SSO/OIDC, and stricter defaults for MCP and plugins. You manage almost everything right inside Studio.
+
+## 1. Enable `secured` mode
+
+If you installed with `kb-create install --preset team-gateway --no-open`, `secured` mode is already enabled. To turn it on manually in `kb.config.jsonc` (or `kb.config.override.json`):
+
+```jsonc
+{
+  "platform": { "deployment": { "topology": "team" } },
+  "gateway": {
+    "access": { "mode": "secured" },
+    "auth": {
+      "enabled": true,
+      "bootstrap": { "tenantId": "acme", "adminEmail": "owner@acme.com" },
+      "provisioning": { "mode": "invite-only" }
+    }
+  }
+}
+```
+
+Set `GATEWAY_INTERNAL_SECRET`, `GATEWAY_JWT_SECRET`, and `GATEWAY_BOOTSTRAP_ADMIN_PASSWORD` in your environment before starting. (Plain-HTTP local dev only: set `AUTH_COOKIE_SECURE=false`.)
+
+## 2. Invite teammates & assign roles
+
+<StudioScreen
+  id="admin-users"
+  route="/admin/users"
+  title="Team Users, Invites & Roles"
+  layout="table"
+  highlights="Member list with organization roles and active status|Invite links without pre-shared passwords (/admin/invites)|Editable role matrix and plugin capability catalog (/admin/roles)"
+  caption="Manage people and roles in Administration → Access."
+/>
+
+<Tabs syncKey="interface">
+  <Tab label="Studio">
+    - **Invite people:** open **Administration → Access → Invites** (`/admin/invites`), pick a starting role, and send the single-use activation link.
+    - **Manage roles:** open **Administration → Access → Roles** (`/admin/roles`) to customize role permissions, including granular plugin access.
+    - **Review members:** disable or update organization roles at **Administration → Access → Users** (`/admin/users`).
+  </Tab>
+  <Tab label="CLI">
+    Sign in with SSO or headless device flow, then mint scoped tokens for agents or CI:
+
+    ```bash
+    kb auth login --sso --provider corp-oidc --gateway-url https://kb.example.com
+    kb auth login --device --provider corp-oidc --gateway-url https://kb.example.com
+
+    kb auth tokens --name codex-backend --project prj_example --role developer --purpose mcp --expires-in-days 30
+    ```
+  </Tab>
+</Tabs>
+
+### Built-in roles
+
+| Role | Scope | What it grants |
+| --- | --- | --- |
+| `system:owner` | Org | Full immutable access; sole role that manages Auth Providers and Owner recovery. |
+| `org-admin` | Org | All platform permissions except `auth:providers:manage`. |
+| `org-member` | Org | View org projects, manage own account, read Activity Center. |
+| `guest` | Org | Only explicitly granted projects. |
+| `project-admin` | Project | Manage members, automations, plugins, workflows, and approvals. |
+| `developer` *(default)* | Project | Read/write projects and workflows, read plugins, use Activity Center. |
+| `viewer` | Project | Read-only access. |
+
+## 3. Lock down private repositories
+
+By default, projects are visible to your organization. To restrict a sensitive repository to specific people:
+
+<StudioScreen
+  id="project-access"
+  route="/projects/:projectId/access"
+  title="Project Access & Visibility"
+  layout="split"
+  highlights="Switch between Organization and Private visibility|Explicit member roles and exclusions (overrides default developer role)|Immediate effect without restarting kb-host"
+  caption="Configure per-project access inside Project Settings → Access."
+/>
+
+Open **Project Settings → Access** (`/projects/:projectId/access`), switch visibility to **Private** (or membership to **Explicit**), and assign only the teammates who should see it.
+
+## 4. Connect SSO / OIDC
+
+Built-in `email-password` works out of the box. Add corporate OIDC right under `gateway.auth.providers`:
+
+```jsonc
+"corp-oidc": {
+  "type": "oidc",
+  "issuer": "https://idp.acme.com",
+  "clientId": "kb-labs-studio",
+  "clientSecretEnv": "OIDC_CLIENT_SECRET",
+  "scopes": ["openid", "email", "profile"],
+  "pkce": true
+}
+```
+
+External adapters (SAML 2.0, LDAP/AD, Trusted Proxy) plug into the same `providers` block and automatically go through integrity and 7-day release-age checks.
+
+## What changes automatically in `secured` mode
+
+| Area | `local` | `secured` |
+| --- | --- | --- |
+| Login & bind | Auto-owner on `127.0.0.1` | Login required; default bind `0.0.0.0` |
+| Outbound MCP | `stdio` and local HTTP allowed | **`stdio` blocked**; HTTPS only; private/metadata IPs blocked |
+| Personal MCP servers | Enabled by default | Off by default (toggle in `/admin/platform/mcp`) |
+| Plugin UI bundles | Static public assets | Authenticated (`plugin:<id>:access`) |
+| Local-path plugin install | Allowed | Blocked outside `local` topology |
+| Per-tenant rate limit | Off | On (`600 rpm`) |
+
+## Owner recovery
+
+If all Owner sessions are lost, generate a single-use 15-minute recovery code on the server:
+
+```bash
+kb-create doctor --recover --email owner@acme.com --yes --platform-root /srv/kb-labs
+```
+
+Open `/recover` in Studio (or run `kb auth recover --code-stdin < .kb/recovery/owner-recovery.code`) to regain access.
